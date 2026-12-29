@@ -511,9 +511,10 @@ std::string shortened(const std::string& text, std::size_t max) {
 }
 
 std::string limit_hint(const char* key) {
-    return std::string("The user decides whether to raise it: in the editor (AI > AI Settings, the project's limits), "
-                       "or in the project's "
-                       ".factoria/ai/settings.json or ~/.factoria/ai.json as {\"limits\": {\"maxAssetCostUsd\": {\"") +
+    return std::string(
+               "The user decides whether to raise it: in the editor (Settings > AI > Assets, the project's limits), "
+               "or in the project's "
+               ".factoria/ai/settings.json or ~/.factoria/ai.json as {\"limits\": {\"maxAssetCostUsd\": {\"") +
            key +
            "\": 2}}}. Do not raise a limit yourself. Cheaper ways: fewer or smaller results, a cheaper provider, or "
            "the offline tools "

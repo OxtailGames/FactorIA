@@ -55,9 +55,7 @@ struct ShareUi {
         consentPreview;      // the next report as the server would receive it (pretty JSON), "" = nothing to send yet
     int consentEntries = 0;  // entries in that report
 
-    // --- Feedback Settings window
-    bool settingsOpen = false;
-    bool settingsFocus = false;
+    // --- the Feedback page of Settings (settings_share_editor.cpp)
     double settingsPolled = -10;
     std::uint64_t settingsSeen = 0;
     ShareSettings settings;

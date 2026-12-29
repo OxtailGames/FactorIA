@@ -42,8 +42,8 @@ An open entry that fails the check is not a gap. It gets the status `rejected`, 
   --reject`), `user` (a person picked it in the editor, which asks for the reason) or `developer` (the engine developers rejected the
   report you shared: see Sharing). A rejection always has a reason; `feedback.update` with `status: "rejected"` and no
   `statusReason` is an error.
-- A rejected entry is closed: it moves to `ENGINE_FEEDBACK.archive.json` like any other. The editor's Engine Feedback panel lists it when
-  you tick **closed**, with the status and a `*` marker; hover the status for who decided and why. Its window shows the reason.
+- A rejected entry is closed: it moves to `ENGINE_FEEDBACK.archive.json` like any other. The editor's Engine Feedback tab (Help window)
+  lists it when you tick **closed**; selected, it says who decided and why under the table.
 - A person who disagrees reopens it (status `open`): the entry then carries `claimCheck: "dismissed"` and the engine never rejects it again.
 - Do not confuse it with `shared.status: "rejected"`: that one says the feedback SERVER refused the text of a report (privacy or format
   check, docs/design/FEEDBACK_SHARING.md, repository only, not in the binary). A report the engine developers refused is `shared.status: "declined"`.
@@ -111,8 +111,8 @@ and a doc, a guide, an example or a command option would have removed it. File a
 saving. Do not file what only cost this game (a project fact), what is about the model you ran (the user's setting), or a saving that
 is under its threshold: the gate refuses all of those, with the reason, before anything is written.
 
-From the editor, the Feedback panel's **Retrospective** button runs the retrospective in the background and says what it filed; the
-panel also adds up what the open efficiency entries' fixes would save per game. With `savers.retrospective` on in `ai.json` it also
+From the editor, the **Retrospective** button of Help > Engine Feedback runs the retrospective in the background and says what it filed; the
+tab also adds up what the open efficiency entries' fixes would save per game. With `savers.retrospective` on in `ai.json` it also
 runs after a long run (150 model calls or $3 by default).
 
 ```json
@@ -291,8 +291,8 @@ file, so an interruption can leave an entry in both files but never loses one. B
 - `feedback.update` also finds archived entries; setting one to `open` moves it back.
 - `feedback.list` shows the open file only; `includeArchive: true` (CLI `feedback list --archive`) adds the archived
   entries, marked `archived: true`, and the result has `archivedCount`.
-- The editor's Engine Feedback panel lists the open file. It moves an entry that is not open to the archive on its own, as
-  soon as it sees it (when the project opens and when you change the status in the panel); there is no button for it.
+- The editor's Engine Feedback tab lists the open file. It moves an entry that is not open to the archive on its own, as
+  soon as it sees it (when the project opens and when you change the status in the tab); there is no button for it.
 - `feedback collect` reads the archive next to each file, so its output is the same before and after archiving
   (closed entries still count only with `--include-closed`).
 
@@ -423,7 +423,7 @@ macOS does by default). If the file has two keys for the same folder (edited by 
 says so; the next save writes one entry. **Moving or renaming the project folder drops its choice back to
 your default**; set it again from the new place. No command an AI can call sets it.
 
-In the editor you never write a share text. The Engine Feedback panel has two buttons. **Add feedback** opens a form
+In the editor you never write a share text. The Engine Feedback tab (Help window) has two buttons. **Add feedback** opens a form
 (category, severity, title, what is missing, workaround, suggestion) that only records the entry. **Send feedback** opens a
 window that lists every entry that would go (open, not sent yet, not refused by the server), all checked, each with the exact
 text that leaves the computer: the entry's `share` when it has one, otherwise a text the editor makes from the entry's title,
@@ -477,7 +477,7 @@ a person can run it too (`factoria call ai.review_feedback '{"id":"FB-0003"}'`).
 
 ### Signing in (optional)
 
-`factoria feedback signin github` (in the editor: Feedback Settings > Sign in with GitHub, which shows the code and opens the
+`factoria feedback signin github` (in the editor: Settings > Feedback > Sign in with GitHub, which shows the code and opens the
 address) uses GitHub's device flow: the code is typed at github.com/login/device. No GitHub
 permission is requested. The GitHub token goes once to the feedback server, which answers a credential; only the credential
 and your login are kept. `factoria feedback signout` forgets them. Reports are accepted without signing in.

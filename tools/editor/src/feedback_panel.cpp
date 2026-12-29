@@ -1,17 +1,34 @@
-// Engine Feedback panel: view/filter/add/update entries of the project's ENGINE_FEEDBACK.json
-// through the fa_tooling feedback API.
+// The Engine Feedback tab of the Help window: view, filter, add and update the entries of the project's
+// ENGINE_FEEDBACK.json through the fa_tooling feedback API.
 #include <algorithm>
-#include <functional>
 
 #include "editor_internal.h"
+#include "panel_parts.h"
+
 #include "fa/ai/commands.h"
 #include "fa/core/strings.h"
 #include "fa/platform/app.h"
+#include "fa/platform/clipboard.h"
 #include "fa/tooling/feedback_check.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/fields.h"
+#include "fa/toolui/widgets/layout.h"
+#include "fa/toolui/widgets/lists.h"
+#include "fa/toolui/widgets/menus.h"
+#include "fa/toolui/widgets/text.h"
 
 namespace fa::editor {
 
+using toolui::ColorRole;
+using toolui::literal_text;
+using toolui::Text;
+using toolui::operator""_k;
+
 namespace {
+
+constexpr std::size_t kShownTitle = 300;   // bytes of a title in the table
+constexpr std::size_t kShownField = 4000;  // bytes of a field in the detail: Copy gives all of it
+
 // The text for an error of a change to the feedback file. A lock another program holds is waited for 0.3 s at most (the UI thread
 // does not stall), so the text says to try again.
 std::string feedback_busy_text(const Error& e) {
@@ -21,34 +38,32 @@ std::string feedback_busy_text(const Error& e) {
     return text;
 }
 
-// `onItem` (optional) is told each entry of the open list after it is drawn (the autotest finds them by it).
-bool combo_strings(const char* label, int* cur, const std::vector<std::string>& items, bool withAny,
-                   const std::function<void(const std::string&)>& onItem = {}) {
-    // index 0 = "any" when withAny
-    const int total = int(items.size()) + (withAny ? 1 : 0);
-    *cur = std::clamp(*cur, 0, std::max(0, total - 1));
-    std::string preview = withAny ? (*cur == 0 ? "any" : items[size_t(*cur - 1)]) : items[size_t(*cur)];
-    bool changed = false;
-    if (ImGui::BeginCombo(label, preview.c_str())) {
-        for (int i = 0; i < total; ++i) {
-            std::string name = withAny ? (i == 0 ? "any" : items[size_t(i - 1)]) : items[size_t(i)];
-            if (ImGui::Selectable(name.c_str(), i == *cur)) {
-                *cur = i;
-                changed = true;
-            }
-            if (onItem) onItem(name);
-        }
-        ImGui::EndCombo();
-    }
-    return changed;
+// `text` up to `most` bytes, cut between characters.
+std::string shown_text(const std::string& text, std::size_t most) {
+    if (text.size() <= most) return text;
+    std::size_t end = most;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
+    return text.substr(0, end) + "... (cut: Copy gives the whole entry)";
 }
 
-// The colour of a status word in the table and the detail: rejected stands out (somebody decided the gap is not one).
-ImVec4 status_color(const std::string& s) {
-    if (s == "rejected") return ImVec4(1, 0.55f, 0.4f, 1);
-    if (s == "fixed-in-engine") return ImVec4(0.5f, 0.85f, 0.5f, 1);
-    if (s == "open") return ImVec4(0.85f, 0.85f, 0.85f, 1);
-    return ImVec4(0.65f, 0.7f, 0.8f, 1);
+ColorRole status_ink(const std::string& s) {
+    if (s == "rejected") return ColorRole::Danger;
+    if (s == "fixed-in-engine") return ColorRole::Ok;
+    if (s == "open") return ColorRole::Text;
+    return ColorRole::TextDim;
+}
+
+ColorRole severity_ink(const std::string& s) {
+    if (s == "blocker") return ColorRole::Danger;
+    if (s == "major") return ColorRole::Text;
+    return ColorRole::TextDim;
+}
+
+ColorRole share_ink(ShareKind k) {
+    if (k == ShareKind::Sent) return ColorRole::Ok;
+    if (k == ShareKind::Rejected) return ColorRole::Danger;
+    if (k == ShareKind::Waiting) return ColorRole::Text;
+    return ColorRole::TextDim;
 }
 
 // Who decided the status, in words: "the engine" (the check before filing found the gap exists), "the engine developers" (they
@@ -68,20 +83,72 @@ std::string status_reason_text(const Json& en) {
     return status + " by " + status_author_text(en) + ": " + reason;
 }
 
-ImVec4 severity_color(const std::string& s) {
-    if (s == "blocker") return ImVec4(1, 0.4f, 0.38f, 1);
-    if (s == "major") return ImVec4(1, 0.7f, 0.3f, 1);
-    if (s == "minor") return ImVec4(0.9f, 0.9f, 0.5f, 1);
-    return ImVec4(0.65f, 0.7f, 0.8f, 1);
+std::vector<toolui::DropOption> options_of(const std::vector<std::string>& items, bool withAny) {
+    std::vector<toolui::DropOption> out;
+    if (withAny) out.push_back({"any", literal_text("any")});
+    for (const std::string& item : items) out.push_back({item, literal_text(item)});
+    return out;
 }
+
+toolui::Layout sized(float width, float minWidth) {
+    toolui::Layout layout;
+    layout.width = width;
+    layout.minWidth = minWidth;
+    return layout;
+}
+
+class FeedbackTable final : public toolui::TableModel {
+public:
+    std::vector<Json> rows;  // the entries listed, in the order shown
+    std::uint64_t stamp = 0;
+
+    std::size_t count() const override { return rows.size(); }
+    std::string key(std::size_t row) const override { return rows[row].value("id", std::string()); }
+    std::optional<std::size_t> index_of(std::string_view id) const override {
+        for (std::size_t i = 0; i < rows.size(); ++i)
+            if (key(i) == id) return i;
+        return std::nullopt;
+    }
+    std::string text(std::size_t row) const override {
+        return shown_text(rows[row].value("title", std::string()), kShownTitle);
+    }
+    std::string cell(std::size_t row, std::string_view column) const override {
+        const Json& en = rows[row];
+        if (column == "id") return en.value("id", std::string());
+        if (column == "severity") return en.value("severity", std::string());
+        // A closed entry that carries a reason is marked with "*": the row's tooltip says who closed it and why.
+        if (column == "status") return en.value("status", std::string()) + (status_reason_text(en).empty() ? "" : " *");
+        if (column == "share") return share_column(en).label;
+        return text(row);
+    }
+    std::string tip(std::size_t row) const override {
+        const Json& en = rows[row];
+        std::string out = text(row) + "\noccurrences: " + std::to_string(en.value("occurrences", 1));
+        if (const std::string why = status_reason_text(en); !why.empty()) out += "\n" + shown_text(why, kShownTitle);
+        out += "\nshare: " + shown_text(share_column(en).tooltip, kShownTitle);
+        return out;
+    }
+    std::uint64_t revision() const override { return stamp; }
+};
+
 }  // namespace
 
-void Editor::draw_feedback_panel() {
+// What the tab keeps between builds.
+struct FeedbackView {
+    FeedbackTable table;
+    toolui::Selection selection;
+    toolui::TableState columns;
+    std::string built;           // what `table` was made of
+    std::uint64_t revision = 0;  // of the documents read
+    std::string alone;           // the entry shown over the whole tab ("": the list)
+};
+
+// (Re)load when the file changed on disk (AIs append to it while the editor is open). Entries that are not open are moved to the
+// archive file by feedback_share_tick as soon as it sees them, so what is listed here is what is still open.
+// A file's time moves in steps (about 15 ms on Windows): a write right after a read can keep the time the read saw, so after a
+// change the file is read once more on the next poll, whatever its time says.
+void Editor::feedback_poll() {
     const std::string path = fs::join(projectDir_, engine_->project().feedbackFile);
-    // (Re)load when the file changed on disk (AIs append to it while the editor is open). Entries that are not open are moved to
-    // the archive file by feedback_share_tick as soon as it sees them, so what is listed here is what is still open.
-    // A file's time moves in steps (about 15 ms on Windows): a write right after a read can keep the time the read saw, so
-    // after a change the file is read once more on the next poll, whatever its time says.
     const std::string archivePath = feedback_archive_path(path);
     if (files_due(feedbackPolled_, feedbackSeen_, 1.0)) {
         const bool exists = fs::exists(engine_->project().feedbackFile);
@@ -104,75 +171,104 @@ void Editor::draw_feedback_panel() {
             fbArchive_ = Json();
             if (archiveExists)
                 if (auto a = load_feedback(archivePath)) fbArchive_ = *a;
+            ++fbView_->revision;
         }
     }
     if (feedbackRecheck_) wake_in(1.0, "feedback panel");
-    // (Read above, before Begin, so the detail windows stay current while the panel's tab is hidden.)
-    if (!begin_panel("feedback", "Engine Feedback")) {
-        ImGui::End();
+}
+
+void Editor::declare_feedback_tab() {
+    toolui::Ui& ui = shell_->ui();
+    if (!fbView_) fbView_ = std::make_shared<FeedbackView>();
+    if (!engine_) {
+        panel_note(ui, "noProject", "editor.fb.noProject"_k);
         return;
     }
-    ImGui::TextDisabled("%s", engine_->project().feedbackFile.c_str());
-    ImGui::SetItemTooltip("What the engine lacked, recorded by you and by AIs");
-    ImGui::SameLine();
-    ImGui::TextDisabled("sharing: %s", share_.mode == ShareMode::Always  ? "always"
-                                       : share_.mode == ShareMode::Ask   ? "ask me each time"
-                                       : share_.mode == ShareMode::Never ? "never"
-                                                                         : "not chosen yet");
-    ImGui::SetItemTooltip("Change it in File > Feedback Settings");
-    if (!feedbackError_.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", feedbackError_.c_str());
+    if (feedback_apply_retrospective()) wake_in(0.0, "panels");
+    feedback_poll();
+    FeedbackView& view = *fbView_;
+    const std::string path = fs::join(projectDir_, engine_->project().feedbackFile);
+    const auto mark = [&](const std::string& name, std::string_view key) {
+        helpNodes_.push_back({name, ui.child_id(key)});
+    };
+    const auto row = [&](std::string_view key) {
+        toolui::NodeDesc desc;
+        desc.layout = panel_wrapping_row();
+        desc.layout.paddingX = toolui::Space::X8;
+        ui.open(key, desc);
+    };
+
+    toolui::NodeDesc column;
+    column.layout = panel_filling();
+    column.layout.gap = toolui::Space::X6;
+    ui.open("feedback", column);
+
+    row("head");
+    mark("fb:file", "file");
+    panel_note(ui, "file", literal_text(engine_->project().feedbackFile), false, false);
+    const char* mode = share_.mode == ShareMode::Always  ? "always"
+                       : share_.mode == ShareMode::Ask   ? "ask me each time"
+                       : share_.mode == ShareMode::Never ? "never"
+                                                         : "not chosen yet";
+    mark("fb:sharing", "sharing");
+    panel_note(ui, "sharing", literal_text(std::string("sharing: ") + mode + " (File > Feedback Settings)"), false,
+               true);
+    ui.close();
+    if (!feedbackError_.empty()) panel_note(ui, "error", literal_text(feedbackError_), true);
 
     // The two things a person does here: write down a gap, and send the open ones to the engine developers.
-    if (ImGui::Button("Add feedback")) {
-        fbAddOpen_ = true;
-        fbMessage_.clear();
-    }
-    at_track("feedback:add");
-    ImGui::SetItemTooltip("Write down something the engine lacked");
-    fit_same_line("Send feedback");  // the row wraps in a narrow window instead of running out of it
+    row("buttons");
     {
-        const bool never = share_.mode == ShareMode::Never;
-        const bool unavailable = !share_.sharingAvailable;
-        ImGui::BeginDisabled(never || unavailable || feedbackDoc_.is_null());
-        if (ImGui::Button("Send feedback")) open_send_window();
-        at_track("feedback:send", !never && !unavailable && !feedbackDoc_.is_null());
-        ImGui::EndDisabled();
-        ImGui::SetItemTooltip(
-            "%s", unavailable ? "Sharing is not available in this build (File > Feedback Settings says why)."
-                  : never     ? "Sharing is off. Turn it on in File > Feedback Settings."
-                              : "Choose which open entries go to the engine developers, and read exactly what is sent");
-    }
-    fit_same_line("Looking back...");  // the wider of the two labels the button has
-    {
+        toolui::ButtonProps add;
+        add.name = "editor.fb.addButton"_k;
+        add.tooltip = "editor.fb.addTip"_k;
+        mark("fb:add", "addEntry");
+        if (toolui::button(ui, "addEntry", add).clicked) {
+            fbAddOpen_ = true;
+            fbMessage_.clear();
+        }
+
+        const bool never = share_.mode == ShareMode::Never, unavailable = !share_.sharingAvailable;
+        toolui::ButtonProps send;
+        send.name = "editor.fb.send"_k;
+        send.tooltip = "editor.fb.sendTip"_k;
+        send.enabled = !never && !unavailable && !feedbackDoc_.is_null();
+        send.reason = unavailable ? "editor.fb.unavailable"_k : never ? "editor.fb.never"_k : "editor.fb.noFile"_k;
+        mark("fb:send", "send");
+        if (toolui::button(ui, "send", send).clicked) open_send_window();
+
         bool running;
         {
             std::lock_guard<std::mutex> lock(fbRetro_->mu);
             running = fbRetro_->running;
         }
-        ImGui::BeginDisabled(running || feedbackDoc_.is_null() || projectDir_.empty());
-        if (ImGui::Button(running ? "Looking back..." : "Retrospective")) feedback_start_retrospective();
-        at_track("feedback:retrospective", !running && !feedbackDoc_.is_null() && !projectDir_.empty());
-        ImGui::EndDisabled();
-        ImGui::SetItemTooltip(
-            "Look back at this project's recorded AI runs: where they wasted steps, minutes or tokens. One short call "
-            "of the fast role "
-            "files at most three efficiency entries here (nothing is sent anywhere). It costs a model call.");
+        toolui::ButtonProps retro;
+        retro.name = running ? "editor.fb.looking"_k : "editor.fb.retrospective"_k;
+        retro.tooltip = "editor.fb.retrospectiveTip"_k;
+        retro.enabled = !running && !feedbackDoc_.is_null() && !projectDir_.empty();
+        retro.reason = running ? "editor.fb.looking"_k : "editor.fb.noFile"_k;
+        mark("fb:retrospective", "retrospective");
+        if (toolui::button(ui, "retrospective", retro).clicked) {
+            feedback_start_retrospective();
+            wake_in(0.0, "panels");
+        }
+
+        toolui::CheckboxProps closed;
+        closed.name = "editor.fb.closed"_k;
+        closed.tooltip = "editor.fb.closedTip"_k;
+        closed.value = fbShowClosed_ ? toolui::CheckState::On : toolui::CheckState::Off;
+        mark("fb:closed", "closed");
+        const toolui::CheckResult c = toolui::checkbox(ui, "closed", closed);
+        if (c.changed) {
+            fbShowClosed_ = c.checked;
+            wake_in(0.0, "panels");
+        }
     }
-    fit_same_line("[] closed");  // a checkbox: its box counts as one more character
-    ImGui::Checkbox("closed", &fbShowClosed_);
-    at_track("feedback:closed");
-    ImGui::SetItemTooltip(
-        "Also list the closed entries: fixed in the engine, won't fix, duplicate and rejected. They live in %s.",
-        fs::filename(archivePath).c_str());
+    ui.close();
     if (!fbMessage_.empty() && !fbAddOpen_) {
-        // On its own line and wrapped: a retrospective's answer is a sentence or two, longer than the room left beside the buttons.
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("%s", fbMessage_.c_str());
-        ImGui::PopStyleColor();
-        at_track("feedback:message");
+        mark("fb:message", "message");
+        panel_note(ui, "message", literal_text(fbMessage_));
     }
-    draw_feedback_add_window();
-    feedback_apply_retrospective();
     {  // what the open efficiency entries say a fix would save, per game (measured from the transcripts, never guessed)
         int n = 0;
         double minutes = 0;
@@ -188,133 +284,544 @@ void Editor::draw_feedback_panel() {
                 tokens += sv->value("tokens", 0.0);
             }
         if (n > 0) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("Efficiency: %d open entr%s, fixes would save about %.0f min and %.0fk tokens per game",
-                               n, n == 1 ? "y" : "ies", minutes, tokens / 1000.0);
-            ImGui::PopStyleColor();
-            ImGui::SetItemTooltip("Added up over the open efficiency entries: what each fix would save, measured from "
-                                  "the AI sessions' transcripts.");
-            at_track("feedback:saving");
+            char text[160];
+            std::snprintf(text, sizeof text,
+                          "Efficiency: %d open entr%s, fixes would save about %.0f min and %.0fk tokens per game", n,
+                          n == 1 ? "y" : "ies", minutes, tokens / 1000.0);
+            mark("fb:saving", "saving");
+            panel_note(ui, "saving", literal_text(text));
         }
     }
 
     if (feedbackDoc_.is_null()) {
-        ImGui::TextWrapped("No feedback file yet.");
-        if (ImGui::Button("Create ENGINE_FEEDBACK.json")) {
+        panel_note(ui, "none", "editor.fb.none"_k);
+        row("createRow");
+        toolui::ButtonProps create;
+        create.name = "editor.fb.create"_k;
+        mark("fb:create", "create");
+        if (toolui::button(ui, "create", create).clicked) {
             const ShareWaitCap shortWait(
                 ui_lock_wait_sec());  // the UI thread never waits seconds for another program's lock
             if (auto r = create_feedback_file(path, projectName_); !r) notify(feedback_busy_text(r.error()), 2);
             feedbackMtime_ = INT64_MIN;
             feedbackPolled_ = -10;
+            wake_in(0.0, "panels");
         }
-        ImGui::End();
+        ui.close();
+        declare_feedback_dialogs();
+        ui.close();
         return;
     }
 
     // Filters.
     FeedbackFilter filter;
-    const float w3 = (ImGui::GetContentRegionAvail().x - 2 * ImGui::GetStyle().ItemSpacing.x) / 3.0f;
-    ImGui::SetNextItemWidth(w3);
-    combo_strings("##fs", &fbStatus_, feedback_statuses(), true);
-    ImGui::SetItemTooltip("Filter by status");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(w3);
-    combo_strings("##fc", &fbCategory_, feedback_categories(), true);
-    ImGui::SetItemTooltip("Filter by category");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    combo_strings("##fv", &fbSeverity_, feedback_severities(), true);
-    ImGui::SetItemTooltip("Filter by severity");
+    row("filters");
+    {
+        const auto one = [&](const char* key, Text name, const std::vector<std::string>& items, int& index) {
+            const std::vector<toolui::DropOption> options = options_of(items, true);
+            index = std::clamp(index, 0, static_cast<int>(items.size()));
+            toolui::DropDownProps props;
+            props.name = std::move(name);
+            props.tooltip = props.name;
+            props.options = options;
+            props.value = options[static_cast<std::size_t>(index)].key;
+            props.layout = sized(150.0f, 90.0f);
+            mark(std::string("fb:filter:") + key, key);
+            const toolui::DropDownResult r = toolui::drop_down(ui, key, props);
+            if (r.changed) {
+                for (std::size_t i = 0; i < options.size(); ++i)
+                    if (options[i].key == r.value) index = static_cast<int>(i);
+                wake_in(0.0, "panels");
+            }
+        };
+        one("status", "editor.fb.filterStatus"_k, feedback_statuses(), fbStatus_);
+        one("category", "editor.fb.filterCategory"_k, feedback_categories(), fbCategory_);
+        one("severity", "editor.fb.filterSeverity"_k, feedback_severities(), fbSeverity_);
+    }
+    ui.close();
     if (fbStatus_ > 0) filter.status = feedback_statuses()[size_t(fbStatus_ - 1)];
     if (fbCategory_ > 0) filter.category = feedback_categories()[size_t(fbCategory_ - 1)];
     if (fbSeverity_ > 0) filter.severity = feedback_severities()[size_t(fbSeverity_ - 1)];
 
-    Json entries = list_feedback(feedbackDoc_, filter);
-    // Closed entries are in the archive: listed when "closed" is ticked, or when the status filter asks for one of them.
-    if (fbShowClosed_ || (!filter.status.empty() && filter.status != "open"))
-        for (const Json& e : list_feedback(fbArchive_, filter)) entries.push_back(e);
-    // The panel keeps its size whatever an entry says: this area never scrolls or grows. Only the entries table and the
-    // detail of the selected entry (their own children) scroll.
-    ImGui::BeginChild("##fbbody", ImVec2(0, 0), ImGuiChildFlags_None,
-                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    // The table takes the room its rows need (header and one line per entry) up to two thirds of the panel and scrolls inside when
-    // there are more; the detail below gets the rest, at least a few lines.
-    const float bodyH = ImGui::GetContentRegionAvail().y;
-    const float lineH = ImGui::GetTextLineHeightWithSpacing();
-    const float gap = ImGui::GetStyle().ItemSpacing.y;
-    // In a short panel (a small display) both give way so the body never overflows: the table keeps at least half of it.
-    const float tableMin = std::min(lineH * 3.0f + 8.0f, bodyH * 0.5f);
-    const float detailMin = std::min(bodyH * 0.45f, lineH * 8.0f);
-    const float tableMax = std::max(tableMin, bodyH - detailMin - gap);
-    const float tableH = std::clamp(lineH * float(entries.size() + 1) + 10.0f, tableMin, tableMax);
-    if (ImGui::BeginTable("##fbt", 5,
-                          ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp |
-                              ImGuiTableFlags_BordersInnerV,
-                          ImVec2(0, tableH))) {
-        ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("id", ImGuiTableColumnFlags_WidthFixed, 66);
-        ImGui::TableSetupColumn("severity", ImGuiTableColumnFlags_WidthFixed, 66);
-        ImGui::TableSetupColumn("status", ImGuiTableColumnFlags_WidthFixed, 96);
-        ImGui::TableSetupColumn("share", ImGuiTableColumnFlags_WidthFixed, 68);
-        ImGui::TableSetupColumn("title", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
-        for (const auto& en : entries) {
-            const std::string id = en.value("id", "");
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            if (ImGui::Selectable(id.c_str(), id == fbSelected_, ImGuiSelectableFlags_SpanAllColumns)) fbSelected_ = id;
-            // A double click opens the entry in a window of its own (every field, resizable, with its actions).
-            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                if (std::find(fbWindows_.begin(), fbWindows_.end(), id) == fbWindows_.end())
-                    fbWindows_.push_back(id);
-                else
-                    ImGui::SetWindowFocus(("Feedback " + id + "###fbwin-" + id).c_str());
-            }
-            {  // the row spans every column: the autotest clicks it where the id is (the centre may lie in another column's clip)
-                const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-                at_track_at("feedback:row:" + id, Vec2{a.x + 24.0f, (a.y + b.y) * 0.5f});
-            }
-            ImGui::TableSetColumnIndex(1);
-            ImGui::TextColored(severity_color(en.value("severity", "")), "%s", en.value("severity", "").c_str());
-            ImGui::TableSetColumnIndex(2);
-            {
-                const std::string status = en.value("status", "");
-                const std::string why = status_reason_text(en);
-                // A closed entry that carries a reason is marked with "*": hover for who closed it and why.
-                ImGui::TextColored(status_color(status), "%s%s", status.c_str(), why.empty() ? "" : " *");
-                if (!why.empty() && ImGui::IsItemHovered()) {
-                    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
-                    ImGui::SetTooltip("%s", why.c_str());
-                    ImGui::PopTextWrapPos();
-                }
-                at_track("feedback:status:" + id);
-            }
-            ImGui::TableSetColumnIndex(3);
-            draw_feedback_share_cell(en);
-            ImGui::TableSetColumnIndex(4);
-            ImGui::TextUnformatted(en.value("title", "").c_str());
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s\noccurrences: %d", en.value("title", "").c_str(), en.value("occurrences", 1));
+    const std::string built = std::to_string(view.revision) + "/" + std::to_string(fbStatus_) + "/" +
+                              std::to_string(fbCategory_) + "/" + std::to_string(fbSeverity_) +
+                              (fbShowClosed_ ? "c" : "");
+    if (built != view.built) {
+        view.built = built;
+        view.table.rows.clear();
+        for (const Json& e : list_feedback(feedbackDoc_, filter)) view.table.rows.push_back(e);
+        // Closed entries are in the archive: listed when "closed" is ticked, or when the status filter asks for one of them.
+        if (fbShowClosed_ || (!filter.status.empty() && filter.status != "open"))
+            for (const Json& e : list_feedback(fbArchive_, filter)) view.table.rows.push_back(e);
+        ++view.table.stamp;
+    }
+
+    if (!view.alone.empty() && !feedback_entry(view.alone)) view.alone.clear();
+    const std::string detailed = view.alone.empty() ? fbSelected_ : view.alone;
+    const Json* found = nullptr;
+    for (const Json& e : view.table.rows)
+        if (e.value("id", std::string()) == detailed) found = &e;
+    if (!view.alone.empty()) found = feedback_entry(view.alone);
+    // A copy: an action below may rewrite the files and reload the documents.
+    const Json entry = found ? *found : Json();
+
+    const auto detail = [&] {
+        toolui::ScrollAreaProps area;
+        area.focusable = true;
+        area.layout = panel_filling();
+        mark("fb:detail", "detail");
+        toolui::scroll_area_begin(ui, "detail", area);
+        toolui::Layout content;
+        content.gap = toolui::Space::X4;
+        content.paddingX = toolui::Space::X8;
+        content.shrink = 0.0f;
+        ui.column("fields", content);
+        if (entry.is_object()) declare_feedback_detail(entry, path);
+        ui.close();
+        toolui::scroll_area_end(ui);
+    };
+
+    if (!view.alone.empty()) {
+        row("aloneRow");
+        toolui::ButtonProps back;
+        back.name = "editor.fb.backToList"_k;
+        back.icon = toolui::Icon::ChevronLeft;
+        mark("fb:win:close", "backToList");
+        if (toolui::button(ui, "backToList", back).clicked) {
+            view.alone.clear();
+            wake_in(0.0, "panels");
         }
-        ImGui::EndTable();
+        mark("fb:win:" + detailed, "which");
+        panel_note(ui, "which", literal_text(detailed), false, false);
+        ui.close();
+        detail();
+    } else {
+        toolui::SplitterProps split;
+        split.name = "editor.fb.split"_k;
+        split.direction = toolui::Direction::Column;
+        // The table takes the room its rows need, up to a part of the window; the detail gets the rest.
+        split.size = std::clamp(28.0f * static_cast<float>(view.table.rows.size() + 1) + 8.0f, 96.0f, 240.0f);
+        split.min = 60.0f;
+        split.minOther = 60.0f;
+        split.layout = panel_filling();
+        const toolui::SplitterFrame frame = toolui::splitter_begin(ui, "split", split);
+        {
+            if (view.selection.cursor != fbSelected_) {
+                if (fbSelected_.empty())
+                    view.selection.clear();
+                else
+                    view.selection.select(fbSelected_);
+            }
+            toolui::TableProps table;
+            table.name = "editor.fb.entries"_k;
+            table.model = &view.table;
+            const auto col = [](const char* key, Text name, float width) {
+                toolui::TableColumn c;
+                c.key = key;
+                c.name = std::move(name);
+                c.width = width;
+                c.sortable = false;
+                return c;
+            };
+            table.columns = {col("id", "editor.fb.id"_k, 72.0f), col("severity", "editor.fb.severity"_k, 72.0f),
+                             col("status", "editor.fb.status"_k, 112.0f), col("share", "editor.fb.share"_k, 80.0f),
+                             col("title", "editor.fb.title"_k, 320.0f)};
+            table.state = &view.columns;
+            table.selection = &view.selection;
+            table.multiple = false;
+            table.placeholder = "editor.fb.noMatch"_k;
+            table.layout = panel_filling();
+            table.cell = [this](toolui::Ui& cells, const toolui::CellInfo& info) {
+                if (info.row >= fbView_->table.rows.size()) return;
+                const Json& en = fbView_->table.rows[info.row];
+                const std::string id = en.value("id", std::string());
+                ColorRole ink = ColorRole::Text;
+                std::string name;
+                if (info.column == "id") name = "fb:row:" + id;
+                if (info.column == "severity") ink = severity_ink(en.value("severity", std::string()));
+                if (info.column == "status") {
+                    ink = status_ink(en.value("status", std::string()));
+                    name = "fb:status:" + id;
+                }
+                if (info.column == "share") {
+                    ink = share_ink(share_column(en).kind);
+                    name = "fb:share:" + id;
+                }
+                if (!name.empty()) helpNodes_.push_back({name, cells.child_id("v")});
+                toolui::NodeDesc desc;
+                desc.kind = "label";
+                desc.role = toolui::Role::Text;
+                desc.text = literal_text(info.text);
+                desc.decor.ink = ink;
+                desc.layout.shrink = 1.0f;
+                cells.leaf("v", desc);
+            };
+            mark("fb:table", "table");
+            const toolui::TableResult r = toolui::table(ui, "table", table);
+            if (r.changed && view.selection.cursor != fbSelected_) {
+                fbSelected_ = view.selection.cursor;
+                wake_in(0.0, "panels");
+            }
+            // A double click or Enter shows the entry alone, over the whole tab.
+            if (r.activated) {
+                fbSelected_ = view.alone = *r.activated;
+                wake_in(0.0, "panels");
+            }
+        }
+        toolui::splitter_middle(ui, "split", split, frame);
+        detail();
+        toolui::splitter_end(ui);
     }
-    at_track_at("feedback:table",
-                Vec2{ImGui::GetItemRectMin().x + 20.0f, ImGui::GetItemRectMin().y + ImGui::GetItemRectSize().y * 0.5f});
-    // Detail of the selected entry: a child that takes what the table leaves, and scrolls by itself. It only reads; the status is
-    // the one thing it changes.
-    ImGui::BeginChild("##fbdetail", ImVec2(0, 0), ImGuiChildFlags_Borders);
-    {  // over the detail's scrollbar, not over a text box: where the autotest turns the wheel
-        const ImVec2 p = ImGui::GetWindowPos(), z = ImGui::GetWindowSize();
-        at_track_at("feedback:detail", Vec2{p.x + z.x - 4.0f, p.y + z.y * 0.5f});
+    declare_feedback_dialogs();
+    ui.close();
+}
+
+// One entry: every field, with the actions on top where a short window still shows them.
+void Editor::declare_feedback_detail(const Json& en, const std::string& path) {
+    toolui::Ui& ui = shell_->ui();
+    const std::string id = en.value("id", std::string());
+    declare_feedback_actions(en, path);
+    int n = 0;
+    const auto note = [&](const std::string& text, bool bad, bool dim, const char* name = nullptr) {
+        const std::string key = "f" + std::to_string(n++);
+        if (name) helpNodes_.push_back({name, ui.child_id(key)});
+        panel_note(ui, key, literal_text(text), bad, true, dim);
+    };
+    const auto field = [&](const char* label, const std::string& value, const char* name = nullptr) {
+        if (value.empty()) return;
+        note(label, false, true);
+        note(shown_text(value, kShownField), false, false, name);
+    };
+    const auto list_field = [&](const char* label, const Json& arr) {
+        if (!arr.is_array() || arr.empty()) return;
+        std::string text;
+        for (const Json& v : arr) {
+            text += std::string(text.empty() ? "" : "\n") + (v.is_string() ? v.get<std::string>() : v.dump());
+            if (text.size() > kShownField) break;
+        }
+        field(label, text);
+    };
+    note(shown_text(en.value("title", std::string()), kShownTitle) + "  [" + en.value("category", std::string()) +
+             "]  x" + std::to_string(en.value("occurrences", 1)),
+         false, false, "fb:detail:title");
+    const std::string status = en.value("status", std::string("open"));
+    if (status != "open") {
+        note("status: " + status, status == "rejected", false);
+        const std::string reason = en.value("statusReason", std::string());
+        if (!reason.empty()) {
+            note(status + " by " + status_author_text(en) + ":", false, true);
+            note(shown_text(reason, kShownField), false, false, "fb:reason:text");
+        }
     }
-    for (const auto& en : entries) {
-        if (en.value("id", "") != fbSelected_) continue;
-        draw_feedback_detail(en, path, false);
-        break;
+    field("missing", en.value("missing", std::string()));
+    field("workaround", en.value("workaround", std::string()));
+    list_field("workaround files", en.value("workaroundFiles", Json::array()));
+    field("suggestion", en.value("suggestion", std::string()));
+    field("engine issue", en.value("engineIssue", std::string()));
+    std::string line = en.value("severity", std::string()) + " severity";
+    if (en.contains("effort")) line += ", " + en["effort"].dump() + " effort";
+    line += ", " + std::to_string(en.value("occurrences", 1)) +
+            (en.value("occurrences", 1) == 1 ? " occurrence" : " occurrences");
+    if (en.contains("date")) line += ", filed " + en.value("date", std::string());
+    if (en.contains("reviewed")) line += en.value("reviewed", false) ? ", reviewed" : ", not reviewed";
+    field("details", line);
+    if (en.contains("reporter") && en["reporter"].is_object()) field("reported by", en["reporter"].dump());
+    if (en.contains("notes")) list_field("notes", en["notes"]);
+    if (en.contains("distinctFrom")) list_field("not the same as", en["distinctFrom"]);
+    if (en.contains("claimCheck")) field("claim check", en.value("claimCheck", std::string()));
+    if (en.contains("share") && en["share"].is_object()) {
+        const ShareFields sf = ShareFields::from_entry(en);
+        field("share text: title", sf.title);
+        field("share text: missing", sf.missing);
+        field("share text: suggestion", sf.suggestion);
+        field("share text: workaround", sf.workaround);
     }
-    ImGui::EndChild();
-    ImGui::EndChild();
-    ImGui::End();
+    if (en.contains("remote") && en["remote"].is_object()) field("remote", en["remote"].dump());
+    const ShareColumn c = share_column(en);
+    note("share: " + c.label, false, false, "fb:share:state");
+    note(shown_text(c.tooltip, kShownField), false, true);
+}
+
+// The status of the entry (rejected asks for the reason first), Copy (the whole entry as JSON on the clipboard) and Delete (a
+// closed or developer-refused entry, after a confirmation).
+void Editor::declare_feedback_actions(const Json& en, const std::string& path) {
+    toolui::Ui& ui = shell_->ui();
+    const std::string id = en.value("id", std::string());
+    const std::string curStatus = en.value("status", std::string("open"));
+    const std::vector<toolui::DropOption> options = options_of(feedback_statuses(), false);
+    toolui::NodeDesc desc;
+    desc.layout = panel_wrapping_row();
+    ui.open("actions", desc);
+
+    toolui::DropDownProps status;
+    status.name = "editor.fb.status"_k;
+    status.tooltip = "editor.fb.statusTip"_k;
+    status.options = options;
+    status.value = curStatus;
+    status.layout = sized(170.0f, 110.0f);
+    helpNodes_.push_back({"fb:status", ui.child_id("status")});
+    // The rows of its list, while it is open: a status is chosen by name, as the autotest and agents do.
+    const std::string rows = ui.child_id("status.list") + "/rows/o:";
+    for (const std::string& value : feedback_statuses())
+        helpNodes_.push_back({"fb:status:item:" + value, rows + value});
+    const toolui::DropDownResult chosen = toolui::drop_down(ui, "status", status);
+    if (chosen.changed && !chosen.value.empty() && chosen.value != curStatus) {
+        if (chosen.value == "rejected") {
+            // A rejection says why: the reason is what the person (or the AI that filed it) reads in the table later.
+            fbAsk_ = FbAsk{id, "rejected", en.value("statusReason", std::string()), {}, true};
+        } else {
+            const ShareWaitCap shortWait(
+                ui_lock_wait_sec());  // the UI thread never waits seconds for another program's lock
+            if (auto r = update_feedback_file(path, id, chosen.value, ""); !r) {
+                notify(feedback_busy_text(r.error()), 2);
+            } else if (chosen.value != "open") {
+                notify(id + " is " + chosen.value + ": it moves to the archive next to " +
+                           engine_->project().feedbackFile + ".",
+                       0);
+            }
+            feedback_reload_soon();
+        }
+        wake_in(0.0, "panels");
+    }
+
+    toolui::ButtonProps copy;
+    copy.name = "editor.fb.copy"_k;
+    copy.tooltip = "editor.fb.copyTip"_k;
+    helpNodes_.push_back({"fb:copy", ui.child_id("copy")});
+    if (toolui::button(ui, "copy", copy).clicked) {
+        ui.clipboard().set(en.dump(2));
+        notify("Copied " + id + " to the clipboard.", 0);
+    }
+
+    std::string whyNot;
+    const bool deletable = feedback_entry_deletable(en, &whyNot);
+    toolui::ButtonProps remove;
+    remove.name = "editor.fb.delete"_k;
+    remove.style = toolui::ButtonStyle::Danger;
+    remove.tooltip = "editor.fb.deleteTip"_k;
+    remove.enabled = deletable;
+    remove.reason = literal_text(whyNot);
+    helpNodes_.push_back({"fb:delete", ui.child_id("delete")});
+    if (toolui::button(ui, "delete", remove).clicked) {
+        fbAsk_ = FbAsk{id, "delete", {}, {}, true};
+        wake_in(0.0, "panels");
+    }
+    ui.close();
+}
+
+// The three questions of the tab, declared last so that they are over it.
+void Editor::declare_feedback_dialogs() {
+    toolui::Ui& ui = shell_->ui();
+    const std::string path = fs::join(projectDir_, engine_->project().feedbackFile);
+    if (fbAsk_.open && !feedback_entry(fbAsk_.id)) fbAsk_.open = false;  // deleted, or the file replaced
+    const auto mark = [&](const std::string& name, const std::string& node) { helpNodes_.push_back({name, node}); };
+
+    if (fbAddOpen_) {
+        toolui::DialogProps props;
+        props.title = "editor.fb.addTitle"_k;
+        props.buttons = {{"ok", "editor.fb.add"_k, true}, {"cancel", "editor.fb.cancel"_k, false, true}};
+        props.layout.width = 560.0f;
+        const std::string dialog = ui.child_id("addDialog");
+        toolui::DialogResult result = toolui::dialog_begin(ui, "addDialog", props);
+        const auto& cats = feedback_categories();
+        const auto& sevs = feedback_severities();
+        const auto choose = [&](const char* key, Text name, const std::vector<std::string>& items, int& index) {
+            const std::vector<toolui::DropOption> options = options_of(items, false);
+            index = std::clamp(index, 0, static_cast<int>(items.size()) - 1);
+            toolui::DropDownProps drop;
+            drop.name = std::move(name);
+            drop.options = options;
+            drop.value = items[static_cast<std::size_t>(index)];
+            panel_note(ui, std::string(key) + "Label", drop.name, false, false);
+            mark(std::string("fb:add:") + key, ui.child_id(key));
+            const toolui::DropDownResult r = toolui::drop_down(ui, key, drop);
+            if (r.changed)
+                for (std::size_t i = 0; i < items.size(); ++i)
+                    if (items[i] == r.value) index = static_cast<int>(i);
+        };
+        choose("category", "editor.fb.category"_k, cats, fbNewCategory_);
+        choose("severity", "editor.fb.severity"_k, sevs, fbNewSeverity_);
+        const auto label = [&](const char* key, const Text& text) { panel_note(ui, key, text, false, false); };
+        label("titleLabel", "editor.fb.titleField"_k);
+        toolui::TextFieldProps title;
+        title.name = "editor.fb.titleField"_k;
+        title.value = fbNewTitle_;
+        title.reportsEdits = false;
+        mark("fb:add:title", ui.child_id("title"));
+        const toolui::TextFieldResult t = toolui::text_field(ui, "title", title);
+        if (t.changed) fbNewTitle_ = t.value;
+        result.submit = t.submitted;
+        const auto area = [&](const char* key, Text name, std::string& value, std::size_t rows) {
+            label((std::string(key) + "Label").c_str(), name);
+            toolui::TextAreaProps a;
+            a.name = std::move(name);
+            a.value = value;
+            a.rows = rows;
+            a.maxRows = rows + 2;
+            mark(std::string("fb:add:") + key, ui.child_id(key));
+            const toolui::TextAreaResult r = toolui::text_area(ui, key, a);
+            if (r.changed) value = r.value;
+        };
+        area("missing", "editor.fb.missing"_k, fbNewMissing_, 3);
+        area("workaround", "editor.fb.workaround"_k, fbNewWorkaround_, 2);
+        area("suggestion", "editor.fb.suggestion"_k, fbNewSuggestion_, 2);
+        if (!fbMessage_.empty()) {
+            mark("fb:add:message", ui.child_id("message"));
+            panel_note(ui, "message", literal_text(fbMessage_), true);
+        }
+        mark("fb:add:ok", dialog + "/buttons/ok");
+        mark("fb:add:cancel", dialog + "/buttons/cancel");
+        toolui::dialog_end(ui, props, result);
+
+        const auto clear = [&] {
+            fbNewTitle_.clear();
+            fbNewMissing_.clear();
+            fbNewWorkaround_.clear();
+            fbNewSuggestion_.clear();
+        };
+        if (result.chosen == "ok") {
+            std::string lacking;
+            const auto need = [&](const std::string& text, const char* name) {
+                if (!trim(text).empty()) return;
+                lacking += (lacking.empty() ? "" : ", ") + std::string(name);
+            };
+            need(fbNewTitle_, "the title");
+            need(fbNewMissing_, "what is missing");
+            need(fbNewWorkaround_, "the workaround");
+            if (!lacking.empty()) {
+                fbMessage_ = "Fill in " + lacking + " first.";
+            } else {
+                FeedbackInput in;
+                in.category = cats[static_cast<std::size_t>(fbNewCategory_)];
+                in.severity = sevs[static_cast<std::size_t>(fbNewSeverity_)];
+                in.title = std::string(trim(fbNewTitle_));
+                in.missing = std::string(trim(fbNewMissing_));
+                in.workaround = std::string(trim(fbNewWorkaround_));
+                in.suggestion = std::string(trim(fbNewSuggestion_));
+                in.reporter = Json::object({{"kind", "human"}, {"agent", "factoria-editor"}});
+                // The same check as feedback.report and `factoria feedback add`: a gap the engine already covers is not filed.
+                const ClaimResult claim =
+                    check_feedback_claim(ClaimInput{in.title, in.missing, in.suggestion}, &engine_->commands());
+                Result<FeedbackAddResult> r = make_error(claim.message(), claim.hint());
+                if (!claim.refused()) {
+                    // Under the lock the other writers take; this is the UI thread, so a busy lock is waited for 0.3 s at most.
+                    const ShareWaitCap shortWait(ui_lock_wait_sec());
+                    FeedbackFileLock lock(ui_share_env(), path);
+                    r = lock.held() ? add_feedback_entry_to_file(path, in, projectName_)
+                                    : Result<FeedbackAddResult>(make_error(lock.error(), "Try again in a moment."));
+                }
+                if (r) {
+                    fbMessage_ = (r->merged ? "Merged into " : "Added ") + r->id +
+                                 (r->merged ? " (occurrences " + std::to_string(r->occurrences) + ")" : "");
+                    fbSelected_ = r->id;
+                    clear();
+                    share_.tickAt = -10;
+                    feedbackMtime_ = INT64_MIN;
+                    feedbackPolled_ = -10;
+                    fbAddOpen_ = false;
+                } else {
+                    fbMessage_ = r.error().to_string();
+                }
+            }
+            wake_in(0.0, "panels");
+        } else if (result.chosen == "cancel") {  // Cancel or Escape: nothing is saved
+            clear();
+            fbMessage_.clear();
+            fbAddOpen_ = false;
+            wake_in(0.0, "panels");
+        }
+    }
+
+    if (fbAsk_.open && fbAsk_.status == "rejected") {
+        const std::string id = fbAsk_.id;
+        const int chars = text_chars(fbAsk_.reason);
+        const bool ready = !sanitize_status_reason(fbAsk_.reason).empty() && chars <= kFeedbackReasonMax;
+        toolui::DialogProps props;
+        props.title = "editor.fb.rejectTitle"_k;
+        props.message = literal_text(
+            id + ": why is this not a gap in the engine? The reason stays with the entry and shows in the table.");
+        toolui::DialogButton ok{"ok", "editor.fb.reject"_k, true};
+        ok.enabled = ready;
+        ok.reason = "editor.fb.needReason"_k;
+        props.buttons = {ok, {"cancel", "editor.fb.cancel"_k, false, true}};
+        props.layout.width = 480.0f;
+        const std::string dialog = ui.child_id("rejectDialog");
+        toolui::DialogResult result = toolui::dialog_begin(ui, "rejectDialog", props);
+        toolui::TextAreaProps a;
+        a.name = "editor.fb.rejectTitle"_k;
+        a.value = fbAsk_.reason;
+        a.rows = 4;
+        mark("fb:reason", ui.child_id("reason"));
+        const toolui::TextAreaResult typed = toolui::text_area(ui, "reason", a);
+        if (typed.changed) {
+            fbAsk_.reason = typed.value;
+            wake_in(0.0, "panels");  // the count and the button follow
+        }
+        panel_note(ui, "count",
+                   literal_text(std::to_string(chars) + " / " + std::to_string(kFeedbackReasonMax) + " characters"),
+                   chars > kFeedbackReasonMax, false);
+        if (!fbAsk_.error.empty()) panel_note(ui, "error", literal_text(fbAsk_.error), true);
+        mark("fb:reason:ok", dialog + "/buttons/ok");
+        mark("fb:reason:cancel", dialog + "/buttons/cancel");
+        toolui::dialog_end(ui, props, result);
+        if (result.chosen == "ok") {
+            const ShareWaitCap shortWait(
+                ui_lock_wait_sec());  // the UI thread never waits seconds for another program's lock
+            if (auto r = update_feedback_file(path, id, "rejected", "", "", fbAsk_.reason, "user"); !r) {
+                fbAsk_.error = feedback_busy_text(r.error());
+            } else {
+                fbAsk_.open = false;
+                notify(id + " is rejected: it moves to the archive next to " + engine_->project().feedbackFile + ".",
+                       0);
+                feedback_reload_soon();
+            }
+            wake_in(0.0, "panels");
+        } else if (result.chosen == "cancel") {
+            fbAsk_.open = false;
+            wake_in(0.0, "panels");
+        }
+    }
+
+    if (fbAsk_.open && fbAsk_.status == "delete") {
+        const std::string id = fbAsk_.id;
+        const Json* en = feedback_entry(id);
+        toolui::DialogProps props;
+        props.title = "editor.fb.deleteTitle"_k;
+        props.message = literal_text("Delete " + id + " \"" +
+                                     shown_text(en ? en->value("title", std::string()) : std::string(), kShownTitle) +
+                                     "\" for good? It is removed from " + engine_->project().feedbackFile +
+                                     " and its archive; that cannot be undone. Its id is not used again, and what was "
+                                     "already sent to the engine "
+                                     "developers stays with them.");
+        toolui::DialogButton ok{"ok", "editor.fb.delete"_k};
+        ok.danger = true;
+        props.buttons = {ok, {"cancel", "editor.fb.cancel"_k, false, true}};
+        props.layout.width = 480.0f;
+        const std::string dialog = ui.child_id("deleteDialog");
+        toolui::DialogResult result = toolui::dialog_begin(ui, "deleteDialog", props);
+        if (!fbAsk_.error.empty()) panel_note(ui, "error", literal_text(fbAsk_.error), true);
+        mark("fb:delete:ok", dialog + "/buttons/ok");
+        mark("fb:delete:cancel", dialog + "/buttons/cancel");
+        toolui::dialog_end(ui, props, result);
+        if (result.chosen == "ok") {
+            const ShareWaitCap shortWait(
+                ui_lock_wait_sec());  // the command takes the sharing lock; the UI thread never waits seconds for it
+            const CommandResult r = engine_->commands().call("feedback.delete", Json::object({{"id", id}}));
+            if (!r.ok) {
+                fbAsk_.error = command_error_text(r.error);
+            } else {
+                fbAsk_.open = false;
+                if (fbSelected_ == id) fbSelected_.clear();
+                if (fbView_->alone == id) fbView_->alone.clear();
+                notify("Deleted " + id + ".", 0);
+                feedback_reload_soon();
+            }
+            wake_in(0.0, "panels");
+        } else if (result.chosen == "cancel") {
+            fbAsk_.open = false;
+            wake_in(0.0, "panels");
+        }
+    }
 }
 
 void Editor::feedback_start_retrospective() {
@@ -350,25 +857,25 @@ void Editor::feedback_start_retrospective() {
     });
 }
 
-void Editor::feedback_apply_retrospective() {
+bool Editor::feedback_apply_retrospective() {
     auto job = fbRetro_;
     bool ok;
     Json result;
     std::string message, dir;
     {
         std::lock_guard<std::mutex> lock(job->mu);
-        if (!job->finished) return;
+        if (!job->finished) return false;
         job->finished = false;
         dir = job->dir;
         ok = job->ok;
         result = job->result;
         message = job->message;
     }
-    if (dir != projectDir_) return;  // another project is open now: this answer is about the one that was closed
+    if (dir != projectDir_) return false;  // another project is open now: this answer is about the one that was closed
     if (!ok) {
         fbMessage_ = message.rfind("cancelled", 0) == 0 ? "Retrospective stopped: nothing was filed."
                                                         : "Retrospective failed: " + message;
-        return;
+        return true;
     }
     std::string text = result.value("note", std::string());
     const double cost = result.value("costUsd", 0.0);
@@ -379,6 +886,7 @@ void Editor::feedback_apply_retrospective() {
     }
     fbMessage_ = text;
     if (!result.value("filed", Json::array()).empty()) feedback_reload_soon();
+    return true;
 }
 
 const Json* Editor::feedback_entry(const std::string& id) const {
@@ -397,383 +905,6 @@ void Editor::feedback_reload_soon() {
     feedbackPolled_ = -10;
     share_.tickAt = -10;
     share_.docStamp = INT64_MIN;
-}
-
-// The status of the entry (a combo; rejected asks for the reason first), Copy (the whole entry as JSON on the clipboard) and Delete
-// (a closed or developer-refused entry, after a confirmation).
-void Editor::draw_feedback_actions(const Json& en, const std::string& path) {
-    const std::string id = en.value("id", std::string());
-    const auto& st = feedback_statuses();
-    const std::string curStatus = en.value("status", "open");
-    int cur = 0;
-    for (size_t i = 0; i < st.size(); ++i)
-        if (st[i] == curStatus) cur = int(i);
-    ImGui::SetNextItemWidth(160);
-    if (combo_strings("status##detail", &cur, st, false,
-                      [this](const std::string& name) { at_track("feedback:status:item:" + name); }) &&
-        st[size_t(cur)] != curStatus) {
-        if (st[size_t(cur)] == "rejected") {
-            // A rejection says why: the reason is what the person (or the AI that filed it) reads in the table later.
-            fbAsk_ = FbAsk{id, "rejected", en.value("statusReason", std::string()), {}, true};
-            ImGui::OpenPopup("Reject this entry?###fb-reject");
-        } else {
-            const ShareWaitCap shortWait(
-                ui_lock_wait_sec());  // the UI thread never waits seconds for another program's lock
-            if (auto r = update_feedback_file(path, id, st[size_t(cur)], ""); !r) {
-                notify(feedback_busy_text(r.error()), 2);
-            } else if (st[size_t(cur)] != "open") {
-                notify(id + " is " + st[size_t(cur)] + ": it moves to the archive next to " +
-                           engine_->project().feedbackFile + ".",
-                       0);
-            }
-            feedback_reload_soon();
-        }
-    }
-    at_track("feedback:status");
-    ImGui::SetItemTooltip(
-        "Change the status of this entry (saved immediately). An entry that is not open moves to the archive file. "
-        "Rejected asks why first.");
-    ImGui::SameLine();
-    if (ImGui::Button("Copy")) {
-        ImGui::SetClipboardText(en.dump(2).c_str());
-        notify("Copied " + id + " to the clipboard.", 0);
-    }
-    at_track("feedback:copy");
-    ImGui::SetItemTooltip("Copy the whole entry (every field, as JSON) to the clipboard");
-    ImGui::SameLine();
-    std::string whyNot;
-    const bool deletable = feedback_entry_deletable(en, &whyNot);
-    ImGui::BeginDisabled(!deletable);
-    if (ImGui::Button("Delete")) {
-        fbAsk_ = FbAsk{id, "delete", {}, {}, true};
-        ImGui::OpenPopup("Delete this entry?###fb-delete");
-    }
-    at_track("feedback:delete", deletable);
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("%s", deletable ? "Delete this entry for good (asks first)" : whyNot.c_str());
-
-    // The reason of a rejection.
-    if (fbAsk_.open && fbAsk_.id == id && fbAsk_.status == "rejected") {
-        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        if (ImGui::BeginPopupModal("Reject this entry?###fb-reject", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
-            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30);
-            ImGui::TextWrapped(
-                "%s: why is this not a gap in the engine? The reason stays with the entry and shows in the table.",
-                id.c_str());
-            ImGui::PopTextWrapPos();
-            ImGui::InputTextMultiline("##fbreason", &fbAsk_.reason,
-                                      ImVec2(ImGui::GetFontSize() * 30, ImGui::GetTextLineHeight() * 4 + 8));
-            at_track("feedback:reason");
-            const int chars = text_chars(fbAsk_.reason);
-            ImGui::TextColored(chars > kFeedbackReasonMax ? ImVec4(1, 0.45f, 0.4f, 1) : ImVec4(0.6f, 0.6f, 0.6f, 1),
-                               "%d / %d characters", chars, kFeedbackReasonMax);
-            if (!fbAsk_.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", fbAsk_.error.c_str());
-            const bool ready = !sanitize_status_reason(fbAsk_.reason).empty() && chars <= kFeedbackReasonMax;
-            ImGui::BeginDisabled(!ready);
-            if (ImGui::Button("Reject", ImVec2(110, 0))) {
-                const ShareWaitCap shortWait(
-                    ui_lock_wait_sec());  // the UI thread never waits seconds for another program's lock
-                if (auto r = update_feedback_file(path, id, "rejected", "", "", fbAsk_.reason, "user"); !r) {
-                    fbAsk_.error = feedback_busy_text(r.error());
-                } else {
-                    fbAsk_.open = false;
-                    notify(id + " is rejected: it moves to the archive next to " + engine_->project().feedbackFile +
-                               ".",
-                           0);
-                    feedback_reload_soon();
-                    ImGui::CloseCurrentPopup();
-                }
-            }
-            at_track("feedback:reason:ok", ready);
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel", ImVec2(110, 0))) {
-                fbAsk_.open = false;
-                ImGui::CloseCurrentPopup();
-            }
-            at_track("feedback:reason:cancel");
-            ImGui::EndPopup();
-        } else if (!ImGui::IsPopupOpen("Reject this entry?###fb-reject")) {
-            fbAsk_.open = false;  // closed with Escape or by clicking away
-        }
-    }
-    // The confirmation of a delete.
-    if (fbAsk_.open && fbAsk_.id == id && fbAsk_.status == "delete") {
-        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        if (ImGui::BeginPopupModal("Delete this entry?###fb-delete", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
-            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30);
-            ImGui::TextWrapped("Delete %s \"%s\" for good? It is removed from %s and its archive; that cannot be "
-                               "undone. Its id is not used "
-                               "again, and what was already sent to the engine developers stays with them.",
-                               id.c_str(), en.value("title", "").c_str(), engine_->project().feedbackFile.c_str());
-            ImGui::PopTextWrapPos();
-            if (!fbAsk_.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", fbAsk_.error.c_str());
-            if (ImGui::Button("Delete", ImVec2(110, 0))) {
-                const ShareWaitCap shortWait(
-                    ui_lock_wait_sec());  // the command takes the sharing lock; the UI thread never waits seconds for it
-                const CommandResult r = engine_->commands().call("feedback.delete", Json::object({{"id", id}}));
-                if (!r.ok) {
-                    fbAsk_.error = command_error_text(r.error);
-                } else {
-                    fbAsk_.open = false;
-                    fbWindows_.erase(std::remove(fbWindows_.begin(), fbWindows_.end(), id), fbWindows_.end());
-                    if (fbSelected_ == id) fbSelected_.clear();
-                    notify("Deleted " + id + ".", 0);
-                    feedback_reload_soon();
-                    ImGui::CloseCurrentPopup();
-                }
-            }
-            at_track("feedback:delete:ok");
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel", ImVec2(110, 0))) {
-                fbAsk_.open = false;
-                ImGui::CloseCurrentPopup();
-            }
-            at_track("feedback:delete:cancel");
-            ImGui::EndPopup();
-        } else if (!ImGui::IsPopupOpen("Delete this entry?###fb-delete")) {
-            fbAsk_.open = false;
-        }
-    }
-}
-
-// One entry: what the panel's detail area and an entry's window both show. The window shows every field; the inline one the
-// ones a table row does not already tell.
-void Editor::draw_feedback_detail(const Json& en, const std::string& path, bool inWindow) {
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(ImVec4(0.6f, 0.8f, 1, 1), "%s  [%s]  x%d", en.value("title", "").c_str(),
-                       en.value("category", "").c_str(), en.value("occurrences", 1));
-    ImGui::PopTextWrapPos();
-    auto field = [&](const char* label, const std::string& v, const char* track = nullptr) {
-        if (v.empty()) return;
-        ImGui::TextDisabled("%s", label);
-        ImGui::TextWrapped("%s", v.c_str());
-        if (track) at_track(track);
-    };
-    auto list_field = [&](const char* label, const Json& arr) {
-        if (!arr.is_array() || arr.empty()) return;
-        std::string text;
-        for (const Json& v : arr)
-            text += std::string(text.empty() ? "" : "\n") + (v.is_string() ? v.get<std::string>() : v.dump());
-        field(label, text);
-    };
-    const std::string status = en.value("status", "open");
-    if (status != "open") {
-        ImGui::TextDisabled("status");
-        ImGui::SameLine();
-        ImGui::TextColored(status_color(status), "%s", status.c_str());
-        const std::string reason = en.value("statusReason", std::string());
-        if (!reason.empty()) {
-            ImGui::TextDisabled("%s by %s:", status.c_str(), status_author_text(en).c_str());
-            ImGui::TextWrapped("%s", reason.c_str());
-            at_track(inWindow ? "feedback:win:reason" : "feedback:reason:text");
-        }
-    }
-    field("missing", en.value("missing", ""));
-    field("workaround", en.value("workaround", ""));
-    if (inWindow) list_field("workaround files", en.value("workaroundFiles", Json::array()));
-    field("suggestion", en.value("suggestion", ""));
-    field("engine issue", en.value("engineIssue", ""));
-    if (inWindow) {
-        std::string line = en.value("severity", "") + " severity";
-        if (en.contains("effort")) line += ", " + en["effort"].dump() + " effort";
-        line += ", " + std::to_string(en.value("occurrences", 1)) +
-                (en.value("occurrences", 1) == 1 ? " occurrence" : " occurrences");
-        if (en.contains("date")) line += ", filed " + en.value("date", "");
-        if (en.contains("reviewed")) line += en.value("reviewed", false) ? ", reviewed" : ", not reviewed";
-        field("details", line);
-        if (en.contains("reporter") && en["reporter"].is_object()) field("reported by", en["reporter"].dump());
-        if (en.contains("notes") && en["notes"].is_array()) list_field("notes", en["notes"]);
-        if (en.contains("distinctFrom")) list_field("not the same as", en["distinctFrom"]);
-        if (en.contains("claimCheck")) field("claim check", en.value("claimCheck", ""));
-        if (en.contains("share") && en["share"].is_object()) {
-            const ShareFields sf = ShareFields::from_entry(en);
-            field("share text: title", sf.title);
-            field("share text: missing", sf.missing);
-            field("share text: suggestion", sf.suggestion);
-            field("share text: workaround", sf.workaround);
-        }
-        if (en.contains("remote") && en["remote"].is_object()) field("remote", en["remote"].dump());
-    }
-    {
-        const ShareColumn c = share_column(en);
-        ImGui::TextDisabled("share:");
-        ImGui::SameLine();
-        draw_feedback_share_cell(en, inWindow ? "feedback:win:share" : "feedback:share:state");
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("%s", c.tooltip.c_str());
-        ImGui::PopTextWrapPos();
-    }
-    // The window has them at its top, where a short window still shows them; an entry that has a window does not show them twice
-    // (a popup belongs to the window that opened it).
-    if (!inWindow) {
-        const std::string id = en.value("id", std::string());
-        if (std::find(fbWindows_.begin(), fbWindows_.end(), id) == fbWindows_.end())
-            draw_feedback_actions(en, path);
-        else
-            ImGui::TextDisabled("This entry is open in its own window.");
-    }
-}
-
-// The detail windows: one per entry the person opened with a double click. Each is an ordinary floating window (move, resize,
-// scroll); the text wraps to its width. A window whose entry is gone (deleted, or the file replaced) closes by itself.
-void Editor::draw_feedback_windows() {
-    if (!engine_) return;
-    const std::string path = fs::join(projectDir_, engine_->project().feedbackFile);
-    const ImVec2 display = ImGui::GetIO().DisplaySize;
-    for (size_t i = 0; i < fbWindows_.size();) {
-        const std::string id = fbWindows_[i];
-        const Json* entry = feedback_entry(id);
-        if (!entry) {
-            fbWindows_.erase(fbWindows_.begin() + std::ptrdiff_t(i));
-            continue;
-        }
-        const Json en = *entry;  // a copy: a button below may rewrite the files and reload the documents
-        bool open = true;
-        const std::string title = "Feedback " + id + "###fbwin-" + id;
-        const float step = 28.0f * float(i % 6);
-        ImGui::SetNextWindowSize(ImVec2(std::min(560.0f, display.x - 40.0f), std::min(440.0f, display.y - 80.0f)),
-                                 ImGuiCond_Appearing);
-        ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f - 280.0f + step, display.y * 0.3f + step), ImGuiCond_Appearing);
-        ImGui::SetNextWindowSizeConstraints(ImVec2(300, 200), ImVec2(FLT_MAX, FLT_MAX));
-        if (ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings)) {
-            at_track("feedback:win:" + id);
-            draw_feedback_actions(en, path);
-            ImGui::SameLine();
-            if (ImGui::Button("Close")) open = false;
-            at_track("feedback:win:close");
-            ImGui::SetItemTooltip("Close this window");
-            ImGui::Separator();
-            draw_feedback_detail(en, path, true);
-        }
-        ImGui::End();
-        if (!open) {
-            fbWindows_.erase(fbWindows_.begin() + std::ptrdiff_t(i));
-            if (fbAsk_.open && fbAsk_.id == id) fbAsk_.open = false;
-            continue;
-        }
-        ++i;
-    }
-}
-
-// The Add feedback window: the gap in the person's own words. Nothing about sharing is asked here: Send feedback makes the text that
-// leaves (or an AI that reports already wrote one), and shows it before it goes.
-void Editor::draw_feedback_add_window() {
-    const char* id = "Add feedback###fb-add";
-    if (!fbAddOpen_) return;
-    if (!ImGui::IsPopupOpen(id)) ImGui::OpenPopup(id);
-    const ImVec2 display = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(std::min(560.0f, display.x - 40.0f), 0), ImGuiCond_Appearing);
-    bool open = true;
-    if (!ImGui::BeginPopupModal(id, &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
-        if (!ImGui::IsPopupOpen(id)) fbAddOpen_ = false;
-        return;
-    }
-    const std::string path = fs::join(projectDir_, engine_->project().feedbackFile);
-    const auto& cats = feedback_categories();
-    const auto& sevs = feedback_severities();
-    const float comboW = 200.0f;
-    ImGui::SetNextItemWidth(comboW);
-    combo_strings("category", &fbNewCategory_, cats, false);
-    at_track("add:category");
-    ImGui::SetNextItemWidth(comboW);
-    combo_strings("severity", &fbNewSeverity_, sevs, false);
-    at_track("add:severity");
-    const float w = 520.0f;
-    ImGui::TextUnformatted("Title (short, specific)");
-    ImGui::SetNextItemWidth(w);
-    ImGui::InputText("##nt", &fbNewTitle_);
-    at_track("add:title");
-    ImGui::TextUnformatted("What is missing?");
-    ImGui::InputTextMultiline("##nm", &fbNewMissing_, ImVec2(w, ImGui::GetTextLineHeight() * 4 + 8));
-    at_track("add:missing");
-    ImGui::TextUnformatted("Workaround you used");
-    ImGui::InputTextMultiline("##nw", &fbNewWorkaround_, ImVec2(w, ImGui::GetTextLineHeight() * 3 + 8));
-    at_track("add:workaround");
-    ImGui::TextUnformatted("Suggested engine change (optional)");
-    ImGui::InputTextMultiline("##ns", &fbNewSuggestion_, ImVec2(w, ImGui::GetTextLineHeight() * 3 + 8));
-    at_track("add:suggestion");
-    if (!fbMessage_.empty()) {
-        ImGui::PushTextWrapPos(w);
-        ImGui::TextColored(ImVec4(1, 0.7f, 0.4f, 1), "%s", fbMessage_.c_str());
-        ImGui::PopTextWrapPos();
-        at_track("add:message");
-    }
-    bool added = false;
-    auto close_form = [&] {
-        fbNewTitle_.clear();
-        fbNewMissing_.clear();
-        fbNewWorkaround_.clear();
-        fbNewSuggestion_.clear();
-    };
-    if (ImGui::Button("Add", ImVec2(110, 0))) {
-        std::string lacking;
-        auto need = [&](const std::string& text, const char* name) {
-            if (!trim(text).empty()) return;
-            lacking += (lacking.empty() ? "" : ", ") + std::string(name);
-        };
-        need(fbNewTitle_, "the title");
-        need(fbNewMissing_, "what is missing");
-        need(fbNewWorkaround_, "the workaround");
-        if (!lacking.empty()) {
-            fbMessage_ = "Fill in " + lacking + " first.";
-        } else {
-            FeedbackInput in;
-            in.category = cats[size_t(std::clamp(fbNewCategory_, 0, int(cats.size()) - 1))];
-            in.severity = sevs[size_t(std::clamp(fbNewSeverity_, 0, int(sevs.size()) - 1))];
-            in.title = std::string(trim(fbNewTitle_));
-            in.missing = std::string(trim(fbNewMissing_));
-            in.workaround = std::string(trim(fbNewWorkaround_));
-            in.suggestion = std::string(trim(fbNewSuggestion_));
-            in.reporter = Json::object({{"kind", "human"}, {"agent", "factoria-editor"}});
-            // The same check as feedback.report and `factoria feedback add`: a gap the engine already covers is not filed.
-            const ClaimResult claim =
-                check_feedback_claim(ClaimInput{in.title, in.missing, in.suggestion}, &engine_->commands());
-            Result<FeedbackAddResult> r = make_error(claim.message(), claim.hint());
-            if (!claim.refused()) {
-                // Under the lock the other writers take; this is the UI thread, so a busy lock is waited for 0.3 s at most.
-                const ShareWaitCap shortWait(ui_lock_wait_sec());
-                FeedbackFileLock lock(ui_share_env(), path);
-                r = lock.held() ? add_feedback_entry_to_file(path, in, projectName_)
-                                : Result<FeedbackAddResult>(make_error(lock.error(), "Try again in a moment."));
-            }
-            if (r) {
-                fbMessage_ = (r->merged ? "Merged into " : "Added ") + r->id +
-                             (r->merged ? " (occurrences " + std::to_string(r->occurrences) + ")" : "");
-                fbSelected_ = r->id;
-                close_form();
-                share_.tickAt = -10;
-                feedbackMtime_ = INT64_MIN;
-                feedbackPolled_ = -10;
-                open = false;
-                added = true;
-            } else {
-                fbMessage_ = r.error().to_string();
-            }
-        }
-    }
-    at_track("add:ok");
-    ImGui::SetItemTooltip("Save this entry in %s", engine_->project().feedbackFile.c_str());
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel", ImVec2(110, 0))) {
-        close_form();
-        fbMessage_.clear();
-        open = false;
-    }
-    at_track("add:cancel");
-    ImGui::SetItemTooltip("Close this window without saving anything");
-    if (!open) {
-        if (!added) {  // Cancel or the window's X: nothing is saved
-            close_form();
-            fbMessage_.clear();
-        }
-        fbAddOpen_ = false;
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndPopup();
 }
 
 }  // namespace fa::editor

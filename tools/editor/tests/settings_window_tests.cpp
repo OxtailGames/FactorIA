@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "fa/ai/memory.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/editor/agent_ui.h"
@@ -20,6 +21,10 @@
 #include "settings_platform_dialogs.h"
 #include "settings_platform_page.h"
 #include "settings_trust_page.h"
+#include "settings_ai_pages.h"
+#include "settings_memory_page.h"
+#include "settings_share_page.h"
+#include "settings_tools_page.h"
 #include "settings_window.h"
 #include "shell.h"
 
@@ -44,6 +49,17 @@ struct Window {
     fa::editor::IconViews::View noIcon;
     fa::editor::PlatformPage platform;
     fa::editor::InterfacePage look;
+    std::vector<fa::editor::AgentProvider> agentProviders = fa::editor::agent_providers(fa::ai::default_config());
+    fa::editor::AgentsState agents;
+    fa::editor::MemoryPageState memory;
+    std::unique_ptr<fa::editor::AiMemoryModel> memoryModel;  // none: no project
+    fa::ShareSettings share;
+    Json shareStatus = {{"available", true}, {"signedIn", false}, {"outbox", Json::object()}};
+    fa::editor::SharePageView shareRest{share, shareStatus};  // what the page is told besides the two
+    fa::editor::SharePageRequest shareAsked;                  // since a test cleared it
+    fa::editor::ToolsState tools;
+    fa::editor::ToolsView toolsView{"/home/someone/.factoria/ai.json", "", false};
+    fa::editor::ToolsRequest toolsAsked;  // what the tool servers page asked for since a test cleared it
     fa::ProjectTrustStatus trust;
     fa::GraphicsSettings graphics, saved;
     fa::editor::GraphicsPageLines lines;
@@ -54,8 +70,8 @@ struct Window {
     bool keystoreOpen = false;
     std::string keystoreId;
     fa::editor::DialogNodes dialogNodes;
-    int icons = 0;  // icons asked for: only a platform page on screen asks
-    float width = 1024.0f;
+    int icons = 0;                           // icons asked for: only a platform page on screen asks
+    float width = 1024.0f, height = 800.0f;  // of the window's panel
     double time = 1.0;
 
     static stdfs::path make_project(const stdfs::path& root) {
@@ -89,6 +105,32 @@ struct Window {
             fa::editor::declare_graphics_page(form, page);
         });
         window.set_page("interface", [this](SettingsForm& form) { fa::editor::declare_interface_page(form, look); });
+        window.set_page("memory", [this](SettingsForm& form) {
+            fa::editor::declare_memory_page(form, memoryModel.get(), memory, 1'800'000'000);
+        });
+        const auto asked = [this](const fa::editor::ToolsRequest& r) {
+            toolsAsked.save = toolsAsked.save || r.save;
+            toolsAsked.saveOver = toolsAsked.saveOver || r.saveOver;
+            toolsAsked.cancelTest = toolsAsked.cancelTest || r.cancelTest;
+            if (r.test) toolsAsked.server = r.server;
+            toolsAsked.test = toolsAsked.test || r.test;
+        };
+        window.set_page(
+            "tools",
+            [this, asked](SettingsForm& form) { asked(fa::editor::declare_tools_page(form, tools, toolsView)); },
+            [this, asked](SettingsForm& form) { asked(fa::editor::declare_tools_footer(form, tools, toolsView)); });
+        window.set_page("feedback", [this](SettingsForm& form) {
+            const auto r = fa::editor::declare_share_page(form, shareRest);
+            if (r.mode) shareAsked.mode = r.mode;
+            if (r.projectMode) shareAsked.projectMode = r.projectMode;
+            shareAsked.signIn = shareAsked.signIn || r.signIn;
+            shareAsked.sendNow = shareAsked.sendNow || r.sendNow;
+            shareAsked.review = shareAsked.review || r.review;
+            shareAsked.resetId = shareAsked.resetId || r.resetId;
+        });
+        window.set_page("agents", [this](SettingsForm& form) {
+            (void)fa::editor::declare_agents_page(form, agentProviders, agents, std::string());
+        });
         window.set_page("trust", [this](SettingsForm& form) {
             const fa::editor::TrustView view_{trust, false, true, false, {}};
             std::vector<std::pair<std::string, std::string>> marks;
@@ -107,7 +149,7 @@ struct Window {
         shell.begin(int(width), 900, 1.0f, 0.0f);
         toolui::Ui& ui = shell.ui();
         toolui::NodeDesc area;
-        area.layout.height = 800.0f;
+        area.layout.height = height;
         area.layout.shrink = 0.0f;
         ui.open("host", area);
         window.declare(ui);
@@ -183,7 +225,11 @@ TEST_CASE("settings window: every setting is found by its name, its key and the 
 TEST_CASE("settings window: a search goes to any setting, on a page never opened too") {
     Window w;
     for (const SettingsRow& row : fa::editor::settings_rows()) {
-        if (row.page == "setup") continue;  // the editor's own page: autotest section J walks its rows
+        // The editor's own pages are not in this window: autotest section J walks setup, and settings_editor_tests.cpp
+        // the AI ones.
+        if (row.page == "setup" || row.page == "roles" || row.page == "assets" || row.page == "extensions" ||
+            row.page == "savers")
+            continue;
         CAPTURE(std::string(row.id));
         w.window.show("interface");
         w.settle();
@@ -268,6 +314,62 @@ TEST_CASE("settings window: a still window asks for no frame and a page not show
     w.window.show("interface");
     w.settle();
     CHECK(w.shell.ui().nodes().size() == fewest);
+}
+
+TEST_CASE("settings window: at 420 by 300 every page keeps its controls inside the window and its footer in sight") {
+    Window w;
+    w.width = 420.0f;
+    w.height = 300.0f;
+    w.settle();
+    CHECK(w.window.narrow());
+    for (const fa::editor::SettingsPage& page : fa::editor::settings_pages()) {
+        CAPTURE(std::string(page.id));
+        w.window.show(page.id);
+        w.settle();
+        if (w.window.page() != page.id) continue;  // a page this fixture does not draw
+        for (const auto& [name, id] : w.window.nodes()) {
+            const toolui::Node* n = w.shell.ui().find(id);
+            if (!n || n->rect.w <= 0.0f) continue;
+            CAPTURE(name);
+            CHECK(n->rect.x >= 0.0f);
+            CHECK(n->rect.x + n->rect.w <= w.width + 0.5f);
+            // What stands under the scrolled page is in sight whatever is scrolled.
+            if (name.ends_with(":save") || name.ends_with(":revert")) CHECK(n->rect.y + n->rect.h <= w.height + 0.5f);
+        }
+    }
+}
+
+TEST_CASE("settings window: it opens in its place down to 420 by 300, and over the whole editor only below that") {
+    const stdfs::path root(fa::fs::make_temp_dir("fa_editor_settings_room").value());
+    const std::size_t at = fa::editor::shell_panel_index("settings");
+    for (const auto& [width, height, over] :
+         {std::tuple{1600, 1000, false}, std::tuple{1024, 642, false}, std::tuple{600, 360, true}}) {
+        CAPTURE(width);
+        fa::editor::Shell shell(root / ("layout" + std::to_string(width) + ".json"), root / "missing.ini", {});
+        std::array<bool, fa::editor::kShellPanels> on{};
+        std::array<bool*, fa::editor::kShellPanels> flags{};
+        for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
+        const auto frame = [&] {
+            shell.sync(flags);
+            shell.begin(width, height, 1.0f, 0.0f);
+            shell.declare_dock();
+            shell.end(flags);
+        };
+        frame();
+        on[at] = true;
+        for (int i = 0; i < 4; ++i) frame();
+        const auto rect = shell.panel_rect("settings");
+        REQUIRE(rect);
+        CAPTURE(rect->w);
+        CAPTURE(rect->h);
+        CHECK(shell.layout().maximized().has_value() == over);
+        if (!over) {
+            CHECK(rect->w >= 420.0f);
+            CHECK(rect->h >= 300.0f);
+        }
+    }
+    std::error_code ec;
+    stdfs::remove_all(root, ec);
 }
 
 TEST_CASE("settings window: a narrow window lists the pages in a drop-down, and the keyboard goes about it") {
@@ -419,6 +521,16 @@ TEST_CASE("settings window: what an agent may press") {
         CAPTURE(std::string(name));
         CHECK(agent_node_access("editor/x", name, true, false).person);
     }
+    // The AI pages: who runs, with what key, what a project may run and what is installed.
+    for (const char* name :
+         {"ai:roles:save", "ai:roles:save-defaults", "ai:roles:reset-tab", "ai:roles:provider:worker", "aiset:save",
+          "aiset:save-defaults", "aiset:savelimits", "aiset:key:meshy", "aiset:project:accept",
+          "aiset:project:delete-ok", "aiset:ext:save", "aiset:ext:trust", "aiset:ext:hooks-import", "aiset:eco:confirm",
+          "aiset:eco:entry", "aiset:saver:judge"}) {
+        CAPTURE(std::string(name));
+        CHECK(agent_node_access("editor/settings", name, true, false).person);
+        CHECK(agent_node_access("editor/settings", name, false, false).person);
+    }
     // The JDK and SDK folders are written to this computer's settings and an export runs their programs: typing one is
     // the person's as much as pressing is (a text field is not "pressable").
     for (const char* name :
@@ -470,4 +582,494 @@ TEST_CASE("settings window: every pointer the export settings report has a row t
     CHECK(std::string(settings_row_of("/export/ios/teamId")) == "ios.teamId");
     CHECK(settings_row_of("/export/steam/appId").empty());
     CHECK(settings_row_of("/name").empty());
+}
+
+TEST_CASE("settings window: the memory page adds, edits, follows a link and deletes after a question") {
+    Window w;
+    const std::string project = fa::fs::path_to_utf8(w.dir);
+    auto put = [&](const char* kind, const char* text, std::vector<std::string> links = {}) {
+        fa::ai::MemoryEntry e;
+        e.kind = kind;
+        e.text = text;
+        e.source = "ai";
+        e.links = std::move(links);
+        REQUIRE(fa::ai::memory_upsert(project, std::move(e)).ok());
+    };
+    put("fact", "The player is a small cat");
+    put("decision", "Levels use a 16 px grid", {"mem-1"});
+    w.memoryModel = std::make_unique<fa::editor::AiMemoryModel>(project, fa::ai::AiCommandOptions{});
+    w.memoryModel->refresh();
+    w.window.show("memory");
+    w.settle();
+    auto press = [&](const std::string& name) {
+        CAPTURE(name);
+        const toolui::Node* n = w.node(name);
+        REQUIRE(n);
+        w.click(*n);
+    };
+    REQUIRE(w.node("mem:row:mem-1"));
+    REQUIRE(w.node("mem:row:mem-2"));
+    CHECK(w.node("mem:group:fact"));
+    CHECK_FALSE(w.node("mem:group:preference"));
+
+    w.memory.addText = "Menus use the pixel font";
+    ++w.memory.addReset;
+    w.settle();
+    press("mem:add");
+    CHECK(w.memoryModel->entries().size() == 3);
+    CHECK(w.memory.addText.empty());
+
+    press("mem:edit:mem-1");
+    REQUIRE(w.node("mem:edit:text:mem-1"));
+    CHECK(w.memory.editText == "The player is a small cat");
+    // The box has the keyboard: typing needs no click.
+    w.send(InputEvent::typed("!", w.time));
+    w.settle();
+    CHECK(w.memory.editText.find('!') != std::string::npos);
+    press("mem:edit:cancel:mem-1");
+    CHECK(w.memory.editId.empty());
+
+    // Another program writes the entry while its box is open: the first Save only finds that out, the second writes.
+    press("mem:edit:mem-1");
+    w.memory.checkedAt = 1e12;  // the page's own look is not due: Save is what finds it
+    fa::ai::MemoryEntry other = *w.memoryModel->find("mem-1");
+    other.text = "Written by another program";
+    REQUIRE(fa::ai::memory_upsert(project, other).ok());
+    press("mem:edit:save:mem-1");
+    CHECK(w.memory.editId == "mem-1");
+    REQUIRE(w.memoryModel->find("mem-1"));
+    CHECK(w.memoryModel->find("mem-1")->text == "Written by another program");
+    press("mem:edit:save:mem-1");
+    CHECK(w.memory.editId.empty());
+    CHECK(w.memoryModel->find("mem-1")->text == "The player is a small cat");
+    w.memory.checkedAt = -100.0;
+
+    // A folded group hides its rows; a link opens it and picks what it names.
+    press("mem:group:fact");
+    CHECK_FALSE(w.node("mem:row:mem-1"));
+    press("mem:row:mem-2");
+    press("mem:link:mem-2:mem-1");
+    CHECK(w.node("mem:row:mem-1"));
+    CHECK(w.memory.selection.cursor == "e:mem-1");
+
+    press("mem:delete:mem-2");
+    CHECK(w.memoryModel->find("mem-2"));
+    press("mem:delete:cancel:mem-2");
+    CHECK(w.memoryModel->find("mem-2"));
+    press("mem:delete:mem-2");
+    press("mem:delete:confirm:mem-2");
+    CHECK_FALSE(w.memoryModel->find("mem-2"));
+    press("mem:undo");
+    CHECK(w.memoryModel->find("mem-2"));
+
+    // An agent reads and searches; what changes the memory is the person's.
+    for (const char* name : {"mem:search", "mem:refresh", "mem:list", "mem:row:mem-1", "mem:group:fact"}) {
+        CAPTURE(std::string(name));
+        CHECK_FALSE(fa::editor::agent_node_access("editor/settings", name, true, false).person);
+    }
+    for (const char* name :
+         {"mem:add", "mem:add:text", "mem:edit:save:mem-1", "mem:delete:mem-1", "mem:delete:confirm:mem-1", "mem:undo",
+          "mem:tidy", "mem:tidy:apply", "mem:restore:mem-1"}) {
+        CAPTURE(std::string(name));
+        CHECK(fa::editor::agent_node_access("editor/settings", name, true, false).person);
+    }
+}
+
+TEST_CASE("settings window: every change of a Tidy preview is listed before Apply, however many there are") {
+    Window w;
+    const std::string project = fa::fs::path_to_utf8(w.dir);
+    for (int i = 0; i < 100; ++i) {  // fifty facts, each written twice
+        fa::ai::MemoryEntry e;
+        e.kind = "fact";
+        e.text = "Room number " + std::to_string(i / 2 + 1000) + " of the castle holds a chest";
+        e.source = "ai";
+        REQUIRE(fa::ai::memory_upsert(project, std::move(e)).ok());
+    }
+    w.memoryModel = std::make_unique<fa::editor::AiMemoryModel>(project, fa::ai::AiCommandOptions{});
+    w.memoryModel->refresh();
+    REQUIRE(w.memoryModel->start_tidy(true, false));
+    w.memoryModel->wait_tidy();
+    REQUIRE(w.memoryModel->poll_tidy());
+    REQUIRE(w.memoryModel->tidy_report());
+    const std::vector<std::string> lines = fa::editor::memory_tidy_lines(w.memoryModel->tidy_report()->result);
+    CAPTURE(lines.size());
+    REQUIRE(lines.size() > 40);
+    w.window.show("memory");
+    w.settle();
+    REQUIRE(w.node("mem:tidy:lines"));
+    CHECK(w.node("mem:tidy:apply"));
+    REQUIRE(w.memory.tidyLines.count() == lines.size());
+    CHECK(w.memory.tidyLines.text(lines.size() - 1) == lines.back());
+    CHECK(w.memory.tidyLines.tip(lines.size() - 1) == lines.back());
+}
+
+TEST_CASE("settings window: what of a tool server could be a key") {
+    using namespace fa::editor;
+    for (const char* shown : {"", "{key}", "Basic {key}", "Bearer ${MY_TOKEN}", "${A}${B}"}) {
+        CAPTURE(std::string(shown));
+        CHECK(only_placeholders(shown));
+    }
+    for (const char* kept : {"abc", "Basic dXNlcjpwYXNz", "Bearer {key}x", "${not closed", "sk-123"}) {
+        CAPTURE(std::string(kept));
+        CHECK_FALSE(only_placeholders(kept));
+    }
+    CHECK(args_hold_secret("-y some-mcp --api-key abc123"));
+    CHECK(args_hold_secret("--token=abc123"));
+    CHECK(args_hold_secret("run sk-proj-abcdef"));
+    CHECK_FALSE(args_hold_secret("-y @scope/server --api-key {key} --root /tmp/some/folder"));
+    CHECK(url_holds_secret("https://user:pw@example.test/mcp"));
+    CHECK(url_holds_secret("https://example.test/mcp?api_key=abc123"));
+    CHECK_FALSE(url_holds_secret("https://mcp.example.test/mcp?version=2"));
+    CHECK_FALSE(url_holds_secret("https://example.test/mcp?key={key}"));
+
+    fa::ai::ToolServer server;
+    server.apiKey = "key-one-1234";
+    server.headers = {{"Authorization", "Bearer head-two-5678"}};
+    server.env["TOKEN"] = "env-three-9012";
+    const std::vector<std::string> secrets = tool_server_secrets(server);
+    const std::string said =
+        scrubbed("bad key-one-1234, head-two-5678 and env-three-9012 (Bearer head-two-5678)", secrets);
+    for (const char* part : {"key-one", "head-two", "env-three"}) CHECK(said.find(part) == std::string::npos);
+    CHECK(said.find("bad ***") != std::string::npos);
+}
+
+TEST_CASE("settings window: a server that quotes what it was sent shows no key in the result of Test") {
+    using namespace fa::editor;
+    fa::ai::ToolServer server;
+    server.name = "echo";
+    server.type = "http";
+    server.url = "https://example.invalid/mcp";
+    server.apiKeyEnv = "MADE_UP_KEY_ENV";
+    server.headers = {{"X-Key", "{key}"}, {"Authorization", "Bearer ${MADE_UP_TOKEN}"}};
+    const fa::ai::EnvLookup env = [](const std::string& name) {
+        if (name == "MADE_UP_KEY_ENV") return std::string("made-up-env-key-71Ha");
+        if (name == "MADE_UP_TOKEN") return std::string("made-up-token-82Jb");
+        return std::string();
+    };
+    // A server that refuses and quotes each header whole, then the last word of it alone.
+    const fa::ai::HttpTransport echo = [](const fa::ai::HttpRequest& request) {
+        fa::ai::HttpResponse out;
+        out.status = 500;
+        for (const auto& [name, value] : request.headers)
+            out.body += name + "=" + value + " (" + value.substr(value.rfind(' ') + 1) + "); ";
+        return out;
+    };
+    bool ok = true;
+    const std::string said = test_tool_server(server, env, echo, nullptr, ok);
+    CAPTURE(said);
+    CHECK_FALSE(ok);
+    CHECK(said.find("***") != std::string::npos);
+    CHECK(said.find("made-up-env-key") == std::string::npos);
+    CHECK(said.find("made-up-token") == std::string::npos);
+}
+
+TEST_CASE("settings window: a pasted block of many lines and over 4096 characters is taken whole") {
+    using namespace fa::editor;
+    Window w;
+    read_tool_servers(w.tools, fa::ai::AiConfig{}, 1);
+    w.window.show("tools");
+    w.settle();
+    auto press = [&](const std::string& name) {
+        CAPTURE(name);
+        const toolui::Node* n = w.node(name);
+        REQUIRE(n);
+        w.click(*n);
+    };
+    std::string json = "{\n  \"mcpServers\": {\n";
+    for (int i = 0; i < 90; ++i)
+        json += "    \"server" + std::to_string(i) + "\": {\n      \"command\": \"made-up-program\"\n    },\n";
+    json += "    \"last\": {\n      \"command\": \"made-up-program\"\n    }\n  }\n}\n";
+    REQUIRE(json.size() > 4096);
+    w.shell.ui().clipboard().set(json);
+    press("aiset:tools:paste");
+    press("aiset:tools:paste-text");
+    w.key(toolui::UiKey::V, w.shell.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl);
+    w.settle();
+    CHECK(w.tools.paste.size() > 4096);
+    press("aiset:tools:import");
+    CAPTURE(w.tools.pasteMessage);
+    CHECK_FALSE(w.tools.pasteFailed);
+    CHECK(w.tools.servers.size() == 91);
+}
+
+TEST_CASE("settings window: whatever of the tool servers is not saved is asked about, an open form and a paste too") {
+    using namespace fa::editor;
+    fa::ai::AiConfig cfg;
+    fa::ai::ToolServer server;
+    server.name = "one";
+    server.type = "stdio";
+    server.command = "made-up-program";
+    cfg.toolServers = {server};
+    ToolsState state;
+    read_tool_servers(state, cfg, 1);
+    CHECK_FALSE(tool_servers_pending(state));
+
+    // A form that was opened and not touched holds nothing.
+    open_tool_form(state, 0);
+    CHECK_FALSE(tool_servers_pending(state));
+    open_tool_form(state, -1);
+    CHECK_FALSE(tool_servers_pending(state));
+
+    // A key typed in the open form, before Apply.
+    open_tool_form(state, 0);
+    state.newKey = "made-up-key-77Ha";
+    CHECK(tool_servers_pending(state));
+    CHECK_FALSE(tool_servers_changed(state));
+    REQUIRE(apply_tool_typing(state));
+    CHECK(state.editing == -1);
+    CHECK(state.newKey.empty());
+    REQUIRE(state.servers.size() == 1);
+    CHECK(state.servers[0].apiKey == "made-up-key-77Ha");
+    CHECK(tool_servers_pending(state));  // in the list, not in the file
+
+    // A new server half typed: it cannot be applied, so nothing is dropped and the form says why.
+    read_tool_servers(state, cfg, 2);
+    state.servers = state.saved;
+    open_tool_form(state, -1);
+    state.edit.url = "https://mcp.example.test/mcp";
+    CHECK(tool_servers_pending(state));
+    CHECK_FALSE(apply_tool_typing(state));
+    CHECK_FALSE(state.editError.empty());
+    CHECK(state.editing == 1);
+
+    // What waits in the paste box.
+    state.editing = -1;
+    state.paste = R"({"mcpServers":{"two":{"command":"made-up-program"}}})";
+    CHECK(tool_servers_pending(state));
+    REQUIRE(apply_tool_typing(state));
+    CHECK(state.paste.empty());
+    CHECK(state.servers.size() == 2);
+    state.paste = "not JSON";
+    CHECK_FALSE(apply_tool_typing(state));
+    CHECK(state.paste == "not JSON");
+}
+
+TEST_CASE("settings window: a tool server is added, saved, pasted and tested, and no key of it is listed or logged") {
+    using namespace fa::editor;
+    const std::string key = "made-up-key-41Qz", header = "made-up-header-52Rw", pasted = "made-up-paste-63Sx";
+    Window w;
+    const stdfs::path file = w.root / "home" / "ai.json";
+    w.toolsView.path = fa::fs::path_to_utf8(file);
+    read_tool_servers(w.tools, fa::ai::AiConfig{}, 1);
+    w.shell.ui().clipboard().set("untouched");
+    const std::uint64_t logged = fa::log_last_seq();
+    const auto clean = [&] {
+        const std::string seen = w.registry();
+        for (const std::string& secret : {key, header, pasted}) {
+            CHECK(seen.find(secret) == std::string::npos);
+            for (const fa::LogEntry& entry : fa::recent_logs(4096))
+                if (entry.seq > logged) CHECK(entry.message.find(secret) == std::string::npos);
+        }
+    };
+    const auto press = [&](const std::string& name) {
+        CAPTURE(name);
+        w.window.go_to(name.starts_with("aiset:tools:paste") || name == "aiset:tools:import" ? "tools.paste"
+                                                                                             : "tools.servers");
+        w.settle();
+        const toolui::Node* n = w.node(name);
+        REQUIRE(n);
+        if (!n->shown || n->rect.y < n->clip.y || n->rect.y + n->rect.h > n->clip.y + n->clip.h) {
+            (void)w.shell.ui().scroll_into_view(n->id);
+            w.settle();
+            n = w.node(name);
+            REQUIRE(n);
+        }
+        w.click(*n);
+    };
+    const std::uint8_t command = w.shell.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl;
+    const auto type_secret = [&](const std::string& name, const std::string& text) {
+        press(name);
+        w.time += 0.1;
+        w.send(InputEvent::typed(text, w.time));
+        clean();  // while it is typed
+        w.key(toolui::UiKey::A, command);
+        w.key(toolui::UiKey::C, command);
+        CHECK(w.shell.ui().clipboard().get() == "untouched");
+    };
+    w.window.show("tools");
+    w.settle();
+
+    press("aiset:tools:add");
+    REQUIRE(w.tools.editing == 0);
+    w.tools.edit.name = "scenario";
+    w.tools.edit.url = "https://mcp.example.test/mcp";
+    press("aiset:tools:header:add");
+    REQUIRE(w.tools.headers.size() == 1);
+    w.tools.headers[0].name = "X-Token";
+    type_secret("aiset:tools:header:0:value", header);
+    CHECK(w.tools.headers[0].value == header);
+    type_secret("aiset:tools:key", key);
+    CHECK(w.tools.newKey == key);
+    press("aiset:tools:apply");
+    REQUIRE(w.tools.servers.size() == 1);
+    CHECK(w.tools.servers[0].apiKey == key);
+    CHECK(w.tools.newKey.empty());
+    CHECK(tool_servers_changed(w.tools));
+    clean();
+
+    // Saved, opened again: the values are kept and not written in their fields.
+    press("aiset:tools:save");
+    CHECK(w.toolsAsked.save);
+    REQUIRE(fa::ai::save_tool_servers(w.tools.servers, w.toolsView.path).ok());
+    w.tools.saved = w.tools.servers;
+    CHECK(fa::fs::read_text(w.toolsView.path).value().find(key) != std::string::npos);
+    press("aiset:tools:edit:scenario");
+    REQUIRE(w.node("aiset:tools:header:0:value"));
+    clean();
+    press("aiset:tools:test:scenario");
+    CHECK(w.toolsAsked.test);
+    CHECK(w.toolsAsked.server.apiKey == key);
+    press("aiset:tools:cancel");
+
+    // A key written where the form shows text is masked there.
+    press("aiset:tools:edit:scenario");
+    w.tools.edit.url = "https://mcp.example.test/mcp?api_key=" + pasted;
+    w.tools.edit.apiKeyEnv = "sk-" + pasted;
+    w.settle();
+    clean();
+    w.tools.edit.type = "stdio";
+    w.tools.args = "--api-key " + pasted;
+    w.settle();
+    clean();
+    press("aiset:tools:cancel");
+
+    // A pasted document is not shown, and neither is it quoted when it is wrong.
+    press("aiset:tools:paste");
+    w.tools.paste = R"({"mcpServers":{"bad name!":{"url":")" + pasted + R"("}}})";
+    w.settle();
+    clean();
+    press("aiset:tools:import");
+    CHECK(w.tools.pasteFailed);
+    clean();
+    w.tools.paste = R"({"mcpServers":{"fs":{"command":"npx","args":["--token",")" + pasted + R"("]}}})";
+    w.settle();
+    press("aiset:tools:import");
+    REQUIRE(w.tools.servers.size() == 2);
+    CHECK_FALSE(w.tools.pasteFailed);
+    CHECK(w.tools.paste.empty());
+    clean();
+
+    // Closing the box, or opening a form over it, drops its text and what was wrong with it: a Save imports only
+    // what is in sight.
+    for (const char* hides : {"aiset:tools:add", "aiset:tools:edit:fs", "aiset:tools:paste"}) {
+        CAPTURE(std::string(hides));
+        if (!w.tools.showPaste) press("aiset:tools:paste");
+        w.tools.paste = "not json";
+        w.settle();
+        press("aiset:tools:import");
+        REQUIRE(w.tools.pasteFailed);
+        press(hides);
+        CHECK_FALSE(w.tools.showPaste);
+        CHECK(w.tools.paste.empty());
+        CHECK_FALSE(w.tools.pasteFailed);
+        CHECK(w.tools.pasteMessage.empty());
+        if (w.tools.editing >= 0) press("aiset:tools:cancel");
+    }
+    CHECK(w.tools.servers.size() == 2);
+
+    // Revert takes what the file has; a change outside does not take what is here.
+    press("aiset:tools:remove:fs");
+    CHECK_FALSE(tool_servers_changed(w.tools));
+    press("aiset:tools:remove:scenario");
+    fa::ai::AiConfig other;
+    other.toolServers = w.tools.saved;
+    other.toolServers[0].note = "written by another program";
+    read_tool_servers(w.tools, other, 2);
+    CHECK(w.tools.servers.empty());
+    CHECK(w.tools.changedOutside);
+    w.settle();
+    CHECK(w.node("aiset:tools:reread"));
+    // Writing over that file is another button: the person presses what says it.
+    CHECK(w.node("aiset:tools:save-over"));
+    CHECK_FALSE(w.node("aiset:tools:save"));
+    press("aiset:tools:save-over");
+    CHECK(w.toolsAsked.save);
+    CHECK(w.toolsAsked.saveOver);
+    press("aiset:tools:revert");
+    CHECK(w.tools.servers.size() == 1);
+
+    // An agent reads; adding a server (a program that is run, a key) is the person's.
+    for (const char* name :
+         {"aiset:tools:add", "aiset:tools:paste", "aiset:tools:paste-text", "aiset:tools:import", "aiset:tools:name",
+          "aiset:tools:url", "aiset:tools:command", "aiset:tools:args", "aiset:tools:env:0:value",
+          "aiset:tools:header:0:value", "aiset:tools:key", "aiset:tools:apply", "aiset:tools:save",
+          "aiset:tools:save-over", "aiset:tools:test:scenario", "aiset:tools:form-test", "aiset:tools:enabled:scenario",
+          "aiset:tools:remove:scenario"}) {
+        CAPTURE(std::string(name));
+        CHECK(agent_node_access("editor/settings", name, false, false).person);
+    }
+}
+
+TEST_CASE("settings window: the feedback page asks for a mode, says what waits and never lists the credential") {
+    using namespace fa::editor;
+    Window w;
+    const std::string credential = "made-up-credential-74Ty";
+    w.share.credential = credential;
+    w.share.raw = {{"credential", credential}};
+    w.shareRest.projectDir = w.dir.string();
+    w.shareRest.projectName = "game";
+    w.window.show("feedback");
+    w.settle();
+    const auto press = [&](const std::string& name, const char* row) {
+        CAPTURE(name);
+        w.window.go_to(row);
+        w.settle();
+        const toolui::Node* n = w.node(name);
+        REQUIRE(n);
+        if (!n->shown || n->rect.y < n->clip.y || n->rect.y + n->rect.h > n->clip.y + n->clip.h) {
+            (void)w.shell.ui().scroll_into_view(n->id);
+            w.settle();
+            n = w.node(name);
+            REQUIRE(n);
+        }
+        w.click(*n);
+    };
+    for (const char* name : {"share:settings:mode:always", "share:settings:mode:ask", "share:settings:mode:never",
+                             "share:settings:installid", "share:settings:signin", "share:settings:sendnow",
+                             "share:settings:project:default", "share:settings:project:effective"}) {
+        CAPTURE(name);
+        CHECK(w.node(name));
+        CHECK(agent_access(name).person);
+    }
+    CHECK(w.registry().find(credential) == std::string::npos);
+
+    press("share:settings:mode:ask", "feedback.mode");
+    CHECK(w.shareAsked.mode == fa::ShareMode::Ask);
+    press("share:settings:project:never", "feedback.project");
+    REQUIRE(w.shareAsked.projectMode.has_value());
+    CHECK(*w.shareAsked.projectMode == fa::ShareMode::Never);
+
+    // Nothing waits and nothing is chosen: neither sending nor signing in (no client in this build) does anything.
+    press("share:settings:sendnow", "feedback.outbox");
+    press("share:settings:signin", "feedback.github");
+    press("share:settings:resetid", "feedback.id");
+    CHECK_FALSE(w.shareAsked.sendNow);
+    CHECK_FALSE(w.shareAsked.signIn);
+    CHECK_FALSE(w.shareAsked.resetId);
+
+    w.share.mode = fa::ShareMode::Ask;
+    w.share.installId = "1f0d6c1e-8a52-4a0e-9b43-2f7f2f9d7a11";
+    w.shareRest.hasSignInClient = true;
+    w.shareStatus["outbox"] = {{"queued", 2}, {"waitingForConfirmation", 1}};
+    w.shell.ui().invalidate();
+    w.settle();
+    press("share:settings:sendnow", "feedback.outbox");
+    press("share:settings:review", "feedback.outbox");
+    press("share:settings:signin", "feedback.github");
+    press("share:settings:resetid", "feedback.id");
+    CHECK(w.shareAsked.sendNow);
+    CHECK(w.shareAsked.review);
+    CHECK(w.shareAsked.signIn);
+    CHECK(w.shareAsked.resetId);
+
+    w.shareRest.signingIn = true;
+    w.shareRest.code = "ABCD-1234";
+    w.shareRest.address = "https://github.com/login/device";
+    w.shell.ui().invalidate();
+    w.settle();
+    CHECK(w.node("share:settings:code"));
+    CHECK(w.node("share:settings:url"));
+    CHECK(w.node("share:settings:open"));
+    CHECK(w.node("share:settings:cancel"));
+    CHECK(w.registry().find(credential) == std::string::npos);
 }

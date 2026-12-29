@@ -261,7 +261,7 @@ Editor::~Editor() {
     trust_check_join();  // the project's trust check (trust_dialog.cpp)
     ai_stop("editor_closing");
     if (aiDetectThread_.joinable()) aiDetectThread_.join();
-    if (aiSettings_.tools.tests) aiSettings_.tools.tests->cancel = true;
+    if (aiToolTestCancel_) aiToolTestCancel_->store(true);
     if (aiToolTestThread_.joinable()) aiToolTestThread_.join();
     aiPluginJob_->cancel = true;
     if (aiPluginThread_.joinable()) aiPluginThread_.join();
@@ -419,7 +419,7 @@ void Editor::on_init() {
             setenv("FACTORIA_PROJECT_TRUST_FILE", stdfs::absolute(trustFile, ec).c_str(), 1);
 #endif
         }
-        // The Platform settings window saves this computer's settings: never into the user's real ~/.factoria/export.json.
+        // The platform pages of Settings save this computer's settings: never into the user's real ~/.factoria/export.json.
         {
             const std::string machineConfig = (base / "export_config.json").string();
             stdfs::remove(machineConfig, ec);
@@ -728,7 +728,12 @@ void Editor::forget_project() {
     cells_.reset();
     feedbackMtime_ = INT64_MIN;
     feedbackDoc_ = Json();
+    fbView_.reset();
+    helpNodes_.clear();
     drop_shell();  // the next project has its own layout
+    showSettings_ = false;
+    welcomeHelp_ = false;
+    aiCloseAsk_ = false;
     profView_.reset();
     reset_audio_log(audioLog_);  // a new engine has a new play log that starts at seq 1
     level_gen_reset();
@@ -1229,7 +1234,7 @@ void Editor::on_event(const sapp_event* e) {
             sapp_cancel_quit();
             return;
         }
-        if (engine_ && !autotest_ && has_unsaved_work()) {
+        if (!autotest_ && has_unsaved_work()) {
             sapp_cancel_quit();
             showQuitDialog_ = true;
         }
@@ -2826,8 +2831,7 @@ void Editor::set_window_title(const std::string& title) {
 
 void Editor::notify(const std::string& text, int level) {
     const double seconds = level >= 2 ? 6.0 : 3.5;
-    toasts_.push_back(Toast{text, level, time_ + seconds, seconds});
-    if (toasts_.size() > 6) toasts_.erase(toasts_.begin());
+    add_toast(Toast{text, level, time_ + seconds, seconds});
     if (level >= 2)
         FA_ERROR("editor", "{}", text);
     else if (level == 1)
@@ -2842,9 +2846,23 @@ void Editor::notify_action(const std::string& text, const std::string& label, st
     t.actionLabel = label;
     t.action = std::move(action);
     t.actionId = id;
-    toasts_.push_back(std::move(t));
-    if (toasts_.size() > 6) toasts_.erase(toasts_.begin());
+    add_toast(std::move(t));
     FA_INFO("editor", "{}", text);
+}
+
+void Editor::add_toast(Toast toast) {
+    constexpr std::size_t kMostKept = 50;  // what "N more" counts at most; the log has every one of them
+    if (!toasts_.empty()) {
+        Toast& last = toasts_.back();
+        if (last.text == toast.text && last.level == toast.level && last.actionLabel == toast.actionLabel &&
+            last.actionId == toast.actionId) {
+            toast.count = last.count + 1;
+            last = std::move(toast);  // its time starts again, and the button does what the last one would
+            return;
+        }
+    }
+    toasts_.push_back(std::move(toast));
+    if (toasts_.size() > kMostKept) toasts_.erase(toasts_.begin());
 }
 
 void Editor::open_screenshots_folder() {
@@ -2871,6 +2889,11 @@ void Editor::build_ui() {
     trust_check_poll();
     lightmap_poll();  // every frame, the panel open or not: a finished bake is handed to the scene at once
     draw_main_menu();
+
+    if (!engine_) welcome_keys();
+
+    // F1 is Help, also while typing: it types nothing.
+    if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) open_help({});
 
     // Keyboard shortcuts (not while typing).
     if (engine_ && !typing() && panelFieldReturning_ == 0) {
@@ -2912,10 +2935,13 @@ void Editor::build_ui() {
 
     // The frame: the toolbar, the dock that says where each panel goes, the status line (shell.h).
     if (engine_ && !shell_) build_shell();
-    if (!engine_) drop_shell();
+    if (!engine_) {
+        menuTop_ = std::max(menuTop_, ImGui::GetMainViewport()->WorkPos.y);
+        welcome_settings_step(sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f, menuTop_);
+    }
     std::array<bool*, kShellPanels> flags{};
     std::array<bool, kShellPanels> before{};
-    if (shell_) {
+    if (shell_ && engine_) {
         flags = panel_flags();
         if (resetLayout_) {
             shell_->layout().reset(shell_->panels());
@@ -2975,6 +3001,7 @@ void Editor::build_ui() {
         track_modeler();
         at_track_node("ask:field", "editor/status/ask");
         update_settings_panel();
+        update_help_panel();
         for (const char* what : {"panels", "export", "more"})
             at_track_node(std::string("toolbar:") + what, std::string("editor/toolbar/") + what);
         for (const char* what : {"play", "pause", "stop"})
@@ -2991,10 +3018,6 @@ void Editor::build_ui() {
             if (!*flags[i]) panel_closed(i);
         cancel_strokes_on_focus_loss();
         if (showViewport_) draw_viewport();
-        if (showFeedback_) {
-            draw_feedback_panel();
-            draw_feedback_windows();
-        }
         if (showProfiler_) draw_profiler_panel();
         draw_devices_panel();
         scene_paint_tick();  // (before the Model panel: it says who has the brush)
@@ -3025,13 +3048,9 @@ void Editor::build_ui() {
     draw_export_window();
     draw_phone_window();
     draw_play_sessions_window();
-    draw_ai_settings_window();
-    draw_ai_memory_window();
-    draw_docs_window();
     draw_toasts();
     draw_mark_popup();
     feedback_share_tick();
-    draw_share_settings_window();
     draw_update_popup();
     draw_share_consent();
     draw_send_window();

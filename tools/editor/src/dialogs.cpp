@@ -278,6 +278,7 @@ void Editor::draw_project_dialog() {
     }
     if (forced) showProjectDialog_ = true;
     poll_examples_tab();
+    if (forced && welcome_settings_open()) return;  // Settings has the window until Back
     if (!dlgScanned_) {
         dlgScanned_ = true;
         scan_projects(detectedProjects_);
@@ -307,9 +308,13 @@ void Editor::draw_project_dialog() {
         if (!open) showProjectDialog_ = false;
         return;
     }
-    if (forced)
+    if (forced) {
         ImGui::TextWrapped("No project is open. Open an existing FactorIA project folder (it contains factoria.json) "
                            "or create a new one from a template.");
+        const bool settings = ImGui::Button("Settings...");
+        at_track("project:settings");
+        if (settings) open_welcome_settings();
+    }
     if (!dlgError_.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", dlgError_.c_str());
     bool projectsTab = false;
     const bool tabs = ImGui::BeginTabBar("##projtabs");
@@ -503,17 +508,6 @@ static void draw_markdown(const std::string& text) {
     ImGui::PopTextWrapPos();
 }
 
-void Editor::draw_docs_window() {
-    if (!showDocs_) return;
-    ImGui::SetNextWindowSize(ImVec2(760, 560), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin((docsTitle_ + "###docs").c_str(), &showDocs_)) {
-        ImGui::BeginChild("##docbody");
-        draw_markdown(docsText_);
-        ImGui::EndChild();
-    }
-    ImGui::End();
-}
-
 void Editor::start_update_check(bool manual) {
     if (updateChecking_.exchange(true)) return;
     if (updateThread_.joinable()) updateThread_.join();  // the previous check ended (updateChecking_ was false)
@@ -620,12 +614,20 @@ void Editor::draw_update_popup() {
 }
 
 void Editor::draw_toasts() {
-    for (Toast& t : toasts_) {
+    constexpr std::size_t kMostInSight = 3;
+    for (std::size_t n = 0; n < toasts_.size(); ++n) {  // the newest first
+        Toast& t = toasts_[toasts_.size() - 1 - n];
+        const bool button = !t.actionLabel.empty();
+        if (n >= kMostInSight && button) {  // folded away with its button: it waits for room
+            t.shown = false;
+            t.expires = time_ + t.seconds;
+            continue;
+        }
         // Its time counts from when it is seen: what raised it may have held this frame for longer than it lasts.
         if (!t.shown) t.expires = std::max(t.expires, clock_now() + t.seconds);
         t.shown = true;
         // A toast with a button stays while the mouse is over it.
-        if (!t.actionLabel.empty() && t.expires < time_ && toastHover_) t.expires = time_ + 1.0;
+        if (button && t.expires < time_ && toastHover_) t.expires = time_ + 1.0;
     }
     toasts_.erase(std::remove_if(toasts_.begin(), toasts_.end(), [&](const Toast& t) { return t.expires < time_; }),
                   toasts_.end());
@@ -633,43 +635,70 @@ void Editor::draw_toasts() {
     if (toasts_.empty()) return;
     ImGuiViewport* vp = ImGui::GetMainViewport();
     float y = vp->WorkPos.y + ImGui::GetFrameHeight() * 2 + 18;
-    int i = 0;
     std::function<void()> fired;
-    for (auto it = toasts_.rbegin(); it != toasts_.rend(); ++it, ++i) {
+    // One small window under the one before, in front of everything.
+    const auto begin = [&](const std::string& name, const ImVec4& border, bool takesInput) {
         ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, y), ImGuiCond_Always, ImVec2(0.5f, 0));
         ImGui::SetNextWindowBgAlpha(0.92f);
-        ImGui::PushStyleColor(ImGuiCol_Border, it->level >= 2   ? ImVec4(1, 0.4f, 0.38f, 1)
-                                               : it->level == 1 ? ImVec4(1, 0.75f, 0.3f, 1)
-                                                                : ImVec4(0.3f, 0.55f, 0.95f, 1));
+        ImGui::PushStyleColor(ImGuiCol_Border, border);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 6));
-        std::string name = "##toast" + std::to_string(i);
         ImGui::Begin(name.c_str(), nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-                         ImGuiWindowFlags_NoNav | (it->actionLabel.empty() ? ImGuiWindowFlags_NoInputs : 0) |
+                         ImGuiWindowFlags_NoNav | (takesInput ? 0 : ImGuiWindowFlags_NoInputs) |
                          ImGuiWindowFlags_NoDocking);
         // In front of every window without taking the focus: the toast windows are reused by index, so one made before a window that
         // took the focus later (a panel opened by a pick) would stay behind it, and a click on its button would land on that
         // window instead. Not while a modal popup is open: the modal is in front of everything then, and a toast raised above it would
         // cover the dialog the person is answering.
         if (!ImGui::GetTopMostPopupModal()) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
-        ImGui::PushTextWrapPos(460);
-        ImGui::TextUnformatted(it->text.c_str());
-        ImGui::PopTextWrapPos();
-        if (!it->actionLabel.empty()) {
-            if (ImGui::SmallButton((it->actionLabel + "##toastAction").c_str())) {
-                fired = std::move(it->action);
-                it->actionLabel.clear();
-                it->expires = 0;
-            }
-            at_track(it->actionId);
-            if (ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows)) toastHover_ = true;
-        }
+    };
+    const auto end = [&] {
         y += ImGui::GetWindowHeight() + 6;
         ImGui::End();
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor();
+    };
+    const std::size_t inSight = std::min(toasts_.size(), kMostInSight);
+    for (std::size_t i = 0; i < inSight; ++i) {
+        Toast& t = toasts_[toasts_.size() - 1 - i];
+        begin("##toast" + std::to_string(i),
+              t.level >= 2   ? ImVec4(1, 0.4f, 0.38f, 1)
+              : t.level == 1 ? ImVec4(1, 0.75f, 0.3f, 1)
+                             : ImVec4(0.3f, 0.55f, 0.95f, 1),
+              !t.actionLabel.empty());
+        ImGui::PushTextWrapPos(460);
+        ImGui::TextUnformatted(t.text.c_str());
+        ImGui::PopTextWrapPos();
+        if (t.count > 1) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("\xC3\x97%d", t.count);
+        }
+        if (!t.actionLabel.empty()) {
+            if (ImGui::SmallButton((t.actionLabel + "##toastAction").c_str())) {
+                fired = std::move(t.action);
+                t.actionLabel.clear();
+                t.expires = 0;
+            }
+            at_track(t.actionId);
+            if (ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows)) toastHover_ = true;
+        }
+        end();
+    }
+    if (toasts_.size() > inSight) {
+        const std::size_t folded = toasts_.size() - inSight;
+        begin("##toastMore", ImVec4(0.45f, 0.45f, 0.48f, 1), true);
+        const bool open = ImGui::SmallButton((std::to_string(folded) + " more##toastMore").c_str());
+        at_track("toasts:more");
+        ImGui::SetItemTooltip("Open the log");
+        end();
+        if (open) {
+            // The log has them: only the ones with a button stay.
+            std::size_t at = 0;
+            std::erase_if(toasts_, [&](const Toast& t) { return at++ < folded && t.actionLabel.empty(); });
+            show_log();
+        }
     }
     if (fired) fired();  // after the loop: the action may notify(), which grows toasts_
 }

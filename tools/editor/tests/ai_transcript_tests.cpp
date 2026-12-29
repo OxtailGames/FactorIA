@@ -618,8 +618,8 @@ TEST_CASE("the conversation view: a run the person folded or acted on keeps its 
 
 TEST_CASE("the conversation view: under a long list of changes the buttons are there again, in view") {
     using fa::editor::AiBlockKind;
-    for (const std::size_t fields : {std::size_t(3), std::size_t(10)}) {
-        ChangeWindow window(fields < 6 ? "fa_ai_view_short" : "fa_ai_view_long", fields);
+    for (const std::size_t fields : {std::size_t(0), std::size_t(1), std::size_t(10)}) {
+        ChangeWindow window(("fa_ai_view_foot" + std::to_string(fields)).c_str(), fields);
         std::vector<AiBlockKind> asked;
         window.host.buttons = [&](const fa::editor::AiBlock& b, std::vector<fa::editor::AiBlockButton>& out) {
             if (b.kind != AiBlockKind::Change && b.kind != AiBlockKind::ChangeFoot) return;
@@ -630,8 +630,10 @@ TEST_CASE("the conversation view: under a long list of changes the buttons are t
         window.settle();
         CHECK(window.still());
         const std::size_t last = window.conversation.size() - 1;
-        CHECK((window.conversation.block(last).kind == AiBlockKind::ChangeFoot) == (fields > 6));
-        if (fields <= 6) continue;
+        CAPTURE(fields);
+        CAPTURE(window.conversation.size());
+        CHECK((window.conversation.block(last).kind == AiBlockKind::ChangeFoot) == (fields > 0));
+        if (fields == 0) continue;
         window.conversation.set_open(0, false, window.items);  // folded: the heading alone
         window.settle();
         CHECK(window.conversation.size() == 1);

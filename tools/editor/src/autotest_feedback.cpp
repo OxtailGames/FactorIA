@@ -13,6 +13,7 @@
 #include "auto_play_job.h"
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "settings_dock.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
 #include "fa/ai/savers.h"
@@ -126,8 +127,6 @@ void Editor::at_section_E2(AtScript& at) {
             std::string path, installBefore, alwaysId, projectSentId, projectAskId, projectAskKey;
             size_t reportsBeforeAsk = 0;
             std::optional<ai::AiConfig> savedConfig;
-            std::uint32_t row = 0;  // the dock group of the panel, made taller for this section
-            float was = 0;          // and the height it asked for before
             size_t reportsAtCancel = 0;
             stdfs::file_time_type stampBeforeAgent{};  // the file's time before the agent's writes, set back after them
             stdfs::file_time_type
@@ -135,22 +134,6 @@ void Editor::at_section_E2(AtScript& at) {
             std::string panelTitle;       // the first entry's title before that write
         };
         auto x = std::make_shared<EState>();
-        // The bottom row of the dock gives the panel under 200 px on a small display (the macOS runner's 1024x642), where the
-        // table leaves the detail a few pixels: the row grows to 440 px for this section and gets its height back after.
-        auto grow_panel_row = [this, x](bool grow) {
-            if (!shell_) return;
-            toolui::DockLayout& layout = shell_->layout();
-            if (!grow) {
-                if (x->row) layout.set_sizes({{x->row, x->was}});
-                x->row = 0;
-                return;
-            }
-            const toolui::DockNode* group = layout.group_of("feedback");
-            if (!group) return;
-            x->row = group->id;
-            x->was = group->size;
-            layout.set_sizes({{x->row, 440.0f}});
-        };
         auto entry_of = [x](const std::string& id) -> Json {
             auto doc = load_feedback(x->path);
             if (doc && doc->contains("entries"))
@@ -219,7 +202,7 @@ void Editor::at_section_E2(AtScript& at) {
                                   "Section E2 gives it one later.");
             };
             ShareUi& s = share_;
-            s.consentOpen = s.consentLater = s.settingsOpen = s.sendOpen = false;
+            s.consentOpen = s.consentLater = s.sendOpen = false;
             s.sendLive = 0;
             s.sendAfterConsent = false;
             s.sendRows.clear();
@@ -249,10 +232,8 @@ void Editor::at_section_E2(AtScript& at) {
             fbAddOpen_ = false;
             feedbackMtime_ = INT64_MIN;
             feedbackPolled_ = -10;
-            showFeedback_ = true;
-            focus_window("Engine Feedback");
+            open_feedback();
         });
-        step(2, [grow_panel_row] { grow_panel_row(true); });
         // ---- the consent dialog
         wait_until([this] { return share_.consentOpen; });
         step(3, [this] {
@@ -280,18 +261,16 @@ void Editor::at_section_E2(AtScript& at) {
                      "Decide later closes the dialog and chooses nothing");
         });
         // ---- Send feedback while no mode is chosen: the dialog first, then the window
-        wait_until([this] { return at_enabled("feedback:send") && at_visible("feedback:table"); });
+        wait_until([this] { return at_enabled("fb:send") && at_visible("fb:table"); });
         step(2, [this] {
             at_check(
-                at_visible("feedback:add") && at_visible("feedback:row:FB-0001") &&
-                    at_visible("feedback:row:FB-0002") && at_visible("feedback:row:FB-0003") &&
-                    at_visible("feedback:share:FB-0003"),
+                at_visible("fb:add") && at_visible("fb:row:FB-0001") && at_visible("fb:row:FB-0002") &&
+                    at_visible("fb:row:FB-0003") && at_visible("fb:share:FB-0003"),
                 "the panel has Add feedback and Send feedback, and its table shows every entry with its share column");
-            at_check(!at_visible("feedback:share:suggest") && !at_visible("feedback:settings") &&
-                         !at_visible("feedback:archive"),
+            at_check(!at_visible("fb:share:suggest") && !at_visible("fb:settings") && !at_visible("fb:archive"),
                      "...and no share editor, Sharing... or Archive closed button");
         });
-        click("feedback:send");
+        click("fb:send");
         step(3, [this] {
             at_check(share_.consentOpen && share_.sendAfterConsent && !share_.sendOpen,
                      "Send feedback with no mode chosen asks first");
@@ -379,37 +358,37 @@ void Editor::at_section_E2(AtScript& at) {
         click("send:close");
         step(3, [this] { at_check(!share_.sendOpen && !at_visible("send:close"), "Close closes the window"); });
         // ---- Add feedback: Cancel saves nothing, Add checks the form and adds the entry
-        click("feedback:add");
+        click("fb:add");
         step(3, [this] {
-            at_check(share_.sendOpen == false && fbAddOpen_ && at_visible("add:category") &&
-                         at_visible("add:severity") && at_visible("add:title") && at_visible("add:missing") &&
-                         at_visible("add:workaround") && at_visible("add:suggestion") && at_visible("add:ok") &&
-                         at_visible("add:cancel"),
+            at_check(share_.sendOpen == false && fbAddOpen_ && at_visible("fb:add:category") &&
+                         at_visible("fb:add:severity") && at_visible("fb:add:title") && at_visible("fb:add:missing") &&
+                         at_visible("fb:add:workaround") && at_visible("fb:add:suggestion") &&
+                         at_visible("fb:add:ok") && at_visible("fb:add:cancel"),
                      "Add feedback opens a window with category, severity, title, what is missing, workaround, "
                      "suggestion, Add and Cancel");
-            at_check(!at_visible("add:share") && !at_visible("add:share:title"), "...and no share boxes");
+            at_check(!at_visible("fb:add:share") && !at_visible("fb:add:share:title"), "...and no share boxes");
             fbNewTitle_ = "This one is cancelled";
             fbNewMissing_ = "Typed and then cancelled.";
         });
         snap("editor_feedback_add.png");
-        click("add:cancel");
+        click("fb:add:cancel");
         step(3, [this, entry_of] {
-            at_check(!fbAddOpen_ && !at_visible("add:ok") && fbNewTitle_.empty() && fbNewMissing_.empty(),
+            at_check(!fbAddOpen_ && !at_visible("fb:add:ok") && fbNewTitle_.empty() && fbNewMissing_.empty(),
                      "Cancel closes the window and forgets the form");
             at_check(!entry_of("FB-0004").is_object() || entry_of("FB-0004").empty(), "...and saved nothing");
         });
-        click("feedback:add");
-        wait_until([this] { return at_visible("add:ok"); });
-        click("add:ok");
+        click("fb:add");
+        wait_until([this] { return at_visible("fb:add:ok"); });
+        click("fb:add:ok");
         step(3, [this] {
-            at_check(fbAddOpen_ && at_visible("add:message") && fbMessage_.find("Fill in the title") == 0,
+            at_check(fbAddOpen_ && at_visible("fb:add:message") && fbMessage_.find("Fill in the title") == 0,
                      "Add with an empty form says what is lacking (" + fbMessage_ + ")");
             fbNewTitle_ = "Sprites cannot be tinted by a gradient";
             fbNewMissing_ =
                 "SpriteRenderer only has a flat tint color, so a gradient across one sprite needs a custom material.";
             fbNewWorkaround_ = "Split the sprite in strips and tint each one.";
         });
-        click("add:ok");
+        click("fb:add:ok");
         step(3, [this, entry_of] {
             const Json e = entry_of("FB-0004");
             at_check(!fbAddOpen_ && e.value("title", std::string()) == "Sprites cannot be tinted by a gradient" &&
@@ -566,8 +545,8 @@ void Editor::at_section_E2(AtScript& at) {
         click("send:close");
         // ---- Cancel changes nothing
         step(2, [x, reports] { x->reportsAtCancel = reports(); });
-        wait_until([this] { return at_enabled("feedback:send"); });
-        click("feedback:send");
+        wait_until([this] { return at_enabled("fb:send"); });
+        click("fb:send");
         wait_until([this] { return share_.sendOpen && at_visible("send:cancel"); });
         step(3, [this, send_row] {
             at_check(send_row("FB-0001") && send_row("FB-0005") && !send_row("FB-0004") &&
@@ -587,14 +566,14 @@ void Editor::at_section_E2(AtScript& at) {
         });
         wait_until([this, entry_of] {
             return !entry_of("FB-0006").contains("id") &&
-                   stdfs::exists(projectDir_ + "/ENGINE_FEEDBACK.archive.json") && !at_visible("feedback:row:FB-0006");
+                   stdfs::exists(projectDir_ + "/ENGINE_FEEDBACK.archive.json") && !at_visible("fb:row:FB-0006");
         });
         step(3, [this, x] {
             auto archive = load_feedback(projectDir_ + "/ENGINE_FEEDBACK.archive.json");
             bool found = false;
             if (archive && archive->contains("entries"))
                 for (const Json& e : (*archive)["entries"]) found = found || e.value("id", std::string()) == "FB-0006";
-            at_check(found && !at_visible("feedback:row:FB-0006"),
+            at_check(found && !at_visible("fb:row:FB-0006"),
                      "a closed entry is moved to the archive file, and the panel no longer lists it");
             aiFactory_ = nullptr;
             std::lock_guard<std::mutex> lock(aiMu_);
@@ -605,7 +584,7 @@ void Editor::at_section_E2(AtScript& at) {
         step(2, [this] { open_share_settings(); });
         wait_until([this] { return at_visible("share:settings:signin"); });
         step(3, [this] {
-            at_check(share_.settingsOpen && at_visible("share:settings:mode:always") &&
+            at_check(settings_dock().window.page() == "feedback" && at_visible("share:settings:mode:always") &&
                          at_visible("share:settings:mode:ask") && at_visible("share:settings:mode:never") &&
                          at_visible("share:settings:installid"),
                      "Feedback Settings has the three modes and the installation id");
@@ -692,34 +671,40 @@ void Editor::at_section_E2(AtScript& at) {
         wait_until([this] { return !share_.flushRunning; });
         step(2, [] {});
         click("share:settings:mode:never");
-        step(3, [this, grow_panel_row] {
+        step(3, [this] {
             at_check(load_share_settings(share_env()).mode == ShareMode::Never &&
                          load_outbox(share_env()).items.empty(),
                      "the Never radio button writes the mode and the outbox is empty");
-            at_check(at_visible("feedback:send") && at_enabled("feedback:add") && !at_enabled("feedback:send"),
-                     "with sharing off, Send feedback is disabled and Add feedback is not");
         });
         // ---- a mode for this project alone (feedback-sharing.json `projects`, never inside the project)
-        scroll_to("share:settings:project:always", "Feedback Settings###share-settings");
+        wait_until([this] { return at_visible("share:settings:project:always"); });
         step(3, [this] {
             at_check(at_visible("share:settings:project") && at_visible("share:settings:project:default") &&
                          at_visible("share:settings:project:always") && at_visible("share:settings:project:ask") &&
                          at_visible("share:settings:project:never"),
                      "Feedback Settings has \"This project\" with Follow default, Always, Ask and Never");
-            // On a small window the row wraps: every radio button has its centre inside the visible part of the window.
-            at_check(
-                at_shown("share:settings:project:default") && at_shown("share:settings:project:always") &&
-                    at_shown("share:settings:project:ask") && at_shown("share:settings:project:never"),
-                "the project's radio buttons wrap to the window's width: none of them is clipped at its right edge");
+            // The choices stand one under the other: each has its centre inside the visible part of the window.
+            at_check(at_shown("share:settings:project:default") && at_shown("share:settings:project:always") &&
+                         at_shown("share:settings:project:ask") && at_shown("share:settings:project:never"),
+                     "none of the project's radio buttons is clipped");
+            // At 1024x642 the scene's room is under 420x300, so Settings opened maximized over the bottom panels: give
+            // them their room back.
+            shell_->layout().restore();
+            open_feedback();  // Settings and Help are tabs of one stack: one of them is in front
         });
+        wait_until([this] { return at_visible("fb:send") && at_visible("fb:add"); });
+        step(1, [this] {
+            at_check(at_enabled("fb:add") && !at_enabled("fb:send"),
+                     "with sharing off, Send feedback is disabled and Add feedback is not");
+            shell_->layout().activate("settings");
+        });
+        wait_until([this] { return at_visible("share:settings:project:always"); });
         click("share:settings:project:always");
         step(3, [this, x, add_entry] {
             const ShareSettings st = load_share_settings(share_env());
             at_check(st.mode == ShareMode::Never && share_project_mode(st, projectDir_) == ShareMode::Always &&
                          effective_share_mode(st, projectDir_) == ShareMode::Always,
                      "the project's Always writes `projects` in the user's file and leaves the default (Never) alone");
-            at_check(share_.mode == ShareMode::Always && at_enabled("feedback:send"),
-                     "the project's mode is the one that applies: Send feedback is enabled again");
             at_check(!stdfs::exists(projectDir_ + "/.factoria/feedback-sharing.json"),
                      "nothing about the choice is written inside the project");
             // A report made now goes out although the default is Never: the project's own mode is the one that counts.
@@ -729,6 +714,13 @@ void Editor::at_section_E2(AtScript& at) {
                 Json::object(
                     {{"title", "Sprites cannot be skewed on one axis"},
                      {"missing", "Sprite has no skew, so a slanted shadow needs a separate image for every angle."}}));
+            open_feedback();
+        });
+        wait_until([this] { return at_visible("fb:send"); });
+        step(1, [this] {
+            at_check(share_.mode == ShareMode::Always && at_enabled("fb:send"),
+                     "the project's mode is the one that applies: Send feedback is enabled again");
+            shell_->layout().activate("settings");
         });
         wait_until([x, shared_of] { return shared_of(x->projectSentId) == "sent"; });
         step(3, [this, x, shared_of] {
@@ -739,7 +731,7 @@ void Editor::at_section_E2(AtScript& at) {
         // sent): on a slow machine clicking Ask now would race with it. Wait until it is done and the outbox is empty.
         wait_until([this] { return !share_.flushRunning.load() && load_outbox(share_env()).items.empty(); });
         // Ask: a new report is queued with the project's key and waits; nothing goes until the person says yes.
-        scroll_to("share:settings:project:ask", "Feedback Settings###share-settings");
+        wait_until([this] { return at_visible("share:settings:project:ask"); });
         click("share:settings:project:ask");
         step(3, [this, x, add_entry, reports] {
             at_check(effective_share_mode(load_share_settings(share_env()), projectDir_) == ShareMode::Ask,
@@ -771,24 +763,32 @@ void Editor::at_section_E2(AtScript& at) {
             at_check(share_status(share_env(), projectDir_)["outbox"].value("waitingForConfirmation", 0) == 1,
                      "the status counts it as waiting for the person's answer");
         });
-        scroll_to("share:settings:project:never", "Feedback Settings###share-settings");
+        wait_until([this] { return at_visible("share:settings:project:never"); });
         click("share:settings:project:never");
         step(3, [this, x, reports, shared_of] {
-            at_check(effective_share_mode(load_share_settings(share_env()), projectDir_) == ShareMode::Never &&
-                         !at_enabled("feedback:send"),
-                     "the project's Never disables Send feedback");
             at_check(load_outbox(share_env()).items.empty() && shared_of(x->projectAskId) == "skipped" &&
                          reports() == x->reportsBeforeAsk,
                      "the project's Never dropped the item that waited and marked its entry skipped; nothing was sent");
+            open_feedback();
         });
-        scroll_to("share:settings:project:default", "Feedback Settings###share-settings");
+        wait_until([this] { return at_visible("fb:send"); });
+        step(1, [this] {
+            at_check(effective_share_mode(load_share_settings(share_env()), projectDir_) == ShareMode::Never &&
+                         !at_enabled("fb:send"),
+                     "the project's Never disables Send feedback");
+            shell_->layout().activate("settings");
+        });
+        // A toast with a button takes the clicks on it ("an entry waits for your answer"): the person waits it out.
+        wait_until([this] {
+            return std::ranges::none_of(toasts_, [](const Toast& t) { return !t.actionLabel.empty(); }) &&
+                   at_visible("share:settings:project:default");
+        });
         click("share:settings:project:default");
-        step(3, [this, grow_panel_row] {
+        step(3, [this] {
             const ShareSettings st = load_share_settings(share_env());
             at_check(st.projects.empty() && !share_project_mode(st, projectDir_) && share_.mode == ShareMode::Never,
                      "Follow default removes the project's choice: the default (Never) applies again");
-            share_.settingsOpen = false;
-            grow_panel_row(false);
+            showFeedback_ = false;  // Help is over the scene: the sections after this one click in it
         });
     }
 }
@@ -796,33 +796,16 @@ void Editor::at_section_E2(AtScript& at) {
 void Editor::at_section_E4(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     // Rejected feedback (docs/EDITOR.md, "Rejected entries"): the engine rejects an entry that says the engine lacks what it has (with
-    // the reason), a double click opens an entry in its own window (movable, resizable, every field), the status combo asks why before
+    // the reason), a double click shows an entry alone over the tab (every field), the status list asks why before
     // an entry is rejected, "closed" lists the archive with the reason on the row, Copy puts the whole entry on the clipboard,
     // Delete asks first and the id is not given again, and the engine developers' verdict (a rejected report, asked of the fake
     // server) comes back as a rejected entry with their reason.
     {
         struct E4State {
             std::string path, archive;
-            float doubleClickTime = 0.3f, singleClickDelay = 0.5f;
-            std::uint32_t row = 0;  // the dock group of the panel, made taller for this section
-            float was = 0;          // and the height it asked for before
+            double doubleClickSeconds = 0.5;
         };
         auto x = std::make_shared<E4State>();
-        // The bottom row of the dock gives the panel little room on a small display: it grows for this section (as in E2).
-        auto grow_panel_row = [this, x](bool grow) {
-            if (!shell_) return;
-            toolui::DockLayout& layout = shell_->layout();
-            if (!grow) {
-                if (x->row) layout.set_sizes({{x->row, x->was}});
-                x->row = 0;
-                return;
-            }
-            const toolui::DockNode* group = layout.group_of("feedback");
-            if (!group) return;
-            x->row = group->id;
-            x->was = group->size;
-            layout.set_sizes({{x->row, 440.0f}});
-        };
         auto any_entry = [x](const std::string& id) -> Json {
             for (const std::string& file : {x->path, x->archive}) {
                 auto doc = load_feedback(file);
@@ -854,7 +837,7 @@ void Editor::at_section_E4(AtScript& at) {
             (void)set_share_mode(share_env(),
                                  ShareMode::Never);  // the harness; only a click sets the mode in the product
             ShareUi& s = share_;
-            s.consentOpen = s.consentLater = s.settingsOpen = s.sendOpen = false;
+            s.consentOpen = s.consentLater = s.sendOpen = false;
             s.mode = ShareMode::Never;
             s.docFile.clear();
             s.docStamp = INT64_MIN;
@@ -881,19 +864,15 @@ void Editor::at_section_E4(AtScript& at) {
             fbSelected_.clear();
             fbAddOpen_ = false;
             fbShowClosed_ = false;
-            fbWindows_.clear();
             fbAsk_ = FbAsk{};
             feedbackMtime_ = INT64_MIN;
             feedbackPolled_ = -10;
-            showFeedback_ = true;
-            focus_window("Engine Feedback");
-            x->doubleClickTime = ImGui::GetIO().MouseDoubleClickTime;
-            x->singleClickDelay = ImGui::GetIO().MouseSingleClickDelay;
-            ImGui::GetIO().MouseSingleClickDelay = 6.0f;  // (must stay above the double-click time)
-            ImGui::GetIO().MouseDoubleClickTime =
-                5.0f;  // two clicks a few frames apart are a double click, however slow the frames
+            open_feedback();
+            // two clicks a few frames apart are a double click, however slow the frames
+            toolui::InputSettings settings = shell_->ui().input_settings();
+            x->doubleClickSeconds = std::exchange(settings.doubleClickSeconds, 5.0);
+            shell_->ui().set_input_settings(settings);
         });
-        step(2, [grow_panel_row] { grow_panel_row(true); });
         // ---- the engine rejects an entry that says the engine lacks what it has
         wait_until([in_archive] { return in_archive("FB-0001"); });
         step(3, [this, any_entry] {
@@ -903,58 +882,50 @@ void Editor::at_section_E4(AtScript& at) {
                      "an open entry that says Collider2D has no one-way option is rejected by the engine, with the "
                      "reason (" +
                          e.value("statusReason", std::string()) + ")");
-            at_check(any_entry("FB-0004").value("status", std::string()) == "open" &&
-                         !at_visible("feedback:row:FB-0001"),
+            at_check(any_entry("FB-0004").value("status", std::string()) == "open" && !at_visible("fb:row:FB-0001"),
                      "...the others stay open, and the closed one is not in the table");
         });
         // ---- "closed" lists the archive; a row with a reason is marked
-        wait_until([this] { return at_visible("feedback:closed") && at_visible("feedback:row:FB-0004"); });
-        click("feedback:closed");
-        wait_until([this] { return at_visible("feedback:row:FB-0001"); });
+        wait_until([this] { return at_visible("fb:closed") && at_visible("fb:row:FB-0004"); });
+        click("fb:closed");
+        wait_until([this] { return at_visible("fb:row:FB-0001"); });
         step(3, [this] {
-            at_check(fbShowClosed_ && at_visible("feedback:status:FB-0001") && at_visible("feedback:row:FB-0004"),
+            at_check(fbShowClosed_ && at_visible("fb:status:FB-0001") && at_visible("fb:row:FB-0004"),
                      "closed lists the archived entries too, each with its status (a rejected one carries a marker and "
                      "its reason in a tooltip)");
             const Json* e = feedback_entry("FB-0001");
             at_check(e && e->value("statusReason", std::string()).find("documented in") != std::string::npos,
                      "the panel holds the archived entry with its statusReason");
         });
-        click("feedback:closed");
-        wait_until([this] { return !at_visible("feedback:row:FB-0001") && at_shown("feedback:row:FB-0004"); });
+        click("fb:closed");
+        wait_until([this] { return !at_visible("fb:row:FB-0001") && at_shown("fb:row:FB-0004"); });
         step(3, [] {});
         // ---- a double click opens the entry in a window
-        click("feedback:row:FB-0004");
-        click("feedback:row:FB-0004");
-        wait_until([this] { return at_visible("feedback:win:FB-0004"); });
+        click("fb:row:FB-0004");
+        click("fb:row:FB-0004");
+        wait_until([this] { return at_visible("fb:win:FB-0004"); });
         step(3, [this] {
-            ImGuiWindow* w = ImGui::FindWindowByName("Feedback FB-0004###fbwin-FB-0004");
-            at_check(w && !(w->Flags & ImGuiWindowFlags_NoResize) && !(w->Flags & ImGuiWindowFlags_NoMove) &&
-                         w->Size.x > 100,
-                     "a double click on a row opens that entry in a window that can be moved and resized");
-            at_check(fbWindows_.size() == 1 && at_visible("feedback:win:close") && at_visible("feedback:copy") &&
-                         at_visible("feedback:status") && at_visible("feedback:delete"),
-                     "...with the status, Copy, Delete and Close at its top");
-            at_check(!at_enabled("feedback:delete"), "Delete is disabled for an open entry");
-            if (w) {  // out of the table's way, whatever the display
-                ImGui::SetWindowPos(w, ImVec2(8, 28));
-                ImGui::SetWindowSize(w, ImVec2(480, 150));
-            }
+            at_check(at_visible("fb:win:FB-0004") && !at_visible("fb:table"),
+                     "a double click on a row shows that entry alone, over the whole tab");
+            at_check(at_visible("fb:win:close") && at_visible("fb:copy") && at_visible("fb:status") &&
+                         at_visible("fb:delete"),
+                     "...with the status, Copy, Delete and Back to the list at its top");
+            at_check(!at_enabled("fb:delete"), "Delete is disabled for an open entry");
         });
         snap("editor_feedback_window.png");
         // ---- the status combo asks why before an entry is rejected
-        click("feedback:status");
-        wait_until([this] { return at_visible("feedback:status:item:rejected"); });
-        click("feedback:status:item:rejected");
-        wait_until([this] { return at_visible("feedback:reason:ok"); });
+        click("fb:status");
+        wait_until([this] { return at_visible("fb:status:item:rejected"); });
+        click("fb:status:item:rejected");
+        wait_until([this] { return at_visible("fb:reason:ok"); });
         step(3, [this] {
-            at_check(fbAsk_.open && fbAsk_.id == "FB-0004" && at_visible("feedback:reason") &&
-                         !at_enabled("feedback:reason:ok"),
+            at_check(fbAsk_.open && fbAsk_.id == "FB-0004" && at_visible("fb:reason") && !at_enabled("fb:reason:ok"),
                      "choosing rejected asks for the reason, and OK waits for one");
             fbAsk_.reason = "The engine has Tilemap and a Collider2D already; floating needs no new feature.";
         });
         snap("editor_feedback_reject.png");
-        wait_until([this] { return at_enabled("feedback:reason:ok"); });
-        click("feedback:reason:ok");
+        wait_until([this] { return at_enabled("fb:reason:ok"); });
+        click("fb:reason:ok");
         wait_until([in_archive] { return in_archive("FB-0004"); });
         step(3, [this, any_entry] {
             const Json e = any_entry("FB-0004");
@@ -962,13 +933,13 @@ void Editor::at_section_E4(AtScript& at) {
                          e.value("statusReason", std::string()) ==
                              "The engine has Tilemap and a Collider2D already; floating needs no new feature.",
                      "Reject stores the status, the reason and who decided; the entry moves to the archive");
-            at_check(!fbAsk_.open && at_visible("feedback:win:FB-0004") && at_visible("feedback:win:reason"),
-                     "...and its window stays, now showing the reason");
+            at_check(!fbAsk_.open && at_visible("fb:win:FB-0004") && at_visible("fb:reason:text"),
+                     "...and it stays in view, now showing the reason");
         });
         // ---- Copy: the whole entry on the clipboard
-        click("feedback:copy");
+        click("fb:copy");
         step(3, [this] {
-            const char* clip = ImGui::GetClipboardText();
+            const char* clip = clipboard_get_text();
             const std::string text = clip ? clip : "";
             at_check(text.find("\"id\": \"FB-0004\"") != std::string::npos &&
                          text.find("\"statusReason\"") != std::string::npos &&
@@ -977,21 +948,21 @@ void Editor::at_section_E4(AtScript& at) {
                      "Copy puts the whole entry (every field, as JSON) on the clipboard");
         });
         // ---- Delete asks first; the id is not used again
-        wait_until([this] { return at_enabled("feedback:delete"); });
-        click("feedback:delete");
-        wait_until([this] { return at_visible("feedback:delete:ok"); });
-        click("feedback:delete:cancel");
+        wait_until([this] { return at_enabled("fb:delete"); });
+        click("fb:delete");
+        wait_until([this] { return at_visible("fb:delete:ok"); });
+        click("fb:delete:cancel");
         step(3, [this, any_entry] {
             at_check(!fbAsk_.open && any_entry("FB-0004").value("id", std::string()) == "FB-0004",
                      "Cancel keeps the entry");
         });
-        click("feedback:delete");
-        wait_until([this] { return at_visible("feedback:delete:ok"); });
-        click("feedback:delete:ok");
+        click("fb:delete");
+        wait_until([this] { return at_visible("fb:delete:ok"); });
+        click("fb:delete:ok");
         wait_until([any_entry] { return any_entry("FB-0004").value("id", std::string()).empty(); });
         step(3, [this, x] {
-            at_check(fbWindows_.empty() && fbSelected_ != "FB-0004",
-                     "Delete removes the entry from the archive and closes its window");
+            at_check(at_visible("fb:table") && fbSelected_ != "FB-0004",
+                     "Delete removes the entry from the archive and goes back to the list");
             FeedbackInput in;
             in.category = feedback_categories().front();
             in.severity = "minor";
@@ -1046,17 +1017,17 @@ void Editor::at_section_E4(AtScript& at) {
             (void)set_share_mode(share_env(), ShareMode::Never);
             share_.mode = ShareMode::Never;
             fbShowClosed_ = false;
-            fbWindows_.clear();
             fbAsk_ = FbAsk{};
-            ImGui::GetIO().MouseDoubleClickTime = x->doubleClickTime;
-            ImGui::GetIO().MouseSingleClickDelay = x->singleClickDelay;
+            toolui::InputSettings settings = shell_->ui().input_settings();
+            settings.doubleClickSeconds = x->doubleClickSeconds;
+            shell_->ui().set_input_settings(settings);
+            showFeedback_ = false;  // Help is over the scene: the sections after this one click in it
             std::error_code ec;
             stdfs::remove(x->path, ec);
             stdfs::remove(x->archive, ec);
             feedbackMtime_ = INT64_MIN;
             feedbackPolled_ = -10;
         });
-        step(2, [grow_panel_row] { grow_panel_row(false); });
     }
 }
 
@@ -1135,14 +1106,13 @@ void Editor::at_section_R2(AtScript& at) {
             fbMessage_.clear();
             feedbackMtime_ = INT64_MIN;
             feedbackPolled_ = -10;
-            showFeedback_ = true;
-            focus_window("Engine Feedback");
+            open_feedback();
         });
         step(3, [this] {
-            at_check(at_shown("feedback:retrospective"), "the Feedback panel has a Retrospective button");
-            at_check(!at_visible("feedback:saving"), "no efficiency entry yet: no saving line");
+            at_check(at_shown("fb:retrospective"), "the Feedback panel has a Retrospective button");
+            at_check(!at_visible("fb:saving"), "no efficiency entry yet: no saving line");
         });
-        click("feedback:retrospective");
+        click("fb:retrospective");
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] {
@@ -1156,7 +1126,7 @@ void Editor::at_section_R2(AtScript& at) {
                 auto doc = load_feedback(x->path);
                 if (!doc || !doc->contains("entries")) return false;
                 for (const Json& e : (*doc)["entries"])
-                    if (e.value("kind", std::string()) == "efficiency") return at_visible("feedback:saving");
+                    if (e.value("kind", std::string()) == "efficiency") return at_visible("fb:saving");
                 return false;
             };
         });
@@ -1174,15 +1144,15 @@ void Editor::at_section_R2(AtScript& at) {
                          entry.contains("saving") && entry["saving"].value("minutes", 0.0) > 0,
                      "...with the model's title and a measured saving: " + entry.dump());
             at_check(entry.contains("reporter") && entry["reporter"].is_object(), "...and a reporter");
-            at_check(at_visible("feedback:message") && fbMessage_.rfind("1 efficiency entry filed", 0) == 0,
+            at_check(at_visible("fb:message") && fbMessage_.rfind("1 efficiency entry filed", 0) == 0,
                      "the panel says what the retrospective did: " + fbMessage_);
-            at_check(at_visible("feedback:saving"), "the panel adds up what the open efficiency entries would save");
+            at_check(at_visible("fb:saving"), "the panel adds up what the open efficiency entries would save");
             at_check(share_.mode == ShareMode::Never, "the sharing mode is the one the person chose");
             at_check(stdfs::exists(utf8_path(x->transcript)), "the transcript is left as it was");
         });
         snap("editor_retrospective.png");
         // A second click finds nothing new: the entry counts the evidence.
-        click("feedback:retrospective");
+        click("fb:retrospective");
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] {
@@ -1218,6 +1188,7 @@ void Editor::at_section_R2(AtScript& at) {
             fbMessage_.clear();
             feedbackMtime_ = INT64_MIN;
             feedbackPolled_ = -10;
+            showFeedback_ = false;  // Help is over the scene
         });
     }
 }

@@ -6,7 +6,6 @@
 // radio buttons of Feedback Settings, both of which only a click can reach. No command, MCP tool, script or AI may set the mode
 // (there is no command for it, and ai.review_feedback never touches it): do not add one.
 #include <algorithm>
-#include <cstring>
 #include <sstream>
 
 #include "editor_internal.h"
@@ -18,17 +17,7 @@ namespace fa::editor {
 
 namespace {
 
-const ImVec4 kRed(1, 0.45f, 0.4f, 1), kGreen(0.45f, 0.85f, 0.5f, 1), kAmber(1, 0.75f, 0.3f, 1),
-    kGrey(0.62f, 0.65f, 0.72f, 1);
-
-ImVec4 share_color(ShareKind k) {
-    switch (k) {
-        case ShareKind::Sent: return kGreen;
-        case ShareKind::Waiting: return kAmber;
-        case ShareKind::Rejected: return kRed;
-        default: return kGrey;
-    }
-}
+const ImVec4 kRed(1, 0.45f, 0.4f, 1), kGreen(0.45f, 0.85f, 0.5f, 1), kAmber(1, 0.75f, 0.3f, 1);
 
 std::string removals_text(const std::vector<Removal>& removed) {
     std::string out;
@@ -47,17 +36,6 @@ SendOutbox outbox_of_file(const ShareEnv& env, const std::string& file) {
         (it.state == OutboxState::Waiting ? out.waiting : out.queued).insert(it.localId);
     }
     return out;
-}
-
-// A radio button on the line of the previous item while it fits in the window's content width, on a new line otherwise (a small
-// window must not clip the last choice). `label` may end in "##id".
-bool flow_radio(const char* label, bool active, bool first) {
-    const char* hidden = std::strstr(label, "##");
-    const float textW = ImGui::CalcTextSize(label, hidden ? hidden : nullptr).x;
-    const float width = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + textW;
-    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-    if (!first && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right) ImGui::SameLine();
-    return ImGui::RadioButton(label, active);
 }
 
 const Json* entry_in(const Json& doc, const std::string& id) {
@@ -88,9 +66,8 @@ void Editor::share_choose_mode(ShareMode mode) {
                 0);
             break;
         case ShareMode::Ask:
-            notify(
-                "Feedback sharing: you are asked before anything is sent (Send feedback in the Engine Feedback panel).",
-                0);
+            notify("Feedback sharing: you are asked before anything is sent (Send feedback in Help > Engine Feedback).",
+                   0);
             break;
         case ShareMode::Never:
             // A batch whose request is already on its way cannot be called back; the next one is not made.
@@ -252,7 +229,7 @@ void Editor::share_start_ai_checks() {
     };
     ao.projectDir = [dir = projectDir_] { return dir; };
     // The same hooks as the AI panel's run: ai.settings.get/set read and write the ai.json the editor loaded, and the editor is told when
-    // a command changed a file, so the AI settings window does not keep showing (and later saving over) the old values.
+    // a command changed a file, so the AI pages of Settings do not keep showing (and later saving over) the old values.
     ao.aiConfigPath = ai_user_config().sourcePath;
     ao.onUserConfigChanged = [this] {
         ai_project_invalidate();
@@ -342,7 +319,7 @@ void Editor::feedback_share_tick() {
     int flushSent = 0;
     std::string flushMessage;
     VerdictResult verdicts;
-    bool verdictsNew = false;
+    bool verdictsNew = false, signedIn = false;
     {  // what the threads handed over
         std::lock_guard<std::mutex> lock(s.mu);
         if (s.flushNew) {
@@ -356,6 +333,7 @@ void Editor::feedback_share_tick() {
         }
         flushBusy = s.flushNew;
         if (!s.signedInAs.empty()) {
+            signedIn = true;
             s.settingsMessage = "Signed in as " + s.signedInAs + ".";
             s.signedInAs.clear();
             s.settingsPolled = -10;
@@ -409,6 +387,10 @@ void Editor::feedback_share_tick() {
             }
         }
     }
+    if ((flushNewHere || signedIn) && shell_) {
+        s.settingsPolled = -10;  // the Feedback page of Settings reads again
+        shell_->ui().invalidate();
+    }
     share_start_ai_checks();
     if (s.sendFlushWanted && !s.flushRunning && !flushBusy) {
         s.sendFlushWanted = false;
@@ -458,7 +440,7 @@ void Editor::feedback_share_tick() {
                         for (const std::string& id : *rejected) ids += (ids.empty() ? "" : ", ") + id;
                         notify("Rejected " + ids + ": the engine already has what " +
                                    std::string(rejected->size() == 1 ? "it says" : "they say") +
-                                   " is missing. The reason is in the Engine Feedback panel (tick \"closed\").",
+                                   " is missing. The reason is in Help > Engine Feedback (tick \"closed\").",
                                1);
                         feedbackMtime_ = INT64_MIN;
                         feedbackPolled_ = -10;
@@ -518,7 +500,7 @@ void Editor::feedback_share_tick() {
                 s.queueRetryAt = 0;
                 if (q->rejected > 0)
                     notify(std::to_string(q->rejected) + (q->rejected == 1 ? " share text was" : " share texts were") +
-                               " not accepted by the sanitizer. The Engine Feedback panel says why.",
+                               " not accepted by the sanitizer. Help > Engine Feedback says why.",
                            1);
                 feedbackMtime_ = INT64_MIN;
                 feedbackPolled_ = -10;
@@ -963,261 +945,6 @@ void Editor::draw_send_window() {
     ImGui::EndPopup();
 }
 
-// ------------------------------------------------------------------------------------------------------ Feedback Settings
-
-void Editor::open_share_settings() {
-    share_.settingsOpen = share_.settingsFocus = true;
-    share_.settingsPolled = -10;
-}
-
-void Editor::draw_share_settings_window() {
-    ShareUi& s = share_;
-    if (!s.settingsOpen) return;
-    const ShareEnv env = ui_share_env();
-    if (files_due(s.settingsPolled, s.settingsSeen, 1.0)) {
-        s.settings = load_share_settings(env);
-        s.status = share_status(env, projectDir_);
-    }
-    ImGui::SetNextWindowSize(ImVec2(560, 560), ImGuiCond_FirstUseEver);
-    if (s.settingsFocus) {
-        ImGui::SetNextWindowFocus();
-        s.settingsFocus = false;
-    }
-    if (!ImGui::Begin("Feedback Settings###share-settings", &s.settingsOpen)) {
-        ImGui::End();
-        return;
-    }
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Tell the engine developers what the engine lacked. You send feedback with Send feedback in "
-                        "the Engine Feedback "
-                        "panel; only a short text in engine terms leaves this computer, after a program cut the names "
-                        "of your game out of it.");
-    ImGui::PopTextWrapPos();
-    const bool available = s.status.value("available", false);
-    if (!available) {
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(kRed, "%s",
-                           s.status.value("howToFix", std::string("Sharing is not available in this build.")).c_str());
-        ImGui::PopTextWrapPos();
-        at_track("share:settings:unavailable");
-    }
-    if (!s.settings.warning.empty()) {
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(kAmber, "%s", s.settings.warning.c_str());
-        ImGui::PopTextWrapPos();
-    }
-
-    ImGui::SeparatorText(projectDir_.empty() ? "Mode" : "Default (every project that has no choice of its own)");
-    struct Choice {
-        ShareMode mode;
-        const char* name;
-        const char* tip;
-    };
-    const Choice choices[] = {{ShareMode::Always, "Always",
-                               "Entries that carry a share text (an AI writes one when it reports) go to the engine "
-                               "developers in the background. "
-                               "Send feedback sends the others, after you read them."},
-                              {ShareMode::Ask, "Ask me each time",
-                               "Nothing leaves until you press Send in Send feedback (a notification opens it), where "
-                               "you read each text and choose what goes."},
-                              {ShareMode::Never, "Never",
-                               "Nothing leaves this computer, and Send feedback is off. What waits in the outbox of "
-                               "the projects that follow this default is dropped."}};
-    for (const Choice& c : choices) {
-        if (ImGui::RadioButton(c.name, s.settings.mode == c.mode) && s.settings.mode != c.mode)
-            share_choose_mode(c.mode);
-        at_track(std::string("share:settings:mode:") + share_mode_name(c.mode));
-        ImGui::SetItemTooltip("%s", c.tip);
-    }
-    if (s.settings.mode == ShareMode::Unset) ImGui::TextDisabled("Not chosen yet: nothing is sent.");
-
-    if (engine_ && !projectDir_.empty()) {
-        const std::string title = "This project: " + fs::filename(projectDir_);
-        ImGui::SeparatorText(title.c_str());
-        at_track("share:settings:project");
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled(
-            "This project can have its own choice (never for a game under NDA). It is kept in your own settings file, "
-            "not in the project, and belongs to this folder: moving the folder drops it back to the default.");
-        ImGui::PopTextWrapPos();
-        const std::optional<ShareMode> own = share_project_mode(s.settings, projectDir_);
-        struct ProjectChoice {
-            std::optional<ShareMode> mode;
-            const char* name;
-            const char* track;
-        };
-        const ProjectChoice pchoices[] = {{std::nullopt, "Follow default", "default"},
-                                          {ShareMode::Always, "Always##project", "always"},
-                                          {ShareMode::Ask, "Ask me each time##project", "ask"},
-                                          {ShareMode::Never, "Never##project", "never"}};
-        bool firstChoice = true;
-        for (const ProjectChoice& c : pchoices) {
-            if (flow_radio(c.name, own == c.mode, firstChoice) && own != c.mode) share_choose_project_mode(c.mode);
-            firstChoice = false;
-            at_track(std::string("share:settings:project:") + c.track);
-        }
-        ImGui::TextDisabled("Applies now: %s (%s).", share_mode_name(effective_share_mode(s.settings, projectDir_)),
-                            own ? "this project's choice" : "your default");
-        at_track("share:settings:project:effective");
-    }
-
-    ImGui::SeparatorText("Installation id");
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled(
-        "A random number that lets the developers count reports once. It is tied to no game and no name.");
-    ImGui::PopTextWrapPos();
-    ImGui::TextUnformatted(s.settings.installId.empty() ? "(made with the first report)"
-                                                        : s.settings.installId.c_str());
-    at_track("share:settings:installid");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(s.settings.installId.empty());
-    if (ImGui::SmallButton("Reset id")) {
-        if (auto r = update_share_settings(env, [](ShareSettings& st) { st.installId.clear(); }); !r)
-            s.settingsMessage = r.error().to_string();
-        else if (auto id = ensure_install_id(env); id)
-            s.settingsMessage = "New installation id made.";
-        s.settingsPolled = -10;
-    }
-    at_track("share:settings:resetid");
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Make a new random id: the developers cannot link new reports to the old ones.");
-
-    ImGui::SeparatorText("GitHub (optional)");
-    const bool signedIn = s.status.value("signedIn", false);
-    bool haveCode = false;
-    DeviceCode code;
-    std::string signInError;
-    {
-        std::lock_guard<std::mutex> lock(
-            s.mu);  // copied: the drawing below calls functions that take the lock themselves
-        haveCode = s.haveCode;
-        code = s.code;
-        signInError = s.signInError;
-    }
-    {
-        if (s.signInRunning) {
-            if (haveCode) {
-                ImGui::PushTextWrapPos(0);
-                ImGui::TextUnformatted(
-                    "Open the address below, enter this code and authorize FactorIA. This window finishes by itself.");
-                ImGui::PopTextWrapPos();
-                ImGui::Text("Code:");
-                ImGui::SameLine();
-                ImGui::TextColored(ImVec4(0.6f, 0.9f, 1, 1), "%s", code.userCode.c_str());
-                at_track("share:settings:code");
-                ImGui::Text("Address: %s", code.verificationUri.c_str());
-                at_track("share:settings:url");
-                if (ImGui::Button("Open in browser")) {
-                    if (autotest_)
-                        s.settingsMessage = "(autotest) would open " + code.verificationUri;
-                    else if (std::string why = open_url(code.verificationUri); !why.empty())
-                        s.settingsMessage = why;
-                }
-                at_track("share:settings:open");
-                ImGui::SameLine();
-            } else {
-                ImGui::TextDisabled("Asking GitHub for a code...");
-            }
-            if (ImGui::Button("Cancel")) s.signInCancel = true;
-            at_track("share:settings:cancel");
-        } else if (signedIn) {
-            ImGui::Text("Signed in as %s. Your reports carry your GitHub login.",
-                        s.status.value("login", std::string("GitHub")).c_str());
-            at_track("share:settings:login");
-            if (ImGui::Button("Sign out")) {
-                if (auto r = share_sign_out(env); !r)
-                    s.settingsMessage = r.error().to_string();
-                else
-                    s.settingsMessage = "Signed out. New reports are anonymous.";
-                s.settingsPolled = -10;
-            }
-            at_track("share:settings:signout");
-        } else {
-            ImGui::PushTextWrapPos(0);
-            ImGui::TextDisabled("Not signed in: reports are anonymous. Signing in lets the developers thank you and "
-                                "ask what you meant.");
-            ImGui::PopTextWrapPos();
-            const bool canSignIn = available && !env.githubClientId.empty();
-            ImGui::BeginDisabled(!canSignIn);
-            if (ImGui::Button("Sign in with GitHub")) share_start_sign_in();
-            at_track("share:settings:signin");
-            ImGui::EndDisabled();
-            if (!canSignIn)
-                ImGui::SetItemTooltip("%s", available ? "This build has no GitHub sign-in."
-                                                      : "Sharing is not available in this build.");
-        }
-        if (!signInError.empty()) {
-            ImGui::PushTextWrapPos(0);
-            ImGui::TextColored(kRed, "%s", signInError.c_str());
-            ImGui::PopTextWrapPos();
-        }
-    }
-
-    ImGui::SeparatorText("Outbox");
-    const Json outbox = s.status.contains("outbox") ? s.status["outbox"] : Json::object();
-    const int queued = outbox.value("queued", 0), waiting = outbox.value("waitingForConfirmation", 0);
-    ImGui::Text("%d to send, %d waiting for your answer (Send feedback)", queued, waiting);
-    at_track("share:settings:outbox");
-    if (outbox.value("blocked", 0) > 0) {
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(kAmber, "%d not sent: their project's sharing is never (or not chosen yet).",
-                           outbox.value("blocked", 0));
-        ImGui::PopTextWrapPos();
-        at_track("share:settings:blocked");
-    }
-    if (waiting > 0) {
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Review")) open_send_window();
-        at_track("share:settings:review");
-    }
-    if (outbox.contains("failed") && outbox["failed"].is_array()) {
-        for (const Json& f : outbox["failed"]) {
-            ImGui::PushTextWrapPos(0);
-            ImGui::TextColored(kAmber, "%s failed %d time(s); next try in %d s. %s",
-                               f.value("id", std::string()).c_str(), f.value("attempts", 0),
-                               f.value("retryInSeconds", 0), f.value("error", std::string()).c_str());
-            ImGui::PopTextWrapPos();
-        }
-    }
-    if (s.status.contains("lastSend") && s.status["lastSend"].is_object()) {
-        const Json& l = s.status["lastSend"];
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("Last attempt: %s. %s", l.value("outcome", std::string()).c_str(),
-                            l.value("message", std::string()).c_str());
-        ImGui::PopTextWrapPos();
-    }
-    {
-        const ShareMode applied = effective_share_mode(s.settings, projectDir_);
-        const bool canSend =
-            available && (applied == ShareMode::Always || applied == ShareMode::Ask) && queued > 0 && !s.flushRunning;
-        ImGui::BeginDisabled(!canSend);
-        if (ImGui::Button("Send now")) share_start_flush(true);
-        at_track("share:settings:sendnow");
-        ImGui::EndDisabled();
-        ImGui::SetItemTooltip("%s", applied == ShareMode::Ask
-                                        ? "Sends what you confirmed, now, without waiting for a retry time."
-                                        : "Sends what waits in the outbox, now, without waiting for a retry time.");
-        if (s.flushRunning) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("sending...");
-        }
-    }
-    if (!s.settingsMessage.empty()) {
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextWrapped("%s", s.settingsMessage.c_str());
-        ImGui::PopTextWrapPos();
-        at_track("share:settings:message");
-    }
-    ImGui::End();
-}
-
 // ---------------------------------------------------------------------------------------------------- panel: share column
-
-void Editor::draw_feedback_share_cell(const Json& entry, const char* track) {
-    const ShareColumn c = share_column(entry);
-    ImGui::TextColored(share_color(c.kind), "%s", c.label.c_str());
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", c.tooltip.c_str());
-    at_track(track ? std::string(track) : "feedback:share:" + entry.value("id", std::string()));
-}
 
 }  // namespace fa::editor

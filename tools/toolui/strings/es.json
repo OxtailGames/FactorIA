@@ -1,6 +1,11 @@
 {
   "$name": "Español",
   "toolui": {
+    "markdown": {
+      "copy": "Copiar",
+      "copyCode": "Copiar este código",
+      "cut": "El resto del documento no se muestra: es demasiado grande."
+    },
     "ok": "Aceptar",
     "cancel": "Cancelar",
     "close": "Cerrar",
@@ -13,6 +18,7 @@
     "notNumber": "No es un número",
     "link": "Vincular valores",
     "moreTabs": "{count} más",
+    "moreToasts": "{count} más",
     "unsaved": "Cambios sin guardar",
     "search": "Buscar",
     "noResults": "Sin resultados",

@@ -54,7 +54,7 @@ struct SetupAction {
     SetupInstallOptions options(bool acceptLicenses = false) const;
 };
 
-// The button of a component in the Set Up This Computer window: "Install" / "Reinstall" / "Open App Store"; nullopt when
+// The button of a component on the Set up this computer page: "Install" / "Reinstall" / "Open App Store"; nullopt when
 // there is nothing to do (unsupported here, Xcode already complete).
 std::optional<SetupAction> setup_action_for_component(const SetupComponent& component, const std::string& home = {});
 

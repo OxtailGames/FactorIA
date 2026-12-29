@@ -6,11 +6,6 @@
 
 namespace fa::editor {
 
-std::string ai_settings_title(bool projectOpen, std::string_view projectName) {
-    if (!projectOpen) return "AI settings - Your defaults";
-    return "AI settings - This project: " + (projectName.empty() ? std::string("(unnamed)") : std::string(projectName));
-}
-
 const char* ai_source_label(ai::SettingSource source) {
     switch (source) {
         case ai::SettingSource::Project: return "This project";

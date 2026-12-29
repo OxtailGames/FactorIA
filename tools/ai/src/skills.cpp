@@ -721,7 +721,7 @@ void register_skills_commands(CommandRegistry& registry, SkillsCommandOptions op
                 if (hiddenFromRole)
                     throw CommandError("skill_not_offered",
                                        "The skill '" + name + "' is not offered to the role '" + role + "'",
-                                       "It is switched off for that role (AI settings > Extensions, or the skill's "
+                                       "It is switched off for that role (Settings > AI > Extensions, or the skill's "
                                        "entry in the extensions). "
                                        "Skills you can read: " +
                                            (names.empty() ? std::string("none") : join(names, ", ")) + ".");

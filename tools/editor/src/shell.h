@@ -92,6 +92,9 @@ public:
     // what was open comes back with the next declare_dock().
     void declare_stage();
     bool stage() const { return stage_; }
+    // Instead of the rows and the dock: one panel with a body, alone under `header`, for when there is no project to
+    // dock around (Settings from the start screen). The layout is not touched.
+    void declare_alone(std::string_view id, const std::function<void()>& header);
     static constexpr const char* kStage = "editor/stage";  // the id of its node
     void end(std::span<bool* const> flags);
     // Play: the keyboard goes to the view, wherever it was, as soon as the view is in front.
@@ -141,10 +144,13 @@ private:
     std::array<ImVec2, kShellPanels> sized_{};  // test_size()
     std::array<ImVec2, kShellPanels> wants_{};  // the room a panel asked for, until it was looked at
     std::array<bool, kShellPanels> synced_{};
-    bool stage_ = false;     // the last build was declare_stage()'s
-    std::string dockFocus_;  // the panel the dock said has the keyboard, in the last build
+    bool stage_ = false;                // the last build was declare_stage()'s
+    std::size_t alone_ = kShellPanels;  // the panel of declare_alone() in the last build
+    std::string aloneArea_;             // and the node of its room
+    std::string dockFocus_;             // the panel the dock said has the keyboard, in the last build
     bool keysToView_ = false;
     std::string navWindow_;                          // the ImGui window that had it after the last frame
+    bool popupWas_ = false;                          // an ImGui popup was open after the last frame
     std::array<std::string, kShellPanels> bodyIds_;  // of each panel's body in the dock, made once
     std::array<std::string, kShellPanels> areaIds_;  // and of the room in it that its ImGui window takes
     std::function<void()> viewHeader_;

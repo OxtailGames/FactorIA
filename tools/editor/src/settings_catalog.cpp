@@ -22,7 +22,16 @@ namespace {
     X("graphics", Project, "Graphics", "Graphics window", "set:page:graphics")                                         \
     X("trust", Project, "Project trust", "Project Trust", "set:page:trust")                                            \
     X("setup", Computer, "Set up this computer", "Set Up This Computer", "set:page:setup")                             \
-    X("interface", Editor, "Interface", "Editor settings Preferences", "set:page:interface")
+    X("interface", Editor, "Interface", "Editor settings Preferences", "set:page:interface")                           \
+    X("feedback", Editor, "Feedback", "Feedback Settings sharing GitHub engine developers", "set:page:feedback")       \
+    X("roles", Ai, "Roles", "AI Settings Roles provider model effort context", "aiset:tab:roles")                      \
+    X("assets", Ai, "Assets", "AI Settings Assets image provider keys sites spending limits", "aiset:tab:assets")      \
+    X("extensions", Ai, "Extensions", "AI Settings Extensions plugins skills hooks MCP trust", "aiset:tab:extensions") \
+    X("savers", Ai, "Token savers", "AI Settings Extensions loop guard TokenEconomizer retrospective",                 \
+      "aiset:tab:savers")                                                                                              \
+    X("agents", Ai, "Agent permissions", "AI Settings Agents Permission mode", "aiset:tab:agents")                     \
+    X("memory", Ai, "Memory", "AI Memory window project facts decisions preferences", "mem:tab")                       \
+    X("tools", Ai, "Tool servers", "AI Settings External tools MCP servers Scenario", "aiset:tab:tools")
 
 // Setting: id (its page first), name, what it does, its key in the file that keeps it.
 #define FA_ROWS(X)                                                                                                     \
@@ -404,7 +413,101 @@ namespace {
       "trackpad")                                                                                                      \
     X("interface.logLines", "Log history (lines)", "How many lines of the log are kept in memory, 1000 to 2000000.",   \
       "logLines")                                                                                                      \
-    X("interface.logMemory", "Log history (MB)", "The most memory the log history takes, 4 to 1024 MB.", "logMemoryMb")
+    X("interface.logMemory", "Log history (MB)", "The most memory the log history takes, 4 to 1024 MB.",               \
+      "logMemoryMb")                                                                                                   \
+    X("roles.orchestrator", "Orchestrator", "Plans, reviews and delegates to the other roles.", "roles.orchestrator")  \
+    X("roles.worker", "Worker", "Implements features and fixes.", "roles.worker")                                      \
+    X("roles.fast", "Fast", "Small mechanical edits, quickly.", "roles.fast")                                          \
+    X("roles.artist", "Artist", "Makes the game's art: images, textures, sprites, models, UI skins, the look.",        \
+      "roles.artist")                                                                                                  \
+    X("roles.audio", "Audio", "Makes the game's audio: sound effects, music, voice, mixing.", "roles.audio")           \
+    X("roles.artCritic", "Art critic", "Looks at the game and judges its art. Read only, and only when you ask.",      \
+      "roles.artCritic")                                                                                               \
+    X("roles.reviewer", "Reviewer", "Plays the game, reviews it and scores it. Read only, and only when you ask.",     \
+      "roles.reviewer")                                                                                                \
+    X("assets.image", "Images", "Which service makes the images the AI asks for, and with which model.",               \
+      "assets.image")                                                                                                  \
+    X("assets.sound", "Sound effects", "Which service makes the sound effects the AI asks for, and with which model.", \
+      "assets.sound")                                                                                                  \
+    X("assets.music", "Music", "Which service makes the music the AI asks for, and with which model.", "assets.music") \
+    X("assets.voice", "Voice", "Which service makes the speech the AI asks for, with which model and voice.",          \
+      "assets.voice")                                                                                                  \
+    X("assets.model3d", "3D models", "Which service makes the 3D models the AI asks for, and with which model.",       \
+      "assets.model3d")                                                                                                \
+    X("assets.keys", "API keys", "The keys of the providers in use: from an environment variable or pasted here.",     \
+      "providers.apiKey")                                                                                              \
+    X("assets.program", "Your own program", "A command of yours that makes an asset: its program and arguments.",      \
+      "providers.command")                                                                                             \
+    X("assets.onlyListed", "Use only these sites",                                                                     \
+      "On: the AI searches and fetches only the listed sites, never the open internet. Off: it looks there first.",    \
+      "assetSources.onlyListed")                                                                                       \
+    X("assets.sites", "Asset sources", "Websites the AI looks at for images, models, sounds and fonts.",               \
+      "assetSources")                                                                                                  \
+    X("assets.askAbove", "Ask above",                                                                                  \
+      "A paid call whose estimate is above this waits for your yes in the AI chat. 0 asks before every paid call.",    \
+      "limits.askAboveUsd")                                                                                            \
+    X("assets.perRun", "Most per run",                                                                                 \
+      "A paid call that would take one AI run past this is refused before the provider is called. 0: no limit.",       \
+      "limits.maxAssetCostUsd.perRun")                                                                                 \
+    X("assets.perDay", "Most per day",                                                                                 \
+      "The same for all of today's paid calls of this project, in every editor and terminal. 0: no limit.",            \
+      "limits.maxAssetCostUsd.perDay")                                                                                 \
+    X("extensions.list", "Plugins and hooks", "The plugin folders, skill folders and hooks the AI agents load.",       \
+      "extensions.plugins")                                                                                            \
+    X("extensions.skills", "Skills", "Topic guides the AI reads when the work needs them, on or off per role.",        \
+      "extensions.skills")                                                                                             \
+    X("extensions.add", "Add a folder", "A plugin folder or .zip, a skill folder or an installed Claude Code plugin.", \
+      "extensions")                                                                                                    \
+    X("extensions.hooks", "Hooks", "Programs that run when something happens: paste them, and see what ran.",          \
+      "extensions.hooks")                                                                                              \
+    X("extensions.inherit", "Claude Code also loads my own",                                                           \
+      "On: what you installed in Claude Code keeps working in FactorIA's runs. Off: runs get only the list here.",     \
+      "extensions.inheritUserPlugins")                                                                                 \
+    X("extensions.trust", "This project",                                                                              \
+      "A project's plugins, hooks and Claude Code settings load only after you trust it.", "trust")                    \
+    X("savers.loopGuard", "Loop guard",                                                                                \
+      "The same command failing the same way three times in a run gets one short redirect to another way.",            \
+      "savers.loopGuard")                                                                                              \
+    X("savers.judge", "Loop guard judge",                                                                              \
+      "A role whose model reads the stuck run and writes the redirect: one short model call each time.",               \
+      "savers.loopGuardJudge")                                                                                         \
+    X("savers.groups", "Learned tool groups",                                                                          \
+      "Proposes loading up front the tools a project's runs keep asking the catalog for. Nothing applies alone.",      \
+      "savers.learnedToolGroups")                                                                                      \
+    X("savers.facts", "Project facts",                                                                                 \
+      "Proposes a line for the project's AGENTS.md when runs keep failing the same way. Written when you accept.",     \
+      "savers.projectFacts")                                                                                           \
+    X("savers.retrospective", "Retrospective",                                                                         \
+      "After a long run, one short call of the fast role looks for waste and notes it in ENGINE_FEEDBACK.json.",       \
+      "savers.retrospective")                                                                                          \
+    X("savers.retroSteps", "Retrospective after calls", "A run of this many model calls is looked at.",                \
+      "savers.retrospectiveSteps")                                                                                     \
+    X("savers.retroCost", "Retrospective after cost", "A run that cost this many US dollars is looked at.",            \
+      "savers.retrospectiveCostUsd")                                                                                   \
+    X("savers.proposals", "What the runs learned", "Proposals that wait for your answer.", "savers")                   \
+    X("savers.economizer", "TokenEconomizer",                                                                          \
+      "Microsoft's plugin for Claude Code that cuts the tokens a coding agent spends.", "tokeneconomizer")             \
+    X("agents.mode", "Permission mode",                                                                                \
+      "How much a command-line agent may do without asking you: the permissionMode of its provider in your ai.json.",  \
+      "permissionMode")                                                                                                \
+    X("feedback.mode", "Send feedback",                                                                                \
+      "Whether what the engine lacked is sent to its developers: always, ask each time, or never.", "")                \
+    X("feedback.project", "This project",                                                                              \
+      "This project's own choice, kept in your settings file and not in the project.", "")                             \
+    X("feedback.id", "Installation id", "A random number that lets the developers count reports once. Reset it here.", \
+      "")                                                                                                              \
+    X("feedback.github", "GitHub", "Optional sign-in: reports then carry your GitHub login.", "")                      \
+    X("feedback.outbox", "Outbox", "What waits to be sent, what failed and why, and Send now.", "")                    \
+    X("memory.tidy", "Tidy the memory", "Merge duplicates and drop stale entries: a preview first, then Apply.", "")   \
+    X("memory.add", "Add an entry", "A fact, a decision or a preference the assistant keeps about this project.", "")  \
+    X("memory.entries", "What is remembered",                                                                          \
+      "The entries of .factoria/ai/memory.json by kind, and what was removed: edit, delete, restore.", "")             \
+    X("tools.servers", "Servers",                                                                                      \
+      "The MCP servers the AI may use: address or program, headers, environment variables, API key, note, the roles "  \
+      "that get each one, timeout. Add, edit, test, switch off, remove.",                                              \
+      "mcpServers")                                                                                                    \
+    X("tools.paste", "Paste JSON", "Add what a service's documentation gives for Claude Code or another AI tool.",     \
+      "mcpServers")
 
 struct PageWords {
     std::string_view id;
@@ -437,10 +540,581 @@ const std::vector<SettingsRow>& rows_with_pages() {
 
 // The words of the window itself, which the pages' code asks for.
 void add_words(Json& words) {
+    words["ai"] = {
+        {"unreadable", "ai.json could not be read:"},
+        {"reading", "Looking at ai.json..."},
+        {"fixFile", "Fix the file first (or delete it); saving here would not be able to keep what is in it."}};
+    words["feedback"] = {
+        {"intro", "Tell the engine developers what the engine lacked. You send feedback with Send feedback in "
+                  "Help > Engine Feedback; only a short text in engine terms leaves this computer, after a program cut "
+                  "the names of your game out of it."},
+        {"unavailable", "Sharing is not available in this build."},
+        {"mode", "When to send"},
+        {"always", "Always"},
+        {"ask", "Ask me each time"},
+        {"never", "Never"},
+        {"unset", "not chosen"},
+        {"follow", "Follow default"},
+        {"alwaysTip", "Entries that carry a share text (an AI writes one when it reports) go to the engine developers "
+                      "in the background. Send feedback sends the others, after you read them."},
+        {"askTip", "Nothing leaves until you press Send in Send feedback (a notification opens it), where you read "
+                   "each text and choose what goes."},
+        {"neverTip", "Nothing leaves this computer, and Send feedback is off. What waits in the outbox of the projects "
+                     "that follow this default is dropped."},
+        {"unsetNote", "Not chosen yet: nothing is sent."},
+        {"noProject", "Open a project: the choice belongs to a project."},
+        {"projectNote",
+         "{0} can have its own choice (never for a game under NDA). It is kept in your own settings file, not in the "
+         "project, and belongs to this folder: moving the folder drops it back to the default."},
+        {"applies", "Applies now: {0} ({1})."},
+        {"ownChoice", "this project's choice"},
+        {"defaultChoice", "your default"},
+        {"idNote", "A random number that lets the developers count reports once. It is tied to no game and no name."},
+        {"noId", "(made with the first report)"},
+        {"resetId", "Reset id"},
+        {"resetIdTip", "Make a new random id: the developers cannot link new reports to the old ones."},
+        {"authorize", "Open the address below, enter this code and authorize FactorIA. This page finishes by itself."},
+        {"code", "Code: {0}"},
+        {"address", "Address: {0}"},
+        {"openBrowser", "Open in browser"},
+        {"asking", "Asking GitHub for a code..."},
+        {"cancel", "Cancel"},
+        {"signedIn", "Signed in as {0}. Your reports carry your GitHub login."},
+        {"signOut", "Sign out"},
+        {"anonymous",
+         "Not signed in: reports are anonymous. Signing in lets the developers thank you and ask what you meant."},
+        {"signIn", "Sign in with GitHub"},
+        {"noClient", "This build has no GitHub sign-in."},
+        {"outbox", "{0} to send, {1} waiting for your answer (Send feedback)"},
+        {"blocked", "{0} not sent: their project's sharing is never (or not chosen yet)."},
+        {"review", "Review"},
+        {"failed", "{0} failed {1} time(s); next try in {2} s. {3}"},
+        {"lastSend", "Last attempt: {0}. {1}"},
+        {"sendNow", "Send now"},
+        {"sendTip", "Sends what waits in the outbox, now, without waiting for a retry time."},
+        {"sendConfirmedTip", "Sends what you confirmed, now, without waiting for a retry time."},
+        {"sending", "Sending..."},
+        {"off", "Sharing is off or not chosen."},
+        {"nothing", "Nothing waits to be sent."}};
+    words["memory"] = {
+        {"intro", "What the assistant remembers about this project, kept in .factoria/ai/memory.json. It goes into its "
+                  "prompt; text between <private> and </private> is cut out before it is stored."},
+        {"noProject", "Open a project: the memory belongs to a project."},
+        {"busy", "A Tidy is running."},
+        {"fact", "Fact"},
+        {"decision", "Decision"},
+        {"preference", "Preference"},
+        {"facts", "Facts"},
+        {"decisions", "Decisions"},
+        {"preferences", "Preferences"},
+        {"factTip", "Something true about the project."},
+        {"decisionTip", "Something you chose."},
+        {"preferenceTip", "How you like things done."},
+        {"kind", "Kind"},
+        {"text", "Text of the entry"},
+        {"addText", "Something to remember"},
+        {"add", "Add"},
+        {"typeFirst", "Type something first."},
+        {"private", "The <private> part is cut out; the rest is stored."},
+        {"search", "Search the memory"},
+        {"refresh", "Refresh"},
+        {"undo", "Undo"},
+        {"undoTip", "Undo the {0}"},
+        {"nothingUndo", "Nothing to undo here yet."},
+        {"entries", "Entries"},
+        {"empty", "Nothing is remembered yet. Add something above, or ask the assistant to remember it."},
+        {"noMatch", "No entry has that text."},
+        {"reading", "Reading the memory..."},
+        {"unreadable", "The memory file cannot be read (the message is above), so no entry is shown. The first change "
+                       "moves the file aside as memory.json.broken (and says so), then the memory starts empty."},
+        {"sourceUser", "user: you wrote it (here or through a command you ran)."},
+        {"sourceSavers", "savers: a project fact the token savers found and you accepted."},
+        {"sourceAi", "ai: the assistant kept it. Check it: an AI can be wrong. Edit it and it becomes yours."},
+        {"created", "Created {0}."},
+        {"lastSeen", "Last seen {0}."},
+        {"seen", "seen {0}"},
+        {"linkCount", "links: {0}"},
+        {"edit", "Edit"},
+        {"delete", "Delete"},
+        {"save", "Save"},
+        {"cancel", "Cancel"},
+        {"restore", "Restore"},
+        {"editOwn", "Saving makes the entry yours (source \"user\")."},
+        {"editChanged", "This entry was changed by the assistant or another program while you were editing it. It now "
+                        "says: {0} -- Saving now replaces that."},
+        {"editGone",
+         "The entry you were editing was removed by another program. What you typed is in the box to add it again."},
+        {"confirm", "Delete {0}? It stays under Recently removed."},
+        {"confirmLinks", "{0} entries link to it."},
+        {"deleteIt", "Delete it"},
+        {"keepIt", "Keep it"},
+        {"removed", "Recently removed"},
+        {"removedNote", "Deleted or merged entries, kept so they can be restored."},
+        {"tidy", "Tidy"},
+        {"tidyTip",
+         "Look for duplicates and stale entries. It shows what it would do; nothing changes until you press Apply."},
+        {"askModel", "Ask the AI model too"},
+        {"askModelTip", "A text model also proposes merges: it costs tokens."},
+        {"tidying", "Tidying..."},
+        {"tidyFailed", "Tidy failed: {0}"},
+        {"preview", "Tidy preview (nothing is changed yet):"},
+        {"tidied", "Tidied:"},
+        {"stale", "The memory changed since this preview (the assistant or another program wrote it). Press Tidy again "
+                  "to see what it would do now."},
+        {"nothing", "Nothing to tidy."},
+        {"answerDiffers", "A model can answer differently now."},
+        {"apply", "Apply"},
+        {"applyTip", "Make these changes. The old file is kept as memory.json.bak; what a merge replaces is under "
+                     "Recently removed."},
+        {"dismiss", "Dismiss"},
+        {"backup", "The old file: {0}"},
+    };
+    words["tools"] = {
+        {"intro",
+         "External tools let the AI do things FactorIA cannot: generate art with a service such as Scenario, or use a "
+         "tool of your own. Its tools are offered to the roles you choose next to the engine's own, and their results "
+         "go into the model's context. They can cost money on their own service and they run outside the project: add "
+         "only servers you trust. The AI cannot switch this on by itself."},
+        {"where",
+         "Saved in {0}, your own file outside any project, the same in every project (a project's file can only "
+         "switch a server on or off by name). Only the tool servers are rewritten; the rest of that file is not "
+         "touched."},
+        {"outside",
+         "ai.json changed outside while you had changes here. Save anyway writes your list over the file's; read the "
+         "file again to drop your changes."},
+        {"saveOver", "Save anyway"},
+        {"reread", "Read the file again"},
+        {"none", "No tool server yet."},
+        {"add", "Add server"},
+        {"addTip", "A server you connect to: a web address, or a program that runs on this computer."},
+        {"paste", "Paste JSON..."},
+        {"pasteTip", "Paste what a service's documentation gives for Claude Code or other AI tools."},
+        {"json", "JSON"},
+        {"jsonHint", "Paste {\"mcpServers\": {{...}}}}, or one server such as {\"url\": \"https://...\"}"},
+        {"jsonHeld", "A document is in the box (not shown): Import reads it"},
+        {"jsonTip", "It may hold keys, so it is never shown. It is dropped once imported."},
+        {"pasteFirst", "Paste the JSON first."},
+        {"import", "Import"},
+        {"singleName", "only for a single server"},
+        {"singleNameTip",
+         "A block with \"mcpServers\" brings its own names. For a single server, the name it is saved under (empty: "
+         "taken from its address)."},
+        {"newServer", "New server"},
+        {"editing", "Edit {0}"},
+        {"name", "Name"},
+        {"nameTip", "What the AI sees: its tools are called <name>_<tool>. Letters, digits, '_' or '-'."},
+        {"kind", "Kind"},
+        {"web", "Web address"},
+        {"program", "Program on this computer"},
+        {"kindWeb", "web"},
+        {"kindProgram", "program"},
+        {"address", "Address"},
+        {"addressTip", "The https address the service's documentation gives for its MCP server."},
+        {"headers", "Headers"},
+        {"addHeader", "Add header"},
+        {"programName", "Program"},
+        {"programTip", "The program to run, found on PATH or given as a full path, e.g. npx."},
+        {"args", "Arguments"},
+        {"argsTip", "Separated by spaces; use quotes around one that has spaces. {{key}} is replaced by the key below, "
+                    "but what is "
+                    "on a command line can be seen in the list of processes: prefer an environment variable."},
+        {"env", "Environment"},
+        {"addVariable", "Add variable"},
+        {"value", "Value"},
+        {"kept", "Saved. Type to replace it"},
+        {"valueTip",
+         "A value is never shown once typed, except {{key}} and ${{NAME}}, which stand for the key below and for a "
+         "variable of this computer."},
+        {"remove", "Remove"},
+        {"removeTip", "Takes it out of this list; the file changes when you press Save."},
+        {"key", "API key"},
+        {"keyHint", "Paste a key here (optional)"},
+        {"forgetKey", "Remove key"},
+        {"keyTip", "Written to {0}, readable only by you (mode 600 on Linux and macOS). It fills {{key}} in the "
+                   "headers, arguments "
+                   "and variables."},
+        {"keyEnv", "Or from the variable"},
+        {"keyEnvTip",
+         "The name of an environment variable that holds the key, so the key itself is never written to a file."},
+        {"betterEnv",
+         "Better than typing the key: set the environment variable {0} on your computer and put its name above."},
+        {"note", "Note"},
+        {"noteTip",
+         "Told to the roles that get these tools: what they are for, e.g. \"sprites in the style of the game\"."},
+        {"roles", "Which roles get it"},
+        {"reviewTip",
+         "A review role only reads the project, but this server's tools run outside the sandbox and may spend money or "
+         "change things there."},
+        {"rolesWord", "roles"},
+        {"defaultRoles", "default roles"},
+        {"timeout", "Answer within"},
+        {"timeoutTip", "Longest wait for one of its tool calls (image generation can take minutes)."},
+        {"apply", "Apply"},
+        {"applyTip", "Keeps it in the list; the file changes when you press Save."},
+        {"cancel", "Cancel"},
+        {"test", "Test"},
+        {"testThese", "Test these settings"},
+        {"testTip",
+         "Connects now and lists its tools: a web address is asked over the network, a program is started. No tool is "
+         "called."},
+        {"testing", "A test is running."},
+        {"cancelTest", "Stop the test"},
+        {"edit", "Edit"},
+        {"whoGets", "Given to: {0}"},
+        {"offTip", "Off: saved, but not connected and not given to any role."},
+        {"off", "Off"},
+        {"ready", "Ready"},
+        {"keyFrom", "key: {0}"},
+        {"unsaved", "Unsaved changes"},
+        {"saved", "Nothing to save: the next message to the AI uses these servers."},
+        {"save", "Save"},
+        {"revert", "Revert"},
+        {"revertTip", "Drops the changes here and reads the file again."}};
+    words["banner"] = {
+        {"closeTitle", "Unsaved AI settings"},
+        {"closeAsk", "Changes, or something typed, that is not saved on: {0}."},
+        {"reading", "Reading ai.json..."},
+        {"unreadable",
+         "ai.json could not be read: {0}\nFix the file first (or delete it); saving here would not be able "
+         "to keep what is in it."},
+        {"noProject", "No project is open: these are your defaults ({0}). Every project starts from them."},
+        {"editing", "You are editing the AI settings of this project. A row says whether its value is set by the "
+                    "project or comes from your defaults ({0})."},
+        {"cannotUse", "This project's AI settings file cannot be used: {0}"},
+        {"meanwhile", "Until it is fixed the project runs, and this page shows, your defaults. {0}"},
+        {"delete", "Delete the project's file..."},
+        {"deleteTip", "Removes {0}. Your defaults (ai.json) are not touched."},
+        {"deleteAsk", "This removes .factoria/ai/settings.json from the project and forgets that you accepted it. Your "
+                      "defaults (ai.json) are not touched. There is no copy of the file."},
+        {"deleteYes", "Delete the file"},
+        {"cancel", "Cancel"},
+        {"waiting", "This project's AI settings file is waiting for your approval."},
+        {"came", "{0} came with the project, or changed since you last accepted it. Until you accept it the project "
+                 "uses your own settings; it changes nothing."},
+        {"cannotAccept", "It cannot be accepted: {0}"},
+        {"nothing", "It sets nothing that differs from your defaults."},
+        {"lets", "Accepting lets it change:"},
+        {"moreChanges", "... and {0} more."},
+        {"accept", "Accept"},
+        {"acceptTip",
+         "Trust this file as it is: its values apply from the next message. A file that changes afterwards "
+         "waits for you again."},
+        {"ignore", "Ignore"},
+        {"ignoreTip", "Leave the file as it is and keep working with your own settings. Saving here replaces it with "
+                      "what you choose."},
+        {"ignored", "This project's AI settings file is not accepted and has no effect."},
+        {"review", "Review it"},
+        {"reviewTip", "Show what the file would change, with Accept."},
+        {"set",
+         {{"one", "{count} value set by this project ({0})."}, {"other", "{count} values set by this project ({0})."}}},
+        {"noFile",
+         "This project has no AI settings file yet: everything comes from your defaults. Save writes it ({0})."},
+        {"moreWarnings", "... and {0} more warnings: factoria ai doctor lists them."},
+        {"outside",
+         "ai.json changed outside while you had changes here. Save anyway writes yours over the file's; read the file "
+         "again to drop your changes."},
+        {"saveOver", "Save anyway"},
+        {"defaultsOver", "Save as my defaults anyway"},
+        {"reread", "Read the file again"},
+        {"rereadTip", "Take what the file says now; your changes on this page are dropped."},
+        {"replaceAsk",
+         "Save replaces the AI settings file that came with this project (.factoria/ai/settings.json), which "
+         "you did not accept. A copy is kept as .factoria/ai/settings.replaced.json."},
+        {"replaceYes", "Replace it"},
+        {"locked", "Accept or ignore the project's settings file at the top of this page first."},
+        {"broken", "Fix ai.json first."},
+        {"unsaved", "Unsaved changes."}};
+    words["roles"] = {
+        {"intro", "Your messages go to the Orchestrator. It answers and plans, and hands implementation work to the "
+                  "Worker, small mechanical edits to Fast, art to the Artist and sound to Audio by itself. A role you "
+                  "turn off is not used: the Orchestrator does that work itself. The Art critic and the Reviewer only "
+                  "run when you press Art critique or Game review; they cannot change the project."},
+        {"enabled", "Enabled"},
+        {"alwaysOn", "The Orchestrator is always on: it talks to you and does the work of every role that is off."},
+        {"offReview", "Off: the {0} button still works, but the review runs on the Orchestrator's provider, model and "
+                      "effort, still read only."},
+        {"off", "Off: the Orchestrator does the work of the {0} role itself and nothing is delegated to it."},
+        {"disabled", "This role is off."},
+        {"providerOf", "{0}: provider"},
+        {"unavailable", "{0} (not available)"},
+        {"modelOf", "{0}: model"},
+        {"notAvailable", "Provider not available"},
+        {"default", "default"},
+        {"defaultTip", "The default of the role (Anthropic API) or of the program itself."},
+        {"other", "Other..."},
+        {"noList", "Its models could not be listed, so these are the names it always accepts. {0}"},
+        {"typeTip", "A model name for this provider, for example opus, sonnet or haiku (Claude Code). Empty: the "
+                    "default."},
+        {"effortOf", "{0}: effort"},
+        {"defaultEffort", "default effort"},
+        {"effortTip", "How hard the model thinks (API providers). Command-line agents use their own setting."},
+        {"contextOf", "{0}: context"},
+        {"contextTip", "The most context a session of this role keeps. When it gets there the earlier part of the "
+                       "conversation is replaced by a summary, so each message costs less. full: the model's whole "
+                       "window. Claude Code and the Anthropic API; other providers ignore it."},
+        {"from", "From: {0}"},
+        {"follows", "From: {0}. The file does not name this role: it follows the Worker or the Orchestrator, so reset "
+                    "that one."},
+        {"reset", "Reset"},
+        {"resetTip", "Back to what your ai.json gives it: {0}."},
+        {"savedProject", "Saved in {0}, this project's own file, not part of the game. Only what differs from your "
+                         "defaults is written."},
+        {"savedUser", "Saved in {0}"},
+        {"save", "Save"},
+        {"saveTip", "Saves these roles in your ai.json. The next message uses them."},
+        {"saveProjectTip", "Saves these roles for this project only. The next message uses them."},
+        {"revert", "Revert"},
+        {"revertTip", "Throws away the changes made here since the last Save."},
+        {"resetAll", "Reset all to my defaults"},
+        {"resetAllTip", "Removes every role override of this project: all seven roles use your ai.json again."},
+        {"resetAllNone", "This project sets no role."},
+        {"defaults", "Save as my defaults"},
+        {"defaultsTip",
+         "Writes every role you see here into your ai.json ({0}), so every new project starts from them. "
+         "Artist, Audio, Art critic and Reviewer are not written while they still follow the "
+         "Orchestrator and the Worker."},
+        {"refresh", "Refresh models"},
+        {"refreshTip", "Asks each provider again which models it offers."},
+        {"checking", "Checking models..."}};
+    words["assets"] = {
+        {"intro", "Which service makes each kind of asset the AI asks for. With None, the AI makes it procedurally "
+                  "(generated textures, SVG, synthesised sound) and tells you so."},
+        {"none", "None (made procedurally)"},
+        {"providerOf", "{0}: provider"},
+        {"notSetUp", "{0} (not set up)"},
+        {"commandTip", "A program of yours makes the file (ComfyUI, Stable Diffusion, a script of Blender...). Set it "
+                       "below."},
+        {"model", "Model"},
+        {"providerDefault", "provider default"},
+        {"modelTip", "The model to use. Empty: the provider's default."},
+        {"voice", "Voice"},
+        {"voiceId", "voice id"},
+        {"voiceTip", "ElevenLabs needs a voice id from your voice library on elevenlabs.io. OpenAI uses a voice name "
+                     "(alloy, nova...), alloy when empty."},
+        {"procedural", "Made procedurally."},
+        {"setProgram", "Set the program below."},
+        {"runs", "Runs {0}"},
+        {"keyTyped", "Key typed: Save stores it."},
+        {"ready", "Ready. {0}"},
+        {"from", "From: {0}"},
+        {"reset", "Reset"},
+        {"resetTip", "Back to what your ai.json says."},
+        {"keySafest", "An environment variable is the safest place for a key. If you cannot set one, paste it here."},
+        {"keyOf", "{0}: API key"},
+        {"keyHeld", "a key is typed: Save stores it"},
+        {"keyStored", "a key is stored (paste a new one to replace it)"},
+        {"keyPaste", "paste an API key"},
+        {"keyTip",
+         "Stored as providers.{0}.apiKey in {1}, your own file outside any project, not shared with the games "
+         "you make. It is never written into a project, a log or a command result, and it is used before the "
+         "environment variable ({2})."},
+        {"keyForget", "Forget what I typed"},
+        {"keyRemove", "Remove stored key"},
+        {"keyRemoveTip", "Deletes the key from ai.json on Save. The environment variable, if set, is used again."},
+        {"keyKeep", "Keep stored key"},
+        {"keyRemoving", "Save removes the stored key."},
+        {"keyInFile", "Key stored in ai.json."},
+        {"keyInEnv", "Key found in {0}."},
+        {"noKey", "No key."},
+        {"noKeySet", "No key: set {0} or paste one."},
+        {"noKeys", "No chosen provider needs a key."},
+        {"programWhat",
+         "A command that writes the file. In the arguments, {{prompt}} is the prompt and {{output}} the file "
+         "to write (also {{width}} {{height}} {{seconds}} {{kind}} {{model}} {{seed}}). docs/AI_PROVIDERS.md, "
+         "\"asset-command\"."},
+        {"program", "Program"},
+        {"programOf", "{0}: program"},
+        {"programTip", "The program to run: a name on the PATH or a full path, without its arguments."},
+        {"arguments", "Arguments"},
+        {"argumentsOf", "{0}: arguments"},
+        {"argumentsTip",
+         "Separated by spaces; put double quotes around one that has spaces. The program must write the "
+         "result to {{output}}."},
+        {"noProgram", "Shown when a kind uses a program of your own."},
+        {"noSites", "No site yet: the AI searches the internet as it wishes."},
+        {"onlyThese", "Only the sites below are used for assets."},
+        {"theseFirst", "The sites below come first; the AI may search the internet as well."},
+        {"sitesWhat", "The AI takes assets from these pages when it searches, and writes down each asset's source and "
+                      "license."},
+        {"category", "{0} ({1})"},
+        {"address", "Address"},
+        {"notAddress", "'{0}' is not a web address. Write a domain (opengameart.org) or an address "
+                       "(https://kenney.nl/assets)."},
+        {"note", "note (optional)"},
+        {"noteTip", "What the site is good for, or its license. The AI reads it."},
+        {"remove", "Remove"},
+        {"newAddress", "{0}: new site"},
+        {"addSite", "add a site: opengameart.org"},
+        {"add", "Add"},
+        {"estimate", "What the AI's paid assets (images, voices, sounds, 3D models) may cost. The money is an estimate "
+                     "from each provider's price list (docs/AI_COSTS.md), not an invoice. Free providers never count "
+                     "and never ask."},
+        {"projectLimits",
+         "A project can set its own in .factoria/ai/settings.json; in this project now: ask above {0}, "
+         "per run {1}, per day {2}."},
+        {"saveLimits", "Save limits"},
+        {"saveLimitsTip", "Writes only these three limits into your ai.json ({0}). 0 for a limit removes it."},
+        {"whereProject", "Save writes the routes and sites of this project into {0}. An API key or the program of your "
+                         "own provider always goes to your ai.json ({1}), as does Save as my defaults."},
+        {"whereUser", "Saved in {0}, your own file outside any project. Only the asset parts are rewritten."},
+        {"save", "Save"},
+        {"saveTip", "Saves these routes and sites in your ai.json. The next asset the AI makes uses them."},
+        {"saveProjectTip",
+         "Saves these routes and sites for this project only. The next asset the AI makes uses them."},
+        {"resetAll", "Reset all to my defaults"},
+        {"resetAllTip", "Removes every asset route and site of this project: they come from your ai.json again."},
+        {"resetAllNone", "This project sets no route or site."},
+        {"defaults", "Save as my defaults"},
+        {"defaultsTip", "Writes every route and site you see here into your ai.json ({0}), so every new project starts "
+                        "from them. The keys and programs you typed are saved too."}};
+    words["extensions"] = {
+        {"intro", "Plugins, skills and hooks the AI agents load besides FactorIA's own tools. Skills reach every "
+                  "provider. Plugins are for Claude Code; the API providers run the hooks, and so does the engine "
+                  "around its own commands; Codex takes no plugins or hooks, and the run says so."},
+        {"noneYet", "None yet. Add a plugin or skill folder, or paste hooks."},
+        {"onTip", "Off: no agent loads it; its settings stay."},
+        {"entry", "{0}, {1}"},
+        {"fromYou", "yours"},
+        {"fromProject", "the project's"},
+        {"fromEngine", "FactorIA's"},
+        {"off", "Off"},
+        {"looking", "Looking..."},
+        {"ready", "Ready"},
+        {"notTrusted", "Not trusted"},
+        {"cannotLoad", "Cannot load"},
+        {"remove", "Remove"},
+        {"reviewRole", "Reviewers only look at the game: load an extension for them only on purpose."},
+        {"skillsWhat", "Topic guides the AI reads when the work needs them. Save keeps what you switch here."},
+        {"noSkills", "No skills found."},
+        {"skillOnTip", "Off: no role is offered this skill; its files stay."},
+        {"replaced", "Replaced: another skill with this name ({0}) is used instead."},
+        {"more", "Roles"},
+        {"less", "Hide roles"},
+        {"kind", "What to add"},
+        {"kindPlugin", "Plugin folder or .zip"},
+        {"kindSkill", "Skill folder"},
+        {"kindInstalled", "Installed Claude Code plugin"},
+        {"kindTip", "A plugin is a folder with .claude-plugin/plugin.json, or its .zip. A skill folder holds a "
+                    "SKILL.md, or folders that do. An installed plugin is one Claude Code put on this computer."},
+        {"path", "Folder or plugin"},
+        {"pathTip", "The folder or .zip. ~ is your home folder. In a project's file the path is relative to the "
+                    "project."},
+        {"installedTip", "name@marketplace, as `claude plugin list` shows it."},
+        {"browse", "Browse..."},
+        {"name", "Name"},
+        {"nameHint", "from the folder"},
+        {"nameTip", "What it is called in this list: letters, digits, '_' and '-'. Empty: taken from the folder."},
+        {"onlyProject", "Only for this project"},
+        {"onlyProjectTip", "Kept in this project's .factoria/extensions.json instead of your ai.json. A project's "
+                           "plugin runs only after you trust the project."},
+        {"add", "Add"},
+        {"addTip", "Puts it in the list. Save keeps the list."},
+        {"pasteHooks", "Paste hooks..."},
+        {"hideHooks", "Hide the paste box"},
+        {"hooksTip", "Hooks run a program when something happens (before a tool, when the agent stops...). Paste the "
+                     "hooks of a Claude Code settings.json."},
+        {"hooksText", "Hooks JSON"},
+        {"importHooks", "Import hooks"},
+        {"asSaved", "As saved, with the runs of this editor since it started. Claude Code's own runs are in its "
+                    "transcript, not here."},
+        {"runsEngine", "FactorIA, all callers"},
+        {"runsAll", "every provider"},
+        {"runsClaude", "Claude Code only"},
+        {"noHooks", "No hooks yet. Paste them here, or write them in .factoria/extensions.json (docs/HOOKS.md)."},
+        {"fileIgnored", "The project's extensions file is ignored: {0}"},
+        {"runs", "Recent runs: {0}, failed: {1}"},
+        {"clearRuns", "Forget the runs"},
+        {"noRuns", "No hook has run in this editor yet."},
+        {"noFile", "The project has no extensions file. \"Only for this project\" above makes one."},
+        {"textOnly", "This project's extensions are skills (text only): nothing to trust."},
+        {"trusted", "You trust this project's plugins, hooks and Claude Code settings. The trust ends when its "
+                    "extensions file or either settings file changes."},
+        {"untrust", "Stop trusting this project"},
+        {"asks", "This project has plugins, hooks or Claude Code settings that run programs or widen what the AI may "
+                 "do. They do not load until you trust it."},
+        {"review", "Review what would run..."},
+        {"hideReview", "Hide what would run"},
+        {"trust", "Trust this project"},
+        {"trustTip", "Remembered for this folder and these exact files (the extensions file and "
+                     ".claude/settings*.json), in {0}. If one changes, the trust ends."},
+        {"saveFirst", "Save your changes first: the trust applies to the saved file."},
+        {"whereUser", "Saved in {0}, your own file outside any project. Only extensions and savers are rewritten."},
+        {"whereProject", "Saved in {0} and in this project's .factoria/extensions.json. Only extensions and savers are "
+                         "rewritten."},
+        {"save", "Save"},
+        {"saveTip", "Saves the extensions and the token savers. The next message to the AI uses them."},
+        {"revert", "Revert"},
+        {"revertTip", "Drops what is not saved and reads the files again."},
+        {"nothing", "Nothing to take back."}};
+    words["savers"] = {
+        {"intro", "The engine's own savers for the built-in AI (API providers; Claude Code and Codex run their own "
+                  "loops). Their cost counts in the run's costs and limits."},
+        {"noJudge", "None (fixed text)"},
+        {"guardOff", "The loop guard is off."},
+        {"retroOff", "The retrospective is off."},
+        {"noProject", "Open a project to see what its runs learned."},
+        {"nothing", "Nothing to propose yet for this project. Proposals appear after {0} runs that needed the same "
+                    "tool group, or hit and fixed the same failure."},
+        {"group", "Load the '{0}' tools up front for {1}? {2} runs needed {3}. About {4} tokens more on every step of "
+                  "that role."},
+        {"loadUpFront", "Load up front"},
+        {"loadTip", "From the next run, in this project only. Your ai.json is not changed."},
+        {"noThanks", "No thanks"},
+        {"fact", "Add to AGENTS.md (runs that hit this: {0}):"},
+        {"addFact", "Add to AGENTS.md"},
+        {"addFactTip", "Appends the line under \"## Project facts\" in this project's AGENTS.md."},
+        {"ecoWhat", "Microsoft's plugin for Claude Code that cuts the tokens a coding agent spends. One click installs "
+                    "it with Claude Code's own plugin commands and adds it to your extensions."},
+        {"installing", "Installing..."},
+        {"stop", "Stop"},
+        {"stopTip", "Stops the Claude Code command that is running. What it already installed stays."},
+        {"asking", "Asking Claude Code what is installed..."},
+        {"notAsked", "Claude Code is not asked here."},
+        {"checkAgain", "Check again"},
+        {"installed", "Installed in Claude Code and listed in your extensions."},
+        {"notListed", "Installed in Claude Code, but it is not in your extensions, so FactorIA's runs do not load it."},
+        {"addEntry", "Add the entry"},
+        {"addEntryTip", "Adds only the entry {0} to {1}; nothing is installed. Your other unsaved changes stay."},
+        {"addEco", "Add TokenEconomizer..."},
+        {"addEcoTip", "Shows what will be installed. Nothing runs until you confirm."},
+        {"hide", "Hide"},
+        {"python", "Needs Python {0} or newer: {1}."},
+        {"noPython", "Needs Python {0} or newer: {1}. Install it first, then press Check again."},
+        {"ecoDoes", "It learns small skills per repository, so the agent stops reading again what it had worked out; "
+                    "trims the tools the agent is offered; and guards against the same failing call over and over."},
+        {"thirdParty", "It is a third-party plugin: its hooks run on this computer whenever Claude Code runs for you."},
+        {"install", "Install"},
+        {"needsPython", "It needs Python."},
+        {"cancel", "Cancel"},
+        {"kept", "It is in ai.json already; Save keeps any other change you made here."}};
+    words["agents"] = {
+        {"intro",
+         "How much each command-line agent may do without asking you. It applies to the roles that run on that "
+         "agent; a role that only reads (a reviewer) is always held to read-only, whatever is chosen here. Saved in "
+         "your own ai.json, the same in every project: a project's file cannot change it."},
+        {"none", "No Claude Code or Codex provider in ai.json."},
+        {"dangerous", "(dangerous)"},
+        {"default", "(default)"},
+        {"ownArgv",
+         "This provider has its own command line (argv): the flag below is added only when a mode is saved here, "
+         "unless that line already has one."},
+        {"guard",
+         "lifts the guard rails: the agent can run any command and change any file it can reach without asking. Use "
+         "it only in a folder you can lose."},
+        {"noChange", "Choose another mode first."},
+        {"allow", "Yes, allow it"},
+        {"cancel", "Cancel"},
+        {"save", "Save"},
+        {"saveAsk", "Save..."},
+        {"saveTip", "Writes this mode into your ai.json. The next message to the AI uses it."},
+        {"useDefault", "Use the default"},
+        {"useDefaultTip", "Takes the permission mode out of ai.json: the default of the agent applies"}};
     words["group"] = {{"project", "Project"}, {"computer", "This computer"}, {"editor", "Editor"}, {"ai", "AI"}};
     words["title"] = "Settings";
     words["search"] = "Search settings";
     words["pages"] = "Pages";
+    words["openFirst"] = "Open a project first.";
+    words["back"] = "Back to the start screen";
     words["results"] = "Settings found";
     words["noResults"] = "No setting has these words.";
     words["themeSystem"] = "As the system";

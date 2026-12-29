@@ -115,6 +115,8 @@ constexpr Rule kRules[] = {
     {"menu:cut", nullptr},
     {"menu:duplicate", nullptr},
     {"menu:edit", nullptr},
+    {"menu:documentation", nullptr},
+    {"menu:engine-feedback", nullptr},
     {"menu:export", nullptr},
     {"menu:feedback-settings", nullptr},
     {"menu:file", nullptr},
@@ -172,10 +174,13 @@ constexpr Rule kRules[] = {
     {"aiset:tab:*", nullptr},
     {"aiset:ext:browse", kDialog},
     {"trust:*", kTrust},
+    {"tools:close-*", kAiSetup},  // saves or drops what names a program that is run
+    {"tools:close-keep", nullptr},
     {"mem:*", kMemory},
     {"mem:delete:confirm:**", kMemory},
     {"mem:group:**", nullptr},
     {"mem:row:**", nullptr},
+    {"mem:list", nullptr},
     {"mem:refresh", nullptr},
     {"mem:search", nullptr},
 
@@ -197,6 +202,7 @@ constexpr Rule kRules[] = {
     {"phone:open", kProgram},
     {"phone:start", kProgram},
     {"toast:screenshot-reveal", kProgram},
+    {"toasts:more", nullptr},  // the line of folded messages: it opens the log
     {"playsessions:*", nullptr},
     {"playsessions:run", "it starts a separate process: use play.auto"},
     {"recipe:notice", nullptr},
@@ -282,13 +288,13 @@ constexpr Rule kRules[] = {
     {"dress:*", nullptr},
     {"dress:overwrite", kReplace},
     {"dress:bake-replace", kReplace},
-    {"feedback:*", nullptr},
-    {"feedback:delete", nullptr},  // asks first
-    {"feedback:delete:ok", kDelete},
-    {"feedback:retrospective", kSpend},
-    {"feedback:row:**", nullptr},
-    {"feedback:send", kSharing},
-    {"feedback:share:**", kSharing},
+    {"fb:*", nullptr},
+    {"fb:delete", nullptr},  // asks first
+    {"fb:delete:ok", kDelete},
+    {"fb:retrospective", kSpend},
+    {"fb:row:**", nullptr},
+    {"fb:send", kSharing},
+    {"fb:share:**", kSharing},
     {"fol:*", nullptr},
     {"fol:mode:remove", nullptr},  // the brush that erases instances: a mode, nothing is deleted by pressing it
     {"gfx:*", nullptr},
@@ -305,6 +311,8 @@ constexpr Rule kRules[] = {
     {"gr:reload", kDiscard},
     {"gr:side:delete", nullptr},
     {"gr:texture:delete:*", nullptr},
+    {"help:*", nullptr},
+    {"help:web:open", kProgram},
     {"img:*", nullptr},
     {"img:*:remove", nullptr},
     {"img:frame:delete", nullptr},
@@ -379,6 +387,7 @@ constexpr Rule kRules[] = {
     {"sset:*", nullptr},
     {"switch:*", nullptr},
     {"switch:discard", kDiscard},
+    {"switch:save-setup", kAiSetup},
     {"tbl:*", nullptr},
     {"tbl:force**", kReplace},  // writes over what changed on disk, as gr:force does
     {"tbl:csv:export", "it writes over the file named: use the table's export command"},
@@ -409,6 +418,7 @@ constexpr Rule kRules[] = {
     {"vox:remove-frame", nullptr},
     {"vox:remove-layer", nullptr},
     {"wall:*", nullptr},
+    {"welcome:*", nullptr},  // the ways back from what is alone over the start screen
     {"wm:*", nullptr},
     {"wm:confirm:yes", kReplace},
     {"wm:create:replace", kReplace},

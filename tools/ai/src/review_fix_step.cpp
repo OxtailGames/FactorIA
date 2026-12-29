@@ -293,11 +293,12 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
         auto cfg = load();
         if (!cfg) throw CommandError("invalid_config", cfg.error().message, cfg.error().hint);
         if (!cfg->role_enabled(kRoleArtist))
-            throw CommandError(
-                "role_off",
-                std::string(kCommand) + ": the artist role is turned off, so nobody could carry the fix out",
-                "Turn it on (ai.settings.set /roles/artist/enabled, or the editor's AI settings), or fix the "
-                "difference yourself with review.compare's `fix` hints.");
+            throw CommandError("role_off",
+                               std::string(kCommand) +
+                                   ": the artist role is turned off, so nobody could carry the fix out",
+                               "Turn it on (ai.settings.set /roles/artist/enabled, or Settings > AI > Roles in the "
+                               "editor), or fix the "
+                               "difference yourself with review.compare's `fix` hints.");
 
         const CancelFlag* cancel = opts->cancel ? opts->cancel : command_cancel_flag();
         auto cancelled = [&] { return command_cancelled() || (opts->cancel && opts->cancel->load()); };

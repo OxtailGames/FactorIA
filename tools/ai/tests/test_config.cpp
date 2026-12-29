@@ -320,3 +320,34 @@ TEST_CASE("detect_providers with injected environment") {
         }
     CHECK(format_doctor_report(cfg, st2).find("orchestrator") != std::string::npos);
 }
+
+TEST_CASE("save_roles: with what was read, a role changed outside is not written over") {
+    TempDir dir;
+    const std::string file = (dir.path / "ai.json").string();
+    std::ofstream(file) << R"({"roles":{"worker":{"provider":"anthropic","model":"old"}}})";
+    auto read = load_config(file);
+    REQUIRE(read);
+    std::map<std::string, RoleConfig> was;
+    for (const char* name : kAllRoles) was[name] = read->role(name);
+    std::map<std::string, RoleConfig> mine;
+    mine["worker"] = was["worker"];
+    mine["worker"].model = "mine";
+
+    const std::string theirs = R"({"roles":{"worker":{"provider":"anthropic","model":"theirs"}}})";
+    std::ofstream(file, std::ios::trunc) << theirs;
+    bool changed = false;
+    const auto refused = save_roles(mine, file, &was, &changed);
+    CHECK_FALSE(refused);
+    CHECK(changed);
+    CHECK(*fs::read_text(file) == theirs);
+
+    // Another role changed outside is not in the way, and a caller with no draft writes.
+    std::ofstream(file, std::ios::trunc)
+        << R"({"roles":{"worker":{"provider":"anthropic","model":"old"},"fast":{"provider":"openai"}}})";
+    REQUIRE(save_roles(mine, file, &was, &changed));
+    CHECK_FALSE(changed);
+    CHECK(load_config(file)->role("worker").model == "mine");
+    CHECK(load_config(file)->role("fast").provider == "openai");
+    std::ofstream(file, std::ios::trunc) << theirs;
+    CHECK(save_roles(mine, file));
+}

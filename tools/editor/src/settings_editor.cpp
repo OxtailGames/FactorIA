@@ -43,6 +43,24 @@ SettingsDock& Editor::settings_dock() {
     window.set_page("interface", [this](SettingsForm& form) { settings_interface_page(form); });
     window.set_page("setup", [this](SettingsForm& form) { settings_setup_page(form); });
     window.set_page("trust", [this](SettingsForm& form) { settings_trust_page(form); });
+    window.set_page(
+        "roles", [this](SettingsForm& form) { settings_roles_page(form, false); },
+        [this](SettingsForm& form) { settings_roles_page(form, true); });
+    window.set_page(
+        "assets", [this](SettingsForm& form) { settings_assets_page(form, false); },
+        [this](SettingsForm& form) { settings_assets_page(form, true); });
+    window.set_page(
+        "extensions", [this](SettingsForm& form) { settings_extensions_page(form, false); },
+        [this](SettingsForm& form) { settings_extensions_page(form, true); });
+    window.set_page(
+        "savers", [this](SettingsForm& form) { settings_savers_page(form, false); },
+        [this](SettingsForm& form) { settings_savers_page(form, true); });
+    window.set_page("agents", [this](SettingsForm& form) { settings_agents_page(form); });
+    window.set_page("memory", [this](SettingsForm& form) { settings_memory_page(form); });
+    window.set_page("feedback", [this](SettingsForm& form) { settings_share_page(form); });
+    window.set_page(
+        "tools", [this](SettingsForm& form) { settings_tools_page(form, false); },
+        [this](SettingsForm& form) { settings_tools_page(form, true); });
     for (const char* id : {"general", "windows", "macos", "linux", "android", "ios"})
         window.set_page(
             id, [this, id](SettingsForm& form) { settings_platform_page(form, id, false); },
@@ -61,8 +79,10 @@ void Editor::declare_settings_panel() {
     if (d.project != projectDir_) {
         d.project = projectDir_;
         d.window.forget();
+        d.agents = {};
     }
     d.wasOpen = true;
+    d.window.set_project(engine_ != nullptr);
     d.platformWasSeen = !d.platformPage.empty();
     d.platformPage.clear();
     d.window.declare(shell_->ui());
@@ -71,11 +91,37 @@ void Editor::declare_settings_panel() {
 // After the frame: what the window scrolls to, and its widgets by name for the autotest and agents.
 void Editor::update_settings_panel() {
     run_platform_acts();
+    if (shell_ && settings_) {
+        poll_ai_economizer();
+        if (AiSettingsDraft::ExtensionsDraft& x = aiSettings_.ext; x.browse) {
+            x.browse = false;
+            const std::string picked = pick_folder(x.addKind == 1 ? "Skill folder" : "Plugin folder",
+                                                   x.addPath.empty() ? home_dir() : x.addPath);
+            if (!picked.empty()) x.addPath = picked;
+            shell_->ui().invalidate();
+        }
+    }
     if (!shell_ || !settings_ || !shell_->shown("settings")) return;
     settings_->window.after_layout(shell_->ui());
+    if (settings_->window.page() == "extensions") look_at_ai_extensions();
     if (settings_->window.page() == "graphics" && !projectDir_.empty() && graphicsDir_ == projectDir_ &&
         files_due(graphicsPolled_, graphicsSeen_, 0.5))
         graphics_settings_check_disk();
+    if (settings_->window.page() == "feedback" && files_due(share_.settingsPolled, share_.settingsSeen, 1.0) &&
+        share_refresh_status())
+        shell_->ui().invalidate();
+    // memory.json is in a folder the engine's watcher skips: only the page's own timer sees another program's change.
+    if (settings_->window.page() == "memory" && aiMemory_ && aiMemory_->project_dir() == projectDir_ && in_view()) {
+        const FilesDue look = files_look(time_ - memoryPolled_, false, false, 1.0);
+        if (look.wakeIn >= 0.0) wake_in(look.wakeIn, "memory");
+        if (look.due) {
+            memoryPolled_ = time_;
+            if (!aiMemory_->tidy_running() && aiMemory_->changed_on_disk()) {
+                aiMemory_->refresh_aside();
+                shell_->ui().invalidate();
+            }
+        }
+    }
     if (setupScrollToReport_ && settings_->window.page() == "setup") {
         for (const auto& [name, node] : settings_->window.nodes()) {
             if (name != "setup:report" || !shell_->ui().find(node)) continue;
@@ -100,13 +146,16 @@ void Editor::release_painter_pictures() {
 
 void Editor::open_settings(std::string_view page) {
     settings_dock().window.show(page);
-    showExport_ = false;  // a floating window: it would lie on top of the panel it sent the user to
+    showExport_ = false;   // a floating window: it would lie on top of the panel it sent the user to
+    welcomeHelp_ = false;  // of the start screen: Settings is in front
     open_panel("settings");
     wake_in(0.0, "panels");
 }
 
 void Editor::settings_interface_page(SettingsForm& form) {
+    view_camera_read_settings();
     InterfacePage page{interface_, viewCam_.trackpad};
+    page.project = engine_ != nullptr;
     page.settings.drawOnDemand = drawOnDemand_;
     page.settings.playFullWindow = playFullWindow_;
     declare_interface_page(form, page);

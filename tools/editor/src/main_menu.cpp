@@ -19,19 +19,18 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         i.tooltip = std::move(tip);
         return i;
     };
-    auto doc_item = [this](const char* label, const char* doc, const char* title) {
-        return menu::action(label, [this, doc, title] {
-            auto d = read_doc(doc);
-            docsTitle_ = title;
-            docsText_ = d ? *d : d.error().to_string();
-            showDocs_ = true;
-        });
+    auto doc_item = [this](const char* label, const char* page) {
+        return menu::action(label, [this, page] { open_help(page); });
     };
 
     // ---- File
     std::vector<Item> file;
-    file.push_back(menu::action("New Project...", [this] { showProjectDialog_ = true; }));
-    file.push_back(menu::action("Open Project...", [this] { showProjectDialog_ = true; }));
+    const auto projects = [this] {
+        leave_welcome_settings();
+        showProjectDialog_ = true;
+    };
+    file.push_back(menu::action("New Project...", projects));
+    file.push_back(menu::action("Open Project...", projects));
     file.push_back(menu::lazy_submenu(
         "Recent Projects",
         [this] {
@@ -122,7 +121,7 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     file.push_back(
         with(menu::action("Set Up This Computer...", [this] { open_setup_window(); }), "menu:setup",
              "Install what an export needs: the Android build tools, the players of other platforms, CMake, Xcode"));
-    Item interfaceItem = menu::action("Interface Settings...", [this] { open_interface_settings(); }, have);
+    Item interfaceItem = menu::action("Interface Settings...", [this] { open_interface_settings(); });
     if (!native) interfaceItem.shortcut = "Ctrl+,";  // on macOS the app menu's Settings... has Cmd+,
     file.push_back(with(std::move(interfaceItem), "menu:interface-settings",
                         "The editor itself: dark or light, the size of its text and buttons, names beside the icons, "
@@ -225,15 +224,17 @@ menu::MainMenu Editor::build_main_menu(bool native) {
 
     // ---- AI
     std::vector<Item> ai;
-    ai.push_back(with(menu::action("AI Settings...", [this] { open_ai_settings(); }), "menu:ai-settings",
+    ai.push_back(with(menu::action("AI Settings...", [this] { open_settings("roles"); }), "menu:ai-settings",
                       "The roles (which provider and model plays the orchestrator, worker, artist, critics...), which "
                       "service makes the\n"
-                      "AI's images, sounds and 3D models (with its key), and the websites it looks at for assets"));
+                      "AI's images, sounds and 3D models (with its key), the websites it looks at for assets, its "
+                      "extensions and tool servers"));
     const bool detected = aiDetected_.load();
-    Item roles = with(menu::action("Roles...", [this] { open_ai_settings(true); }, detected), "menu:ai-roles");
-    roles.tooltipFn = [this, detected] {
-        if (!detected) return std::string("Reading ai.json...");
-        return std::string("Choose the provider and model of each role (AI Settings, Roles tab). Takes effect with the "
+    // The providers are looked for when a project opens; on the start screen the page does it.
+    Item roles = with(menu::action("Roles...", [this] { open_settings("roles"); }, !have || detected), "menu:ai-roles");
+    roles.tooltipFn = [this, detected, have] {
+        if (!detected && have) return std::string("Reading ai.json...");
+        return std::string("Choose the provider and model of each role (Settings, AI > Roles). Takes effect with the "
                            "next message.\n") +
                ai_roles_summary();
     };
@@ -259,9 +260,15 @@ menu::MainMenu Editor::build_main_menu(bool native) {
 
     // ---- Help
     std::vector<Item> help;
-    help.push_back(doc_item("AI providers setup", "ai-providers", "AI_PROVIDERS.md"));
-    help.push_back(doc_item("Scripting guide", "scripting", "SCRIPTING.md"));
-    help.push_back(doc_item("Engine feedback guide", "engine-feedback", "ENGINE_FEEDBACK.md"));
+    help.push_back(with(menu::action(
+                            "Documentation", [this] { open_help({}); }, true),
+                        "menu:documentation", "The documentation built into the editor (F1)"));
+    help.push_back(with(menu::action(
+                            "Engine Feedback", [this] { open_feedback(); }, engine_ != nullptr),
+                        "menu:engine-feedback", "What the engine lacked in this project"));
+    help.push_back(doc_item("AI providers setup", "ai-providers"));
+    help.push_back(doc_item("Scripting guide", "scripting"));
+    help.push_back(doc_item("Engine feedback guide", "engine-feedback"));
     if (!update_repo().empty()) {  // a downloaded package; builds from source and the AppImage do not update themselves
         Item check =
             with(menu::action("Check for Updates...", [this] { start_update_check(true); }), "menu:check-updates",
@@ -323,12 +330,7 @@ void Editor::draw_main_menu() {
             NativeAppMenuSpec spec;
             spec.version = FA_ENGINE_VERSION;
             spec.build = build_fingerprint();
-            spec.openSettings = [this] {
-                if (shell_)
-                    open_interface_settings();
-                else
-                    open_ai_settings();  // the welcome screen has no interface of a project to set up
-            };
+            spec.openSettings = [this] { open_interface_settings(); };
             spec.quit = [] { sapp_request_quit(); };
             nativeMenu_ = make_native_menu(spec);
         }

@@ -169,6 +169,7 @@ class AnimGraphPanel;
 struct VectorDock;  // vector_editor.cpp
 struct VectorHost;  // vector_panel.h
 class VectorPanel;
+class HelpDocs;
 struct ModelerDock;        // modeler_editor.cpp
 struct ModelPanelHost;     // modeler_panel.h
 struct GraphDock;          // material_graph_editor.cpp
@@ -245,6 +246,7 @@ struct Toast {
     std::string actionLabel;       // optional button in the toast (empty: none)
     std::function<void()> action;  // what the button does
     std::string actionId;          // autotest widget name of the button
+    int count = 1;                 // how many times in a row it was said
 };
 
 struct TextureEntry {
@@ -309,7 +311,12 @@ struct UnsavedThing {
     std::string what;              // a sentence for the dialogs
     std::function<bool()> save;    // false: not written (a toast says why)
     std::function<void()> forget;  // drops it
+    bool person = false;           // what it writes is the person's to save: never on an agent's press
 };
+
+// The agent name of "Save and open" in the question of a project switch: its own, and the person's alone, while one of
+// `things` is the person's to save.
+const char* switch_save_mark(const std::vector<UnsavedThing>& things);
 
 enum class AiAnswer : std::uint8_t;
 
@@ -469,7 +476,13 @@ public:
     void save_focused_document();  // Ctrl+S and File > Save: the focused document panel saves its file, else the scene
     // Unsaved work (unsaved.cpp): one list that the quit dialog, the project switch and has_unsaved_work() share.
     std::vector<UnsavedThing> unsaved_things();
-    bool has_unsaved_work();                     // the list is not empty: closing the project would lose something
+    // What the AI pages of Settings hold and have not written, each with its page (settings_ai_drafts.cpp): for that
+    // list, and for the question asked when Settings closes.
+    std::vector<std::pair<const char*, UnsavedThing>> ai_unsaved_things();
+    bool save_ai_drafts();  // false: something was not written, and it is still there
+    void forget_ai_drafts();
+    std::string ai_draft_page();  // the page to go back to: the one in front if it holds changes, else the first
+    bool has_unsaved_work();      // the list is not empty: closing the project would lose something
     bool save_all_unsaved(std::string* failed);  // stops at the first save that fails and names it in *failed
     void forget_all_unsaved();
     bool has_unsaved_scene();       // dirty() or has_unsaved_terrain(): what a scene reload, switch or export concerns
@@ -479,6 +492,7 @@ public:
     bool save_unsaved_graph();
     bool save_unsaved_platform_settings();
     bool save_unsaved_graphics_settings();
+    bool save_unsaved_tool_servers();  // the open form and the pasted JSON go into the list first
     void draw_quit_ask();
     void draw_project_switch_ask();
     // Throws unsaved_changes when a command that replaces the scene would drop unsaved changes without discardUnsaved.
@@ -509,10 +523,14 @@ private:
 
 public:
     // ---------------------------------------------------------------- UI helpers
+    // A message at the top of the window. Three are in sight and the older ones fold into an "N more" line that opens
+    // the log; the same one twice in a row is one with a count; one without a button takes no clicks.
     void notify(const std::string& text, int level = 0);
     // A toast with a button: it stays longer and does not vanish while the mouse is over it.
     void notify_action(const std::string& text, const std::string& label, std::function<void()> action,
                        const std::string& id);
+    void add_toast(Toast toast);
+    void show_log();  // the Console's Log view, in front
     void open_screenshots_folder();
     void
     set_window_title(const std::string& title);  // the OS window's title (editor_window_title); windowTitle_ keeps it
@@ -544,7 +562,8 @@ public:
     Entity game_camera();
     EditorCamera view_camera_of_game(Renderer& r);
     bool view_bounds(const std::vector<Entity>& entities, bool points, DVec3& lo, DVec3& hi);
-    void view_camera_sync();  // before the engine draws: the renderer is given the view, or none
+    void view_camera_sync();
+    void view_camera_read_settings();  // before the engine draws: the renderer is given the view, or none
     void view_camera_follow_scene();
     // True: the camera has the mouse. `over`: the mouse is on the picture even while a text field has the focus.
     bool view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered, bool over);
@@ -605,7 +624,16 @@ public:
     std::array<bool*, kShellPanels> panel_flags();  // the show* flags, in the order of shell_panels()
     void build_shell();
     void save_shell();
-    void drop_shell();  // writes the layout file and lets go of the frame (before the painter goes)
+    void drop_shell();
+    // Settings and Help with no project open, alone over the start screen (welcome_settings.cpp).
+    bool welcome_settings_open() const { return !engine_ && (showSettings_ || aiCloseAsk_ || welcomeHelp_); }
+    void build_welcome_shell();
+    void welcome_settings_step(int width, int height, float scale, float top);
+    void welcome_keys();
+    void open_welcome_settings();
+    void leave_welcome_settings();
+    bool welcomeBack_ = false,
+         welcomeAsk_ = false;  // writes the layout file and lets go of the frame (before the painter goes)
     void panel_closed(std::size_t panel);
     void declare_toolbar();
     ToolbarState toolbar_;         // the Panels button's list (frame_toolbar.h)
@@ -695,28 +723,51 @@ public:
     std::size_t ai_panel_signature();
     std::optional<toolui::Thumbnail> ai_picture(const std::string& path, bool large);
     void ai_answer_card(std::uint64_t id, AiAnswer answer);
-    void draw_ai_roles_tab(const ai::AiConfig& cfg, const std::vector<ai::ProviderStatus>& status);
+    // The AI pages of the Settings window that edit the project's settings file (settings_roles_editor.cpp and the
+    // others): false while ai.json is being read, with the row the page is walked by.
+    bool settings_ai_ready(SettingsForm& form, std::string_view row);
+    void settings_ai_banner(SettingsForm& form);  // the project's file: accept, ignore, delete
+    // Before Save replaces a file that was never accepted; true when "Replace it" was pressed.
+    bool settings_ai_replace_question(SettingsForm& form, std::string_view from);
+    std::string ai_config_problem();  // why ai.json could not be read, "" when it could
+    void settings_roles_page(SettingsForm& form, bool footer);
+    void restart_ai_roles(const ai::AiConfig& cfg);          // the rows start from `cfg`, keeping edits when asked to
+    bool ai_roles_pending() const;                           // edits that Save has not written
+    bool save_ai_roles(bool asDefaults, bool over = false);  // the person alone; over: a file changed outside
+    void settings_assets_page(SettingsForm& form, bool footer);  // settings_assets_editor.cpp
+    bool ai_limits_edited() const;
+    bool ai_assets_pending();                // routes, sites, keys, programs or limits that Save has not written
+    bool save_ai_limits(bool over = false);  // the person alone
+    void reset_ai_assets_tab();              // the project's routes and sites back to your defaults
+    void settings_extensions_page(SettingsForm& form, bool footer);  // settings_extensions_editor.cpp
+    void settings_extensions_footer(SettingsForm& form);             // one Save for it and the Token savers
+    void look_at_ai_extensions();                                    // whether each one loads, read aside
+    bool ai_extensions_pending() const;
+    bool save_ai_extensions(bool over = false);  // the person alone
+    void add_ai_extension();
+    void import_ai_hooks();
+    void settings_savers_page(SettingsForm& form, bool footer);  // settings_savers_editor.cpp
+    void declare_ai_economizer(SettingsForm& form);
+    void poll_ai_economizer();
     std::string ai_roles_summary();  // the current roles, one per line (tooltip of the AI menu's Roles...)
-    // AI settings window (ai_settings.cpp; AI > AI Settings... and AI > Roles...): a Roles tab (the provider and model of each role),
-    // and an Assets tab: where each kind of asset is made (provider, model, voice, API key) and which websites the AI looks at. Save goes through
-    // ai::save_asset_settings: only "assets", "assetSources" and the provider fields these need change in the user's ai.json.
-    void open_ai_settings(bool rolesTab = false);  // rolesTab: show the Roles tab (else the tab the window had)
-    void draw_ai_settings_window();
-    // Memory window (ai_memory_panel.cpp, ai_memory_model.h; AI > Memory...): the project memory the AI keeps (.factoria/ai/memory.json)
-    // by kind, a search box, an entry edited in place, deleted after a question, added, a Tidy button that shows the dry run before it
-    // applies, the recently removed ones with Restore, and links as chips that jump to the entry. Every change is an ai.memory* command.
+    // The AI pages of Settings that edit ai.json or the project's file (AI > AI Settings... and AI > Roles... open them): Roles,
+    // Assets, Extensions and Token savers. Save goes through ai::save_asset_settings and its kin: only the sections a page
+    // edits change in the user's ai.json.
+    // The Memory page of Settings (AI > Memory...; settings_memory_page.cpp, ai_memory_model.h)
     void open_ai_memory();
-    void draw_ai_memory_window();
-    void
-    reset_ai_memory_state();  // project switch and quit: stops a Tidy that is running and forgets the window's state
-    // Fills the draft from `cfg`. keepAssets / keepTools: carry that tab's unsaved edits over (a Save on the other tab).
-    // `cfg` is the user's config (ai.json as loaded): the tool servers, extensions and providers come from it; the asset routes and
+    void settings_memory_page(SettingsForm& form);  // settings_memory_editor.cpp
+    void reset_ai_memory_state();  // project switch and quit: stops a Tidy that is running and forgets the page's state
+    // Fills the draft from `cfg`. keepAssets: carry the unsaved edits of the Assets page over (a Save on another page).
+    // `cfg` is the user's config (ai.json as loaded): the extensions and providers come from it; the asset routes and
     // sites come from the open project's resolved config when a project is open (ai_window_config).
-    void ai_settings_load(const ai::AiConfig& cfg, bool keepAssets = false, bool keepTools = false);
+    // What of the old draft stays when it is filled again: nothing, the drafts of the other pages (the Extensions and
+    // Token savers pages' and the typed limits), or everything typed (the rows not touched follow the files).
+    enum class AiDraftKeep { Nothing, OtherPages, Typed };
+    void ai_settings_load(const ai::AiConfig& cfg, AiDraftKeep keep = AiDraftKeep::Nothing);
     Result<ai::AssetSettings> ai_settings_build(const ai::AiConfig& cfg) const;
     bool ai_settings_dirty(const ai::AiConfig& cfg) const;
-    // The AI settings of the open project (ai_project_ui.cpp; docs/ai-providers/AI_PROVIDERS_AGENT.md "The AI settings window", docs/AI_PROVIDERS.md "Per project"): with a
-    // project open the window edits <project>/.factoria/ai/settings.json (ai::resolve_ai_config_over says where each value comes
+    // The AI settings of the open project (ai_project_ui.cpp; docs/ai-providers/AI_PROVIDERS_AGENT.md "The AI pages of Settings", docs/AI_PROVIDERS.md "Per project"): with a
+    // project open the pages edit <project>/.factoria/ai/settings.json (ai::resolve_ai_config_over says where each value comes
     // from, ai_project_edit.h what to write); without one it edits ai.json. The editor is the only writer that records trust.
     struct AiProjectUi {
         bool have = false;  // `resolved` is the resolution of `dir`
@@ -727,15 +778,11 @@ public:
         std::string
             ignoredHash;  // the file the user chose to ignore (its hash): no banner, no effect, a Save replaces it
         std::string actionError;  // why Accept / Reset / Save of the project's file failed
-        // Two confirmations (draw_ai_project_popups). The Save and Delete buttons live in child windows, so they only raise a request
-        // here and the banner, at the window's own ID level, opens the popup.
-        bool replaceAsk =
-            false;  // open "Replace the project's AI settings file?": a Save would replace the file the user ignored
-        bool replaceOk = false;     // the user confirmed: the next ai_project_save may replace it (and clears this)
-        std::uint64_t okFrame = 0;  // the UI frame of that confirmation: it counts for the rest of that frame only
-        std::string askFrom,
-            retryFrom;           // which Save asked ("roles", "assets"), and which one the confirmation presses again
-        bool deleteAsk = false;  // open "Delete the project's AI settings file?"
+        // Two questions the pages ask where the person is (settings_roles_editor.cpp).
+        bool replaceAsk = false;  // "Replace the project's AI settings file?": a Save would replace the ignored file
+        bool replaceOk = false;   // the user confirmed: the next ai_project_save may replace it (and clears this)
+        std::string askFrom;      // which Save asked ("roles", "assets")
+        bool deleteAsk = false;   // "Delete the project's AI settings file?"
     } aiProj_;
     std::atomic<bool> aiProjStale_{true};  // the next ai_project_refresh() resolves again
     void
@@ -744,12 +791,10 @@ public:
     ai_project_refresh();  // main thread: the resolution of the open project (again when stale or older than a second)
     ai::AiConfig ai_user_config();  // ai.json as the editor holds it (the engine's defaults when it was not read yet)
     ai::AiConfig
-    ai_window_config();  // what the AI settings window edits: the project's resolved config with a project open, else ai.json's
+    ai_window_config();  // what the AI pages edit: the project's resolved config with a project open, else ai.json's
     bool ai_project_open() const { return !projectDir_.empty(); }
     bool
     ai_project_locked();  // a file that waits for Accept / Ignore, or one that cannot be read: nothing is saved or reset until then
-    void
-    draw_ai_project_banner();  // the top of the window: where the values are edited, what waits for Accept, the file's problems
     void ai_project_accept();
     // Before a Save replaces the project's ignored file: its copy (settings.replaced.json), or the error that says Save must be confirmed or
     // the copy could not be made. Nothing to do (ok) when no ignored file would be replaced. Called before anything else is written.
@@ -757,11 +802,9 @@ public:
     Result<void>
     ai_project_save(const Json& overrides);  // save_project_settings(..., recordTrust=true): what the user chose here
     // Save over a file the user ignored (it came with the project and was never accepted) replaces it: first ask. True = go ahead; false =
-    // the popup was requested (`from` is the Save that asked; ai_project_save_retry(from) is true on the frame after the confirmation).
+    // the page was told to ask (`from` is the Save that asked).
     bool ai_project_replace_allowed(const char* from);
-    bool ai_project_save_retry(const char* from);
-    void ai_project_delete_file();  // removes the project's file and forgets its trust record (after the popup)
-    void draw_ai_project_popups();  // the two confirmations, at the level of the window that draws the banner
+    void ai_project_delete_file();  // removes the project's file and forgets its trust record (after the question)
     Result<void> ai_project_reset(const std::string& pointer);
     Result<void> ai_project_after_defaults(
         const ai::AiConfig& wanted);  // after Save as my defaults: the project's file keeps only what still differs
@@ -769,18 +812,30 @@ public:
     // ai.settings.set (run by an AI agent or an MCP client) wrote the user's ai.json (aiUserFileChanged_) or the
     // project's file (aiProjectFileChanged_) behind the windows' back. The callbacks run on the calling thread: they drop the caches
     // and raise the flag, and this (main thread, once per frame) does the rest: reload ai.json, detect the providers again (the key
-    // and program checks) and reload the AI settings window's Roles edits and draft, keeping the rows the person had changed.
+    // and program checks) and reload the Roles edits and the draft of the AI pages, keeping the rows the person had changed.
     std::atomic<bool> aiUserFileChanged_{false}, aiProjectFileChanged_{false};
     void ai_settings_changed_elsewhere();
     std::string ai_project_settings_path() const;
-    void draw_feedback_panel();
-    void draw_feedback_add_window();  // the Add feedback modal of the panel
+    // The Help window (help_panel.cpp): the documentation and the Engine Feedback of the project, in two tabs.
+    void open_help(std::string_view page);  // the Documentation tab, at `page` ("": where it was)
+    void open_feedback();                   // the Engine Feedback tab
+    HelpDocs& help_docs();
+    void declare_help_panel();
+    void update_help_panel();  // after the frame: its widgets by name
+    std::shared_ptr<HelpDocs> help_;
+    std::string helpTab_ = "docs";                                // "docs" | "feedback"
+    std::vector<std::pair<std::string, std::string>> helpNodes_;  // name, node of what the last build declared
+    bool welcomeHelp_ = false;                                    // Help is up over the start screen
+    void show_help_window();
+    void declare_feedback_tab();      // feedback_panel.cpp
+    void declare_feedback_dialogs();  // its three questions, declared last
     // Feedback sharing (feedback_share_ui.cpp; docs/EDITOR.md, "Sharing feedback"). share_choose_mode is the only place that sets the
     // sharing mode, reached by a click in the consent dialog or Feedback Settings and by nothing else: no command, MCP tool or script.
     void feedback_share_tick();  // once per frame: the threads' results, then (each second) consent, queue, ask, flush
     void draw_share_consent();   // the modal that asks while the mode is unset
     void draw_send_window();  // the Send feedback modal: every entry that would be sent, with its text and a checkbox
-    void draw_share_settings_window();  // File > Feedback Settings
+    void settings_share_page(SettingsForm& form);  // Settings > Feedback
+    bool share_refresh_status();                   // what it shows, read again; true when that changed
     void open_share_settings();
     void open_send_window();   // Send feedback: by the mode, the window, the consent dialog first, or why not
     void build_send_window();  // plans the rows from the feedback file and starts their AI check
@@ -794,7 +849,6 @@ public:
         const std::string& feedbackFile);  // ask the server what the engine developers decided (a thread)
     void share_start_sign_in();
     void share_start_ai_checks();
-    void draw_feedback_share_cell(const Json& entry, const char* track = nullptr);  // the panel table's share column
     ShareUi share_;
     std::shared_ptr<ShareAutotestNet> atShareNet_;
     std::unique_ptr<ScopedShareEnv>
@@ -1176,6 +1230,7 @@ public:
     void graphics_settings_check_disk();  // factoria.json written by another: take it, or say so when there are edits
     double graphicsPolled_ = -10;
     std::uint64_t graphicsSeen_ = 0;
+    double memoryPolled_ = -10;  // when the Memory page last looked at memory.json
     GraphicsSettings graphicsWork_, graphicsSaved_;
     std::string graphicsDir_;  // the project the working copy was read for
     std::string graphicsLoadError_, graphicsMessage_;
@@ -1760,7 +1815,6 @@ public:
     void draw_project_dialog();
     // AI panel text: the right-click menu of the InputText just submitted on `text` (Cut/Copy/Paste/Select all), and a
     // transcript message as a selectable read-only box (ai_panel.cpp)
-    void draw_docs_window();
     void draw_toasts();
     void draw_update_popup();  // dialogs.cpp
     void start_update_check(
@@ -1783,6 +1837,7 @@ public:
     void trust_check_join();
     bool trust_check_pending() const { return trustChecking_; }
     void settings_trust_page(SettingsForm& form);
+    void settings_agents_page(SettingsForm& form);  // settings_ai_editor.cpp
     // The "checking" note and the question of an opened project, over the editor; {name, node id} of their widgets.
     void declare_trust_question(std::vector<std::pair<std::string, std::string>>& nodes);
     void run_trust_act();  // after the build: what a button of either asked for
@@ -2338,7 +2393,7 @@ public:
     ChildCommandJob browserJob_;
     ChildCommandJob voxelBakeJob_;                  // the Voxel panel's Bake (voxel_editor.cpp)
     std::string voxelBakePath_, voxelBakeProject_;  // the document and the project that bake was started for
-    bool showProjectDialog_ = false, showDocs_ = false;
+    bool showProjectDialog_ = false;
     bool showQuitDialog_ = false, showReloadConfirm_ = false;
     std::string switchSaveFailed_;  // "Unsaved changes##project": what "Save and open" could not write
     // What was unsaved before the edit that is running a command (begin_edit marks the scene dirty ahead of the call):
@@ -2389,18 +2444,8 @@ public:
     std::string pendingScene_;  // open-scene request waiting for the unsaved-changes dialog
     std::string windowTitle_;   // what set_window_title last set ("FactorIA <version> — <project>")
 
-    // Memory window
-    bool showAiMemory_ = false, aiMemoryFocus_ = false;
+    // The memory of the open project (the Memory page of Settings)
     std::unique_ptr<AiMemoryModel> aiMemory_;
-    struct AiMemoryUi {
-        std::string search, addText, editId, editText, confirmDelete, scrollTo, highlight;
-        int addKind = 0, editKind = 0;
-        bool tidyModel = false;
-        bool focusEdit = false;
-        double lastCheck = -100.0, highlightUntil = 0.0;
-        std::uint64_t seen = 0;
-        std::string openKind;  // a group that must be open this frame (a link jumped into it)
-    } aiMemoryUi_;
 
     // Play sessions window
     bool showPlaySessions_ = false, playSessionsFocus_ = false, playSessionsDirty_ = true;
@@ -2483,6 +2528,8 @@ public:
     bool phoneAllowMismatch_ =
         false;  // ServeWebOptions::allowPlayerMismatch; the autotest's stand-in has no build fingerprint
 
+    bool aiCloseAsk_ = false;  // Settings was closed with an AI page's changes, or something typed there, not saved
+
     // Platform pages of the Settings window
     bool platformCloseAsk_ = false;  // the panel was closed, or Close pressed, with unsaved changes
     PlatformSettings platformSettings_;
@@ -2530,7 +2577,6 @@ public:
 
     // validation / docs
     std::shared_ptr<struct ConsoleViews> views_;  // the Console's tabs, the plays' view and the validation report
-    std::string docsText_, docsTitle_;
 
     // project dialog
     std::string dlgOpenPath_;
@@ -2676,8 +2722,6 @@ public:
     Json fbArchive_;
     std::int64_t fbArchiveMtime_ = INT64_MIN;
     bool fbShowClosed_ = false;
-    // Detail windows: double-clicking a row opens one for that entry (several can be open at once; each is movable and resizable).
-    std::vector<std::string> fbWindows_;
     // The question a status change or a delete asks first: why an entry is rejected (a reason is required), or "delete it?".
     struct FbAsk {
         std::string id;      // the entry
@@ -2686,14 +2730,13 @@ public:
         std::string error;
         bool open = false;
     } fbAsk_;
-    void draw_feedback_windows();  // the detail windows (after the panel)
-    void draw_feedback_detail(const Json& entry, const std::string& path,
-                              bool inWindow);  // fields + share + actions of one entry
-    void draw_feedback_actions(const Json& entry,
-                               const std::string& path);  // status combo, Copy, Delete (+ their popups)
-    void feedback_reload_soon();                          // read both files again, and run the share tick, next frame
+    void feedback_poll();  // reads the files again when they changed
+    void declare_feedback_detail(const Json& entry, const std::string& path);   // fields + share + actions of one entry
+    void declare_feedback_actions(const Json& entry, const std::string& path);  // status, Copy, Delete
+    std::shared_ptr<struct FeedbackView> fbView_;                               // what the tab keeps between builds
+    void feedback_reload_soon();  // read both files again, and run the share tick, next frame
     const Json* feedback_entry(const std::string& id) const;  // an entry of the file or of the archive (nullptr: none)
-    bool fbAddOpen_ = false;                                  // the Add feedback modal is open
+    bool fbAddOpen_ = false;                                  // the Add feedback dialog is open
     int fbNewCategory_ = 0, fbNewSeverity_ = 1;
     std::string fbNewTitle_, fbNewMissing_, fbNewWorkaround_, fbNewSuggestion_, fbMessage_;
     // The Retrospective button (feedback_panel.cpp): ai.retrospective on a thread of its own (it asks a model, which takes seconds), one at a
@@ -2713,7 +2756,7 @@ public:
     std::thread fbRetroThread_;
     void
     feedback_start_retrospective();  // the button: the whole retrospective of this project's runs, off the UI thread
-    void feedback_apply_retrospective();  // every frame: takes the answer of the thread, if there is one
+    bool feedback_apply_retrospective();  // takes the answer of the thread, if there is one: true when it did
 
     // AI
     FrameRecord frameRecord_;
@@ -2796,19 +2839,17 @@ public:
     LimitsByProvider aiLimits_;     // plan windows reported since the editor started, shared by every tab
     bool aiRolesOpen_ = false;      // request to restart the role edits from the loaded config this frame
     std::optional<ai::AiConfig>
-        aiRolesBase_;  // the config aiRolesEdit_ started from (what the Roles tab showed): an edit is a row that differs from it
+        aiRolesBase_;  // the config aiRolesEdit_ started from (what the Roles page showed): an edit is a row that differs from it
     bool aiRolesKeepEdits_ =
         false;  // with aiRolesOpen_: the restart keeps the rows edited since aiRolesBase_ (a reload behind the window's back, Accept)
     float aiInputH_ = 0;  // the AI message box's height the user dragged it to (0 = 3 lines); kept in the layout file
-    std::map<std::string, ai::RoleConfig> aiRolesEdit_;  // the roles being edited in the Roles tab
+    std::map<std::string, ai::RoleConfig> aiRolesEdit_;  // the roles being edited in the Roles page
     std::set<std::string> aiRolesTyping_;                // roles whose model is a text box (Other... picked)
-    bool showAiSettings_ = false, aiSettingsFocus_ = false;
-    int aiSettingsTab_ =
-        0;  // tab to select next frame in the AI settings window: 0 none, 1 Roles, 2 Assets, 3 External tools, 4 Extensions, 5 Agents
-    struct
-        AiSettingsDraft {  // the AI settings window's working copy (dropped when it closes: a typed key must not linger)
+    std::map<std::string, ai::RoleConfig> aiRolesRead_;  // the user's roles as the rows were made from
+    bool aiRolesOutside_ = false;                        // Save found them changed: the page offers to save anyway
+    std::uint64_t aiTrustGen_ = 0;  // what is read aside about a project's trust holds until this moves
+    struct AiSettingsDraft {  // the AI pages' working copy (dropped when Settings closes: a typed key must not linger)
         bool loaded = false;
-        std::string title;    // the window's title as drawn last ("AI settings - This project: <name>")
         std::string project;  // the project the draft was loaded for ("" = your defaults): a switch reloads it
         std::string path;     // the ai.json it saves into
         ai::AiConfig base;    // the config the routes and sources started from: an edit is a row that differs from it
@@ -2821,41 +2862,16 @@ public:
             args;                                    // asset-command providers: the program and its arguments line
         std::array<std::string, 5> newUrl, newNote;  // the "add a site" row of each category
         std::string siteError, saveError;
-        // "Spending limits" (Assets tab): limits.maxAssetCostUsd.perRun / perDay and limits.askAboveUsd of ai.json, with their own Save.
+        // The user's routes, sites and programs as this draft read them: Save refuses a file that says something else
+        // now, and then offers to save anyway (assetsOutside, limOutside, ext.changedOutside).
+        ai::AssetSettings read;
+        bool assetsOutside = false, limOutside = false;
+        // "Spending limits" (Assets page): limits.maxAssetCostUsd.perRun / perDay and limits.askAboveUsd of ai.json, with their own Save.
         double limRun = 0, limDay = 0, limAsk = 0.5;
+        std::array<double, 3> limWas{};  // limRun, limDay, limAsk as ai.json has them
         std::string limError, limMessage;
-        std::vector<ai::ProviderStatus> status;  // key / program checks, taken when the window loaded the file
-        // The "External tools" tab: the user's tool servers (ai.json "mcpServers") being edited.
-        struct ToolTests {  // what the Test buttons found; shared with the thread that runs them
-            std::mutex mu;
-            std::map<std::string, std::string> text;  // by server name: "Connected: 3 tools..." / the error
-            std::map<std::string, bool> ok;
-            CancelFlag cancel{false};  // set when the window closes: a running test stops waiting
-        };
-        struct ToolsDraft {
-            std::vector<ai::ToolServer> servers;         // the working copy, in the order of the file
-            int editing = -1;                            // index of the server in the form; -1 = form closed
-            bool adding = false;                         // the form makes a new server
-            ai::ToolServer edit;                         // the form
-            std::string editHeaders, editArgs, editEnv;  // the form's multi-line / one-line text fields
-            std::string editError;                       // why Apply refused
-            bool showPaste = false;
-            std::string pasteText, pasteName, pasteMessage;
-            bool pasteFailed = false;
-            std::string saveError;
-            std::shared_ptr<ToolTests> tests = std::make_shared<ToolTests>();
-            std::vector<std::string>
-                inheritEnvGlobal;  // ai.json's top-level inheritEnv: a server made in the form or pasted gets it too (its Test inherits it)
-        } tools;
-        // The "Agents" tab: the permission mode of each CLI agent (ai.json providers.<name>.permissionMode).
-        struct AgentsDraft {
-            std::map<std::string, std::string>
-                mode;             // by provider: the mode picked in the combo (only providers the person touched)
-            std::string confirm;  // the provider whose dangerous mode waits for the confirmation ("" = none)
-            std::string message;  // what the last Save did, or why it failed
-            bool failed = false;
-        } agents;
-        // The "Extensions" tab: plugins, skill folders and hooks (ai.json "extensions" and the project's .factoria/extensions.json).
+        std::vector<ai::ProviderStatus> status;  // key / program checks, taken when the draft was loaded
+        // The Extensions page: plugins, skill folders and hooks (ai.json "extensions" and the project's .factoria/extensions.json).
         struct ExtensionsDraft {
             std::vector<ai::Extension> user;  // the user's entries, the working copy
             bool inherit = true;              // inheritUserPlugins
@@ -2878,16 +2894,13 @@ public:
             bool hooksFailed = false;
             bool showTrust = false;  // the "what would run" list of the Trust this project step
             std::string saveError, trustMessage;
-            std::map<std::string, std::string>
-                status;  // by "kind:source:name": why it cannot load ("" = ready), refreshed every second
-            double statusAt = -10;
-            std::uint64_t statusSeen = 0;
-            Json hooksReport;  // ai::hooks_report as saved + the runs of this process, refreshed every second
-            double hooksAt = -10;
-            std::uint64_t hooksSeen = 0;
-            std::vector<ai::SkillInfo>
-                skills;  // every skill the Skills list shows (ai::scan_skills of the working copy), refreshed with `status`
-            ai::Savers savers;  // the token savers' switches, the working copy (ai.json "savers")
+            bool changedOutside = false;  // a file says something else than what this draft was made from
+            double statusAt = -10;        // below zero: what was read aside (SettingsDock::extSeen) is out of date
+            ai::Savers savers;            // the token savers' switches, the working copy (ai.json "savers")
+            ai::Savers saversLoaded;      // as saved
+            bool inheritLoaded = true;    // as saved
+            std::string openSkill;        // the skill whose description and roles are shown
+            bool browse = false;          // "Browse..." was pressed: the system's dialog opens after the build
             Json saversReport;  // ai::savers_report: this project's counts and the proposals, refreshed every second
             double saversAt = -10;
             std::uint64_t saversSeen = 0;
@@ -2896,25 +2909,22 @@ public:
     } aiSettings_;
     ai::ProviderFactory aiFactory_;  // test hook: replaces the real providers (autotest mock)
     ai::HttpTransport
-        aiToolTransport_;  // test hook: the HTTP the External tools tab's Test button uses (empty = the network)
+        aiToolTransport_;           // test hook: the HTTP the Test button of a tool server uses (empty = the network)
     std::thread aiToolTestThread_;  // the running Test of a tool server (one at a time)
     std::atomic<bool> aiToolTestRunning_{false};
-    void draw_ai_tools_tab(const ai::AiConfig& cfg, bool configReadable);
-    void ai_tool_form_open(int index);                  // opens the form on server `index` (-1: a new one)
-    Result<ai::ToolServer> ai_tool_form_build() const;  // the form as a server, validated like ai.json would
+    std::shared_ptr<CancelFlag> aiToolTestCancel_;  // of the running Test: closing the panel stops its wait
+    void settings_tools_page(SettingsForm& form, bool footer);
+    bool save_tool_server_list(bool over);
     void ai_tool_test(
         const ai::ToolServer& server);  // Test button: connects off the main thread, writes the draft's ToolTests
     void ai_settings_discard();         // closes the draft (stops a running Test)
-    // Loads what the files say now into the open window without losing what the person typed (ai_project_edit.h, ai_*_keep_edits): the
-    // rows they changed stay, the others show the new values. userChanged: ai.json changed too, so the providers' programs and the External
-    // tools / Extensions tabs show the file again. true when something unsaved was kept.
+    // Loads what the files say now into the open draft without losing what the person typed (ai_project_edit.h, ai_*_keep_edits): the
+    // rows they changed stay, the others show the new values. userChanged: ai.json changed too, so the providers' programs, the tool
+    // servers and the extensions show the file again. true when something unsaved was kept.
     bool ai_settings_reload_keeping_edits(bool userChanged);
-    void ai_settings_save_assets(bool asDefaults);  // Save / Save as my defaults of the Assets tab
-    void draw_ai_extensions_tab(const ai::AiConfig& cfg, bool configReadable);  // ai_extensions.cpp
-    void draw_ai_agents_tab(const ai::AiConfig& cfg,
-                            bool configReadable);      // ai_permissions.cpp: the permission mode of each CLI agent
-    void ai_agents_reload(const std::string& notice);  // ai_permissions.cpp: after a save, the editor follows ai.json
-    // The Add TokenEconomizer section of that tab (ai_economizer.cpp): a dry run of ai::plugin_install says what is installed, the button
+    bool ai_settings_save_assets(bool asDefaults, bool over = false);  // Save / Save as my defaults of the Assets page
+    void ai_config_saved(const std::string& notice);  // settings_ai_editor.cpp: the editor follows ai.json
+    // Add TokenEconomizer, on the Token savers page (ai_economizer.cpp): a dry run of ai::plugin_install says what is installed, the button
     // asks first, the install runs on its own thread and the result lands in the draft. One job at a time.
     struct AiPluginJob {
         std::mutex mu;
@@ -2935,15 +2945,12 @@ public:
         aiPluginPython_;  // test hook: the Python programs ai::plugin_install tries (empty = python3 / python)
     bool aiEconomizerConfirm_ = false;  // the confirmation of Add TokenEconomizer is open
     bool aiPluginProbeInTest_ =
-        false;  // test hook: the autotest lets the tab ask the real CLI only in the section that fakes it
+        false;  // test hook: the autotest lets the page ask the real CLI only in the section that fakes it
     bool aiEconomizerOk_ = true;
     std::string aiEconomizerMessage_;  // what the last install did (or why it failed)
-    void draw_ai_economizer_view(const ai::AiConfig& cfg, bool configReadable);
     void ai_plugin_start(const ai::AiConfig& cfg, const ai::PluginInstallRequest& request,
                          bool install);  // off the UI thread
-    void
-    draw_ai_savers_view(const ai::AiConfig& cfg);  // the Token savers section of that tab: switches, judge, proposals
-    void draw_ai_hooks_view(const Json& report);   // the Hooks section of that tab: handlers and recent runs
+    static bool ai_extensions_edited(const AiSettingsDraft::ExtensionsDraft& x);
     void ai_extensions_load(
         const ai::AiConfig& cfg);  // the Extensions draft from the loaded config and the open project's file
 
@@ -3048,6 +3055,7 @@ public:
     void at_section_U(AtScript& at);
     void at_section_V(AtScript& at);
     void at_section_W(AtScript& at);
+    bool at_extensions_looked() const;  // the Extensions page has what it reads aside, and nothing newer to read
     void at_section_X(AtScript& at);
     void at_section_Q2(AtScript& at);
     void at_section_D2(AtScript& at);  // autotest_ai_settings.cpp
@@ -3129,6 +3137,9 @@ public:
     // What at_track() just recorded writes over a file when `replaces`: the person's alone then.
     void agent_replaces(bool replaces);
     std::optional<CapabilitySet> agent_acting() const;  // the caller's set while its press is being fed
+    // What is being done was asked by an agent's press: what only the person may save is refused.
+    bool pressed_by_agent() const { return agentPressInTest_ || agent_acting().has_value(); }
+    bool agentPressInTest_ = false;
     void agent_build_ui();  // build_ui() as that caller: held to its set, noted as its run's
     // `work` as a press of the agent with `caps`, of the chat `run` ("" or a chat with no run: nothing is noted).
     void agent_held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work);
@@ -3221,7 +3232,7 @@ inline void first_floating_window(ImVec2 pos, ImVec2 wanted) {
 // Status colours of the Export window and the platform pages.
 inline const ImVec4 kStatusReady(0.5f, 0.9f, 0.55f, 1), kStatusFailed(1, 0.45f, 0.4f, 1),
     kStatusWarn(1, 0.8f, 0.35f, 1);
-inline const ImVec4 kProjectBlue(0.55f, 0.75f, 1.0f, 1.0f);  // "This project" in the AI settings rows
+inline const ImVec4 kProjectBlue(0.55f, 0.75f, 1.0f, 1.0f);  // "This project" in the rows of a level's settings
 // The window title: "FactorIA <version> — <project name>", or "FactorIA <version>" with no project open (the Open or
 // create a project dialog). `version` is the engine's, FA_ENGINE_VERSION: what `factoria version` prints.
 std::string editor_window_title(std::string_view version, std::string_view projectName);
