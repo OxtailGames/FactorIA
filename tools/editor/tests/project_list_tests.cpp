@@ -513,7 +513,9 @@ TEST_CASE("project extensions: asking at every frame which drawing and editor ar
         CHECK_FALSE(scene.enabled(other));
         CHECK(rig.host().contested_endings().empty());
     }
-    CHECK(fa::editor::testing::allocations() == before);
+    if constexpr (fa::editor::testing::kCountsAllocations) {
+        CHECK(fa::editor::testing::allocations() == before);
+    }
 }
 
 TEST_CASE("project extensions: what the person turned off, an agent turns on only with writeAnywhere, by any door") {
