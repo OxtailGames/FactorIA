@@ -412,6 +412,7 @@ constexpr Rule kRules[] = {
     {"wm:*", nullptr},
     {"wm:confirm:yes", kReplace},
     {"wm:create:replace", kReplace},
+    {"wm:new:replace", nullptr},  // only the box: with it ticked the button is wm:create:replace
 };
 
 constexpr const char* kUnclassified =

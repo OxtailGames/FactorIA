@@ -809,7 +809,7 @@ std::vector<std::string> graph_root_descriptions() {
         "every script (*.js): scripts load files by name and run as tools, tests and plugins, so what they name counts "
         "as used",
         "everything under store/ (the store listing)",
-        "every *.worldmap.json: the world map panel and terrain.from_map read them by path, so the pictures and biomes "
+        "every *.worldmap.json: the World Map section and terrain.from_map read them by path, so the pictures and biomes "
         "they name count as used"};
 }
 
