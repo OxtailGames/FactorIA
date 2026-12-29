@@ -91,8 +91,10 @@ struct ProjectExtensions {
     std::vector<Extension> entries;  // source "project"
 };
 ProjectExtensions load_project_extensions(std::string_view projectDir);
-// Writes the project file (an empty list removes it). The entries' source is ignored.
-Result<void> save_project_extensions(const std::vector<Extension>& entries, std::string_view projectDir);
+// Writes the project file (an empty list removes it). The entries' source is ignored. `expectedHash` is the
+// ProjectExtensions::hash the caller read: a file that is another one now is left alone and `*changed` is set.
+Result<void> save_project_extensions(const std::vector<Extension>& entries, std::string_view projectDir,
+                                     const std::string* expectedHash = nullptr, bool* changed = nullptr);
 
 // --- Claude Code's own project settings -----------------------------------------------------------------------------------
 // Claude Code in -p mode skips its workspace-trust dialog, so a downloaded game's .claude/settings.json and

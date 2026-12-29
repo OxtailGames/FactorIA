@@ -1,4 +1,4 @@
-// The non-UI half of the AI settings window's per-project editing (ai_project_edit.h): what a row says about its source, what the Roles and
+// The non-UI half of per-project editing on the AI pages of Settings (ai_project_edit.h): what a row says about its source, what the Roles and
 // Assets tabs would write to the project's file, and what Save as my defaults writes to ai.json.
 #include <filesystem>
 
@@ -38,12 +38,6 @@ ai::AiConfig user_with_image_route() {
 }
 
 }  // namespace
-
-TEST_CASE("the AI settings window's title says which settings it edits") {
-    CHECK(ai_settings_title(true, "Space Cats") == "AI settings - This project: Space Cats");
-    CHECK(ai_settings_title(true, "") == "AI settings - This project: (unnamed)");
-    CHECK(ai_settings_title(false, "Space Cats") == "AI settings - Your defaults");
-}
 
 TEST_CASE("a row's source label") {
     CHECK(std::string(ai_source_label(ai::SettingSource::Project)) == "This project");

@@ -30,6 +30,7 @@
 #include "fa/tooling/feedback_share.h"
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
+#include "settings_dock.h"
 #include "sokol_app.h"
 #include "imgui_internal.h"
 #include "ui_backend.h"
@@ -782,8 +783,7 @@ void Editor::at_section_U(AtScript& at) {
         step(2, [reopen_wait] { reopen_wait(false); });
         auto check_changed_layout = [this, group](const std::string& when) {
             at_check(!showFeedback_ && showProfiler_ && showConsole_,
-                     "the closed panel (Engine Feedback) is still closed and the opened one (Performance) still open " +
-                         when);
+                     "the closed panel (Help) is still closed and the opened one (Performance) still open " + when);
             at_check(group("console") != 0 && group("console") != group("inspector") &&
                          group("console") != group("profiler"),
                      "Console is still in a group of its own " + when);
@@ -818,6 +818,35 @@ void Editor::at_section_U(AtScript& at) {
             step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name)); });
             step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name)); });
         };
+
+        // The start screen has Settings: alone in the window, a project's pages greyed, and Back to where it was.
+        const auto dir = std::make_shared<std::string>();
+        step(2, [this, dir] {
+            *dir = projectDir_;
+            close_project();
+            atReopenDir_ = *dir;
+            atReopenIn_ = 100000;  // the checks reopen it themselves
+        });
+        wait_until([this] { return !engine_ && at_visible("project:settings"); });
+        click_widget("project:settings");
+        wait_until([this] { return at_visible("aiset:tab:agents") && at_visible("welcome:back"); });
+        step(2, [this] {
+            at_check(!engine_ && showSettings_ && !at_enabled("platform:tab:general") && at_enabled("aiset:tab:agents"),
+                     "with no project Settings opens alone, the project's pages greyed");
+        });
+        at.snap("editor_welcome_settings.png");
+        click_widget("welcome:back");
+        wait_until([this] { return !shell_ && at_visible("project:settings"); });
+        step(1, [this] {
+            at_check(!showSettings_ && !shell_, "Back gives the start screen back");
+            atReopenIn_ = 1;
+        });
+        wait_until([this] { return engine_ && pendingOpen_.empty() && !pendingWelcome_ && atReopenIn_ == 0; });
+        step(4, [this, dir] { at_check(projectDir_ == *dir && shell_, "and the project opens again"); });
+        // Help is a tab of the middle: at 1024x642 a project opens with it maximized over the other panels, and the
+        // checks below want them back.
+        step(4, [this] { shell_->layout().restore(); });
+
         step(2, [this] {
             playFullWindow_ = true;  // the autotest's setup turns it off
             atLayoutWidth_ = vpImageSize_.x * vpImageSize_.y;
@@ -923,9 +952,10 @@ void Editor::at_section_V(AtScript& at) {
     click("menu:ai");
     click("menu:ai-roles");
     step(3, [this] {
-        at_check(showAiSettings_, "AI > Roles... opens the AI settings window");
+        at_check(showSettings_ && settings_dock().window.page() == "roles",
+                 "AI > Roles... opens Settings > AI > Roles");
         at_check(at_visible("ai:roles:enabled:orchestrator") && !at_enabled("ai:roles:enabled:orchestrator"),
-                 "the Roles window shows the orchestrator's Enabled checkbox ticked and disabled");
+                 "the Roles page shows the orchestrator's Enabled checkbox ticked and disabled");
         at_check(at_visible("ai:roles:enabled:artist") && at_enabled("ai:roles:enabled:artist") &&
                      at_visible("ai:roles:enabled:reviewer"),
                  "...and an Enabled checkbox for the other roles");
@@ -942,8 +972,8 @@ void Editor::at_section_V(AtScript& at) {
             at_check(aiConfig_.role_enabled(ai::kRoleArtist), "Revert leaves the configuration alone");
         }
         at_check(aiRolesEdit_[ai::kRoleArtist].enabled, "...and puts the Enabled checkbox back");
-        showAiSettings_ = false;
-        aiSettings_ = AiSettingsDraft{};
+        showSettings_ = false;
+        ai_settings_discard();
     });
     click("ai:review:game");
     step(3, [this] {

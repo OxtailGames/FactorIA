@@ -283,7 +283,7 @@ TEST_CASE("limits.maxAssetCostUsd.perRun: the call that would pass it is refused
     CHECK(has(msg, "$0.80"));  // the limit
     CHECK(has(msg, "$0.60"));  // already spent
     CHECK(has(msg, "$0.30"));  // this call
-    CHECK(has(refused.error["hint"].get<std::string>(), "AI Settings"));
+    CHECK(has(refused.error["hint"].get<std::string>(), "Settings > AI > Assets"));
     CHECK(has(refused.error["hint"].get<std::string>(), "Do not raise a limit yourself"));
     CHECK(refused.error["data"]["limit"] == "perRun");
     CHECK_FALSE(game.exists("assets/c.png"));
@@ -984,4 +984,20 @@ TEST_CASE("assetPricing: a limit that is not a number or is negative is an error
     auto typo = parse_config(Json::parse(R"({"limits":{"maxAssetCostUsd":{"perDays":1}}})"), "test");
     REQUIRE_FALSE(typo.ok());
     CHECK(has(typo.error().to_string(), "perDay"));
+}
+
+TEST_CASE("save_asset_limits: with what was read, limits changed outside are not written over") {
+    TempDir dir;
+    const std::string path = (dir.path / "ai.json").string();
+    const std::string theirs = R"({"limits":{"askAboveUsd":3}})";
+    std::ofstream(dir.path / "ai.json", std::ios::binary) << theirs;
+    const Limits read;  // the draft was read from a file with no limits
+    Limits mine = read;
+    mine.maxAssetCostPerRunUsd = 2;
+    bool changed = false;
+    CHECK_FALSE(save_asset_limits(mine, path, &read, &changed));
+    CHECK(changed);
+    CHECK(read_file(path) == theirs);
+    REQUIRE(save_asset_limits(mine, path));
+    CHECK(load_config(path)->limits.maxAssetCostPerRunUsd == 2);
 }

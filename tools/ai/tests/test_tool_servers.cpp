@@ -321,6 +321,58 @@ TEST_CASE("save_tool_servers: only mcpServers changes, the file stays private, b
     CHECK(read_file(notJson) == "[1,2]");
 }
 
+TEST_CASE("save_tool_servers: a file that does not load, or changed since it was read, keeps its bytes") {
+    TempDir dir;
+    const std::string path = (dir.path / "ai.json").string();
+    auto parsed = parse_tool_server(scenario_entry(), "scenario", "/x");
+    REQUIRE(parsed.ok());
+    const std::vector<ToolServer> mine = {*parsed};
+    const auto refused = [&](const std::string& bytes, const std::vector<ToolServer>* expected, bool outside) {
+        std::ofstream(path, std::ios::binary) << bytes;
+        bool changed = !outside;
+        auto saved = save_tool_servers(mine, path, expected, &changed);
+        REQUIRE_FALSE(saved.ok());
+        CHECK(changed == outside);
+        CHECK(read_file(path) == bytes);
+        const std::string said = saved.error().to_string();
+        CHECK_FALSE(has(said, "sk-live"));
+        CHECK(has(said, "Nothing was written"));
+    };
+    // Valid JSON that is not a config: its servers are not in the caller's list, which must not replace them.
+    refused(R"({"limits":{"maxTurns":"seven"},"mcpServers":{"theirs":{"url":"https://theirs.example.test/mcp"}}})",
+            nullptr, false);
+    refused(R"({"mcpServers":{"theirs":{"apiKey":"sk-live-1"}}})", nullptr, false);
+    // Not JSON: the parser's message must not quote the key it stopped in.
+    refused("{\"mcpServers\":{\"a\":{\"apiKey\":\"sk-live-2\\q\"}}}", nullptr, false);
+    refused("{\"providers\":{\"x\":{\"apiKey\":\"sk-live-3\n\"}}}", nullptr, false);
+    const std::string broken = "{\"mcpServers\":{\"a\":{\"apiKey\":\"sk-live-4\ttail\"}}}";
+    std::ofstream(path, std::ios::binary) << broken;
+    auto loaded = load_config(path, fake_env({}));
+    REQUIRE_FALSE(loaded.ok());
+    CHECK_FALSE(has(loaded.error().to_string(), "sk-live"));
+    CHECK(has(loaded.error().to_string(), "invalid JSON"));
+
+    // Loads, but its servers are not the ones the list was read from (also: there were none, or the file is gone).
+    const std::vector<ToolServer> none;
+    refused(R"({"mcpServers":{"theirs":{"url":"https://theirs.example.test/mcp"}}})", &none, true);
+    refused(R"({"limits":{"maxTurns":7}})", &mine, true);
+    std::filesystem::remove(path);
+    bool changed = false;
+    CHECK_FALSE(save_tool_servers(mine, path, &mine, &changed).ok());
+    CHECK(changed);
+    CHECK_FALSE(std::filesystem::exists(path));
+
+    // The ones it was read from: written. Another key of the file changing is no change of the servers.
+    REQUIRE(save_tool_servers(mine, path, &none, &changed).ok());
+    CHECK_FALSE(changed);
+    Json j = Json::parse(read_file(path));
+    j["limits"]["maxTurns"] = 9;
+    std::ofstream(path, std::ios::binary) << j.dump();
+    REQUIRE(save_tool_servers({}, path, &mine, &changed).ok());
+    CHECK_FALSE(Json::parse(read_file(path)).contains("mcpServers"));
+    CHECK(Json::parse(read_file(path))["limits"]["maxTurns"] == 9);
+}
+
 TEST_CASE("external_tools_prompt: each server with its note and how its tools are named; the read-only variant brings "
           "nothing in") {
     CHECK(external_tools_prompt({}).empty());

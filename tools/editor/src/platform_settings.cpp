@@ -1,4 +1,4 @@
-// The Platform settings window's logic (platform_settings.h): working copy, validation, saving, icon files, keystore.
+// The logic of the platform pages of Settings (platform_settings.h): working copy, validation, saving, icon files, keystore.
 #include "platform_settings.h"
 
 #include <algorithm>

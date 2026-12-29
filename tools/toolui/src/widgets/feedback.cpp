@@ -41,14 +41,15 @@ struct ToastState {
     bool set = false;
     bool running = false;
     bool gone = false;
+    int count = 1;
 };
 
-// More than these wait: their time does not run until one of those shown leaves.
-constexpr int kMostToasts = 4;
+// More than these fold into the "N more" line.
+constexpr int kMostToasts = 3;
 
 struct ToastStack {
     std::uint64_t build = 0;
-    int shown = 0;  // in that build
+    int shown = 0, folded = 0;  // in that build
 };
 
 }  // namespace
@@ -239,7 +240,20 @@ void open_toasts(Ui& ui, std::string_view key) {
     ui.open(key, area);
 }
 
-void close_toasts(Ui& ui) { ui.close(); }
+ToastsResult close_toasts(Ui& ui) {
+    ToastsResult out;
+    const std::string id = ui.child_id("older");
+    ToastStack& stack = ui.state_while_declared<ToastStack>(id.substr(0, id.rfind('/')));
+    out.folded = stack.build == ui.builds() ? stack.folded : 0;
+    if (out.folded > 0) {
+        ButtonProps older;
+        older.name = Text("toolui.moreToasts"_k, Json{{"count", out.folded}});
+        older.layout.shrink = 0.0f;
+        out.more = button(ui, "older", older).clicked;
+    }
+    ui.close();
+    return out;
+}
 
 }  // namespace detail
 
@@ -252,22 +266,24 @@ ToastResult toast(Ui& ui, std::string_view key, const ToastProps& props) {
     ToastState& state = ui.state_while_declared<ToastState>(id);
     const double now = ui.now();
     ToastStack& stack = ui.state_while_declared<ToastStack>(id.substr(0, id.rfind('/')));  // of what holds it
-    if (stack.build != ui.builds()) stack = {ui.builds(), 0};
+    if (stack.build != ui.builds()) stack = {ui.builds(), 0, 0};
     const bool room = stack.shown < kMostToasts;
+    const bool through = props.action.empty();  // no button: what is under it stays within reach
 
-    // The time since the last build counts when the toast was in sight then and nothing held it.
+    // The time since the last build counts when the toast was counting then and nothing held it.
     if (state.running) state.left -= now - state.at;
-    state.running = false;  // a hidden one and a waiting one stay like this
+    state.running = false;  // a hidden one, and a folded one with a button, stay like this
     state.at = now;
 
-    if (!state.gone && props.shown && room) {
-        out.action = !props.action.empty() && action.clicked();
-        const bool closed = close.clicked() || out.action;
+    if (!state.gone && props.shown && (room || through)) {
+        out.action = room && !through && action.clicked();
+        const bool closed = room && (close.clicked() || out.action);
         const bool timed = props.seconds > 0.0 && std::isfinite(props.seconds);
-        if (!state.set) state.left = timed ? props.seconds : 0.0;
+        if (!state.set || state.count != props.count) state.left = timed ? props.seconds : 0.0;
         state.set = true;
-        const bool held = response.hovered || response.pressed || close.hovered || close.focused || close.pressed ||
-                          action.hovered || action.focused || action.pressed;
+        state.count = props.count;
+        const bool held = room && (response.hovered || response.pressed || close.hovered || close.focused ||
+                                   close.pressed || action.hovered || action.focused || action.pressed);
         const bool over = timed && state.left <= 1e-6;
         state.running = timed && !held && !over;
         if (closed || (over && !held)) {
@@ -283,6 +299,7 @@ ToastResult toast(Ui& ui, std::string_view key, const ToastProps& props) {
     root.name = props.text;
     root.shown = props.shown && !state.gone && room;
     if (!root.shown) {
+        if (props.shown && !state.gone) ++stack.folded;
         out.node = ui.leaf(key, root);
         return out;
     }
@@ -295,20 +312,39 @@ ToastResult toast(Ui& ui, std::string_view key, const ToastProps& props) {
     root.layout.paddingY = Space::X8;
     root.layout.width = theme.size(Size::Field) * 2.0f;
     root.decor.skin = Skin::Popup;
-    root.input.hover = true;
+    root.input.hover = !through;
+    root.input.hollow = through;
     out.hovered = response.hovered || close.hovered || action.hovered;
     out.focused = close.focused || action.focused;
     out.node = ui.open(key, root);
-    if (const std::optional<Icon> icon = tone_icon(props.tone))
-        widget::icon_cell(ui, "icon", icon, tone_ink(props.tone));
+    if (const std::optional<Icon> icon = tone_icon(props.tone)) {
+        NodeDesc sign;
+        sign.kind = "icon";
+        sign.layout.width = sign.layout.height = theme.iconSize;
+        sign.layout.shrink = 0.0f;
+        sign.decor.icon = icon;
+        sign.decor.ink = tone_ink(props.tone);
+        sign.input.passThrough = through;
+        ui.leaf("icon", sign);
+    }
     NodeDesc text;
     text.kind = "text";
     text.text = props.text;
     text.look.wrap = true;
     text.layout.grow = 1.0f;
     text.layout.minWidth = 0.0f;
+    text.input.passThrough = through;
     ui.leaf("text", text);
-    if (!props.action.empty()) {
+    if (props.count > 1) {
+        NodeDesc times;
+        times.kind = "text";
+        times.text = Text::literal("\u00d7" + std::to_string(props.count));
+        times.decor.ink = ColorRole::TextDim;
+        times.layout.shrink = 0.0f;
+        times.input.passThrough = through;
+        ui.leaf("count", times);
+    }
+    if (!through) {
         ButtonProps press;
         press.name = props.action;
         press.layout.shrink = 0.0f;
@@ -420,6 +456,7 @@ void declare_toast(DataNode& node) {
     props.tone = tone_prop(node);
     props.action = widget::text_value(node.props, "action");
     props.seconds = widget::number_prop(node.props, "seconds", props.seconds);
+    props.count = static_cast<int>(std::clamp(widget::number_prop(node.props, "count", 1.0), 1.0, 1.0e6));
     props.shown = node.common.shown;
     const std::string id = node.ui.child_id(node.key);
     const ToastResult result = toast(node.ui, node.key, props);
@@ -428,7 +465,8 @@ void declare_toast(DataNode& node) {
 }
 
 void declare_toasts(DataNode& node) {
-    toasts(node.ui, node.key, [&] { node.all_children(); });
+    const std::string id = node.ui.child_id(node.key);
+    if (toasts(node.ui, node.key, [&] { node.all_children(); }).more) node.ui.note_choice(id, "more");
 }
 
 void declare_picture(DataNode& node) {
@@ -473,11 +511,15 @@ void register_feedback_kinds(KindTable& table) {
         {{"text", PropType::Text, 0, 0, "", "", "What happened; the name if not given."},
          tone,
          {"action", PropType::Text, 0, 0, "", "", "A button such as Undo."},
-         {"seconds", PropType::Number, 0, 3600, "", "6", "How long it stays; 0: until it is closed."}},
+         {"seconds", PropType::Number, 0, 3600, "", "6", "How long it stays; 0: until it is closed."},
+         {"count", PropType::Number, 1, 1000000, "", "1", "How many times in a row it was said; over 1 shows it."}},
         "A message that leaves by itself; it tells \"choose\" with \"action\" or \"dismiss\". In a toasts.",
         declare_toast));
-    table.add(widget::widget_kind("toasts", Role::Group, true, {},
-                                  "The stack of toasts at the bottom right of the window.", declare_toasts));
+    table.add(
+        widget::widget_kind("toasts", Role::Group, true, {},
+                            "The stack of toasts at the bottom right of the window, the newest first: three show and "
+                            "the rest fold into one line that tells \"choose\" with \"more\".",
+                            declare_toasts));
     table.add(widget::widget_kind("picture", Role::Image, false, {},
                                   "The place of a picture; a tree from data has no texture to give it.",
                                   declare_picture));

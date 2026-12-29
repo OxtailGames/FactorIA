@@ -21,6 +21,7 @@ to one never edits another:
 | `pickers` | colour field and picker, gradient editor ([their page](TOOLUI_PICKERS.md)) |
 | `plot` | plots ([the same page](TOOLUI_PICKERS.md)) |
 | `feedback` | progress, busy, badge, empty state, toast, picture ("Feedback") |
+| `markdown` | the reader of a Markdown document ("A document to read") |
 
 `widgets/common.h` has `WidgetResult` and one `register_<family>_kinds` per family, which `KindTable::standard()` calls.
 
@@ -230,8 +231,11 @@ and `moved` with `movedTo` the tab to put somewhere else: its index once taken o
   room it is given.
 - **toast**, inside **toasts** (the stack at the bottom right): a message with an optional action. It is dismissed after
   `seconds` (6; 0: never), or by its close button or its action; `dismissed` says so once, and the host takes it off its
-  list. The time stops while the pointer or the keyboard is on it, and while it is hidden. A stack shows four at once;
-  the rest wait their turn without their time running. A dialog covers the stack.
+  list. The time stops while the pointer or the keyboard is on it, and while it is hidden. A toast without an action lets
+  the pointer through to what is under it (but for its close button). `count` over 1 shows how many times in a row it was
+  said, and a new count starts its time again. The host declares the newest first: a stack shows three, and the older
+  ones fold into one "N more" line (`more`: the host opens its log). A folded one with an action waits without its time
+  running; one without keeps counting. A dialog covers the stack.
 - **picture**: the view of a texture, kept in its shape over squares that show its transparency. With no view yet an
   icon stands for it. Its `name` is what is read in its place.
 
@@ -393,6 +397,37 @@ The accent colour means chosen or on, and nothing else. The ring of the keyboard
 focus there. `ui.set_preview(id, preview::kHot)` shows a node hovered, pressed or focused with no event, which is how
 `fa_toolui_gallery` draws every widget in every state (`toolui_widgets_<dark|light>_<1x|2x>.png`, ctest
 `toolui_gallery`). The views of many rows have their own page (`toolui_views_<dark|light>_<1x|2x>.png`).
+
+## A document to read
+
+`fa/toolui/widgets/markdown.h` shows a `MarkdownDoc` (`fa/toolui/markdown.h`) made of toolkit nodes: headings, lists,
+quotes, rules, tables, code blocks with a Copy button, and links. It has no kind in data: the document is an object of
+the host's.
+
+`MarkdownDoc::parse(source, limits)` reads the text once and can run on any thread; the result never changes, so it can
+be shared between threads. `blocks()`, `headings()`, `anchor(slug)` (the slug of `markdown_slug`, repeated headings
+get `-1`, `-2`) and `find(query)` (the matches in the order of the document, ASCII letters without case) are what a
+host needs for an index, links within a page and a search.
+
+The text is **not trusted**. Nothing in it is run, opened or fetched: a picture is shown as `[image: its text]`, HTML
+comments are dropped and other HTML is shown as written. A pressed link is only returned to the host, which decides,
+and its tooltip is the address as written. Size, blocks, characters of a block, spans, columns and nesting are bounded
+(`MarkdownLimits`); what goes past the size or the blocks ends with a line that says so (`cut()`).
+
+Only the blocks in sight are laid out and declared, so the cost of a frame follows the window and not the length of the
+document. `MarkdownPlace` is where the reader is: the widget writes it at every build, and with `jump` set it goes
+there instead (a heading, a match, the way back). Arrows, Page Up, Page Down, Home and End scroll it.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `doc` | `shared_ptr<const MarkdownDoc>` | none | The document. Nothing is shown without one. |
+| `place` | `MarkdownPlace*` | none | Where it is read, kept by the host. |
+| `matches` | `span<const MarkdownMatch>` | none | Marked, in the order of `find`. |
+| `current` | index | none | The match that stands out. |
+| `name` | text | none | Of the page. |
+| `enabled`, `reason`, `shown`, `layout`, `tooltip` | | | As in every widget. |
+
+`MarkdownResult` has `link` (the target of the pressed link) and `copied` (a block of code went to the clipboard).
 
 ## Properties of each kind
 
@@ -593,10 +628,11 @@ A message that leaves by itself; it tells "choose" with "action" or "dismiss". I
 | `tone` | enum: `neutral`, `success`, `warning`, `error` | `"neutral"` | What it is about: each but neutral has its icon. |
 | `action` | text | none | A button such as Undo. |
 | `seconds` | number | `6` | How long it stays; 0: until it is closed. |
+| `count` | number | `1` | How many times in a row it was said; over 1 shows it. |
 
 ### `toasts`
 
-The stack of toasts at the bottom right of the window.
+The stack of toasts at the bottom right of the window, the newest first: three show and the rest fold into one line that tells "choose" with "more".
 
 | Property | Type | Default | What it is |
 |---|---|---|---|

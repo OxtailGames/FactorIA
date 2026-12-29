@@ -222,6 +222,33 @@ TEST_CASE("memory window model: a file changed by somebody else is noticed with 
     CHECK(m.changed_on_disk() == false);
 }
 
+TEST_CASE("memory window model: a read aside keeps what it had until it is taken, and a newer read drops it") {
+    TempProject p;
+    AiMemoryModel m(p.path(), options());
+    REQUIRE(ai::memory_upsert(p.path(), entry("", "fact", "One", "ai")).ok());
+    m.refresh_aside();
+    CHECK(m.reading());
+    CHECK(m.entries().empty());
+    CHECK(m.revision() == 0);
+    m.wait_read();
+    CHECK_FALSE(m.reading());
+    REQUIRE(m.entries().size() == 1);
+    CHECK_FALSE(m.changed_on_disk());
+
+    m.refresh_aside();
+    CHECK(m.add("fact", "Two"));  // reads again itself: the older answer must not come back over it
+    CHECK_FALSE(m.reading());
+    CHECK_FALSE(m.poll_read());
+    CHECK(m.entries().size() == 2);
+
+    std::ofstream(p.dir / ai::kMemoryFile, std::ios::trunc) << "{ not json";
+    m.refresh_aside();
+    m.wait_read();
+    CHECK(m.entries().empty());
+    CHECK(m.unreadable());
+    CHECK(m.error().find("Cannot read the project memory: ") == 0);
+}
+
 TEST_CASE("memory window model: Tidy shows a dry run that writes nothing, then Apply merges and keeps a backup") {
     TempProject p;
     AiMemoryModel m(p.path(), options());

@@ -3,6 +3,7 @@
 #include "anim_clips_panel.h"
 #include "anim_graph_panel.h"
 #include "dialogue_panel.h"
+#include "help_docs.h"
 #include "level_panel.h"
 #include "level_sections.h"
 #include "music_panel.h"
@@ -49,6 +50,8 @@ std::string body_id(std::size_t i) { return std::string(kWindow) + "/dock/panel/
 
 // The room the editor of one asset wants as a tab over the scene (logical pixels): in less, it opens maximized.
 const ImVec2 kAssetRoom(600.0f, 440.0f);
+// The Settings window turns its list of pages into a drop-down when it is narrow, so it stays in its place in much less.
+const ImVec2 kSettingsRoom(420.0f, 300.0f);
 
 // What each panel is for, in the order of shell_panels(): its group in the list of panels and the sentence over it.
 struct PanelAbout {
@@ -67,7 +70,7 @@ constexpr PanelAbout kAbout[kShellPanels] = {
     FA_ABOUT("project", kAlways,
              "The project's files: filter, search, drag onto the Inspector or the Viewport, open scenes"),
     FA_ABOUT("ai", kAlways, "Ask the AI to build or change the game"),
-    FA_ABOUT("feedback", kHelp, "What the engine could not do, kept for its makers"),
+    FA_ABOUT("feedback", kHelp, "The documentation, and what the engine could not do"),
     FA_ABOUT(
         "profiler", kPublish,
         "Where the time of a frame goes: systems and scripts, threads, post-processing, GPU, memory and the network"),
@@ -126,7 +129,7 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"console", "Console", "Console", "editor.panel.console"_k, Icon::Console, kBottom, 720, 240},
         {"project", "Project", "Project", "editor.panel.project"_k, Icon::Folder, kBottom, 720, 240},
         {"ai", "AI Assistant", "AI Assistant", "editor.panel.ai"_k, Icon::Assistant, kLeft, 420, 600},
-        {"feedback", "Engine Feedback", "Engine Feedback", "editor.panel.feedback"_k, Icon::Info, kBottom, 720, 240},
+        {"feedback", "Help", "Help", "editor.panel.feedback"_k, Icon::Help, kCentre, 900, 640},
         {"profiler", "Performance", "Performance", "editor.panel.profiler"_k, Icon::Warning, kBottom, 640, 300},
         {"animation", "Animation", "Animation", "editor.panel.animation"_k, Icon::Step, kBottom, 980, 340},
         {"image", "Image", "Image", "editor.panel.image"_k, Icon::Image, kCentre, 720, 600},
@@ -214,6 +217,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", table_panel_strings(), "tools/editor/src/table_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", help_panel_strings(), "tools/editor/src/help_strings.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", timeline_panel_strings(), "tools/editor/src/timeline_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", dialogue_panel_strings(), "tools/editor/src/dialogue_strings.cpp"); !r)
@@ -268,7 +273,8 @@ void Shell::sync(std::span<bool* const> flags) {
         } else if (flag != synced_[i]) {
             if (flag) {
                 dock.open(panels_, id);
-                if (shell_panels()[i].place == DockPlace::Centre) wants_[i] = kAssetRoom;
+                if (shell_panels()[i].place == DockPlace::Centre)
+                    wants_[i] = std::string_view(id) == "settings" ? kSettingsRoom : kAssetRoom;
             } else
                 dock.close(panels_, id, {}, true);
         } else {
@@ -281,6 +287,7 @@ void Shell::sync(std::span<bool* const> flags) {
 void Shell::begin(int width, int height, float scale, float top) {
     frame_ = toolui::DrawSize{width, height, scale > 0.0f ? scale : 1.0f};
     stage_ = false;
+    alone_ = kShellPanels;
     ui_.begin(frame_, theme_);
     if (top > 0.0f) {
         toolui::NodeDesc bar;
@@ -360,6 +367,30 @@ void Shell::declare_stage() {
     ui_.close();
 }
 
+void Shell::declare_alone(std::string_view id, const std::function<void()>& header) {
+    const std::size_t i = shell_panel_index(id);
+    if (i >= kShellPanels || !toolkitBodies_[i]) return;
+    alone_ = i;
+    toolui::NodeDesc page;
+    page.decor.skin = toolui::Skin::Panel;
+    page.layout.direction = toolui::Direction::Column;
+    page.layout.grow = 1.0f;
+    page.layout.minHeight = 0.0f;
+    ui_.open("alone", page);
+    if (header) header();
+    toolui::NodeDesc area;
+    area.kind = "panelBody";
+    area.name = toolui::Text(shell_panels()[i].key);
+    area.layout.grow = 1.0f;
+    area.layout.minWidth = area.layout.minHeight = 0.0f;
+    area.input.keepsKeyboard = bodyKeepsKeys_[i];
+    aloneArea_ = ui_.child_id("area");
+    ui_.open("area", area);
+    toolkitBodies_[i]();
+    ui_.close();
+    ui_.close();
+}
+
 void Shell::end(std::span<bool* const> flags) {
     ui_.end();
     if (!reveal_.empty()) {
@@ -379,7 +410,9 @@ void Shell::end(std::span<bool* const> flags) {
     for (std::size_t i = 0; i < kShellPanels; ++i) {
         Placed& at = placed_[i];
         const toolui::Node* body = nullptr;
-        if (stage_) {
+        if (alone_ < kShellPanels) {
+            if (i == alone_) body = ui_.find(aloneArea_);
+        } else if (stage_) {
             if (i == 0) body = ui_.find(kStage);
         } else if (layout().contains(shell_panels()[i].id)) {
             body = ui_.find(areaIds_[i]);
@@ -436,12 +469,17 @@ void Shell::after_panels() {
     ImGuiContext& g = *ImGui::GetCurrentContext();
     const std::string_view nav = g.NavWindow ? g.NavWindow->RootWindow->Name : "";
     const std::size_t i = shell_window_index(nav);
+    // When a popup closes, ImGui gives the focus back to a window it may pick by itself (a panel of the toolkit has
+    // none of its own): that is nobody asking for its tab.
+    const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+    const bool closed = popupWas_ && !popup;
+    popupWas_ = popup;
     if (stage_) {
         // Keys must not reach a panel that is out of sight.
         if (i > 0 && i < kShellPanels && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
             ImGui::SetWindowFocus(shell_panels()[0].window);
     } else if (i < kShellPanels && !placed_[i].front && layout().contains(shell_panels()[i].id)) {
-        if (nav != navWindow_) {
+        if (nav != navWindow_ && !closed) {
             layout().activate(shell_panels()[i].id);  // the code asked for this window: its tab comes forward
         } else {
             ImGui::SetWindowFocus(nullptr);  // its tab went behind another: it lets go of the keyboard

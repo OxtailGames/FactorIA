@@ -9,6 +9,7 @@ namespace fa::editor {
 struct InterfacePage {
     InterfaceSettings settings;
     bool trackpad = false;  // how the viewport's camera is moved
+    bool project = true;    // the switches a project's layout keeps need one
     // What a build changed: the caller's to apply and to keep.
     bool changed = false, trackpadChanged = false;
 };

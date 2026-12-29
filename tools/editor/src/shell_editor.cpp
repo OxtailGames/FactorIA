@@ -117,6 +117,7 @@ void Editor::build_shell() {
     shell_->set_panel_body("modeler", [this] { declare_modeler_panel(); });
     shell_->set_panel_body("voxel", [this] { declare_voxel_panel(); }, true);
     shell_->set_panel_body("level", [this] { declare_level_panel(); }, true);
+    shell_->set_panel_body("feedback", [this] { declare_help_panel(); }, true);
     quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())
@@ -178,7 +179,9 @@ void Editor::save_shell() {
         interface_.logLines != savedPerson_.logLines || interface_.logMemoryMb != savedPerson_.logMemoryMb) {
         const InterfaceSettings was = savedPerson_;
         savedPerson_ = interface_;
-        if (const Result<void> wrote = write_person_settings(person_settings_file(), interface_, &was); !wrote.ok())
+        const std::filesystem::path file = person_settings_file();  // none: the autotest with no project
+        if (const Result<void> wrote = file.empty() ? Result<void>() : write_person_settings(file, interface_, &was);
+            !wrote.ok())
             notify("Cannot save the editor's settings: " + wrote.error().message, 1);
     }
     if (const std::optional<double> in = store.tick(time_)) wake_in(*in, "layout");
@@ -336,10 +339,7 @@ void Editor::declare_status_bar() {
             LogQuery query = log_panel().query();
             query.level = LogLevel::Error;
             log_panel().set_query(query);
-            console_views().view = ConsoleView::Log;
-            showConsole_ = true;
-            focus_window("Console");
-            wake_in(0.0, "panels");  // a closed Console is opened by the next frame
+            show_log();
         }
     }
     room("before");
@@ -657,6 +657,13 @@ bool Editor::route_event(const sapp_event& e) {
         ui::handle_event(&e);
     }
     return to.toPanels;
+}
+
+void Editor::show_log() {
+    console_views().view = ConsoleView::Log;
+    showConsole_ = true;
+    focus_window("Console");
+    wake_in(0.0, "panels");  // a closed Console is opened by the next frame
 }
 
 }  // namespace fa::editor

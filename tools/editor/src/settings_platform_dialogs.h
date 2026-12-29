@@ -29,5 +29,7 @@ KeystoreChoice declare_keystore_dialog(toolui::Ui& ui, KeystoreDialog& dialog, D
 
 enum class UnsavedPlatformChoice : std::uint8_t { None, Save, Discard, Keep };
 UnsavedPlatformChoice declare_platform_unsaved_dialog(toolui::Ui& ui, DialogNodes& nodes);
+// The same question about the tool servers and what is typed for them.
+UnsavedPlatformChoice declare_ai_unsaved_dialog(toolui::Ui& ui, const std::string& pages, DialogNodes& nodes);
 
 }  // namespace fa::editor

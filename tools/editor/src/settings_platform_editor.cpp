@@ -75,6 +75,15 @@ void Editor::settings_panel_closed() {
     d.wasOpen = false;
     d.platformPage.clear();
     d.window.drop_secrets(shell_->ui());
+    d.agents = {};
+    if (aiToolTestCancel_) aiToolTestCancel_->store(true);
+    // Edits of the AI pages, and a key typed there, stay until the person has said what to do with them.
+    if (!ai_unsaved_things().empty()) {
+        aiCloseAsk_ = true;
+        wake_in(0.0, "panels");
+    } else {
+        forget_ai_drafts();
+    }
     if (!platformSettings_.loaded()) return;
     if (platformSettings_.dirty())
         platformCloseAsk_ = true;
@@ -274,7 +283,16 @@ void Editor::declare_settings_dialogs() {
         dialog.insideProject = !typed.empty() && typed[0] != '/' && !(typed.size() >= 2 && typed[1] == ':');
         d.keystoreChoice = declare_keystore_dialog(ui, dialog, d.dialogNodes, d.keystoreDialog);
     }
-    if (platformCloseAsk_) d.unsavedChoice = declare_platform_unsaved_dialog(ui, d.dialogNodes);
+    if (platformCloseAsk_)
+        d.unsavedChoice = declare_platform_unsaved_dialog(ui, d.dialogNodes);
+    else if (aiCloseAsk_) {  // one question at a time
+        std::string pages;
+        for (const auto& [page, thing] : ai_unsaved_things()) {
+            if (const SettingsPage* at = settings_page(page))
+                pages += (pages.empty() ? "" : ", ") + std::string(ui.strings().resolve(toolui::Text(at->title)));
+        }
+        d.aiChoice = declare_ai_unsaved_dialog(ui, pages, d.dialogNodes);
+    }
 }
 
 // After the build: what the dialogs and the pages asked for.
@@ -342,6 +360,16 @@ void Editor::run_platform_acts() {
         } else {
             open_settings(d.lastPlatformPage);
         }
+    }
+
+    const UnsavedPlatformChoice ai = std::exchange(d.aiChoice, UnsavedPlatformChoice::None);
+    if (ai != UnsavedPlatformChoice::None) {
+        aiCloseAsk_ = false;
+        changed = true;
+        if ((ai == UnsavedPlatformChoice::Save && save_ai_drafts()) || ai == UnsavedPlatformChoice::Discard)
+            forget_ai_drafts();
+        else
+            open_settings(ai_draft_page());
     }
 
     const PlatformAct act = std::exchange(d.act, PlatformAct::None);

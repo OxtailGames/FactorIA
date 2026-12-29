@@ -335,7 +335,7 @@ TEST_CASE("ai.settings.set user: only the user's own calls may change the user's
         const std::string text =
             refused.error["message"].get<std::string>() + " " + refused.error["hint"].get<std::string>();
         CHECK(has(text, command_caller_name(who)));
-        CHECK(has(text, "AI settings window (Your defaults)"));
+        CHECK(has(text, "Settings > AI > Roles, Your defaults"));
         CHECK(has(text, "ask the user"));
         // removing is refused the same way
         auto removal = w.set("user", "/limits/maxTurns", nullptr);

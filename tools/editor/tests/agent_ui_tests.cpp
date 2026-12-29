@@ -539,6 +539,7 @@ TEST_CASE("editor.ui.set and editor.ui.wait") {
     CHECK(e.ok("editor.ui.set", {{"id", "editor/grid"}, {"value", true}}).value("value", false));
     e.host.next_frame();
     CHECK(on);
+    CHECK(has(e.refused("editor.ui.type", {{"id", "editor/grid"}, {"text", "a"}}), "editor.ui.set {"));
     CHECK(has(e.refused("editor.ui.set", {{"id", "insp:add"}, {"value", 1}}), "takes no value"));
     CHECK(has(e.refused("editor.ui.set", {{"id", "editor/grid"}}), "value"));
 
@@ -727,7 +728,11 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
                              "recipe:regenerate",
                              "insp:ctx:apply",
                              "insp:hdrctx:apply",
-                             "feedback:retrospective",
+                             "fb:retrospective",
+                             "fb:send",
+                             "fb:share:FB-0001",
+                             "fb:delete:ok",
+                             "help:web:open",
                              "examples:create",
                              "tbl:force",
                              "anim:gen:overwrite",
@@ -825,6 +830,10 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
     CHECK(agent_node_access("editor/popup/thing", {}, true, false).person);  // a button nobody classified
     CHECK_FALSE(agent_node_access("editor/popup/field", {}, false, false).person);
     CHECK(agent_node_access("editor/toolbar/x", {}, true, true).person);  // painted as dangerous
+    // Saving or dropping the tool servers is the person's; going back to edit them is not.
+    CHECK(agent_node_access("editor/tools-unsaved/buttons/save", "tools:close-save", true, false).person);
+    CHECK(agent_node_access("editor/tools-unsaved/buttons/discard", "tools:close-discard", true, false).person);
+    CHECK_FALSE(agent_node_access("editor/tools-unsaved/buttons/keep", "tools:close-keep", true, false).person);
 }
 
 TEST_CASE("editor.ui: every rule of the person's names a widget of the editor") {
@@ -865,6 +874,9 @@ TEST_CASE("editor.ui: every name a panel records is classified") {
     const std::regex call(
         R"re(\b(at_track(_at|_number|_menu)?|at_track_node|mark|track)\(\s*(?:std::string\()?"([^"]*)"\)?\s*(\+)?)re");
     const std::regex menu(R"re("((menu|viewport):[^"]*)")re");
+    // What the pages of Settings give their own helpers: form.button("key", "name", ...) and the like.
+    const std::regex helper(
+        R"re(\b(?:form\.button|form\.secret|press|typed_secret|labelled)\(\s*(?:form,\s*)?(?:"[^"]*"|[A-Za-z_]+),\s*(?:std::string\()?"([^"]*)"\)?\s*(\+)?)re");
     int seen = 0;
     for (const auto& entry :
          std::filesystem::directory_iterator(std::filesystem::path(FA_REPO_ROOT) / "tools/editor/src")) {
@@ -878,6 +890,8 @@ TEST_CASE("editor.ui: every name a panel records is classified") {
         std::vector<std::string> names;
         for (std::sregex_iterator it(source.begin(), source.end(), call), end; it != end; ++it)
             names.push_back((*it)[3].str() + ((*it)[4].matched ? "x" : ""));
+        for (std::sregex_iterator it(source.begin(), source.end(), helper), end; it != end; ++it)
+            names.push_back((*it)[1].str() + ((*it)[2].matched ? "x" : ""));
         for (std::sregex_iterator it(source.begin(), source.end(), menu), end; it != end; ++it) {
             std::string name = (*it)[1].str();
             if (name.ends_with(':')) name += "x";

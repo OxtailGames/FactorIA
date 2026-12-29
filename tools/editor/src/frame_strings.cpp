@@ -582,7 +582,7 @@ Json frame_strings() {
                        "and sign in."},
               {"helpLocal",
                "Set an API key (ANTHROPIC_API_KEY, OPENAI_API_KEY...), or install the Claude Code / Codex CLI and sign "
-               "in. Local servers (ollama, lmstudio) can be selected in AI > AI Settings > Roles."},
+               "in. Local servers (ollama, lmstudio) can be selected in Settings > AI > Roles."},
               {"openDocs", "Open AI_PROVIDERS.md"},
               {"redetect", "Re-detect"},
               {"configError", "Config: {error}"},
@@ -674,7 +674,7 @@ Json frame_strings() {
               {"approveTip", "Make it and pay for it: this one call."},
               {"approveAll", "Approve all for this run"},
               {"approveAllTip", "Make this and every further paid call of this run without asking again.\nThe "
-                                "spending limits in AI Settings still hold."},
+                                "spending limits in Settings > AI > Assets still hold."},
               {"refuse", "Cancel"},
               {"refuseTip", "Do not make it. The assistant is told you said no and continues without it."},
               {"revert", "Revert"},

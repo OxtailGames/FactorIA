@@ -38,6 +38,47 @@ TextKey group_title(SettingsArea group) {
     return "editor.settings.group.ai"_k;
 }
 
+// Room over a section's title, so it belongs to what is under it and not to the row above.
+void section_room(Ui& ui, std::string_view key) {
+    NodeDesc desc;
+    desc.layout.height = ui.theme().space(Space::X8);
+    desc.layout.shrink = 0.0f;
+    ui.leaf(std::string("room:") + std::string(key), desc);
+}
+
+// An entry of the list of pages: a row of a list, its name at the left, amber while it is the page shown.
+bool page_entry(Ui& ui, std::string_view key, const Text& name, bool chosen, const Text& off) {
+    const Response response = ui.response(ui.child_id(key));
+    NodeDesc desc;
+    desc.kind = "button";
+    desc.role = Role::Toggle;
+    desc.name = name;
+    desc.value = chosen;
+    desc.selected = chosen;
+    desc.input.click = desc.input.focus = desc.input.hover = true;
+    if (!off.empty()) {
+        desc.enabled = false;
+        desc.reason = off;
+    }
+    desc.layout.direction = Direction::Row;
+    desc.layout.align = Align::Center;
+    desc.layout.height = ui.theme().size(Size::Control);
+    desc.layout.paddingX = Space::X8;
+    desc.layout.shrink = 0.0f;
+    desc.decor.skin = Skin::Row;
+    desc.decor.ring = true;
+    ui.open(key, desc);
+    NodeDesc text;
+    text.kind = "label";
+    text.text = name;
+    text.enabled = off.empty();
+    text.layout.shrink = 1.0f;
+    text.layout.minWidth = 0.0f;
+    ui.leaf("text", text);
+    ui.close();
+    return response.clicks > 0;
+}
+
 // The first node under `from` that the keyboard can be on.
 const Node* first_focusable(const Ui& ui, const Node& from) {
     for (NodeIndex child = from.firstChild; child != kNoNode; child = ui.node(child).nextSibling) {
@@ -167,6 +208,10 @@ void SettingsWindow::declare(Ui& ui) {
             option.key = page.id;
             option.name = page.title;
             option.group = group_title(page.group);
+            if (!project_ && needs_project(page)) {
+                option.enabled = false;
+                option.reason = "editor.settings.openFirst"_k;
+            }
             options.push_back(std::move(option));
         }
         DropDownProps props;
@@ -208,6 +253,7 @@ void SettingsWindow::declare_nav(Ui& ui) {
     for (const SettingsPage& page : settings_pages()) {
         if (!body_of(page.id)) continue;
         if (group != page.group) {
+            if (group) section_room(ui, page.id);
             group = page.group;
             LabelProps title;
             title.text = group_title(page.group);
@@ -215,13 +261,9 @@ void SettingsWindow::declare_nav(Ui& ui) {
             title.font = FontStep::Small;
             label(ui, std::string("group:") + std::string(page.id), title);
         }
-        ButtonProps entry;
-        entry.name = page.title;
-        entry.style = ButtonStyle::Toggle;
-        entry.on = page_ == page.id;
-        entry.bare = true;
         const std::string key = std::string("page:") + std::string(page.id);
-        const bool pressed = button(ui, key, entry).clicked;
+        const Text off = !project_ && needs_project(page) ? Text("editor.settings.openFirst"_k) : Text();
+        const bool pressed = page_entry(ui, key, page.title, page_ == page.id, off);
         mark(page.alias, ui.child_id(key));
         if (pressed) {
             show(page.id);
@@ -282,6 +324,11 @@ void SettingsWindow::declare_page(Ui& ui) {
     title.text = page->title;
     heading(ui, "title", title);
     SettingsForm form(ui, *this);
+    if (!project_ && needs_project(*page)) {  // asked for by a search: nothing of it exists yet
+        form.note("openFirst", "editor.settings.openFirst"_k);
+        scroll_area_end(ui);
+        return;
+    }
     body(form);
     scroll_area_end(ui);
     if (!footer) return;
@@ -351,6 +398,7 @@ void SettingsForm::open_row(std::string_view id, NodeDesc desc) {
         desc.selected = true;
     }
     window.rows_.emplace_back(known ? known->id : std::string_view(), ui.child_id(key));
+    begun_ = true;
     ui.open(key, desc);
 }
 
@@ -359,8 +407,11 @@ void SettingsForm::block_begin(std::string_view id) {
     desc.layout.direction = Direction::Column;
     desc.layout.gap = Space::X4;
     desc.layout.shrink = 0.0f;
+    const SettingsRow* known = settings_row(id);
+    if (begun_) section_room(ui, id);
     open_row(id, desc);
-    if (const SettingsRow* known = settings_row(id)) heading("name", known->name);
+    begun_ = false;  // its own title stands right under the room just left
+    if (known) heading("name", known->name);
 }
 
 FormRowResult SettingsForm::row_end(const FormRowProps& props) {
@@ -415,20 +466,23 @@ bool SettingsForm::choice(std::string_view id, std::string mark, std::span<const
             props.enabled = enabled;
             props.reason = reason;
             props.layout.grow = 1.0f;
-            const DropDownResult chosen = drop_down(ui, "v", props);
-            this->mark(mark, "v");
-            if (chosen.open) {  // its options, by name too
-                const std::string node = ui.child_id("v");
-                for (const DropOption& option : options)
-                    window.mark(mark + ":" + option.key, node + ".list/rows/" + menus::escaped_key("o:" + option.key));
-            }
-            if (chosen.changed && chosen.value != value) {
-                value = chosen.value;
-                changed = true;
-            }
+            changed = drop("v", mark, props, value);
         },
         enabled, reason);
     return changed;
+}
+
+bool SettingsForm::drop(std::string_view key, const std::string& mark, const DropDownProps& props, std::string& value) {
+    const DropDownResult chosen = drop_down(ui, key, props);
+    this->mark(mark, key);
+    if (chosen.open) {  // its options, by name too
+        const std::string node = ui.child_id(key);
+        for (const DropOption& option : props.options)
+            window.mark(mark + ":" + option.key, node + ".list/rows/" + menus::escaped_key("o:" + option.key));
+    }
+    if (!chosen.changed || chosen.value == value) return false;
+    value = chosen.value;
+    return true;
 }
 
 bool SettingsForm::toggle(std::string_view id, std::string mark, bool& value, bool enabled, const Text& reason) {
@@ -529,12 +583,15 @@ bool SettingsForm::secret(std::string_view key, std::string mark, TextFieldProps
 }
 
 void SettingsForm::heading(std::string_view key, const Text& title) {
+    if (begun_) section_room(ui, key);
+    begun_ = true;
     HeadingProps props;
     props.text = title;
     toolui::heading(ui, key, props);
 }
 
 void SettingsForm::note(std::string_view key, const Text& text, bool bad) {
+    begun_ = true;
     panel_note(ui, key, text, bad, true, !bad);
 }
 
@@ -546,10 +603,12 @@ void SettingsForm::note_of(std::string_view key, const Text& text, ColorRole ink
     desc.look.wrap = true;
     desc.decor.ink = ink;
     desc.layout.shrink = 0.0f;
+    begun_ = true;
     ui.leaf(key, desc);
 }
 
 bool SettingsForm::button(std::string_view key, std::string mark, ButtonProps props) {
+    begun_ = true;
     const bool pressed = toolui::button(ui, key, props).clicked;
     this->mark(std::move(mark), key);
     return pressed;

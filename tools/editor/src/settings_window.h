@@ -61,6 +61,11 @@ public:
     // Its page, scrolled to it, with its row lit for a moment and the keyboard on its control.
     void go_to(std::string_view row);
     const std::string& page() const { return page_; }
+    // With no project open its pages stay listed, greyed, and show why instead of their rows.
+    void set_project(bool open) { project_ = open; }
+    static bool needs_project(const SettingsPage& page) {
+        return page.group == SettingsArea::Project || page.id == "memory";
+    }
     const std::string& lit() const { return lit_; }
     const std::string& query() const { return query_; }
     bool narrow() const { return narrow_; }
@@ -97,7 +102,7 @@ private:
     std::string page_ = "general";
     std::string query_, lit_, reveal_, rootId_;
     double litUntil_ = 0.0;
-    bool litNew_ = false, narrow_ = false, reading_ = false;
+    bool litNew_ = false, narrow_ = false, reading_ = false, project_ = true;
     int revealTries_ = 0;
     std::uint64_t searchReset_ = 0;
     toolui::VectorModel results_;
@@ -138,6 +143,9 @@ public:
               const toolui::Text& error = {}, bool enabled = true, const toolui::Text& reason = {});
     bool choice(std::string_view id, std::string mark, std::span<const toolui::DropOption> options, std::string& value,
                 bool enabled = true, const toolui::Text& reason = {});
+    // A drop-down among other controls (the child `key` of what is open), its options marked "<mark>:<key>". True when
+    // another one was picked; `value` follows.
+    bool drop(std::string_view key, const std::string& mark, const toolui::DropDownProps& props, std::string& value);
     bool toggle(std::string_view id, std::string mark, bool& value, bool enabled = true,
                 const toolui::Text& reason = {});
     // `onRelease`: true only for a finished edit (not at each step of a drag, which Escape takes back).
@@ -161,6 +169,7 @@ public:
     void mark(std::string name, std::string_view key) { window.mark(std::move(name), ui.child_id(key)); }
 
 private:
+    bool begun_ = false;  // something stands above what comes next on the page
     toolui::Text tip_;
     toolui::FormRowProps row_begin(std::string_view id, bool enabled, const toolui::Text& reason);
     toolui::FormRowResult row_end(const toolui::FormRowProps& props);

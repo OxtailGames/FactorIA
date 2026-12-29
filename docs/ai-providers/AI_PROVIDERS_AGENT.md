@@ -144,7 +144,7 @@ The AI panel shows what the provider reports, never a guess:
 The `assets.generate_*` commands ([ASSETS.md](../ASSETS.md)) make images, sprite sheets, sounds, music, voices and 3D models
 through **asset providers**. They are configured here, in `ai.json`, next to the LLM providers, but they are not roles:
 the `assets` section maps each kind of asset (`image`, `sound`, `music`, `voice`, `model3d`) to the provider, and
-optionally the model and voice, that makes it. In the editor, the [AI settings window](#the-ai-settings-window) does this
+optionally the model and voice, that makes it. In the editor, the [AI settings pages](#the-ai-pages-of-settings) do this
 without editing the file.
 
 ```json
@@ -269,7 +269,7 @@ of asset is assigned to.
 
 FactorIA starts Claude Code and Codex without a terminal, so nothing can answer "may I edit this file?". The **permission mode** of
 a provider says how much its agent may do on its own. It is the `permissionMode` key of the provider in your `ai.json`, in the
-**Agents** tab of the AI settings window (a combo per agent, with one line under it for what each value allows), or through the
+**Agent permissions** page of the Settings window (a choice per agent, with one line under it for what it allows), or through the
 commands `ai.settings.get` (the `permissionModes` field lists every value with what it allows) and `ai.settings.set` with the
 pointer `/providers/claude-code/permissionMode` (scope `user`; value `null` goes back to the default):
 
@@ -312,95 +312,110 @@ sandbox behaviour of your version is worth a look at `codex exec --help`).
   `--dangerously-bypass-approvals-and-sandbox`, `--yolo` or `-c sandbox_mode=...`: what you wrote stays, with no second flag.
 * `generic-cli` providers have no permission mode: their command line is yours.
 
-## The AI settings window
+## The AI pages of Settings
 
-**AI > AI Settings...** (the AI menu of the menu bar) is where the roles and the asset side of `ai.json` are set up. Its
-**Roles** tab (also **AI > Roles...**) has the role table and its own **Save**; the **Agents** tab sets the [permission mode](#permission-mode) of Claude Code and Codex; the **Assets** tab has three sections; the first two share one
-**Save** button:
+The roles, the asset side and the extensions of `ai.json` are set up on the pages of the **AI** group of the Settings window:
+**Roles**, **Assets**, **Extensions**, **Token savers** and **Tool servers**. **AI > AI Settings...** and **AI > Roles...** (the
+AI menu of the menu bar) open the **Roles** page; both need an open project. The [permission mode](#permission-mode) of Claude
+Code and Codex is on the **Agent permissions** page.
 
-* **Asset generation.** One row per kind of asset (Image, Sound, Music, Voice, 3D model): the provider that makes it (only
-  providers that can make that kind are listed, and **None (made procedurally)** leaves the kind to the offline commands), the
-  model (the hint is the provider's default), for Voice the voice id, and a status: the key was found (and where), or what is
-  missing, the same checks as `factoria ai doctor`. `fake` and `asset-command` can be chosen too; for `asset-command` the window
-  asks for the program and its arguments line (`{prompt}`, `{output}` and the other placeholders, see
+* **Roles.** One block per role (on or off, provider, model, effort, context) and its own **Save** and **Revert**.
+* **Assets**, group **Asset generation.** One row per kind of asset (Image, Sound, Music, Voice, 3D model): the provider that
+  makes it (only providers that can make that kind are listed, and **None (made procedurally)** leaves the kind to the offline
+  commands), the model (the hint is the provider's default), for Voice the voice id, and a status: the key was found (and
+  where), or what is missing, the same checks as `factoria ai doctor`. `fake` and `asset-command` can be chosen too; for
+  `asset-command` the page asks for the program and its arguments line (`{prompt}`, `{output}` and the other placeholders, see
   [Asset providers](#asset-providers)). Under **API keys** each provider in use has a masked box: a key pasted there is stored
-  as that provider's `apiKey`. An environment variable is still the better place for a key, and the window says which one the
-  provider reads; **Remove stored key** takes a stored one out again.
-* **Asset sources.** The websites the AI looks at for assets, per category, and **Use only these sites**
+  as that provider's `apiKey`. An environment variable is still the better place for a key, and the row says which one the
+  provider reads; **Remove stored key** takes a stored one out again, and **Forget what I typed** drops what is in the box.
+* **Assets**, group **Asset sources.** The websites the AI looks at for assets, per category, and **Use only these sites**
   ([next section](#asset-sources)).
-* **Spending limits.** **Ask above**, **Most per run** and **Most per day** (US dollars; `limits.askAboveUsd` and
-  `limits.maxAssetCostUsd.perRun` / `.perDay`, [AI_COSTS.md](../AI_COSTS.md#asset-generation)) with their own **Save limits**,
-  which rewrites only those three keys of your `ai.json` (in a project too: the limits you save here are your defaults, and the
-  line under them shows what holds in this project now; a project can set its own in `.factoria/ai/settings.json`). They are
-  estimates from each provider's price list, not an invoice.
+* **Assets**, group **Spending limits.** **Ask above**, **Most per run** and **Most per day** (US dollars; `limits.askAboveUsd`
+  and `limits.maxAssetCostUsd.perRun` / `.perDay`, [AI_COSTS.md](../AI_COSTS.md#asset-generation)) with their own **Save
+  limits**, which rewrites only those three keys of your `ai.json` (in a project too: the limits you save here are your
+  defaults, and the line under them shows what holds in this project now; a project can set its own in
+  `.factoria/ai/settings.json`). They are estimates from each provider's price list, not an invoice.
 
-Save rewrites only `assets`, `assetSources` and the provider fields these need (`apiKey`; `type`, `command` and `argv` of an
-`asset-command` provider). Providers, roles, limits and every other key of the file stay as they are, and a file that is not valid
-JSON is left alone (the window says so instead of overwriting it). Then it reloads the file: the next asset the AI makes and the
-next message use the new settings; nothing else needs a restart. Without a project open the window edits the user's `ai.json` (the one in
-`FACTORIA_AI_CONFIG`, if set), as described above. With a project open it edits that project's AI settings, see the next section.
+The **Save** of the Assets page covers the first two groups. It rewrites only `assets`, `assetSources` and the provider fields
+these need (`apiKey`; `type`, `command` and `argv` of an `asset-command` provider). Providers, roles, limits and every other key
+of the file stay as they are, and a file that is not valid JSON is left alone (the page says so instead of overwriting it).
+Then it reloads the file: the next asset the AI makes and the next message use the new settings; nothing else needs a restart.
+`ai.json` here is the user's file (the one in `FACTORIA_AI_CONFIG`, if set), as described above. With a project open the Roles
+and Assets pages edit that project's AI settings, see the next section.
 
-### This project's settings in the window
+### This project's settings on the pages
 
-With a project open the window (and the Roles window) is titled **AI settings - This project: <name>** and edits the project's file,
-`<project>/.factoria/ai/settings.json` ([Per project](AI_PROVIDERS_CONFIG.md#per-project)); without one it is titled **AI settings - Your defaults** and edits
-`ai.json`. What changes with a project open:
+With a project open the Roles and Assets pages edit the project's file, `<project>/.factoria/ai/settings.json`
+([Per project](AI_PROVIDERS_CONFIG.md#per-project)), and say so at the top, with the number of values the project sets:
 
-* **Where each value comes from.** The Roles table has a **From** column and the Assets tab one per row and per category: **This
-  project** (the file sets it), **Your defaults** (it comes from your `ai.json`) or **Built in** (neither sets it). A role that follows
-  another one the project changes (an Artist with no provider of its own, following the Worker) says **This project** too, with no Reset:
+* **Where each value comes from.** A line **From:** under each role, asset row and category says **This project** (the file
+  sets it), **Your defaults** (it comes from your `ai.json`) or **Built in** (neither sets it). A role that follows another one
+  the project changes (an Artist with no provider of its own, following the Worker) says **This project** too, with no Reset:
   reset the role it follows.
-* **Save** writes the project's file, only with what differs from your defaults (the writer of [Per project](AI_PROVIDERS_CONFIG.md#per-project)), records that
-  you saved it on this computer (so it applies at once) and invalidates what the editor cached, so the next message and the next asset use
-  it. It never writes `ai.json`, except for what a project file cannot hold: an API key or the program of an `asset-command` provider
-  typed in the Assets tab always goes to `ai.json`. The Roles tab shows where the file is.
-* **Reset** (on a row marked This project) takes that one value out of the project's file: the row shows your default again. **Reset tab
-  to my defaults** does it for the whole tab (the roles; the asset routes and sites). Both write the file at once, they do not wait for Save.
-* **Save as my defaults** writes the values in the window to your `ai.json` (a role that follows another is not written as its own),
-  and the project's file then keeps only what still differs from them. Every project that does not change those values, and every new
-  project, starts from them.
-* **A project file you have not accepted** (it came with a copied, unzipped or pulled project): the window says so at the top and lists
-  what it would change. **Accept** is the call `accept_project_settings`; **Ignore** leaves the file alone and works with your settings
-  (**Review it** brings the list back); **Delete the file** asks first ("Delete the project's AI settings file?"), then removes the file and
-  forgets that you accepted it. While the box is shown, Save and the resets are disabled, since the project behaves as without the file;
-  after Ignore they work again, and Save then replaces the file with what you chose: it asks first ("Replace the project's AI settings
-  file?": Save replaces the AI settings file that came with the project) and keeps the file it replaced as
-  `<project>/.factoria/ai/settings.replaced.json` (the last one; nothing reads it). A file that cannot be accepted (invalid)
-  shows `invalidError` and no Accept, only Ignore and Delete. A file you had accepted that no longer resolves is shown with its error and
-  Delete. Warnings of the resolution are listed under it (five at most; `factoria ai doctor` has them all).
-* **Save as my defaults** writes every value you see in that tab, the ones this project sets and the ones that come from your defaults.
-  It writes two files in this order: `ai.json` first, then the project's file; when the second write fails the message says that your
-  defaults were saved and that the project's file was not updated. **Reset tab to my defaults** on the Assets tab resets the routes and
-  then the sites, and says so when the second step fails.
-* **A file that changes under the window.** When `ai.settings.set` (an AI agent, an MCP client) or another program changes `ai.json` or
-  the project's file while the window is open, the window reads the files again and keeps what you had changed and not saved: a row you
-  changed (a role, an asset route, a list of sites, a typed key or program) stays as you typed it and the other rows show the new values;
-  a notice says so. **Accept** works the same way: the rows you changed before accepting stay, and Save writes them over the file's values.
-  A box with many changes scrolls inside the window (it takes at most half of its height) so the tabs stay reachable on a small display.
-* **Switching project** reloads the roles and the asset settings the window shows (and drops a pending Ignore and unsaved edits).
-* **Not per project.** The Tools, Extensions and Token savers parts of the window stay your own (`ai.json`), and say so: a project's file
-  can switch them on and off by name, which the window does not edit (write them in the file, [Per project](AI_PROVIDERS_CONFIG.md#per-project)). The `limits` of the file have no window either.
-  An asset kind a project sets to **None** while your defaults have a route is refused with a hint, since a project file cannot remove a route.
+* **Save** writes the project's file, only with what differs from your defaults (the writer of
+  [Per project](AI_PROVIDERS_CONFIG.md#per-project)), records that you saved it on this computer (so it applies at once) and
+  invalidates what the editor cached, so the next message and the next asset use it. It never writes `ai.json`, except for what
+  a project file cannot hold: an API key or the program of an `asset-command` provider typed on the Assets page always goes to
+  `ai.json`.
+* **Reset** (on a value marked This project) takes that one value out of the project's file: the row shows your default again.
+  **Reset all to my defaults** does it for the whole page (the roles; the asset routes and sites). Both write the file at once,
+  they do not wait for Save.
+* **Save as my defaults** writes every value you see on that page, the ones this project sets and the ones that come from your
+  defaults, to your `ai.json` (a role that follows another is not written as its own), and the project's file then keeps only
+  what still differs from them. Every project that does not change those values, and every new project, starts from them. It
+  writes two files in this order: `ai.json` first, then the project's file; when the second write fails the message says that
+  your defaults were saved and that the project's file was not updated.
+* **A project file you have not accepted** (it came with a copied, unzipped or pulled project): the page says so at the top and
+  lists what it would change. **Accept** is the call `accept_project_settings`; **Ignore** leaves the file alone and works with
+  your settings (**Review it** brings the list back); **Delete the project's file...** asks first, then removes the file and
+  forgets that you accepted it. While the list is shown, Save and the resets are disabled, since the project behaves as without
+  the file; after Ignore they work again, and Save then replaces the file with what you chose: it asks first (**Replace it**)
+  and keeps the file it replaced as `<project>/.factoria/ai/settings.replaced.json` (the last one; nothing reads it). A file
+  that cannot be accepted (invalid) says why and has no Accept, only Ignore and Delete. A file you had accepted that no longer
+  resolves is shown with its error and Delete. Warnings of the resolution are listed under it (five at most;
+  `factoria ai doctor` has them all).
+* **A file that changes under the page.** When `ai.settings.set` (an AI agent, an MCP client) or another program changes
+  `ai.json` or the project's file while the page is open, the page reads the files again and keeps what you had changed and not
+  saved: a value you changed (a role, an asset route, a list of sites, a typed key or program) stays as you typed it and the
+  others show the new values; a notice says so. **Accept** works the same way: what you changed before accepting stays, and
+  Save writes it over the file's values.
+* **Unsaved changes.** Closing the Settings window, quitting or opening another project with unsaved AI settings (or something
+  typed and not added) asks first: **Save and close**, **Discard** or **Keep editing**. Switching project reads the new
+  project's files.
+* **Not per project.** The Tool servers, Extensions and Token savers pages stay your own (`ai.json`), and say so: a project's
+  file can switch them on and off by name, which the pages do not edit (write them in the file,
+  [Per project](AI_PROVIDERS_CONFIG.md#per-project)). An asset kind a project sets to **None** while your defaults have a route
+  is refused with a hint, since a project file cannot remove a route.
 
-The **External tools** tab (between Roles and Assets) sets up the `mcpServers` of [External tools](AI_PROVIDERS_EXTENSIONS.md#external-tools-mcp-servers):
+**Settings > Tool servers** (in the AI group) sets up the
+`mcpServers` of [External tools](AI_PROVIDERS_EXTENSIONS.md#external-tools-mcp-servers):
 
-* **Servers.** One row per server: a checkbox to turn it on or off, its name, where it lives (a web address or a program), which
-  roles get it (`default`, or how many were chosen), and a status. **Test** connects to that server in the background (the editor
-  stays usable) and shows what it said: `Connected to <server>: N tools (the first twelve names)`, or the error with its hint. It only
-  asks for the tool list; no tool is called and nothing is spent. **Edit** opens the form, **Remove** drops the row (until Save).
-* **Add server** / **Edit.** Name; Kind (Web service (HTTP) or Program on this computer); the Address and Headers (one
-  `Name: value` per line), or the Program, Arguments (one line, quote what has spaces) and Environment (`NAME=value` per line);
-  the Key (a masked box, stored as `apiKey`) or the name of the environment variable that holds it (the window suggests
-  `<NAME>_API_KEY` and says an environment variable is the better place); a Note for the AI; checkboxes for who may use the server
-  (the review roles are off unless ticked); and how long to wait per call. **Test these settings** tries the form before it is
-  applied; **Apply** checks it the way the loader does and puts it in the table; **Cancel** drops it.
+* **Servers.** One block per server: a switch to turn it on or off, its name, where it lives (a web address or a program), which
+  roles get it (`default roles`, or how many were chosen), and a status. **Test** connects to that server in the background (the
+  editor stays usable; **Stop the test** ends the wait) and shows what it said: `Connected to <server>: N tools (the first twelve
+  names)`, or the error with its hint. It only asks for the tool list; no tool is called and nothing is spent. **Edit** opens the
+  form, **Remove** drops the server (until Save).
+* **Add server** / **Edit.** Name; Kind (Web address or Program on this computer); the Address and Headers, or the Program,
+  Arguments (one line, quote what has spaces) and Environment (headers and variables are a name and a value each); the API key
+  (a masked box, stored as `apiKey`) or the name of the environment variable that holds it (the page suggests `<NAME>_API_KEY`
+  and says an environment variable is the better place); a Note for the AI; the roles that may use the server (the review roles
+  are off unless ticked); and how long to wait per call. **Test these settings** tries the form before it is applied; **Apply**
+  checks it the way the loader does and puts it in the list; **Cancel** drops it.
+* **Keys are never shown.** A saved value of a header or a variable and a saved key are not written back into their fields
+  (typing replaces them); only values made of `{key}`, `${NAME}` and the word of an authorization scheme are shown. An address
+  or a list of arguments that holds a key is masked, and no status or error message repeats one.
 * **Paste JSON...** takes what a service's documentation shows for Claude Code: a whole `{"mcpServers": {...}}` or one server
-  (then a name is taken from the address or program unless you type one). Keys FactorIA does not use (such as `disabled`) are
-  listed and skipped. A server with a name already in the table replaces it.
+  (then a name is taken from the address or program unless you type one). The box is masked, as the document may hold keys.
+  Keys FactorIA does not use (such as `disabled`) are listed and skipped. A server with a name already in the list replaces it.
 * **Save** rewrites only `mcpServers` (the file is made private first when it holds a key) and reloads the file; every other key
-  stays and a file that is not valid JSON is left alone. The next message uses the servers. **Close** drops what was not saved.
+  stays and a file that is not valid JSON is left alone. The next message uses the servers. **Revert** drops what was not saved.
+  Closing the Settings window, quitting or opening another project with unsaved changes (or with something typed in the form or
+  the paste box) asks first: **Save and close**, **Discard** or **Keep editing**. When `ai.json` changes outside while there are
+  unsaved changes, the page says so.
+* Adding, editing, testing and saving servers is for the person: an agent driving the editor reads the page and cannot press
+  those.
 
-The **Extensions** tab (after External tools) sets up the `extensions` of [Extensions](AI_PROVIDERS_EXTENSIONS.md#extensions):
+The **Extensions** page sets up the `extensions` of [Extensions](AI_PROVIDERS_EXTENSIONS.md#extensions):
 
 * **Extensions.** One row per entry, yours and the open project's: On, its kind (plugin, skill, hooks), name, where it comes from
   (`you` = `ai.json`, `project` = the project's file), where it points, one checkbox per role (the same defaults as the tool
@@ -430,12 +445,15 @@ The **Extensions** tab (after External tools) sets up the `extensions` of [Exten
   widens what the AI may do (env, allowed tools), what they would run (**Review what would run...**) with **Trust this project** (and **Stop trusting this project**
   afterwards); the trust covers both sources. A warning line appears when the project's
   `.claude/settings*.json` denies FactorIA's own tools to Claude Code, naming the rule and how to remove it.
-* **Token savers.** The three savers of [Token savers](AI_PROVIDERS_EXTENSIONS.md#token-savers): a switch each (Loop guard, Learned tool groups, Project
-  facts), the loop guard's **Judge** (a role, or "none (fixed text)"), and what this project's runs learned: **Load up front** /
-  **No thanks** for a tool group, **Add to AGENTS.md** / **No thanks** for a fact. Nothing is changed until you press one.
-* **Save** rewrites only `extensions` and `savers` of your `ai.json` and, when the project's entries changed, the project's
+* **Save** (one for the Extensions and Token savers pages) rewrites only `extensions` and `savers` of your `ai.json` and,
+  when the project's entries changed, the project's
   `.factoria/extensions.json`; every other key stays. A trust you had given carries over to a project file you save from here
   (you just saw its content), but not to one that changed on disk behind the editor's back.
+
+The **Token savers** page has the savers of [Token savers](AI_PROVIDERS_EXTENSIONS.md#token-savers): a switch each (the
+retrospective with its own limits), the loop guard's **Judge** (a role, or "None (fixed text)"), and what this project's
+runs learned: **Load up front** / **No thanks** for a tool group, **Add to AGENTS.md** / **No thanks** for a fact. Nothing is
+changed until you press one. It also has the TokenEconomizer install described above.
 
 ## Asset sources
 
