@@ -1079,10 +1079,15 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
                 continue;
             }
             // Its animator went, or its palettes are of other sizes: the record was laid out for those it had.
-            if (const GpuSkinDraw* skin = variants_[slot.variant].skin.get();
-                skin && !skin->fits(read.get<Animator>(slot.entity))) {
-                verdict_[i] = 2;
-                continue;
+            if (const GpuSkinDraw* skin = variants_[slot.variant].skin.get()) {
+                const Animator* a = read.get<Animator>(slot.entity);
+                // The same write of the palettes as the record holds fits: their sizes need no look.
+                const bool held = a && slot.skin != kNone && a->rt.poseSerial != 0 &&
+                                  a->rt.poseSerial == skins_.records()[slot.skin].serial;
+                if (!held && !skin->fits(a)) {
+                    verdict_[i] = 2;
+                    continue;
+                }
             }
             if (anyFlash || !hovered.empty())
                 for (Entity x = slot.entity; x != kNullEntity; x = world.parent(x))
@@ -1174,14 +1179,14 @@ void GpuScene::update_skins(World& world) {
             if (r.slot == GpuSkinRecord::kNone) continue;
             const Slot& slot = slots_[r.slot];
             const Variant& v = variants_[slot.variant];
-            skins_.pack(r, *v.skin, v.mesh, v.levels, read.get<Animator>(slot.entity),
-                        read.get<MorphWeights>(slot.entity), scratch);
+            skins_.pack(r, *v.skin, v.mesh, v.levels, v.skin->jointed ? read.get<Animator>(slot.entity) : nullptr,
+                        v.skin->morphs.empty() ? nullptr : read.get<MorphWeights>(slot.entity), scratch);
         }
     });
     for (GpuSkinRecord& r : records) {
         if (r.slot == GpuSkinRecord::kNone || !r.changed) continue;
         r.changed = false;
-        skins_.mark();
+        skins_.mark(r);
         Slot& slot = slots_[r.slot];
         const Vec3 lo = slot.lo, hi = slot.hi;
         place(slot, slot.model);
@@ -1264,7 +1269,7 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
         const Variant& v = variants_[it->second];
         if (v.live && v.mesh[0] == sm.mesh && v.tex == sm.tex && v.normalTex == sm.normalTex &&
             v.material == sm.material && v.refl.key() == sm.refl.key() && same_mesh_renderer(mr, *v.mr) &&
-            (!v.skin || v.skin->fits(sm.anim)))
+            (!v.skin || (v.skin->maxActive == skins_.max_active() && v.skin->fits(sm.anim))))
             return it->second;
     }
     Variant v;

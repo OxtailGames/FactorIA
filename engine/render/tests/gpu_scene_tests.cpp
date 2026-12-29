@@ -2898,6 +2898,116 @@ TEST_CASE("gpu scene: an animated caster redraws only its virtual shadow pages")
     check_same(kept, paged(g, w, true));
 }
 
+TEST_CASE("gpu scene: still characters write no palettes, and a growing image keeps the poses before") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w)) return;
+    }
+    std::vector<Image> pictures[2];
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        Own o(g);  // its images of palettes start at their smallest
+        REQUIRE(o.ok);
+        o.r.set_gpu_driven(driven);
+        World w;
+        const Characters c = build_characters(w, false);
+        add_motion_blur(w);
+        const auto step = [&](float dt) {
+            update_animators(w, dt);
+            return o.frames(w, 1);
+        };
+        const auto rows = [&] {
+            const render::GpuScene* scene = RendererTestAccess::gpu_scene(o.r);
+            return scene ? scene->skin_rows_written() : std::uint64_t(0);
+        };
+        puff(w, c.morphed, 0.3f);
+        for (int i = 0; i < 6; ++i) step(0.05f);
+        for (const Entity rig : c.rigs) w.get<Animator>(rig)->speed = 0.0f;
+        for (int i = 0; i < 2; ++i) step(0.05f);  // both images take the pose that stays
+        const std::uint64_t still = rows();
+        for (int i = 0; i < 3; ++i) pictures[driven].push_back(step(0.05f));
+        CHECK(rows() == still);
+        for (const Entity rig : c.rigs) w.get<Animator>(rig)->speed = 1.0f;
+        step(0.05f);
+        // More records than the images hold, out of sight, in a step where the characters in sight move.
+        for (int i = 0; i < 2000; ++i) {
+            const Entity e = make(w, "far", {float(i % 50), 0.0f, 200.0f + float(i / 50)});
+            w.add<MeshRenderer>(e).mesh = "assets/gpu_rig.gltf";
+            w.add<Animator>(e).clip = "Bend";
+        }
+        const std::uint64_t before = rows();
+        pictures[driven].push_back(step(0.08f));
+        if (driven) {
+            CHECK(o.r.stats().gpuInstances == 2009);
+            CHECK(rows() - before >= 64);  // both images, 32 rows each
+        }
+        pictures[driven].push_back(step(0.08f));
+    }
+    REQUIRE(pictures[0].size() == pictures[1].size());
+    CHECK(diff_images(pictures[0][2], pictures[0][3], 0.0f).maxError > 0.0);  // the characters do move
+    for (std::size_t k = 0; k < pictures[0].size(); ++k) {
+        CAPTURE(k);
+        check_same(pictures[0][k], pictures[1][k]);
+    }
+}
+
+TEST_CASE("gpu scene: a raised maxActiveMorphTargets reaches the records already made") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w)) return;
+    }
+    write_rigs();
+    // Eight targets of one displacement: how far the mesh swells says how many are blended.
+    Json model = Json::parse(test_data("skinned_two_bone.gltf"));
+    Json targets = Json::array(), names = Json::array();
+    for (int t = 0; t < 8; ++t) {
+        targets.push_back(Json::parse(R"({"POSITION":0})"));
+        names.push_back("t" + std::to_string(t));
+    }
+    model["meshes"][0]["primitives"][0]["targets"] = targets;
+    model["meshes"][0]["extras"] = Json{{"targetNames", names}};
+    REQUIRE(fs::write_text("assets/gpu_rig_eight.gltf", model.dump()).ok());
+    const render::QualityLimits full = g.renderer.quality();
+    std::vector<Image> pictures[2];
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        World w;
+        add_view(w);
+        const Entity rig = make(w, "rig", {0.0f, -0.8f, 0});
+        w.add<MeshRenderer>(rig).mesh = "assets/gpu_rig_eight.gltf";
+        w.add<Animator>(rig).clip = "Bend";
+        auto& m = w.add<MorphWeights>(rig);
+        m.names = names;
+        m.weights = {0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f};
+        update_animators(w, 0.05f);
+        g.renderer.set_gpu_driven(driven);
+        for (const int cap : {2, 8}) {
+            render::QualityLimits limits = full;
+            limits.maxActiveMorphTargets = cap;
+            g.renderer.set_quality(limits);
+            for (int i = 0; i < 2; ++i) g.render(w);
+            pictures[driven].push_back(g.render(w));
+            if (driven) CHECK(g.renderer.stats().gpuInstances == 1);
+        }
+    }
+    g.renderer.set_quality(full);
+    CHECK(diff_images(pictures[0][0], pictures[0][1], 0.0f).maxError > 0.0);
+    for (std::size_t k = 0; k < 2; ++k) {
+        CAPTURE(k);
+        check_same(pictures[0][k], pictures[1][k]);
+    }
+}
+
 TEST_CASE("gpu scene: a realtime probe reflects a moving character as on the CPU path") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

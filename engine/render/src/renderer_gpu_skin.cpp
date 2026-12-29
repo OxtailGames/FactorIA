@@ -53,6 +53,7 @@ bool GpuSkinDraw::fits(const Animator* a) const {
 bool gpu_skin_layout(GpuSkinDraw& out, MeshAsset* const* levels, std::uint32_t count, const Animator* a,
                      int maxActive) {
     out.jointed = false;
+    out.maxActive = maxActive;
     out.morphs.clear();
     out.texels = 0;
     for (std::uint32_t k = 0; k < count; ++k)
@@ -137,13 +138,34 @@ void GpuSkins::reserve() {
     const std::size_t texels = std::size_t(high_) + 3u * std::size_t(kMaxSkinJoints);
     const std::size_t rows =
         std::min(std::size_t(rowCap_), std::bit_ceil(std::max((texels + kWidth - 1) / kWidth, std::size_t(16))));
-    if (content_.size() < rows * kRowFloats) content_.resize(rows * kRowFloats, 0.0f);
+    if (content_.size() < rows * kRowFloats) {
+        content_.resize(rows * kRowFloats, 0.0f);
+        todo_.resize(rows, 0);
+    }
+}
+
+void GpuSkins::mark(const GpuSkinRecord& r) {
+    touch(r.first, r.texels);
+    pending_ = true;
+}
+
+void GpuSkins::touch(std::size_t first, std::size_t texels) {
+    for (std::size_t y = first / kWidth, end = (first + texels + kWidth - 1) / kWidth; y < end; ++y) todo_[y] = 3;
 }
 
 void GpuSkins::pack(GpuSkinRecord& r, const GpuSkinDraw& layout, MeshAsset* const* levels, std::uint32_t count,
                     const Animator* animator, const MorphWeights* weights, GpuSkinScratch& scratch) {
+    // The same write of the palettes as last time: nothing of them to pack or compare (a character that stands still
+    // and has no morph costs this much).
+    const std::uint64_t serial = layout.jointed && animator ? animator->rt.poseSerial : 0;
+    const bool posed = !r.fresh && r.boxed && serial != 0 && serial == r.serial;
+    r.serial = serial;
+    if (posed && layout.morphs.empty()) {
+        r.changed = false;
+        return;
+    }
     scratch.texels.assign(std::size_t(r.texels) * 4, 0.0f);
-    if (layout.jointed && animator) {
+    if (!posed && layout.jointed && animator) {
         float* out = scratch.texels.data();
         for (int s = 0; s < int(layout.shape.skinPalettes.size()); ++s) {
             pack_palette_texels(palette_of(*animator, s), out);
@@ -163,6 +185,39 @@ void GpuSkins::pack(GpuSkinRecord& r, const GpuSkinDraw& layout, MeshAsset* cons
         morph_pack_header(scratch.active, part.vertexCount, part.morphTexWidth, part.morphFlags,
                           scratch.texels.data() + std::size_t(m.cur) * 4);
     }
+    // Weights that no header carries (beyond the most a part blends at once) still widen the box.
+    std::uint64_t grown = 0;
+    if (!layout.morphs.empty())
+        for (std::uint32_t k = 0; k < count; ++k)
+            for (const SubMesh& p : levels[k]->parts) {
+                float sum = 0.0f;
+                if (p.morphView.id && p.morph && p.morphTargets > 0 &&
+                    morph_weight_sum(weights, levels[k]->morphNames, *p.morph, p.morphTargets, sum))
+                    grown = grown * 1099511628211ull + std::bit_cast<std::uint32_t>(sum);
+            }
+
+    // What this frame says against what the images hold (the headers of the frame before are upload()'s). Nothing new:
+    // the box and the stretch of the pose are the ones held.
+    float* held = content_.data() + std::size_t(r.first) * 4;
+    const auto differs = [&](std::size_t from, std::size_t texels) {
+        return std::memcmp(held + from * 4, scratch.texels.data() + from * 4, texels * 4 * sizeof(float)) != 0;
+    };
+    const auto keep = [&](std::size_t from, std::size_t texels) {
+        std::memcpy(held + from * 4, scratch.texels.data() + from * 4, texels * 4 * sizeof(float));
+    };
+    std::size_t joints = 0;  // the texels of the palettes
+    if (layout.jointed)
+        for (int s = 0; s < int(layout.shape.skinPalettes.size()); ++s)
+            joints += std::size_t(skin_palette_texels(palette_of(layout.shape, s).size()));
+    const bool moved = !posed && joints > 0 && (r.fresh || differs(0, joints));
+    bool morphed = false;
+    for (const GpuSkinDraw::Morph& m : layout.morphs) morphed = morphed || r.fresh || differs(m.cur, m.prev - m.cur);
+    if (r.boxed && !r.fresh && !moved && !morphed && grown == r.grown) {
+        r.changed = false;
+        return;
+    }
+    r.grown = grown;
+
     // The box, as mesh_cull_bounds finds it for a drawn Animator, over every level.
     Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
     for (std::uint32_t k = 0; k < count; ++k)
@@ -184,46 +239,26 @@ void GpuSkins::pack(GpuSkinRecord& r, const GpuSkinDraw& layout, MeshAsset* cons
         }
     // After the palettes, what the cuts of its clusters read (cluster_cull.glsl): the sphere of the box in model space,
     // and the most a joint stretches a length (the largest row sum of the Gram matrix of its axes, as mc_scale).
+    bool changed = !r.boxed || moved || morphed || std::memcmp(&lo, &r.lo, sizeof(lo)) != 0 ||
+                   std::memcmp(&hi, &r.hi, sizeof(hi)) != 0;
     if (layout.jointed && animator) {
         float stretch = 1.0f;
-        std::size_t texels = 0;
-        for (int s = 0; s < int(layout.shape.skinPalettes.size()); ++s) {
+        for (int s = 0; s < int(layout.shape.skinPalettes.size()); ++s)
             for (const Mat4& joint : palette_of(*animator, s)) stretch = std::max(stretch, stretch_of(joint));
-            texels += std::size_t(skin_palette_texels(palette_of(*animator, s).size()));
-        }
         const Vec3 centre = (lo + hi) * 0.5f, half = (hi - lo) * 0.5f;
-        float* at = scratch.texels.data() + texels * 4;
+        float* at = scratch.texels.data() + joints * 4;
         at[0] = centre.x;
         at[1] = centre.y;
         at[2] = centre.z;
         at[3] = std::sqrt(half.x * half.x + half.y * half.y + half.z * half.z);
         at[4] = stretch;
-    }
-
-    // The headers of the frame before are upload()'s; what is compared is what this frame says.
-    float* held = content_.data() + std::size_t(r.first) * 4;
-    bool changed = !r.boxed;
-    const auto differs = [&](std::size_t from, std::size_t texels) {
-        return std::memcmp(held + from * 4, scratch.texels.data() + from * 4, texels * 4 * sizeof(float)) != 0;
-    };
-    const auto keep = [&](std::size_t from, std::size_t texels) {
-        std::memcpy(held + from * 4, scratch.texels.data() + from * 4, texels * 4 * sizeof(float));
-    };
-    const std::size_t palettes = layout.morphs.empty() ? r.texels : layout.morphs.front().cur;
-    if (palettes && (r.fresh || differs(0, palettes))) {
-        keep(0, palettes);
-        changed = true;
-    }
-    for (const GpuSkinDraw::Morph& m : layout.morphs) {
-        const std::size_t header = m.prev - m.cur;
-        if (r.fresh || differs(m.cur, header)) {
-            keep(m.cur, header);
+        if (r.fresh || differs(joints, kSkinBoundTexels)) {
+            keep(joints, kSkinBoundTexels);
             changed = true;
         }
     }
-
-    if (!r.boxed || std::memcmp(&lo, &r.lo, sizeof(lo)) != 0 || std::memcmp(&hi, &r.hi, sizeof(hi)) != 0)
-        changed = true;
+    if (moved) keep(0, joints);
+    for (const GpuSkinDraw::Morph& m : layout.morphs) keep(m.cur, m.prev - m.cur);
     r.lo = lo;
     r.hi = hi;
     r.boxed = true;
@@ -309,6 +344,8 @@ bool GpuSkins::upload(Gpu& gpu, std::uint64_t frameSerial) {
     gpu::Device& device = gpu.device();
     const int rows = int(content_.size() / kRowFloats);
     if (rows != rows_) {
+        // Grown: the new images get what the old ones held, so no record loses the pose of the frame before.
+        stale_ = stale_ || rows_ == 0;
         for (Image& i : images_) {
             if (i.view.id) device.destroy_view(i.view);
             if (i.image.id) device.destroy_image(i.image);
@@ -323,15 +360,14 @@ bool GpuSkins::upload(Gpu& gpu, std::uint64_t frameSerial) {
             vd.texture.image = i.image;
             vd.label = "gpu-skin-palettes";
             if (i.image.id) i.view = device.make_view(vd);
-            i.holds.assign(content_.size(), 0.0f);
-            i.dirty.assign(std::size_t(rows), 0);
+            i.holds.resize(content_.size(), 0.0f);
+            i.dirty.assign(std::size_t(rows), 1);
             if (!i.image.id || !i.view.id) {
                 rows_ = 0;
                 return false;
             }
         }
         rows_ = rows;
-        stale_ = true;
     }
     Image& now = images_[cur_];
     Image& before = images_[cur_ ^ 1];
@@ -340,15 +376,23 @@ bool GpuSkins::upload(Gpu& gpu, std::uint64_t frameSerial) {
         if (r.slot == GpuSkinRecord::kNone) continue;
         for (std::size_t i = 0; i < r.morphCur.size(); ++i) {
             const std::size_t cur = std::size_t(r.morphCur[i]) * 4, prev = std::size_t(r.morphPrev[i]) * 4;
+            const std::size_t bytes = (prev - cur) * sizeof(float);
             const float* from = stale_ || r.fresh ? content_.data() + cur : before.holds.data() + cur;
-            std::memcpy(content_.data() + prev, from, (prev - cur) * sizeof(float));
+            if (std::memcmp(content_.data() + prev, from, bytes) == 0) continue;
+            std::memcpy(content_.data() + prev, from, bytes);
+            touch(r.morphPrev[i], (prev - cur) / 4);
         }
     }
-    const auto mark = [](Image& image, std::size_t from, std::size_t floats) {
+    const auto mark_rows = [](Image& image, std::size_t from, std::size_t floats) {
         for (std::size_t y = from / kRowFloats, end = (from + floats + kRowFloats - 1) / kRowFloats; y < end; ++y)
             image.dirty[y] = 1;
     };
+    // The rows written since this image was last this frame's: nothing else of it can differ.
+    const std::uint8_t mine = std::uint8_t(1u << cur_);
     for (int y = 0; y < rows; ++y) {
+        std::uint8_t& todo = todo_[std::size_t(y)];
+        if (!stale_ && !(todo & mine)) continue;
+        todo = stale_ ? std::uint8_t(0) : std::uint8_t(todo & ~mine);
         const std::size_t at = std::size_t(y) * kRowFloats;
         if (!stale_ && std::memcmp(now.holds.data() + at, content_.data() + at, kRowBytes) == 0) continue;
         std::memcpy(now.holds.data() + at, content_.data() + at, kRowBytes);
@@ -363,7 +407,7 @@ bool GpuSkins::upload(Gpu& gpu, std::uint64_t frameSerial) {
         if (r.slot == GpuSkinRecord::kNone || !r.fresh) continue;
         const std::size_t from = std::size_t(r.first) * 4, floats = std::size_t(r.texels) * 4;
         std::memcpy(before.holds.data() + from, content_.data() + from, floats * sizeof(float));
-        mark(before, from, floats);
+        mark_rows(before, from, floats);
         r.fresh = false;
     }
     stale_ = pending_ = false;
