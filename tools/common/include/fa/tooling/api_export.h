@@ -39,7 +39,7 @@ std::string export_typescript(const ScriptSystem& scripts);
 // The same, plus the types of the project's windows (module "factoria:window", fa/tooling/window_typings.h) and the typed
 // rows of the data tables of the project in `projectDir` (a `DataTableRows` entry per table, see table_typings in
 // fa/authoring/table_check.h): what `factoria api --dts --project`, `factoria validate --fix-types` and a new
-// project write into types/factoria.d.ts. A project with no table gets the text of the overload above.
+// project write into types/factoria.d.ts. A project with no table gets no table types.
 std::string export_typescript(const ScriptSystem& scripts, const std::string& projectDir);
 
 Json export_components_json();  // TypeRegistry::global().describe_all() (built-ins registered first)

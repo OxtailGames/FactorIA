@@ -940,6 +940,15 @@ TEST_CASE("project windows in the editor: New window asks a name, writes the fil
     CHECK(r.textOpened->front().ends_with("level_check.js"));
     CHECK(stdfs::exists(fs::path_from_utf8(r.textOpened->front())));
 
+    // A click on Create right after typing takes what is in the field.
+    ask();
+    r.click("/name");
+    r.send(InputEvent::typed("by_click", r.clock));
+    r.click("/create");
+    r.settle();
+    CHECK(stdfs::exists(r.dir / "tools" / "windows" / "by_click.js"));
+    REQUIRE(r.textOpened->size() == 2);
+
     // An agent that presses Create gets the panel, and no program of the person's is started.
     r.agent("chat1");
     ask();
@@ -949,5 +958,5 @@ TEST_CASE("project windows in the editor: New window asks a name, writes the fil
     r.settle();
     CHECK(stdfs::exists(r.dir / "tools" / "windows" / "by_agent.js"));
     CHECK(r.ed->shell_->layout().contains("window.by_agent"));
-    CHECK(r.textOpened->size() == 1);
+    CHECK(r.textOpened->size() == 2);
 }

@@ -9,6 +9,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/tooling/api_export.h"
 #include "fa/tooling/scaffold.h"
+#include "fa/tooling/window_typings.h"
 #include "test_helpers.h"
 
 using namespace fa;
@@ -89,7 +90,7 @@ TEST_CASE(
               .find("declare module") == std::string::npos);
 }
 
-TEST_CASE("table typings: export_typescript of a project appends them; a project with no table gets the plain text") {
+TEST_CASE("table typings: export_typescript of a project appends them after the window types") {
     testing::TempDir tmp;
     RootGuard guard;
     REQUIRE(create_project(tmp.str(), "2d-empty", {}).ok());
@@ -106,10 +107,11 @@ TEST_CASE("table typings: export_typescript of a project appends them; a project
     std::string err;
     REQUIRE_MESSAGE(engine.init(cfg, nullptr, &err), err);
     const std::string plain = export_typescript(engine.scripts());
-    CHECK(export_typescript(engine.scripts(), tmp.str()) == plain);
+    const std::string bare = plain + window_typings();  // a project with no table: no table types
+    CHECK(export_typescript(engine.scripts(), tmp.str()) == bare);
     REQUIRE(fs::write_text(tmp.str() + "/assets/data/loot.table.json", kLoot).ok());
     const std::string typed = export_typescript(engine.scripts(), tmp.str());
-    CHECK(typed.rfind(plain, 0) == 0);
+    CHECK(typed.rfind(bare, 0) == 0);
     CHECK(typed.find("    loot: {\n      id: string;\n    };\n") != std::string::npos);
     CHECK(typed.find(tmp.str()) == std::string::npos);  // no path of this machine
     CHECK(typed == export_typescript(engine.scripts(), tmp.str()));
