@@ -2328,6 +2328,11 @@ gpu::PixelFormat pick_ldr_cut_format(gpu::PixelFormat display, bool hdrOutput, b
 // from a model's cluster buffer with the fragment stage of the engine's program of that pass. Debug is a whole program of
 // its own, for the views "clusters" and "clusterLevels". Vis and Resolve are the whole programs of the visibility buffer
 // (mesh_visbuf.glsl; only where cluster_visibility_supported() says so).
+// A program from two generated ones: the fragment stage of `fragment` with its slots, and the vertex stage of `vertex` with its
+// attributes and slots in place of the other's. So a program that only changes where the vertex goes keeps the fragment shader it had
+// (mesh clusters, the clip leaf cards that sway), which must have been compiled from the same template with the same varyings.
+gpu::ShaderDesc with_vertex_stage(gpu::ShaderDesc fragment, const gpu::ShaderDesc& vertex);
+
 enum class ClusterProgram : int {
     Main,
     MainClip,
@@ -2575,6 +2580,8 @@ public:
     // True once any of the wind variants above was asked for and could not be made (or was set so by a test): from then on no pass moves a
     // plant, so a plant never moves in one pass (its shadow, its depth, its colour) and holds still in another. Ask it AFTER the *_wind_ready
     // of the pass, which may be the one that fails.
+    // A wind program made outside of Gpu did not build (the clip leaf cards', renderer_clip.cpp): every pass holds still.
+    void fail_wind() { windFailed_ = true; }
     bool wind_failed() const { return windFailed_; }
     void set_wind_failed_for_test(bool failed) { windFailed_ = failed; }
     // `shader` = a program of a custom material (its prepass or prepass_skin), default = the built-in one. The vertex layout is the

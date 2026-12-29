@@ -425,6 +425,10 @@ struct MeshBatch {
     std::uint32_t instanceVec4 = 0, mainExtra = 0;
     // 1 + the bucket of renderer_gpu_scene.h whose instances the GPU culls and draws (indirect); 0: the CPU's instances.
     std::uint32_t gpu = 0;
+    // The wind can move something of the batch, casters included: a plant with the channel that sways by itself (windStrength), or follows
+    // the scene's wind while there is one. Set with the instance rows (write_instance_rows); false = the alphaMode "clip" parts keep the
+    // programs without wind (Renderer::Impl::part_wind).
+    bool sways = false;
 };
 
 // The first three rows of a model matrix: what the prepass reads as the previous model of an instance (kPrevModelBuffer).

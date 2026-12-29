@@ -50,6 +50,8 @@ void main() {
 // The shadow maps of a material with alphaMode "clip": the outputs of shadow_vs of mesh_common.glsl under FA_ALPHA_CLIP.
 @vs shadow_clip_vs_cluster
 #define FA_ALPHA_CLIP
+#define FA_WIND_VERTEX
+#define FA_MC_WIND
 @include_block fa_vs_common
 @include_block fa_mc_vs
 @include_block fa_extra_attrs
