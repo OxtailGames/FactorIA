@@ -67,7 +67,7 @@ void Editor::share_choose_mode(ShareMode mode) {
             break;
         case ShareMode::Ask:
             notify(
-                "Feedback sharing: you are asked before anything is sent (Send feedback in the Engine Feedback panel).",
+                "Feedback sharing: you are asked before anything is sent (Send feedback in Help > Engine Feedback).",
                 0);
             break;
         case ShareMode::Never:
@@ -441,7 +441,7 @@ void Editor::feedback_share_tick() {
                         for (const std::string& id : *rejected) ids += (ids.empty() ? "" : ", ") + id;
                         notify("Rejected " + ids + ": the engine already has what " +
                                    std::string(rejected->size() == 1 ? "it says" : "they say") +
-                                   " is missing. The reason is in the Engine Feedback panel (tick \"closed\").",
+                                   " is missing. The reason is in Help > Engine Feedback (tick \"closed\").",
                                1);
                         feedbackMtime_ = INT64_MIN;
                         feedbackPolled_ = -10;
@@ -501,7 +501,7 @@ void Editor::feedback_share_tick() {
                 s.queueRetryAt = 0;
                 if (q->rejected > 0)
                     notify(std::to_string(q->rejected) + (q->rejected == 1 ? " share text was" : " share texts were") +
-                               " not accepted by the sanitizer. The Engine Feedback panel says why.",
+                               " not accepted by the sanitizer. Help > Engine Feedback says why.",
                            1);
                 feedbackMtime_ = INT64_MIN;
                 feedbackPolled_ = -10;

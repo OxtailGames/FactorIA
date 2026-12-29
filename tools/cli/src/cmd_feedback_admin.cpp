@@ -425,7 +425,7 @@ Command reject_command() {
         "or it is not a game-engine\n"
         "gap) is rejected here. The server keeps the report and the reason; the installation that sent it asks the "
         "server for the verdicts of its\n"
-        "own reports, shows the reason verbatim in the editor's Feedback panel (detail window and a marker on the row) "
+        "own reports, shows the reason verbatim in the editor's Engine Feedback tab (under the table, and a marker on the row) "
         "and the person can delete\n"
         "the entry. The local copy in the inbox is closed as rejected too. Take it back with `feedback unreject`.\n"
         "Forms (all non-interactive; --json prints {rejected, notFound, localMarked}; exit 1 when a shareId is not on "

@@ -545,8 +545,8 @@ void add_words(Json& words) {
         {"reading", "Looking at ai.json..."},
         {"fixFile", "Fix the file first (or delete it); saving here would not be able to keep what is in it."}};
     words["feedback"] = {
-        {"intro", "Tell the engine developers what the engine lacked. You send feedback with Send feedback in the "
-                  "Engine Feedback panel; only a short text in engine terms leaves this computer, after a program cut "
+        {"intro", "Tell the engine developers what the engine lacked. You send feedback with Send feedback in "
+                  "Help > Engine Feedback; only a short text in engine terms leaves this computer, after a program cut "
                   "the names of your game out of it."},
         {"unavailable", "Sharing is not available in this build."},
         {"mode", "When to send"},

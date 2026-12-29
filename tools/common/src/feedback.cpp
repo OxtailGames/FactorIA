@@ -2130,7 +2130,7 @@ void register_feedback_commands(CommandRegistry& registry, const std::string& pr
                            "rejected or declined): an open entry is a question for the engine developers, so close it "
                            "first with feedback.update. Its "
                            "id is not given again. What was already sent to the engine developer stays with them. The "
-                           "editor's Feedback panel offers "
+                           "editor's Engine Feedback tab offers "
                            "this with a confirmation. Example: {\"id\":\"FB-0004\"}";
         info.inputSchema = Json::object(
             {{"type", "object"},

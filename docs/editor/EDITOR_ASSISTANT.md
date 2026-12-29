@@ -365,7 +365,7 @@ and presses nothing there):
   `feedback-sharing.json`, keyed by the project folder's path, never inside the project (a copied or downloaded project does not inherit it and follows the
   default); moving the folder drops it back to the default. Changing the
   project's choice acts on its waiting items: Ask puts queued ones back to waiting, Never drops them (entries marked skipped), and
-  Follow default applies the default to them, except that it never answers yes for what waited (a note says so when the default is Always: those entries stay in Send feedback until you confirm them). After Never, a batch whose upload had already started finishes (the notice says so); nothing after it is sent. A default of Always or Never never touches a project that has its own choice. The Engine Feedback panel's "sharing:" label, the consent dialog,
+  Follow default applies the default to them, except that it never answers yes for what waited (a note says so when the default is Always: those entries stay in Send feedback until you confirm them). After Never, a batch whose upload had already started finishes (the notice says so); nothing after it is sent. A default of Always or Never never touches a project that has its own choice. The "sharing:" label of the Engine Feedback tab (Help window), the consent dialog,
   Send feedback, the outbox and the sending all use the project's mode. The outbox line says how many items are not sent because
   their project is Never. The consent dialog (shown while no mode is chosen at all) sets the default; ask mode's question is
   per project, because the waiting entries and the Review notification belong to the project's feedback file.
@@ -379,7 +379,7 @@ and presses nothing there):
   an entry that could not be sent, the last attempt, and **Send now**, which sends what is due without waiting for the
   retry time.
 
-**Send feedback.** The **Send feedback** button of the Engine Feedback panel opens a window with every entry that would be sent:
+**Send feedback.** The **Send feedback** button of the Engine Feedback tab opens a window with every entry that would be sent:
 open, not sent yet and not refused by the server (an entry sent before is listed again only when its `occurrences` went up, at
 most 3 sends). Each row has a checkbox, checked by default, and the exact text that leaves the computer, with the names of your
 game already cut out: the entry's `share` when an AI wrote one, otherwise a text made from the entry's title, what is missing and
@@ -406,10 +406,10 @@ form says is missing ("No one-way platforms": `Collider2D.oneWay` exists), **Add
 exists and where it is documented (docs/ENGINE_FEEDBACK.md, "The check before filing"). A bug report (it exists but does not work as
 documented) and a request for an extra option on an existing component are recorded.
 
-**The Engine Feedback panel.** The table is as tall as its rows need, up to two thirds of the panel, and scrolls inside when there are
-more. It has a **share** column: *not sent*, *waiting* (queued or waiting for your answer), *sent*, *rejected* (hover for the reason:
+**The Engine Feedback tab** of the Help window (Help > Engine Feedback). The table is as tall as its rows need, up to a part of the
+window, and scrolls inside when there are more. It has a **share** column: *not sent*, *waiting* (queued or waiting for your answer), *sent*, *rejected* (hover for the reason:
 the sanitizer, the server or the limits) and *skipped* (left out of a Send). The selected entry is shown read-only, with its share
-state and the **status** box: changing it to anything but `open` moves the entry to the archive file.
+state and the **status** list: changing it to anything but `open` moves the entry to the archive file.
 
 **Rejected entries, closed entries, the entry window.**
 - The engine rejects an open entry that says the engine lacks something it has when the project opens, and tells you with a
@@ -418,13 +418,12 @@ state and the **status** box: changing it to anything but `open` moves the entry
   the entry closes as `rejected` with their reason and a *declined* share state.
 - The **closed** checkbox adds the archived entries to the table (the status filter does too when you pick a closed status). A closed
   entry that has a reason shows `*` after its status: hover for who decided (the engine, the engine developers, you) and why.
-- Picking **rejected** in the status box of an entry asks for the reason first (a text box, up to 500 characters, OK disabled while it
+- Picking **rejected** in the status list of an entry asks for the reason first (a text box, up to 500 characters, OK disabled while it
   is empty); Cancel keeps the status. A person who reopens an entry that the engine rejected is not overridden: the engine never rejects it again.
-- **Double-click a row** to open the entry in its own window: every field (also the ones the table does not show: workaround files,
-  notes, reporter, the reason of a rejection, the share text and the server's answer), wrapped, scrolling when it is long. The window
-  moves and resizes like any floating window, several can be open at once (one per entry), and each has the status box, **Copy**
-  (the whole entry as JSON on the clipboard), **Delete** and **Close**. While an entry has a window, the strip under the table does not
-  repeat these buttons.
+- The text under the table shows every field of the selected entry (also the ones the table does not show: workaround files,
+  notes, reporter, the reason of a rejection, the share text and the server's answer), with the status list, **Copy** (the whole
+  entry as JSON on the clipboard) and **Delete** on top. **Double-click a row**, or press Enter on it, to show that entry alone over the
+  whole tab; **Back to the list** returns.
 - **Delete** asks "Delete this entry?" first and then removes it from the file or the archive for good (command `feedback.delete`).
   It is enabled for a closed entry and for an open one the engine developers declined; an open entry that nobody has answered is
   somebody's question and stays (hover the disabled button for why). Its id is not used again.
