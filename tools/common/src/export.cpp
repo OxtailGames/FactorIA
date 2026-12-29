@@ -1061,7 +1061,7 @@ Result<MobileSetup> resolve_mobile(const ExportOptions& o, const std::string& pl
             " not found) and no engine "
             "source checkout (the one factoria was built from, '" +
             builtFrom + "', has no " + need + ")",
-        "run `factoria setup players` (the editor: Set up in the Export window) to download the prebuilt players of "
+        "run `factoria setup players` (the editor: Set up in the Export panel) to download the prebuilt players of "
         "this FactorIA version" +
             std::string(android ? "" : " (the iOS ones come from the macOS package)") +
             ", use the FactorIA download from https://github.com/OxtailGames/FactorIA/releases, whose mobile/ folder "
@@ -1275,7 +1275,7 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
             return r.error();
     // A playable ad runs on the small player: its scenes, prefabs and scripts are read against the feature tables
     // (export_playable_features.cpp). The editor's repeated plan (scriptCheckMaxAgeMs) shows the last result while the files are as
-    // they were, so the Export window shows the check before Export; an export always reads them.
+    // they were, so the Export panel shows the check before Export; an export always reads them.
     if (plan.playable)
         if (auto r = check_playable_features_of(p, plan.outParent == p.dir ? plan.outRoot : plan.outParent,
                                                 forExport ? 0 : options.scriptCheckMaxAgeMs, plan.warnings);

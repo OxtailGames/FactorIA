@@ -659,8 +659,7 @@ void Editor::at_section_H(AtScript& at) {
         atWaitUntil_ = [this] { return !export_.found.rows.empty() && !export_.checking(); };
     };
     step(4, [this] {
-        at_check(showExport_ && shell_->shown("export"),
-                 "the Export Game item of the menu bar opens the Export panel");
+        at_check(showExport_ && shell_->shown("export"), "the Export Game item of the menu bar opens the Export panel");
         shell_->layout().maximize("export");  // every platform in view, however small the display is
     });
     step(2, checked);
@@ -751,8 +750,7 @@ void Editor::at_section_I(AtScript& at) {
         atWaitUntil_ = [this] { return !export_.found.rows.empty() && !export_.checking(); };
     });
     step(4, [this] {
-        at_check(at_visible("exp:settings:android"),
-                 "the Export panel has a Settings... button on the Android row");
+        at_check(at_visible("exp:settings:android"), "the Export panel has a Settings... button on the Android row");
     });
     // The Android row can be out of view: above it after section H (the panel stays scrolled down to the report it
     // showed), below it when this section runs alone. Scroll to it.
@@ -947,7 +945,7 @@ void Editor::at_section_J(AtScript& at) {
             }
         }
         export_.inject(injected, time_ + 100000.0);  // far in the future: the panel's own look leaves it alone
-        export_.last.reset();  // the report of section H would push the rows out of view
+        export_.last.reset();                        // the report of section H would push the rows out of view
         // The platform pages read their own rows aside: the same answers there.
         settings_dock().rowsJob.cancel();
         settings_dock().rows = export_.found.rows;
@@ -1025,8 +1023,7 @@ void Editor::at_section_J(AtScript& at) {
                  "the iOS row, ready, still offers CMake and Xcode");
         at_check((action_labels("ios") == std::vector<std::string>{"Install CMake", "Open App Store (Xcode)"}),
                  "...Install CMake and Open App Store (Xcode)");
-        at_check(!at_visible("exp:setup:" + ownOs + ":players-" + ownOs),
-                 "a row that is ready has no download button");
+        at_check(!at_visible("exp:setup:" + ownOs + ":players-" + ownOs), "a row that is ready has no download button");
         at_check(at_enabled("exp:setup:android:android") && at_enabled("exp:setup:ios:cmake"),
                  "the Set up buttons can be pressed");
     });

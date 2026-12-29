@@ -39,7 +39,7 @@ whether the notice shows and what blocks Restart). While the updater above insta
 
 ## Exporting the game
 
-**Export Game** in the menu bar (next to the Help menu; on macOS the **Export** menu, Cmd+E; or File > Export Game...) opens the **Export game** window: a button per platform (Windows,
+**Export Game** in the menu bar (next to the Help menu; on macOS the **Export** menu, Cmd+E; or File > Export Game..., or Panels > Export) opens the **Export** panel: a button per platform (Windows,
 macOS, Linux, Android, iOS, Web) that runs the same export as `factoria export` and the `project.export` command. Each
 platform's row says what the export writes, or why it cannot run on this machine (no player built for that OS, no
 mobile players or engine checkout, a missing `id`, an output folder that already holds a folder of that name no
@@ -49,8 +49,9 @@ platform, and the report shows the output folder (**Show in Finder** / Explorer)
 iOS exports are a Gradle / Xcode project (or, with the Android format APK / AAB, a built app) and the next steps say
 how to finish them.
 
-- **Platform settings...** at the top of the window, and a small **Settings...** button on each platform's row, open the
-  platform page of that platform in the Settings window (below).
+- **Platform settings...** at the top of the panel, and a small **Settings...** button on each platform's row, open the
+  platform page of that platform in the Settings window (below). A problem that names a setting has **Open the
+  setting**, which opens the window at that field; the Export panel stays open.
 - **Set up buttons**: a row that cannot run because this computer lacks something FactorIA can install shows the button
   that installs it: **Install Android build tools**, **Download Windows player** (or macOS / Linux: the other OS's
   player), **Download mobile libraries**, **Install CMake**, **Open App Store (Xcode)**. Details:
@@ -60,10 +61,10 @@ how to finish them.
 - **Android format**: the Android row has a **Format** menu (APK, Android App Bundle, Gradle project only). It saves
   `export.android.format` in `factoria.json` right away, like the AI would, and leaves any other unsaved edit of the
   platform pages alone.
-- **While it runs**, the window shows the export's progress line and a **Cancel** button; the build output (Gradle can
+- **While it runs**, the panel shows the export's progress line and a **Cancel** button; the build output (Gradle can
   take minutes) scrolls below it. A cancelled export says so in the report.
 - **The report** names the **Format** and, when the export produced a single file (an APK or AAB), the **Artifact** with
-  **Show in Finder** (the file selected in Finder / Explorer) and **Copy path**.
+  **Show in Finder** (the file selected in Finder / Explorer) and **Copy file path**, and the size of what was written.
 - **Release** makes a release build; hover it to see what changes for each platform (for Android, an APK or AAB signed
   with the keystore of the Android tab).
 
@@ -74,7 +75,7 @@ Details: [EXPORTING.md, From the editor](../EXPORTING.md#from-the-editor).
 
 ## Play on Phone
 
-File > Play on Phone... (also the **Play on phone...** button of the Export window's Web row) opens the **Play on phone**
+File > Play on Phone... (also the **Play on phone...** button of the Export panel's Web row) opens the **Play on phone**
 window, the editor's front for `project.serve_web` ([EXPORTING.md](../exporting/EXPORTING_WEB.md#serving-the-web-build-projectserve_web)).
 **Start** exports the web build (on a helper thread: the editor keeps working) and serves it on the local network under a
 random port and token; the window shows the state in one line (exporting, ready, the export failed and why), the address
@@ -133,7 +134,7 @@ closing a project while they are held.
   under 420x300 logical pixels does it take the whole editor (restore it from the tab, as any maximized panel).
 - **File > Platform Settings...** opens the platform page you were on last, **File > Graphics Settings...** the Graphics
   page, **File > Project Trust...** Project trust, **File > Set Up This Computer...** that page and **File > Interface
-  Settings...** (Ctrl+, or Cmd+,) Interface. Opening it closes the Export window, which would lie on top of it.
+  Settings...** (Ctrl+, or Cmd+,) Interface.
 
 ## Setting up this computer
 
@@ -152,9 +153,9 @@ command install.
 - **While it runs** (on its own thread; the editor keeps working) the page shows what it is doing, a progress bar with the
   percentage of the download, **Cancel** (it stops the download and installs nothing half-way) and a collapsible **Log**.
   When it finishes you get a toast, and the page shows the report: what was installed, warnings, the numbered next steps
-  (**Copy report** copies it), or the error and how to fix it. The Export window's rows and this page read the computer
+  (**Copy report** copies it), or the error and how to fix it. The Export panel's rows and this page read the computer
   again by themselves.
-- **Set up buttons where the problem shows up**: the Export window's rows and the platform pages offer the setup
+- **Set up buttons where the problem shows up**: the Export panel's rows and the platform pages offer the setup
   that fixes what the row says is missing, in plain words: **Install Android build tools** (no JDK 17+ or Android SDK),
   **Download Windows / macOS / Linux player** (another OS's player), **Download mobile libraries** (prebuilt Android/iOS
   without the engine source), **Install CMake** and **Open App Store (Xcode)** (the iOS row, also when it is ready: the

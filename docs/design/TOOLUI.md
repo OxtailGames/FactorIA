@@ -492,7 +492,7 @@ panel that is ported, comes or goes changes both.
 | Voxel | toolkit panel | opens with its file or the selection |
 | Blockout | toolkit panel | opens with its file or the selection |
 | Devices | ImGui panel | try and publish |
-| Export | ImGui window | try and publish |
+| Export | toolkit panel | try and publish |
 | Play sessions | ImGui window | try and publish |
 | Graphics | toolkit page | Settings |
 | Interface settings | toolkit page | Settings |

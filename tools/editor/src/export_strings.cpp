@@ -57,7 +57,7 @@ Json export_panel_strings() {
         "cancelling": "Cancelling the {platform} export...",
         "cancel": "Cancel",
         "cancelReason": "It is being cancelled",
-        "cancelTip": "Stops the export and deletes what it half wrote; an Android build (Gradle) is stopped too.",
+        "cancelTip": "Stops the export and deletes what it half wrote. A build of a finished folder (Gradle, MSIX, AppImage) is stopped and the folder stays.",
         "output": "Build output",
         "cancelled": "Export for {platform} cancelled after {time}.",
         "cancelledAgain": "The export was stopped before it finished: press the platform's button to try again.",

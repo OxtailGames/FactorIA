@@ -1,4 +1,4 @@
-// The Export window's logic (File > Export Game..., Export Game in the menu bar): the platforms it offers, the fa::ExportOptions a
+// The Export panel's logic (File > Export Game..., Export Game in the menu bar): the platforms it offers, the fa::ExportOptions a
 // button builds, what each platform's row says before an export, and the export itself on a worker thread.
 //
 // Everything here is plain logic over fa/tooling/export.h: no ImGui, no Editor, no window. export_panel.cpp only draws
@@ -34,7 +34,7 @@ std::string export_target_note(const ExportTarget& target, const std::string& fo
 // "APK", "AAB" or "Gradle project" for an Android format; "" for anything else.
 std::string export_format_label(const std::string& format);
 
-// What the Export window lets the user choose.
+// What the Export panel lets the user choose.
 struct ExportSettings {
     std::string outDir;    // parent folder of the export; relative = to the project; "" = <project>/build/export
     bool release = false;  // changes the build commands in nextSteps and the iOS script

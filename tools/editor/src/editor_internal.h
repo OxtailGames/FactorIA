@@ -1890,11 +1890,11 @@ public:
     // platform. export_model.h checks each row with fa::plan_export on a thread of its own and a button runs
     // fa::export_project on another (export_job.h); the panel shows the report it returns.
     void open_export_window();
-    void declare_export_panel();   // the toolkit panel "export"
-    void update_export_panel();    // after the frame: what it asked for, and its widgets by name
+    void declare_export_panel();  // the toolkit panel "export"
+    void update_export_panel();   // after the frame: what it asked for, and its widgets by name
     void run_export_act();
-    void poll_export();            // every frame, window open or not: takes a finished export's report
-    void reset_export_state();     // project switch: waits for a running export, forgets settings and report
+    void poll_export();         // every frame, window open or not: takes a finished export's report
+    void reset_export_state();  // project switch: waits for a running export, forgets settings and report
 
     // Devices panel (devices_panel.cpp; Panels > Devices): project.live and "Run on this device" (devices_model.h).
     void draw_devices_panel();   // every frame, shown or not: takes a finished run's result
@@ -1970,8 +1970,7 @@ public:
     void request_close_platform_settings();                // closes now, or asks first when there are unsaved changes
     void set_windows_format(
         const std::string& format);  // the Export panel's Windows format menu: saves export.windows.format
-    void
-    set_android_format(const std::string& format);  // the Export panel's format menu: saves export.android.format
+    void set_android_format(const std::string& format);  // the Export panel's format menu: saves export.android.format
 
     // The page "Set up this computer" of the Settings window (setup_panel.cpp; File > Set Up This Computer..., the
     // "Set up" buttons of the Export panel and the platform pages): the components fa::setup_status looks at and

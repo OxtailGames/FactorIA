@@ -195,8 +195,10 @@ Result<void> build_appimage(const ExportOptions& o, const Project& p, const AppI
         return err("export: cannot run appimagetool (" + a.tool.string() + "): " + run.error().message,
                    "Run `factoria setup appimage --force` to install it again. A /home mounted noexec stops it from "
                    "starting; set FACTORIA_HOME to a folder that is not.");
-    if (run->cancelled || is_cancelled(o.cancel))
+    if (run->cancelled || is_cancelled(o.cancel)) {
+        stdfs::remove(os_path(a.artifact), ec);  // a killed appimagetool leaves it half written
         return err("export: cancelled while appimagetool was building the AppImage");
+    }
     if (run->exitCode != 0) {
         const std::string said = last_lines(run->stderrText + "\n" + run->stdoutText, 6);
         return err("export: appimagetool failed (exit code " + std::to_string(run->exitCode) + ")" +

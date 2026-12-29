@@ -1,0 +1,213 @@
+// The Export panel inside a real Editor with no window: what each platform's part offers, that a problem leads to its
+// field of the Settings window with the panel still open, that a still panel costs nothing and that the start screen has
+// it too.
+#include <doctest.h>
+
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <random>
+#include <string>
+#include <thread>
+
+#include "editor_internal.h"
+#include "imgui.h"
+#include "settings_dock.h"
+
+namespace stdfs = std::filesystem;
+namespace toolui = fa::toolui;
+using fa::Json;
+using fa::Vec2;
+using toolui::InputEvent;
+
+namespace fa::editor {
+namespace {
+
+// Android cannot run for a reason a setting fixes, Linux cannot for one no setting does, the rest are ready.
+ExportCheck fake_look(const std::string&, const ExportSettings&, const std::atomic<bool>&) {
+    ExportCheck check;
+    check.rows.resize(export_targets().size());
+    for (std::size_t i = 0; i < check.rows.size(); ++i) {
+        ExportStatus& row = check.rows[i];
+        const std::string platform = export_targets()[i].platform;
+        row.ready = true;
+        row.plan.outputDir = "out/" + platform;
+        if (platform == "android") {
+            row.ready = false;
+            row.error = "export: factoria.json#/export/android/signing/alias: a release build needs the key's alias";
+        } else if (platform == "linux") {
+            row.ready = false;
+            row.error = "export: no player for linux";
+        }
+    }
+    check.saved.windows.format = "folder";
+    check.saved.android.format = "apk";
+    return check;
+}
+
+struct Rig {
+    stdfs::path dir;
+    std::unique_ptr<Editor> ed;
+    ImGuiContext* imgui = nullptr;
+    double clock = 10.0;
+    static constexpr int kWidth = 1500, kHeight = 2400;  // tall: every platform is in sight
+    std::atomic<int> looks{0};
+
+    explicit Rig(bool project = true) {
+        dir = stdfs::temp_directory_path() / ("fa_export_panel_" + std::to_string(std::random_device{}()));
+        stdfs::create_directories(dir / "scenes");
+        std::ofstream(dir / "factoria.json", std::ios::binary)
+            << R"({"format":"factoria.project/1","name":"Ex","id":"com.example.ex",)"
+            << R"("mainScene":"scenes/main.scene.json"})";
+        std::ofstream(dir / "scenes" / "main.scene.json", std::ios::binary)
+            << R"({"format":"factoria.scene/1","entities":[]})";
+
+        ed = std::make_unique<Editor>(EditorOptions{});
+        if (project) {
+            ed->engine_ = std::make_unique<Engine>();
+            EngineConfig c;
+            c.projectDir = dir.generic_string();
+            c.headless = true;
+            c.graphics = false;
+            c.hotReload = false;
+            c.editorMode = true;
+            std::string err;
+            REQUIRE_MESSAGE(ed->engine_->init(c, nullptr, &err), err);
+            ed->projectDir_ = dir.generic_string();
+        }
+        ed->export_.look = [this](const std::string& d, const ExportSettings& s, const std::atomic<bool>& cancel) {
+            ++looks;
+            return fake_look(d, s, cancel);
+        };
+        imgui = ImGui::CreateContext();
+        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
+                                             [](std::size_t) {});
+        ed->shell_->set_panel_body("export", [this] { ed->declare_export_panel(); });
+        ed->showExport_ = true;
+        ed->open_panel("export");
+        settle();
+        ed->shell_->layout().maximize("export");
+        settle();
+    }
+    ~Rig() {
+        ed->export_.reset();
+        ed->shell_.reset();
+        if (ed->engine_) ed->engine_->shutdown();
+        ed.reset();
+        ImGui::DestroyContext(imgui);
+        std::error_code ignored;
+        stdfs::remove_all(dir, ignored);
+    }
+
+    toolui::Ui& ui() { return ed->shell_->ui(); }
+
+    void frame() {
+        ed->wakes_.begin_frame(ed->time_ += 1.0 / 60.0);
+        auto flags = ed->panel_flags();
+        ed->shell_->sync(flags);
+        ed->update_export_panel();
+        ed->shell_->begin(kWidth, kHeight, 1.0f, 0.0f);
+        ed->shell_->declare_dock();
+        ed->shell_->end(flags);
+        if (ed->pendingFocus_) {  // as the editor's frame does: once the panel is in the layout
+            ed->shell_->show_window(ed->pendingFocus_);
+            ed->pendingFocus_ = nullptr;
+        }
+    }
+    // Frames until the look that runs beside them has been taken and shown.
+    void settle() {
+        for (int i = 0; i < 8; ++i) frame();
+        for (int i = 0; i < 2000 && ed->export_.checking(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            frame();
+        }
+        for (int i = 0; i < 8; ++i) frame();
+    }
+    bool still() {
+        const toolui::FrameNeed need = ui().next_frame(ui().now() + 100.0, {kWidth, kHeight, 1.0f});
+        return !need.build && !need.draw && need.wakeIn < 0.0;
+    }
+    const toolui::Node* node(const std::string& name) {
+        for (const auto& [at, id] : ed->exportPanel_.nodes())
+            if (at == name) return ui().find(id);
+        return nullptr;
+    }
+    void send(const InputEvent& event) {
+        (void)ui().feed(event);
+        frame();
+        frame();
+    }
+    void click(const std::string& name) {
+        INFO(name);
+        const toolui::Node* n = node(name);
+        REQUIRE(n);
+        const Vec2 at{n->rect.x + n->rect.w * 0.5f, n->rect.y + n->rect.h * 0.5f};
+        clock += 2.0;
+        send(InputEvent::move(at.x, at.y, clock));
+        send(InputEvent::down(at.x, at.y, clock));
+        send(InputEvent::up(at.x, at.y, clock + 0.05));
+        settle();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("the Export panel: a button per platform, and a problem that leads to its setting") {
+    Rig r;
+    REQUIRE(r.ed->export_.found.rows.size() == export_targets().size());
+    for (const ExportTarget& t : export_targets()) {
+        INFO(t.platform);
+        CHECK(r.node(std::string("exp:") + t.platform));
+    }
+    CHECK(r.node("exp:settings"));
+    CHECK(r.node("exp:release"));
+    CHECK(r.node("exp:android-format"));
+    CHECK(r.node("exp:windows-format"));
+    CHECK_FALSE(r.node("exp:cancel"));  // nothing runs
+
+    std::string problem;
+    for (const auto& [name, id] : r.ed->exportPanel_.nodes()) {
+        CHECK_FALSE(name.starts_with("exp:problem:linux:"));  // no setting fixes a missing player
+        if (name.starts_with("exp:problem:android:")) problem = name;
+    }
+    REQUIRE_FALSE(problem.empty());
+    r.click(problem);
+    CHECK(r.ed->showSettings_);
+    CHECK(r.ed->showExport_);  // the Settings window does not close it
+}
+
+TEST_CASE("the Export panel: nothing to show costs no frame and no look") {
+    Rig r;
+    REQUIRE_FALSE(r.ed->export_.checking());
+    CHECK(r.still());
+    const int looks = r.looks.load();
+    CHECK(looks >= 1);
+    // A save asks for another look; one that finds the same wakes nobody.
+    r.ed->export_.invalidate();
+    r.frame();
+    r.ui().invalidate();
+    r.settle();
+    CHECK(r.looks.load() > looks);
+    CHECK(r.still());
+}
+
+TEST_CASE("the Export panel: on the start screen it says there is no project and looks at nothing") {
+    Rig r(false);
+    CHECK(r.looks.load() == 0);
+    CHECK_FALSE(r.node("exp:settings"));
+    CHECK(r.still());
+}
+
+TEST_CASE("the Export panel: what a problem names, and the time an export took") {
+    CHECK(export_problem_row("export: bad. factoria.json#/export/android/signing/alias: it is empty") ==
+          export_problem_row("set export.android.signing.alias"));
+    CHECK_FALSE(export_problem_row("factoria.json#/export/android/signing/alias: empty").empty());
+    CHECK(export_problem_row("export: no player for linux").empty());
+    CHECK(export_time_text(0.85) == "850 ms");
+    CHECK(export_time_text(12.34) == "12.3 s");
+    CHECK(export_time_text(245.0) == "4m 05s");
+}
+
+}  // namespace fa::editor

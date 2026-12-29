@@ -24,14 +24,14 @@ enum class ExportAct : std::uint8_t {
     PlatformSettings,  // the General page
     SaveScene,
     ChooseFolder,
-    ShowFolder,      // the output folder of the exports, in the file manager
-    Export,          // `arg`: the platform
-    Settings,        // `arg`: the platform whose page to open
-    Setting,         // `arg`: the row of the Settings window a problem names
+    ShowFolder,  // the output folder of the exports, in the file manager
+    Export,      // `arg`: the platform
+    Settings,    // `arg`: the platform whose page to open
+    Setting,     // `arg`: the row of the Settings window a problem names
     PlayOnPhone,
-    ChoosePlayer,    // `arg`: the platform
-    Format,          // `arg`: "<platform>:<format>", saved in factoria.json
-    Setup,           // `setup`
+    ChoosePlayer,  // `arg`: the platform
+    Format,        // `arg`: "<platform>:<format>", saved in factoria.json
+    Setup,         // `setup`
     Cancel,
     RevealArtifact,  // the built file of the last export
     OpenOutput,      // the folder of the last export
@@ -42,7 +42,7 @@ enum class ExportAct : std::uint8_t {
 struct ExportViewState {
     ExportModel* model = nullptr;
     bool hasProject = false;
-    bool canSaveScene = true;      // the game is not running
+    bool canSaveScene = true;  // the game is not running
     bool sceneUnsaved = false;
     bool settingsUnsaved = false;  // the Settings window holds changes to the platform settings
     bool setupBusy = false;

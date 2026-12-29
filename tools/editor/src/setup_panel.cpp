@@ -137,7 +137,7 @@ void Editor::poll_setup() {
         setupScrollToReport_ = true;
         if (!shell_ || !shell_->shown("settings")) open_settings("setup");
         setupRefreshAgain_ = true;  // look at the computer again, as soon as no other look is in flight
-        export_.invalidate();      // the Export rows may be ready now
+        export_.invalidate();       // the Export rows may be ready now
         if (settings_) {
             settings_->setupHome.clear();  // the folder may have been created by it
             settings_->rowsStale = true;   // what each platform lacks is looked at again

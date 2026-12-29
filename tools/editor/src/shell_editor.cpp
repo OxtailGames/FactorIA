@@ -33,8 +33,7 @@ std::array<bool*, kShellPanels> Editor::panel_flags() {
     return {&showViewport_, &showHierarchy_, &showInspector_, &showConsole_, &showProject_,  &showAi_,
             &showFeedback_, &showProfiler_,  &showAnimation_, &showImage_,   &showVector_,   &showSound_,
             &showMusic_,    &showModeler_,   &showParticle_,  &showGraph_,   &showSettings_, &showTimeline_,
-            &showDialogue_, &showTable_,     &showVoxel_,     &showLevel_,   &showDevices_,
-            &showExport_};
+            &showDialogue_, &showTable_,     &showVoxel_,     &showLevel_,   &showDevices_,  &showExport_};
 }
 
 // What a panel leaves behind when it is closed: a preview, a stroke, a sound. Also run on every frame it stays closed,

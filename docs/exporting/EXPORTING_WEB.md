@@ -262,7 +262,7 @@ The playable ad (platform `playable`) has no XR.
 ### One HTML file: `singleFile`
 
 `factoria export --platform web --single-file` (the `project.export` argument `singleFile: true`, the **One HTML file**
-checkbox of the Export window's Web row) writes ONE page instead of the folder and the zip:
+checkbox of the Export panel's Web row) writes ONE page instead of the folder and the zip:
 
 ```
 build/export/

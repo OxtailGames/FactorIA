@@ -50,8 +50,8 @@ std::string export_problem_row(const std::string& text) {
     auto part = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' || c == '-'; };
     auto take = [&](std::size_t at, char separator) {
         std::string out;
-        while (at < text.size() && (part(text[at]) || (text[at] == separator && at + 1 < text.size() &&
-                                                       part(text[at + 1]))))
+        while (at < text.size() &&
+               (part(text[at]) || (text[at] == separator && at + 1 < text.size() && part(text[at + 1]))))
             out += text[at] == separator ? '/' : text[at], ++at;
         return out;
     };
@@ -97,7 +97,8 @@ void ExportPanel::declare(toolui::Ui& ui, const ExportViewState& view) {
               "editor.exportPanel.platformSettingsTip"_k))
         act(ExportAct::PlatformSettings);
     ui.close();
-    if (view.settingsUnsaved) panel_note(ui, "unsavedSettings", "editor.exportPanel.unsavedSettings"_k, false, true, false);
+    if (view.settingsUnsaved)
+        panel_note(ui, "unsavedSettings", "editor.exportPanel.unsavedSettings"_k, false, true, false);
     if (view.sceneUnsaved) {
         panel_note(ui, "unsavedScene", "editor.exportPanel.unsavedScene"_k, false, true, false);
         ui.row("save", panel_wrapping_row());
@@ -172,18 +173,16 @@ void ExportPanel::declare_platform(toolui::Ui& ui, const ExportViewState& view, 
     ui.row("head", panel_wrapping_row());
     toolui::heading(ui, "name", {.text = literal_text(t.label)});
     toolui::BadgeProps badge;
-    badge.text = !status          ? Text("editor.exportPanel.checking"_k)
+    badge.text = !status         ? Text("editor.exportPanel.checking"_k)
                  : status->ready ? Text("editor.exportPanel.ready"_k)
                                  : Text("editor.exportPanel.unavailable"_k);
-    badge.tone = !status          ? toolui::Tone::Neutral
-                 : status->ready ? toolui::Tone::Success
-                                 : toolui::Tone::Error;
+    badge.tone = !status ? toolui::Tone::Neutral : status->ready ? toolui::Tone::Success : toolui::Tone::Error;
     toolui::badge(ui, "state", badge);
     ui.close();
     ui.row("go", panel_wrapping_row());
     if (press(ui, "exp:" + platform, "export", Text("editor.exportPanel.export"_k, Json{{"platform", t.label}}),
               !busy && status && status->ready,
-              busy ? Text("editor.exportPanel.running"_k)
+              busy      ? Text("editor.exportPanel.running"_k)
               : !status ? Text("editor.exportPanel.checking"_k)
                         : Text("editor.exportPanel.unavailableReason"_k)))
         act(ExportAct::Export, platform);
@@ -210,8 +209,9 @@ void ExportPanel::declare_platform(toolui::Ui& ui, const ExportViewState& view, 
         note.tooltip = literal_text(where);
         toolui::label(ui, "note", note);
         if (status->plan.mode == "prebuilt")
-            panel_note(ui, "mode", android ? Text("editor.exportPanel.mode.prebuiltAndroid"_k)
-                                           : Text("editor.exportPanel.mode.prebuilt"_k));
+            panel_note(ui, "mode",
+                       android ? Text("editor.exportPanel.mode.prebuiltAndroid"_k)
+                               : Text("editor.exportPanel.mode.prebuilt"_k));
         else if (status->plan.mode == "source")
             panel_note(ui, "mode", "editor.exportPanel.mode.source"_k);
         std::string row;
@@ -254,17 +254,18 @@ void ExportPanel::declare_platform(toolui::Ui& ui, const ExportViewState& view, 
         props.name = "editor.exportPanel.format"_k;
         props.options = options;
         props.value = format;
-        props.tooltip = android ? Text("editor.exportPanel.formatAndroid"_k) : Text("editor.exportPanel.formatWindows"_k);
+        props.tooltip =
+            android ? Text("editor.exportPanel.formatAndroid"_k) : Text("editor.exportPanel.formatWindows"_k);
         props.enabled = !busy && !model.found.rows.empty() && model.found.savedError.empty();
-        props.reason = busy ? Text("editor.exportPanel.running"_k)
+        props.reason = busy                             ? Text("editor.exportPanel.running"_k)
                        : model.found.savedError.empty() ? Text("editor.exportPanel.checking"_k)
                                                         : literal_text(export_error_text(model.found.savedError));
         const toolui::DropDownResult chosen = toolui::drop_down(ui, "format", props);
         mark(android ? "exp:android-format" : "exp:windows-format", id_of(ui, chosen.node));
         if (chosen.changed && chosen.value != format) act(ExportAct::Format, platform + ":" + chosen.value);
         if (!model.found.savedError.empty())
-            panel_note(ui, "saved", said(ui, "editor.exportPanel.savedError"_k, export_error_text(model.found.savedError)),
-                       true);
+            panel_note(ui, "saved",
+                       said(ui, "editor.exportPanel.savedError"_k, export_error_text(model.found.savedError)), true);
     }
 
     ui.row("more", panel_wrapping_row());
@@ -325,8 +326,7 @@ void ExportPanel::declare_report(toolui::Ui& ui, const ExportViewState& view) {
                   "editor.exportPanel.cancelReason"_k, "editor.exportPanel.cancelTip"_k))
             job.cancel();
         ui.close();
-        if (const std::string line = job.progress_line(); !line.empty())
-            panel_note(ui, "progress", literal_text(line));
+        if (const std::string line = job.progress_line(); !line.empty()) panel_note(ui, "progress", literal_text(line));
         const std::vector<std::string> lines = job.recent_lines();
         if (!lines.empty()) {
             toolui::section(ui, "output", {.name = "editor.exportPanel.output"_k}, [&] {
@@ -356,7 +356,7 @@ void ExportPanel::declare_report(toolui::Ui& ui, const ExportViewState& view) {
     } else if (model.last->cancelled) {
         panel_note(ui, "cancelled",
                    Text("editor.exportPanel.cancelled"_k, Json{{"platform", label_of(model.last->platform)},
-                                                          {"time", export_time_text(model.last->seconds)}}),
+                                                               {"time", export_time_text(model.last->seconds)}}),
                    false, true, false);
         panel_note(ui, "again", "editor.exportPanel.cancelledAgain"_k);
     } else {
@@ -394,8 +394,8 @@ void ExportPanel::declare_success(toolui::Ui& ui, const ExportViewState& view, c
     if (!r.artifact.empty()) {  // the APK / AAB that was built
         const std::string kind = export_format_label(r.format);
         const std::string built = kind.empty() ? std::string(ui.strings().resolve("editor.exportPanel.built"_k)) : kind;
-        line("artifact", built + ": " +
-                             r.artifact + (done.artifactBytes ? " (" + export_size_text(done.artifactBytes) + ")" : ""));
+        line("artifact",
+             built + ": " + r.artifact + (done.artifactBytes ? " (" + export_size_text(done.artifactBytes) + ")" : ""));
         ui.row("artifactButtons", panel_wrapping_row());
         if (press(ui, "exp:reveal-artifact", "show", show)) act(ExportAct::RevealArtifact);
         if (press(ui, "exp:copy-artifact", "copy", "editor.exportPanel.copyFile"_k)) act(ExportAct::Copy, r.artifact);
@@ -410,16 +410,16 @@ void ExportPanel::declare_success(toolui::Ui& ui, const ExportViewState& view, c
     ui.close();
     panel_note(ui, "size",
                Text("editor.exportPanel.size"_k, Json{{"size", export_size_text(done.bytes)},
-                                                 {"files", std::to_string(r.files.size())},
-                                                 {"notices", r.notices}}));
+                                                      {"files", std::to_string(r.files.size())},
+                                                      {"notices", r.notices}}));
     if (!r.format.empty())
         panel_note(ui, "format", said(ui, "editor.exportPanel.formatLine"_k, export_format_label(r.format)));
     if (!r.mode.empty()) panel_note(ui, "mode", said(ui, "editor.exportPanel.modeLine"_k, r.mode));
     if (const auto geometry = export_geometry_rows(r); !geometry.empty()) {
-        toolui::heading(ui, "models",
-                        {.text = Text("editor.exportPanel.models"_k,
-                                      Json{{"rewritten", std::to_string(geometry.size())},
-                                           {"total", std::to_string(r.geometry.size())}})});
+        toolui::heading(
+            ui, "models",
+            {.text = Text("editor.exportPanel.models"_k, Json{{"rewritten", std::to_string(geometry.size())},
+                                                              {"total", std::to_string(r.geometry.size())}})});
         for (std::size_t i = 0; i < geometry.size(); ++i) {
             toolui::LabelProps props;
             props.text = literal_text("- " + geometry[i].text);
@@ -430,8 +430,7 @@ void ExportPanel::declare_success(toolui::Ui& ui, const ExportViewState& view, c
     }
     if (!r.warnings.empty()) {
         toolui::heading(ui, "warnings", {.text = "editor.exportPanel.warnings"_k});
-        for (std::size_t i = 0; i < r.warnings.size(); ++i)
-            line("warned" + std::to_string(i), "- " + r.warnings[i]);
+        for (std::size_t i = 0; i < r.warnings.size(); ++i) line("warned" + std::to_string(i), "- " + r.warnings[i]);
     }
     if (!r.nextSteps.empty()) {
         toolui::heading(ui, "next", {.text = "editor.exportPanel.nextSteps"_k});

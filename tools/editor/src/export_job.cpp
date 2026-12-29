@@ -1,4 +1,4 @@
-// The Export window's logic (export_job.h): rows from fa::plan_export, exports with fa::export_project.
+// The Export panel's logic (export_job.h): rows from fa::plan_export, exports with fa::export_project.
 #include "export_job.h"
 
 #include <algorithm>
@@ -192,9 +192,9 @@ std::vector<ExportGeometryRow> export_geometry_rows(const ExportReport& report) 
             g->bytesBefore
                 ? int(std::lround(100.0 * (double(g->bytesAfter) - double(g->bytesBefore)) / double(g->bytesBefore)))
                 : 0;
-        r.text = g->file + ": " + export_size_text(g->bytesBefore) + " -> " +
-                 export_size_text(g->bytesAfter) + " (" + std::to_string(pct) +
-                 "%), load " + ms(g->loadMsBefore) + " -> " + ms(g->loadMsAfter) + " on this machine";
+        r.text = g->file + ": " + export_size_text(g->bytesBefore) + " -> " + export_size_text(g->bytesAfter) + " (" +
+                 std::to_string(pct) + "%), load " + ms(g->loadMsBefore) + " -> " + ms(g->loadMsAfter) +
+                 " on this machine";
         for (const std::string& n : g->notes) r.notes += (r.notes.empty() ? "" : "\n") + n;
         rows.push_back(std::move(r));
     }
@@ -213,8 +213,8 @@ std::string export_report_text(const ExportOutcome& outcome) {
     t = "Export for " + label_of(outcome.platform) + "\nOutput folder: " + r.outputDir + "\n";
     if (!r.format.empty()) t += "Format: " + export_format_label(r.format) + "\n";
     if (!r.artifact.empty()) t += "Artifact: " + r.artifact + "\n";
-    if (outcome.bytes) t += "Size: " + export_size_text(outcome.bytes) + " in " + std::to_string(r.files.size()) +
-                            " files\n";
+    if (outcome.bytes)
+        t += "Size: " + export_size_text(outcome.bytes) + " in " + std::to_string(r.files.size()) + " files\n";
     if (!r.mode.empty()) t += "Mode: " + r.mode + "\n";
     if (const auto geometry = export_geometry_rows(r); !geometry.empty()) {
         t += "Models:\n";

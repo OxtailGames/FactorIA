@@ -224,6 +224,26 @@ TEST_CASE("export: desktop layout (linux, windows, macos)") {
     CHECK(stdfs::exists(stdfs::path(proj) / "ENGINE_FEEDBACK.json"));
 }
 
+TEST_CASE("export: an export cancelled before it starts to write replaces nothing") {
+    testing::TempDir tmp;
+    ExportOptions o;
+    o.projectDir = make_project(tmp);
+    o.platform = "linux";
+    o.outDir = tmp.sub("out");
+    o.playerBinary = make_fake_player(tmp);
+    auto first = export_project(o);
+    REQUIRE_MESSAGE(first.ok(), (first.ok() ? "" : first.error().to_string()));
+    const stdfs::path root = stdfs::path(tmp.sub("out")) / "space-dodge-linux";
+    testing::write_all(root / "kept.txt", "of the previous export");
+
+    CancelFlag cancel{true};
+    o.cancel = &cancel;
+    auto again = export_project(o);
+    REQUIRE_FALSE(again.ok());
+    CHECK(again.error().message.find("cancel") != std::string::npos);
+    CHECK(testing::read_all(root / "kept.txt") == "of the previous export");
+}
+
 TEST_CASE("export: Alembic sources and the leftovers of a killed write never ship") {
     testing::TempDir tmp;
     const std::string proj = make_project(tmp);
