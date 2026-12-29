@@ -104,6 +104,8 @@
 #include "export_job.h"
 #include "fa/tooling/live_host.h"
 #include "phone_model.h"
+#include "cells_ui.h"
+#include "level_gen_ui.h"
 #include "postfx_ui.h"
 #include "auto_play_job.h"
 #include "play_sessions_model.h"
@@ -459,7 +461,7 @@ public:
     // entity a command names), so the dirty check hashes those first and the others one per frame. With nothing to name it checks
     // every cell. Undo, Redo and snapshots always check every cell.
     void note_cells_edit(const std::string& extraId = std::string());
-    // Unsaved changes of the scene file or of a cell of a streamed world loaded for editing (Cells panel). Terrain data not written
+    // Unsaved changes of the scene file or of a cell of a streamed world loaded for editing (Cells section). Terrain data not written
     // yet is not counted here: has_unsaved_work() adds it.
     bool dirty() const { return dirty_ || cells_.any_dirty(); }
     // Unsaved edits (scene or cells), or a Terrain has samples, holes or splat weights not written yet (they are not in the scene file):
@@ -797,27 +799,27 @@ public:
     std::shared_ptr<ShareAutotestNet> atShareNet_;
     std::unique_ptr<ScopedShareEnv>
         atShareEnv_;  // the autotest: a fake transport and a config folder of its own, no network
-    // Post-processing panel (postfx_panel.cpp; Panels > Post-processing): the stack a camera draws in the order the effects run, with
-    // each effect's switch, fields, the source of each value (the camera's own PostProcess, a volume),
-    // and what this renderer draws (render.supports); edits and the preset buttons are postprocess.set / postprocess.apply_preset
-    // calls through edit_command (one undo step each) on the camera's own PostProcess or on a volume; the A/B checkbox switches
-    // the renderer's stack off without touching the data (Renderer::set_post_bypass). The autotest drives postfx_edit / postfx_preset.
-    void draw_postfx_panel();
-    void postfx_release();  // the panel closed: the A/B switch goes back to "stack on"
+    // The "Post-processing" section of the Inspector (postfx_panel.cpp; the level row, a camera or a PostProcess volume):
+    // the stack a camera draws in the order the effects run, with each effect's switch, fields, the source of each value
+    // (the camera's own PostProcess, a volume), what this renderer draws (render.supports) and the custom passes. Edits
+    // and the look buttons are postprocess.set / postprocess.apply_preset calls through edit_command (one undo step
+    // each); the A/B checkbox switches the renderer's stack off without touching the data (Renderer::set_post_bypass).
+    void declare_postfx_section(toolui::Ui& ui, InspectorHost& host, const InspectorDrawers& drawers,
+                                const std::string& entity);  // "": the level row (the main camera)
+    // PostProcess.customPasses of the edit target (`list`): add, enable, reorder, remove, position, material and params,
+    // each one a postprocess.set of the whole array (postfx_custom.h).
+    void declare_postfx_custom(toolui::Ui& ui, InspectorHost& host, const Json& list);
+    void update_postfx_section();  // every frame: the A/B switch released when out of sight; built again on changes
+    bool postfx_fits(Entity e);    // a Camera or a PostProcess: the section is shown for it
+    void postfx_release();         // the A/B switch goes back to "stack on"
     // postprocess.set on the edit target; false (and postFx_.error) when refused; ownStep: never merged with the edit
     // before (a click, not a drag); entry: the customPasses index being edited, part of the undo key (a drag on one
     // pass never merges into another's)
     bool postfx_edit(const Json& fields, bool ownStep = false, int entry = -1);
     bool postfx_preset(const std::string& name);  // postprocess.apply_preset on the edit target
-    // The "Custom passes" section of the panel: the edit target's PostProcess.customPasses (`list`) with add, enable,
-    // reorder, remove, position, material and param edits; each one is a postprocess.set of the whole array
-    // (postfx_custom.h), one undo step. `resolved`: the stack the camera draws (how many passes volumes add, what the
-    // renderer could not parse).
-    void draw_postfx_custom(const Json& list, const Json& resolved);
     std::string
     postfx_target_id();  // the entity an edit goes to: the chosen volume, else the camera (the main one when none chosen)
     PostFxUi postFx_;
-    bool showPostFx_ = false;
     // Animation panel (anim_editor.cpp; Panels > Animation): the clips of the selected entity's Animator as a dopesheet and a curve
     // view (anim_clips_panel.cpp, on the toolkit), a time ruler to scrub, event markers, record mode and the onion skin. Every edit of a clip is an anim.* command through
     // anim_edit(), so the Console and the AI see the same calls; a clip file is not part of the scene, so its undo steps are
@@ -1122,21 +1124,32 @@ public:
     std::shared_ptr<GraphDock> graphDock_;
     bool showGraph_ = false;
 
-    // Scene settings panel (scene_settings_panel.cpp; Panels > Scene settings): the SceneSettings of the open scene (sky,
-    // fog, ambient light, gravity, music, colour space) drawn from the reflection, a sky material's params typed by
-    // material.info (draw_material_params). Every edit is scene.set_component {component: "SceneSettings"} with no id
+    // Scene settings (scene_settings_panel.cpp), a section of the Inspector while the level is selected: the
+    // SceneSettings of the open scene (sky, fog, ambient light, gravity, music, colour space) drawn from the reflection
+    // with the Inspector's field drawers. Every edit is scene.set_component {component: "SceneSettings"} with no id
     // through edit_command (one undo step); the rules are in scene_settings_model.h. The autotest drives
-    // scene_settings_edit / scene_settings_reset, the panel's own paths.
-    void draw_scene_settings_panel();
+    // scene_settings_edit / scene_settings_reset, the section's own paths.
+    void declare_scene_settings_section(toolui::Ui& ui, InspectorHost& host, const InspectorDrawers& drawers);
     bool scene_settings_edit(const std::string& field, const Json& value, bool merge = false,
                              std::string* error = nullptr);
     bool scene_settings_reset(const std::string& field, std::string* error = nullptr);
-    bool showSceneSettings_ = false;
-    // The "Time of day" section of that panel (time_of_day_preview.h, scene_settings_panel.cpp): an hour slider, a "play the day"
+    // The level's own row of the Hierarchy (level_sections.cpp): the scene itself is selected, which is no entity. It
+    // lasts until the selection changes by anything else.
+    std::optional<std::uint64_t> levelAt_;  // selection_.revision() when the row was pressed
+    bool level_selected() const { return levelAt_ && selection_.revision() == *levelAt_; }
+    void select_level();
+    std::string level_name() const;                // the scene's file name without ".scene.json"
+    bool open_level_section(std::string_view id);  // "sceneSettings", "lightmap": false for another id
+    void add_level_sections(InspectorDrawers& drawers);
+    void update_level_sections();  // every frame
+    void reveal_level_section(const std::string& bodyId);
+    struct LevelSections& level_state();
+    std::shared_ptr<struct LevelSections> levelSections_;
+    // The "Time of day" fold of the Scene settings (time_of_day_preview.h, scene_settings_panel.cpp): an hour slider, a "play the day"
     // toggle and "Set as start time", for a scene with a TimeOfDay. Previewing poses the sun, moon, sky, ambient light, fog and 2D tint
     // of the world WITHOUT marking the scene changed; tod_unpose() puts the authored values back (before a save, a scene edit, an
-    // undo, the snapshot of a step, cells being saved) and the section poses again, tod_close() ends the preview (Play, closing the
-    // section or the panel, another project). The commands editor.timeofday.preview {time} and editor.timeofday.stop do the same.
+    // undo, the snapshot of a step, cells being saved) and the section poses again, tod_close() ends the preview (Play, leaving the
+    // section, another scene or project). The commands editor.timeofday.preview {time} and editor.timeofday.stop do the same.
     struct TimeOfDayUi {
         bool active = false;  // a preview is on (the world holds the pose, or tod_unpose() took it away for a moment)
         bool play = false;    // "play the day": the hour advances every frame
@@ -1145,7 +1158,7 @@ public:
         float speed = 1.0f;            // game hours per real second while playing
         std::uint64_t generation = 0;  // World::scene_generation() the preview started in: another scene ends it
     };
-    void draw_time_of_day_section();
+    void declare_time_of_day(toolui::Ui& ui, InspectorHost& host);
     bool
     tod_preview(double hour,
                 std::string* error = nullptr);  // starts or moves the preview (Edit mode, a TimeOfDay in the scene)
@@ -1176,13 +1189,15 @@ public:
     bool graphicsSupportPinned_ = false;
     GraphicsPageLines graphicsLines_;  // what the Graphics page says of each choice (the autotest reads it)
 
-    // Lightmap panel (lightmap_panel.cpp; Panels > Lightmap): the options of lightmap.bake_start, a progress bar with the phase of the job,
-    // Cancel (lightmap.bake_cancel), the result of the last bake (pages, texels, time) and its errors with the hint. The bake runs on a
-    // job thread; the panel polls lightmap.bake_status a few times a second (a cheap call, never a wait). The bake is started with
-    // apply false and the panel sets SceneSettings.lightmaps itself through edit_command (one undo step, a dirty scene), only when the
-    // scene it was started on is still the open one and the game is not running. The Device choice (CPU, GPU, Auto) is the command's `device`
-    // (its tooltip is the command's own doc string); the editor has a graphics context, so on a Mac a GPU bake runs in a helper process of
-    // the engine and the finished panel says which device baked, where and why (result.device). The autotest drives lightmap_start / lightmap_cancel.
+    // Lightmap (lightmap_panel.cpp), a section of the Inspector while the level is selected: the options of
+    // lightmap.bake_start, a progress bar with the phase of the job, Cancel (lightmap.bake_cancel), the result of the
+    // last bake (pages, texels, time) and its errors with the hint. The bake runs on a job thread; the editor polls
+    // lightmap.bake_status a few times a second (a cheap call, never a wait). The bake is started with apply false and
+    // the editor sets SceneSettings.lightmaps itself through edit_command (one undo step, a dirty scene), only when the
+    // scene it was started on is still the open one and the game is not running. The Device choice (CPU, GPU, Auto) is
+    // the command's `device` (its tooltip is the command's own doc string); the editor has a graphics context, so on a
+    // Mac a GPU bake runs in a helper process of the engine and the result says which device baked, where and why
+    // (result.device). The autotest drives lightmap_start / lightmap_cancel.
     struct LightmapUi {
         float texelsPerMeter = 16;
         int samples = 64;
@@ -1202,31 +1217,19 @@ public:
         Json result;                    // the finished job's result (lightmap.bake)
         double lastPoll = -1;           // time_ of the last lightmap.bake_status
     };
-    void draw_lightmap_panel();
+    void declare_lightmap_section(toolui::Ui& ui, InspectorHost& host, const InspectorDrawers& drawers);
     bool lightmap_start(std::string* error = nullptr);
     void lightmap_cancel();
     void lightmap_poll();
     LightmapUi lightmap_;
-    bool showLightmap_ = false;
 
-    // Cells panel (cells_panel.cpp; Panels > Cells): editing a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world"). `cells_` is the
-    // model (cell_edit.h): which cells are loaded as editable entities, which are dirty, Save. The panel lists the cells nearest the view,
-    // loads / unloads / selects them, and the viewport draws their grid (cells_overlay) in the colours of the list. Edit mode only: Play
-    // streams by distance and the editor's cells are put back at Stop.
-    struct CellsUi {
-        int radiusCells = 1;  // "Load around": how many cells out from the camera's cell
-        bool overlay = true;  // draw the grid in the viewport
-        bool follow = false;  // load around the free camera each time it stops
-
-        std::int32_t askI = 0, askJ = 0;  // the dirty cell the "unload?" question is about
-        bool ask = false;
-        std::string status;         // the last result line of the panel
-        std::vector<CellRow> rows;  // the list, rebuilt when the view cell or the state changes
-        std::int64_t rowsKey = INT64_MIN;
-        std::int32_t focusI = 0, focusJ = 0;
-        bool hasFocus = false;
-    };
-    void draw_cells_panel();
+    // The "Cells" section of the Inspector (cells_panel.cpp; the level row, a StreamedWorld or anything in a loaded
+    // cell): editing a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world"). `cells_` is the model
+    // (cell_edit.h): which cells are loaded as editable entities, which are dirty, Save. The viewport draws their grid
+    // while the section is in sight. Edit mode only: Play streams by distance and the editor's cells are put back at Stop.
+    void declare_cells_section(toolui::Ui& ui, InspectorHost& host, const std::string& entity);
+    void update_cells_section();  // every frame: whether it is in sight; built again on changes
+    bool cells_fits(Entity e);    // a StreamedWorld, a cell's root or anything in a loaded cell: the section is shown
     void draw_cells_overlay(ImDrawList* dl, Renderer& r, const std::function<ImVec2(Vec3)>& project);
     void
     cells_refresh_rows();  // cellsUi_.rows: the loaded cells and the nearest ones of the index, when the view or the state changed
@@ -1237,7 +1240,6 @@ public:
     void cells_inspector_lines(Entity e, std::string& line, std::string& warning);
     CellEdit cells_;
     CellsUi cellsUi_;
-    bool showCells_ = false;
     // Music panel (Panels > Music, or a double click on a *.song.json in the Project panel): a song as a piano roll, a
     // drum grid, an arrangement and a mixer, played by the same transport a game's entity.music uses (an intensity
     // slider fades the layers, a section can be looped). The rules are in music_model.h: every edit it keeps is a command
@@ -1302,16 +1304,21 @@ public:
     // undo step.
     ModelPaintTool& model_paint_tool();      // makes it on first use
     void model_paint_tick(ModelerModel& m);  // every frame: the session's worker, and the stroke waiting to be written
-    void draw_model_paint_controls(const std::string& doc);  // the Model paint window's
     // The button, the drag and Esc over a picture of the model: `pressed` = the left button went down on it this frame,
     // `watching` = the cursor is over it (or a drag that began there goes on).
     void model_paint_stroke_input(const PaintHitAt& hitAt, bool pressed, bool watching);
     void model_paint_draw_brush(const PaintToScreen& project, float x0, float y0);  // ring, stencil; the note at x0, y0
     void model_paint_reload(const std::vector<std::string>& files);                 // what the renderer reads again
-    // Painting in the scene viewport (scene_paint_tool.cpp; Panels > Model paint): the same brush on the selected entity.
+    // Painting in the scene viewport (scene_paint_tool.cpp; Panels > Model paint): the same brush on the selected entity,
+    // armed in its Model paint section.
     void scene_paint_tick();  // every frame: the target, the brush's owner, the tool
-    void draw_scene_paint_panel();
-    bool scene_paint_active();  // the window is open and the selected entity can be painted (edit mode)
+    void scene_paint_target();
+    void set_scene_paint(bool armed);
+    bool scene_paint_stroking() const;
+    std::size_t scene_paint_shown();  // of what the section says
+    void declare_scene_paint_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
+    void declare_scene_brush(toolui::Ui& ui, const std::string& document, InspectorHost& inspector);
+    bool scene_paint_active();  // the brush is armed and the selected entity can be painted (edit mode)
     bool scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void scene_paint_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     void model_paint_outcome(const ModelPaintOutcome& out);  // the undo entry, the toasts
@@ -1357,12 +1364,33 @@ public:
     void terrain_stroke_end();
     void terrain_stroke_cancel();
     TerrainUi terrain_;
-    // World Map panel (world_map_panel.cpp; Panels > World Map): paint the elevation, the rainfall and a sculpt layer of a
-    // *.worldmap.json in a 2D view or on the 3D terrain; the target Terrain3D follows tile by tile (world_map_job.h). One stroke is
-    // ONE editor undo entry ({"$worldmap": ...}) that undoes the painting in the model and rebuilds what it changed.
-    void draw_world_map_panel();
-    void worldmap_update();       // every frame: the overlays and the terrain tiles the workers finished
-    bool worldmap_tool_active();  // the panel is open, "Paint in the viewport" is on, a map is open and built
+    // World Map section of the Inspector (world_map_section.cpp; the work is world_map_panel.cpp): paint the elevation, the
+    // rainfall and a sculpt layer of a *.worldmap.json on a canvas or on the 3D terrain; the target Terrain3D follows tile
+    // by tile (world_map_job.h). One stroke is ONE editor undo entry ({"$worldmap": ...}) that undoes the painting in the
+    // model and rebuilds what it changed.
+    void declare_world_map_section(toolui::Ui& ui, InspectorHost& host);
+    void declare_world_map_file(toolui::Ui& ui, InspectorHost& host);
+    void declare_world_map_target(toolui::Ui& ui, InspectorHost& host);
+    void declare_world_map_brush(toolui::Ui& ui, InspectorHost& host);
+    void declare_world_map_view(toolui::Ui& ui, InspectorHost& host);
+    void worldmap_answer(WorldMapAsk ask);  // "Yes" to what the section asked
+    void worldmap_create();                 // the New map form
+    bool worldmap_canvas_press(Vec2 mapMetres);
+    void worldmap_canvas_drag(Vec2 mapMetres, bool ended, bool cancelled);
+    bool worldmap_canvas_key(const toolui::FieldInput& input);  // [ and ] (Shift: strength), Escape in a stroke
+    void worldmap_send_whole();                                 // the painted map to the tiles worker
+    void worldmap_load_paint();                                 // the worker's copy again, a slice of it
+    void worldmap_copy_maps();  // a slice of what the terrain and overlay workers wait for
+    void worldmap_send_paint(MapLayer layer, WorldRect rect);
+    void worldmap_send_look();
+    void worldmap_arm(bool on);  // "Paint in the viewport": the other viewport tools are given up
+    bool worldmap_building() const;
+    void worldmap_cancel_build();
+    bool worldmap_in_sight();        // the section is open, on screen and fits what is selected
+    std::size_t worldmap_shown();    // of what the section says: another value builds it again
+    void worldmap_follow_terrain();  // the finished tiles of the terrain job go into the heights
+    void worldmap_update();          // every frame: the overlays and the terrain tiles the workers finished
+    bool worldmap_tool_active();     // "Paint in the viewport" is on, the Inspector is open, a map is open and built
     bool worldmap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void worldmap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     void worldmap_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a stroke
@@ -1645,6 +1673,7 @@ public:
     CommandResult edit_command(const std::string& key, const std::string& name, const Json& args,
                                std::string* error = nullptr, bool snapshot = false, bool record = true);
     void declare_hierarchy_panel();   // the toolkit's Hierarchy, in its room in the dock
+    void declare_hierarchy_level();   // its first row: the scene itself
     void declare_hierarchy_dialog();  // "Attach to bone...": declared over the whole window, after the dock
     void track_hierarchy();           // the autotest's and the agents' handles on it, once the frame is built
     bool hierarchy_shows(const std::string& id) const;  // it has a row for this entity, on screen or not
@@ -1701,9 +1730,13 @@ public:
     void vehicle_tune_end(bool cancel);
     bool apply_vehicle_edits();  // false: not all of them (a toast says why)
     void draw_vehicle_debug(ImDrawList* dl, Renderer& renderer, ImVec2 imgMin, ImVec2 size);
-    // Level generator window (level_gen_panel.cpp; the model, level_gen_model.h, has no ImGui).
-    void draw_level_gen_panel();
-    void draw_level_gen_preview(float height);
+    // The Level generator section of the Inspector (level_gen_panel.cpp; the model is level_gen_model.h).
+    bool level_gen_fits(Entity e);  // it has a Tilemap
+    void declare_level_gen_section(toolui::Ui& ui, InspectorHost& host);
+    void declare_level_gen_plan(toolui::Ui& ui, InspectorHost& host);
+    void update_level_gen_section();  // every frame: the generation moves on while in sight; built again on changes
+    void level_gen_reset();           // another project: the sample, the job and the picture are forgotten
+    void level_gen_drop_picture();
     LevelGenCaller level_gen_caller();
     // Dress-up (dressup_edit.cpp, docs/editor/EDITOR_DRESSUP.md): the Inspector's section of the selected entity's
     // CharacterAppearance. Every change is a scene.set_component (an undo step); Bake is kit.compose with a `$kit` step.
@@ -1721,10 +1754,9 @@ public:
     void kit_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a baked kit file (kit.restore)
     void level_gen_keep();
     void level_gen_save();
-    void level_gen_write(
-        bool overwrite);  // fs.write of the level file; without overwrite an existing file opens the Replace popup
-    void
-    level_gen_refresh_sample();  // the selection's Tilemap and the sample's solid tiles, for the buttons and the preview colours
+    void level_gen_write(bool overwrite);
+    void level_gen_refresh_sample();  // the selection's Tilemap and the sample's solid tiles
+    LevelGenUi levelGenUi_;
     void draw_project_dialog();
     // AI panel text: the right-click menu of the InputText just submitted on `text` (Cut/Copy/Paste/Select all), and a
     // transcript message as a selectable read-only box (ai_panel.cpp)
@@ -2181,7 +2213,7 @@ public:
     void note_motion();                    // after the engine's frame: what in the picture moves by itself
     DebugView
     viewport_view_shown();  // what the corner label names: the chosen view while editing, else the renderer's own (render.debug_view)
-    // the LightProbeGroup gizmo (probe_gizmo.cpp; the Lightmap panel's "Show probes"): the probes of each group as they are now, by entity id
+    // the LightProbeGroup gizmo (probe_gizmo.cpp; the Lightmap section's "Show probes"): the probes of each group as they are now, by entity id
     struct ProbeGizmoCache {
         std::uint64_t key = 0;
         bool built = false;
@@ -2193,7 +2225,7 @@ public:
         // Per group of `set`: the group of the baked set it matches (null: grey, not baked as it is now); valid for the frame in `probeCacheFrame_`.
         std::vector<const ProbeGroup*> baked;
     };
-    bool showProbes_ = true;  // View button > Show light probes (and the Lightmap panel's checkbox)
+    bool showProbes_ = true;  // View button > Show light probes (and the Lightmap section's checkbox)
     std::map<std::string, ProbeGizmoCache> probeGizmo_;
     std::uint64_t probeCacheFrame_ = ~std::uint64_t{0};  // no frame yet
     int probeStaleGroups_ = 0;  // LightProbeGroups whose baked probes are not what the scene asks for now
@@ -2298,22 +2330,9 @@ public:
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
-    bool showAnimation_ = false, showScenePaint_ = false, showWorldMap_ = false, showVoxel_ = false, showLevel_ = false;
+    bool showAnimation_ = false, showVoxel_ = false, showLevel_ = false;
     VehiclePanelState vehiclePanel_;
-    bool showLevelGen_ = false;
     DressupUi dressup_;
-    LevelGenSession levelGen_;
-    LevelGenOptions levelGenOpt_;
-    std::string levelGenKeepName_ = "generated", levelGenSavePath_ = "levels/generated.json", levelGenMessage_;
-    bool levelGenMessageBad_ = false;
-    std::string levelGenSaveTarget_,
-        levelGenSaveContent_;  // the file Save asked about and what it would write (the Replace popup repeats it)
-    bool levelGenReplaceOpen_ = false;  // open the "Replace <file>?" popup this frame
-    std::vector<int> levelGenSolid_;    // solid tile numbers of the sample, for the preview colours
-    std::string levelGenSelId_;         // the selection levelGenSelTilemap_ was read for
-    bool levelGenSelTilemap_ = false;   // the selected entity has a Tilemap
-    bool levelGenSampleStale_ =
-        true;  // read the selection and the sample's Tilemap again (selection change, a command, an undo, a sample change)
     ProjectBrowser projBrowser_;
     BrowserActionUi browserAct_;
     ChildCommandJob browserJob_;
@@ -2495,8 +2514,9 @@ public:
     std::unordered_map<std::string, TextureEntry> textures_;
     // Frees retiredTextures_ once this frame's draw list cannot name them; all: now.
     void free_retired_textures(bool all = false);
-    // Lets go of the pictures the Settings window holds and frees what waits: on closing, while the GPU is still up.
-    void release_held_textures();
+    // Before the painter goes (closing, another project), once the shell is dropped: lets go of the pictures that only the
+    // next project or a destructor would, and frees all that waits in retiredTextures_.
+    void release_painter_pictures();
     struct ImageSizeEntry {
         Vec2 size{32, 32};
         std::int64_t mtime = 0;
@@ -3079,7 +3099,7 @@ public:
     void at_section_U3(AtScript& at);  // autotest_fx_preview.cpp: the Inspector's UiMotion and Text reveal previews
     void at_section_SP(AtScript& at);  // autotest_spline.cpp: the spline tool
     void at_section_SB(AtScript& at);  // autotest_softbody.cpp: soft bodies (the outline tool, Create soft body)
-    void at_section_WM(AtScript& at);  // autotest_world_map.cpp: the World Map panel
+    void at_section_WM(AtScript& at);  // autotest_world_map.cpp: the World Map section
     void at_section_L1(AtScript& at);  // autotest_level.cpp: the Level panel and its undo
     void at_section_L2(AtScript& at);  // autotest_level.cpp: the Level tool (draw, drag, clip, hollow, hidden groups)
     void at_section_L5(AtScript& at);  // autotest_level.cpp: the character guides, Check and Play from here

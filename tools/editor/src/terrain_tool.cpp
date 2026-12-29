@@ -276,7 +276,7 @@ void Editor::terrain_stroke_cancel() {
         h->splat[0].unsaved = t.unsavedBefore[2];
         h->splat[1].unsaved = t.unsavedBefore[3];
     }
-    // The stroke told the cells panel its cell may be unsaved (mark_dirty): the data is back, so the cell is checked again against its
+    // The stroke told the Cells section its cell may be unsaved (mark_dirty): the data is back, so the cell is checked again against its
     // baseline and shows clean when nothing else changed it.
     note_cells_edit();
 }

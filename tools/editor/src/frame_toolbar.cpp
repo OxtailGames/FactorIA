@@ -5,6 +5,7 @@
 
 #include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/menus.h"
+#include "level_sections.h"
 #include "tool_sections.h"
 
 namespace fa::editor {
@@ -85,6 +86,15 @@ void declare_panels_list(toolui::Ui& ui, const ToolbarModel& model, ToolbarState
             entry.detail = tool.about;
             entry.icon = tool.icon;
             entry.section = "toolui.dock.group.selection"_k;
+            state.entries.push_back(std::move(entry));
+        }
+        for (const LevelSectionEntry& level : level_section_entries()) {  // ...and those of the level itself
+            toolui::SearchEntry entry;
+            entry.key = level.id;
+            entry.name = level.name;
+            entry.detail = level.about;
+            entry.icon = level.icon;
+            entry.section = "toolui.dock.group.level"_k;
             state.entries.push_back(std::move(entry));
         }
     }

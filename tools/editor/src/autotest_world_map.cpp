@@ -1,9 +1,11 @@
-// Autotest section WM: the World Map panel (Panels > World Map, world_map_panel.cpp). A 1024 m terrain of 257 samples (two tiles a side) and a
-// world map made by worldmap.create. The panel opens the map and Build fills the terrain on the worker thread; a stroke
-// dragged on the 2D view (mouse events injected over the view) changes only the terrain west of it, is ONE editor undo step that Ctrl+Z
-// reverts to the exact bytes (the painted map goes back with it) and Redo gives back; a Sculpt stroke survives an elevation repaint over
-// it; a stroke painted on the 3D terrain is a step too; Save writes the pictures and loading them gives the same grids. The expected
-// bytes are the bytes the same terrain had before (checksums), never a number tuned to this machine.
+// Autotest section WM: the World Map section of the Inspector (world_map_section.cpp, world_map_panel.cpp). A 1024 m
+// terrain of 257 samples (two tiles a side) and a world map made by worldmap.create. The section opens the map and Build
+// fills the terrain on the worker thread; a stroke dragged on the map's canvas (mouse events injected over it) changes
+// only the terrain west of it, is ONE editor undo step that Ctrl+Z reverts to the exact bytes (the painted map goes back
+// with it) and Redo gives back; a Sculpt stroke survives an elevation repaint over it; a stroke painted on the 3D terrain
+// is a step too; Escape takes back a stroke and then the viewport brush; Save writes the pictures and loading them gives
+// the same grids. The expected bytes are the bytes the same terrain had before (checksums), never a number tuned to this
+// machine.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -13,8 +15,8 @@
 #include "autotest_common.h"
 #include "editor_internal.h"
 #include "fa/scene/terrain.h"
-#include "imgui.h"
-#include "imgui_internal.h"
+#include "fa/toolui/widgets/canvas.h"
+#include "shell.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -80,15 +82,21 @@ void Editor::at_section_WM(AtScript& at) {
         });
         step(3, [] {});
     };
-    // A point of the 2D view: `u` across (0 = west edge), on the row the panel scrolled to the middle of the screen.
+    // A point of the map's canvas: `u` across the map (0 = west edge), on the middle row of the canvas (at_widget
+    // scrolls the Inspector until it is in view).
     auto view_at = [this](float u) {
         const Vec2 c = at_widget("wm:view");
-        return Vec2{worldMap_.viewMin.x + u * worldMap_.viewSide, c.y};
+        const toolui::CanvasView& view = worldMap_.view;
+        const double zoom = std::max(view.zoomX, 1e-9);
+        const double mapSize = worldMap_.model ? static_cast<double>(worldMap_.model->size()) : 0.0;
+        const double middle = view.x + worldMap_.viewWidth * 0.5 / zoom;
+        const float logical = static_cast<float>((u * mapSize - middle) * zoom);
+        return Vec2{c.x + logical * shell_->ui().scale() / dpi_, c.y};
     };
     auto drag2d = [this, &step, view_at](float u0, float u1) {
         step(2, [this, view_at, u0] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, view_at(u0)); });
         step(2, [this, view_at, u0] {
-            at_check(worldMap_.hasHover, "the mouse is over the 2D view");
+            at_check(worldMap_.hasHover, "the mouse is over the canvas");
             inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, view_at(u0));
         });
         for (int i = 1; i <= 6; ++i)
@@ -118,12 +126,6 @@ void Editor::at_section_WM(AtScript& at) {
 #endif
         });
     };
-    // Scroll the panel until the middle of the 2D view is on the screen of the smallest display (the macOS runner's 1024x642).
-    auto show_view = [&scroll_until_at, window_middle]() {
-        scroll_until_at([] { return std::string("wm:view"); }, -6,
-                        [window_middle] { return window_middle("World Map"); }, 540.0f);
-    };
-
     // ---- the scene and the map: a terrain of 1024 m x 1024 m at 257 samples (heightScale 400), a gentle island of 129 x 129 pixels
     step(2, [this, project_file, m] {
         stop();
@@ -142,16 +144,17 @@ void Editor::at_section_WM(AtScript& at) {
         worldMap_.brush = BrushSettings{40.0f, 1.0f, 1.0f};
         worldMap_.amount = {0.02f, 0.05f, 4.0f};
         worldMap_.path = kMapPath;
-        showWorldMap_ = true;
-        pendingFocus_ = "World Map";
         dirty_ = false;
         m->undo0 = undo_depth();
     });
-    step(4, [this] { pendingFocus_ = "World Map"; });
-    step(3, [this] { at_check(at_panel_rect("World Map").has_value(), "the World Map panel is on screen"); });
+    open_panel_by_name("World map");
+    step(3, [this] {
+        at_check(worldMap_.sectionOpen && selection_.size() == 1 && at_visible("wm:section"),
+                 "Panels > World map unfolds the section of the selected terrain");
+    });
     step(2, [this] {
         at_check(at_visible("wm:open") && at_visible("wm:target") && at_visible("wm:layer:elevation"),
-                 "the panel shows Open, the target terrain and the brush layers");
+                 "the section shows Open, the target terrain and the brush layers");
         at_check(!at_enabled("wm:build") && !has_unsaved_world_map(), "with no map open Build is disabled");
     });
 
@@ -164,7 +167,7 @@ void Editor::at_section_WM(AtScript& at) {
         at_check(at_enabled("wm:build"), "Build is enabled now: the target terrain was picked (the only Terrain3D)");
         at_check(!worldMap_.built, "nothing is built into the terrain until Build");
         // terrain.create centres the height range on 0 (offset -200, scale 400): the map's high ground would be cut off.
-        at_check(at_visible("wm:fit"), "the panel warns that the Terrain's height range does not hold the map");
+        at_check(at_visible("wm:fit"), "the section warns that the Terrain's height range does not hold the map");
     });
     click("wm:fit");
     step(4, [this, m] {
@@ -213,8 +216,44 @@ void Editor::at_section_WM(AtScript& at) {
         at_check(!has_unsaved_world_map(), "...and the map is not changed by a build");
     });
 
-    // ---- a Raise stroke dragged on the 2D view, west of the middle
-    show_view();
+    // ---- the wheel with the command key zooms the canvas; a stroke that Escape takes back leaves nothing
+    step(2, [this, view_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, view_at(0.5f)); });
+    hold_ctrl(true);
+    step(3, [this, view_at] {
+        const Vec2 at = view_at(0.5f);
+        sapp_event ev{};
+        ev.type = SAPP_EVENTTYPE_MOUSE_SCROLL;
+        ev.mouse_x = at.x * dpi_;
+        ev.mouse_y = at.y * dpi_;
+        ev.scroll_y = 2.0f;
+        ev.modifiers = atMods_;
+        on_event(&ev);
+    });
+    hold_ctrl(false);
+    step(3, [this, m] {
+        at_check(!worldMap_.fitted, "Ctrl or Cmd with the wheel zooms the canvas");
+        worldMap_.fitted = true;
+        shell_->ui().invalidate();
+        m->strokes0 = worldMap_.strokes;
+    });
+    step(2, [this, view_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, view_at(0.2f)); });
+    step(2, [this, view_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, view_at(0.2f)); });
+    step(2, [this, view_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, view_at(0.3f)); });
+    step(3, [this] { at_check(worldMap_.stroke.active(), "a stroke is live"); });
+    step(3, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ESCAPE); });
+    step(3, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE); });
+    step(2, [this, view_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, view_at(0.3f)); });
+    settle();
+    step(3, [this, heights, m] {
+        at_check(!worldMap_.stroke.active() && worldMap_.strokes == m->strokes0, "Escape takes the stroke back");
+        at_check(heights() && all(*heights()) == m->before, "...the terrain is as it was");
+        at_check(undo_depth() == m->undo0 && !has_unsaved_world_map(), "...and there is no undo step");
+        at_check(worldmap_tool_active(), "...and that Escape leaves the viewport brush on");
+        worldMap_.lastRebuildMs = -1.0;
+        m->tiles0 = worldMap_.tilesApplied;
+    });
+
+    // ---- a Raise stroke dragged on the canvas, west of the middle
     drag2d(0.15f, 0.30f);
     settle();
     step(3, [this, heights, m] {
@@ -258,7 +297,6 @@ void Editor::at_section_WM(AtScript& at) {
     // ---- a Sculpt stroke east, then an elevation repaint over it: the sculpt layer survives
     click("wm:layer:sculpt");
     step(3, [this] { at_check(worldMap_.layer == MapLayer::Sculpt, "the Sculpt layer is picked"); });
-    show_view();
     step(2, [this, heights, m] {
         m->before = all(*heights());
         m->undo0 = undo_depth();
@@ -276,7 +314,6 @@ void Editor::at_section_WM(AtScript& at) {
                  "...and the sculpt layer holds metres there (" + std::to_string(m->sculptAt) + ")");
     });
     click("wm:layer:elevation");
-    show_view();
     drag2d(0.60f, 0.85f);
     settle();
     step(3, [this, heights, m] {
@@ -301,7 +338,6 @@ void Editor::at_section_WM(AtScript& at) {
         m->strokes0 = worldMap_.strokes;
         at_check(worldMap_.layer == MapLayer::Elevation && worldmap_tool_active(),
                  "the viewport brush is on (the map is built and Paint in the viewport is on)");
-        pendingFocus_ = "World Map";
     });
     step(2, [this, panel_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, panel_at(-250, 150)); });
     step(3, [this] {
@@ -330,6 +366,10 @@ void Editor::at_section_WM(AtScript& at) {
                  "Undo gives back the exact heights of before the 3D stroke");
     });
 
+    step(3, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ESCAPE); });
+    step(3, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE); });
+    step(3, [this] { at_check(!worldmap_tool_active(), "Escape gives the viewport brush up"); });
+
     // ---- Save writes the pictures; loading them gives the same grids
     step(2, [this] {
         at_check(has_unsaved_world_map(), "the map has unsaved strokes (the quit and the project switch ask)");
@@ -352,7 +392,7 @@ void Editor::at_section_WM(AtScript& at) {
                  "...and so does the sculpt picture");
     });
 
-    // ---- Generate full world: terrain.from_map writes the heights with the mapping the panel's job uses (offset 0, the map's height scale)
+    // ---- Generate full world: terrain.from_map writes the heights with the mapping the job uses (offset 0, the map's height scale)
     step(2, [this, heights, m] {
         at_check(at_enabled("wm:generate"), "Generate full world is enabled (terrain.from_map is registered)");
         m->before = all(*heights());
@@ -366,7 +406,7 @@ void Editor::at_section_WM(AtScript& at) {
     click("wm:confirm:yes");
     step(4, [this, heights, m] {
         at_check(worldMap_.error.empty(), "terrain.from_map ran: " + worldMap_.error);
-        at_check(!worldMap_.built, "...and the panel asks for a new Build before it paints again");
+        at_check(!worldMap_.built, "...and the section asks for a new Build before it paints again");
         at_check(undo_depth() > m->undo0, "...as an undo step of the editor");
         const std::shared_ptr<TerrainHeights> h = heights();
         const Terrain3D* t = world().get<Terrain3D>(world().find_by_id("wm_ground"));
@@ -381,16 +421,16 @@ void Editor::at_section_WM(AtScript& at) {
         for (std::size_t i = 0; i < h->data.size() && i < m->data.size(); ++i)
             same += std::fabs(float(h->data[i]) * scale - float(m->data[i]) * m->scale) < 0.02f * 65535.0f ? 1 : 0;
         at_check(h->data.size() == m->data.size() && same * 10 >= h->data.size() * 7,
-                 "...and its heights are the heights of the panel's own build (scale " + std::to_string(scale) + ", " +
-                     std::to_string(same) + " of " + std::to_string(h->data.size()) + " samples the same)");
+                 "...and its heights are the heights of the section's own build (scale " + std::to_string(scale) +
+                     ", " + std::to_string(same) + " of " + std::to_string(h->data.size()) + " samples the same)");
     });
 
-    // ---- close: the panel's state goes with the project
+    // ---- the section's state goes with the project
     step(2, [this] {
-        showWorldMap_ = false;
         worldMap_ = WorldMapUi{};
+        shell_->ui().invalidate();
     });
-    step(3, [this] { at_check(!at_visible("wm:view"), "closing the panel removes its widgets"); });
+    step(3, [this] { at_check(!at_visible("wm:view"), "a folded section has no widgets"); });
 }
 
 }  // namespace fa::editor

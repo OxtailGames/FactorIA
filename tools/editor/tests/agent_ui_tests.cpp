@@ -783,6 +783,20 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
         CAPTURE(name);
         CHECK(agent_node_access(section + "x", name, true, false).person);
     }
+    // The level and World Map sections: what writes over a file or drops unsaved work is the person's.
+    const std::string level = "editor/dock/panel/inspector/body/section-worldmap/";
+    for (const char* name : {"wm:create:replace", "wm:confirm:yes", "cells:ask_discard", "levelgen:replace",
+                             "mod:paint:stamp-over", "mod:paint:remove_yes"}) {
+        CAPTURE(name);
+        CHECK(agent_node_access(level + "x", name, true, false).person);
+    }
+    for (const char* name : {"wm:open", "wm:build", "wm:build:cancel", "wm:save", "levelgen:replace-cancel",
+                             "scenepaint:x", "postfx:x", "sset:x", "tod:x", "lm:x"}) {
+        CAPTURE(name);
+        const AgentAccess access = agent_node_access(level + "x", name, true, false);
+        CHECK(access.classified);
+        CHECK_FALSE(access.person);
+    }
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/cards/card/cancel", "ai:approve:cancel", true, false).person);
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/chats/tabs/strip/tab-one/close", {}, true, false).person);
     CHECK(agent_node_access("editor/dock/panel/ai/area/ai/chats/tabs/strip/tab-one", {}, true, false).person);

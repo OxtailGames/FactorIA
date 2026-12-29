@@ -484,20 +484,13 @@ panel that is ported, comes or goes changes both.
 | Music | toolkit panel | opens with its file or the selection |
 | Model | toolkit panel | opens with its file or the selection |
 | Particles | toolkit panel | opens with its file or the selection |
-| Level generator | ImGui panel | right panel, with the selection |
-| Post-processing | ImGui panel | right panel, with the selection |
 | Graph | toolkit panel | opens with its file or the selection |
-| Scene settings | ImGui panel | right panel, on the level's name |
-| Lightmap | ImGui panel | right panel, on the level's name |
-| Cells | ImGui panel | right panel, with the selection |
 | Settings | toolkit panel | Settings |
 | Timeline | toolkit panel | opens with its file or the selection |
 | Dialogue | toolkit panel | opens with its file or the selection |
 | Table | toolkit panel | opens with its file or the selection |
-| World Map | ImGui panel | right panel, with the selection |
 | Voxel | toolkit panel | opens with its file or the selection |
 | Blockout | toolkit panel | opens with its file or the selection |
-| Model paint | ImGui panel | right panel, with the selection |
 | Devices | ImGui panel | try and publish |
 | Export | ImGui window | try and publish |
 | Play sessions | ImGui window | try and publish |
@@ -525,5 +518,12 @@ panel that is ported, comes or goes changes both.
 | Vehicle tool | toolkit view | Inspector |
 | Soft body tool | toolkit view | Inspector |
 | Dress-up | toolkit view | Inspector |
+| Scene settings | toolkit view | right panel, on the level's name |
+| Lightmap | toolkit view | right panel, on the level's name |
+| Post-processing | toolkit view | right panel, with the selection |
+| Cells | toolkit view | right panel, with the selection |
+| Level generator | toolkit view | right panel, with the selection |
+| Model paint | toolkit view | right panel, with the selection |
+| World Map | toolkit view | right panel, with the selection |
 
-25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 37 of the 55.
+25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 44 of the 55.

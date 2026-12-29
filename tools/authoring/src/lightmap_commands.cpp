@@ -65,7 +65,7 @@ struct Request {
 // The arguments of lightmap.bake and lightmap.bake_start; judged on the thread the registry called us on (the caller's capabilities).
 Request read_request(Engine::Impl& I, const Json& a, const char* command) {
     // The editor's Play runs in this world: a bake would read the game as it is now, not the scene as it is saved, and what it set
-    // would be thrown away at Stop. The Lightmap panel refuses the same way.
+    // would be thrown away at Stop. The editor's Lightmap section refuses the same way.
     if (I.playWorld)
         throw CommandError("game_running", std::string(command) + ": the game is running in the editor.",
                            "Stop the game (Play > Stop, F5), then bake: a bake reads the scene as it is saved.");

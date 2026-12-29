@@ -636,8 +636,8 @@ void Editor::on_cleanup() {
     queue_.close();
     deviceConsole_.cancel();
     wall_release_textures();
-    release_held_textures();
     drop_shell();
+    release_painter_pictures();
     if (uiUp_) {
         ui::shutdown();
         uiUp_ = false;
@@ -731,14 +731,7 @@ void Editor::forget_project() {
     drop_shell();  // the next project has its own layout
     profView_.reset();
     reset_audio_log(audioLog_);  // a new engine has a new play log that starts at seq 1
-    levelGen_.clear({});         // its job belonged to the old engine, which is gone: nothing to cancel
-    levelGenOpt_.sampleEntity.clear();
-    levelGenOpt_.sampleFile.clear();
-    levelGenMessage_.clear();
-    levelGenSelId_.clear();
-    levelGenSampleStale_ = true;
-    levelGenSelTilemap_ = false;
-    levelGenSolid_.clear();
+    level_gen_reset();
     bootError_.clear();
     projectDir_.clear();
     projectName_.clear();
@@ -774,7 +767,6 @@ bool Editor::boot(const std::string& dirIn) {
             (void)path;
             if (t.view || t.image) ui::destroy_texture(t.image, t.view);
         }
-        free_retired_textures(true);
         image_release_textures();
         vector_release_textures();
         voxel_release_textures();
@@ -789,7 +781,8 @@ bool Editor::boot(const std::string& dirIn) {
         vehiclePanel_ = VehiclePanelState{};  // its ids, changes and report belong to the closed project
         reset_review_state();  // the review sheets' reader and its sheet of seeds stop; its pictures are freed
         music_release();
-        drop_shell();  // its pictures belong to the painter that goes
+        drop_shell();                // its pictures belong to the painter that goes
+        release_painter_pictures();  // last: what is let go of above only waits in the list of the retired ones
         if (uiUp_) {
             ui::shutdown();
             uiUp_ = false;
@@ -798,6 +791,7 @@ bool Editor::boot(const std::string& dirIn) {
         engine_.reset();
     } else {
         drop_shell();
+        release_painter_pictures();
         if (uiUp_) {
             ui::shutdown();
             uiUp_ = false;
@@ -806,6 +800,9 @@ bool Editor::boot(const std::string& dirIn) {
     }
     gfxUp_ = false;
     forget_project();
+    // A picture let go of only now died with its painter. The next one gives the same numbers again: freeing it later would
+    // take away a picture of the project that opens.
+    retiredTextures_.clear();
 
     if (!dir.empty()) {
         auto ps = load_project(dir);
@@ -1141,7 +1138,7 @@ void Editor::install_command_overrides() {
         });
     }
 
-    // The Time of day preview of the Scene settings panel (time_of_day_preview.h) for an AI: it changes the viewport, never the scene
+    // The Time of day preview of the Scene settings section (time_of_day_preview.h) for an AI: it changes the viewport, never the scene
     // file or the undo stack, so both commands are read-only.
     {
         CommandInfo info;
@@ -1155,8 +1152,8 @@ void Editor::install_command_overrides() {
             "(hours 0..24, 6.5 = half past six in the morning), by running the scene's TimeOfDay. The scene file, its "
             "dirty mark and "
             "the undo stack are not touched, and no hour event is sent to scripts: the authored values come back with "
-            "editor.timeofday.stop, before a save, a scene edit or Play. Opens the Scene settings panel. Needs the "
-            "editor in edit "
+            "editor.timeofday.stop, before a save, a scene edit or Play. Selects the level in the Hierarchy and shows "
+            "its Scene settings in the Inspector (the preview ends when they are left). Needs the editor in edit "
             "mode and a TimeOfDay in the scene. Example: editor.timeofday.preview {\"time\": 21.5}.";
         info.inputSchema = Json::parse(R"({"type":"object","required":["time"],"properties":{
             "time":{"type":"number","minimum":0,"maximum":24,"description":"The hour of the day to show, 0..24."}}})");
@@ -1174,7 +1171,7 @@ void Editor::install_command_overrides() {
                                    play_ != PlayState::Edit
                                        ? "Stop the game first: the preview works in edit mode only."
                                        : "Add a TimeOfDay component to an entity of the scene first.");
-            showSceneSettings_ = true;
+            open_level_section("sceneSettings");
             const TimeOfDay* tod = world().get<TimeOfDay>(todPreview_.entity());
             Json out = Json::object({{"ok", true}, {"time", std::round(todPreview_.hour() * 1000.0) / 1000.0}});
             if (tod)
@@ -1598,7 +1595,7 @@ const char* Editor::running_job() {
         {level_check_running(), "level check"},
         {updateStage_ == UpdateStage::Installing, "update install"},
         {autoPlay_.running(), "auto play"},
-        {levelGen_.running(), "level generation"},
+        {levelGenUi_.session.running(), "level generation"},
         {keystoreJob_.running(), "keystore"},
         {setupStatus_.refreshing(), "set up check"},
         {reviewPickJob_.running(), "review pick"},
@@ -2131,8 +2128,8 @@ void Editor::after_command(const std::string& name, const Json& args, const Comm
         review_.listDirty = true;
         review_.sheetDirty = true;
     }
-    // The Level generator window reads its sample's Tilemap again (it never does it on a timer).
-    if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) levelGenSampleStale_ = true;
+    // The Level generator section reads its sample's Tilemap again (it never does it on a timer).
+    if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) levelGenUi_.sampleStale = true;
     // A clip file changed (the Console, the AI or the panel): the pose on screen is out of date.
     if (name.rfind("anim.", 0) == 0 && command_edits_scene(name, args) == false && name != "anim.check" &&
         name != "anim.filmstrip" && name != "anim.exposure")
@@ -2741,8 +2738,8 @@ void Editor::step_history(bool forward) {
         notify("The character is being baked: try again when that is done.", 1);
         return;
     }
-    levelGenSampleStale_ = true;    // the Level generator window reads its sample again
-    tilemap_.rulesChecked = false;  // tile writes do not move entity_revision: the panel checks the rules again
+    levelGenUi_.sampleStale = true;  // the Level generator section reads its sample again
+    tilemap_.rulesChecked = false;   // tile writes do not move entity_revision: the panel checks the rules again
     // A step of a document panel (clip file, image, drawing, sound, effect, song, model): the panel undoes it and pushes
     // the entry on the other stack itself.
     using Apply = void (Editor::*)(const Json&, bool);
@@ -3000,16 +2997,13 @@ void Editor::build_ui() {
         }
         if (showProfiler_) draw_profiler_panel();
         draw_devices_panel();
-        if (showPostFx_) draw_postfx_panel();
-        if (showLevelGen_) draw_level_gen_panel();
-        if (showSceneSettings_) draw_scene_settings_panel();
-        if (showLightmap_) draw_lightmap_panel();
-        if (showCells_) draw_cells_panel();
         scene_paint_tick();  // (before the Model panel: it says who has the brush)
-        if (showScenePaint_) draw_scene_paint_panel();
         update_tool_sections();
+        update_level_sections();
+        update_postfx_section();
+        update_cells_section();
+        update_level_gen_section();
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
-        if (showWorldMap_) draw_world_map_panel();
         if (pendingFocus_) {
             if (shell_) shell_->show_window(pendingFocus_);
             ImGui::SetWindowFocus(pendingFocus_);

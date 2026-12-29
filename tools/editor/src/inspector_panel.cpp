@@ -911,6 +911,7 @@ struct InspectorPanel final : InspectorViewHost {
         };
         drawers.add_section(std::move(prefab));
         ed.add_tool_sections(drawers);
+        ed.add_level_sections(drawers);
     }
 
     void prefab_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing) {
@@ -992,6 +993,7 @@ void Editor::declare_inspector_panel() {
     InspectorViewContext context;
     context.playing = play_ != PlayState::Edit;
     context.instance = p.overridesOn;
+    if (level_selected()) context.level = level_name();
     declare_inspector(ui, p.model, world(), p.drawers, p, p.view, context);
 }
 
@@ -1039,7 +1041,10 @@ void Editor::track_inspector() {
         ui.invalidate();
         wake_in(0.0, "inspector");
     }
-    if (shell_->shown("inspector")) reveal_tool_section(p.view.bodyId);
+    if (shell_->shown("inspector")) {
+        reveal_tool_section(p.view.bodyId);
+        reveal_level_section(p.view.bodyId);
+    }
     if (!inspScrollTo_.empty()) {  // the autotest asks for a row low in a long list
         const bool field = inspScrollTo_.find('.') != std::string::npos;
         const std::string wanted = (field ? "insp:label:" : "insp:hdr:") + inspScrollTo_;

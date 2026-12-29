@@ -190,20 +190,20 @@ void Editor::poll_review() {
     // The Level generator's sheet of seeds.
     if (std::optional<ChildCommandOutcome> done = reviewSeedsJob_.take_result()) {
         if (done->cancelled) {
-            levelGenMessage_ = "The sheet of seeds was cancelled; no sheet was made.";
-            levelGenMessageBad_ = false;
+            levelGenUi_.message = "The sheet of seeds was cancelled; no sheet was made.";
+            levelGenUi_.messageBad = false;
         } else if (!done->ok) {
-            levelGenMessage_ = "Could not make the sheet of seeds: " + done->error +
-                               (done->hint.empty() ? std::string() : " " + done->hint);
-            levelGenMessageBad_ = true;
+            levelGenUi_.message = "Could not make the sheet of seeds: " + done->error +
+                                  (done->hint.empty() ? std::string() : " " + done->hint);
+            levelGenUi_.messageBad = true;
         } else {
             const auto s = done->value.find("sheet");
             const std::string id = s != done->value.end() && s->is_string() ? s->get<std::string>() : std::string();
-            levelGenMessage_ =
+            levelGenUi_.message =
                 "Made " + id +
                 ": pick the level you like in the assistant's sheets (1-9 or the arrows, then Enter); the "
-                "Level generator then shows that seed.";
-            levelGenMessageBad_ = false;
+                "Level generator section then shows that seed.";
+            levelGenUi_.messageBad = false;
             if (!id.empty()) open_review(id);
         }
         changed = true;
@@ -501,27 +501,27 @@ void Editor::review_finish_pick(const ChildCommandOutcome& done) {
     notify(review_.pickMessage);
     // A sheet of level seeds: the Level generator shows the picked level (its sample, size, options and seed).
     if (sheet.kind == "levelSeeds") {
-        LevelGenOptions o = levelGenOpt_;
+        LevelGenOptions o = levelGenUi_.options;
         if (review_level_options_from_pick(res, sheet.meta, o)) {
             const bool sampleChanged =
-                o.sampleFile != levelGenOpt_.sampleFile || o.sampleEntity != levelGenOpt_.sampleEntity;
+                o.sampleFile != levelGenUi_.options.sampleFile || o.sampleEntity != levelGenUi_.options.sampleEntity;
             const LevelGenCaller call = level_gen_caller();
             if (sampleChanged)
-                levelGen_.clear(call);
-            else if (levelGen_.running())
-                levelGen_.cancel(call);
-            levelGenOpt_ = o;
-            levelGenSampleStale_ = true;
-            showLevelGen_ = true;
-            levelGen_.start(levelGenOpt_, call);
-            levelGenMessage_ = std::format("Seed {} from {} (#{}).", static_cast<long long>(o.seed), sheet.id, n);
-            levelGenMessageBad_ = false;
+                levelGenUi_.session.clear(call);
+            else if (levelGenUi_.session.running())
+                levelGenUi_.session.cancel(call);
+            levelGenUi_.options = o;
+            levelGenUi_.sampleStale = true;
+            open_level_section("levelGen");
+            levelGenUi_.session.start(levelGenUi_.options, call);
+            levelGenUi_.message = std::format("Seed {} from {} (#{}).", static_cast<long long>(o.seed), sheet.id, n);
+            levelGenUi_.messageBad = false;
             const auto scene = sheet.meta.find("sampleScene");
             if (o.sampleFile.empty() && scene != sheet.meta.end() && scene->is_string() &&
                 fs::normalize(scene->get<std::string>()) != fs::normalize(scenePath_)) {
-                levelGenMessage_ += " Its sample '" + o.sampleEntity + "' is in " + scene->get<std::string>() +
-                                    ": open that scene to generate it here.";
-                levelGenMessageBad_ = true;
+                levelGenUi_.message += " Its sample '" + o.sampleEntity + "' is in " + scene->get<std::string>() +
+                                       ": open that scene to generate it here.";
+                levelGenUi_.messageBad = true;
             }
         }
     }
@@ -530,27 +530,28 @@ void Editor::review_finish_pick(const ChildCommandOutcome& done) {
 void Editor::start_level_seeds_sheet() {
     if (!engine_ || reviewSeedsJob_.running()) return;
     std::string scene;
-    if (levelGenOpt_.sampleFile.empty()) {
+    if (levelGenUi_.options.sampleFile.empty()) {
         if (has_unsaved_scene()) {
-            levelGenMessage_ = "Save the scene first: the sheet of seeds is made from the project as saved on disk, "
-                               "and the sample entity is in this scene.";
-            levelGenMessageBad_ = true;
+            levelGenUi_.message = "Save the scene first: the sheet of seeds is made from the project as saved on disk, "
+                                  "and the sample entity is in this scene.";
+            levelGenUi_.messageBad = true;
             return;
         }
         scene = scenePath_;
     }
-    Result<Json> args = review_level_seeds_args(levelGenOpt_, review_.seedsCount, scene);
+    Result<Json> args = review_level_seeds_args(levelGenUi_.options, review_.seedsCount, scene);
     if (!args.ok()) {
-        levelGenMessage_ = args.error().message + (args.error().hint.empty() ? std::string() : " " + args.error().hint);
-        levelGenMessageBad_ = true;
+        levelGenUi_.message =
+            args.error().message + (args.error().hint.empty() ? std::string() : " " + args.error().hint);
+        levelGenUi_.messageBad = true;
         return;
     }
     // In a child process: N levels take seconds, and review.sheet sets the process-wide project root while it works.
     reviewSeedsJob_.start(stdfs::path(projectDir_), "review.sheet", *args, kSeedsTimeoutSeconds);
-    levelGenMessage_ =
+    levelGenUi_.message =
         std::format("Making a sheet of {} seeds from seed {}... it opens in the assistant panel when it is done.",
-                    review_.seedsCount, static_cast<long long>(levelGenOpt_.seed));
-    levelGenMessageBad_ = false;
+                    review_.seedsCount, static_cast<long long>(levelGenUi_.options.seed));
+    levelGenUi_.messageBad = false;
 }
 
 // ------------------------------------------------------------------------------------------------------------------ view --

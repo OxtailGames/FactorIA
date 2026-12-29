@@ -19,7 +19,7 @@ wall gets red light on its red side.
 2. Bake: `lightmap.bake` (or **Panels > Lightmap > Start**). The probes are baked by the same job as the pages, in their own phase
    `probes` (progress and Cancel work as for the pages), and written to `<name>.lightmap.<hash>.probes` next to them; the manifest lists
    the file in its `probes` key (`file`, `count`, `invalid`). A scene with a `LightProbeGroup` and no mesh to light is still a valid bake.
-   The result, `lightmap.bake_status` and the Lightmap window say how many probes there are and how many are `invalid`.
+   The result, `lightmap.bake_status` and the Lightmap section say how many probes there are and how many are `invalid`.
 3. Nothing else: the manifest is already `SceneSettings.lightmaps`. A scene without probes (no group, or never baked) is drawn bit for
    bit as before.
 
@@ -42,8 +42,8 @@ blend with the sky is `coverage`: 1 inside the probes, 0 where none reaches.
 the GPU can draw them (every backend can).
 
 In the editor the probes of a group are small spheres coloured by their baked light (grey before the first bake, or after the group was
-edited), shown by **View button > Show light probes** (the Lightmap window's **Show probes** is the same switch) and `LightProbeGroup.showGizmo` of each
-group. Probes behind the camera are not drawn and at most 2048 are drawn in all, so a big grid thins out; the Lightmap window says how many groups
+edited), shown by **View button > Show light probes** (the Lightmap section's **Show probes** is the same switch) and `LightProbeGroup.showGizmo` of each
+group. Probes behind the camera are not drawn and at most 2048 are drawn in all, so a big grid thins out; the Lightmap section says how many groups
 changed since the bake.
 
 ## Light mode against receiver

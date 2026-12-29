@@ -461,7 +461,7 @@ const Editor::MaterialInfoEntry& Editor::material_info_for(const std::string& pa
 
 void Editor::draw_material_params(Entity e, const Json& cur, const std::string& component,
                                   const std::string& paramsField) {
-    // SceneSettings (the Scene settings panel) belongs to the scene: no entity, no id; scene.set_component takes none.
+    // SceneSettings (the Scene settings section) belongs to the scene: no entity, no id; scene.set_component takes none.
     const bool ofScene = component == "SceneSettings";
     const std::string id = ofScene ? std::string() : world().id_of(e);
     const char* owner = ofScene ? "this scene" : "this entity";

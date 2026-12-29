@@ -16,6 +16,7 @@
 #include "model_paint_tool.h"
 #include "modeler_before_after.h"
 #include "modeler_jobs.h"
+#include "inspector_drawers.h"
 #include "modeler_panel.h"
 #include "painter_pictures.h"
 
@@ -73,6 +74,7 @@ std::string failure(const ChildCommandOutcome& done) {
 struct ModelerDock {
     PainterPictures pictures;  // before the panel: it lets go of its textures when it is destroyed
     std::unique_ptr<ModelPanel> panel;
+    std::unique_ptr<ModelPanel> brush;  // the brush's controls in the Inspector (the Model paint section)
     std::string projectDir;
     bool front = false;
     // what the panel offers, of revision `listedOf` of the Files panel's list
@@ -203,6 +205,25 @@ void Editor::declare_modeler_panel() {
     if (shell_->take_keys("modeler")) d.panel->focus_canvas();
     d.front = true;
     d.panel->declare(shell_->ui(), modeler_host());
+}
+
+void Editor::declare_scene_brush(toolui::Ui& ui, const std::string& document, InspectorHost& inspector) {
+    ModelerDock& d = modeler_dock();
+    if (!d.brush) d.brush = std::make_unique<ModelPanel>(modeler_, d.pictures, false);  // no picture of its own
+    if (!projBrowser_.scanned || projBrowser_.stale) projBrowser_.wanted = true;        // (the stencil's list)
+    ModelPanelHost h;
+    h.paint = [this]() -> ModelPaintTool& { return model_paint_tool(); };
+    h.files = [this]() -> const ModelFileLists& {
+        ModelerDock& dock = modeler_dock();
+        dock.list(projBrowser_);
+        return dock.files;
+    };
+    h.painted = [this](const ModelPaintOutcome& out) { model_paint_outcome(out); };
+    h.editing = [this] { return play_ == PlayState::Edit; };
+    h.baking = [this] { return modeler_baking(); };
+    h.dropper = color_dropper();
+    d.brush->declare_paint(ui, h, document);
+    for (const auto& [name, node] : d.brush->nodes()) inspector.named(name, node, true);
 }
 
 void Editor::update_modeler_panel() {

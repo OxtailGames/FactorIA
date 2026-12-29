@@ -396,6 +396,19 @@ const Json& tool_section_strings() {
         "braking": "Braking distance: {distance} m from {from} km/h",
         "cornering": "Cornering: {value} g",
         "balance": "Balance: {value}"
+    }, "scenepaint": {
+        "title": "Model paint",
+        "about": "Paint on the selected model with a brush in the viewport",
+        "playing": "Stop the game to paint: the brush is off while it runs.",
+        "arm": "Paint in the viewport",
+        "armTip": "The brush takes the mouse on this model. Escape, Play, another tool or another selection give it up.",
+        "texture": "MeshRenderer.texture is set and is drawn instead of the model's: clear it to see the paint.",
+        "material": "MeshRenderer.material is set and may draw instead of the model's textures.",
+        "color": "MeshRenderer.color / tint multiply what is painted.",
+        "flat": "A scale of this entity (or of a parent) is zero: there is nothing to paint on.",
+        "animator": "The brush follows the model's rest pose, not an animated one.",
+        "preparing": "Preparing: reading the meshes of the scene...",
+        "behind": "Under the mouse the model is behind '{name}'."
     }}})json");
     return table;
 }

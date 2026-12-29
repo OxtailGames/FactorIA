@@ -179,6 +179,26 @@ void ModelPanel::open_pair(const ModelPanelHost& host, const std::string& before
 
 // -------------------------------------------------------------------------------------------------------------- frame --
 
+void ModelPanel::refresh_options(const ModelFileLists& files) {
+    if (files.revision != filesRevision_) {
+        filesRevision_ = files.revision;
+        const auto options = [](const std::vector<std::string>& paths) {
+            std::vector<toolui::DropOption> out;
+            out.reserve(paths.size());
+            for (const std::string& rel : paths) {
+                toolui::DropOption o;
+                o.key = rel;
+                o.name = literal_text(rel);
+                out.push_back(std::move(o));
+            }
+            return out;
+        };
+        documentOptions_ = options(files.documents);
+        pictureOptions_ = options(files.pictures);
+        modelOptions_ = options(files.models);
+    }
+}
+
 void ModelPanel::declare(Ui& ui, const ModelPanelHost& host) {
     nodes_.clear();
     if (!host.model) return;
@@ -215,24 +235,7 @@ void ModelPanel::declare(Ui& ui, const ModelPanelHost& host) {
     sideWidth_ = width > 0.0f ? std::round(std::clamp(width * (narrow_ ? 0.5f : 0.32f), 240.0f, 320.0f)) : 320.0f;
     ui.open("model", root);
     ui.edit_target(m.path() + "#" + std::to_string(serial_));
-    const ModelFileLists& files = host.files();
-    if (files.revision != filesRevision_) {
-        filesRevision_ = files.revision;
-        const auto options = [](const std::vector<std::string>& paths) {
-            std::vector<toolui::DropOption> out;
-            out.reserve(paths.size());
-            for (const std::string& rel : paths) {
-                toolui::DropOption o;
-                o.key = rel;
-                o.name = literal_text(rel);
-                out.push_back(std::move(o));
-            }
-            return out;
-        };
-        documentOptions_ = options(files.documents);
-        pictureOptions_ = options(files.pictures);
-        modelOptions_ = options(files.models);
-    }
+    refresh_options(host.files());
     toolbar(ui, host);
     tree_bar(ui, host);
 

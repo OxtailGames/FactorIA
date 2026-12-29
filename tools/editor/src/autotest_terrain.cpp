@@ -403,14 +403,14 @@ void Editor::at_section_T3(AtScript& at) {
     step(3, [this] {
         inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE);
         at_check(!terrain_tool_active() && selected_id() == "t3_ground", "Esc with no stroke gives the tool up");
-        // the switch of a tool whose panel is closed: arming another tool leaves it as it is
+        // one tool of the viewport at a time: the brush of the World Map section gives way too
         worldMap_.paint3d = true;
+        worldMap_.armedFor = selected_id();
         open_panel("terrainTool");  // what the menu entry, the command palette and the quick open call
+        at_check(!worldMap_.paint3d, "arming the Terrain tool takes the viewport from the World Map brush");
     });
     step(3, [this] {
         at_check(terrain_.mode == TerrainMode::Holes, "Terrain tool arms the mode it was on last");
-        at_check(worldMap_.paint3d, "...and leaves the switch of the tool that is closed");
-        worldMap_.paint3d = false;
         showInspector_ = false;  // its tab closed
         wake_in(0.0, "panels");
     });

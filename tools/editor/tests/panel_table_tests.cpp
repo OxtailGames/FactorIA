@@ -11,8 +11,14 @@
 #include <string_view>
 
 #include "fa/core/fs.h"
+#include "fa/toolui/text.h"
+#include "cells_ui.h"
+#include "level_gen_ui.h"
 #include "fa_test_paths.h"
+#include "level_sections.h"
+#include "postfx_ui.h"
 #include "shell.h"
+#include "world_map_ui.h"
 
 using namespace fa;
 using namespace fa::editor;
@@ -35,36 +41,12 @@ constexpr const char* kHelp = "Help";
 
 // Where each panel of the dock goes, by its id.
 const std::map<std::string, std::string> kPanelPlaces = {
-    {"viewport", kAlways},
-    {"hierarchy", kAlways},
-    {"inspector", kAlways},
-    {"console", kAlways},
-    {"project", kAlways},
-    {"ai", kAlways},
-    {"image", kWithFile},
-    {"vector", kWithFile},
-    {"sound", kWithFile},
-    {"music", kWithFile},
-    {"particle", kWithFile},
-    {"graph", kWithFile},
-    {"table", kWithFile},
-    {"dialogue", kWithFile},
-    {"modeler", kWithFile},
-    {"voxel", kWithFile},
-    {"level", kWithFile},
-    {"animation", kWithFile},
-    {"timeline", kWithFile},
-    {"profiler", kPublish},
-    {"devices", kPublish},
-    {"worldMap", "right panel, with the selection"},
-    {"levelGen", "right panel, with the selection"},
-    {"scenePaint", "right panel, with the selection"},
-    {"cells", "right panel, with the selection"},
-    {"postFx", "right panel, with the selection"},
-    {"sceneSettings", "right panel, on the level's name"},
-    {"lightmap", "right panel, on the level's name"},
-    {"settings", kSettings},
-    {"feedback", kHelp},
+    {"viewport", kAlways}, {"hierarchy", kAlways},   {"inspector", kAlways},  {"console", kAlways},
+    {"project", kAlways},  {"ai", kAlways},          {"image", kWithFile},    {"vector", kWithFile},
+    {"sound", kWithFile},  {"music", kWithFile},     {"particle", kWithFile}, {"graph", kWithFile},
+    {"table", kWithFile},  {"dialogue", kWithFile},  {"modeler", kWithFile},  {"voxel", kWithFile},
+    {"level", kWithFile},  {"animation", kWithFile}, {"timeline", kWithFile}, {"profiler", kPublish},
+    {"devices", kPublish}, {"settings", kSettings},  {"feedback", kHelp},
 };
 
 // The windows that are not panels of the dock. `source`: the file that opens it.
@@ -102,6 +84,13 @@ const Loose kLoose[] = {
     {"Vehicle tool", "vehicle_section.cpp", "toolkit view", "Inspector"},
     {"Soft body tool", "soft_body_section.cpp", "toolkit view", "Inspector"},
     {"Dress-up", "dressup_section.cpp", "toolkit view", "Inspector"},
+    {"Scene settings", "scene_settings_panel.cpp", "toolkit view", "right panel, on the level's name"},
+    {"Lightmap", "lightmap_panel.cpp", "toolkit view", "right panel, on the level's name"},
+    {"Post-processing", "postfx_panel.cpp", "toolkit view", "right panel, with the selection"},
+    {"Cells", "cells_panel.cpp", "toolkit view", "right panel, with the selection"},
+    {"Level generator", "level_gen_panel.cpp", "toolkit view", "right panel, with the selection"},
+    {"Model paint", "scene_paint_section.cpp", "toolkit view", "right panel, with the selection"},
+    {"World Map", "world_map_section.cpp", "toolkit view", "right panel, with the selection"},
 };
 
 // How many times each file calls ImGui::Begin: the windows above, the notices, the one-asset tickets of Engine Feedback,
@@ -171,4 +160,17 @@ TEST_CASE("editor: docs/design/TOOLUI.md lists every panel and window as they ar
     CHECK_MESSAGE(doc.find(table) != std::string::npos,
                   "docs/design/TOOLUI.md, \"Panels and windows\", must hold this:\n\n"
                       << table);
+}
+
+TEST_CASE("editor: the level's sections have their names") {
+    toolui::Strings strings;
+    REQUIRE(strings.add("en", level_section_strings(), "tools/editor/src/level_sections.cpp"));
+    REQUIRE(strings.add("en", postfx_strings(), "tools/editor/src/postfx_panel.cpp"));
+    REQUIRE(strings.add("en", cells_strings(), "tools/editor/src/cells_panel.cpp"));
+    REQUIRE(strings.add("en", level_gen_strings(), "tools/editor/src/level_gen_panel.cpp"));
+    REQUIRE(strings.add("en", world_map_strings(), "tools/editor/src/world_map_section.cpp"));
+    for (const LevelSectionEntry& entry : level_section_entries()) {
+        CHECK_MESSAGE(strings.has(entry.name.key()), entry.id);
+        CHECK_MESSAGE(strings.has(entry.about.key()), entry.id);
+    }
 }

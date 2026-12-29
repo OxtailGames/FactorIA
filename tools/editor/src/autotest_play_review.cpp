@@ -11,6 +11,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <atomic>
 #include <thread>
 
@@ -63,13 +64,13 @@ void Editor::at_section_R3(AtScript& at) {
             step(1, [this] {
                 atWaitCount_ = 0;
                 atWaitUntil_ = [this] {
-                    return levelGen_.state() == LevelGenSession::State::Ready ||
-                           levelGen_.state() == LevelGenSession::State::Failed;
+                    return levelGenUi_.session.state() == LevelGenSession::State::Ready ||
+                           levelGenUi_.session.state() == LevelGenSession::State::Failed;
                 };
             });
             step(1, [this] {
-                at_check(levelGen_.state() == LevelGenSession::State::Ready,
-                         "the generation ended with a level (" + levelGen_.error() + ")");
+                at_check(levelGenUi_.session.state() == LevelGenSession::State::Ready,
+                         "the generation ended with a level (" + levelGenUi_.session.error() + ")");
             });
         };
         step(2, [this] {
@@ -81,56 +82,71 @@ void Editor::at_section_R3(AtScript& at) {
         });
         open_panel_by_name("Level generator");
         step(4, [this] {
-            at_check(showLevelGen_, "Panels > Level generator shows the Level generator window");
-            pendingFocus_ = "Level generator";
-            levelGenKeepName_ = "at_generated";
-            levelGenSavePath_ = "levels/at-generated.json";
-            levelGenOpt_.width = 20;
-            levelGenOpt_.height = 12;
-            levelGenOpt_.seed = 1;
-            levelGenOpt_.n = 2;
+            at_check(levelGenUi_.sectionOpen && level_selected(),
+                     "Panels > Level generator opens the section of the level's row");
+            pendingFocus_ = "Inspector";
+            levelGenUi_.keepName = "at_generated";
+            levelGenUi_.savePath = "levels/at-generated.json";
+            levelGenUi_.options.width = 20;
+            levelGenUi_.options.height = 12;
+            levelGenUi_.options.seed = 1;
+            levelGenUi_.options.n = 2;
             select_id("at_sample");
         });
-        // The checks below look at the whole window at once: on a small display the person maximizes the panel.
-        step(3, [this] { shell_->layout().maximize("levelGen"); });
+        // A long section: on a small display the person maximizes the Inspector and scrolls.
+        step(3, [this] { shell_->layout().maximize("inspector"); });
+        scroll_to("levelgen:use-selected", "Inspector");
         step(3, [this] {
             at_check(at_enabled("levelgen:use-selected") && at_shown("levelgen:use-selected"),
                      "the sample button is on and on screen with a Tilemap selected");
         });
         click("levelgen:use-selected");
         step(3, [this] {
-            at_check(levelGenOpt_.sampleEntity == "at_sample",
-                     "Use the selected Tilemap makes the selected level the sample (" + levelGenOpt_.sampleEntity +
-                         ")");
+            at_check(levelGenUi_.options.sampleEntity == "at_sample",
+                     "Use the selected Tilemap makes the selected level the sample (" +
+                         levelGenUi_.options.sampleEntity + ")");
         });
+        scroll_to("levelgen:generate", "Inspector");
         click("levelgen:generate");
         wait_ready();
+        scroll_to("levelgen:preview", "Inspector");
         step(3, [this, ps] {
-            const LevelGenPreview& p = levelGen_.preview();
+            const LevelGenPreview& p = levelGenUi_.session.preview();
             at_check(p.valid && p.width == 20 && p.height == 12 && p.rows.size() == 12,
                      "Generate fills the preview: a 20 x 12 level");
             at_check(p.cells.size() == 240, "...with a table of its 240 cells, built once when the generation ended");
-            at_check(p.seed == 1, "...for the seed in the window");
+            at_check(p.seed == 1, "...for the seed in the section");
             ps->first = p.rows;
             ps->firstSeed = p.seed;
-            at_check(at_shown("levelgen:stats") && at_shown("levelgen:preview"),
-                     "...the numbers and the plan are on screen");
+            at_check(at_shown("levelgen:preview") && levelGenUi_.picture.view != 0,
+                     "...the plan is on screen, drawn from one picture");
         });
         snap("editor_level_generator.png");
+        // Still: with a level shown and nothing changing, neither the section nor its picture is made again.
+        auto seen = std::make_shared<std::pair<std::size_t, std::uint64_t>>();
+        step(30, [this, seen] { *seen = {levelGenUi_.shown, static_cast<std::uint64_t>(levelGenUi_.picture.view)}; });
+        step(60, [this, seen] {
+            at_check(levelGenUi_.shown == seen->first && levelGenUi_.picture.view == seen->second,
+                     "with a level shown and nothing changing, the section finds nothing to build again");
+        });
+        scroll_to("levelgen:next", "Inspector");
         click("levelgen:next");
         wait_ready();
         step(3, [this] {
-            at_check(levelGenOpt_.seed == 2 && levelGen_.preview().seed == 2,
+            at_check(levelGenUi_.options.seed == 2 && levelGenUi_.session.preview().seed == 2,
                      "Next seed generates the level of seed 2 at once");
-            at_check(levelGen_.tries().size() >= 2, "...and the history keeps both seeds");
+            at_check(levelGenUi_.session.tries().size() >= 2, "...and the history keeps both seeds");
         });
+        scroll_to("levelgen:prev", "Inspector");
         click("levelgen:prev");
         wait_ready();
         step(3, [this, ps] {
-            at_check(levelGen_.preview().seed == ps->firstSeed && levelGen_.preview().rows == ps->first,
+            at_check(levelGenUi_.session.preview().seed == ps->firstSeed &&
+                         levelGenUi_.session.preview().rows == ps->first,
                      "Previous seed brings the first level back, row by row");
             ps->undo = undo_depth();
         });
+        scroll_to("levelgen:keep", "Inspector");
         click("levelgen:keep");
         step(4, [this, ps] {
             Entity kept = world().find_by_id("at_generated");
@@ -142,6 +158,7 @@ void Editor::at_section_R3(AtScript& at) {
             at_check(undo_depth() == ps->undo + 1 && dirty(), "...as one undo step, and the scene is marked changed");
             at_check(selected_id() == "at_generated", "...selected");
         });
+        scroll_to("levelgen:save", "Inspector");
         click("levelgen:save");
         step(4, [this, project_file, ps] {
             ps->saved = read_file(project_file("levels/at-generated.json"));
@@ -149,16 +166,21 @@ void Editor::at_section_R3(AtScript& at) {
             const Json doc = parsed.ok() ? parsed.value() : Json();
             at_check(doc.is_object() && doc.contains("rows") && doc["rows"].size() == 12 && doc.contains("legend"),
                      "Save level file writes the rows and the legend to levels/at-generated.json");
-            at_check(!levelGenMessageBad_ && levelGenMessage_.find("at-generated.json") != std::string::npos,
+            at_check(!levelGenUi_.messageBad && levelGenUi_.message.find("at-generated.json") != std::string::npos,
                      "...and says so");
             at_check(!at_shown("levelgen:replace"), "...a new file is written without asking");
             undo();
             at_check(world().find_by_id("at_generated").is_null(), "Ctrl+Z takes the kept level away");
         });
+        // The undo took the selected entity away, and its section with it: the person opens the generator again.
+        open_panel_by_name("Level generator");
+        step(3, [this] { shell_->layout().maximize("inspector"); });
         // The file exists now: Save asks before it replaces it.
+        scroll_to("levelgen:next", "Inspector");
         click("levelgen:next");
         wait_ready();
         step(3, [] {});
+        scroll_to("levelgen:save", "Inspector");
         click("levelgen:save");
         step(4, [this, project_file, ps] {
             at_check(at_shown("levelgen:replace") && at_shown("levelgen:replace-cancel"),
@@ -172,6 +194,7 @@ void Editor::at_section_R3(AtScript& at) {
             at_check(read_file(project_file("levels/at-generated.json")) == ps->saved,
                      "...and leaves the file as it was");
         });
+        scroll_to("levelgen:save", "Inspector");
         click("levelgen:save");
         step(4, [this] { at_check(at_shown("levelgen:replace"), "Save asks again"); });
         click("levelgen:replace");
@@ -180,16 +203,16 @@ void Editor::at_section_R3(AtScript& at) {
             at_check(now != ps->saved, "Replace writes the new level over the file");
             Result<Json> parsed = parse_json(now, "levels/at-generated.json");
             at_check(parsed.ok() && parsed.value().contains("rows") &&
-                         parsed.value()["rows"] == Json(levelGen_.preview().rows),
-                     "...the rows shown in the window");
-            at_check(!levelGenMessageBad_ && levelGenMessage_.find("Wrote") == 0, "...and says so");
+                         parsed.value()["rows"] == Json(levelGenUi_.session.preview().rows),
+                     "...the rows shown in the section");
+            at_check(!levelGenUi_.messageBad && levelGenUi_.message.find("Wrote") == 0, "...and says so");
             at_check(!at_shown("levelgen:replace"), "...and the popup is gone");
         });
         // ---- leave the editor as the other sections expect it
         step(2, [this, project_file] {
             shell_->layout().restore();
-            showLevelGen_ = false;
-            levelGen_.clear(level_gen_caller());
+            levelGenUi_.session.clear(level_gen_caller());
+            levelGenUi_.sectionOpen = false;
             std::error_code ec;
             stdfs::remove(project_file("levels/at-generated.json"), ec);
         });
@@ -1112,22 +1135,22 @@ void Editor::at_section_R4(AtScript& at) {
             write_file(
                 project_file("levels/at_review_sample.json"),
                 R"({"rows":["............","..####..##..","..#..#..##..","..#..#......","..####..#...","..........#.","....#.......","............"],"legend":{"#":0}})");
-            showLevelGen_ = true;
-            levelGenOpt_ = LevelGenOptions{};
-            levelGenOpt_.sampleFile = "levels/at_review_sample.json";
-            levelGenOpt_.width = 16;
-            levelGenOpt_.height = 10;
-            levelGenOpt_.n = 2;
-            levelGenOpt_.seed = 5;
+            levelGenUi_.options = LevelGenOptions{};
+            levelGenUi_.options.sampleFile = "levels/at_review_sample.json";
+            levelGenUi_.options.width = 16;
+            levelGenUi_.options.height = 10;
+            levelGenUi_.options.n = 2;
+            levelGenUi_.options.seed = 5;
             review_.seedsCount = 3;
             review_.show = false;  // the new sheet shows the sheets again
-            focus_window("Level generator");
+            open_level_section("levelGen");
         });
-        // The panel has its place a frame after it opens: under the Inspector of a small display its buttons are below.
-        step(3, [this] { shell_->layout().maximize("levelGen"); });
+        // Under a small display's Inspector the buttons are below: the person maximizes it.
+        step(3, [this] { shell_->layout().maximize("inspector"); });
+        scroll_to("levelgen:seeds-sheet", "Inspector");
         step(3, [this] {
             at_check(at_shown("levelgen:seeds-sheet") && at_enabled("levelgen:seeds-sheet"),
-                     "the Level generator has a Sheet of seeds button");
+                     "the Level generator section has a Sheet of seeds button");
         });
         click("levelgen:seeds-sheet");
         wait_for([this] { return !reviewSeedsJob_.running(); },
@@ -1136,11 +1159,11 @@ void Editor::at_section_R4(AtScript& at) {
             if (!rv->exe) {
                 atLog_.push_back("NOTE no factoria next to the editor and no FA_FACTORIA_EXE: the sheet of seeds' "
                                  "error path was tested instead");
-                at_check(levelGenMessageBad_ && levelGenMessage_.find("not found") != std::string::npos,
+                at_check(levelGenUi_.messageBad && levelGenUi_.message.find("not found") != std::string::npos,
                          "with no factoria tool the button says what is missing");
                 return;
             }
-            at_check(!levelGenMessageBad_, "the sheet of seeds was made (" + levelGenMessage_ + ")");
+            at_check(!levelGenUi_.messageBad, "the sheet of seeds was made (" + levelGenUi_.message + ")");
             rv->seedsSheet = review_.sheetId;
         });
         wait_for([this, rv] {
@@ -1180,19 +1203,20 @@ void Editor::at_section_R4(AtScript& at) {
                 if (!rv->exe) return true;
                 if (reviewPickJob_.running() || review_.pickSheet || review_.pickPending)
                     return false;  // the pick runs in a child factoria
-                return levelGen_.state() == LevelGenSession::State::Ready ||
-                       levelGen_.state() == LevelGenSession::State::Failed || review_.pickBad;
+                return levelGenUi_.session.state() == LevelGenSession::State::Ready ||
+                       levelGenUi_.session.state() == LevelGenSession::State::Failed || review_.pickBad;
             },
             2);
         step(3, [this, rv] {
             if (!rv->exe) return;
             at_check(!review_.pickBad, "the level is picked (" + review_.pickMessage + ")");
-            at_check(levelGenOpt_.seed == 6 && levelGenOpt_.sampleFile == "levels/at_review_sample.json" &&
-                         levelGenOpt_.width == 16,
+            at_check(levelGenUi_.options.seed == 6 &&
+                         levelGenUi_.options.sampleFile == "levels/at_review_sample.json" &&
+                         levelGenUi_.options.width == 16,
                      "...the Level generator takes its seed (6), sample and size");
-            at_check(showLevelGen_ && levelGen_.state() == LevelGenSession::State::Ready &&
-                         levelGen_.preview().seed == 6,
-                     "...and shows that level (" + levelGen_.error() + ")");
+            at_check(levelGenUi_.sectionOpen && levelGenUi_.session.state() == LevelGenSession::State::Ready &&
+                         levelGenUi_.session.preview().seed == 6,
+                     "...and shows that level (" + levelGenUi_.session.error() + ")");
             shell_->layout().restore();
         });
         // ---- a sheet of asset candidates: assets.generate_image with count 2 and the offline fake provider, called through a run's proxy
@@ -1289,8 +1313,8 @@ void Editor::at_section_R4(AtScript& at) {
         // ---- leave the editor as the other sections expect it
         step(2, [this, rv, project_file] {
             reset_review_state();
-            showLevelGen_ = false;
-            levelGen_.clear(level_gen_caller());
+            levelGenUi_.session.clear(level_gen_caller());
+            levelGenUi_.sectionOpen = false;
             std::error_code ec;
             stdfs::remove_all(stdfs::path(project_file(".factoria/review")), ec);
             for (int i = 1; i <= 4; ++i)

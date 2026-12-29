@@ -333,9 +333,8 @@ void Editor::at_build_tools_script() {
             tilemap_ = TilemapUi{};    // the tilemap tool is not carried over either
             spline_ = SplineUi{};      // section SP: the spline tool is not carried over
             softTool_ = SoftBodyUi{};  // section SB: the soft body tool is not carried over
-            worldMap_ = WorldMapUi{};  // section WM: the World Map panel is not carried over
-            showWorldMap_ = false;
-            voxel_forget_panel();  // the Voxel panel's document and stroke are not carried over
+            worldMap_ = WorldMapUi{};  // section WM: the World Map is not carried over
+            voxel_forget_panel();      // the Voxel panel's document and stroke are not carried over
             showVoxel_ = false;
             level_forget_panel();  // the Blockout panel's document is not carried over
             showLevel_ = false;
@@ -346,27 +345,21 @@ void Editor::at_build_tools_script() {
             graph_close_document();  // section G3: the Graph panel, its material and its preview are not carried over
             graph_release_textures();
             showGraph_ = false;
-            showSceneSettings_ = false;  // section Q3: the Scene settings panel is not carried over
-            showSettings_ = false;       // section Q4: the Settings window is not carried over
+            levelAt_.reset();       // section Q3: the level is not left selected
+            showSettings_ = false;  // section Q4: the Settings window is not carried over
             lightmap_cancel();
             lightmap_ = LightmapUi{};  // section L4: the Lightmap panel and its job are not carried over
-            showLightmap_ = false;
-            cells_.reset();  // section W2: the Cells panel and its loaded cells are not carried over
+            cells_.reset();            // section W2: the Cells section and its loaded cells are not carried over
             cellsUi_ = CellsUi{};
-            showCells_ = false;
             reset_ai_memory_state();  // section M7: the Memory window and its Tidy are not carried over
             reset_auto_play_state();  // section S3: the Play sessions window, its list and a run still going are not carried over
             reset_review_state();  // section R4: the review sheets view, its sheet, its pictures and a sheet of seeds still being made are not carried over
-            showPostFx_ =
-                false;  // section G2: the Post-processing panel, its target and its A/B switch are not carried over
-            postfx_release();
+            postfx_release();  // section G2: the Post-processing section, its target and A/B switch are not carried over
             postFx_ = PostFxUi{};
-            showLevelGen_ =
-                false;  // section R3: the Level generator window, its sample, its preview and its history are not carried over
-            levelGen_.clear(level_gen_caller());
-            levelGenOpt_ = LevelGenOptions{};
-            levelGenMessage_.clear();
-            levelGenSelId_.clear();
+            levelGenUi_.session.clear(
+                level_gen_caller());  // section R3: the Level generator section is not carried over
+            level_gen_drop_picture();
+            levelGenUi_ = LevelGenUi{};
             sound_close_document();  // section K3: the Sound panel, its sound and its playback are not carried over
             sound_release();
             sound_ = SoundUi{};

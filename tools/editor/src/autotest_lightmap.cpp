@@ -35,21 +35,21 @@ void Editor::at_section_L4(AtScript& at) {
     auto depth0 = std::make_shared<std::size_t>(0);
     step(2, [this, depth0] {
         stop();
-        showLightmap_ = false;
+        levelAt_.reset();
         lightmap_ = LightmapUi{};
         *depth0 = undo_depth();
         remove_lightmap_files(projectDir_);
     });
     open_panel_by_name("Lightmap");
     step(4, [this] {
-        at_check(showLightmap_, "Panels > Lightmap shows the Lightmap panel");
-        pendingFocus_ = "Lightmap";
+        at_check(level_selected(), "Panels > Lightmap selects the level and shows its section");
+        pendingFocus_ = "Inspector";
     });
     step(4, [this] {
-        at_check(at_visible("lm:start") && at_visible("lm:tpm"), "the panel lists the options and a Start button");
+        at_check(at_visible("lm:start") && at_visible("lm:tpm"), "the section lists the options and a Start button");
         at_check(at_enabled("lm:start") && !at_enabled("lm:cancel"),
                  "Start is enabled and Cancel is not while nothing runs");
-        pendingFocus_ = "Lightmap";
+        pendingFocus_ = "Inspector";
     });
 
     // The fixture scene is 2D: there is nothing to light, and the panel says what to add instead of starting a job.
@@ -60,7 +60,7 @@ void Editor::at_section_L4(AtScript& at) {
                  "...and the panel says why: " + lightmap_.error);
         at_check(!lightmap_.hint.empty() && at_visible("lm:error"), "...with a hint, drawn in the panel");
         at_check(undo_depth() == *depth0, "...and changes nothing");
-        pendingFocus_ = "Lightmap";
+        pendingFocus_ = "Inspector";
     });
 
     // A floor, a box and a baked sun; options far too heavy to finish, so Cancel has something to stop.
@@ -79,7 +79,7 @@ void Editor::at_section_L4(AtScript& at) {
         lightmap_.samples = 1024;
         lightmap_.shadowSamples = 64;
         lightmap_.pageSizeIndex = 3;
-        pendingFocus_ = "Lightmap";
+        pendingFocus_ = "Inspector";
     });
     click("lm:start");
     step(8, [this] {
@@ -88,7 +88,7 @@ void Editor::at_section_L4(AtScript& at) {
         at_check(at_visible("lm:progress"), "...with a progress bar");
         at_check(!at_enabled("lm:start") && at_enabled("lm:cancel"),
                  "...Start is disabled while it runs and Cancel is enabled");
-        pendingFocus_ = "Lightmap";
+        pendingFocus_ = "Inspector";
     });
     snap("editor_lightmap.png");
     click("lm:cancel");
@@ -105,7 +105,7 @@ void Editor::at_section_L4(AtScript& at) {
         at_check(world().settings().lightmaps.empty() && undo_depth() == *depth0,
                  "...and the scene settings did not change");
         at_check(at_enabled("lm:start") && !at_enabled("lm:cancel"), "...and Start is enabled again");
-        pendingFocus_ = "Lightmap";
+        pendingFocus_ = "Inspector";
     });
 
     // A small bake to the end.
@@ -120,7 +120,7 @@ void Editor::at_section_L4(AtScript& at) {
         lightmap_.samples = 16;
         lightmap_.shadowSamples = 4;
         lightmap_.pageSizeIndex = 1;
-        pendingFocus_ = "Lightmap";
+        pendingFocus_ = "Inspector";
     });
     click("lm:start");
     step(1, [this] {
@@ -143,14 +143,14 @@ void Editor::at_section_L4(AtScript& at) {
         at_check(world().settings().lightmaps == "scenes/main.lightmap.json",
                  "...and SceneSettings.lightmaps names it (" + world().settings().lightmaps + ")");
         at_check(undo_depth() == *depth0 + 1, "...as one undo step");
-        pendingFocus_ = "Lightmap";
+        pendingFocus_ = "Inspector";
     });
     step(3, [this] { undo(); });
     step(3, [this, depth0] {
         at_check(world().settings().lightmaps.empty() && undo_depth() == *depth0,
                  "Undo takes SceneSettings.lightmaps back");
         remove_lightmap_files(projectDir_);
-        pendingFocus_ = "Lightmap";
+        pendingFocus_ = "Inspector";
     });
 
     // The Device choice. The CPU bake above ran with the default (CPU) and says so; now Auto, then GPU. Whether this machine's GPU traces rays
@@ -168,7 +168,7 @@ void Editor::at_section_L4(AtScript& at) {
                              std::string::npos,
                  "...whose tooltip is the doc string of lightmap.bake_start's `device`");
         lightmap_.deviceIndex = 2;  // Auto
-        pendingFocus_ = "Lightmap";
+        pendingFocus_ = "Inspector";
     });
     click("lm:start");
     step(1, [this] {
@@ -192,13 +192,13 @@ void Editor::at_section_L4(AtScript& at) {
         at_check(manifest_exists() && world().settings().lightmaps == "scenes/main.lightmap.json" &&
                      undo_depth() == *depth0 + 1,
                  "...and the scene uses it as one undo step");
-        pendingFocus_ = "Lightmap";
+        pendingFocus_ = "Inspector";
     });
     step(3, [this] {
         undo();
         remove_lightmap_files(projectDir_);
         lightmap_.deviceIndex = 1;  // GPU
-        pendingFocus_ = "Lightmap";
+        pendingFocus_ = "Inspector";
     });
     click("lm:start");
     step(1, [this] {
@@ -223,14 +223,14 @@ void Editor::at_section_L4(AtScript& at) {
                      "...and changes nothing");
         }
         lightmap_.deviceIndex = 0;
-        pendingFocus_ = "Lightmap";
+        pendingFocus_ = "Inspector";
     });
     step(3, [this, depth0] {
         at_check(world().settings().lightmaps.empty() && undo_depth() == *depth0, "the scene is back as it was");
-        showLightmap_ = false;
+        levelAt_.reset();
         remove_lightmap_files(projectDir_);
     });
-    step(3, [this] { at_check(!at_visible("lm:start"), "closing the panel removes it"); });
+    step(3, [this] { at_check(!at_visible("lm:start"), "leaving the level removes it"); });
 }
 
 }  // namespace fa::editor

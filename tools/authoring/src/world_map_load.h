@@ -1,4 +1,4 @@
-// Shared by the commands that read a painted map (terrain.from_map, tilemap.from_map, M112; the World Map panel of the editor reuses
+// Shared by the commands that read a painted map (terrain.from_map, tilemap.from_map, M112; the World Map section of the editor reuses
 // the sculpt helper): read a gray PNG as a WorldGrid, resample a grid, load a biomes file or the default set, read the arguments that
 // name project paths, and add the hand-sculpt layer to a heightfield. Nothing here touches a World or a terrain.
 #pragma once

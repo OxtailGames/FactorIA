@@ -1,4 +1,4 @@
-// The Terrain, Foliage, Tilemap, Spline, Bone, Vehicle and Soft body sections of the Inspector built headless with a
+// The Terrain, Foliage, Tilemap, Spline, Bone, Vehicle, Soft body and Model paint sections of the Inspector built headless with a
 // fake host: a still one asks for no frame, a narrow one cuts no control, the modes and Clear reach the host, and the tileset palette draws the tiles in
 // view, picks by click and drag, zooms with Ctrl and the wheel and takes the height its grip is dragged to.
 #include <doctest.h>
@@ -23,7 +23,9 @@
 #include "fa/scene/vehicle.h"
 #include "fa/scene/world.h"
 #include "foliage_section.h"
+#include "level_sections.h"
 #include "shell.h"
+#include "scene_paint_section.h"
 #include "soft_body_section.h"
 #include "spline_section.h"
 #include "terrain_section.h"
@@ -47,6 +49,8 @@ using fa::editor::FoliageHost;
 using fa::editor::FoliageMode;
 using fa::editor::FoliageSection;
 using fa::editor::FoliageUi;
+using fa::editor::ScenePaintHost;
+using fa::editor::ScenePaintSection;
 using fa::editor::SoftBodyHost;
 using fa::editor::SoftBodySection;
 using fa::editor::SoftBodyUi;
@@ -464,6 +468,42 @@ struct Vehicles {
 };
 
 }  // namespace
+
+TEST_CASE("the level's row: a press and Down reach the host, it shows the unsaved mark and still asks for no frame") {
+    Window w;
+    std::string node;
+    bool unsaved = false, selected = false;
+    int presses = 0, downs = 0;
+    w.body = [&](toolui::Ui& ui) {
+        const fa::editor::LevelRowResult r = fa::editor::level_row(ui, "arena", unsaved, selected);
+        node = r.node;
+        presses += r.pressed ? 1 : 0;
+        downs += r.down ? 1 : 0;
+        w.names["level"] = r.node;
+    };
+    w.settle();
+    REQUIRE(w.node("level"));
+    CHECK(w.node("level")->role == toolui::Role::TreeItem);
+    CHECK(w.node("level")->name == "arena");
+    CHECK_FALSE(w.node("level")->selected);
+    CHECK(w.still());
+
+    w.click(w.middle("level"));
+    CHECK(presses == 1);
+    CHECK(w.shell->ui().focus() == node);
+    w.send(InputEvent::key_down(toolui::UiKey::Down));
+    w.send(InputEvent::key_up(toolui::UiKey::Down));
+    CHECK(downs == 1);
+    w.send(InputEvent::key_down(toolui::UiKey::Enter));
+    w.send(InputEvent::key_up(toolui::UiKey::Enter));
+    CHECK(presses == 2);
+    unsaved = selected = true;
+    w.shell->ui().invalidate();
+    w.settle();
+    CHECK(w.node("level")->name == "arena *");
+    CHECK(w.node("level")->selected);
+    CHECK(w.still());
+}
 
 TEST_CASE("the Terrain section: still, it asks for no frame; a mode reaches the host and nothing is cut at 240 px") {
     Terrain t;
@@ -1070,6 +1110,60 @@ TEST_CASE("the Soft body section: still, it asks for no frame; Delete waits for 
     changed();
     CHECK(w.node("sb:playing"));
     CHECK_FALSE(w.node("sb:edit"));
+}
+
+TEST_CASE("the Model paint section: folded it asks for nothing; armed it shows the brush, still and whole at 240 px") {
+    Window w;
+    ScenePaintSection section;
+    ScenePaintHost host;
+    std::vector<bool> armed;
+    int controls = 0;
+    host.name = "a crate with a rather long name of its own, painted";
+    host.document = "assets/models/a_rather_long_folder_name/a_crate_of_many_planks.model.json";
+    host.notes = {
+        {"texture", toolui::literal_text("MeshRenderer.texture is set and is drawn instead of the model's."), true}};
+    host.setArmed = [&](bool on) {
+        armed.push_back(on);
+        host.armed = on;
+    };
+    host.controls = [&](toolui::Ui&) { ++controls; };
+    host.named = w.named();
+    w.body = [&](toolui::Ui& ui) { section.declare(ui, host); };
+    w.settle();
+    CHECK(w.node("scenepaint:section"));
+    CHECK_FALSE(w.node("scenepaint:paint"));  // folded
+    CHECK(w.still());
+
+    section.open();
+    w.shell->ui().invalidate();
+    w.settle();
+    CHECK(w.node("scenepaint:target"));
+    CHECK(controls == 0);  // the brush's controls come with the arming
+    w.click("scenepaint:paint");
+    w.shell->ui().invalidate();
+    w.settle();
+    CHECK(armed == std::vector<bool>{true});
+    CHECK(controls > 0);
+    CHECK(w.still());
+    w.width = 240.0f;
+    w.shell->ui().invalidate();
+    w.settle();
+    w.check_nothing_cut();
+
+    host.document.clear();
+    host.why = "Nothing made this mesh from a model document. Bake one with model.bake.";
+    w.names.clear();
+    w.shell->ui().invalidate();
+    w.settle();
+    CHECK(w.node("scenepaint:why"));
+    w.check_nothing_cut();
+
+    host.playing = true;
+    w.names.clear();
+    w.shell->ui().invalidate();
+    w.settle();
+    CHECK(w.node("scenepaint:playing"));
+    CHECK_FALSE(w.node("scenepaint:paint"));
 }
 
 namespace {

@@ -3,9 +3,18 @@ panels are on [Editor: panels](EDITOR_PANELS.md).
 
 # Editor: world panels
 
-## Lightmap panel
+## The level's row and its sections
 
-Panels > Lightmap bakes the open scene's lightmaps: the same bake as the `lightmap.bake_start`, `lightmap.bake_status` and
+The first row of the Hierarchy is the level itself: the scene's name, with `*` while it has unsaved changes. It is not
+an entity (no drag, rename, delete or menu, not part of a selection of several) and it is there with an empty scene and
+while a filter is typed. Press it (or press Up on the first entity, or Home) and the entity selection is cleared: the
+Inspector shows the level's two sections, [Scene settings](#scene-settings-section) and
+[Lightmap](#lightmap-section). Selecting an entity leaves it. Down goes back to the first entity. **Panels > Scene
+settings** and **Panels > Lightmap** (and the palette's entries) select that row and scroll to the section.
+
+## Lightmap section
+
+The Lightmap section bakes the open scene's lightmaps: the same bake as the `lightmap.bake_start`, `lightmap.bake_status` and
 `lightmap.bake_cancel` commands (docs/rendering/RENDERING_LIGHTING.md, "Baking"), on a job thread, so the editor keeps
 drawing and you can keep working.
 
@@ -30,14 +39,14 @@ drawing and you can keep working.
   sphere per probe coloured by the light it baked (grey before the first bake or after the group was edited, a red cross
   for a probe inside geometry); `LightProbeGroup.showGizmo` hides one group (docs/rendering/RENDERING_LIGHT_PROBES.md).
   View button > Show light probes is the same switch. At most 2048 probes are drawn in all (a stride over every group, so a big
-  scene shows a sample) and probes behind the camera are not drawn. When groups were edited after the bake, the panel
-  shows an orange line "N light probe groups changed since the last bake" (the same groups are grey in the viewport):
+  scene shows a sample) and probes behind the camera are not drawn. When groups were edited after the bake, the section
+  shows a warning line "N light probe groups changed since the last bake" (the same groups are grey in the viewport):
   bake again to refresh them.
-- **The scene.** The panel starts the bake without `apply` and then sets `SceneSettings.lightmaps` through the editor's
+- **The scene.** The section starts the bake without `apply` and then sets `SceneSettings.lightmaps` through the editor's
   own edit path: one undo step, the scene marked as changed (Save keeps it). It does not set it when another scene was
-  opened meanwhile or the game is running; the panel says so and where the files are.
+  opened meanwhile or the game is running; the section says so and where the files are.
 - **Errors.** A refused start (no mesh to light, a bad option, a manifest outside the project, a bake already running)
-  or a failed one (a file that is open in another program cannot be replaced on Windows) is shown in the panel with what
+  or a failed one (a file that is open in another program cannot be replaced on Windows) is shown in the section with what
   to change; nothing is half written.
 
 ## Terrain tool
@@ -147,45 +156,58 @@ undo step, and what is typed goes to the point and spline it was typed for, even
 accepted. A `Spline.points` list with an entry that has no position, or more than 1024 entries, is not edited here (the
 section says so): fix it in the component's own fields. Agents find the controls by names that start with `spl:`.
 
-## World Map panel
+## World Map section
 
-Panels > World Map paints a world on a picture and builds the terrain from it: you edit a `*.worldmap.json` (elevation, rainfall and a
-hand-sculpt layer) and the target `Terrain` follows, rebuilding only the 128-sample tiles a stroke touched, on a worker. The panel
-has the map (Open, Create, Save), the target terrain, the brush (layer Elevation, Rainfall or Sculpt; tool Raise, Lower, Smooth or
-Set; radius, strength, falloff, amount or value, widgets `wm:*`), a 96 x 96 cell 2D view with rain, biome, river and lake overlays,
-and the status (strokes, undo depth, tiles pending, the last rebuild in milliseconds). Drag in the 2D view to paint, or drag over
-the built terrain in the viewport with "Paint in the viewport" on (the click then paints and does not select; the ring follows the
-mouse; `[` `]` change the radius; Esc takes a stroke back).
+The **World map** section of the Inspector paints a world on a picture and builds the terrain from it: you edit a
+`*.worldmap.json` (elevation, rainfall and a hand-sculpt layer) and the target `Terrain` follows, rebuilding only the
+128-sample tiles a stroke touched, on a worker. It is there for the level's row of the [Hierarchy](../EDITOR.md) and for a
+`Terrain3D` entity, under its components; Panels > World map goes to it and opens it (it starts folded). It has the map
+file (Open, the Maps list, "New map..." with Create, Save), the target terrain (with "Fit the terrain to the map" when its
+size or range does not hold the map), Build with a progress bar and Cancel, the brush (layer Elevation, Rainfall or Sculpt;
+Raise, Lower, Smooth or Set; radius, strength, falloff, amount or value, "Paint in the viewport"), the map itself with rain,
+biome, river and lake overlays, Undo and Redo, the status (strokes, undo depth, tiles pending, the last rebuild in
+milliseconds) and "Generate full world...". Agents find the controls by names that start with `wm:`; Create over existing
+files (`wm:create:replace`) and the Yes of a question (`wm:confirm:yes`) are the person's.
 
+- **Painting.** Drag on the map to paint, or drag over the built terrain in the viewport with "Paint in the viewport" on
+  (the click then paints and does not select; the ring follows the mouse). `[` `]` change the radius, `Shift+[` `Shift+]`
+  the strength, and Escape takes a stroke back. A build turns the viewport brush on; another selection, another viewport
+  tool, Escape, Play or closing the Inspector turn it off.
+- **The map's view.** Ctrl or Cmd with the wheel (or a pinch) zooms, a drag with the middle button or Space pans, Home shows
+  the whole map; the wheel alone scrolls the Inspector. Only the part in view is drawn, in tiles made on a worker.
 - **Undo.** A stroke is one entry of the editor's undo stack: Ctrl+Z restores the painted pixels of the map (the model's own
-  history) and rebuilds the rectangle, so the file you save and the terrain agree. It is not `terrain.undo`, which never reverts the
-  painting. **Build** (replace every height with the map) asks first and is a step of the terrain's own history (Console:
-  `terrain.undo`), not of Ctrl+Z.
-- **Terrain range.** `terrain.create` centres the height range on 0 (about -200..200 for a scale of 400), which cuts a map of 0..400
-  m. The panel warns when the terrain's size or range does not fit the map and "Fit the terrain to the map" sets size,
-  `heightOffset` 0 and `heightScale` in one undo step: what `terrain.from_map` sets, so the panel's heights and the command's
-  are the same bytes (rivers carved by the command aside).
-- **Generate full world** saves the map and runs `terrain.from_map` (asks first): heights, biome paint, rivers, lakes and scatter.
-  Ctrl+Z removes the entities it made; the heights are the terrain's data, taken back with `terrain.undo`.
+  history) and rebuilds the rectangle, so the file you save and the terrain agree. It is not `terrain.undo`, which never
+  reverts the painting. **Build** (replace every height with the map) asks first and is a step of the terrain's own history
+  (Console: `terrain.undo`), not of Ctrl+Z.
+- **Terrain range.** `terrain.create` centres the height range on 0 (about -200..200 for a scale of 400), which cuts a map of
+  0..400 m. The section warns when the terrain's size or range does not fit the map and "Fit the terrain to the map" sets
+  size, `heightOffset` 0 and `heightScale` in one undo step: what `terrain.from_map` sets, so the section's heights and the
+  command's are the same bytes (rivers carved by the command aside).
+- **Generate full world** saves the map and runs `terrain.from_map` (asks first): heights, biome paint, rivers, lakes and
+  scatter. Ctrl+Z removes the entities it made; the heights are the terrain's data, taken back with `terrain.undo`.
 - **Unsaved work.** An unsaved map counts like an unsaved terrain: the quit dialog and a project switch ask about it with the
   rest of the [unsaved work](../EDITOR.md#unsaved-work). Saving from there writes the layers that changed and the document.
 
-The details of the model and the files are in [Big worlds: the world map](../BIG_WORLDS_WORLDMAP.md#the-world-map-panel).
+The details of the model and the files are in [Big worlds: the world map](../BIG_WORLDS_WORLDMAP.md#the-world-map-section).
 
-## Cells panel
+## Cells section
 
-Panels > Cells edits the cells of a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world"). It works
-when the open scene has a `StreamedWorld` whose index can be read, in Edit mode: while the game plays it only says so.
+The **Cells** section of the Inspector edits the cells of a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a
+streamed world"). It is there while the level's row of the [Hierarchy](../EDITOR.md) is selected, and also for the
+`StreamedWorld` entity and for an entity in a loaded cell, under its components; Panels > Cells goes to it and opens it
+(it starts folded). It works when the open scene has a `StreamedWorld` whose index can be read, in Edit mode: while the
+game plays it only says so.
 
 - **Nothing streams in Edit mode.** The engine is paused, so no anchor loads or unloads a cell: a cell is in the scene
   only when you load it, and an edited cell is never lost by the distance to the camera. The editor has no free camera,
   so "around the view" means around the scene's camera (the one the viewport draws through).
 - **The list** shows every loaded cell and the nearest ones of the index (at most 200 rows, nearest first): the cell,
   its state (not loaded, loaded with its entity count, unsaved, "(new)" when Save will add it to the index) and the
-  distance to it. Load puts the cell in the scene under its root entity `cell_<i>_<j>`; Unload removes it (a cell with
+  distance to it, with a button to load a cell, or to unload it and to select its root. Enter or a double click on a row
+  loads or selects, Delete unloads. Load puts the cell in the scene under its root entity `cell_<i>_<j>`; Unload removes it (a cell with
   unsaved changes asks: Save and unload, Discard changes and unload, Cancel); Select selects the root, which the
   Hierarchy and Inspector then show and the grid draws thicker.
-- **Load around the view** loads the cells within N cells of the camera (the drag box, 0 to 8; 0 is the cell under the
+- **Load around the view** loads the cells within N cells of the camera ("Cells out", 0 to 8; 0 is the cell under the
   camera), nearest first. One click loads at most 64 cells and says how many more were in range; at most 256 cells are
   loaded at once. **Unload clean** unloads every loaded cell without unsaved changes. **Read the index again** reads the
   index file again (a tool changed it); the loaded cells stay loaded. With the [free camera](EDITOR_CAMERA.md) on, "the
@@ -199,7 +221,7 @@ when the open scene has a `StreamedWorld` whose index can be read, in Edit mode:
   the index file again just before it writes it and keeps the `hlod` entries it finds there (what
   `world.bake_cell_hlods` wrote while the cells were open); when that file cannot be read, the editor's copy is written
   over it and the report says so in a note.
-- **Show the grid** draws the cells in the viewport on the plane of the world: green loaded, orange with unsaved changes
+- **Show the grid** draws the cells in the viewport, while the section is open and on screen, on the plane of the world: green loaded, orange with unsaved changes
   (the label gets a `*`), grey not loaded; the selected entity's cell is thicker. The Inspector says "Cell i,j" for an
   entity in a loaded cell, with the unsaved mark, and "Save moves it there" when its position is in another cell.
 - **Undo** works across cells: the editor's snapshots include the loaded cells, and undoing back to the saved state
@@ -211,24 +233,25 @@ that nothing else streams, edits an entity (only its cell turns unsaved), saves 
 index), moves an entity across the border and saves (it moves to the other cell's file), plays (the game streams by
 distance) and stops (the same cells are back, clean).
 
-## Scene settings panel
+## Scene settings section
 
-Panels > Scene settings opens a window with the settings of the open scene, the ones the file keeps under `settings` and
-the Inspector never shows because they belong to no entity (`SceneSettings`, listed by `docs.components`). The fields
+The Scene settings section holds the settings of the open scene, the ones the file keeps under `settings` and which
+belong to no entity (`SceneSettings`, listed by `docs.components`). The fields
 come from the component's reflection, in groups (Sky, Fog, Lighting, Physics, Music, Output; a field added to
 `SceneSettings` later lands in "Other" and is never hidden), each with its doc as a tooltip, drawn by the same widgets
 as the Inspector.
 
-- **Sky material.** `skyMaterial` is a picker of the project's `*.material.json` files. Under it the panel says what the
+- **Sky material.** `skyMaterial` is a picker of the project's `*.material.json` files. Under it the section says what the
   material is (a sky one, another kind that cannot draw the sky, a file that cannot be read, a build error the renderer
   reported) and, for a sky material, shows one control per param typed by `material.info`, each with a Reset that
   removes its override ([SHADERS.md](../SHADERS.md), "Sky materials"). The reflections and the ambient light of the
   meshes keep following `skyColor` and `horizonColor`.
-- **Time of day.** When the scene has a `TimeOfDay`, the window starts with a **Time of day** section: an **Hour**
+- **Time of day.** When the scene has a `TimeOfDay`, the section starts with a **Time of day** fold: an **Hour**
   slider (0 to 24) with the hour as text, **Play the day** with a speed (game hours per real second), **Set as start
   time** and **Stop preview**. Moving the hour poses the sun, the moon, the sky, the ambient light, the fog and the 2D
   tint of the viewport WITHOUT changing the scene (no unsaved-changes mark, no undo step, no hour event for scripts);
-  the authored values come back before a save, a scene edit, an undo, Play and when the section or the window closes.
+  the authored values come back before a save, a scene edit, an undo, Play, when another scene is opened and when the
+  fold is closed, the level is left or the Inspector is closed.
   **Set as start time** writes the previewed hour into `TimeOfDay.time` as one undo step. The commands
   `editor.timeofday.preview {time}` and `editor.timeofday.stop` do the same for an AI ([OUTDOORS.md](../OUTDOORS.md),
   "Previewing the day in the editor").
@@ -238,11 +261,11 @@ as the Inspector.
   and a refused value (a wrong type, an unknown setting) changes nothing and leaves no step. An AI or a script calls the
   same command.
 
-**Autotest.** Section Q3 of `fa_editor_autotest` (at 1024x642 too) opens the panel from the menu, picks a sky material,
+**Autotest.** Section Q3 of `fa_editor_autotest` (at 1024x642 too) opens the section from the menu, picks a sky material,
 sees its params typed, sets one and takes it back with the param's Reset, takes the material back with the field's
 Reset, walks the four steps back with Undo and forward with Redo, and checks that a refused value leaves no step; then
 it adds a sun, a moon and a `TimeOfDay`, previews midnight (the sun moves, the scene stays unchanged), sets the start
-time and undoes it, calls the two commands and checks that the authored sun comes back exactly. The panel's rules
+time and undoes it, calls the two commands and checks that the authored sun comes back exactly. The section's rules
 (`scene_settings_model.*`) have unit tests in `scene_settings_tests.cpp`.
 
 ## Graphics settings page

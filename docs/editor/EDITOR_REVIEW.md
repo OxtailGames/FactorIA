@@ -24,8 +24,9 @@ costs. A click on an entity selects it in the Hierarchy. Rates are the average o
 second from `net.info` and `net.stats`. Without a session it says so ([../MULTIPLAYER.md](../MULTIPLAYER.md#finding-out-what-goes-wrong)).
 
 ## Level generator
-Panels > Level generator makes a new level from a small one you drew (the command `tilemap.generate`, AI_GUIDE.md section 9.8) and
-shows it as a plan of coloured cells, one colour per tile (brighter for the tiles the sample marks as solid, a yellow dot where
+The Inspector's **Level generator** section makes a new level from a small one you drew (the command `tilemap.generate`,
+AI_GUIDE.md section 9.8). It is on the level's row of the Hierarchy and on an entity with a Tilemap, folded until you open it;
+**Panels > Level generator** (and the quick open) goes to it. It shows the level as a plan of coloured cells, one colour per tile (brighter for the tiles the sample marks as solid, a yellow dot where
 a prefab such as a coin or an enemy would be placed; hover a cell for its glyph and tile). Nothing in the scene changes until
 you keep a level.
 
@@ -33,36 +34,37 @@ you keep a level.
    project-relative path of a level file (`{"rows": [...], "legend": {...}}`, the format of `scene.import_ascii`; a legend with
    prefabs brings spawn points, coins and enemies into the generated level). The level is made only of the patterns of the sample.
 2. **Level.** Its size in cells and a **Seed**. **Previous seed**, **Next seed** and **Random seed** (a far seed, the same chain
-   every time) generate at once (so do the + / - buttons of the Seed box and Enter in it; typing alone does not start a generation); the numbers under the buttons say how many attempts and dead ends the seed took, and the
+   every time) generate at once (so does a new number confirmed in the Seed box: typed and Enter, stepped with the arrow keys or dragged; typing alone does not start a generation); the numbers under the buttons say how many attempts and dead ends the seed took, and the
    seeds you tried are buttons (an x marks a seed that made no level) so you can come back to one. The same sample, options and
    seed give the same level on every computer. Model, window `n`, `symmetry` and "wraps around its edges" are the arguments of
    the command; **More options (JSON)** takes the rest (`constraints`, `reachability`, `maxAttempts`...), merged over them. It cannot
-   override what the window owns (`sample`, `size`, `seed`, `model`, `n`, `symmetry`, `periodic`): the window refuses such a key and says which field to use.
+   override what the section owns (`sample`, `size`, `seed`, `model`, `n`, `symmetry`, `periodic`): the section refuses such a key and says which field to use.
 3. **Keep.** **Keep in the scene** builds the shown level in the open scene with `scene.import_ascii`, as the entity named in
    **Entity id** (to the right of the sample when the sample is an entity; the sample's tileset, tile size and solid tiles are
    copied) and one entity for every spawn point, coin or enemy of the sample: one undo step, and keeping again replaces the
    entity and its objects. It needs the editor in edit mode (a button that is greyed out says why when you hover it). **Save level file** writes the rows and legend as a level file instead
    (`levels/generated.json`, one row per line): `factoria call scene.import_ascii @levels/generated.json` builds it, `scene.ascii_edit`
    edits it by hand, and it can be the sample of the next generation. Save never replaces a file without asking: when the path
-   already exists (a scene, `factoria.json`, `assets.json`, the sample itself...) a **Replace <file>?** window offers Replace or
+   already exists (a scene, `factoria.json`, `assets.json`, the sample itself...) a **Replace level file?** question offers Replace or
    Cancel, and only Replace overwrites it; the Project panel lists a newly written file at once.
 
-**Sheet of seeds** (on the Generate row, with how many: 2 to 16, 6 by default) makes the levels of the shown seed and the next ones
-with the same options as one numbered review sheet and opens it in the assistant's panel ("Review sheets" below): pick the one you like and this window
+**Sheet of seeds** (under the seed buttons, with how many: 2 to 16, 6 by default) makes the levels of the shown seed and the next ones
+with the same options as one numbered review sheet and opens it in the assistant's panel ("Review sheets" below): pick the one you like and the section
 takes that seed, sample, size and options and generates it. The sheet is made by `review.sheet` in a child `factoria` process, so the
 editor keeps drawing (Cancel stops it and no sheet is made); a sample entity needs the scene saved first (the child reads the project
 as it is on disk), and the sheet draws levels up to 1024 cells a side.
 
-A generation runs in pieces of about 4 ms of each frame, so the window and the viewport keep drawing; **Cancel** stops it, closing
-the window stops it (so does collapsing it or hiding its tab, and picking another sample), and loading another scene ends it quietly with a grey note instead of an error (a job belongs to the scene that started it; the last good level stays). A mistake (a
+A generation runs in pieces of about 2 ms of each frame, so the editor and the viewport keep drawing; **Cancel** stops it. It also
+stops when the section is not on screen any more (folded, the Inspector closed or behind another tab, a selection the section does
+not belong to) and when you pick another sample, and loading another scene ends it quietly with a grey note instead of an error (a job belongs to the scene that started it; the last good level stays). A mistake (a
 size out of range, extra options that are not JSON, a sample that cannot be found, a level the sample cannot make) is shown in red
-with how to fix it, and the last good level stays on screen. The window calls the same commands as the Console
+with how to fix it, and the last good level stays on screen. The section calls the same commands as the Console
 (`tilemap.generate_start` / `generate_step` / `generate_cancel`, `scene.import_ascii`, `fs.write`), so what it shows is what a script
 or the AI gets for the same arguments.
 
 **Autotest.** Section R3 of `fa_editor_autotest` imports a small level, selects it, presses Use the selected Tilemap and Generate, steps
 the seed with Next and Previous seed (the first level comes back row by row), Keep (the Tilemap entity has the right size, tile size
-and solid tiles, one undo step), Save level file (the file parses; saving again over it opens the Replace window, Cancel leaves the file,
+and solid tiles, one undo step), Save level file (the file parses; saving again over it opens the Replace question, Cancel leaves the file,
 Replace overwrites it) and Ctrl+Z. It is in the first shard. `fa_test_editor` covers the
 model (`tools/editor/src/level_gen_model.*`) against a headless engine.
 

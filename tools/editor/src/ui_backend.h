@@ -36,6 +36,10 @@ std::uint64_t texture_from_view(std::uint32_t viewId, bool linear);
 bool make_texture(int w, int h, const std::uint8_t* rgba, std::uint32_t& imageId, std::uint32_t& viewId);
 // Frees a picture made by make_texture(); does nothing after shutdown() (the pictures went with the painter's device).
 void destroy_texture(std::uint32_t imageId, std::uint32_t viewId);
+// Tests without a painter: these take the place of make_texture() and destroy_texture(), so that a test can tell which
+// pictures are alive (empty functions: the painter again).
+void set_test_textures(std::function<bool(std::uint32_t& imageId, std::uint32_t& viewId)> make,
+                       std::function<void(std::uint32_t imageId, std::uint32_t viewId)> destroy);
 
 // The no-project state (no Renderer yet): opens / closes the graphics context (Renderer::open_context / close_context).
 void gfx_setup();

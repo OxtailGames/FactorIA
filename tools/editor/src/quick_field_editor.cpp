@@ -7,6 +7,7 @@
 #include "fa/core/fs.h"
 #include "fa/runtime/project.h"
 #include "frame_strings.h"
+#include "level_sections.h"
 #include "tool_sections.h"
 
 namespace fa::editor {
@@ -74,6 +75,14 @@ std::vector<QuickFixed> Editor::quick_fixed() {
         item.key = tool.id;
         item.name = words.resolve(tool.name);
         item.detail = words.resolve(tool.about);
+        out.push_back(std::move(item));
+    }
+    for (const LevelSectionEntry& level : level_section_entries()) {
+        QuickFixed item;
+        item.kind = QuickKind::Panel;
+        item.key = level.id;
+        item.name = words.resolve(level.name);
+        item.detail = words.resolve(level.about);
         out.push_back(std::move(item));
     }
     std::set<std::string> seen;  // an entry that is in two places is listed once

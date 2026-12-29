@@ -332,6 +332,7 @@ constexpr Rule kRules[] = {
     {"mod:overwrite", kReplace},
     {"mod:paint:remove", nullptr},
     {"mod:paint:remove_yes", kDelete},
+    {"mod:paint:stamp-over", kReplace},
     {"mod:reload", kDiscard},
     {"mod:remove", nullptr},
     {"mod:variants:overwrite", kReplace},
@@ -410,6 +411,8 @@ constexpr Rule kRules[] = {
     {"wall:*", nullptr},
     {"wm:*", nullptr},
     {"wm:confirm:yes", kReplace},
+    {"wm:create:replace", kReplace},
+    {"wm:new:replace", nullptr},  // only the box: with it ticked the button is wm:create:replace
 };
 
 constexpr const char* kUnclassified =
