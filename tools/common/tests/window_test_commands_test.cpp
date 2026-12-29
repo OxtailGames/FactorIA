@@ -291,6 +291,17 @@ TEST_CASE("window typings: every kind and property of the toolkit's table is the
     CHECK(types.find("GaugeNode") == std::string::npos);
 }
 
+TEST_CASE("window typings: the types of an Inspector control and of an action are there too") {
+    const std::string types = window_typings();
+    for (const char* name : {"interface ControlCtx<", "interface Control<", "interface ActionWhen ",
+                             "interface ActionCtx<", "interface Action<", "interface FieldNode "})
+        CHECK_MESSAGE(types.find(name) != std::string::npos, name);
+    for (const char* member :
+         {"component: string;", "mixed: string[];", "schema: ", "set(field: string", "preview(field: string",
+          "fileKinds?: ", "playing?: boolean;", "selection: { ids: string[]; paths: string[] };"})
+        CHECK_MESSAGE(types.find(member) != std::string::npos, member);
+}
+
 TEST_CASE("window typings: a project's types hold them") {
     Project p;
     const std::string types = testing::read_all(p.dir / "types" / "factoria.d.ts");
@@ -356,6 +367,40 @@ TEST_CASE("new window, new tool: a name that cannot be is told why, and no file 
     p.write("tools/windows/mine.js", "// kept\n");
     CHECK(why_not(p, "project.new_window", {{"name", "mine"}}).find("already there") != std::string::npos);
     CHECK(testing::read_all(p.dir / "tools" / "windows" / "mine.js") == "// kept\n");
+}
+
+TEST_CASE("new control, new action: the files and what a name that does not exist is told") {
+    Project p;
+    const auto text_of = [&](const Json& args) {
+        Json dry = args;
+        dry["dryRun"] = true;
+        return made_by(p, "project.new_control", dry)["text"].get<std::string>();
+    };
+    CHECK(text_of({{"name", "a"}}).find("for: \"Transform\"") != std::string::npos);
+    CHECK(text_of({{"name", "a"}}).find("const ONLY = null;") != std::string::npos);
+    const std::string one = text_of({{"name", "a"}, {"for", "Transform.position"}});
+    CHECK(one.find("const ONLY = [\"position\"];") != std::string::npos);
+    p.write("scripts/enemy.js", "export default class {}\n");
+    CHECK(text_of({{"name", "a"}, {"for", "scripts/enemy.js#patrol"}}).find("const ONLY = [\"patrol\"];") !=
+          std::string::npos);
+
+    CHECK(why_not(p, "project.new_control", {{"name", "a"}, {"for", "Transfrom"}}).find("Transform") !=
+          std::string::npos);
+    CHECK(why_not(p, "project.new_control", {{"name", "a"}, {"for", "Transform.positon"}}).find("position") !=
+          std::string::npos);
+    CHECK(why_not(p, "project.new_control", {{"name", "a"}, {"for", "scripts/nobody.js"}}).find("no script") !=
+          std::string::npos);
+    CHECK_FALSE(stdfs::exists(p.dir / "tools" / "inspector"));
+
+    const Json control = made_by(p, "project.new_control", {{"name", "surface"}, {"for", "MeshRenderer"}});
+    CHECK(control["file"] == "tools/inspector/surface.js");
+    CHECK(control["for"] == "MeshRenderer");
+    const Json action = made_by(p, "project.new_action", {{"name", "snap_to_units"}});
+    CHECK(action["file"] == "tools/actions/snap_to_units.js");
+    const std::string written = testing::read_all(p.dir / "tools" / "actions" / "snap_to_units.js");
+    CHECK(written.find("title: \"Snap to units\"") != std::string::npos);
+    CHECK(written.find("{{") == std::string::npos);
+    CHECK(why_not(p, "project.new_action", {{"name", "snap_to_units"}}).find("already there") != std::string::npos);
 }
 
 namespace {

@@ -75,6 +75,80 @@ constexpr const char* kWindow = R"ts(
     /** By path, else by id, else "*"; or one function for every event. */
     on?: Handler<S> | { [node: string]: Handler<S> };
   }
+)ts";
+
+// The project's Inspector controls and actions (docs/EXTENDING_EDITOR.md): the same runtime, other exports and ctx.
+constexpr const char* kExtensions = R"ts(
+  /** What an Inspector control (tools/inspector/<name>.js) has beside a window's ctx. */
+  export interface ControlCtx<S = any> extends Ctx<S> {
+    /** The component drawn. */
+    component: string;
+    /** The fields (for a script, its properties) of the primary selected entity. */
+    values: { [field: string]: any };
+    /** The names of the fields that differ across the selection. */
+    mixed: string[];
+    /** The ids of the selected entities. */
+    ids: string[];
+    /** The JSON Schema of the component. */
+    schema: { [key: string]: any };
+    /** Writes the field of every selected entity, as the Inspector does. Only `on` writes. */
+    set(field: string, value: any): void;
+    /** The same while a drag goes on; the whole drag, ended by set, is one step of Undo. */
+    preview(field: string, value: any): void;
+  }
+  export interface Control<S = any> {
+    /** A component ("Health"), a field ("Health.max"), a script ("scripts/enemy.js") or a property of one. */
+    for: string | string[];
+    /** What the control stands for; the Inspector draws the other fields under it. None: all of them. */
+    fields?: string[];
+    /** The most the control's commands may do; none: read, state and writeProject. */
+    capabilities?: Capability[];
+    state?: S;
+    open?(ctx: ControlCtx<S>): void | Promise<void>;
+    view(ctx: ControlCtx<S>): Node;
+    rows?: { [list: string]: (first: number, count: number, ctx: ControlCtx<S>) => Row[] | Promise<Row[]> };
+    on?: ((event: Event, ctx: ControlCtx<S>) => void | Promise<void>)
+      | { [node: string]: (event: Event, ctx: ControlCtx<S>) => void | Promise<void> };
+  }
+  /** When an action is offered: every part given must hold. */
+  export interface ActionWhen {
+    /** Every selected entity has all of these components. */
+    all?: string[];
+    /** Every selected entity has one at least of these. */
+    any?: string[];
+    /** Every selected entity runs this script ("scripts/enemy.js"). */
+    script?: string;
+    /** Every selected file is one of these kinds ("texture", "mesh", "table", "scene", ...). */
+    fileKinds?: string[];
+    /** Every selected file matches this glob. */
+    path?: string;
+    /** This many are selected. */
+    count?: number | { min?: number; max?: number };
+    /** The game is running, or is not. */
+    playing?: boolean;
+  }
+  /** What run(ctx) of an action gets: it draws nothing. */
+  export interface ActionCtx<S = any> {
+    state: S;
+    /** The selected entities' ids and the selected files' paths. */
+    selection: { ids: string[]; paths: string[] };
+    call(command: string, args?: { [key: string]: any }): any;
+    /** Runs `on[id]` with `event.value` after this function ends: a job done in parts. */
+    post(id: string, value?: any): void;
+  }
+  export interface Action<S = any> {
+    /** What the menus say; none: the file's name. */
+    title?: Text;
+    where?: Array<"hierarchy" | "files" | "scene" | "search">;
+    when?: ActionWhen;
+    /** The most the action's commands may do; none: read, state and writeProject. */
+    capabilities?: Capability[];
+    state?: S;
+    open?(ctx: ActionCtx<S>): void | Promise<void>;
+    run(ctx: ActionCtx<S>): void | Promise<void>;
+    on?: ((event: Event, ctx: ActionCtx<S>) => void | Promise<void>)
+      | { [id: string]: (event: Event, ctx: ActionCtx<S>) => void | Promise<void> };
+  }
 }
 )ts";
 
@@ -134,7 +208,17 @@ void write_prop(std::string& out, const Json& prop) {
 
 }  // namespace
 
-std::string window_typings(const toolui::KindTable& kinds) {
+toolui::KindSpec inspector_field_kind() {
+    toolui::KindSpec field;
+    field.name = "field";
+    field.doc = "In an Inspector control only: the Inspector's own editor of one field (or script property), \"id\" is "
+                "its name.";
+    return field;
+}
+
+std::string window_typings(const toolui::KindTable& table) {
+    toolui::KindTable kinds = table;
+    if (!kinds.find("field")) kinds.add(inspector_field_kind());
     const Json described = kinds.describe();
     std::vector<std::string> common;
     for (const toolui::PropSpec& p : toolui::KindTable::common_props()) common.emplace_back(p.name);
@@ -184,6 +268,7 @@ std::string window_typings(const toolui::KindTable& kinds) {
     }
     out += "  export type Node =" + nodes + ";\n";
     out += kWindow;
+    out += kExtensions;
     return out;
 }
 
