@@ -1280,7 +1280,9 @@ Renderer::TerrainUploads Renderer::terrain_uploads() const {
 }
 
 bool Renderer::clusters_loading() const { return impl_ && impl_->gpuScene.clusters_loading(); }
-bool Renderer::cluster_streaming_pending() const { return impl_ && impl_->gpuScene.clusters_pending(impl_->frameSerial); }
+bool Renderer::cluster_streaming_pending() const {
+    return impl_ && impl_->gpuScene.clusters_pending(impl_->frameSerial);
+}
 void Renderer::begin_cluster_capture() {
     if (impl_) impl_->gpuScene.begin_cluster_capture();
 }

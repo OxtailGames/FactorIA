@@ -334,8 +334,9 @@ void ClusterStore::sweep(Gpu& gpu, const std::vector<std::string_view>& used) {
         leaves = leaves || (e.state == Entry::State::NoRoom && std::uint64_t(held) + e.need <= slots);
         leaves = leaves || ((e.watched || e.damaged) && build_ % 30 == 0 && fs::modified_time(e.file) != e.fileTime);
         if (!leaves) {
-            aging_ = aging_ || (e.state == Entry::State::NoRoom && e.used == build_ &&
-                                std::uint64_t(pool_->used) - std::min<std::uint64_t>(pool_->used, gone) + e.need <= slots);
+            aging_ =
+                aging_ || (e.state == Entry::State::NoRoom && e.used == build_ &&
+                           std::uint64_t(pool_->used) - std::min<std::uint64_t>(pool_->used, gone) + e.need <= slots);
             ++it;
             continue;
         }

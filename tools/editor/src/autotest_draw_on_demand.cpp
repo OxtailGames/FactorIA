@@ -58,21 +58,20 @@ bool write_dense_ball(const std::string& gltf, const std::string& bin) {
         {"scene", 0},
         {"scenes", Json::array({Json{{"nodes", {0}}}})},
         {"nodes", Json::array({Json{{"mesh", 0}}})},
-        {"meshes",
-         Json::array({Json{{"primitives", Json::array({Json{{"attributes", Json{{"POSITION", 0}}}, {"indices", 1}}})}}})},
+        {"meshes", Json::array({Json{
+                       {"primitives", Json::array({Json{{"attributes", Json{{"POSITION", 0}}}, {"indices", 1}}})}}})},
         {"buffers", Json::array({Json{{"byteLength", bytes.size()}, {"uri", name}}})},
         {"bufferViews", Json::array({Json{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", points}},
                                      Json{{"buffer", 0}, {"byteOffset", points}, {"byteLength", order}}})},
-        {"accessors", Json::array({Json{{"bufferView", 0},
-                                        {"componentType", 5126},
-                                        {"count", positions.size() / 3},
-                                        {"type", "VEC3"},
-                                        {"min", {-1.04, -1.04, -1.04}},
-                                        {"max", {1.04, 1.04, 1.04}}},
-                                   Json{{"bufferView", 1},
-                                        {"componentType", 5125},
-                                        {"count", indices.size()},
-                                        {"type", "SCALAR"}}})}};
+        {"accessors",
+         Json::array(
+             {Json{{"bufferView", 0},
+                   {"componentType", 5126},
+                   {"count", positions.size() / 3},
+                   {"type", "VEC3"},
+                   {"min", {-1.04, -1.04, -1.04}},
+                   {"max", {1.04, 1.04, 1.04}}},
+              Json{{"bufferView", 1}, {"componentType", 5125}, {"count", indices.size()}, {"type", "SCALAR"}}})}};
     if (!fs::write_text(bin, bytes).ok() || !fs::write_text(gltf, file.dump()).ok()) return false;
     return clusters::cluster_model(gltf, clusters::Mode::On, ImportLimits{}).ok();
 }
@@ -182,13 +181,12 @@ void Editor::at_section_DR(AtScript& at) {
         probe->done = false;
         probe->caller = std::thread([this, probe, ball] {
             std::this_thread::sleep_for(std::chrono::milliseconds(230));
-            (void)queue_.call(
-                "scene.spawn",
-                Json{{"id", "at-clusters"},
-                     // The fixture scene is 2D: a unit is a pixel.
-                     {"components", Json{{"Transform", Json{{"scale", {40, 40, 40}}}},
-                                         {"MeshRenderer", Json{{"mesh", ball}}}}}},
-                nullptr);
+            (void)queue_.call("scene.spawn",
+                              Json{{"id", "at-clusters"},
+                                   // The fixture scene is 2D: a unit is a pixel.
+                                   {"components", Json{{"Transform", Json{{"scale", {40, 40, 40}}}},
+                                                       {"MeshRenderer", Json{{"mesh", ball}}}}}},
+                              nullptr);
             probe->done = true;
             app_wake("autotest");
         });
@@ -233,7 +231,8 @@ void Editor::at_section_DR(AtScript& at) {
         }
         FA_INFO("autotest", "frames after the call:{}", why);
         FA_INFO("autotest", "mesh clusters, the model made larger: {} instances, {} of {} pages, {} wanted, {} missing",
-                s.clusterInstances, s.clusterResidentPages, s.clusterPages, s.clusterWantedPages, s.clusterMissingPages);
+                s.clusterInstances, s.clusterResidentPages, s.clusterPages, s.clusterWantedPages,
+                s.clusterMissingPages);
         // A device without compute draws the mesh whole.
         if (s.clusterInstances > 0) {
             at_check(s.clusterWantedPages > 0 && s.clusterMissingPages == 0,
