@@ -311,8 +311,8 @@ GPU-driven path.
 
 **Measured** (Apple M5, Release, 1920 x 1080, each frame waited for on the GPU, load average 5 to 8; medians of six
 blocks of 60 frames a path, taken off, on, on, off). The overdraw is the one the `overdraw` debug view counts.
-The counting views and the visibility buffer: see [Rendering, post](ARCHITECTURE_RENDERING_POST.md), "Counting debug
-views".
+How the counting views treat the visibility buffer is with the other counting debug views, in
+[Rendering, post](ARCHITECTURE_RENDERING_POST.md).
 
 | Scene | Overdraw | Forward | Visibility buffer |
 |---|---|---|---|
