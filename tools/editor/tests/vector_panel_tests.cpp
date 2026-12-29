@@ -58,6 +58,7 @@ struct Window {
     std::uint64_t files = 1;
     double time = 0.0;
     float areaHeight = 700.0f;  // of the room the panel is given
+    bool declared = true;
     static constexpr float kWidth = 1280.0f, kHeight = 800.0f;
 
     explicit Window(const char* name, const std::string& body = kShapes, const char* viewBox = "0 0 100 100",
@@ -119,7 +120,7 @@ struct Window {
         area.layout.height = areaHeight;
         area.layout.shrink = 0.0f;
         ui.open("vector-area", area);
-        panel->declare(ui, host);
+        if (declared) panel->declare(ui, host);
         ui.close();
         shell.end(flags);
     }
@@ -435,13 +436,15 @@ TEST_CASE("the Vector panel: of 20,000 paths only those in sight are drawn and t
 TEST_CASE("the Vector panel: a drawing opened while the panel has a passing size is fitted to the size it ends with") {
     Window window("fa_vector_panel_passing");
     const double fitted = window.panel->zoom();
+    window.declared = false;
+    window.settle();
+    window.declared = true;
     window.areaHeight = 260.0f;
     window.host.open(kSvg);
-    // the first builds of a panel the dock has not placed yet (the canvas is told its size a build late)
-    window.frame();
+    window.frame();  // a panel the dock has not placed yet: the canvas learns this size a build later
+    window.areaHeight = 700.0f;
     window.frame();
     CHECK(window.panel->zoom() < fitted);
-    window.areaHeight = 700.0f;
     window.settle();
     CHECK(window.panel->zoom() == doctest::Approx(fitted));
     CHECK_FALSE(window.need().build);
