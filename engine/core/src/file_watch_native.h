@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -41,9 +42,10 @@ bool skipped_folder(const std::string& name, const std::vector<std::string>& ski
 // Seconds between two walks of a tree that is polled: `base` at least, 200 times what the last walk took, two minutes at most.
 double poll_interval(double base, double lastScanSeconds);
 
-// For tests: a watcher that is told of changes by `notifier`, and the folders it has listed so far (`watcher` is one of
-// FileWatcher::start or of this).
-std::unique_ptr<FileWatcher> start_with(WatchOptions options, std::unique_ptr<Notifier> notifier);
+// For tests: a watcher that is told of changes by `notifier` (null: the system's), whose thread calls `begin` before
+// anything else, and the folders it has listed so far (`watcher` is one of FileWatcher::start or of this).
+std::unique_ptr<FileWatcher> start_with(WatchOptions options, std::unique_ptr<Notifier> notifier,
+                                        std::function<void()> begin = {});
 std::size_t folder_scans(const FileWatcher& watcher);
 
 }  // namespace fa::watch
