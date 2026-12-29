@@ -40,9 +40,9 @@ struct MapArea {
 };
 
 struct MapPyramid {
-    int pixels = 1;  // of the longer side of the painted elevation
-    int top() const;                    // the level where the whole map is one tile
-    int texels(int level) const;        // of a side of the map
+    int pixels = 1;                           // of the longer side of the painted elevation
+    int top() const;                          // the level where the whole map is one tile
+    int texels(int level) const;              // of a side of the map
     int level_for(float screenPixels) const;  // texels of 1 to 2 screen pixels when the map is that wide
     MapArea area(const MapTileKey& key) const;
     int width(const MapTileKey& key) const;  // texels of the tile

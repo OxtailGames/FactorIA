@@ -55,7 +55,9 @@ public:
     std::uint64_t drawn() const override { return stamp; }
 };
 
-void mix(std::uint64_t& into, std::uint64_t value) { into ^= value + 0x9E3779B97F4A7C15ull + (into << 6) + (into >> 2); }
+void mix(std::uint64_t& into, std::uint64_t value) {
+    into ^= value + 0x9E3779B97F4A7C15ull + (into << 6) + (into >> 2);
+}
 
 // A square of one colour, for the legend.
 void swatch(toolui::Ui& ui, std::string_view key, Color color) {
@@ -612,16 +614,15 @@ void Editor::declare_world_map_target(toolui::Ui& ui, InspectorHost& host) {
                 mark("wm:fit", "fit");
                 if (tool_button(ui, "fit", "editor.worldmap.fit"_k, "editor.worldmap.fitTip"_k)) {
                     // The same Terrain fields terrain.from_map sets.
-                    const Json fields = Json::object(
-                        {{"size", Json::array({static_cast<double>(size), static_cast<double>(size)})},
-                         {"heightScale", static_cast<double>(std::max(tc->heightScale, want))},
-                         {"heightOffset", 0.0}});
+                    const Json fields =
+                        Json::object({{"size", Json::array({static_cast<double>(size), static_cast<double>(size)})},
+                                      {"heightScale", static_cast<double>(std::max(tc->heightScale, want))},
+                                      {"heightOffset", 0.0}});
                     std::string err;
-                    edit_command("worldmap:fit", "scene.set_component",
-                                 Json::object({{"id", world().id_of(target)},
-                                               {"component", "Terrain"},
-                                               {"fields", fields}}),
-                                 &err);
+                    edit_command(
+                        "worldmap:fit", "scene.set_component",
+                        Json::object({{"id", world().id_of(target)}, {"component", "Terrain"}, {"fields", fields}}),
+                        &err);
                     if (!err.empty()) W.error = "Fit: " + err;
                     W.built = false;  // the mapping of the build changed: build again
                     ui.invalidate();
@@ -867,8 +868,8 @@ void Editor::declare_world_map_view(toolui::Ui& ui, InspectorHost& host) {
             if (!entry || entry->view == 0) continue;
             const MapArea a = W.pyramid.area(key);
             toolui::CanvasImage image;
-            image.rect = t.to_px(toolui::CanvasRect{a.u0 * mapSize, a.v0 * mapSize, (a.u1 - a.u0) * mapSize,
-                                                    (a.v1 - a.v0) * mapSize});
+            image.rect = t.to_px(
+                toolui::CanvasRect{a.u0 * mapSize, a.v0 * mapSize, (a.u1 - a.u0) * mapSize, (a.v1 - a.v0) * mapSize});
             image.view = entry->view;
             painter.px_image(image);
         }
@@ -899,7 +900,8 @@ void Editor::declare_world_map_view(toolui::Ui& ui, InspectorHost& host) {
                     if (++rivers > kMaxRiversDrawn) break;
                     const std::size_t count = river.points.size();
                     if (count < 2) continue;
-                    const std::size_t stride = std::max<std::size_t>(1, (count + kMaxRiverPoints - 1) / kMaxRiverPoints);
+                    const std::size_t stride =
+                        std::max<std::size_t>(1, (count + kMaxRiverPoints - 1) / kMaxRiverPoints);
                     path.clear();
                     for (std::size_t i = 0; i < count; i += stride) path.push_back(t.to_px(point(river.points[i])));
                     path.push_back(t.to_px(point(river.points.back())));

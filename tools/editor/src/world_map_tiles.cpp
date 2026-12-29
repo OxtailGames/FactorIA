@@ -42,8 +42,8 @@ float sample(const std::vector<std::uint16_t>& v, int w, int h, float u, float v
     const int x1 = std::min(x0 + 1, w - 1), y1 = std::min(y0 + 1, h - 1);
     const float fx = x - static_cast<float>(x0), fy = y - static_cast<float>(y0);
     const auto at = [&](int cx, int cy) {
-        return static_cast<float>(v[static_cast<std::size_t>(cy) * static_cast<std::size_t>(w) +
-                                    static_cast<std::size_t>(cx)]);
+        return static_cast<float>(
+            v[static_cast<std::size_t>(cy) * static_cast<std::size_t>(w) + static_cast<std::size_t>(cx)]);
     };
     const float a = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * fx;
     const float b = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * fx;
@@ -80,7 +80,7 @@ int MapPyramid::top() const {
 int MapPyramid::level_for(float screenPixels) const {
     const int most = top();
     int level = 0;
-    while (level < most && static_cast<float>(texels(level)) > screenPixels) ++level;
+    while (level<most&& static_cast<float>(texels(level))> screenPixels) ++level;
     return level;
 }
 
@@ -149,11 +149,13 @@ std::vector<std::uint8_t> map_tile_pixels(const MapPaint& paint, const MapLook& 
             Rgb colour = height_colour(e, look.seaLevel);
             colour = Rgb{colour.r * shade, colour.g * shade, colour.b * shade};
             if (biomes) {
-                const int bx = std::clamp(static_cast<int>(u * static_cast<float>(look.biomeSide)), 0, look.biomeSide - 1);
-                const int by = std::clamp(static_cast<int>(v * static_cast<float>(look.biomeSide)), 0, look.biomeSide - 1);
-                const Color b = map_biome_colour(look.biomes[static_cast<std::size_t>(by) *
-                                                                 static_cast<std::size_t>(look.biomeSide) +
-                                                             static_cast<std::size_t>(bx)]);
+                const int bx =
+                    std::clamp(static_cast<int>(u * static_cast<float>(look.biomeSide)), 0, look.biomeSide - 1);
+                const int by =
+                    std::clamp(static_cast<int>(v * static_cast<float>(look.biomeSide)), 0, look.biomeSide - 1);
+                const Color b = map_biome_colour(
+                    look.biomes[static_cast<std::size_t>(by) * static_cast<std::size_t>(look.biomeSide) +
+                                static_cast<std::size_t>(bx)]);
                 colour = mix(colour, Rgb{b.r, b.g, b.b}, 0.55f);
             }
             if (look.rain) {
@@ -356,8 +358,9 @@ void MapTileCache::retire() {
     for (const auto& [image, view] : old_) ui::destroy_texture(image, view);
     old_.clear();
     while (entries_.size() > kMapTilesKept) {
-        const auto oldest = std::min_element(entries_.begin(), entries_.end(),
-                                             [](const auto& a, const auto& b) { return a.second.used < b.second.used; });
+        const auto oldest = std::min_element(entries_.begin(), entries_.end(), [](const auto& a, const auto& b) {
+            return a.second.used < b.second.used;
+        });
         if (oldest->second.view != 0) ui::destroy_texture(oldest->second.image, oldest->second.view);
         entries_.erase(oldest);
         ++revision_;

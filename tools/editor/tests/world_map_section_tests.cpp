@@ -146,7 +146,8 @@ struct Rig {
         }
         CHECK(seen > 10);
         for (const toolui::Node& n : ui().nodes())
-            if (std::string_view(n.id).ends_with("/inspector/area/inspector/body")) MESSAGE("body " << n.rect.x << " " << n.rect.w);
+            if (std::string_view(n.id).ends_with("/inspector/area/inspector/body"))
+                MESSAGE("body " << n.rect.x << " " << n.rect.w);
     }
     void create_map() {
         map().newSize = 512.0f;
