@@ -453,24 +453,25 @@ void Editor::draw_viewport() {
     auto to_vp = [&](Vec2 d) { return Vec2{imgMin.x + d.x / tw * sz.x, imgMin.y + d.y / th * sz.y}; };
     World& w = world();
     // The camera of the picture, as what puts a world point on the editor's screen: read once for all that is drawn.
-    // The renderer's view pixels land on the editor's screen by a scale and an offset (a low resolution picture sits
-    // inside the design image), taken here from two points.
+    // Clip space lands on the editor's screen by a scale and an offset (a low resolution picture sits inside the design
+    // image), taken here from where the renderer puts two points of the world.
     SceneProjector camera;
     {
         const CameraGeometry shown = r->view_geometry();
-        const Vec2 target{tw, th};
-        auto landing = [&](Vec2 s) {
-            Vec3 eye, ahead;
-            shown.screen_ray(s, target, eye, ahead);
-            return to_vp(r->view_world_to_screen(eye + ahead * 10.0f));
+        struct Landing {
+            Vec2 clip, at;
         };
-        const Vec2 a = landing({0, 0}), b = landing(target);
-        const Vec2 per{(b.x - a.x) / target.x, (b.y - a.y) / target.y};  // of one view pixel
-        const Vec2 half{shown.viewport.w * target.x * 0.5f, shown.viewport.h * target.y * 0.5f};
+        auto landing = [&](Vec2 design) {
+            Vec3 eye, ahead;
+            r->view_screen_ray(design, eye, ahead, shown.entity);
+            const Vec3 p = eye + ahead * 10.0f;
+            const Vec4 c = shown.queryViewProj * Vec4{p, 1.0f};
+            return Landing{{c.x / c.w, c.y / c.w}, to_vp(r->view_world_to_screen(p, shown.entity))};
+        };
+        const Landing a = landing({0, 0}), b = landing({tw, th});
         camera.viewProj = shown.queryViewProj;
-        camera.center = {a.x + per.x * (shown.viewport.x * target.x + half.x),
-                         a.y + per.y * (shown.viewport.y * target.y + half.y)};
-        camera.half = {per.x * half.x, per.y * half.y};
+        camera.half = {(b.at.x - a.at.x) / (b.clip.x - a.clip.x), (a.at.y - b.at.y) / (b.clip.y - a.clip.y)};
+        camera.center = {a.at.x - a.clip.x * camera.half.x, a.at.y + a.clip.y * camera.half.y};
     }
     auto on_screen = [&](Vec3 p) { return camera.at(p); };
     auto project = [&](Entity e, Vec3 local) { return on_screen(w.world_matrix(e).transform_point(local)); };

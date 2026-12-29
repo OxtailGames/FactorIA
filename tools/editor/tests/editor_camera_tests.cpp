@@ -202,7 +202,6 @@ TEST_CASE("editor camera: the editor asks the renderer about the picture it show
     // why; the autotest's sections drive the game's camera and are left out.
     const std::map<std::string, std::pair<int, std::string>> meant = {
         {"editor_camera_ui.cpp", {2, "what the game's camera shows, to start the free camera from it"}},
-        {"viewport.cpp", {1, "CameraGeometry::screen_ray of view_geometry(), the view's own: where its pixels land"}},
     };
     const std::regex logic(R"((\.|->)(world_to_screen|screen_to_world|screen_ray|in_front_of_camera|camera_at)\()");
     std::map<std::string, int> found;
