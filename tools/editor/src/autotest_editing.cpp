@@ -2378,6 +2378,8 @@ void Editor::at_section_M5(AtScript& at) {
             step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ENTER); });
             step(4, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ENTER); });
         };
+        // The whole Ctrl+V as sokol_app sends it: the key and then CLIPBOARD_PASTED. The second one alone never comes on a
+        // desktop, and the editor reads the key.
         auto system_paste = [this, &step, hold_ctrl, paste_key] {
             hold_ctrl(true);
             step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_V); });
@@ -2421,7 +2423,7 @@ void Editor::at_section_M5(AtScript& at) {
 
         // 2. Select the player and paste: two copies next to it, one undo step, the copy of coin_2 is the primary.
         click("tree:player");
-        paste_key();
+        system_paste();
         step(4, [this, m, pos_of_id] {
             at_check(world().entities().size() == m->entities + 2, "Ctrl+V creates a copy of every copied entity");
             at_check(undo_depth() == m->undo + 1, "...as one undo step");
@@ -2448,7 +2450,7 @@ void Editor::at_section_M5(AtScript& at) {
             at_check(undo_depth() == m->undo + 1, "...as one undo step");
             at_check(clip_has("factoria.entities/1"), "...after copying it to the clipboard");
         });
-        paste_key();
+        system_paste();
         step(4, [this, m] {
             at_check(!world().find_by_id("coin_1").is_null() && world().entities().size() == m->entities,
                      "Ctrl+V puts the cut entity back under its own id");
@@ -2476,7 +2478,7 @@ void Editor::at_section_M5(AtScript& at) {
                      "Undo of the Cut brings it back");
             select_id("");
         });
-        paste_key();
+        system_paste();
         step(4, [this, m] {
             at_check(world().entities().size() == m->entities + 1 && selected_id() != "coin_1" &&
                          !selected_id().empty(),
@@ -2495,7 +2497,7 @@ void Editor::at_section_M5(AtScript& at) {
             m->undo = undo_depth();
             m->entities = world().entities().size();
         });
-        paste_key();
+        system_paste();
         step(4, [this, m] {
             at_check(world().entities().size() == m->entities && undo_depth() == m->undo,
                      "Ctrl+V of text that is not entities creates nothing and leaves no undo step");
