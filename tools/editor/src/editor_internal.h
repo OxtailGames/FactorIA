@@ -513,8 +513,11 @@ public:
     bool declare_project_switch_ask();
     // Throws unsaved_changes when a command that replaces the scene would drop unsaved changes without discardUnsaved.
     bool check_scene_replace(const char* command, const Json& args);
+    // What Ctrl+Z and the Edit menu do: a file's tab that has the keyboard steps its document, else the scene.
     void undo();
     void redo();
+    // The scene's history alone, whatever has the keyboard: what a tool or a control of the scene calls.
+    void step_scene(bool forward);
     // Records a command entry (forward and inverse command lists, nothing of the scene) as one undo step, coalesced the
     // way begin_edit coalesces: the same key within kEditCoalesceSeconds merges into the previous entry if that one is a
     // command entry (a snapshot entry and a command entry never merge into each other). Clears redo and marks the scene

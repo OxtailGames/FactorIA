@@ -308,10 +308,11 @@ struct Painter {
                       color(ColorRole::Line));
     }
 
-    // The selected row a part is in: what is drawn on amber takes its ink.
+    // The selected row a part is in: what is drawn on amber takes its ink. A field and a badge have a ground of their
+    // own, and keep theirs.
     bool on_selected_row(const Node& node) const {
         for (const Node* n = &node;; n = &nodes[n->parent]) {
-            if (n->decor.skin == Skin::Field) return false;
+            if (n->decor.skin == Skin::Field || n->decor.skin == Skin::Badge) return false;
             if (n->decor.skin == Skin::Row) return n->selected && n->enabled;
             if (n->parent == kNoNode) return false;
         }

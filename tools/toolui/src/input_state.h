@@ -91,6 +91,8 @@ struct InputState {
     double hotSince = 0.0;
     std::string lastClick;
     std::string pressedLast;  // the node the pointer was last pressed on, "" on nothing (Interaction::confirms, Tab)
+    std::string pressedContent;  // Ui::pressed_content()
+    std::uint64_t presses = 0;   // Ui::presses()
     double lastClickTime = 0.0;
     Vec2 lastClickAt;
     bool doublePress = false;

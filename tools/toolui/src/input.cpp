@@ -552,6 +552,9 @@ void Ui::release(bool cancelled) {
     io.again = true;
 }
 
+std::uint64_t Ui::presses() const { return io_->presses; }
+const std::string& Ui::pressed_content() const { return io_->pressedContent; }
+
 void Ui::finger_held() {
     InputState& io = *io_;
     if (!io.captured || io.now < io.holdAt) return;
@@ -749,6 +752,8 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         }
         io.capture = id;
         io.pressedLast = hit != kNoNode ? std::string(nodes_[hit].id) : std::string();
+        io.pressedContent = hit != kNoNode && nodes_[hit].layer == 0 ? io.pressedLast : std::string();
+        ++io.presses;
         if (foreign) {
             io.captureForeign = true;
             pressed_ = id;
@@ -800,7 +805,8 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             io.pending[id].doubleClicked = true;
             io.pending[id].modifiers = event.modifiers;
             io.doublePress = true;
-            note(n, "doubleClick");
+            // A handler of a button from data gets its two presses and nothing more: a third event would run it again.
+            if (n.role != Role::Button && n.role != Role::Toggle) note(n, "doubleClick");
         }
         if ((event.button == PointerButton::Primary || io.secondary) && !io.captureContext && !io.panDrag &&
             n.input.presses) {

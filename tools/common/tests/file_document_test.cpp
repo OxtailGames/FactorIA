@@ -99,6 +99,43 @@ TEST_CASE("file document: only so many steps are kept") {
     CHECK(d.dirty());
 }
 
+TEST_CASE("file document: the steps of Undo hold only so much, the newest always") {
+    FileDocument d = of("{\"s\": \"\"}\n");
+    const std::size_t big = std::size_t(5) << 20;  // a step holds what was there and what is there: about 10 MB
+    for (int i = 0; i < 16; ++i)
+        REQUIRE(d.edit(Json::array({op("replace", "/s", std::string(big, char('a' + i)))}), std::uint64_t(i + 1), "") ==
+                "");
+    CHECK(d.undo_bytes() <= kMaxDocumentUndoBytes);
+    std::size_t undone = 0;
+    while (d.undo()) ++undone;
+    CHECK(undone == 6);
+    while (d.redo()) {
+    }
+    CHECK(d.doc()["s"].get_ref<const std::string&>().front() == 'p');
+
+    FileDocument one = of("{\"list\": []}\n");
+    REQUIRE(one.edit(Json::array({op("add", "/list/-", 1)}), 1, "") == "");
+    Json huge = Json::array();
+    for (int i = 0; i < 9; ++i) huge.push_back(op("add", "/list/-", std::string(std::size_t(8) << 20, 'x')));
+    REQUIRE(one.edit(huge, 2, "") == "");
+    CHECK(one.undo_bytes() > kMaxDocumentUndoBytes);
+    CHECK(one.undo());
+    CHECK(one.doc()["list"].size() == 1);
+    CHECK_FALSE(one.can_undo());  // the older step went
+}
+
+TEST_CASE("file document: a number a script sends back stays the document's") {
+    const std::string text = "{\"f\": 1.0, \"o\": {\"id\": 9007199254740993, \"f\": 2.0, \"n\": 3}}\n";
+    // What JavaScript sends for them.
+    const Json sent = Json::parse(R"({"id":9007199254740992,"f":2,"n":4})");
+    FileDocument d = of(text);
+    REQUIRE(d.edit(Json::array({op("replace", "/o", sent), op("replace", "/f", 5)}), 1, "", nullptr, true) == "");
+    CHECK(d.doc().dump() == R"({"f":5.0,"o":{"id":9007199254740993,"f":2.0,"n":4}})");
+    FileDocument asked = of(text);
+    REQUIRE(asked.edit(Json::array({op("replace", "/o", sent)}), 1, "") == "");
+    CHECK(asked.doc()["o"] == sent);
+}
+
 TEST_CASE("file document: what other threads read is the base with what was done since") {
     FileDocument d = of("{\"list\": []}\n");
     for (int i = 0; i < 5; ++i) REQUIRE(d.edit(Json::array({op("add", "/list/-", i)}), std::uint64_t(i + 1), "") == "");

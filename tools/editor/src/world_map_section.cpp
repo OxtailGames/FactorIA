@@ -346,10 +346,10 @@ void Editor::declare_world_map_section(toolui::Ui& ui, InspectorHost& host) {
     ui.row("history", panel_wrapping_row());
     if (press("undo", "wm:undo", "editor.worldmap.undo"_k, "editor.worldmap.undoTip"_k, !undo_.empty(),
               "editor.worldmap.undoNone"_k))
-        undo();
+        step_scene(false);
     if (press("redo", "wm:redo", "editor.worldmap.redo"_k, "editor.worldmap.redoTip"_k, !redo_.empty(),
               "editor.worldmap.redoNone"_k))
-        redo();
+        step_scene(true);
     ui.close();
     if (W.model) {
         const int pending = W.job ? W.job->pending_tiles() : 0;

@@ -260,6 +260,8 @@ export default {
   Stop never touch it, and it sees the game only through commands. Closing the panel ends it.
 - Saving the file reloads the window. A file that goes away leaves its panel with a sentence saying so, until it comes
   back.
+- **Double clicks**: a button's handler gets two `press` events and no `doubleClick`; other widgets get the
+  `doubleClick` too.
 - **Events that wait**: a window busy with many drops the newest ones, and a reload drops those not yet run; the log
   says so once. A `commit` is never dropped.
 - **Undo**: what one event changes in the scene, the project files its commands write or delete, and its `assets.move`

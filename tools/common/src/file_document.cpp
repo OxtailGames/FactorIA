@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <unordered_map>
 
 #include "fa/core/hash.h"
 
@@ -52,6 +53,70 @@ bool list_index(const std::string& token, std::size_t size, std::size_t& out) {
 }
 
 Json op_of(const char* op, const std::string& path) { return Json{{"op", op}, {"path", path}}; }
+
+// What `value` holds in memory, near enough.
+std::size_t held_bytes(const Json& value) {
+    std::size_t bytes = sizeof(Json);
+    if (value.is_string()) return bytes + sizeof(std::string) + value.get_ref<const std::string&>().size();
+    if (value.is_object()) {
+        bytes += sizeof(Json::object_t);
+        for (auto it = value.begin(); it != value.end(); ++it)
+            bytes += sizeof(std::string) + it.key().size() + held_bytes(it.value());
+    } else if (value.is_array()) {
+        bytes += sizeof(Json::array_t);
+        for (const Json& item : value) bytes += held_bytes(item);
+    }
+    return bytes;
+}
+
+std::size_t held_bytes(const DocumentOps& ops) {
+    std::size_t bytes = 0;
+    for (const std::shared_ptr<const Json>& op : ops) bytes += held_bytes(*op);
+    return bytes;
+}
+
+const Json* value_at(const Json& doc, std::string_view pointer) {
+    std::vector<std::string> tokens;
+    if (!pointer_tokens(pointer, tokens)) return nullptr;
+    const Json* at = &doc;
+    for (const std::string& token : tokens) {
+        std::size_t i = 0;
+        if (at->is_object()) {
+            const auto found = at->find(token);
+            if (found == at->end()) return nullptr;
+            at = &*found;
+        } else if (at->is_array() && list_index(token, at->size(), i)) {
+            at = &(*at)[i];
+        } else {
+            return nullptr;
+        }
+    }
+    return at;
+}
+
+// A whole number JavaScript does not hold exactly.
+bool beyond_script(const Json& number) {
+    constexpr double kExact = 9007199254740992.0;  // 2^53
+    return number.is_number_integer() && (number.get<double>() >= kExact || number.get<double>() <= -kExact);
+}
+
+// `value` came from a script that was given `old`: where the two are the same number to the script, the document's kind
+// of number stays.
+void keep_numbers(Json& value, const Json& old) {
+    if (value.is_number() && old.is_number()) {
+        if (beyond_script(old) && old.get<double>() == value.get<double>())
+            value = old;
+        else if (old.is_number_float() && value.is_number_integer())
+            value = value.get<double>();
+    } else if (value.is_object() && old.is_object()) {
+        std::unordered_map<std::string_view, const Json*> was;
+        for (auto it = old.begin(); it != old.end(); ++it) was.emplace(it.key(), &it.value());
+        for (auto it = value.begin(); it != value.end(); ++it)
+            if (const auto found = was.find(it.key()); found != was.end()) keep_numbers(it.value(), *found->second);
+    } else if (value.is_array() && old.is_array()) {
+        for (std::size_t i = 0; i < std::min(value.size(), old.size()); ++i) keep_numbers(value[i], old[i]);
+    }
+}
 
 }  // namespace
 
@@ -283,26 +348,32 @@ void FileDocument::reset(ReadDocument read) {
     since_.clear();
     undo_.clear();
     redo_.clear();
+    undoBytes_ = 0;
     bottom_ = saved_ = ++ids_;
     ++seq_;
     ++generation_;
 }
 
-std::string FileDocument::edit(const Json& ops, std::uint64_t step, const std::string& gesture, DocumentOps* applied) {
+std::string FileDocument::edit(const Json& ops, std::uint64_t step, const std::string& gesture, DocumentOps* applied,
+                               bool fromScript) {
     if (!ops.is_array()) return "the operations are a list: [{ op, path, value }]";
     if (ops.empty()) return {};
     if (ops.size() > kMaxDocumentOps)
         return std::format("more than {} operations at once: replace what they change in one", kMaxDocumentOps);
     DocumentOps forward, backward;
-    for (const Json& op : ops) {
-        Json undo;
+    for (const Json& asked : ops) {
+        Json op = asked, undo;
+        if (fromScript && op.is_object() && op.contains("value") && op.contains("path") && op["path"].is_string() &&
+            op.value("op", Json()) == "replace")
+            if (const Json* old = value_at(doc_, op["path"].get_ref<const std::string&>()))
+                keep_numbers(op["value"], *old);
         const std::string why = apply_document_op(doc_, op, undo);
         if (!why.empty()) {
             apply(backward, true, nullptr);
             since_.resize(since_.size() - backward.size());  // neither the change nor its way back happened
             return why;
         }
-        forward.push_back(std::make_shared<const Json>(op));
+        forward.push_back(std::make_shared<const Json>(std::move(op)));
         backward.push_back(std::make_shared<const Json>(std::move(undo)));
     }
     since_.insert(since_.end(), forward.begin(), forward.end());
@@ -311,26 +382,48 @@ std::string FileDocument::edit(const Json& ops, std::uint64_t step, const std::s
     Step* top = undo_.empty() || !redo_.empty() ? nullptr : &undo_.back();
     const bool same = top && !top->sealed && top->id != saved_ &&
                       ((step != 0 && step == top->step) || (!gesture.empty() && gesture == top->gesture));
-    redo_.clear();
+    drop_redo();
     if (!same) {
-        if (undo_.size() >= kMaxDocumentSteps) {
-            bottom_ = undo_.front().id;
-            undo_.erase(undo_.begin());
-        }
-        undo_.push_back({std::move(forward), std::move(backward), gesture, step, ++ids_, false});
+        const std::size_t bytes = held_bytes(forward) + held_bytes(backward);
+        undoBytes_ += bytes;
+        undo_.push_back({std::move(forward), std::move(backward), gesture, step, ++ids_, false, bytes});
+        trim();
         return {};
     }
     // A drag writes one place many times: the step keeps what was there first and what is there last.
     const auto replaces = [](const Json& op) { return op.find("op")->get_ref<const std::string&>() == "replace"; };
     if (forward.size() == 1 && !top->forward.empty() && replaces(*forward.front()) && replaces(*top->forward.back()) &&
         *forward.front()->find("path") == *top->forward.back()->find("path")) {
+        const std::size_t was = held_bytes(*top->forward.back()), is = held_bytes(*forward.front());
+        top->bytes = top->bytes - was + is;
+        undoBytes_ = undoBytes_ - was + is;
         top->forward.back() = std::move(forward.front());
     } else {
+        const std::size_t more = held_bytes(forward) + held_bytes(backward);
+        top->bytes += more;
+        undoBytes_ += more;
         top->forward.insert(top->forward.end(), forward.begin(), forward.end());
         top->backward.insert(top->backward.end(), backward.begin(), backward.end());
     }
     top->id = ++ids_;
+    trim();
     return {};
+}
+
+void FileDocument::drop_redo() {
+    for (const Step& step : redo_) undoBytes_ -= step.bytes;
+    redo_.clear();
+}
+
+void FileDocument::trim() {
+    std::size_t first = 0;
+    while (undo_.size() - first > 1 &&
+           (undo_.size() - first > kMaxDocumentSteps || undoBytes_ > kMaxDocumentUndoBytes)) {
+        bottom_ = undo_[first].id;
+        undoBytes_ -= undo_[first].bytes;
+        ++first;
+    }
+    undo_.erase(undo_.begin(), undo_.begin() + std::ptrdiff_t(first));
 }
 
 void FileDocument::apply(const DocumentOps& ops, bool reverse, DocumentOps* applied) {
@@ -455,8 +548,21 @@ const char* document_prelude() {
     }
     out.push({ op: "replace", path, value: b });
   };
+  // JSON.stringify writes NaN as null and rounds a large whole number without a word: neither goes into a file. A large
+  // number the document already had there goes back as it was.
+  const check = (v, old, path) => {
+    if (typeof v === "number") {
+      if (!Number.isFinite(v)) throw new Error(path + ": " + v + " is not a JSON number: write a finite number, or text");
+      if (Number.isInteger(v) && !Number.isSafeInteger(v) && v !== old)
+        throw new Error(path + ": " + v + " is a whole number over 2^53, which JavaScript does not hold exactly: " +
+          "write a large id as text");
+    } else if (isObj(v)) {
+      for (const k of Object.keys(v)) check(v[k], isObj(old) && own(old, k) ? old[k] : undefined, path + "/" + escape(k));
+    }
+  };
   const send = (ops, options) => {
     if (!ops.length) return;
+    for (const op of ops) check(op.value, op.op === "replace" ? at(doc, op.path) : undefined, op.path);
     const text = JSON.stringify(ops);
     const done = call("editor.edit", { ops: JSON.parse(text), gesture: String((options && options.gesture) || "") });
     if (done && done.dropped) return;  // somebody else changed it: the document there is arrives next

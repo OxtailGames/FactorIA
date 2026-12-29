@@ -376,6 +376,9 @@ void Shell::declare_dock() {
             focusedFile_ = toolui::PanelTab{r.focusedPanel, r.focusedFile};
         else
             focusedFile_.reset();
+    } else if (focusedFile_ && !r.pressedPanel.empty() &&
+               (r.pressedPanel != focusedFile_->panel || r.pressedFile != focusedFile_->file)) {
+        focusedFile_.reset();  // a press in another panel that took no keyboard: what had it may only have let go
     }
     if (focusedFile_ && !layout().contains(focusedFile_->panel, focusedFile_->file)) focusedFile_.reset();
     if (r.focusedPanel != dockFocus_) {

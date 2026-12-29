@@ -36,6 +36,8 @@ namespace {
 namespace stdfs = std::filesystem;
 
 constexpr std::size_t kTreeGroup = 200;  // more children than this are shown in ranges
+constexpr std::size_t kSearchedMembers = 64;          // an object of fewer is searched each time
+constexpr std::size_t kRememberedMembers = 100'000;   // places of members a tree of fields keeps
 constexpr std::size_t kShownDifferences = 20;
 constexpr std::size_t kShownErrors = 5;
 constexpr std::size_t kRebaseAfter = 64;  // changes kept beside the base before a thread folds them in
@@ -245,15 +247,16 @@ public:
             const std::size_t chunk = chunk_of(n), first = base + i * chunk;
             return range_key(first, std::min(chunk, base + n - first), node.pointer);
         }
-        const Json* value = find_at(doc, node.pointer);
+        const Json* value = value_of(node.pointer);
         if (!value || !value->is_object() || base + i >= value->size())
             return node.pointer + "/" + std::to_string(base + i);
         const auto& members = value->get_ref<const Json::object_t&>();
-        return child_of(node.pointer, (members.begin() + static_cast<std::ptrdiff_t>(base + i))->first);
+        std::string out = child_of(node.pointer, (members.begin() + static_cast<std::ptrdiff_t>(base + i))->first);
+        if (members.size() > kSearchedMembers) remember(out, base + i);
+        return out;
     }
 
     std::optional<std::string> parent(std::string_view key) const override {
-        const Json& doc = document_.doc();
         if (key == "#") return std::string();
         if (key.empty()) return std::nullopt;
         const Node node = node_of(key);
@@ -265,22 +268,9 @@ public:
             const std::size_t slash = node.pointer.rfind('/');
             if (slash == std::string::npos) return std::nullopt;
             container = node.pointer.substr(0, slash);
-            const Json* holder = find_at(doc, container);
-            if (!holder) return std::nullopt;
-            const std::string token = token_of(std::string_view(node.pointer).substr(slash + 1));
-            if (holder->is_array()) {
-                if (!index_of_token(token, at) || at >= holder->size()) return std::nullopt;
-            } else if (holder->is_object()) {
-                const auto found = holder->find(token);
-                if (found == holder->end()) return std::nullopt;
-                at = 0;
-                if (holder->size() > kTreeGroup)
-                    for (auto it = holder->begin(); it != found; ++it) ++at;
-            } else {
-                return std::nullopt;
-            }
+            if (!value_of(node.pointer, &at)) return std::nullopt;
         }
-        const Json* holder = find_at(doc, container);
+        const Json* holder = value_of(container);
         if (!holder || at >= holder->size()) return std::nullopt;
         std::string current = container;
         std::size_t base = 0, n = holder->size();
@@ -298,7 +288,7 @@ public:
     std::string text(std::string_view key) const override {
         const Node node = node_of(key);
         if (node.range) return std::format("[{} - {}]", node.first, node.first + node.span - 1);
-        const Json* value = find_at(document_.doc(), node.pointer);
+        const Json* value = value_of(node.pointer);
         if (!value) return {};
         if (node.pointer.empty()) return preview(*value);
         const std::string name = token_of(std::string_view(node.pointer).substr(node.pointer.rfind('/') + 1));
@@ -306,6 +296,39 @@ public:
     }
 
     std::uint64_t revision() const override { return document_.seq() + 1; }
+
+    // find_at() of the document, for what is asked for every row in sight: an object keeps its members in a list, and
+    // searching 100,000 of them for each row takes longer than a frame. `index`: the place in what holds it.
+    const Json* value_of(std::string_view pointer, std::size_t* index = nullptr) const {
+        const Json* at = &document_.doc();
+        std::size_t done = 0;
+        while (done < pointer.size()) {
+            if (pointer[done] != '/') return nullptr;
+            const std::size_t end = std::min(pointer.find('/', done + 1), pointer.size());
+            const std::string token = token_of(pointer.substr(done + 1, end - done - 1));
+            done = end;
+            std::size_t i = 0;
+            if (at->is_object()) {
+                const auto& members = at->get_ref<const Json::object_t&>();
+                const std::string here(pointer.substr(0, done));
+                const auto known = at_.find(here);
+                if (known != at_.end() && known->second < members.size() &&
+                    (members.begin() + static_cast<std::ptrdiff_t>(known->second))->first == token) {
+                    i = known->second;
+                } else {
+                    for (auto it = members.begin(); it != members.end() && it->first != token; ++it) ++i;
+                    if (i == members.size()) return nullptr;
+                    if (members.size() > kSearchedMembers) remember(here, i);
+                }
+                at = &(members.begin() + static_cast<std::ptrdiff_t>(i))->second;
+            } else {
+                if (!at->is_array() || !index_of_token(token, i) || i >= at->size()) return nullptr;
+                at = &(*at)[i];
+            }
+            if (index) *index = i;
+        }
+        return at;
+    }
 
     struct Node {
         std::string pointer;
@@ -339,11 +362,18 @@ private:
     }
     std::size_t count_of(const Node& node) const {
         if (node.range) return node.span;
-        const Json* value = find_at(document_.doc(), node.pointer);
+        const Json* value = value_of(node.pointer);
         return value && (value->is_object() || value->is_array()) ? value->size() : 0;
     }
 
+    void remember(const std::string& pointer, std::size_t index) const {
+        if (at_.size() >= kRememberedMembers) at_.clear();
+        at_.insert_or_assign(pointer, index);
+    }
+
     const FileDocument& document_;
+    // Where members were last found in objects of many: checked before it is believed, so a change leaves it as it is.
+    mutable std::unordered_map<std::string, std::size_t> at_;
 };
 
 // ---- Writing --------------------------------------------------------------------------------------------------------
@@ -839,7 +869,8 @@ CommandResult ProjectWindows::edit_command(Window& w, std::uint64_t step, const 
     if (ops == args.end() || !ops->is_array())
         return refuse("ctx.edit needs a path and a value, or a list of operations", "ctx.edit(\"/waves/0/count\", 3)");
     const std::string refused = tab.document.edit(
-        *ops, step, gesture != args.end() && gesture->is_string() ? gesture->get<std::string>() : std::string());
+        *ops, step, gesture != args.end() && gesture->is_string() ? gesture->get<std::string>() : std::string(), nullptr,
+        true);
     if (!refused.empty()) return refuse(refused, "Nothing of this edit was made.");
     note_unsaved();
     editor_.shell_->ui().invalidate();
@@ -1501,8 +1532,11 @@ void ProjectWindows::declare_fields(Window& w) {
 
     // What is selected is edited above the tree: its fields are declared before a press on another row changes it.
     const std::string selected = tab.selection.cursor;
+    if (!tab.tree) tab.tree = std::make_unique<DocumentTree>(tab.document);
     const DocumentTree::Node node = DocumentTree::node_of(selected);
-    const Json* value = selected.empty() || node.range ? nullptr : find_at(doc, node.pointer);
+    const Json* value = selected.empty() || node.range
+                            ? nullptr
+                            : static_cast<const DocumentTree&>(*tab.tree).value_of(node.pointer);
     Json change;  // the operation the form asked for
     std::string gesture, next;
     bool moves = false;
@@ -1618,7 +1652,6 @@ void ProjectWindows::declare_fields(Window& w) {
         ui.edit_target({});
     }
 
-    if (!tab.tree) tab.tree = std::make_unique<DocumentTree>(tab.document);
     toolui::TreeProps tree;
     tree.name = say("Fields", "Campos");
     tree.model = tab.tree.get();

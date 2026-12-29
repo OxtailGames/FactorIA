@@ -289,6 +289,47 @@ TEST_CASE("file editors: a kind of file of the project, a tab per file, edit, un
     CHECK(r.windows().dirty_tabs().size() == 1);
 }
 
+TEST_CASE("file editors: a number JavaScript does not hold is refused, and the document's own stay as they were") {
+    const Files files{{"tools/editors/tally.js", R"js(export default {
+  kind: { endings: [".tally.json"], name: "Tally" },
+  view() {
+    return { kind: "column", id: "root", children: ["rename", "nan", "endless", "large", "gone"].map(
+      (id) => ({ kind: "button", id, name: id })) };
+  },
+  on: {
+    rename(ev, ctx) { ctx.edit("/o", { ...ctx.doc.o, name: "b" }); },
+    nan(ev, ctx) { ctx.edit("/n", 0 / 0); },
+    endless(ev, ctx) { ctx.replace({ ...ctx.doc, o: { ...ctx.doc.o, list: [1, -Infinity] } }); },
+    large(ev, ctx) { ctx.edit("/n", 2 ** 60); },
+    gone(ev, ctx) { ctx.edit("/o/list", [ctx.doc.o.id]); },
+  },
+};
+)js"},
+                      {"a.tally.json", "{\n  \"n\": 1,\n  \"o\": {\n    \"id\": 9007199254740993,\n    "
+                                       "\"rate\": 1.0,\n    \"name\": \"a\"\n  }\n}\n"}};
+    Rig r(files);
+    REQUIRE(r.open("a.tally.json"));
+    r.click("/win/root/rename");
+    CHECK(r.doc_of("a.tally.json")["o"]["name"] == "b");
+    r.ed->save_focused_document();
+    r.settle();
+    const std::string saved = r.on_disk("a.tally.json");
+    CHECK(saved.find("\"id\": 9007199254740993") != std::string::npos);
+    CHECK(saved.find("\"rate\": 1.0") != std::string::npos);
+
+    for (const auto& [button, said] : std::vector<std::pair<std::string, std::string>>{
+             {"nan", "/n: NaN is not a JSON number"},
+             {"endless", "/o/list/1: -Infinity is not a JSON number"},
+             {"large", "/n: 1152921504606847000 is a whole number over 2^53"},
+             {"gone", "/o/list/0: 9007199254740992 is a whole number over 2^53"}}) {
+        INFO(button);
+        r.click("/win/root/" + button);
+        CHECK(r.said("/fault").find(said) != std::string::npos);
+        CHECK_FALSE(r.windows().has_unsaved("a.tally.json"));
+        r.click("/restart");
+    }
+}
+
 TEST_CASE("file editors: the file keeps its byte order mark and its line ends") {
     Files files = quests();
     const std::string windowsText = "\xEF\xBB\xBF{\r\n\t\"title\": \"Wolves\",\r\n\t\"steps\": []\r\n}\r\n";

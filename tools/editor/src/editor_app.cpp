@@ -2899,14 +2899,17 @@ void Editor::step_rest_of_group(std::uint64_t group, bool forward) {
 // A project's file editor that has the keyboard undoes its own document; otherwise the scene's history.
 void Editor::undo() {
     if (projectWindows_ && projectWindows_->undo_focused(false)) return;
-    release_scene_gestures();  // what is held is a step of its own before this takes one
-    step_group(false);
+    step_scene(false);
 }
 
 void Editor::redo() {
     if (projectWindows_ && projectWindows_->undo_focused(true)) return;
-    release_scene_gestures();
-    step_group(true);
+    step_scene(true);
+}
+
+void Editor::step_scene(bool forward) {
+    release_scene_gestures();  // what is held is a step of its own before this takes one
+    step_group(forward);
 }
 
 void Editor::set_window_title(const std::string& title) {
