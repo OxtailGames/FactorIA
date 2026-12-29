@@ -1913,8 +1913,9 @@ public:
     // store): the ray tracing scene frees the BLASes it built from them. Main thread; empty = none.
     void set_mesh_release_hook(std::function<void(const MeshAsset*)> hook) { meshRelease_ = std::move(hook); }
     // Called when a mesh is uploaded with a part whose material has alphaMode "clip" (glTF MASK, a procedural mesh's submesh): the renderer builds
-    // the clip programs then, in the load (a preload, the warm-up), not on the frame that first draws the part. Main thread; empty = none.
-    void set_clip_part_hook(std::function<void()> hook) { clipPartHook_ = std::move(hook); }
+    // the clip programs then, in the load (a preload, the warm-up), not on the frame that first draws the part. `wind` = the part has the wind
+    // channel, so it can sway (at any later moment): the swaying programs and their pipelines too. Main thread; empty = none.
+    void set_clip_part_hook(std::function<void(bool wind)> hook) { clipPartHook_ = std::move(hook); }
     // The same for a mesh with a part of more than four skin influences a vertex: its pipelines have their own vertex layout.
     void set_wide_skin_hook(std::function<void()> hook) { wideSkinHook_ = std::move(hook); }
     void reload(const std::string& path);
@@ -2061,7 +2062,7 @@ private:
     void reload_meshes();                                // every uploaded model and primitive, in place
     bool warnedMorphFormat_ = false;                     // upload_morph: the GPU cannot sample RGBA32F (said once)
     std::function<void(const MeshAsset*)> meshRelease_;  // set_mesh_release_hook
-    std::function<void()> clipPartHook_;                 // set_clip_part_hook
+    std::function<void(bool)> clipPartHook_;             // set_clip_part_hook
     std::function<void()> wideSkinHook_;                 // set_wide_skin_hook
     std::shared_ptr<GeoCacheMeshes> geo_;  // geo_caches(); shared so that its destructor is bound where made
     bool geoWait_ = true;                  // set_geometry_cache_wait

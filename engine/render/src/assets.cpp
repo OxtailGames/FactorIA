@@ -926,7 +926,7 @@ public:
                 bytes += assets_.upload_morph(sm, path.c_str());
                 bytes += assets_.trim_morph(sm);
             }
-            if (sm.alphaClip && assets_.clipPartHook_) assets_.clipPartHook_();
+            if (sm.alphaClip && assets_.clipPartHook_) assets_.clipPartHook_(!part.color1.empty());
             if (sm.skinWide && assets_.wideSkinHook_) assets_.wideSkinHook_();
             out.parts.push_back(sm);
         }
@@ -2647,7 +2647,7 @@ MeshAsset* Assets::sprite_quad(const TextureAsset* tex, const Rect& region, bool
     mesh->bmin = sm.bmin;
     mesh->bmax = sm.bmax;
     mesh->parts.push_back(sm);
-    if (clipPartHook_) clipPartHook_();
+    if (clipPartHook_) clipPartHook_(false);
     return spriteQuads_.emplace(key, std::move(mesh)).first->second.get();
 }
 
@@ -3311,7 +3311,7 @@ void Assets::upload_procedural(ProceduralMesh& pm, const MeshData& d) {
         sm.blended = m.blend;
         sm.alphaClip = m.clip;
         sm.alphaCutoff = m.alphaCutoff;
-        if (sm.alphaClip && clipPartHook_) clipPartHook_();
+        if (sm.alphaClip && clipPartHook_) clipPartHook_(false);
         a.parts.push_back(sm);
         auto& maps = pm.partTextures.emplace_back();
         for (MeshMap map : kMeshMaps) maps[std::size_t(map)] = mesh_map_path(m, map);
