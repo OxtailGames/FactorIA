@@ -279,6 +279,26 @@ TEST_CASE("settings window: closing with tool servers not saved asks; keeping, s
     CHECK(f.bytes() == ToolsFile::kOne);
 }
 
+TEST_CASE("settings window: a search goes to any setting of the AI pages the editor draws") {
+    SettingsRig r;
+    ToolsFile f(r);
+    r.ed->autotest_ = true;  // Claude Code is not asked what it has installed
+    for (const SettingsRow& row : fa::editor::settings_rows()) {
+        if (row.page != "roles" && row.page != "assets" && row.page != "extensions" && row.page != "savers") continue;
+        CAPTURE(std::string(row.id));
+        r.ed->open_settings("interface");
+        r.settle();
+        r.dock().window.go_to(row.id);
+        r.settle();
+        CHECK(r.dock().window.page() == row.page);
+        CHECK(r.dock().window.lit() == row.id);
+        const std::string node = r.dock().window.row_node(row.id);
+        CHECK(!node.empty());
+        CHECK(r.ui().find(node) != nullptr);
+    }
+    CHECK(f.bytes() == ToolsFile::kOne);  // looking writes nothing
+}
+
 TEST_CASE("settings window: a platform page reads its files aside, says so only when slow, and keeps the row asked") {
     SettingsRig r;
     const auto open = r.hold_reading();

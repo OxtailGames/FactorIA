@@ -225,7 +225,11 @@ TEST_CASE("settings window: every setting is found by its name, its key and the 
 TEST_CASE("settings window: a search goes to any setting, on a page never opened too") {
     Window w;
     for (const SettingsRow& row : fa::editor::settings_rows()) {
-        if (row.page == "setup") continue;  // the editor's own page: autotest section J walks its rows
+        // The editor's own pages are not in this window: autotest section J walks setup, and settings_editor_tests.cpp
+        // the AI ones.
+        if (row.page == "setup" || row.page == "roles" || row.page == "assets" || row.page == "extensions" ||
+            row.page == "savers")
+            continue;
         CAPTURE(std::string(row.id));
         w.window.show("interface");
         w.settle();
