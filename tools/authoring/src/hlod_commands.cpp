@@ -24,6 +24,10 @@
 #include "fa/scene/components.h"
 #include "fa/scene/components_world.h"
 #include "fa/scene/gltf_mesh.h"
+#include "fa/scene/mesh_clusters.h"
+#include "fa/scene/mesh_displacement.h"
+#include "fa/scene/mesh_geometry.h"
+#include "fa/scene/mesh_relief.h"
 #include "fa/scene/mesh_store.h"
 #include "fa/scene/model_game_ready.h"
 #include "fa/scene/world_index.h"
@@ -71,8 +75,8 @@ Color tinted_color(const MeshRenderer& mr, bool linear) {
 
 // The geometry of one MeshRenderer.mesh value, in the mesh's own space: a procedural mesh of this World, a .glb/.gltf file, or a built-in
 // primitive (white, tinted by MeshRenderer.color and textured by MeshRenderer.texture).
-Result<MeshData> mesh_data_of(const World& w, const MeshRenderer& mr) {
-    const std::string& mesh = mr.mesh;
+Result<MeshData> flat_data_of(const World& w, const MeshRenderer& mr) {
+    const std::string mesh = mr.mesh.empty() ? std::string("cube") : mr.mesh;
     if (MeshStore::is_id(mesh)) {
         auto got = w.meshes().get(mesh);
         if (!got.ok()) return got.error();
@@ -104,6 +108,43 @@ Result<MeshData> mesh_data_of(const World& w, const MeshRenderer& mr) {
     sm.start = 0;
     sm.count = std::uint32_t(in.indices.size());
     in.submeshes.push_back(sm);
+    return build_mesh_data(in);
+}
+
+// What is drawn: a displaced mesh's surface (within its file's error) with the materials of the flat mesh, matched by name.
+Result<MeshData> mesh_data_of(const World& w, const MeshRenderer& mr) {
+    Result<MeshData> flat = flat_data_of(w, mr);
+    const auto relief = displacement::relief_source(w, mr);
+    if (!flat.ok() || !relief || flat.value().submeshes.empty()) return flat;
+    const clusters::Source& s = *relief;
+    MeshInput in;
+    in.hasIndices = true;
+    in.positions.reserve(s.positions.size() * 3);
+    for (const Vec3& p : s.positions) in.positions.insert(in.positions.end(), {p.x, p.y, p.z});
+    for (const Vec3& n : s.normals) in.normals.insert(in.normals.end(), {n.x, n.y, n.z});
+    for (const Vec2& uv : s.uv0) in.uvs.insert(in.uvs.end(), {uv.x, uv.y});
+    for (const std::uint32_t c : s.colors)
+        for (int i = 0; i < 4; ++i) in.colors.push_back(float((c >> (8 * i)) & 0xFFu) / 255.0f);
+    in.indices = s.indices;
+    std::vector<clusters::SourcePart> parts = s.parts;
+    if (parts.empty()) {
+        clusters::SourcePart all;
+        all.indexCount = std::uint32_t(s.indices.size());
+        parts.push_back(all);
+    }
+    for (std::size_t k = 0; k < parts.size(); ++k) {
+        const clusters::SourcePart& part = parts[k];
+        // By name; a material without one goes by the order, which both readers take from the first use.
+        const std::vector<MeshSubmesh>& from = flat.value().submeshes;
+        const std::string name = gltf_name(part.name.c_str());
+        const auto named = std::find_if(from.begin(), from.end(), [&](const MeshSubmesh& f) {
+            return f.material.name == name;
+        });
+        MeshSubmesh sm = named != from.end() ? *named : from[std::min(k, from.size() - 1)];
+        sm.start = part.firstIndex;
+        sm.count = part.indexCount;
+        in.submeshes.push_back(sm);
+    }
     return build_mesh_data(in);
 }
 
@@ -161,9 +202,13 @@ void append_mesh(Merged& out, const MeshData& src, const Mat4& m, const std::str
         }
         out.in.normals.insert(out.in.normals.end(), {nrm.x, nrm.y, nrm.z});
     }
-    if (src.hasUvs && src.uvs.size() >= n * 2) {
+    const bool srcUvs = src.hasUvs && src.uvs.size() >= n * 2;
+    if (srcUvs || !out.in.uvs.empty()) {
         if (out.in.uvs.size() < base * 2) out.in.uvs.resize(base * 2, 0.0f);
-        out.in.uvs.insert(out.in.uvs.end(), src.uvs.begin(), src.uvs.begin() + std::ptrdiff_t(n * 2));
+        if (srcUvs)
+            out.in.uvs.insert(out.in.uvs.end(), src.uvs.begin(), src.uvs.begin() + std::ptrdiff_t(n * 2));
+        else
+            out.in.uvs.resize(out.in.uvs.size() + n * 2, 0.0f);
     }
     const bool srcColors = src.colors.size() >= n * 4;
     if (srcColors || !out.in.colors.empty()) {
@@ -259,7 +304,9 @@ void merge_walk(World& world, std::vector<Entity> stack, const Mat4& toLocal, Me
             continue;
         }
         const Color tinted = tinted_color(*mr, world.settings().colorSpace == ColorSpace::Linear);
-        const std::string key = mr->mesh + "\n" + mr->texture + "\n" + std::to_string(tinted.r) + "," +
+        const auto displaced = displacement::settings_of(*mr);
+        const std::string key = (displaced ? displacement::name_of(*displaced) + "\n" : std::string()) + mr->mesh +
+                                "\n" + mr->texture + "\n" + std::to_string(tinted.r) + "," +
                                 std::to_string(tinted.g) + "," + std::to_string(tinted.b) + "," +
                                 std::to_string(tinted.a);
         auto cached = run.cache.find(key);

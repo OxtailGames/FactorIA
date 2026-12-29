@@ -16,6 +16,10 @@
 #include "fa/core/image.h"
 #include "fa/scene/components.h"
 #include "fa/scene/mesh_displacement.h"
+#include "fa/scene/mesh_geometry.h"
+#include "fa/scene/mesh_relief.h"
+#include "fa/scene/mesh_surface.h"
+#include "fa/scene/world.h"
 
 using namespace fa;
 using namespace fa::displacement;
@@ -331,4 +335,52 @@ TEST_CASE("displacement: a skinned model and one with morph targets are refused"
     Json morph = still;
     morph["meshes"][0]["primitives"][0]["targets"] = Json::array({Json{{"POSITION", 0}}});
     refused("assets/morph.gltf", morph, "it has morph targets");
+}
+
+// Picking, the probe bake and the like work on the surface that is drawn, not on the flat mesh.
+TEST_CASE("displacement: the CPU surface of a displaced component is the relief") {
+    TempProject project;
+    Image white;
+    white.width = white.height = 4;
+    white.rgba.assign(64, 255);
+    REQUIRE(save_png(white, "height.png").ok());
+    World world;
+    const Entity e = world.create("box");
+    auto& m = world.add<MeshRenderer>(e);
+    CHECK_FALSE(relief_surface(world, m));
+    m.displacementMap = "height.png";
+    m.displacementScale = 0.4f;
+    m.displacementMiddle = 0.0f;
+    m.displacementError = 0.01f;
+
+    const auto surface = relief_surface(world, m);
+    REQUIRE(surface);
+    CHECK(surface->bmax.z == doctest::Approx(0.9f).epsilon(0.02));
+    CHECK(surface->uvs.size() == surface->positions.size());
+    const auto hit = raycast_surface(*surface, Mat4::identity(), {0, 0, 5}, {0, 0, -1});
+    REQUIRE(hit);
+    CHECK(hit->distance == doctest::Approx(4.1f).epsilon(0.02));
+    CHECK(relief_surface(world, m) == surface);  // kept
+    const auto geometry = relief_geometry(world, m);
+    REQUIRE(geometry);
+    CHECK(geometry->indices.size() == surface->indices.size());
+
+    // The map changes on disk: the surface follows.
+    Image black = white;
+    for (std::size_t i = 0; i < black.rgba.size(); i += 4) black.rgba[i] = 0;
+    black.width = 2;
+    black.height = 2;
+    black.rgba.resize(16);
+    REQUIRE(save_png(black, "height.png").ok());
+    const auto after = relief_surface(world, m);
+    REQUIRE(after);
+    CHECK(after->bmax.z == doctest::Approx(0.5f).epsilon(0.02));
+
+    REQUIRE(fs::write_text("wave.glsl", "void vertex(inout VertexData v) {}\n").ok());
+    REQUIRE(fs::write_text("wave.material.json", R"({"shader": "wave.glsl"})").ok());
+    m.material = "wave.material.json";
+    CHECK_FALSE(relief_surface(world, m));
+    m.material.clear();
+    m.displacementMap = "nothing.png";
+    CHECK_FALSE(relief_surface(world, m));  // drawn flat, with a warning
 }

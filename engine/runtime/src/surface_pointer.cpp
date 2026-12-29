@@ -14,12 +14,19 @@
 #include "fa/render/renderer.h"
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/components.h"
+#include "fa/scene/mesh_relief.h"
 #include "fa/scene/mesh_store.h"
 #include "fa/scene/mesh_surface.h"
 
 namespace fa {
 
 namespace {
+
+// The surface the pointer meets: the relief of a displaced mesh, else the mesh.
+Result<std::shared_ptr<const MeshSurface>> drawn_surface(World& world, const MeshRenderer& mr) {
+    if (auto relief = displacement::relief_surface(world, mr)) return relief;
+    return load_mesh_surface(world.meshes(), mr.mesh, world.import_limits());
+}
 
 // The render target a MeshRenderer shows: its texture, else the first material parameter that names one, else (a procedural mesh) the
 // base color texture of its first submesh material that names one ("" for none).
@@ -63,7 +70,7 @@ UiSurfaceFn make_ui_surface_pointer(Engine::Impl& I) {
             std::string target = shown_target(world, mr);
             if (target.empty()) return;
             static std::set<std::string> warned;
-            auto surface = load_mesh_surface(world.meshes(), mr.mesh, world.import_limits());
+            auto surface = drawn_surface(world, mr);
             if (!surface) {
                 if (warned.insert(mr.mesh).second)
                     FA_WARN("ui",
@@ -232,7 +239,7 @@ UiPageAimFn make_ui_page_aim(Engine::Impl& I) {
                 for (Entity m : meshes) {
                     MeshRenderer& mr = *world.get<MeshRenderer>(m);
                     if (!world.active_in_hierarchy(m)) continue;
-                    auto surface = load_mesh_surface(world.meshes(), mr.mesh, world.import_limits());
+                    auto surface = drawn_surface(world, mr);
                     if (!surface) continue;
                     // forward is uv * uvScale (tiled); the first tile is the way back
                     const Vec2 uv{q.x / W / std::max(mr.uvScale.x, 1e-6f), q.y / H / std::max(mr.uvScale.y, 1e-6f)};

@@ -11,7 +11,9 @@
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/components.h"
 #include "fa/scene/lightmap_manifest.h"
+#include "fa/scene/mesh_displacement.h"
 #include "fa/scene/mesh_geometry.h"
+#include "fa/scene/mesh_relief.h"
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/world.h"
 
@@ -87,18 +89,22 @@ struct StaticMesh {
     Mat4 world;
     bool receiver = false;
     bool castShadows = false;
+    std::shared_ptr<const MeshGeometry> relief;  // what is drawn when a displacement map moves it
 };
 
 // What a mesh holds as a number, for `stale`: its positions and triangles, to a tenth of a millimetre. The loader keeps the
 // geometry, so a file is read again only when it changed on disk. 0 for one it cannot read (a script's, a missing file).
+std::uint64_t content_of(const MeshGeometry& g) {
+    Hasher h;
+    h.i(std::int64_t(g.positions.size()));
+    for (const Vec3& p : g.positions) h.v3(p);
+    for (std::uint32_t i : g.indices) h.i(std::int64_t(i));
+    return h.h;
+}
+
 std::uint64_t mesh_content(const std::string& mesh, const ImportLimits& limits) {
     const auto g = load_mesh_geometry(mesh, limits);
-    if (!g) return 0;
-    Hasher h;
-    h.i(std::int64_t(g.value()->positions.size()));
-    for (const Vec3& p : g.value()->positions) h.v3(p);
-    for (std::uint32_t i : g.value()->indices) h.i(std::int64_t(i));
-    return h.h;
+    return g ? content_of(*g.value()) : 0;
 }
 
 }  // namespace
@@ -123,15 +129,18 @@ Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world) {
         const bool receiver = mr.receiveGI && !mr.unlit;
         if (!receiver && !mr.castShadows) return;
         if (moves(world, e)) return;
-        meshes.push_back({world.id_of(e), mr.mesh.empty() ? std::string("cube") : mr.mesh, e, world.world_matrix(e),
-                          receiver, mr.castShadows});
+        std::string mesh = mr.mesh.empty() ? std::string("cube") : mr.mesh;
+        // A displaced mesh is another surface: the pair's name stands for it.
+        const auto relief = displacement::relief_geometry(world, mr);
+        if (relief) mesh = displacement::name_of(*displacement::settings_of(mr));
+        meshes.push_back({world.id_of(e), std::move(mesh), e, world.world_matrix(e), receiver, mr.castShadows, relief});
     });
     std::sort(meshes.begin(), meshes.end(), [](const StaticMesh& a, const StaticMesh& b) { return a.id < b.id; });
 
     std::map<std::string, std::uint64_t> content;  // by mesh: each is hashed once
     for (const StaticMesh& m : meshes)
         if (const auto [at, isNew] = content.try_emplace(m.mesh, 0); isNew)
-            at->second = mesh_content(m.mesh, world.import_limits());
+            at->second = m.relief ? content_of(*m.relief) : mesh_content(m.mesh, world.import_limits());
 
     const bool hasDay = preview_time_of_day(world, 12.0).has_value();
     for (const auto& [id, e] : volumes) {
@@ -227,7 +236,8 @@ void gather_probe_geometry(World& world, const std::vector<ProbeVolumeSpec>& vol
     const ImportLimits& limits = world.import_limits();
     for (const auto& [id, e] : meshes) {
         const MeshRenderer& mr = *world.get<MeshRenderer>(e);
-        const auto loaded = load_mesh_geometry(mr.mesh.empty() ? std::string("cube") : mr.mesh, limits);
+        Result<std::shared_ptr<const MeshGeometry>> loaded = displacement::relief_geometry(world, mr);
+        if (!loaded.value()) loaded = load_mesh_geometry(mr.mesh.empty() ? std::string("cube") : mr.mesh, limits);
         if (!loaded) continue;  // a script's mesh or a missing file: the bake does not see it either
         const MeshGeometry& g = *loaded.value();
         const Mat4 m = world.world_matrix(e);
