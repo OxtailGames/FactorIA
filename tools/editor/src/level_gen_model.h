@@ -1,8 +1,8 @@
-// The Level generator window's model (Panels > Level generator): the arguments of `tilemap.generate` built from the window's fields, a
-// generation run in small pieces by `tilemap.generate_start` / `generate_step` (so the window keeps drawing), the preview it ends
+// The Level generator section's model (Panels > Level generator): the arguments of `tilemap.generate` built from the section's fields, a
+// generation run in small pieces by `tilemap.generate_start` / `generate_step` (so the editor keeps drawing), the preview it ends
 // with, and the two ways to keep a level: `scene.import_ascii` into the open scene (an undo step, markers become entities) or an
 // ASCII level file. No ImGui, no Editor: tests/level_gen_tests.cpp drives it against a headless Engine. The editor never
-// reimplements what the commands do; it calls them, so the window, the Console, the AI and a script see the same level.
+// reimplements what the commands do; it calls them, so the section, the Console, the AI and a script see the same level.
 #pragma once
 
 #include <cstdint>
@@ -47,7 +47,7 @@ struct LevelGenCell {
     bool marker = false;
 };
 
-// What a finished generation leaves for the window to draw.
+// What a finished generation leaves for the section to draw.
 struct LevelGenPreview {
     bool valid = false;
     int width = 0, height = 0;
@@ -60,7 +60,7 @@ struct LevelGenPreview {
     std::vector<std::string> warnings;
 };
 
-// One kept or tried seed, for the history strip of the window.
+// One kept or tried seed, for the history of the section.
 struct LevelGenTry {
     std::int64_t seed = 0;
     bool ok = false;
@@ -77,6 +77,7 @@ public:
     const LevelGenPreview& preview() const {
         return preview_;
     }  // valid when Ready; kept from the last good run while Running / Failed
+    std::uint64_t revision() const { return revision_; }  // moves when the preview is another one (or gone)
     int job() const { return job_; }                     // the engine's job id while Running, else 0
     const std::string& error() const { return error_; }  // Failed: what went wrong
     const std::string& hint() const { return hint_; }    // Failed: how to fix it
@@ -102,6 +103,7 @@ private:
     double progress_ = 0;
     std::int64_t seed_ = 0;
     LevelGenPreview preview_;
+    std::uint64_t revision_ = 1;
     std::string error_, hint_, notice_;
     std::vector<LevelGenTry> tries_;
 };

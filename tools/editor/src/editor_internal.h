@@ -105,6 +105,7 @@
 #include "fa/tooling/live_host.h"
 #include "phone_model.h"
 #include "cells_ui.h"
+#include "level_gen_ui.h"
 #include "postfx_ui.h"
 #include "auto_play_job.h"
 #include "play_sessions_model.h"
@@ -1703,9 +1704,13 @@ public:
     void vehicle_tune_end(bool cancel);
     bool apply_vehicle_edits();  // false: not all of them (a toast says why)
     void draw_vehicle_debug(ImDrawList* dl, Renderer& renderer, ImVec2 imgMin, ImVec2 size);
-    // Level generator window (level_gen_panel.cpp; the model, level_gen_model.h, has no ImGui).
-    void draw_level_gen_panel();
-    void draw_level_gen_preview(float height);
+    // The Level generator section of the Inspector (level_gen_panel.cpp; the model is level_gen_model.h).
+    bool level_gen_fits(Entity e);  // it has a Tilemap
+    void declare_level_gen_section(toolui::Ui& ui, InspectorHost& host);
+    void declare_level_gen_plan(toolui::Ui& ui, InspectorHost& host);
+    void update_level_gen_section();  // every frame: the generation moves on while in sight; built again on changes
+    void level_gen_reset();           // another project: the sample, the job and the picture are forgotten
+    void level_gen_drop_picture();
     LevelGenCaller level_gen_caller();
     // Dress-up (dressup_edit.cpp, docs/editor/EDITOR_DRESSUP.md): the Inspector's section of the selected entity's
     // CharacterAppearance. Every change is a scene.set_component (an undo step); Bake is kit.compose with a `$kit` step.
@@ -1723,10 +1728,9 @@ public:
     void kit_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a baked kit file (kit.restore)
     void level_gen_keep();
     void level_gen_save();
-    void level_gen_write(
-        bool overwrite);  // fs.write of the level file; without overwrite an existing file opens the Replace popup
-    void
-    level_gen_refresh_sample();  // the selection's Tilemap and the sample's solid tiles, for the buttons and the preview colours
+    void level_gen_write(bool overwrite);
+    void level_gen_refresh_sample();  // the selection's Tilemap and the sample's solid tiles
+    LevelGenUi levelGenUi_;
     void draw_project_dialog();
     // AI panel text: the right-click menu of the InputText just submitted on `text` (Cut/Copy/Paste/Select all), and a
     // transcript message as a selectable read-only box (ai_panel.cpp)
@@ -2302,20 +2306,7 @@ public:
     bool showDialogue_ = false;
     bool showAnimation_ = false, showScenePaint_ = false, showWorldMap_ = false, showVoxel_ = false, showLevel_ = false;
     VehiclePanelState vehiclePanel_;
-    bool showLevelGen_ = false;
     DressupUi dressup_;
-    LevelGenSession levelGen_;
-    LevelGenOptions levelGenOpt_;
-    std::string levelGenKeepName_ = "generated", levelGenSavePath_ = "levels/generated.json", levelGenMessage_;
-    bool levelGenMessageBad_ = false;
-    std::string levelGenSaveTarget_,
-        levelGenSaveContent_;  // the file Save asked about and what it would write (the Replace popup repeats it)
-    bool levelGenReplaceOpen_ = false;  // open the "Replace <file>?" popup this frame
-    std::vector<int> levelGenSolid_;    // solid tile numbers of the sample, for the preview colours
-    std::string levelGenSelId_;         // the selection levelGenSelTilemap_ was read for
-    bool levelGenSelTilemap_ = false;   // the selected entity has a Tilemap
-    bool levelGenSampleStale_ =
-        true;  // read the selection and the sample's Tilemap again (selection change, a command, an undo, a sample change)
     ProjectBrowser projBrowser_;
     BrowserActionUi browserAct_;
     ChildCommandJob browserJob_;

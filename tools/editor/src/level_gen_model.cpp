@@ -156,6 +156,7 @@ void LevelGenSession::clear(const LevelGenCaller& call) {
     state_ = State::Idle;
     progress_ = 0;
     preview_ = LevelGenPreview{};
+    ++revision_;
     error_.clear();
     hint_.clear();
     notice_.clear();
@@ -231,6 +232,7 @@ bool LevelGenSession::tick(const LevelGenCaller& call, double budgetMs) {
             if (w.is_string()) p.warnings.push_back(w.get<std::string>());
     build_cells(p);
     preview_ = std::move(p);
+    ++revision_;
     state_ = State::Ready;
     progress_ = 1.0;
     const int attempts = int_or(preview_.stats, "attempts", 1);

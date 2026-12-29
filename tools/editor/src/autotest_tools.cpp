@@ -357,12 +357,9 @@ void Editor::at_build_tools_script() {
             reset_review_state();  // section R4: the review sheets view, its sheet, its pictures and a sheet of seeds still being made are not carried over
             postfx_release();  // section G2: the Post-processing section, its target and A/B switch are not carried over
             postFx_ = PostFxUi{};
-            showLevelGen_ =
-                false;  // section R3: the Level generator window, its sample, its preview and its history are not carried over
-            levelGen_.clear(level_gen_caller());
-            levelGenOpt_ = LevelGenOptions{};
-            levelGenMessage_.clear();
-            levelGenSelId_.clear();
+            levelGenUi_.session.clear(level_gen_caller());  // section R3: the Level generator section is not carried over
+            level_gen_drop_picture();
+            levelGenUi_ = LevelGenUi{};
             sound_close_document();  // section K3: the Sound panel, its sound and its playback are not carried over
             sound_release();
             sound_ = SoundUi{};

@@ -8,6 +8,7 @@
 #include "music_panel.h"
 #include "particle_panel.h"
 #include "cells_ui.h"
+#include "level_gen_ui.h"
 #include "postfx_ui.h"
 #include "settings_window.h"
 #include "sound_panel.h"
@@ -83,8 +84,6 @@ constexpr PanelAbout kAbout[kShellPanels] = {
         "Edit a 3D model document (*.model.json): its operations and a live view of the mesh; Save bakes the .glb"),
     FA_ABOUT("particle", kFile,
              "Edit a particle effect (*.vfx.json) on a timeline, with a live preview, gradient and curve editors"),
-    FA_ABOUT("levelGen", kSelection,
-             "Make a level from a sample you drew: pick a seed, regenerate, preview it and keep the one you like"),
     FA_ABOUT("graph", kFile,
              "Edit a material as a node graph (a *.material.json with a \"graph\"), with a live preview"),
     FA_ABOUT("settings", kHelp, "Every setting of the project, this computer and the editor, with a search"),
@@ -136,7 +135,6 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"music", "Music", "Music", "editor.panel.music"_k, Icon::Sound, kCentre, 720, 600},
         {"modeler", "Model", "Model", "editor.panel.modeler"_k, Icon::Model, kCentre, 720, 600},
         {"particle", "Particles", "Particles", "editor.panel.particle"_k, Icon::Image, kCentre, 520, 600},
-        {"levelGen", "Level generator", "Level generator", "editor.panel.levelGen"_k, Icon::Grid, kLower, 360, 520},
         {"graph", "Graph", "Graph", "editor.panel.graph"_k, Icon::Script, kCentre, 720, 600},
         {"settings", "Settings", "Settings", "editor.panel.settings"_k, Icon::Settings, kCentre, 900, 640},
         {"timeline", "Timeline", "Timeline", "editor.panel.timeline"_k, Icon::Step, kBottom, 980, 420},
@@ -204,6 +202,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     if (auto r = strings_.add("en", level_section_strings(), "tools/editor/src/level_sections.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", postfx_strings(), "tools/editor/src/postfx_panel.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", level_gen_strings(), "tools/editor/src/level_gen_panel.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", cells_strings(), "tools/editor/src/cells_panel.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());

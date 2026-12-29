@@ -731,14 +731,7 @@ void Editor::forget_project() {
     drop_shell();  // the next project has its own layout
     profView_.reset();
     reset_audio_log(audioLog_);  // a new engine has a new play log that starts at seq 1
-    levelGen_.clear({});         // its job belonged to the old engine, which is gone: nothing to cancel
-    levelGenOpt_.sampleEntity.clear();
-    levelGenOpt_.sampleFile.clear();
-    levelGenMessage_.clear();
-    levelGenSelId_.clear();
-    levelGenSampleStale_ = true;
-    levelGenSelTilemap_ = false;
-    levelGenSolid_.clear();
+    level_gen_reset();
     bootError_.clear();
     projectDir_.clear();
     projectName_.clear();
@@ -1598,7 +1591,7 @@ const char* Editor::running_job() {
         {level_check_running(), "level check"},
         {updateStage_ == UpdateStage::Installing, "update install"},
         {autoPlay_.running(), "auto play"},
-        {levelGen_.running(), "level generation"},
+        {levelGenUi_.session.running(), "level generation"},
         {keystoreJob_.running(), "keystore"},
         {setupStatus_.refreshing(), "set up check"},
         {reviewPickJob_.running(), "review pick"},
@@ -2131,8 +2124,8 @@ void Editor::after_command(const std::string& name, const Json& args, const Comm
         review_.listDirty = true;
         review_.sheetDirty = true;
     }
-    // The Level generator window reads its sample's Tilemap again (it never does it on a timer).
-    if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) levelGenSampleStale_ = true;
+    // The Level generator section reads its sample's Tilemap again (it never does it on a timer).
+    if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) levelGenUi_.sampleStale = true;
     // A clip file changed (the Console, the AI or the panel): the pose on screen is out of date.
     if (name.rfind("anim.", 0) == 0 && command_edits_scene(name, args) == false && name != "anim.check" &&
         name != "anim.filmstrip" && name != "anim.exposure")
@@ -2741,7 +2734,7 @@ void Editor::step_history(bool forward) {
         notify("The character is being baked: try again when that is done.", 1);
         return;
     }
-    levelGenSampleStale_ = true;    // the Level generator window reads its sample again
+    levelGenUi_.sampleStale = true;    // the Level generator section reads its sample again
     tilemap_.rulesChecked = false;  // tile writes do not move entity_revision: the panel checks the rules again
     // A step of a document panel (clip file, image, drawing, sound, effect, song, model): the panel undoes it and pushes
     // the entry on the other stack itself.
@@ -3000,13 +2993,13 @@ void Editor::build_ui() {
         }
         if (showProfiler_) draw_profiler_panel();
         draw_devices_panel();
-        if (showLevelGen_) draw_level_gen_panel();
         scene_paint_tick();  // (before the Model panel: it says who has the brush)
         if (showScenePaint_) draw_scene_paint_panel();
         update_tool_sections();
         update_level_sections();
         update_postfx_section();
         update_cells_section();
+        update_level_gen_section();
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
         if (showWorldMap_) draw_world_map_panel();
         if (pendingFocus_) {

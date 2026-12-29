@@ -484,7 +484,6 @@ panel that is ported, comes or goes changes both.
 | Music | toolkit panel | opens with its file or the selection |
 | Model | toolkit panel | opens with its file or the selection |
 | Particles | toolkit panel | opens with its file or the selection |
-| Level generator | ImGui panel | right panel, with the selection |
 | Graph | toolkit panel | opens with its file or the selection |
 | Settings | toolkit panel | Settings |
 | Timeline | toolkit panel | opens with its file or the selection |
@@ -525,5 +524,6 @@ panel that is ported, comes or goes changes both.
 | Lightmap | toolkit view | right panel, on the level's name |
 | Post-processing | toolkit view | right panel, with the selection |
 | Cells | toolkit view | right panel, with the selection |
+| Level generator | toolkit view | right panel, with the selection |
 
-25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 41 of the 55.
+25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 42 of the 55.

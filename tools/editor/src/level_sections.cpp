@@ -25,19 +25,21 @@ void mix(std::size_t& into, std::size_t value) { into ^= value + 0x9E3779B9u + (
 
 }  // namespace
 
-const std::array<LevelSectionEntry, 4>& level_section_entries() {
-    static const std::array<LevelSectionEntry, 4> entries{{
+const std::array<LevelSectionEntry, 5>& level_section_entries() {
+    static const std::array<LevelSectionEntry, 5> entries{{
         {"sceneSettings", "editor.panel.sceneSettings"_k, "editor.sceneRow.settingsAbout"_k, toolui::Icon::Scene},
         {"lightmap", "editor.panel.lightmap"_k, "editor.sceneRow.lightmapAbout"_k, toolui::Icon::Light},
         {"postFx", "editor.panel.postFx"_k, "editor.postfx.about"_k, toolui::Icon::Light},
         {"cells", "editor.panel.cells"_k, "editor.cells.about"_k, toolui::Icon::Grid},
+        {"levelGen", "editor.panel.levelGen"_k, "editor.levelgen.about"_k, toolui::Icon::Grid},
     }};
     return entries;
 }
 
 const Json& level_section_strings() {
     static const Json table = Json::parse(R"json({"editor": {"panel": {
-        "sceneSettings": "Scene settings", "lightmap": "Lightmap", "postFx": "Post-processing", "cells": "Cells"
+        "sceneSettings": "Scene settings", "lightmap": "Lightmap", "postFx": "Post-processing", "cells": "Cells",
+        "levelGen": "Level generator"
     }, "sceneRow": {
         "settingsAbout": "The settings of the whole scene: the sky, fog, ambient light, gravity, music and colour space",
         "lightmapAbout": "Bake the scene's baked lights, its sky and its static meshes into lightmaps",
@@ -187,6 +189,9 @@ bool Editor::open_level_section(std::string_view id) {
     } else if (id == "cells") {
         if (selection_.size() != 1 || !cells_fits(selected())) select_level();
         cellsUi_.sectionOpen = true;
+    } else if (id == "levelGen") {
+        if (selection_.size() != 1 || !level_gen_fits(selected())) select_level();
+        levelGenUi_.sectionOpen = true;
     } else {
         select_level();
         (id == "sceneSettings" ? s.settingsOpen : s.lightmapOpen) = true;
@@ -238,6 +243,18 @@ void Editor::add_level_sections(InspectorDrawers& drawers) {
         declare_cells_section(ui, host, selection.ids.empty() ? std::string() : selection.ids.front());
     };
     drawers.add_section(std::move(cells));
+
+    InspectorSection levelGen;  // of the level and of a Tilemap: its sample is the selected one
+    levelGen.id = level_section_entries()[4].id;
+    levelGen.order = 1;
+    levelGen.applies = [this](const InspectorSelection& selection) {
+        if (selection.ids.empty()) return level_selected();
+        return selection.ids.size() == 1 && level_gen_fits(world().find_by_id(selection.ids.front()));
+    };
+    levelGen.draw = [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection&) {
+        declare_level_gen_section(ui, host);
+    };
+    drawers.add_section(std::move(levelGen));
 }
 
 // Every frame: what ends with the section (the preview of the time of day), and when it must be built again.

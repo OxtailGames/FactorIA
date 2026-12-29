@@ -1,4 +1,4 @@
-// The Level generator window's model (level_gen_model.h) against a real headless Engine in a temporary project: the arguments it
+// The Level generator section's model (level_gen_model.h) against a real headless Engine in a temporary project: the arguments it
 // builds, a generation run in small steps, cancelling, a scene load ending a job, the preview and the two ways to keep a level.
 // The same commands the panel calls, so these are also the tests of what the window shows. GPU-free.
 #include <filesystem>
