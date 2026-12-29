@@ -454,7 +454,15 @@ void Editor::at_section_M3(AtScript& at) {
                      "...with its transport, tabs and Save");
             ms->undo = undo_depth();
             ms->notes = music_.model->notes(music_.panel->track(), music_.panel->pattern()).size();
-            ms->pitch = music_.panel->pitch_top() - 3;  // a row above the chords
+            // a row with room in the first bar for the note drawn and for where it is moved to, two semitones up (which
+            // rows the chords take in a short window depends on where the roll is scrolled)
+            const auto empty_row = [this](int pitch) {
+                for (const SongRollNote& n : music_.model->notes(music_.panel->track(), music_.panel->pattern()))
+                    if (n.pitch == pitch && n.tick < 3840) return false;
+                return true;
+            };
+            ms->pitch = music_.panel->pitch_top() - 3;
+            while (ms->pitch > 1 && !(empty_row(ms->pitch) && empty_row(ms->pitch + 2))) --ms->pitch;
         });
         snap("editor_music_panel.png");
 
