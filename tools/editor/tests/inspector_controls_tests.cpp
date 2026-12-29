@@ -617,3 +617,33 @@ TEST_CASE("inspector controls: the examples of docs/EXTENDING_EDITOR.md do what 
     r.ed->undo();
     CHECK(r.mesh("e0").roughness == 1.0f);
 }
+
+TEST_CASE("inspector controls: the cost of changing the selection with a control") {
+    Rig r(200, {{"tools/inspector/dial.js", kDial}});
+    std::vector<std::string> first, second;
+    for (int i = 0; i < 100; ++i) {
+        first.push_back("e" + std::to_string(i));
+        second.push_back("e" + std::to_string(i + 100));
+    }
+    r.select({"e0"});
+    REQUIRE(r.has(kDialRough));
+    // The first frame after the change is the main thread's; the runtime answers on its own.
+    std::vector<double> one, many;
+    for (int i = 0; i < 20; ++i) {
+        r.ed->select_id(i % 2 ? "e1" : "e0");
+        one.push_back(r.frame());
+        r.settle();
+    }
+    for (int i = 0; i < 10; ++i) {
+        const std::vector<std::string>& ids = i % 2 ? second : first;
+        r.ed->select_ids(ids, ids.front());
+        many.push_back(r.frame());
+        r.settle();
+    }
+    CHECK(r.has(kDialRough));
+    MESSAGE("with a control, frame after selecting one entity: " << median(one) << " ms; after selecting 100: "
+                                                                << median(many) << " ms");
+    // Far above what it takes (a safety net, not the budget).
+    CHECK(median(one) < 200.0);
+    CHECK(median(many) < 400.0);
+}
