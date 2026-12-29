@@ -68,7 +68,8 @@ struct CanvasOp {
     // Loop: a closed Path. Fill: a convex area of points. Ring: a circle's outline. ImageQuad: `run` of
     // Canvas::imageQuads, tinted `color`. Kept: `run` of Canvas::kept, drawn whole in this place of the order. Segments:
     // `count` of Canvas::points, every two of them a line (DrawList::segments). Triangles: every three of them a
-    // triangle with no antialiasing (DrawList::triangles).
+    // triangle with no antialiasing (DrawList::triangles). Icon: the icon `run` (toolui::Icon), its corner at p[0] and
+    // `radius` pixels on a side.
     enum class Kind : std::uint8_t {
         Box,
         Border,
@@ -83,14 +84,15 @@ struct CanvasOp {
         ImageQuad,
         Kept,
         Segments,
-        Triangles
+        Triangles,
+        Icon
     };
     Kind kind = Kind::Box;
     Color color;
     float radius = 0.0f;      // of a Box or a Border, and of a Dot or a Ring
     float width = 1.0f;       // of a Border, a Line, a Curve, a Path, a Loop or a Ring
     std::array<Vec2, 4> p{};  // Box, Border: corner and size; Line: ends; Curve: the four points; Dot, Ring: the centre
-    std::uint32_t run = 0;    // which of runs, imageQuads or kept; of a Path, Loop or Fill: its first of Canvas::points
+    std::uint32_t run = 0;  // which of runs, imageQuads or kept, or the icon; of a Path, Loop or Fill: its first point
     std::uint32_t count = 0;  // of a Path, Loop, Fill, Segments or Triangles: how many points
 };
 

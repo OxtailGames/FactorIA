@@ -1,12 +1,13 @@
-# A project's own controls and actions in the editor
+# A project's own controls, actions and scene drawings in the editor
 
-Two kinds of small file change how the editor edits one project:
+Three kinds of small file change how the editor edits one project:
 
 - `tools/inspector/<name>.js` is a **control**: it draws a component (or one field, or a script's properties) in the
   Inspector its own way, a slider with a preview, a curve, a row of presets.
 - `tools/actions/<name>.js` is an **action**: an entry of the menus, offered when the selection fits it.
+- `tools/scene/<name>.js` draws in the **scene view**: shapes around the entities, handles to drag and brushes.
 
-Both run as the [windows a project makes](PROJECT_WINDOWS.md) do: the same runtime on a thread of its own, the same tree
+All run as the [windows a project makes](PROJECT_WINDOWS.md) do: the same runtime on a thread of its own, the same tree
 of widgets, events, capabilities, trust, limits and Undo. Only the differences are written here. The files may be added,
 changed, renamed and removed while the editor is open, and none of them goes into an exported game.
 
@@ -127,6 +128,121 @@ export default {
   only the person can allow it. After half a second at work the status bar shows it with **Stop**. In a project that is
   not trusted no action runs: they are listed as off.
 
+## A drawing in the scene
+
+```js
+// tools/scene/reach.js
+export default {
+  title: { en: "Reach", es: "Alcance" },
+  for: "Light",
+  draw(ctx) {
+    return ctx.entities.flatMap((e) => [
+      { kind: "circle", of: e.id, at: [0, 0, 0], radius: e.values.range, color: "ok" },
+      { kind: "handle", of: e.id, id: "range", at: [e.values.range, 0, 0], axis: "x", shape: "arrow", on: "range" },
+    ]);
+  },
+  on: {
+    range(drag, ctx) {
+      ctx.set("range", Math.round(Math.abs(drag.local[0]) * 100) / 100, { id: drag.of });
+    },
+  },
+};
+```
+
+- **`for`** is a component, a script or a list of them (not one field): the file is at work while something it is for is
+  selected. With **`always: true`** it also draws for the entities that are not selected. `title`, `for`, `always`,
+  `brush` and `capabilities` are read without running the file, so write them as literal values.
+- **`ctx.entities`** lists up to 200 entities the file is for, the primary one first, each with `id`, `name`, `selected`,
+  `component`, `position` (world) and `values`. `ctx.values`, `ctx.mixed`, `ctx.component`, `ctx.schema` and `ctx.ids`
+  are those of a control, and `ctx.flat` says the view is 2D.
+- **`draw(ctx)`** returns a list of shapes. It is asked when the values, the selection or the file change (ten times a
+  second at most while the game runs), never because the camera moved: the editor keeps the points and projects them
+  itself, and a shape follows its entity. It writes nothing with `ctx.set`.
+- Numbers are in the space of the entity `of` names (the primary one without `of`); `space: "world"` reads them as world
+  coordinates. A point is `[x, y]` or `[x, y, z]`, an angle is in degrees.
+
+| `kind` | Its keys |
+|---|---|
+| `line` | `from`, `to` |
+| `polyline` | `points`, `closed` |
+| `circle`, `disc` (filled) | `at`, `radius`, `normal` (up without it: Y in 3D, Z in 2D) |
+| `arc` | those of a circle, `from`, `to` |
+| `rect` | `at`, `size` `[width, height]`, `normal`, `fill` (a colour) |
+| `box` | `at`, `size` `[x, y, z]` |
+| `sphere` | `at`, `radius` |
+| `cone` | `at`, `direction`, `angle` (the whole opening), `length` |
+| `text` | `at`, `text` (200 bytes at most) |
+| `icon` | `at`, `icon` (a name of the editor's icons), `size` (8 to 64) |
+| `handle` | `id`, `at`, `axis` or `plane` or `screen`, `shape`, `on`, `surface` |
+
+  Every shape also takes `color` (a colour of the theme such as `"text"`, `"ok"` or `"danger"`, `"#rrggbb"`,
+  `"#rrggbbaa"` or `[r, g, b, a]` from 0 to 1) and `width` (1 to 8). A wrong shape or key draws nothing of that file,
+  and the scene's hint and the Log say which one and what was probably meant.
+- **Limits.** One file draws up to 2,000 shapes and 20,000 points; all of them together 4,000 shapes, 40,000 points,
+  200 texts and icons and 200 handles (a circle is 48 points). Up to 16 files are at work at once. What does not fit is
+  left out and the hint says how much.
+
+### Handles
+
+A handle moves along `axis` (`"x"`, `"y"`, `"z"` or a direction), in `plane` (`"xy"`, `"xz"`, `"yz"` or a normal) or,
+without either, facing the camera. `shape` is `dot`, `square`, `diamond` or `arrow`. While it is dragged
+**`on.<name>(drag, ctx)`** (the handle's `on`, `move` without it) gets `drag.point` (world), `drag.local` (the space of
+the handle's entity), `drag.delta`, `drag.start`, `drag.of`, `drag.id` and `drag.done` (`true` once, at the release).
+The whole drag is one Undo step and Esc puts everything back (while the game
+runs, what `ctx.set` wrote). Holding Ctrl (Cmd on a Mac) snaps to the grid of the move
+gizmo, and `surface: true` makes the point land on the meshes under the pointer in a 3D view. Where the move, turn or
+size gizmo and a handle overlap, the gizmo takes the press; a handle takes it before selecting.
+
+### Brushes
+
+A file with `brush` is a tool: a button of the scene's toolbar and an entry of the search field at the bottom. With
+`for`, only while something it is for is selected. One tool is armed at a time; Esc or the same button puts it down.
+
+```js
+// tools/scene/scatter.js
+export default {
+  title: { en: "Scatter rocks", es: "Repartir rocas" },
+  brush: { radius: 1, spacing: 1, on: ["surface", "plane"] },
+  on: {
+    stroke(ctx, dabs) {
+      for (const dab of dabs)
+        ctx.call("scene.spawn", { entity: { name: "rock",
+          components: { Transform: { position: dab.point }, MeshRenderer: { mesh: "sphere" } } } });
+    },
+  },
+};
+```
+
+| Key of `brush` | Meaning |
+|---|---|
+| `radius` | world units, 0.05 to 4096 (1). `[` and `]` change it |
+| `strength` | 0 to 1 (1). Shift with `[` and `]` changes it |
+| `falloff` | 0 to 1 (1): under 1 an inner ring shows where it begins |
+| `spacing` | between dabs, as a part of the radius, 0.05 to 4 (0.25) |
+| `on` | `"surface"` (the default: meshes; the plane in a 2D view), `"plane"` (the ground), `"tiles"` (cells of a Tilemap), or a list |
+
+**`on.stroke(ctx, dabs)`** gets the dabs in batches as the stroke goes: each has `point`, `normal`, `entity` (the one
+under it, or `null`), `pressure` (1), `buttons`, `modifiers` (`shift`, `ctrl`, `alt`) and, on tiles, `cell`
+(`[column, row]`). `ctx.stroke` has `id`, `first` and `last` (the last batch may be empty), and `ctx.brush` the radius
+and the rest as they are now. What it does goes through `ctx.call`; a whole stroke is one Undo step. The right button
+and the wheel still move the camera while a brush is armed. A file with a brush needs no `draw`. With more than four
+brushes the scene's toolbar holds them in one **Brushes** button.
+
+Esc during a drag or a stroke takes back what it had written, with `ctx.set` or `ctx.call`, and nothing it still had
+queued runs. Somebody else's edit made in the middle of it stays, and so does the part of the step written before that
+edit, as its own Undo step. In Play, Esc puts back only what `ctx.set` wrote: what `ctx.call` did stays. What a drag or
+a stroke still asks for after the scene is read again (another one opened, a reload, an Undo that restores it) is dropped.
+
+### What the person sees
+
+**View > Project drawings** turns each file on and off, or all of them, for you (not for the project). A file that
+throws or runs too long stops, with a line in the scene's hint and in the Log; a drag it held is let go. It starts
+again when it is saved, when you turn it off and on in that menu, or after nothing it is for has been selected for half
+a minute. In a project that is not trusted no scene file runs. Capabilities are those of a control, and a file that
+asks for more than an agent gets and was changed since the project was opened waits for **Allow** in that menu, as an
+action does. None of this is in the Game view, in
+`game.screenshot`, `play.snapshot`, thumbnails or an exported game.
+
 ## Agents
 
 `editor.ui.list` (panel `inspector`) shows what a control draws, with ids that stay the same; `editor.ui.press`, `set`
@@ -134,3 +250,9 @@ and `type` work on it with the agent's rights, and never cut a person's edit. An
 `action:<file name>`, in an open menu: `editor.ui.press` with `{"id": "tree:<entity id>", "button": "menu"}` opens a
 row's. The buttons that choose between two files for one target are the person's: an agent writes
 `editor.inspectorControls` with its own commands.
+
+In the panel `viewport`, `editor.ui.list` shows the handles of the scene and the armed brush. `editor.ui.set` gives a
+handle a world point (an axis handle also takes the distance along its axis from its entity) and the brush the points of
+one stroke, `[[x, y, z], ...]`, 256 at most; each is one Undo step. A point of a stroke gets its entity and tile cell as
+the pointer's would, so it has to show in the view over something `brush.on` names; if not, the call is refused. The
+brush's button is pressed with `editor.ui.press`. While a person holds a handle or draws a stroke, an agent's move is refused.

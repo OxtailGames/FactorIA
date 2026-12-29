@@ -158,6 +158,7 @@ Json item_json(const Node& node, const NodeItem& item) {
     if (enabled && node.shown) {
         Json actions = Json::array({"press"});
         if (node.input.context) actions.push_back("menu");
+        if (item.takesValue) actions.push_back("set");
         out["actions"] = std::move(actions);
     }
     return out;
@@ -224,6 +225,12 @@ Result<InputResult> registry_type(Ui& ui, std::string_view id, std::string_view 
 }
 
 Result<InputResult> registry_set(Ui& ui, std::string_view id, const Json& value) {
+    if (const std::optional<Found> item = find_item(ui, id); item && item->item.takesValue) {
+        if (!item->node->enabled) return cannot(ui, id, "it is off: " + item->node->reason, "");
+        if (const std::string why = item->items->set(id, value); !why.empty())
+            return cannot(ui, id, why, "editor.ui.list gives the item's value as it takes it.");
+        return InputResult{};
+    }
     const Result<const Node*> found = usable(ui, id);
     if (!found) return found.error();
     const Node& node = *found.value();

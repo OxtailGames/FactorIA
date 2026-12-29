@@ -352,6 +352,7 @@ void Shell::declare_dock() {
             toolkitBodies_[i]();
         } else {
             area.kind = "panelArea";
+            if (i == 0) area.role = toolui::Role::Canvas;  // what lies in the scene is listed under it (editor.ui.list)
             area.input.foreign = true;
             area.input.focus = true;
             if (i == 0) area.canvas = sceneCanvas_;

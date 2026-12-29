@@ -25,6 +25,7 @@
 #include "sound_panel.h"
 #include "log_panel.h"
 #include "perf_panel.h"
+#include "project_scene.h"
 #include "fa/core/build_info.h"
 #include "fa/core/command.h"
 #include "fa/core/crash.h"
@@ -188,8 +189,8 @@ std::size_t MainThreadQueue::size() {
 }
 
 int MainThreadQueue::pump(const std::function<std::optional<CommandResult>(const std::string&, const Json&)>& run,
-                          double budgetMs) {
-    std::deque<Job> local;
+                          double budgetMs, const std::function<bool(const std::string&)>& only) {
+    std::deque<Job> local, others;
     {
         std::lock_guard<std::mutex> lock(mu_);
         local.swap(jobs_);
@@ -201,6 +202,10 @@ int MainThreadQueue::pump(const std::function<std::optional<CommandResult>(const
         local.pop_front();
         if (j.abandoned && j.abandoned->load())
             continue;  // its run was stopped while it waited: nobody wants the answer
+        if (only && !only(j.tag)) {
+            others.push_back(std::move(j));
+            continue;
+        }
         current_ = j.promise;
         currentTag_ = j.tag;
         currentAbandoned_ = j.abandoned;
@@ -219,6 +224,8 @@ int MainThreadQueue::pump(const std::function<std::optional<CommandResult>(const
         if (taken) break;  // a sliced command owns the simulation until it finishes: the others wait their turn
         if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() >= budgetMs) break;
     }
+    // Those passed over were queued before those there was no time for.
+    local.insert(local.begin(), std::make_move_iterator(others.begin()), std::make_move_iterator(others.end()));
     if (!local.empty()) {  // out of time: keep the rest, in order, ahead of anything queued meanwhile
         std::lock_guard<std::mutex> lock(mu_);
         if (closed_) {
@@ -2332,6 +2339,8 @@ void Editor::sync_scene_path() {
 bool Editor::open_scene(const std::string& path) {
     if (!engine_) return false;
     if (play_ != PlayState::Edit) stop();
+    release_scene_gestures();     // what is held ends in the scene it was made in,
+    (void)finish_aside_writes();  // and what it and the tables still have to write lands there
     std::string err;
     if (!engine_->load_scene(path, &err)) {
         notify("Cannot open scene '" + path + "': " + err, 2);
@@ -2379,6 +2388,7 @@ bool Editor::save_scene_now() {
             return false;
         }
         dirty_ = false;
+        ++sceneSaves_;
         notify("Saved " + scenePath_);
     }
     if (cells_.any_dirty() && !cells_save(false, 0, 0)) {
@@ -2415,6 +2425,7 @@ void Editor::reload_scene_from_disk(bool keepUndo, bool keepHistory) {
     redo_.clear();
     if (keepUndo) undo_.push_back(std::move(before));
     dirty_ = false;
+    ++sceneSaves_;
     cells_.reload(
         world());  // the loaded cells are read again from their files too (a dirty scene or cell was asked about first)
     notify("Reloaded " + scenePath_);
@@ -2442,6 +2453,7 @@ void Editor::play() {
         notify("A move is still writing files: press Play when it has finished.", 1);
         return;
     }
+    release_scene_gestures();
     (void)finish_aside_writes();  // the game reads what was typed
     if (play_ == PlayState::Edit) {
         sync_scene_path();  // a scene the edit view has just loaded is the one the game starts from, and Stop returns to
@@ -2508,8 +2520,10 @@ void Editor::step_once() {
 
 void Editor::stop(bool tellWaiting) {
     if (!engine_ || play_ == PlayState::Edit) return;
-    write_project_cover(true);  // the last frame of the game, before the scene is put back
-    mark_finish(true);          // a note being typed is kept
+    release_scene_gestures();
+    if (projectWindows_) projectWindows_->scene().finish();  // into the running game, never the scene that comes back
+    write_project_cover(true);                               // the last frame of the game, before the scene is put back
+    mark_finish(true);                                       // a note being typed is kept
     session_end();
     engine_->end_load_trace();  // a no-op after session_end; the editor's own reads after Stop are never recorded
     engine_->set_paused(true);
@@ -2881,9 +2895,15 @@ void Editor::step_rest_of_group(std::uint64_t group, bool forward) {
     }
 }
 
-void Editor::undo() { step_group(false); }
+void Editor::undo() {
+    release_scene_gestures();  // what is held is a step of its own before this takes one
+    step_group(false);
+}
 
-void Editor::redo() { step_group(true); }
+void Editor::redo() {
+    release_scene_gestures();
+    step_group(true);
+}
 
 void Editor::set_window_title(const std::string& title) {
     windowTitle_ = title;

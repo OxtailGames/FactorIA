@@ -206,6 +206,7 @@ struct NodeItem {
     Rect rect;  // pixels of the framebuffer, where it is or would be: it need not be inside the node
     bool selected = false, enabled = true;
     Json value;
+    bool takesValue = false;  // registry_set gives it one (NodeItems::set)
 };
 
 // The items of a node, asked for only when somebody wants them (the registry): a build pays nothing for them.
@@ -217,6 +218,8 @@ public:
     virtual std::optional<NodeItem> item(std::string_view id) const = 0;
     // The id of the one a press at this pixel of the framebuffer would act on, "" for none.
     virtual std::string at(Vec2 point) const = 0;
+    // Gives a `takesValue` item a value; returns why not, "": done.
+    virtual std::string set(std::string_view, const Json&) const { return "it takes no value"; }
 };
 
 struct LayoutScratch;  // layout.cpp

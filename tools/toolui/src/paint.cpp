@@ -470,6 +470,13 @@ struct Painter {
                 case CanvasOp::Kind::Run:
                     if (op.run < c.runs.size()) run(c.runs[op.run]);
                     break;
+                case CanvasOp::Kind::Icon: {
+                    if (op.run >= kIconCount) break;
+                    const Vec2 corner = moved(op.p[0]);
+                    icons.draw(list, Icon(op.run), Rect{corner.x, corner.y, op.radius, op.radius},
+                               int(std::lround(op.radius)), op.color);
+                    break;
+                }
             }
         }
         for (const CanvasBox& b : c.under) box(b);

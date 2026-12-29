@@ -151,6 +151,25 @@ constexpr const char* kPrelude = R"js(
 )js";
 
 // What a control has beside a window's ctx. A write shows in ctx.values at once; the next context has the truth.
+// A scene file's: ctx.set writes the field of every selected entity the file is for, or of the one `of` names (a handle's
+// own). What it wrote is put in ctx too, so that the draw that follows shows it.
+constexpr const char* kScenePrelude = R"js(
+(function (ctx, call) {
+  "use strict";
+  ctx.set = (field, value, of) => {
+    const args = { field: String(field), value: value === undefined ? null : value };
+    if (of && of.id !== undefined) args.id = String(of.id);
+    if (of && of.component !== undefined) args.component = String(of.component);
+    const done = call("inspector.set", args);
+    if (done && done.dropped) return;
+    for (const e of ctx.entities || []) {
+      if ((args.id === undefined ? e.selected : e.id === args.id) && e.values) e.values[field] = value;
+    }
+    if (args.id === undefined && ctx.values) ctx.values[field] = value;
+  };
+})
+)js";
+
 constexpr const char* kControlPrelude = R"js(
 (function (ctx, call) {
   "use strict";
@@ -417,9 +436,11 @@ struct WindowRuntime::Shared {
         } else if (args.is_discarded() || !args.is_object()) {
             reply.message = "the arguments of " + name + " are not an object";
             reply.hint = "Write call(\"" + name + "\", { ... }).";
-        } else if (name == "inspector.set" && (s->source.kind != SourceKind::Control || !s->handling)) {
-            reply.message = "only a control's `on` writes a field";
-            reply.hint = "Write in on: { id(event, ctx) { ctx.set(\"field\", event.value); } }; view(ctx) only shows.";
+        } else if (name == "inspector.set" &&
+                   ((s->source.kind != SourceKind::Control && s->source.kind != SourceKind::Scene) || !s->handling)) {
+            reply.message = "only the `on` of a control or of a scene file writes a field";
+            reply.hint = "Write in on: { id(event, ctx) { ctx.set(\"field\", event.value); } }; view(ctx) and "
+                         "draw(ctx) only show.";
         } else if (!s->cancel.load()) {
             if (name == "inspector.set") {  // which context the code wrote for: the host drops one for a gone selection
                 Json of = args;
@@ -659,8 +680,20 @@ struct WindowRuntime::Shared {
             " (docs/PROJECT_WINDOWS.md).";
         const bool action = source.kind == SourceKind::Action;
         const bool control = source.kind == SourceKind::Control;
+        const bool scene = source.kind == SourceKind::Scene;
         if (!JS_IsObject(exported.get())) return shape("the file has no default export that is an object", kShape);
-        if (action) {
+        if (scene) {
+            const Val brush = prop(ctx, exported.get(), "brush");
+            const bool draws = JS_IsFunction(ctx, prop(ctx, exported.get(), "draw").get());
+            bool strokes = false;
+            if (const Val on = prop(ctx, exported.get(), "on"); present(on))
+                strokes = JS_IsFunction(ctx, prop(ctx, on.get(), "stroke").get());
+            if (present(brush) ? !strokes : !draws)
+                return shape(present(brush) ? "the file has a brush and no on.stroke(ctx, dabs) function"
+                                            : "the default export has no draw(ctx) function",
+                             "A scene file is `export default { for: \"Health\", draw(ctx) { return []; } }`, a brush "
+                             "`{ brush: { radius: 2 }, on: { stroke(ctx, dabs) {} } }` (docs/EXTENDING_EDITOR.md).");
+        } else if (action) {
             if (!JS_IsFunction(ctx, prop(ctx, exported.get(), "run").get()))
                 return shape("the default export has no run(ctx) function",
                              "An action is `export default { title: \"Name\", where: [\"hierarchy\"], run(ctx) {} }` "
@@ -696,9 +729,9 @@ struct WindowRuntime::Shared {
         }
         JS_SetPropertyStr(ctx, object.get(), "state", initial.release());
         JS_SetPropertyStr(ctx, object.get(), "values", values.release());
-        if (control) {
-            Val define(ctx, JS_Eval(ctx, kControlPrelude, std::strlen(kControlPrelude), "<control prelude>",
-                                    JS_EVAL_TYPE_GLOBAL));
+        if (control || scene) {
+            const char* const helpers = control ? kControlPrelude : kScenePrelude;
+            Val define(ctx, JS_Eval(ctx, helpers, std::strlen(helpers), "<control prelude>", JS_EVAL_TYPE_GLOBAL));
             if (JS_IsException(define.get())) return take_exception();
             JSValue of[] = {object.get(), call_.get()};
             Val done(ctx, JS_Call(ctx, define.get(), JS_UNDEFINED, 2, of));
@@ -709,7 +742,7 @@ struct WindowRuntime::Shared {
         ctxObject = JS_DupValue(ctx, object.get());
         read_head();
         read_keys();
-        if (control && source.context)
+        if ((control || scene) && source.context)
             if (auto f = apply_context(*source.context)) return f;
         if (auto f = run_method("open", nullptr)) return f;
         if (action) return std::nullopt;
@@ -745,11 +778,15 @@ struct WindowRuntime::Shared {
                                                            "open", "view",   "rows",         "on"};
         static const std::vector<std::string> kActionKeys{"title", "where", "when", "capabilities",
                                                           "state", "open",  "run",  "on"};
+        static const std::vector<std::string> kSceneKeys{"title", "for",  "always", "brush", "capabilities",
+                                                         "state", "open", "draw",   "on"};
         const std::vector<std::string>& kRead = source.kind == SourceKind::Control  ? kControlKeys
                                                 : source.kind == SourceKind::Action ? kActionKeys
+                                                : source.kind == SourceKind::Scene  ? kSceneKeys
                                                                                     : kWindowKeys;
         const char* what = source.kind == SourceKind::Control  ? "control"
                            : source.kind == SourceKind::Action ? "action"
+                           : source.kind == SourceKind::Scene  ? "scene file"
                                                                : "window";
         for (const std::string& key : keys_of(def, kMaxHandlers)) {
             if (std::find(kRead.begin(), kRead.end(), key) != kRead.end()) continue;
@@ -826,7 +863,7 @@ struct WindowRuntime::Shared {
 
     std::optional<WindowFault> apply_context(const Json& context) {
         if (!context.is_object()) return std::nullopt;
-        for (const char* name : {"component", "values", "mixed", "ids", "schema"})
+        for (const char* name : {"component", "values", "mixed", "ids", "schema", "entities", "brush", "stroke"})
             if (const auto it = context.find(name); it != context.end())
                 if (auto f = give(name, *it)) return f;
         if (const auto it = context.find("seq"); it != context.end() && it->is_number_unsigned())
@@ -902,8 +939,78 @@ struct WindowRuntime::Shared {
         return fault;
     }
 
+    // What a scene file draws: the list draw(ctx) gives, published as the tree. A brush without a draw has none.
+    std::optional<WindowFault> render_shapes() {
+        Json shapes = Json::array();
+        if (const Val fn = prop(ctx, def, "draw"); present(fn) && JS_IsFunction(ctx, fn.get())) {
+            JSValue argv[] = {ctxObject};
+            Val result(ctx, JS_Call(ctx, fn.get(), def, 1, argv));
+            if (auto f = settle(result)) return f;
+            if (!JS_IsUndefined(result.get()) && !JS_IsNull(result.get()))
+                if (auto f = to_json(result.get(), "draw(ctx)", shapes)) return f;
+            if (!shapes.is_array())
+                return WindowFault{source.path, "draw(ctx) did not give a list",
+                                   "Return an array of shapes: [{ kind: \"circle\", at: [0, 0, 0], radius: 2 }]."};
+        }
+        std::string text = shapes.dump(-1, ' ', false, Json::error_handler_t::replace);
+        const std::lock_guard lock(mutex);
+        state.context = contextSeq;
+        if (text != published || !state.tree) {
+            published = std::move(text);
+            state.tree = std::make_shared<const Json>(std::move(shapes));
+            ++state.revision;
+        }
+        return std::nullopt;
+    }
+
+    // A handle's drag or a batch of a stroke: on.<name>(event, ctx), and on.stroke(ctx, dabs).
+    std::optional<WindowFault> dispatch_scene(const WindowEvent& e) {
+        const bool stroke = e.event == "stroke";
+        const bool isPost = e.event == "post";  // ctx.post(id, value): on.<id>(event, ctx)
+        const auto failed = [&]() -> std::optional<WindowFault> {
+            if (!isPost && !e.value.is_object()) return std::nullopt;
+            const Val on = prop(ctx, def, "on");
+            if (!present(on)) return std::nullopt;
+            std::string name = isPost ? e.path : std::string("stroke");
+            if (isPost && !present(prop(ctx, on.get(), name.c_str()))) {
+                warn_unhandled(e, name);
+                return std::nullopt;
+            }
+            if (!stroke && !isPost) {
+                const auto at = e.value.find("on");
+                if (at == e.value.end() || !at->is_string()) return std::nullopt;
+                name = at->get<std::string>();
+            }
+            const Val fn = prop(ctx, on.get(), name.c_str());
+            if (!present(fn))
+                return WindowFault{source.path, "there is no on." + name + " for what a handle names",
+                                   "Write on: { " + name + "(event, ctx) { ... } }, or take `on` out of the handle."};
+            if (!JS_IsFunction(ctx, fn.get()))
+                return WindowFault{source.path, "`on." + name + "` is not a function",
+                                   "Write on: { " + name + "(event, ctx) { ... } }."};
+            const Json given = isPost   ? Json{{"id", name}, {"path", e.path}, {"event", e.event}, {"value", e.value}}
+                               : stroke ? e.value.value("dabs", Json::array())
+                                        : e.value;
+            if (stroke)
+                if (auto f = give("stroke", e.value.value("stroke", Json::object()))) return f;
+            mayPost = true;
+            const std::string text = given.dump(-1, ' ', false, Json::error_handler_t::replace);
+            Val object(ctx, JS_ParseJSON(ctx, text.c_str(), text.size(), "<event>"));
+            if (JS_IsException(object.get())) return take_exception();
+            JSValue argv[] = {stroke ? ctxObject : object.get(), stroke ? object.get() : ctxObject};
+            handling = true;
+            Val result(ctx, JS_Call(ctx, fn.get(), def, 2, argv));
+            auto f = settle(result);
+            handling = false;
+            return f;
+        }();
+        if (failed) return failed;
+        return render_shapes();
+    }
+
     std::optional<WindowFault> render(bool view) {
         mayPost = false;
+        if (source.kind == SourceKind::Scene) return render_shapes();
         if (view) {
             const Val fn = prop(ctx, def, "view");
             JSValue argv[] = {ctxObject};
@@ -1106,10 +1213,12 @@ struct WindowRuntime::Shared {
             if (auto f = give("selection", e.value)) return f;
             return run_method("run", nullptr);
         }
-        if (source.kind == SourceKind::Control && e.event == "context" && e.path.empty()) {
+        if ((source.kind == SourceKind::Control || source.kind == SourceKind::Scene) && e.event == "context" &&
+            e.path.empty()) {
             if (auto f = apply_context(e.value)) return f;
             return render(true);
         }
+        if (source.kind == SourceKind::Scene) return dispatch_scene(e);
         if (e.about)
             if (auto f = apply_context(*e.about)) return f;
         const auto done = [&]() -> std::optional<WindowFault> {
@@ -1230,7 +1339,10 @@ struct WindowRuntime::Shared {
             fault = WindowFault{source.path, "stopped",
                                 source.kind == SourceKind::Action    ? "Run it again."
                                 : source.kind == SourceKind::Control ? "Press Start again."
-                                                                     : "Press Restart to start the window again.",
+                                : source.kind == SourceKind::Scene
+                                    ? "It starts again when its file is saved, when it is turned off and on in View > "
+                                      "Project drawings, or after half a minute with nothing it is for selected."
+                                    : "Press Restart to start the window again.",
                                 true};
         else if (cancel.load())
             fault.reset();
@@ -1284,7 +1396,10 @@ struct WindowRuntime::Shared {
         cv.notify_all();
     }
 
-    static bool is_commit(const Message& m) { return m.kind == Kind::Event && m.event.event == "commit"; }
+    // What the person finished: the release of a drag and the dabs of a stroke. Never dropped for a full queue.
+    static bool is_commit(const Message& m) {
+        return m.kind == Kind::Event && (m.event.event == "commit" || m.event.event == "stroke");
+    }
 
     // Under the lock: said once until the window is loaded again.
     void say_dropped(const char* why) {

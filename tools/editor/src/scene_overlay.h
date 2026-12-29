@@ -13,6 +13,7 @@
 
 #include "fa/core/math.h"
 #include "fa/toolui/canvas.h"
+#include "fa/toolui/icons.h"
 
 namespace fa::render {
 class UiTextLayout;
@@ -52,6 +53,8 @@ public:
     void image_quad(std::uint32_t view, const std::array<Vec2, 4>& at, const std::array<Vec2, 4>& uv, Color tint);
     // `at`: the top left of the text. `wrap`: the width its lines break at, 0 = only at '\n'. `size`: of the letters
     // in design points, 0 = text_height(). What it takes.
+    // An icon of the toolkit, `side` design points on a side with its corner at `at`.
+    void icon(Vec2 at, toolui::Icon which, float side, Color color);
     Vec2 text(Vec2 at, Color color, std::string_view utf8, float wrap = 0.0f, float size = 0.0f);
     Vec2 text_size(std::string_view utf8, float wrap = 0.0f, float size = 0.0f);
     // The size of the letters of text() by default, in design points.
