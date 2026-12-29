@@ -2829,8 +2829,7 @@ void Editor::set_window_title(const std::string& title) {
 
 void Editor::notify(const std::string& text, int level) {
     const double seconds = level >= 2 ? 6.0 : 3.5;
-    toasts_.push_back(Toast{text, level, time_ + seconds, seconds});
-    if (toasts_.size() > 6) toasts_.erase(toasts_.begin());
+    add_toast(Toast{text, level, time_ + seconds, seconds});
     if (level >= 2)
         FA_ERROR("editor", "{}", text);
     else if (level == 1)
@@ -2845,9 +2844,23 @@ void Editor::notify_action(const std::string& text, const std::string& label, st
     t.actionLabel = label;
     t.action = std::move(action);
     t.actionId = id;
-    toasts_.push_back(std::move(t));
-    if (toasts_.size() > 6) toasts_.erase(toasts_.begin());
+    add_toast(std::move(t));
     FA_INFO("editor", "{}", text);
+}
+
+void Editor::add_toast(Toast toast) {
+    constexpr std::size_t kMostKept = 50;  // what "N more" counts at most; the log has every one of them
+    if (!toasts_.empty()) {
+        Toast& last = toasts_.back();
+        if (last.text == toast.text && last.level == toast.level && last.actionLabel == toast.actionLabel &&
+            last.actionId == toast.actionId) {
+            toast.count = last.count + 1;
+            last = std::move(toast);  // its time starts again, and the button does what the last one would
+            return;
+        }
+    }
+    toasts_.push_back(std::move(toast));
+    if (toasts_.size() > kMostKept) toasts_.erase(toasts_.begin());
 }
 
 void Editor::open_screenshots_folder() {

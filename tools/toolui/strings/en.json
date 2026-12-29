@@ -13,6 +13,7 @@
     "notNumber": "Not a number",
     "link": "Link values",
     "moreTabs": "{count} more",
+    "moreToasts": "{count} more",
     "unsaved": "Unsaved changes",
     "search": "Search",
     "noResults": "No results",

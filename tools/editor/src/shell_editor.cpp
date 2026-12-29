@@ -341,10 +341,7 @@ void Editor::declare_status_bar() {
             LogQuery query = log_panel().query();
             query.level = LogLevel::Error;
             log_panel().set_query(query);
-            console_views().view = ConsoleView::Log;
-            showConsole_ = true;
-            focus_window("Console");
-            wake_in(0.0, "panels");  // a closed Console is opened by the next frame
+            show_log();
         }
     }
     room("before");
@@ -662,6 +659,13 @@ bool Editor::route_event(const sapp_event& e) {
         ui::handle_event(&e);
     }
     return to.toPanels;
+}
+
+void Editor::show_log() {
+    console_views().view = ConsoleView::Log;
+    showConsole_ = true;
+    focus_window("Console");
+    wake_in(0.0, "panels");  // a closed Console is opened by the next frame
 }
 
 }  // namespace fa::editor

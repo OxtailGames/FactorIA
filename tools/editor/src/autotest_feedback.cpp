@@ -787,9 +787,11 @@ void Editor::at_section_E2(AtScript& at) {
                          reports() == x->reportsBeforeAsk,
                      "the project's Never dropped the item that waited and marked its entry skipped; nothing was sent");
         });
-        wait_until([this] { return at_visible("share:settings:project:default"); });
-        // The toasts of the choices before stand over the page's first rows: a click there would be theirs.
-        step(1, [this] { toasts_.clear(); });
+        // A toast with a button takes the clicks on it ("an entry waits for your answer"): the person waits it out.
+        wait_until([this] {
+            return std::ranges::none_of(toasts_, [](const Toast& t) { return !t.actionLabel.empty(); }) &&
+                   at_visible("share:settings:project:default");
+        });
         click("share:settings:project:default");
         step(3, [this, grow_panel_row] {
             const ShareSettings st = load_share_settings(share_env());

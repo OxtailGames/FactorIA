@@ -13,6 +13,7 @@
     "notNumber": "No es un número",
     "link": "Vincular valores",
     "moreTabs": "{count} más",
+    "moreToasts": "{count} más",
     "unsaved": "Cambios sin guardar",
     "search": "Buscar",
     "noResults": "Sin resultados",

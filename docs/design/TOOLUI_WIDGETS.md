@@ -230,8 +230,11 @@ and `moved` with `movedTo` the tab to put somewhere else: its index once taken o
   room it is given.
 - **toast**, inside **toasts** (the stack at the bottom right): a message with an optional action. It is dismissed after
   `seconds` (6; 0: never), or by its close button or its action; `dismissed` says so once, and the host takes it off its
-  list. The time stops while the pointer or the keyboard is on it, and while it is hidden. A stack shows four at once;
-  the rest wait their turn without their time running. A dialog covers the stack.
+  list. The time stops while the pointer or the keyboard is on it, and while it is hidden. A toast without an action lets
+  the pointer through to what is under it (but for its close button). `count` over 1 shows how many times in a row it was
+  said, and a new count starts its time again. The host declares the newest first: a stack shows three, and the older
+  ones fold into one "N more" line (`more`: the host opens its log). A folded one with an action waits without its time
+  running; one without keeps counting. A dialog covers the stack.
 - **picture**: the view of a texture, kept in its shape over squares that show its transparency. With no view yet an
   icon stands for it. Its `name` is what is read in its place.
 
@@ -593,10 +596,11 @@ A message that leaves by itself; it tells "choose" with "action" or "dismiss". I
 | `tone` | enum: `neutral`, `success`, `warning`, `error` | `"neutral"` | What it is about: each but neutral has its icon. |
 | `action` | text | none | A button such as Undo. |
 | `seconds` | number | `6` | How long it stays; 0: until it is closed. |
+| `count` | number | `1` | How many times in a row it was said; over 1 shows it. |
 
 ### `toasts`
 
-The stack of toasts at the bottom right of the window.
+The stack of toasts at the bottom right of the window, the newest first: three show and the rest fold into one line that tells "choose" with "more".
 
 | Property | Type | Default | What it is |
 |---|---|---|---|

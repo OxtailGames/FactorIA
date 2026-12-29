@@ -243,6 +243,7 @@ struct Toast {
     std::string actionLabel;       // optional button in the toast (empty: none)
     std::function<void()> action;  // what the button does
     std::string actionId;          // autotest widget name of the button
+    int count = 1;                 // how many times in a row it was said
 };
 
 struct TextureEntry {
@@ -519,10 +520,14 @@ private:
 
 public:
     // ---------------------------------------------------------------- UI helpers
+    // A message at the top of the window. Three are in sight and the older ones fold into an "N more" line that opens
+    // the log; the same one twice in a row is one with a count; one without a button takes no clicks.
     void notify(const std::string& text, int level = 0);
     // A toast with a button: it stays longer and does not vanish while the mouse is over it.
     void notify_action(const std::string& text, const std::string& label, std::function<void()> action,
                        const std::string& id);
+    void add_toast(Toast toast);
+    void show_log();  // the Console's Log view, in front
     void open_screenshots_folder();
     void
     set_window_title(const std::string& title);  // the OS window's title (editor_window_title); windowTitle_ keeps it
