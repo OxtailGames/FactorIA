@@ -1819,7 +1819,9 @@ public:
     // when it has a displacement map. mesh() of such a name answers the flat mesh until a bake job has something.
     const std::string& mesh_name(const MeshRenderer& mr);
     // Takes what the bake jobs finished and starts the next ones. Once a drawn frame, before the scene is read.
-    void update_displacements(bool exportedGame);
+    void update_displacements(World& world);
+    std::size_t displacement_entries() const { return displaced_.size() + displacedByFields_.size(); }
+    std::uint64_t displacement_bakes() const { return displacementBakes_; }
     void set_displacement_limits(std::uint64_t maxTriangles, std::uint64_t fallbackTriangles) {
         displacementTriangles_ = maxTriangles;
         displacementFallback_ = fallbackTriangles;
@@ -2088,7 +2090,9 @@ private:
     struct Displaced;  // one pair of a mesh and its displacement fields
     MeshAsset* displaced_mesh(const std::string& name);
     bool displaced_pending(const Displaced& d) const;
-    void schedule_displacements();
+    void follow(const MeshRenderer& mr, Displaced& d);
+    void forget_displacements();
+    void schedule_displacements(bool now);
     void poll_displacement(Displaced& d);
     void upload_displaced(MeshAsset& out, const DisplacedCut& cut, const MeshAsset& base);  // assets.cpp
     void drop_displaced_of(const MeshAsset& base);
@@ -2098,7 +2102,14 @@ private:
     struct Asked;  // the fields of a MeshRenderer mesh_name() was asked with
     std::unordered_multimap<std::size_t, std::shared_ptr<Asked>> displacedByFields_;
     std::unordered_map<std::string, bool> vertexMaterials_;  // material path -> its shader moves the vertices
-    std::uint64_t displacementTick_ = 0;
+    // What each component was last drawn by, so that a changed value keeps the surface it had until the new one is made.
+    struct Shown {
+        Displaced* to = nullptr;
+        std::uint64_t used = 0;
+    };
+    std::unordered_map<const MeshRenderer*, Shown> shownBy_;
+    std::vector<const MeshRenderer*> badReliefs_;  // with a value that is not finite, to be named once
+    std::uint64_t displacementTick_ = 0, displacementFirstDone_ = 0, displacementBakes_ = 0;
     std::uint64_t displacementTriangles_ = displacement::kDefaultTriangles;
     std::uint64_t displacementFallback_ = displacement::kDefaultFallbackTriangles;
     bool displacementExported_ = false;

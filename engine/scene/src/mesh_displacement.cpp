@@ -9,6 +9,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <format>
 #include <numeric>
 #include <unordered_map>
@@ -18,6 +19,7 @@
 #include "fa/core/hash.h"
 #include "fa/core/jobs.h"
 #include "fa/core/json.h"
+#include "fa/core/reflect.h"
 #include "fa/core/strings.h"
 #include "fa/scene/components.h"
 #include "mesh_attributes.h"
@@ -839,7 +841,8 @@ std::string moves(const cgltf_data& data) {
         const char* const name = node.mesh->name ? node.mesh->name : "?";
         if (node.skin) return std::format("it is skinned (mesh '{}')", name);
         for (cgltf_size p = 0; p < node.mesh->primitives_count; ++p)
-            if (node.mesh->primitives[p].targets_count > 0) return std::format("it has morph targets (mesh '{}')", name);
+            if (node.mesh->primitives[p].targets_count > 0)
+                return std::format("it has morph targets (mesh '{}')", name);
     }
     return {};
 }
@@ -886,9 +889,14 @@ Result<std::vector<std::uint8_t>> read_map(const Settings& settings, const Impor
 
 }  // namespace
 
+bool finite_fields(const MeshRenderer& renderer) {
+    return std::isfinite(renderer.displacementScale) && std::isfinite(renderer.displacementMiddle) &&
+           std::isfinite(renderer.displacementError) && std::isfinite(renderer.uvScale.x) &&
+           std::isfinite(renderer.uvScale.y);
+}
+
 std::optional<Settings> settings_of(const MeshRenderer& renderer) {
-    if (renderer.displacementMap.empty() || !std::isfinite(renderer.displacementScale) ||
-        renderer.displacementScale == 0.0f)
+    if (renderer.displacementMap.empty() || !finite_fields(renderer) || renderer.displacementScale == 0.0f)
         return std::nullopt;
     const std::string mesh = renderer.mesh.empty() ? std::string("cube") : renderer.mesh;
     if (!is_primitive(mesh) && !is_model(mesh)) return std::nullopt;
@@ -897,10 +905,10 @@ std::optional<Settings> settings_of(const MeshRenderer& renderer) {
     s.map = fs::normalize(renderer.displacementMap);
     s.channel = std::clamp(int(renderer.displacementChannel), 0, 3);
     s.scale = std::clamp(renderer.displacementScale, -100.0f, 100.0f);
-    s.middle = std::clamp(finite_or(renderer.displacementMiddle, 0.5f), 0.0f, 1.0f);
-    s.error = std::clamp(finite_or(renderer.displacementError, 0.0f), 0.0f, 100.0f);
-    s.uvScaleX = std::clamp(finite_or(renderer.uvScale.x, 1.0f), -1024.0f, 1024.0f);
-    s.uvScaleY = std::clamp(finite_or(renderer.uvScale.y, 1.0f), -1024.0f, 1024.0f);
+    s.middle = std::clamp(renderer.displacementMiddle, 0.0f, 1.0f);
+    s.error = std::clamp(renderer.displacementError, 0.0f, 100.0f);
+    s.uvScaleX = std::clamp(renderer.uvScale.x, -1024.0f, 1024.0f);
+    s.uvScaleY = std::clamp(renderer.uvScale.y, -1024.0f, 1024.0f);
     return s;
 }
 
@@ -918,6 +926,85 @@ bool is_name(std::string_view name) { return name.starts_with(kNamePrefix); }
 std::string cache_path(std::string_view name) {
     if (is_name(name)) name.remove_prefix(kNamePrefix.size());
     return ".factoria/cache/displacement/" + std::string(name) + ".fclu";
+}
+
+void touch_cache_file(const std::string& file) {
+    std::error_code ec;
+    std::filesystem::last_write_time(fs::os_path(fs::resolve(file)), std::filesystem::file_time_type::clock::now(), ec);
+}
+
+namespace {
+
+// The names of the pairs that the MeshRenderer objects of one JSON document write out.
+void pair_names_in(const Json& j, const TypeInfo& type, std::vector<std::string>& out) {
+    if (j.is_object()) {
+        const auto found = j.find("MeshRenderer");
+        if (found != j.end() && found->is_object() && found->contains("displacementMap")) {
+            MeshRenderer renderer;
+            if (object_patch_from_json(type, &renderer, *found))
+                if (const auto settings = settings_of(renderer)) out.push_back(name_of(*settings));
+        }
+    }
+    if (j.is_object() || j.is_array())
+        for (const Json& value : j) pair_names_in(value, type, out);
+}
+
+// The pairs the project's scene and prefab files name. A field a prefab instance overrides is not followed: such a pair
+// is baked again when it is needed.
+std::vector<std::string> project_pair_names() {
+    std::vector<std::string> out;
+    const TypeInfo* type = TypeRegistry::global().of<MeshRenderer>();
+    if (!type) return out;
+    for (const std::string& file : fs::list("", true)) {
+        if (!file.ends_with(".scene.json") && !file.ends_with(".prefab.json")) continue;
+        const auto text = fs::read_text(file);
+        if (!text || text->find("displacementMap") == std::string::npos) continue;
+        const Json doc = Json::parse(*text, nullptr, false);
+        if (!doc.is_discarded()) pair_names_in(doc, *type, out);
+    }
+    return out;
+}
+
+}  // namespace
+
+std::size_t prune_cache(std::uint64_t limit, const std::vector<std::string>& keep) {
+    const std::string folder = std::filesystem::path(cache_path("x")).parent_path().generic_string();
+    struct File {
+        std::int64_t used;
+        std::string path;
+        std::uint64_t bytes;
+    };
+    std::vector<File> files;
+    std::uint64_t total = 0;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(fs::os_path(fs::resolve(folder)), ec), end; !ec && it != end;
+         it.increment(ec)) {
+        if (it->path().extension() != ".fclu") continue;
+        const std::string path = folder + "/" + fs::path_to_utf8(it->path().filename());
+        const std::int64_t size = fs::file_size(path);
+        if (size < 0) continue;
+        total += std::uint64_t(size);
+        files.push_back({fs::modified_time(path), path, std::uint64_t(size)});
+    }
+    if (total <= limit) return 0;  // the project's files are read only when something has to go
+    std::vector<std::string> held = project_pair_names();
+    held.insert(held.end(), keep.begin(), keep.end());
+    std::erase_if(files, [&](const File& f) {
+        return std::any_of(held.begin(), held.end(),
+                           [&](const std::string& name) { return cache_path(name) == f.path; });
+    });
+    std::sort(files.begin(), files.end(),
+              [](const File& a, const File& b) { return a.used != b.used ? a.used < b.used : a.path < b.path; });
+    std::size_t removed = 0;
+    for (const File& f : files) {
+        if (total <= limit) break;
+        std::error_code e;
+        if (fs::remove_file(fs::os_path(fs::resolve(f.path)), e) && !e) {
+            total -= f.bytes;
+            ++removed;
+        }
+    }
+    return removed;
 }
 
 std::string packed_path(std::string_view name) {
@@ -1063,6 +1150,7 @@ Result<CacheResult> bake_to_cache(const Settings& settings, const Options& optio
             for (std::uint32_t p = 0; whole && p < info->pages.size(); ++p)
                 whole = bool(clusters::read_cluster_page(read, *info, p, out.file));
             if (whole) {
+                touch_cache_file(out.file);
                 out.fileBytes = info->fileBytes;
                 out.triangles = info->sourceTriangles;
                 return out;
@@ -1072,6 +1160,11 @@ Result<CacheResult> bake_to_cache(const Settings& settings, const Options& optio
     auto baked = bake(settings, options);
     if (!baked) return baked.error();
     if (auto saved = fs::write_bytes(out.file, baked->bytes.data(), baked->bytes.size()); !saved) return saved.error();
+    if (options.cacheBytes > 0) {
+        std::vector<std::string> keep = options.keep;
+        keep.push_back(name_of(settings));
+        prune_cache(options.cacheBytes, keep);
+    }
     out.built = true;
     out.fileBytes = baked->bytes.size();
     out.triangles = baked->stats.triangles;

@@ -2530,6 +2530,14 @@ bool Renderer::displacements_loading() const {
     return impl_ && impl_->assets && impl_->assets->displacements_loading();
 }
 
+std::size_t Renderer::displacement_entries() const {
+    return impl_ && impl_->assets ? impl_->assets->displacement_entries() : 0;
+}
+
+std::uint64_t Renderer::displacement_bakes() const {
+    return impl_ && impl_->assets ? impl_->assets->displacement_bakes() : 0;
+}
+
 void Renderer::wait_displacements() {
     if (impl_ && impl_->assets) impl_->assets->wait_displacements();
 }
@@ -2870,7 +2878,7 @@ void Renderer::Impl::render(World& world, float dt) {
     tileAnimCache.begin_frame();
     assets->begin_material_frame();  // the sets of values 2D items use with a material (Assets::sprite_material)
     assets->update_streaming();      // texture streaming: what the last frame asked for becomes resident
-    assets->update_displacements(world.exported_game());
+    assets->update_displacements(world);
     ramps.begin_frame();
     if (world.scene_path() != lights2dScene) {
         lights2dScene = world.scene_path();

@@ -244,3 +244,30 @@ TEST_CASE("physics displacement: Collider3D.displaced has the relief of the Mesh
     REQUIRE(fs::write_text("assets/wave.material.json", R"({"mode": "full"})").ok());
     CHECK(top(true, true) == doctest::Approx(0.5f).epsilon(0.001));
 }
+
+TEST_CASE("physics displacement: the shapes of a scale that changed are freed") {
+    TempProject project;
+    Image white;
+    white.width = white.height = 8;
+    white.rgba.assign(8 * 8 * 4, 255);
+    REQUIRE(save_png(white, "assets/raised.png").ok());
+    World world;
+    Physics physics;
+    physics.init(PhysicsSettings{});
+    const Entity e = world.create("block", "block");
+    MeshRenderer& m = world.add<MeshRenderer>(e);
+    m.mesh = "cube";
+    m.displacementMap = "assets/raised.png";
+    m.displacementError = 0.05f;
+    Collider3D& c = world.add<Collider3D>(e);
+    c.shape = ColliderShape3D::Mesh;
+    c.displaced = true;
+    for (int i = 1; i <= 4; ++i) {
+        world.get<MeshRenderer>(e)->displacementScale = 0.1f * float(i);
+        physics.step(world, 1.0f / 60.0f);
+    }
+    const std::size_t after = physics.cached_shapes3d();
+    for (int i = 0; i < 700; ++i) physics.step(world, 1.0f / 60.0f);
+    CHECK(physics.cached_shapes3d() == 1);  // the one the body has
+    CHECK(after >= 1);
+}

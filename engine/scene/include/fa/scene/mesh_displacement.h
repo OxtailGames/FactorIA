@@ -41,7 +41,10 @@ struct Settings {
     bool operator==(const Settings&) const = default;
 };
 
-// Nothing when the component displaces nothing: no map, a scale of 0, or a mesh that is not a primitive or a model.
+// False when one of displacementScale, displacementMiddle, displacementError or uvScale is NaN or infinite.
+bool finite_fields(const MeshRenderer& renderer);
+// Nothing when the component displaces nothing: no map, a scale of 0, a value that is not finite, or a mesh that is not
+// a primitive or a model.
 std::optional<Settings> settings_of(const MeshRenderer& renderer);
 // The error the subdivision aims for, in metres.
 float target_error(const Settings& settings);
@@ -49,7 +52,13 @@ float target_error(const Settings& settings);
 // "displaced:<32 hex digits>": the same settings give the same name in the project and in an exported game.
 std::string name_of(const Settings& settings);
 bool is_name(std::string_view name);
-std::string cache_path(std::string_view name);   // .factoria/cache/displacement/<hash>.fclu
+std::string cache_path(std::string_view name);  // .factoria/cache/displacement/<hash>.fclu
+// Marks a cache file as used now: its modification time is the time of its last use.
+void touch_cache_file(const std::string& file);
+// Deletes the least recently used cache files until the folder holds at most `limit` bytes; those of the names in
+// `keep`, and of the pairs the project's scene and prefab files
+// name, stay. Returns how many it deleted.
+std::size_t prune_cache(std::uint64_t limit, const std::vector<std::string>& keep);
 std::string packed_path(std::string_view name);  // displacement/<hash>.fclu
 
 // True when the *.material.json at `materialPath` names a shader with vertex(): its vertices are its own, so nothing
@@ -74,7 +83,12 @@ struct Options {
     ImportLimits limits;
     std::uint64_t maxTriangles = 0;  // 0 = kDefaultTriangles
     const std::atomic<bool>* cancel = nullptr;
+    // bake_to_cache: after writing a file, delete the least recently used ones until the folder holds at most this many
+    // bytes (0 = no limit). Those of the names in `keep` stay, whatever their age.
+    std::uint64_t cacheBytes = 0;
+    std::vector<std::string> keep;
 };
+inline constexpr std::uint64_t kCacheBytes = 2ull << 30;  // the renderer's limit of .factoria/cache/displacement
 inline constexpr std::uint64_t kDefaultTriangles = 4'000'000;
 inline constexpr std::uint64_t kDefaultFallbackTriangles = 200'000;
 

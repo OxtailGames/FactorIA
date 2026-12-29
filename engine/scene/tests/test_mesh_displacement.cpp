@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <string>
 
@@ -431,4 +432,67 @@ TEST_CASE("displacement: a cut keeps the two tangents of a mirrored UV seam") {
         }
     }
     CHECK(wrong == 0);
+}
+
+TEST_CASE("displacement: a value that is not finite displaces nothing") {
+    MeshRenderer r;
+    r.displacementMap = "assets/height.png";
+    REQUIRE(settings_of(r).has_value());
+    for (float MeshRenderer::* field :
+         {&MeshRenderer::displacementScale, &MeshRenderer::displacementMiddle, &MeshRenderer::displacementError})
+        for (const float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+            MeshRenderer broken = r;
+            broken.*field = bad;
+            CHECK_FALSE(finite_fields(broken));
+            CHECK_FALSE(settings_of(broken).has_value());
+        }
+    r.uvScale.y = -std::numeric_limits<float>::infinity();
+    CHECK_FALSE(settings_of(r).has_value());
+}
+
+TEST_CASE("displacement: the cache folder has a limit, the least recently used files go first") {
+    TempProject project;
+    const std::filesystem::path folder = project.dir / ".factoria" / "cache" / "displacement";
+    std::filesystem::create_directories(folder);
+    const auto put = [&](char c, int hoursAgo) {
+        const std::string name = "displaced:" + std::string(32, c);
+        const std::vector<std::uint8_t> bytes(1000, 0);
+        REQUIRE(fs::write_bytes(cache_path(name), bytes.data(), bytes.size()).ok());
+        std::filesystem::last_write_time(project.dir / cache_path(name),
+                                         std::filesystem::file_time_type::clock::now() - std::chrono::hours(hoursAgo));
+        return name;
+    };
+    const std::string a = put('a', 30), b = put('b', 20), c = put('c', 10), d = put('d', 5);
+    CHECK(prune_cache(4000, {}) == 0);
+    CHECK(prune_cache(3000, {a}) == 1);  // the oldest is in use: the next one goes
+    CHECK(fs::exists(cache_path(a)));
+    CHECK_FALSE(fs::exists(cache_path(b)));
+    touch_cache_file(cache_path(a));  // used again: now c is the oldest
+    CHECK(prune_cache(2000, {}) == 1);
+    CHECK(fs::exists(cache_path(a)));
+    CHECK_FALSE(fs::exists(cache_path(c)));
+    CHECK(fs::exists(cache_path(d)));
+
+    // A bake over the limit keeps its own file and those of the pairs a scene names, and drops the others.
+    write_height("assets/height.png", flat(16, 65535));
+    MeshRenderer named;
+    named.mesh = "sphere";
+    named.displacementMap = "assets/height.png";
+    named.displacementScale = 0.2f;
+    const std::string inScene = name_of(*settings_of(named));
+    const std::vector<std::uint8_t> old(1000, 0);
+    REQUIRE(fs::write_bytes(cache_path(inScene), old.data(), old.size()).ok());
+    REQUIRE(
+        fs::write_text("scenes/other.scene.json",
+                       R"({"entities": [{"id": "ball", "components": {"MeshRenderer": )"
+                       R"({"mesh": "sphere", "displacementMap": "assets/height.png", "displacementScale": 0.2}}}]})")
+            .ok());
+    Options options;
+    options.cacheBytes = 1;
+    const auto made = bake_to_cache(settings("cube", 0.1f), options);
+    REQUIRE(made.ok());
+    CHECK(fs::exists(made->file));
+    CHECK(fs::exists(cache_path(inScene)));
+    CHECK_FALSE(fs::exists(cache_path(a)));
+    CHECK_FALSE(fs::exists(cache_path(d)));
 }

@@ -388,7 +388,16 @@ std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::
         }
         // Kept under the displaced name, so a failure is tried and said once.
         auto plain = shape_data(world, relief->mesh, bvh, meshError, problem);
-        if (plain) shapes_[key] = std::const_pointer_cast<ShapeData>(plain);
+        if (plain) {
+            // A scale that changes while the map is broken would pile these up.
+            constexpr std::size_t kFlatReliefs = 64;
+            if (flatReliefs_.size() >= kFlatReliefs) {
+                for (const std::string& old : flatReliefs_) shapes_.erase(old);
+                flatReliefs_.clear();
+            }
+            flatReliefs_.insert(key);
+            shapes_[key] = std::const_pointer_cast<ShapeData>(plain);
+        }
         return plain;
     }
     std::string key = std::string(bvh ? "M:" : "H:") + mesh_key(mesh);
@@ -440,6 +449,16 @@ void Physics3D::prune_procedural_shapes(const World& world) {
         if (is_procedural_shape_key(key)) {
             const MeshStore::Entry* e = world.meshes().find(key.substr(2, at - 2));
             keep = e && std::to_string(e->version) == key.substr(at + 1);
+        }
+        // A relief nobody has collided with for ten seconds (a displacementScale that changed) goes too.
+        constexpr std::uint32_t kIdleSyncs = 600;
+        if (key.compare(2, 10, "displaced:") == 0 && !flatReliefs_.contains(key)) {
+            if (it->second.use_count() > 1) {
+                idleReliefs_.erase(key);
+            } else if (++idleReliefs_[key] >= kIdleSyncs) {
+                keep = false;
+                idleReliefs_.erase(key);
+            }
         }
         it = keep ? std::next(it) : shapes_.erase(it);
     }

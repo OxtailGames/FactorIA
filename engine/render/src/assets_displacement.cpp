@@ -5,15 +5,19 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <exception>
 #include <functional>
 #include <new>
+#include <unordered_set>
+#include <utility>
 
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/scene/components.h"
 #include "fa/scene/mesh_clusters.h"
+#include "fa/scene/world.h"
 #include "render_internal.h"
 #include "streaming_wants.h"
 
@@ -25,7 +29,9 @@ constexpr int kDisplacementJobs = 2;                // pairs made at once
 constexpr std::uint64_t kCoarseTriangles = 60'000;  // the first version of a mesh with fewer
 constexpr std::uint64_t kRecentFrames = 2;          // a pair no frame asked for since is not worked on
 constexpr std::uint64_t kCancelFrames = 30;         // its job is cancelled (a value being dragged in the editor)
-constexpr std::uint64_t kUnloadFrames = 600;        // its buffers go
+constexpr std::uint64_t kUnloadFrames = 600;        // the pair is forgotten and its buffers go
+constexpr std::uint64_t kForgetEvery = 32;          // frames between looks for what nobody asks for any more
+constexpr std::uint64_t kStillFrames = 9;           // about 150 ms: a value that changed is made once it stays
 
 enum class Step { First, Fine, Done, Failed };
 
@@ -53,6 +59,11 @@ struct Assets::Displaced {
     std::shared_ptr<DisplaceJob> job;
     jobs::Handle handle;
     std::uint64_t used = 0;
+    std::uint64_t born = 0;  // when a component last changed to it
+    bool changed = false;    // a component changed to this value from another one: not made while it keeps changing
+    // The last ready surface of the component that changed to this one: drawn until this one has something.
+    Displaced* standIn = nullptr;
+    const MeshRenderer* component = nullptr;  // that component
 };
 
 // What a MeshRenderer asked for, so that asking again allocates nothing.
@@ -62,11 +73,17 @@ struct Assets::Asked {
     float scale, middle, error;
     Vec2 uv;
     Displaced* to = nullptr;  // null: not displaced
+    std::uint64_t used = 0;
 
     bool matches(const MeshRenderer& mr) const {
+        // By the bits: a NaN is one value here, so it is asked once.
+        const auto same = [](float a, float b) {
+            return std::bit_cast<std::uint32_t>(a) == std::bit_cast<std::uint32_t>(b);
+        };
         return mesh == mr.mesh && map == mr.displacementMap && material == mr.material &&
-               channel == mr.displacementChannel && scale == mr.displacementScale && middle == mr.displacementMiddle &&
-               error == mr.displacementError && uv == mr.uvScale;
+               channel == mr.displacementChannel && same(scale, mr.displacementScale) &&
+               same(middle, mr.displacementMiddle) && same(error, mr.displacementError) && same(uv.x, mr.uvScale.x) &&
+               same(uv.y, mr.uvScale.y);
     }
 };
 
@@ -188,6 +205,7 @@ Result<DisplacedCut> make_cut(const DisplaceJob& job) {
         if (!key) return key.error();
         const std::string file = displacement::cache_path(name);
         if (holds(file, *key)) {
+            displacement::touch_cache_file(file);
             auto cut = cut_from_file(file, job.fallback);
             if (cut) return cut;  // a damaged file is made again below
         }
@@ -235,14 +253,16 @@ const std::string& Assets::mesh_name(const MeshRenderer& mr) {
     const auto [first, last] = displacedByFields_.equal_range(h);
     for (auto it = first; it != last; ++it) {
         if (!it->second->matches(mr)) continue;
+        it->second->used = displacementTick_;
         Displaced* const d = it->second->to;
         if (!d) return mr.mesh;
-        d->used = displacementTick_;
+        follow(mr, *d);
         return d->name;
     }
     auto asked = std::make_shared<Asked>(Asked{mr.mesh, mr.displacementMap, mr.material, mr.displacementChannel,
                                                mr.displacementScale, mr.displacementMiddle, mr.displacementError,
-                                               mr.uvScale, nullptr});
+                                               mr.uvScale, nullptr, displacementTick_});
+    if (!displacement::finite_fields(mr)) badReliefs_.push_back(&mr);
     bool moves = false;
     if (!mr.material.empty()) {
         const auto [at, fresh] = vertexMaterials_.try_emplace(mr.material, false);
@@ -265,12 +285,28 @@ const std::string& Assets::mesh_name(const MeshRenderer& mr) {
             slot->asset = std::make_unique<MeshAsset>();
             slot->asset->key = name;
         }
-        slot->used = displacementTick_;
         asked->to = slot.get();
     }
     Displaced* const to = asked->to;
     displacedByFields_.emplace(h, std::move(asked));
-    return to ? to->name : mr.mesh;
+    if (!to) return mr.mesh;
+    follow(mr, *to);
+    return to->name;
+}
+
+// The component is drawn by `d` this frame. When it was drawn by another value until now, that one's surface stands in.
+void Assets::follow(const MeshRenderer& mr, Displaced& d) {
+    d.used = displacementTick_;
+    Shown& shown = shownBy_[&mr];
+    Displaced* const before = shown.to;
+    shown = {&d, displacementTick_};
+    if (!before || before == &d || d.ready) return;
+    // Another mesh or another map: a component that took the place of another in memory, or a new relief altogether.
+    if (before->baseName != d.baseName || before->settings.map != d.settings.map) return;
+    d.standIn = before->ready ? before : before->standIn;
+    d.component = &mr;
+    d.changed = true;
+    d.born = displacementTick_;
 }
 
 MeshAsset* Assets::displaced_mesh(const std::string& name) {
@@ -279,7 +315,12 @@ MeshAsset* Assets::displaced_mesh(const std::string& name) {
     Displaced& d = *it->second;
     d.used = displacementTick_;
     MeshAsset* const base = mesh(d.baseName);
-    return d.ready && d.base == base ? d.asset.get() : base;
+    if (d.ready && d.base == base) return d.asset.get();
+    if (Displaced* const last = d.standIn; last && last->ready && last->base == base) {
+        last->used = displacementTick_;
+        return last->asset.get();
+    }
+    return base;
 }
 
 bool Assets::displaced_pending(const Displaced& d) const {
@@ -290,6 +331,7 @@ void Assets::poll_displacement(Displaced& d) {
     if (!d.job || !d.handle.done()) return;
     const std::shared_ptr<DisplaceJob> job = std::move(d.job);
     d.handle = {};
+    if (!job->fine) displacementFirstDone_ = displacementTick_;
     if (job->cancel.load()) return;  // what it was made for changed: the step it set stands
     if (!job->cut) {
         d.step = Step::Failed;
@@ -304,9 +346,14 @@ void Assets::poll_displacement(Displaced& d) {
     d.base = base;
     d.ready = true;
     d.step = job->cut->file ? Step::Done : Step::Fine;
+    d.standIn = nullptr;
+    if (!d.component) return;
+    // The value moved on while this one was made: show this one until the latest has its own.
+    const auto shown = shownBy_.find(d.component);
+    if (shown != shownBy_.end() && shown->second.to != &d && !shown->second.to->ready) shown->second.to->standIn = &d;
 }
 
-void Assets::schedule_displacements() {
+void Assets::schedule_displacements(bool now) {
     int running = 0;
     for (const auto& [name, d] : displaced_) running += d->job ? 1 : 0;
     // The first versions before any fine one, so that every mesh of a scene shows its relief soon.
@@ -314,6 +361,10 @@ void Assets::schedule_displacements() {
         for (const auto& [name, d] : displaced_) {
             if (running >= kDisplacementJobs) return;
             if (d->job || d->step != step || !displaced_pending(*d)) continue;
+            // A value that keeps changing is not made each time: once it stays, or once the version being made ends.
+            if (!now && step == Step::First && d->changed && displacementTick_ < d->born + kStillFrames &&
+                displacementFirstDone_ <= d->born)
+                continue;
             if (mesh(d->baseName)->placeholder) {
                 d->step = Step::Failed;
                 continue;
@@ -323,32 +374,62 @@ void Assets::schedule_displacements() {
             job->options.limits = import_limits();
             job->options.maxTriangles = displacementTriangles_;
             job->options.cancel = &job->cancel;
+            job->options.cacheBytes = displacement::kCacheBytes;
+            job->fine = step == Step::Fine;
+            if (job->fine)  // the files this run draws from are not the ones to delete
+                for (const auto& [other, ignored] : displaced_) job->options.keep.push_back(other);
             job->fallback = displacementFallback_;
             job->exported = displacementExported_;
-            job->fine = step == Step::Fine;
             d->job = job;
+            ++displacementBakes_;
             d->handle = jobs::submit("displacement", [job] { run_displacement(*job); });
             ++running;
         }
     }
 }
 
-void Assets::update_displacements(bool exportedGame) {
-    displacementExported_ = exportedGame;
+void Assets::update_displacements(World& world) {
+    displacementExported_ = world.exported_game();
     ++displacementTick_;
-    if (displaced_.empty()) return;
+    if (!badReliefs_.empty()) {
+        world.each<MeshRenderer>([&](Entity e, MeshRenderer& mr) {
+            if (std::find(badReliefs_.begin(), badReliefs_.end(), &mr) == badReliefs_.end()) return;
+            FA_WARN("render",
+                    "entity '{}': MeshRenderer is drawn flat: displacementScale, displacementMiddle, displacementError "
+                    "or uvScale is not a finite number. Set finite numbers.",
+                    world.id_of(e));
+        });
+        badReliefs_.clear();
+    }
+    if (displaced_.empty() && displacedByFields_.empty() && shownBy_.empty()) return;
     for (const auto& [name, d] : displaced_) {
         poll_displacement(*d);
         if (d->job && d->used + kCancelFrames < displacementTick_) d->job->cancel.store(true);
-        if (d->ready && !d->job && d->used + kUnloadFrames < displacementTick_) {
-            destroy_mesh(*d->asset);
-            ++d->asset->geometryVersion;
-            d->asset->displacedFile = false;
-            d->ready = false;
-            d->step = Step::First;
-        }
     }
-    schedule_displacements();
+    if (displacementTick_ % kForgetEvery == 0) forget_displacements();
+    schedule_displacements(false);
+}
+
+// What nothing asked for in a while goes: a value a slider passed through costs nothing afterwards.
+void Assets::forget_displacements() {
+    const auto old = [&](std::uint64_t used) { return used + kUnloadFrames < displacementTick_; };
+    std::unordered_set<const Displaced*> gone;
+    for (const auto& [name, d] : displaced_)
+        if (!d->job && old(d->used)) gone.insert(d.get());
+    std::erase_if(displacedByFields_,
+                  [&](const auto& kv) { return old(kv.second->used) || gone.contains(kv.second->to); });
+    std::erase_if(shownBy_, [&](const auto& kv) { return old(kv.second.used) || gone.contains(kv.second.to); });
+    if (gone.empty()) return;
+    for (const auto& [name, d] : displaced_)
+        if (gone.contains(d->standIn)) d->standIn = nullptr;
+    for (auto it = displaced_.begin(); it != displaced_.end();) {
+        if (!gone.contains(it->second.get())) {
+            ++it;
+            continue;
+        }
+        destroy_mesh(*it->second->asset);
+        it = displaced_.erase(it);
+    }
 }
 
 bool Assets::displacements_loading() const {
@@ -360,7 +441,7 @@ bool Assets::displacements_loading() const {
 void Assets::wait_displacements() {
     // A pair takes two steps, and a cancelled job one more: the bound only guards against a fault here.
     for (std::size_t round = 0; round < displaced_.size() * 4 + 4 && displacements_loading(); ++round) {
-        schedule_displacements();
+        schedule_displacements(true);
         for (const auto& [name, d] : displaced_) {
             if (!d->job) continue;
             (void)jobs::wait(d->handle);  // run_displacement throws nothing
@@ -410,6 +491,8 @@ void Assets::clear_displacements() {
         destroy_mesh(*d->asset);
     }
     displacedByFields_.clear();
+    shownBy_.clear();
+    badReliefs_.clear();
     vertexMaterials_.clear();
     displaced_.clear();
 }

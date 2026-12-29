@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <utility>
 #include <numbers>
 #include <string>
@@ -300,4 +301,40 @@ TEST_CASE("displacement: the software rays see the relief, and its ridge shades 
     CHECK(brightness(moved, x, y) < brightness(flat, x, y) * 0.5f);
     CHECK(brightness(moved, lit, y) > brightness(flat, lit, y) * 0.85f);
     CHECK(g.renderer.software_rays_stats().fields == 1);
+}
+
+TEST_CASE("displacement on a GPU: a value that keeps changing bakes nothing, keeps the last surface and is forgotten") {
+    Gfx& g = gfx();
+    Restore restore;
+    write_picture("assets/dp_bumps.png", 128, 128, bumps);
+    World w;
+    add_camera(w, {0, 0, 2.6f});
+    const Entity ball = make(w, "ball", {0, 0, 0});
+    auto& m = w.add<MeshRenderer>(ball);
+    m.mesh = "sphere";
+    const Image flat = settled(g, w, false);
+    m.displacementMap = "assets/dp_bumps.png";
+    m.displacementScale = 0.3f;
+    const Image first = settled(g, w, false);
+    REQUIRE(apart(flat, first) > 20);
+
+    // As a slider being dragged: another value in every frame.
+    const std::uint64_t bakes = g.renderer.displacement_bakes();
+    Image dragged;
+    for (int i = 1; i <= 60; ++i) {
+        w.get<MeshRenderer>(ball)->displacementScale = 0.3f + 0.0001f * float(i);
+        dragged = g.render(w);
+        if (i == 1 || i == 60) CHECK(apart(first, dragged) == 0);  // the surface it had, not the flat mesh
+    }
+    CHECK(g.renderer.displacement_bakes() == bakes);
+    CHECK(g.renderer.displacement_entries() > 60);
+    g.renderer.wait_displacements();
+    for (int i = 0; i < 700; ++i) g.render(w);
+    CHECK(g.renderer.displacement_entries() == 2);  // the pair drawn and what asked for it
+
+    // Not a number: drawn flat, and asked once however many frames pass.
+    w.get<MeshRenderer>(ball)->displacementScale = std::numeric_limits<float>::quiet_NaN();
+    for (int i = 0; i < 700; ++i) g.render(w);
+    CHECK(g.renderer.displacement_entries() == 1);
+    CHECK(apart(flat, g.render(w)) == 0);
 }

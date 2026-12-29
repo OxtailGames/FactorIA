@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <span>
 #include <string>
@@ -404,7 +405,8 @@ class Physics3D {
     friend struct Physics3DTestAccess;
 
 public:
-    void sync(World& world);  // bodies <-> components without simulating
+    std::size_t cached_shapes() const { return shapes_.size(); }  // the shared mesh and hull shapes
+    void sync(World& world);                                      // bodies <-> components without simulating
     void init(const PhysicsSettings& s) { settings_ = s; }
     void reset();
     void step(World& world, float dt);
@@ -1200,6 +1202,8 @@ private:
     }
 
     // ---- shapes of meshes, shared by every collider of the same mesh
+    std::map<std::string, std::uint32_t> idleReliefs_;  // syncs a displaced shape has had no body
+    std::set<std::string> flatReliefs_;  // displaced keys that collide with the flat mesh, so a failure is said once
     std::map<std::string, std::shared_ptr<ShapeData>> shapes_;
     std::uint64_t shapesLimitsGen_ = 0;  // World::import_limits_generation() the shapes of glTF files were read under
     std::shared_ptr<const ShapeData> shape_data(World& world, const std::string& mesh, bool bvh, float meshError,

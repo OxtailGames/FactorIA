@@ -45,6 +45,14 @@ builder changes, and its bytes are the same on every platform and with any numbe
 The renderer makes it in a job. The flat mesh is drawn until a coarse version of the relief is ready, and that one
 until the whole file is. Changing the map or a field in the editor goes through the same steps.
 
+A script or a slider may change the fields every frame: a new value is baked once it has held for 9 frames (150 ms at
+60 frames per second) or when a first version that was running ends, and the last surface that was ready stays on
+screen meanwhile. A surface nothing has used for 600 frames is freed, and so is a collision shape after 600 physics
+steps. A field that is NaN or infinite draws the mesh flat and warns once, naming the entity.
+
+The cache folder holds 2 GiB: after a bake over that, the renderer deletes the files used longest ago, never those of
+the pairs it is showing or of the pairs the project's scene and prefab files write out.
+
 `assets.bake_displacement` makes the files ahead of time and reports each one's triangles, size, time and the error
 reached. It lists the pairs it skipped and why.
 

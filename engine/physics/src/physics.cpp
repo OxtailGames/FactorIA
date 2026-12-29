@@ -349,6 +349,12 @@ std::optional<CharacterMoveResult> Physics::move_character(World& world, Entity 
         if (auto* p3 = impl_->p3d.get()) return p3->move_character(world, e, delta);
     return std::nullopt;
 }
+std::size_t Physics::cached_shapes3d() const {
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get()) return p3->cached_shapes();
+    return 0;
+}
+
 std::vector<std::string> Physics::problems3d() const {
     if constexpr (physics3d_possible())
         if (auto* p3 = impl_->p3d.get()) return p3->problems();

@@ -1171,6 +1171,9 @@ public:
     void set_displacement_limits(std::uint64_t maxTriangles, std::uint64_t fallbackTriangles);
     bool displacements_loading() const;
     void wait_displacements();
+    // What the renderer remembers of displaced pairs, and how many jobs it has started for them.
+    std::size_t displacement_entries() const;
+    std::uint64_t displacement_bakes() const;
     bool clusters_loading() const;
     // Whether another frame would move the streaming of mesh clusters on with nothing else changed. A loop that draws on
     // demand draws while it is true; it turns false once streaming is at rest.
