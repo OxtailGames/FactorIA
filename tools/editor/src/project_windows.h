@@ -160,7 +160,7 @@ public:
     std::uint64_t unsaved_revision() const { return unsavedRevision_; }
     const std::set<std::string, std::less<>>& unsaved_files() const {
         return unsaved_;
-    }                                         // another one when that set changes
+    }  // another one when that set changes
     bool save_tab(const std::string& id);     // now, on this thread; false: it was not saved
     void discard_tab(const std::string& id);  // its changes go, and the tab with them
     void finish_saves();                      // waits for the files being written

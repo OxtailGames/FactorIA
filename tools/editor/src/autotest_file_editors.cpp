@@ -92,8 +92,8 @@ void Editor::at_section_EF(AtScript& at) {
                 const toolui::Node* n = find_end(end);
                 at_check(n != nullptr, end + " is on screen");
                 if (n)
-                    inject_mouse(type, Vec2{(n->rect.x + n->rect.w * 0.5f) / dpi_,
-                                            (n->rect.y + n->rect.h * 0.5f) / dpi_});
+                    inject_mouse(type,
+                                 Vec2{(n->rect.x + n->rect.w * 0.5f) / dpi_, (n->rect.y + n->rect.h * 0.5f) / dpi_});
             });
     };
     // Cmd or Ctrl with a letter.
@@ -114,7 +114,9 @@ void Editor::at_section_EF(AtScript& at) {
             atMods_ = 0;
         });
     };
-    const auto at_path = [this](const char* path) { return fs::path_from_utf8(projectDir_) / fs::path_from_utf8(path); };
+    const auto at_path = [this](const char* path) {
+        return fs::path_from_utf8(projectDir_) / fs::path_from_utf8(path);
+    };
     const auto on_disk = [at_path](const char* path) {
         const Result<std::string> text = fs::read_text(fs::path_to_utf8(at_path(path)));
         return text.ok() ? text.value() : std::string();
@@ -207,7 +209,8 @@ void Editor::at_section_EF(AtScript& at) {
             step(3, [this, type] {
                 const toolui::Node* tab = nullptr;
                 for (const toolui::Node& n : shell_->ui().nodes())
-                    if (n.role == toolui::Role::Tab && std::string_view(n.name).find("wolves") != std::string_view::npos)
+                    if (n.role == toolui::Role::Tab &&
+                        std::string_view(n.name).find("wolves") != std::string_view::npos)
                         tab = &n;
                 const toolui::Node* shut = tab ? shell_->ui().find(std::string(tab->id) + "/close") : nullptr;
                 at_check(shut != nullptr, "the file's tab has a close button");
@@ -234,9 +237,7 @@ void Editor::at_section_EF(AtScript& at) {
     // A double click of the person's opens the other file.
     for (int i = 0; i < 2; ++i)
         for (const int type : {SAPP_EVENTTYPE_MOUSE_MOVE, SAPP_EVENTTYPE_MOUSE_DOWN, SAPP_EVENTTYPE_MOUSE_UP})
-            step(1, [this, type] {
-                inject_mouse(type, at_widget(std::string("proj:file:") + kSecond));
-            });
+            step(1, [this, type] { inject_mouse(type, at_widget(std::string("proj:file:") + kSecond)); });
     wait_until([says] { return says("/win/root/title", "title: Owls"); });
 
     // New in the Project panel writes the file the editor says and opens it.
