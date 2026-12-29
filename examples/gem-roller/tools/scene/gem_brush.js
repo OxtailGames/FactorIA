@@ -3,6 +3,7 @@
 // Each gem has its own light, so a few dozen are fine and hundreds are not.
 import { gemComponents } from "../../scripts/gem_entity.js";
 
+/** @type {import("factoria:window").SceneFile} */
 export default {
   title: { en: "Paint gems", es: "Pintar gemas" },
   brush: { radius: 0.5, spacing: 4, on: "surface" },

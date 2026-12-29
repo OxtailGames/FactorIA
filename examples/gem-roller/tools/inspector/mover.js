@@ -31,6 +31,7 @@ function along(ctx, axis) {
   ctx.set("amplitude", moved);
 }
 
+/** @type {import("factoria:window").Control} */
 export default {
   for: "scripts/mover.js",
   fields: ["amplitude", "speed"],

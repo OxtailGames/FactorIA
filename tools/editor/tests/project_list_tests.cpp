@@ -354,3 +354,50 @@ TEST_CASE("project extensions: an untrusted project's files are listed as waitin
     REQUIRE(rig.offered().size() == 1);
     CHECK_FALSE(rig.offered()[0].enabled);
 }
+
+TEST_CASE("project extensions: what project.new_scene and project.new_editor write runs as it is") {
+    Rig rig({});
+    CommandRegistry& commands = rig.ed->engine_->commands();
+    register_scaffold_commands(commands, rig.dir.generic_string());
+    const auto make = [&](const char* command, const Json& args) {
+        const CommandResult r = commands.call(command, args);
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+    };
+    make("project.new_scene", {{"name", "around"}, {"for", "Light"}});
+    make("project.new_scene", {{"name", "balls"}, {"brush", true}});
+    make("project.new_editor", {{"name", "loot"}});
+    put(rig.dir / "first.loot.json", "{ \"name\": \"New\", \"count\": 1 }\n");
+    rig.ed->project_files_changed();
+    rig.host().look_again();
+    rig.settle();
+    rig.ed->shell_->layout().activate("viewport");
+    rig.select_lamp();
+    CHECK(rig.drawn("scene/around") == "lamp");
+
+    rig.host().scene().arm("scene/balls");
+    rig.settle();
+    const std::size_t before = rig.ed->engine_->world().entities().size();
+    const Json items = toolui::registry_json(rig.ed->shell_->ui());
+    std::string id;
+    std::vector<Json> open{items};
+    while (!open.empty()) {
+        const Json next = std::move(open.back());
+        open.pop_back();
+        if (next.is_object() && next.value("id", std::string()).ends_with("/brush:balls")) id = next["id"];
+        for (const Json& child : next)
+            if (child.is_structured()) open.push_back(child);
+    }
+    REQUIRE_FALSE(id.empty());
+    REQUIRE(toolui::registry_set(rig.ed->shell_->ui(), id, Json::parse("[[0,0,0],[3,0,0]]")).ok());
+    rig.settle();
+    CHECK(rig.ed->engine_->world().entities().size() >= before + 2);
+    rig.host().scene().disarm();
+
+    REQUIRE(rig.ed->open_project_file("first.loot.json", file_type_of(*file_kinds(), "first.loot.json")));
+    rig.settle();
+    const toolui::Node* count = nullptr;
+    for (const toolui::Node& n : rig.ed->shell_->ui().nodes())
+        if (std::string_view(n.id).ends_with("/root/count")) count = &n;
+    CHECK(count);
+    for (const char* file : {"scene/around", "scene/balls", "editors/loot"}) CHECK(rig.state(file) == "on");
+}

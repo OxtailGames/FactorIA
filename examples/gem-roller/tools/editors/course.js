@@ -10,6 +10,7 @@ const edits = (path) => (event, ctx) => {
   if (event.event === "change" || event.event === "commit") ctx.edit(path, Math.round(event.value));
 };
 
+/** @type {import("factoria:window").FileEditor} */
 export default {
   title: { en: "Course rules", es: "Reglas del circuito" },
   kind: { endings: [".course.json"], name: "Course rules", badge: "CRS", icon: "file" },

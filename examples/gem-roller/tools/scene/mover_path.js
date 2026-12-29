@@ -19,6 +19,7 @@ function lineOf(entity, playing) {
   return { amplitude, sin, side, a: add(middle, amplitude, -1), b: add(middle, amplitude), end: add(middle, amplitude, side) };
 }
 
+/** @type {import("factoria:window").SceneFile} */
 export default {
   title: { en: "Mover paths", es: "Recorrido de las plataformas" },
   for: "scripts/mover.js",

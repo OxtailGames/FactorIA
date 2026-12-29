@@ -38,6 +38,7 @@ function measure(ctx) {
     (tooFar ? `, ${tooFar} too far` : ", all can be made");
 }
 
+/** @type {import("factoria:window").Window} */
 export default {
   title: { en: "Course", es: "Circuito" },
   minSize: [320, 220],

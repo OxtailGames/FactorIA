@@ -2,6 +2,7 @@
 // start moving 3 m each way. `when` is data the editor reads without running this file; a tag cannot be asked there, so
 // `run` leaves alone what is not a platform. One run is one step of Undo.
 
+/** @type {import("factoria:window").Action} */
 export default {
   title: { en: "Make a moving platform", es: "Convertir en plataforma móvil" },
   where: ["hierarchy", "scene", "search"],

@@ -16,8 +16,11 @@ changed, renamed and removed while the editor is open, and none of them goes int
 `factoria call project.new_control '{"name": "surface", "for": "MeshRenderer"}'` writes a control that runs as it is
 (the Inspector's own editors of what `for` names, a component, `Component.field`, a script or a property of one), and
 `project.new_action '{"name": "snap"}'` an action (it moves the selected entities to whole units). `dryRun` returns the
-text without writing, and neither writes over a file. `factoria api --dts --project .` types both: `Control`,
-`ControlCtx`, `Action`, `ActionCtx` and `ActionWhen` of the module `factoria:window`, which the templates name.
+text without writing, and neither writes over a file. `project.new_scene '{"name": "reach", "for": "Light"}'` writes a
+drawing (with `brush: true` a brush) and `project.new_editor '{"name": "recipe", "ending": ".recipe.json"}'` a file
+editor. `factoria api --dts --project .` types the four: `Control`, `ControlCtx`, `Action`, `ActionCtx`, `ActionWhen`,
+`SceneFile`, `SceneCtx`, `Shape`, `Drag`, `Dab`, `FileEditor` and `EditorCtx` of the module `factoria:window`, which the
+templates name.
 
 ## A control
 
