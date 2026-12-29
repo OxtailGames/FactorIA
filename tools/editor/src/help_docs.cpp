@@ -170,6 +170,9 @@ void HelpDocs::follow(const std::string& link) {
                 break;
             }
             note_ = "\"" + to.target + "\" is not part of the documentation.";
+            if (to.target == "docs/COMPONENTS.md" || to.target.starts_with("docs/reference/"))
+                note_ += " The reference is not a page here: factoria docs components prints the components, "
+                         "factoria call docs.commands the commands.";
             break;
         case HelpLink::Kind::Other:
             note_ = "This link is not opened: " + to.target;
