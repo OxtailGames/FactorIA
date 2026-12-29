@@ -42,14 +42,16 @@ static_assert(ATTR_mesh_clip_prepass_skin_morph_fa_prev_r0 == ATTR_mesh_clip_pre
 
 // The wind stages keep the locations of the programs they vary, and read the channel where a material's uv1 goes (the pipelines of the
 // wind material are those of a material with uv1).
-static_assert(ATTR_mesh_clip_wind_mesh_fa_inst_m0 == ATTR_mesh_clip_mesh_fa_inst_m0, "vs has the attributes of the clip vs");
+static_assert(ATTR_mesh_clip_wind_mesh_fa_inst_m0 == ATTR_mesh_clip_mesh_fa_inst_m0,
+              "vs has the attributes of the clip vs");
 static_assert(ATTR_mesh_clip_wind_shadow_fa_texcoord0 == ATTR_mesh_clip_shadow_fa_texcoord0,
               "shadow_vs_clip_wind has the attributes of shadow_vs");
 static_assert(ATTR_mesh_clip_wind_mesh_fa_attr_uv1 == kExtraAttrBase &&
                   ATTR_mesh_clip_wind_shadow_fa_attr_uv1 == kExtraAttrBase &&
                   ATTR_mesh_clip_wind_prepass_fa_attr_uv1 == kExtraAttrBase,
               "the wind channel is the first extra attribute");
-static_assert(ATTR_mesh_clip_wind_prepass_fa_prev_r0 == kExtraAttrBase + 1, "the previous model follows the wind channel");
+static_assert(ATTR_mesh_clip_wind_prepass_fa_prev_r0 == kExtraAttrBase + 1,
+              "the previous model follows the wind channel");
 
 // An in-memory material of the engine's cut-outs, without programs yet.
 std::unique_ptr<MaterialAsset> clip_asset(const char* path) {

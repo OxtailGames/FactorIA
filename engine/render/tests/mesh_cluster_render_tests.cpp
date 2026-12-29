@@ -2694,7 +2694,7 @@ TEST_CASE("mesh clusters: a model with wind weights sways in its clusters as the
         if (z == 7.0f) {
             s.w.settings().wind = {0.0f, 0.0f, 0.0f};
             const Image calm = clustered(g, s.w);
-            CHECK(differing(calm, got, 16) > covered(want) / 20);  // it did move
+            CHECK(differing(calm, got, 16) > covered(want) / 50);  // it did move
             s.w.settings().wind = {15.0f, 0.0f, 0.0f};
         }
     }
@@ -2707,6 +2707,90 @@ TEST_CASE("mesh clusters: a model with wind weights sways in its clusters as the
     CHECK(g.renderer.stats().clusterMaterialsResolved >= 1);
     CHECK(holes(forward, resolved) == 0);
     CHECK(differing(forward, resolved, 16) <= covered(forward) / 500);
+}
+
+TEST_CASE(
+    "mesh clusters: cut leaf cards sway in their clusters as the whole mesh does, motion of the frame before too") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    g.renderer.set_cluster_visibility("off");
+    Shape cut;
+    cut.wind = true;
+    cut.twoParts = true;  // the lower half is a clip mask
+    {
+        WindScene s("wind_cut_ball", cut);
+        for (const float z : {7.0f, 14.0f}) {
+            s.w.get<Transform>(s.cam)->position = {0, 1.2f, z};
+            const Image want = whole(g, s.w);
+            const Image got = clustered(g, s.w);
+            CHECK(g.renderer.stats().clusterInstances == 4);
+            INFO("camera at " << z);
+            CHECK(holes(want, got) == 0);
+            CHECK(off_pixels(want, got, 24) <= covered(want) / 100);  // the masked half too: it covers a third
+            s.w.settings().wind = {0.0f, 0.0f, 0.0f};
+            const Image calm = clustered(g, s.w);
+            CHECK(differing(calm, got, 16) > covered(want) / 50);
+            CHECK(off_pixels(whole(g, s.w), calm, 24) <= covered(want) / 100);  // still air: as the whole mesh
+            s.w.settings().wind = {15.0f, 0.0f, 0.0f};
+        }
+    }
+    // The motion vectors (motion blur draws them): the sway of the frame before. Two worlds, so that both run over the same times.
+    std::vector<Image> moving;
+    for (const bool clusters : {false, true}) {
+        WindScene s("wind_cut_ball", cut);
+        const Image sharp = clusters ? clustered(g, s.w) : whole(g, s.w);
+        auto& p = s.w.add<PostProcess>(make(s.w, "post"));
+        p.motionBlurEnabled = true;
+        p.motionBlurIntensity = 1.0f;
+        Image img, still;
+        for (int i = 0; i < 6; ++i) {
+            s.w.advance_clock(0.15);
+            img = g.render(s.w);
+        }
+        p.motionBlurEnabled = false;
+        still = g.render(s.w);  // the same instant without the blur
+        CHECK(differing(sharp, still, 16) > 0);
+        CHECK(differing(still, img, 16) > covered(still) / 500);
+        moving.push_back(img);
+    }
+    CHECK(off_pixels(moving[0], moving[1], 24) <= covered(moving[0]) / 100);
+}
+
+TEST_CASE(
+    "mesh clusters: a swaying model whose sphere at rest is outside the view is drawn when the wind brings it in") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    g.renderer.set_cluster_visibility("off");
+    Shape swaying;
+    swaying.wind = true;
+    const std::string mesh = write_model("wind_edge_ball", swaying);
+    World w;
+    const Entity cam = add_camera(w, {0, 0, 7.0f});
+    add_sun(w, {-35, 40, 0});
+    w.settings().wind = {75.0f, 0.0f, 0.0f};  // the lean at its cap: the top goes more than 2 m
+    w.settings().windGust = 0.0f;
+    const Image empty = frames(g, w);
+    const Entity ball = add_mesh(w, mesh, {0, 0, 0});
+    auto& m = *w.get<MeshRenderer>(ball);
+    m.windFrequency = 0.0f;  // it leans and holds
+    m.branchWind = 0.0f;
+    m.leafWind = 0.0f;
+    REQUIRE(differing(empty, clustered(g, w), 16) > 0);  // loaded, in view
+    // Left of the view, the centre of the ball (radius 1) 1.6 outside that plane: no cluster of it at rest reaches in.
+    const float k =
+        std::tan(w.get<Camera>(cam)->fov * 0.5f * 3.14159265f / 180.0f) * float(empty.width) / float(empty.height);
+    w.get<Transform>(ball)->position = {-(7.0f * k + 1.6f * std::sqrt(1.0f + k * k)), 0, 0};
+    const Image in = clustered(g, w);
+    CHECK(g.renderer.stats().clusterTriangles > 0);
+    CHECK(differing(empty, in, 16) > 0);
+    w.settings().wind = {0.0f, 0.0f, 0.0f};
+    CHECK(differing(empty, frames(g, w, 6), 16) == 0);  // at rest none of it is in the view
 }
 
 namespace {

@@ -4484,8 +4484,7 @@ void Renderer::Impl::build_quad_stream(DrawContext& ctx) {
 // visible items of each batch fill mainMats[mainFirst ..), the casters of each shadow view of a group fill shadowMats[run.first ..).
 // Whether the wind moves `mi` (fa_wind_offset, mesh_common.glsl): by its own sway, or with the scene's wind where there is one.
 static bool wind_moves(const MeshItem& mi, bool calm) {
-    return mi.mr && mi.mesh && mi.mesh->hasWind &&
-           (mi.mr->windStrength > 0.0f || (!calm && mi.mr->sceneWind > 0.0f));
+    return mi.mr && mi.mesh && mi.mesh->hasWind && (mi.mr->windStrength > 0.0f || (!calm && mi.mr->sceneWind > 0.0f));
 }
 
 void Renderer::Impl::DrawContext::write_instance_rows() {
@@ -6759,7 +6758,8 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
                 pd.clip ? render::ClusterProgram::ShadowClip : render::ClusterProgram::Shadow;
             const MaterialProgram* of = gpu.cluster_program(which, &render::ClipMaterial::fragment_desc);
             if (!of || !culled.cluster.data.id) continue;
-            u.fa_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, rep, p, pd.mat && !(pd.clip && batch.sways));
+            u.fa_wind_a[3] =
+                cluster_wind_level(gpu, quality.vegetationQuality, rep, p, pd.mat && !(pd.clip && batch.sways));
             cl.set_pipeline(gpu.cluster_pipeline(gpu.shadow_target_format(), which, true, false));
             gpu::Bindings b;
             if (pd.clip) bind_textures(ctx, b, pd, of, inputs, true);
@@ -7299,12 +7299,11 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
             // The wind (M111.2b): the same level as the main pass; the wind program moves the vertex at this frame's time and, for the
             // motion vectors, at the previous one. A part drawn whole takes its level here (part_wind), before its program is picked; one
             // drawn as clusters takes it below.
-            const bool clustered =
-                batch.gpu && renderScene.gpu_scene()
-                                 ->slice(*ctx.gpuJob, batch.gpu,
-                                         late ? renderScene.gpu_scene()->late_view(*ctx.gpuJob) : 0,
-                                         std::size_t(&part - mi.mesh->parts.data()))
-                                 .clustered;
+            const bool clustered = batch.gpu && renderScene.gpu_scene()
+                                                    ->slice(*ctx.gpuJob, batch.gpu,
+                                                            late ? renderScene.gpu_scene()->late_view(*ctx.gpuJob) : 0,
+                                                            std::size_t(&part - mi.mesh->parts.data()))
+                                                    .clustered;
             const int windLvl = clustered || mbu.active ? 0 : part_wind(pd0, mi, part, batch.sways, skinned, morphed);
             if (windLvl > 0 && pd0.clip) custom = &pd0.mat->programs[slot];  // the leaf cards' wind program
             const MaterialProgram* prog = custom ? custom : &gpu.prepass_program(skinned, morphed);
@@ -7330,8 +7329,8 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                         pd0.clip ? render::ClusterProgram::PrepassClip : render::ClusterProgram::Prepass;
                     const MaterialProgram* of = gpu.cluster_program(which, &render::ClipMaterial::fragment_desc);
                     if (!of || !culled.cluster.data.id) continue;
-                    vu.fa_wind_a[3] =
-                        cluster_wind_level(gpu, quality.vegetationQuality, mi, part, pd0.mat && !(pd0.clip && batch.sways));
+                    vu.fa_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, mi, part,
+                                                         pd0.mat && !(pd0.clip && batch.sways));
                     cl.set_pipeline(gpu.cluster_pipeline(pd.format, which, doubleSided, false));
                     PartDraw own = pd0;
                     if (!pd0.clip) own.mat = nullptr;
@@ -7472,8 +7471,9 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             PartDraw bind = pd0;
             if (!custom) bind.mat = nullptr;  // the engine's program has no material textures
             // The wind (M111.2b): the plant is where the depth image has it.
-            const int windLvl =
-                custom ? 0 : wind_level(quality.vegetationQuality, mi, part, pd0.mat && !(pd0.clip && batch.sways), skinned, morphed);
+            const int windLvl = custom ? 0
+                                       : wind_level(quality.vegetationQuality, mi, part,
+                                                    pd0.mat && !(pd0.clip && batch.sways), skinned, morphed);
             const bool wind = windLvl > 0 && gpu.gbuffer_wind_ready() && !gpu.wind_failed();
             vu.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
             const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
@@ -9199,8 +9199,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                     // drawn as clusters sways by the material's parts together.
                     int windLvl = 0;
                     if (culled.clustered)
-                        vu.fa_wind_a[3] =
-                            cluster_wind_level(gpu, quality.vegetationQuality, mi, part, pd.mat && !(pd.clip && batch.sways));
+                        vu.fa_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, mi, part,
+                                                             pd.mat && !(pd.clip && batch.sways));
                     else {
                         windLvl = mbu.active ? 0 : part_wind(pd, mi, part, batch.sways, skinned, morphed);
                         vu.fa_wind_a[3] = float(windLvl);
@@ -9243,7 +9243,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                             bind_extras(b, *pd.mat, part, doubled ? ctx.stereoExtra : ctx.mainExtra,
                                         batch.mainExtra * (doubled ? 2 : 1));
                             if (windLvl > 0) bind_wind_stream(b, part);  // the leaf cards' wind program
-                        } else if (!skinned) {  // the engine's program always reads uv1
+                        } else if (!skinned) {                           // the engine's program always reads uv1
                             if (windLvl > 0) {
                                 bind_wind_stream(b, part);
                             } else if (part.uv1Vb.id && mi.lm.mesh) {  // the lightmap UV

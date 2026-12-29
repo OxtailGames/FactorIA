@@ -220,6 +220,84 @@ inline void write_wind_bar_gltf(const char* path, bool channel, float width = 0.
     REQUIRE(fs::write_text(path, gltf.dump()).ok());
 }
 
+// What the crown of write_wind_tree_gltf is made of.
+enum class Crown {
+    Opaque,  // the trunk's material
+    Solid,  // alphaMode "MASK" with a texture that is opaque everywhere: the same picture, drawn by the engine's clip programs
+    Cut,  // alphaMode "MASK" with holes, an 8x8 checker
+};
+
+// The bar of write_wind_bar_gltf in two parts with the wind channel: a trunk from 0 to 2 and a crown from 2 to 4, whose lower
+// corners are the trunk's upper ones (same place, same weights). Writes `path` and, for a MASK crown, `path`.png.
+inline void write_wind_tree_gltf(const std::string& path, Crown crown, float width = 0.6f) {
+    const float h = width * 0.5f;
+    const float pos[24] = {-h, 0, 0, h, 0, 0, h, 2, 0, -h, 2, 0, -h, 2, 0, h, 2, 0, h, 4, 0, -h, 4, 0};
+    const float uv[16] = {0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0};
+    const std::uint8_t cols[32] = {0,   0,   0,   0,  0,   0,   0,   0,  128, 128, 128, 64, 128, 128, 128, 64,
+                                   128, 128, 128, 64, 128, 128, 128, 64, 255, 255, 255, 64, 255, 255, 255, 64};
+    const std::uint16_t ix[12] = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
+    std::string bin(96 + 64 + 32 + 24, '\0');
+    std::memcpy(bin.data(), pos, 96);
+    std::memcpy(bin.data() + 96, uv, 64);
+    std::memcpy(bin.data() + 160, cols, 32);
+    std::memcpy(bin.data() + 192, ix, 24);
+    const auto view = [](int offset, int length) {
+        return Json{{"buffer", 0}, {"byteOffset", offset}, {"byteLength", length}};
+    };
+    const auto accessor = [](int bufferView, int offset, int componentType, int count, const char* type) {
+        return Json{{"bufferView", bufferView},
+                    {"byteOffset", offset},
+                    {"componentType", componentType},
+                    {"count", count},
+                    {"type", type}};
+    };
+    Json accessors =
+        Json::array({accessor(0, 0, 5126, 8, "VEC3"), accessor(1, 0, 5126, 8, "VEC2"), accessor(2, 0, 5121, 8, "VEC4"),
+                     accessor(3, 0, 5123, 6, "SCALAR"), accessor(3, 12, 5123, 6, "SCALAR")});
+    accessors[0]["min"] = {-h, 0, 0};
+    accessors[0]["max"] = {h, 4, 0};
+    accessors[2]["normalized"] = true;
+    const Json attributes{{"POSITION", 0}, {"TEXCOORD_0", 1}, {"COLOR_1", 2}};
+    const Json leaf{{"pbrMetallicRoughness", Json{{"metallicFactor", 0.0}, {"roughnessFactor", 0.8}}}};
+    Json materials = Json::array({leaf});
+    if (crown != Crown::Opaque) {
+        Json cut = leaf;
+        cut["alphaMode"] = "MASK";
+        cut["alphaCutoff"] = 0.5;
+        cut["pbrMetallicRoughness"]["baseColorTexture"] = Json{{"index", 0}};
+        materials.push_back(cut);
+    }
+    Json gltf{{"asset", Json{{"version", "2.0"}}},
+              {"scene", 0},
+              {"scenes", Json::array({Json{{"nodes", {0}}}})},
+              {"nodes", Json::array({Json{{"mesh", 0}}})},
+              {"materials", materials},
+              {"meshes",
+               Json::array(
+                   {Json{{"primitives", Json::array({Json{{"attributes", attributes}, {"indices", 3}, {"material", 0}},
+                                                     Json{{"attributes", attributes},
+                                                          {"indices", 4},
+                                                          {"material", int(materials.size()) - 1}}})}}})},
+              {"buffers", Json::array({Json{{"byteLength", bin.size()},
+                                            {"uri", fs::path_to_utf8(fs::path_from_utf8(path).filename()) + ".bin"}}})},
+              {"bufferViews", Json::array({view(0, 96), view(96, 64), view(160, 32), view(192, 24)})},
+              {"accessors", accessors}};
+    if (crown != Crown::Opaque) {
+        Image leaves;
+        leaves.width = leaves.height = 64;
+        leaves.rgba.assign(64 * 64 * 4, 255);
+        if (crown == Crown::Cut)
+            for (int y = 0; y < 64; ++y)
+                for (int x = 0; x < 64; ++x)
+                    if ((x / 16 + y / 16) % 2) leaves.rgba[std::size_t(y * 64 + x) * 4 + 3] = 0;
+        REQUIRE(save_png(leaves, path + ".png").ok());
+        gltf["images"] = Json::array({Json{{"uri", fs::path_to_utf8(fs::path_from_utf8(path).filename()) + ".png"}}});
+        gltf["textures"] = Json::array({Json{{"source", 0}}});
+    }
+    REQUIRE(fs::write_text(path + ".bin", bin).ok());
+    REQUIRE(fs::write_text(path, gltf.dump()).ok());
+}
+
 inline Entity make(World& w, const char* name, Vec3 pos = {}) {
     Entity e = w.create(name);
     w.get<Transform>(e)->position = pos;

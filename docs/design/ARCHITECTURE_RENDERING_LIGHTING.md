@@ -275,7 +275,7 @@ bit-identical, on changes the picture, golden `3d_hair_shading`), `test_material
 `sort_key_tests.cpp` (the fields are part of the batch and sort keys).
 
 **The wind of the plants (M111.2b).** The vertex stage of the engine's own mesh program (`vs`, `mesh_common.glsl` `fa_wind_offset`; the
-clip programs and the materials' programs do not define `FA_WIND_VERTEX`) adds a world-space displacement to a part that has the wind channel:
+materials' programs do not define `FA_WIND_VERTEX`, the clip programs have a second set that does, below) adds a world-space displacement to a part that has the wind channel:
 the part's COLOR_1 (`SubMesh::windVb`, the four bytes as two floats, bound where the uv1 buffer goes, which a lightmapped part still uses
 for its own UV, hence a lightmapped item stays still) and the instance's values (`pack_instance_wind` in `render_internal.h`: windStrength,
 windFrequency, windStiffness, sceneWind, branchWind, leafWind, 4 + 2 integers in the 4th row of its matrix, where a non-skinned instance carries no
@@ -308,7 +308,11 @@ set, `shaders/mesh_clip.glsl` (`FA_ALPHA_CLIP` + `FA_CLIP_BAND`, an empty `surfa
 `ClipMaterial` (`renderer_clip.cpp`, one per renderer, modelled on `ImpostorRenderer::material`) builds the six shaders
 into a built-in in-memory `MaterialAsset`, and `part_draw` gives it to a part with `alphaClip` that has no custom
 material (`PartDraw::mat`, `PartDraw::clip`), so the shadow, prepass and main passes reuse the custom-material path
-(programs, extras, `bind_extras`) unchanged. The cutoff is `fa_layers_d.w` (the specular colour uses xyz), the
+(programs, extras, `bind_extras`) unchanged. A clip part that moves in the wind takes `ClipMaterial::wind` instead, a
+second asset made of the vertex stages of `shaders/mesh_clip_wind.glsl` and the fragment stages of `mesh_clip.glsl`
+(`with_vertex_stage`), built the first time a batch needs it (`MeshBatch::sways`, set with the instance rows: some item
+of it has a wind channel and a sway of its own or a scene wind that is not calm). `Renderer::Impl::part_wind` picks it
+and the level for the shadow, prepass and main passes; a build that fails holds every plant still (`Gpu::fail_wind`). The cutoff is `fa_layers_d.w` (the specular colour uses xyz), the
 alpha-to-coverage flag `fa_layers_c.w` (set by the main pass only; both written by `fill_layers` / the pass).
 `fa_alpha_clip(alpha)` in `mesh_common.glsl`: with the flag, the coverage `clamp((alpha - cutoff) / max(fwidth(alpha),
 1e-3) + 0.5, 0, 1)` is discarded at 0 and returned as the output alpha (the pipeline has `alphaToCoverageEnabled`:
