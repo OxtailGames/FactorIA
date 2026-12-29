@@ -542,7 +542,8 @@ void Editor::at_section_F(AtScript& at) {
     click("textmenu:Copy");
     step(2, [this] {
         const char* clip = clipboard_get_text();
-        at_check(clip && std::string(clip) == "Assistant\n\nCopy this reply.",  // a conversation copy names who spoke
+        at_check(clip && std::string(clip) == menu_words().resolve("editor.ai.block.assistant"_k) +
+                                                  "\n\nCopy this reply.",  // a copy names who spoke
                  "an assistant message can be selected and copied (right-click > Select all, Copy)");
         chat_.current().items.pop_back();
     });

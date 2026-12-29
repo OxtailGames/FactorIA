@@ -119,6 +119,7 @@
           "other": "{count} other chats working"
         },
         "paste": "Paste",
+        "plan": "Plan usage",
         "placeholder": "Ask the assistant...  (Enter sends, Shift+Enter newline)",
         "placeholderGame": "The game is running: press Stop (F5) to talk to the assistant.",
         "remove": "Remove",

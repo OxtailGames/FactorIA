@@ -69,6 +69,7 @@ struct Window {
     std::function<void(toolui::Ui&)> over;
     double time = 0.0;
     static constexpr float kWidth = 1024.0f, kHeight = 800.0f;
+    float panelWidth = 420.0f, panelHeight = 760.0f;
 
     explicit Window(const char* name)
         : dir(stdfs::temp_directory_path() / name),
@@ -121,8 +122,8 @@ struct Window {
         shell.begin(int(kWidth), int(kHeight), 1.0f, 0.0f);
         toolui::Ui& ui = shell.ui();
         toolui::NodeDesc area;
-        area.layout.width = 420.0f;
-        area.layout.height = 760.0f;
+        area.layout.width = panelWidth;
+        area.layout.height = panelHeight;
         area.layout.shrink = 0.0f;
         ui.open("host", area);
         panel.declare(ui, state, host);
@@ -239,6 +240,34 @@ TEST_CASE("the AI panel: a run at work asks for its few frames, and none once it
     window.settle();
     CHECK_FALSE(window.at("ai:status"));
     CHECK(window.still());
+}
+
+TEST_CASE("the AI panel: in a short window the plan gives way, and Stop stays in sight") {
+    Window window("fa_ai_panel_short");
+    window.panelWidth = 290.0f;
+    window.panelHeight = 520.0f;
+    REQUIRE(window.shell.strings().set_language("pseudo"));  // the longest texts there are
+    fa::editor::ProviderLimits limits;
+    limits.updated = window.state.now;
+    limits.windows = {{"five_hour", 0.4, window.state.now + 3600}, {"seven_day", 0.2, window.state.now + 86400}};
+    window.state.limits = &limits;
+    window.state.limitsName = "claude-code";
+    window.state.provider = "claude-code";
+    window.state.contextTokens = 5000;
+    window.state.contextWindow = 1000000;
+    window.state.cost = 0.0123;
+    window.state.usage.inputTokens = 100;
+    window.state.usage.outputTokens = 20;
+    window.state.running = true;
+    window.state.detached = true;
+    window.settle();
+    for (const char* name : {"ai:run", "ai:stop", "ai:input"}) {
+        CAPTURE(name);
+        const toolui::Node* n = window.at(name);
+        REQUIRE(n);
+        CHECK(n->rect.h > 0.0f);
+        CHECK(n->rect.y + n->rect.h <= window.panelHeight);
+    }
 }
 
 TEST_CASE("the AI panel: a run that looks stuck offers to stop it or to look at it") {

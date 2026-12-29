@@ -948,10 +948,9 @@ toolui::Text Editor::ai_editing_note() {
             "\"");
     }
     if (names.empty()) return "editor.ai.note.changing"_k;
+    // A plain comma between the titles: a word of ours in there would stay in the person's language in the Log.
     std::string who = names[0];
-    for (std::size_t i = 1; i + 1 < names.size(); ++i) who += ", " + names[i];
-    if (names.size() > 1)
-        who = menu_words().resolve(toolui::Text("editor.ai.note.and"_k, Json{{"first", who}, {"last", names.back()}}));
+    for (std::size_t i = 1; i < names.size(); ++i) who += ", " + names[i];
     return toolui::Text("editor.ai.note.changingIn"_k, Json{{"who", who}});
 }
 

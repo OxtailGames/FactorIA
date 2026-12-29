@@ -213,7 +213,8 @@ void Editor::at_section_D3(AtScript& at) {
         at_check(panel.layout().node_count() == 2 && panel.graph_drawn() == 2, "the Graph view draws one box per node");
         at_check(panel.graph().nodes.size() == 2 && panel.graph().links.size() == 2,
                  "...and a link for the choice that goes to shop and the jump back to greeting");
-        at_check(!panel.graph().nodes.empty() && panel.graph().nodes[0].badge.find("start") != std::string::npos,
+        at_check(!panel.graph().nodes.empty() && panel.graph().nodes[0].badge.find(menu_words().resolve("editor.dialogue.start"_k)) !=
+                         std::string::npos,
                  "...with the start node marked");
         at_check(panel.layout().position(0).x == 0.0f && panel.layout().position(1).x == DialogueLayout::kColW,
                  "...laid out in layers from the start node");

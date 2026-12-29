@@ -454,8 +454,10 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(graphicsLines_.rayTracing.find("This machine cannot trace rays: opengl cannot trace rays") == 0 &&
                      graphicsLines_.rayTracing.find("graphics.backend") != std::string::npos,
                  "on a device that cannot trace the line gives the renderer's reason and names graphics.backend");
-        at_check(graphicsLines_.cannotShow.find("cannot show the effect") != std::string::npos &&
-                     graphicsLines_.cannotShow.find("saved in factoria.json") != std::string::npos,
+        const std::string english = menu_words().resolve_english("editor.settings.graphics.cannotShow"_k);
+        at_check(english.find("cannot show the effect") != std::string::npos &&
+                     english.find("saved in factoria.json") != std::string::npos &&
+                     graphicsLines_.cannotShow == menu_words().resolve("editor.settings.graphics.cannotShow"_k),
                  "...with a note that this window cannot show the effect but the settings are saved");
         at_check(at_enabled("gfx:rtEnabled") && at_enabled("gfx:rtShadows") && at_enabled("gfx:rtGi") &&
                      at_enabled("gfx:rtAo") && at_enabled("gfx:rtRays") && at_enabled("gfx:ptEnabled") &&

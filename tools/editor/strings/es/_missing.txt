@@ -87,6 +87,7 @@ editor.ai.compose.removeTip
 editor.ai.compose.run
 editor.ai.compose.runCap
 editor.ai.compose.runGame
+editor.ai.compose.plan
 editor.ai.compose.running
 editor.ai.compose.stop
 editor.ai.menu.all
@@ -96,7 +97,6 @@ editor.ai.menu.markdown
 editor.ai.menu.name
 editor.ai.menu.nothing
 editor.ai.menu.open
-editor.ai.note.and
 editor.ai.note.changing
 editor.ai.note.changingIn
 editor.ai.note.newChat

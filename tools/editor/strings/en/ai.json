@@ -2,7 +2,6 @@
   "editor": {
     "ai": {
       "note": {
-        "and": "{first} and {last}",
         "changing": "The assistant is changing the scene: wait for it to finish (or press Stop in the AI panel).",
         "changingIn": "The assistant is changing the scene (chat {who}): wait for it to finish (or press Stop in the AI panel).",
         "newChat": "New chat"
