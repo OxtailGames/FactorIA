@@ -690,20 +690,21 @@ void Editor::at_section_E2(AtScript& at) {
             // At 1024x642 the scene's room is under 420x300, so Settings opened maximized over the bottom panels: give
             // them their room back.
             shell_->layout().restore();
+            open_feedback();  // Settings and Help are tabs of one stack: one of them is in front
         });
         wait_until([this] { return at_visible("fb:send") && at_visible("fb:add"); });
         step(1, [this] {
             at_check(at_enabled("fb:add") && !at_enabled("fb:send"),
                      "with sharing off, Send feedback is disabled and Add feedback is not");
+            shell_->layout().activate("settings");
         });
+        wait_until([this] { return at_visible("share:settings:project:always"); });
         click("share:settings:project:always");
         step(3, [this, x, add_entry] {
             const ShareSettings st = load_share_settings(share_env());
             at_check(st.mode == ShareMode::Never && share_project_mode(st, projectDir_) == ShareMode::Always &&
                          effective_share_mode(st, projectDir_) == ShareMode::Always,
                      "the project's Always writes `projects` in the user's file and leaves the default (Never) alone");
-            at_check(share_.mode == ShareMode::Always && at_enabled("fb:send"),
-                     "the project's mode is the one that applies: Send feedback is enabled again");
             at_check(!stdfs::exists(projectDir_ + "/.factoria/feedback-sharing.json"),
                      "nothing about the choice is written inside the project");
             // A report made now goes out although the default is Never: the project's own mode is the one that counts.
@@ -713,6 +714,13 @@ void Editor::at_section_E2(AtScript& at) {
                 Json::object(
                     {{"title", "Sprites cannot be skewed on one axis"},
                      {"missing", "Sprite has no skew, so a slanted shadow needs a separate image for every angle."}}));
+            open_feedback();
+        });
+        wait_until([this] { return at_visible("fb:send"); });
+        step(1, [this] {
+            at_check(share_.mode == ShareMode::Always && at_enabled("fb:send"),
+                     "the project's mode is the one that applies: Send feedback is enabled again");
+            shell_->layout().activate("settings");
         });
         wait_until([x, shared_of] { return shared_of(x->projectSentId) == "sent"; });
         step(3, [this, x, shared_of] {
@@ -758,12 +766,17 @@ void Editor::at_section_E2(AtScript& at) {
         wait_until([this] { return at_visible("share:settings:project:never"); });
         click("share:settings:project:never");
         step(3, [this, x, reports, shared_of] {
-            at_check(effective_share_mode(load_share_settings(share_env()), projectDir_) == ShareMode::Never &&
-                         !at_enabled("fb:send"),
-                     "the project's Never disables Send feedback");
             at_check(load_outbox(share_env()).items.empty() && shared_of(x->projectAskId) == "skipped" &&
                          reports() == x->reportsBeforeAsk,
                      "the project's Never dropped the item that waited and marked its entry skipped; nothing was sent");
+            open_feedback();
+        });
+        wait_until([this] { return at_visible("fb:send"); });
+        step(1, [this] {
+            at_check(effective_share_mode(load_share_settings(share_env()), projectDir_) == ShareMode::Never &&
+                         !at_enabled("fb:send"),
+                     "the project's Never disables Send feedback");
+            shell_->layout().activate("settings");
         });
         // A toast with a button takes the clicks on it ("an entry waits for your answer"): the person waits it out.
         wait_until([this] {

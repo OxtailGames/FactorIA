@@ -325,6 +325,13 @@ void Editor::at_section_E3(AtScript& at) {
             aiSettings_.ext.projectError.clear();
         });
         click("aiset:ext:save");
+        step(6, [this] {
+            at_check(at_visible("aiset:ext:save-over") &&
+                         read_file(projectDir_ + "/.factoria/extensions.json").find("something-else") !=
+                             std::string::npos,
+                     "Save does not write over a project file that changed outside: it offers to save anyway");
+        });
+        click("aiset:ext:save-over");
         step(6, [this, x] {
             Json j = Json::parse(read_file(x->path), nullptr, false);
             at_check(j.is_object() && !j.contains("extensions") && j["roles"]["worker"]["model"] == "sonnet",

@@ -560,6 +560,10 @@ void Editor::declare_feedback_actions(const Json& en, const std::string& path) {
     status.value = curStatus;
     status.layout = sized(170.0f, 110.0f);
     helpNodes_.push_back({"fb:status", ui.child_id("status")});
+    // The rows of its list, while it is open: a status is chosen by name, as the autotest and agents do.
+    const std::string rows = ui.child_id("status.list") + "/rows/o:";
+    for (const std::string& value : feedback_statuses())
+        helpNodes_.push_back({"fb:status:item:" + value, rows + value});
     const toolui::DropDownResult chosen = toolui::drop_down(ui, "status", status);
     if (chosen.changed && !chosen.value.empty() && chosen.value != curStatus) {
         if (chosen.value == "rejected") {
