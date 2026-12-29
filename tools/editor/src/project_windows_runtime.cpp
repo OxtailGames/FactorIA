@@ -71,7 +71,8 @@ constexpr const char* kControlPrelude = R"js(
 (function (ctx, call) {
   "use strict";
   const write = (field, value, preview) => {
-    call("inspector.set", { field: String(field), value: value === undefined ? null : value, preview });
+    const done = call("inspector.set", { field: String(field), value: value === undefined ? null : value, preview });
+    if (done && done.dropped) return;
     if (ctx.values) ctx.values[field] = value;
     if (ctx.mixed) ctx.mixed = ctx.mixed.filter((f) => f !== field);
   };
@@ -889,7 +890,14 @@ struct WindowRuntime::Shared {
             if (auto f = apply_context(e.value)) return f;
             return render(true);
         }
-        remember(e);
+        if (e.about)
+            if (auto f = apply_context(*e.about)) return f;
+        const auto done = [&]() -> std::optional<WindowFault> {
+            if (e.then)
+                if (auto f = apply_context(*e.then)) return f;
+            return render(true);
+        };
+        if (!e.about) remember(e);
         const bool list = rowLists.contains(e.path);
         if (e.event == "range") {  // the list's own question, never an event of the code
             if (!list || !e.value.is_object()) return std::nullopt;
@@ -903,7 +911,7 @@ struct WindowRuntime::Shared {
             return render(false);
         }
         const Val on = prop(ctx, def, "on");
-        if (!present(on)) return render(true);
+        if (!present(on)) return done();
         const std::string id(last_part(e.path));
         Val fn;
         if (JS_IsFunction(ctx, on.get())) {
@@ -914,7 +922,7 @@ struct WindowRuntime::Shared {
                 if (present(fn)) break;
             }
         }
-        if (!present(fn)) return render(true);
+        if (!present(fn)) return done();
         if (!JS_IsFunction(ctx, fn.get()))
             return WindowFault{source.path, "`on." + id + "` of the window is not a function",
                                "Write `on: { " + id + "(event, ctx) { ... } }`."};
@@ -934,7 +942,7 @@ struct WindowRuntime::Shared {
         const auto failed = settle(result);  // (an async handler writes while it settles)
         handling = false;
         if (failed) return failed;
-        return render(true);
+        return done();
     }
 
     void run(Message& m) {

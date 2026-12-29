@@ -3039,6 +3039,7 @@ void Editor::build_ui() {
         }
         shell_->sync(flags);
         if (projectWindows_) projectWindows_->frame();
+        if (toolForms_) toolForms_->frame();
         carry_panel_drag();
         const bool full = full_play();
         // Below the menu bar of the window, which is ImGui's (macOS draws its own above the window).
@@ -3063,6 +3064,7 @@ void Editor::build_ui() {
         declare_settings_dialogs();
         shell_->end(flags);
         if (projectWindows_) projectWindows_->events();
+        if (toolForms_) toolForms_->events();
         stageShown_ = full;
         quick_pick(std::exchange(quickPick_, {}));
         if (full != full_play())

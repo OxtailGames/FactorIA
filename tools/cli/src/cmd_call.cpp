@@ -7,6 +7,7 @@
 #include <sstream>
 
 #include "common.h"
+#include "fa/core/command.h"
 #include "fa/core/json.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
@@ -278,6 +279,11 @@ Command make_call_command() {
         if (allPerf) so.gfx = Gfx::None;
         auto session = open_tool_session(ctx, so.gfx, &so);
         prepare_session(ctx, *session);
+        // What a long command says it is doing (a project tool's fa.progress) goes to stderr; stdout stays the result.
+        CommandProgressScope progress([&ctx](std::string_view message) {
+            ctx.err << "progress: " << message << "\n";
+            return true;
+        });
         if (!batch) {
             Json out = run_command_json(session->registry(), requests[0]);
             if (!out["ok"].get<bool>()) {

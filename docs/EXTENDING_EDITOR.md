@@ -56,9 +56,11 @@ export default {
 - A node `{ kind: "field", id: "metallic" }` places the Inspector's own editor of that field (or script property).
 - **`ctx.set(field, value)`** writes the field of every selected entity, through the Inspector's own edit: prefab
   overrides, Undo, Play mode and copy and paste work as with any field. **`ctx.preview(field, value)`** writes the same
-  way while a drag goes on; the whole drag, ended by `ctx.set`, is one Undo step, and a cancelled drag leaves no change.
-  Only `on` writes. A refused write (a read-only or unknown field, a selection that changed, the person editing when
-  an agent writes) throws.
+  way while a drag goes on; the whole drag, ended by `ctx.set`, is one Undo step. A drag that is cancelled, or that ends
+  with no `ctx.set`, leaves no change.
+  Only `on` writes. A refused write (a read-only or unknown field) throws. A write is of the entities the control showed:
+  what was typed is written to them even when the press that ends it selects something else. A write of a cancelled
+  drag, or an agent's while the person is editing, is dropped and does not throw.
 - `capabilities` and `state` are those of a window; without `capabilities` a control has `read`, `state` and
   `writeProject`.
 

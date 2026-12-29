@@ -383,6 +383,161 @@ TEST_CASE("inspector controls: the plain fields on demand, two files for one com
     CHECK(rig.ed->projectWindows_->runtime("inspector/more@MeshRenderer") == nullptr);
 }
 
+namespace {
+
+// A drag that only previews, one that always writes, a text, and a handler that fails while it previews.
+constexpr const char* kLoose = R"js(
+export default {
+  for: "MeshRenderer",
+  fields: ["roughness"],
+  view(ctx) {
+    return { kind: "column", id: "root", children: [
+      { kind: "text", id: "rough", props: { text: "rough " + ctx.values.roughness + " " + ctx.ids.join(",") } },
+      { kind: "slider", id: "loose", name: "Loose", value: ctx.values.roughness, props: { min: 0, max: 1 } },
+      { kind: "slider", id: "eager", name: "Eager", value: ctx.values.roughness, props: { min: 0, max: 1 } },
+      { kind: "slider", id: "breaks", name: "Breaks", value: ctx.values.roughness, props: { min: 0, max: 1 } },
+      { kind: "input", id: "typed", name: "Typed", value: "" },
+    ] };
+  },
+  on: {
+    loose(ev, ctx) { if (ev.event === "change") ctx.preview("roughness", ev.value); },
+    eager(ev, ctx) { ctx.set("roughness", typeof ev.value === "number" ? ev.value : 0.5); },
+    breaks(ev, ctx) {
+      if (ev.event === "change") { ctx.preview("roughness", ev.value); throw new Error("broke"); }
+    },
+    typed(ev, ctx) {
+      if (ev.event === "commit") ctx.set("roughness", Number(ev.value) + (ctx.ids[0] === "e0" ? 0 : 0.5));
+    },
+  },
+};
+)js";
+
+const std::string kLooseTree = "/ctl-loose-MeshRenderer/tree/root/";
+
+// Presses the slider and moves; it is still held.
+Vec2 hold(Rig& rig, const std::string& id) {
+    const toolui::Node* slider = rig.node(kLooseTree + id);
+    REQUIRE(slider);
+    const Vec2 at{slider->rect.x + slider->rect.w * 0.5f, slider->rect.y + slider->rect.h * 0.5f};
+    rig.clock += 2.0;
+    rig.send(InputEvent::move(at.x, at.y, rig.clock));
+    rig.send(InputEvent::down(at.x, at.y, rig.clock));
+    rig.send(InputEvent::move(at.x - 30.0f, at.y, rig.clock + 0.1));
+    rig.settle();
+    return {at.x - 30.0f, at.y};
+}
+
+void type_and_leave(Rig& rig, const std::string& next) {
+    rig.click(kLooseTree + "typed");
+    rig.send(InputEvent::typed("0.25"));
+    rig.settle();
+    // The press that takes the keyboard away is the one that selects something else.
+    const toolui::Node* rough = rig.node(kLooseTree + "rough");
+    REQUIRE(rough);
+    const Vec2 at{rough->rect.x + 2.0f, rough->rect.y + 2.0f};
+    rig.clock += 2.0;
+    rig.ed->select_id(next);
+    rig.send(InputEvent::down(at.x, at.y, rig.clock));
+    rig.send(InputEvent::up(at.x, at.y, rig.clock + 0.05));
+    rig.settle();
+}
+
+}  // namespace
+
+TEST_CASE("inspector controls: a drag that is cancelled, that breaks or that never writes leaves nothing") {
+    Rig rig(2, {{"tools/inspector/loose.js", kLoose}});
+    rig.select({"e0"});
+    INFO(rig.said(rig.node("/fault") ? "/fault" : "/c-MeshRenderer/title/header"));
+    const float first = rig.mesh("e0").roughness;
+    const std::size_t depth = rig.ed->undo_depth();
+
+    // Escape, with a handler that writes whatever the event is.
+    Vec2 at = hold(rig, "eager");
+    CHECK(rig.mesh("e0").roughness != first);
+    rig.send(InputEvent::key_down(UiKey::Escape, 0));
+    rig.settle();
+    CHECK_FALSE(rig.has("/ctl-loose-MeshRenderer/fault"));
+    CHECK(rig.mesh("e0").roughness == first);
+    CHECK(rig.ed->undo_depth() == depth);
+    rig.send(InputEvent::up(at.x, at.y, rig.clock + 0.3));
+    rig.settle();
+
+    // Ended with no ctx.set.
+    at = hold(rig, "loose");
+    CHECK(rig.mesh("e0").roughness != first);
+    rig.send(InputEvent::up(at.x, at.y, rig.clock + 0.3));
+    rig.settle();
+    CHECK(rig.mesh("e0").roughness == first);
+    CHECK(rig.ed->undo_depth() == depth);
+
+    // In Play, where nothing is a step of Undo, too.
+    rig.ed->play_ = PlayState::Playing;
+    at = hold(rig, "loose");
+    CHECK(rig.mesh("e0").roughness != first);
+    rig.send(InputEvent::up(at.x, at.y, rig.clock + 0.3));
+    rig.settle();
+    CHECK(rig.mesh("e0").roughness == first);
+    rig.ed->play_ = PlayState::Edit;
+    rig.settle();
+
+    at = hold(rig, "breaks");
+    CHECK(rig.has("/ctl-loose-MeshRenderer/fault"));
+    CHECK(rig.mesh("e0").roughness == first);
+    CHECK(rig.ed->undo_depth() == depth);
+    rig.send(InputEvent::up(at.x, at.y, rig.clock + 0.3));
+    rig.click("/ctl-loose-MeshRenderer/restart");
+
+    // The file goes while the preview is on.
+    (void)hold(rig, "loose");
+    CHECK(rig.mesh("e0").roughness != first);
+    std::filesystem::remove(rig.dir / "tools/inspector/loose.js");
+    rig.reread();
+    CHECK(rig.has(kPlainRough));
+    CHECK(rig.mesh("e0").roughness == first);
+    CHECK(rig.ed->undo_depth() == depth);
+}
+
+TEST_CASE("inspector controls: what was typed is written where it was typed, whatever the press selects") {
+    Rig rig(3, {{"tools/inspector/loose.js", kLoose}});
+    rig.ed->world().remove(rig.ed->world().find("e2"), *TypeRegistry::global().find("MeshRenderer"));
+    rig.select({"e0"});
+    const float other = rig.mesh("e1").roughness;
+    const std::size_t depth = rig.ed->undo_depth();
+    type_and_leave(rig, "e1");
+    CHECK_FALSE(rig.has("/ctl-loose-MeshRenderer/fault"));
+    CHECK(rig.mesh("e0").roughness == 0.25f);
+    CHECK(rig.mesh("e1").roughness == other);
+    CHECK(rig.ed->undo_depth() == depth + 1);
+    CHECK(rig.said(kLooseTree + "rough").ends_with(" e1"));
+    rig.ed->undo();
+    rig.settle();
+    CHECK(rig.mesh("e0").roughness == other);
+
+    // The next one has no such component: the control is gone from the panel.
+    rig.select({"e0"});
+    type_and_leave(rig, "e2");
+    CHECK(rig.mesh("e0").roughness == 0.25f);
+    rig.select({"e1"});
+    CHECK_FALSE(rig.has("/ctl-loose-MeshRenderer/fault"));
+}
+
+TEST_CASE("inspector controls: an agent does not write in the person's drag") {
+    Rig rig(1, {{"tools/inspector/loose.js", kLoose}, {"tools/inspector/dial.js", kDial}});
+    rig.ed->aiRuns_.push_back(std::make_unique<AiRun>("chat"));
+    rig.ed->aiRuns_.back()->running = true;
+    rig.ed->aiTouch_.begin("chat");
+    rig.select({"e0"});
+    rig.click("/two-MeshRenderer/choose/dial");
+    rig.click("/ctl-dial-MeshRenderer/tree/root/try");  // the person's preview, still open
+    CHECK(rig.mesh("e0").roughness == 0.125f);
+    rig.ed->agent_held(capability_sets::agent(), "chat", [&] { rig.click(kDialUp); });
+    rig.settle();
+    CHECK(rig.mesh("e0").roughness == 0.125f);
+    CHECK_FALSE(rig.has("/ctl-dial-MeshRenderer/fault"));
+    rig.click(kDialUp);
+    CHECK(rig.mesh("e0").roughness == 0.25f);
+}
+
 TEST_CASE("inspector controls: an agent writes with its own rights") {
     Rig rig(1, {{"tools/inspector/dial.js", kDial}});
     rig.ed->aiRuns_.push_back(std::make_unique<AiRun>("chat"));

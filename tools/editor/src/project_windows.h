@@ -47,6 +47,10 @@ public:
     // one property of a map (a script's), "": the field whole. Returns why it was refused, "": done.
     virtual std::string control_write(const std::string& key, const std::string& component, const std::string& field,
                                       const std::string& prop, const Json& value) = 0;
+    // The same edit of entities that are no longer the selection, as a step of its own; one that is gone is left out.
+    virtual std::string control_write_to(const std::vector<std::string>& ids, const std::string& key,
+                                         const std::string& component, const std::string& field,
+                                         const std::string& prop, const Json& value) = 0;
     virtual std::string control_gesture() const = 0;  // the key of the edit under way, "": none
     // The gesture of `key` is over; `cancel`: what it wrote goes back to what it was.
     virtual void control_done(const std::string& key, bool cancel) = 0;
@@ -58,8 +62,9 @@ public:
 // what it imports) as the editor first saw it, or as Allow was pressed on it. The editor keeps it, so opening the project
 // again does not let a changed file in.
 struct WindowAllowances {
-    bool taken = false;                                    // the first look at the files happened
-    std::map<std::string, std::string, std::less<>> keys;  // by window id
+    bool taken = false;                                    // the first look at the windows happened
+    bool toolsTaken = false;                               // and at the tools (tool_forms.h)
+    std::map<std::string, std::string, std::less<>> keys;  // by window id, and "tool:<name>" for a tool
 };
 
 // What one of the project's actions (tools/actions/<name>.js) is offered for and run on.
@@ -68,6 +73,14 @@ struct ActionTarget {
     std::vector<std::string> paths;  // files, relative to the project
     bool files = false;              // asked over files: `when.count` is of them
 };
+// What the windows and the tools' forms (tool_forms.h) read alike.
+inline constexpr std::uintmax_t kMaxProjectScript = std::uintmax_t(1) << 20;
+using ScriptModules = std::map<std::string, std::string>;  // path from the project -> SHA-256 of its text
+// What `text`, the file at `path` of the project, imports, and what those import.
+ScriptModules project_imports(const std::filesystem::path& root, const std::string& path, const std::string& text,
+                              const std::atomic<bool>& cancel);
+// The key an allowance holds: of a file's text and of what it imports.
+std::string script_key(const std::string& text, const ScriptModules& modules);
 
 class ProjectWindows {
 public:
@@ -159,16 +172,27 @@ private:
         std::string wroteKey;                 // of its last write
         std::shared_ptr<const Json> context;  // the last one sent
         std::shared_ptr<const Json> schema;
-        std::string of;               // InspectorModel::target() the context is of
-        std::uint64_t sent = 0;       // "seq" of `context`
-        std::uint64_t since = 0;      // of the first context of this selection: an older tree or write is of another
-        std::uint64_t signature = 0;  // of what `context` was built from
-        bool resend = false;          // the next build sends the context even if nothing moved
-        double pendingSince = -1.0;   // since no tree answers this selection
-        double usedAt = 0.0;          // Editor::time_ when the Inspector last declared it
+        std::string of;                // InspectorModel::target() the context is of
+        std::vector<std::string> ids;  // of the entities the context is of
+        std::uint64_t sent = 0;        // "seq" of `context`
+        std::uint64_t since = 0;       // of the first context of this selection: an older tree or write is of another
+        std::uint64_t signature = 0;   // of what `context` was built from
+        bool resend = false;           // the next build sends the context even if nothing moved
+        double pendingSince = -1.0;    // since no tree answers this selection
+        double usedAt = 0.0;           // Editor::time_ when the Inspector last declared it
         std::shared_ptr<const Json> shown;  // the last tree made for a selection of this component
         std::uint64_t shownRevision = 0, shownContext = 0;
         std::uint64_t cancelled = 0;  // a step the person cancelled: what it still asks to write is not written
+        bool agentPreview = false;    // an agent opened `previewKey`
+        bool previewOver = false;     // the drag that previewed ended: with no write after it, the preview goes
+        // The selection before this one, while its tree may still be on screen: what was typed there is committed when
+        // the press on another entity takes the keyboard away, and is of these.
+        struct Before {
+            std::vector<std::string> ids;
+            std::shared_ptr<const Json> context;
+            std::string scene;
+            std::uint64_t since = 0;
+        } before;
     };
     // Who pressed, when it was an agent.
     struct Actor {
@@ -244,6 +268,7 @@ private:
     CommandResult control_command(Window& w, std::uint64_t step, std::size_t actor, const Json& args);
     // What the person did in the tree of a control; false: it is not for the code.
     bool control_event(Window& w, const std::string& path, const std::string& event);
+    void end_control_gesture(Window& w);  // its code is gone: a preview goes back, what it wrote stays
     // True: its tree stands in the place of what it covers.
     bool control_declare(ControlSurface& surface, InspectorBlock& block, Window& w, const DrawField& field);
     void control_context(ControlSurface& surface, InspectorBlock& block, Window& w);
@@ -265,8 +290,7 @@ private:
     bool verified() const;           // the project is known to be trusted
     std::uint64_t revision() const;  // another one when a file of the project may have changed; never 0
     // Its file changed, and it asks for more than an agent gets.
-    bool needs_allow(const Window& w) const { return needs_allow(w.file, w.asks, w.key); }
-    bool needs_allow(const std::string& id, const CapabilitySet& asks, const std::string& key) const;
+    bool needs_allow(const Window& w) const;
     void allow(Window& w);  // the person's press on the bar
     void declare_allow(Window& w);
     std::optional<Actor> acting() const;  // the agent whose press is being fed

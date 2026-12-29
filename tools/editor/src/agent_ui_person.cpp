@@ -72,6 +72,9 @@ constexpr Rule kRules[] = {
     {"editor/dock/panel/window.**", nullptr},
     // A project's actions (tools/actions) run with the rights of who pressed.
     {"action:**", nullptr},
+    // The forms of the project's tools: a press runs the tool with what the caller may do, and no more.
+    {"editor/dock/panel/*/area/trust/open", kTrust},
+    {"editor/dock/panel/project.**", nullptr},
     {"editor/dock/panel/viewport/viewHeader/**", nullptr},
     {"editor/dock/panel/viewport/viewHeader/view.menu/list/onDemand", nullptr, kAnywhere},
     // The Hierarchy changes the open scene only, undo included: its rows, its menu and the dialog it opens.

@@ -302,7 +302,7 @@ private:
     std::vector<std::filesystem::path>* previous_;
 };
 // While one lives, `before` is told of a file or a folder that this thread is ABOUT to replace or remove through this
-// module (write_text, write_bytes, the target of replace_file, remove_file, remove_tree): what a host that can undo it
+// module (write_text, write_bytes, both names of replace_file, remove_file, remove_tree): what a host that can undo it
 // reads first. It must not write. The one before comes back when the scope ends.
 class WriteWatch {
 public:

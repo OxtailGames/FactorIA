@@ -86,6 +86,9 @@ struct WindowEvent {
     Json value;
     bool secret = false;                // of a password: handed to the code, never kept
     std::shared_ptr<const void> cause;  // who did it, for the commands it leads to
+    // Of a control, for what was done in the tree of a selection that is gone: the context the code handles it with, and
+    // the one it has again after it.
+    std::shared_ptr<const Json> about, then;
 };
 
 struct WindowState {

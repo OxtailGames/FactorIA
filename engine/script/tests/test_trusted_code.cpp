@@ -1210,3 +1210,33 @@ test("the scratch folder still works", () => {
     CHECK(rep.failed == (ec ? 1 : 0));  // without the link, only that case cannot hold
     CHECK(rep.passed == (ec ? 3 : 4));
 }
+
+TEST_CASE("project tools: what is loaded is listed with the hash of its text, and fa.progress reaches the caller") {
+    TestHost h("tool_progress");
+    h.file("tools/count.js", "import { fa } from 'factoria';\n"
+                             "export default { name: 'count', description: 'd', input: {}, "
+                             "run() { fa.progress('1 of 2'); fa.progress(2); return true; } };");
+    REQUIRE(h.start());
+    const auto loaded = h.scripts.loaded_tools();
+    REQUIRE(loaded.size() == 1);
+    CHECK(loaded[0].command == "project.count");
+    CHECK(loaded[0].file == "tools/count.js");
+    CHECK(loaded[0].hash.size() == 16);
+    const std::uint64_t before = h.scripts.tools_revision();
+    std::vector<std::string> heard;
+    {
+        CommandProgressScope progress([&](std::string_view m) {
+            heard.emplace_back(m);
+            return true;
+        });
+        const CommandResult ran = h.cmds.call("project.count");
+        CHECK_MESSAGE(ran.ok, ran.error.dump());
+    }
+    CHECK(heard == std::vector<std::string>{"1 of 2", "2"});
+    CHECK(h.cmds.call("project.count").ok);  // with nobody listening it does nothing
+    CHECK(heard.size() == 2);
+    h.file("tools/count.js", "export default { name: 'count', description: 'd', input: {}, run() { return false; } };");
+    h.scripts.reload_tools();
+    CHECK(h.scripts.tools_revision() != before);
+    CHECK(h.scripts.loaded_tools()[0].hash != loaded[0].hash);
+}

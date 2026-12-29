@@ -211,15 +211,7 @@ struct InspectorPanel final : InspectorViewHost, ControlSurface {
 
     toolui::ColorAt dropper() override { return ed.color_dropper(); }
 
-    void show_asset(const std::string& path) override {
-        ProjectBrowser& pb = ed.projBrowser_;
-        pb.selected = path;
-        const std::size_t slash = path.rfind('/');
-        pb.query.folder = slash == std::string::npos ? std::string() : path.substr(0, slash);
-        pb.query.search.clear();
-        pb.query.type = "all";
-        ed.open_panel("project");
-    }
+    void show_asset(const std::string& path) override { ed.show_in_files(path); }
 
     std::string asset_note(const std::string& type, const std::string& path) override {
         if (type == "mesh" && MeshStore::is_id(path)) {
@@ -509,7 +501,41 @@ struct InspectorPanel final : InspectorViewHost, ControlSurface {
             redraw();
             return;
         }
+        if (cancel && ed.play_state() != PlayState::Edit) {  // Play keeps no steps: each field gets back what it held
+            const std::vector<Held> before = std::move(gesture.before);
+            end_gesture_now();
+            for (const Held& held : before)
+                if (!held.value.is_null())
+                    ed.edit_command(key, "scene.set_component",
+                                    field_edit_args(held.id, held.component, held.field, held.value, false), nullptr);
+            redraw();
+            return;
+        }
         end_gesture();
+    }
+
+    std::string control_write_to(const std::vector<std::string>& ids, const std::string& key,
+                                 const std::string& component, const std::string& field, const std::string& prop,
+                                 const Json& value) override {
+        std::string err;
+        for (const std::string& id : ids) {
+            const Json now = values_of(id, component, field);
+            if (now.is_null()) continue;  // the entity, or its component, is gone
+            Json next = value;
+            if (!prop.empty()) {
+                next = now.is_object() ? now : Json::object();
+                if (value.is_null())
+                    next.erase(prop);
+                else
+                    next[prop] = value;
+            }
+            if (next == now) continue;
+            if (!ed.edit_command(key, "scene.set_component", field_edit_args(id, component, field, next, false), &err)
+                     .ok)
+                return err;
+        }
+        redraw();
+        return {};
     }
 
     // One property of a map field (a script's props), on each selected entity: its other properties stay its own.
@@ -1265,6 +1291,15 @@ void Editor::inspector_prefab_edit(const std::string& command, const std::string
         }
         notify(msg, notes.is_array() && !notes.empty() ? 1 : 0);
     }
+}
+
+void Editor::show_in_files(const std::string& path) {
+    projBrowser_.selected = path;
+    const std::size_t slash = path.rfind('/');
+    projBrowser_.query.folder = slash == std::string::npos ? std::string() : path.substr(0, slash);
+    projBrowser_.query.search.clear();
+    projBrowser_.query.type = "all";
+    open_panel("project");
 }
 
 }  // namespace fa::editor

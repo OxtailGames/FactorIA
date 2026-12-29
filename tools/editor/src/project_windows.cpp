@@ -26,7 +26,6 @@ namespace {
 namespace stdfs = std::filesystem;
 
 constexpr std::size_t kMaxWindows = 64;
-constexpr std::uintmax_t kMaxWindowFile = std::uintmax_t(1) << 20;
 // Of the files one command changes, what they held and what they hold, and how many: read on the main thread, so bounded
 // to what reads in about a millisecond.
 constexpr std::uintmax_t kMaxUndoBytes = std::uintmax_t(4) << 20;
@@ -77,30 +76,6 @@ std::optional<std::string> unpacked(const Json& value) {
 // Whether `file` is in the project's folder once its links are followed.
 bool inside_project(const stdfs::path& file, const stdfs::path& root) {
     return path_is_inside(fs::path_to_utf8(file), fs::path_to_utf8(root));
-}
-
-// What the file `path` of the project imports, and what that imports: path from the project -> SHA-256 of its text. The
-// names are resolved as the loader does it (window_import_path).
-std::map<std::string, std::string> imports_of(const stdfs::path& root, const std::string& path, const std::string& text,
-                                              const std::atomic<bool>& cancel) {
-    std::map<std::string, std::string> out;
-    std::vector<std::pair<std::string, std::string>> todo{{path, text}};
-    while (!todo.empty() && !cancel.load()) {
-        const auto [base, source] = std::move(todo.back());
-        todo.pop_back();
-        for (const std::string& spec : scan_imports(source).specifiers) {
-            const std::optional<std::string> name = window_import_path(base, spec);
-            if (!name || out.size() >= kMaxImports || out.contains(*name)) continue;
-            const stdfs::path file = root / fs::path_from_utf8(*name);
-            bool tooBig = false;
-            std::optional<std::string> found = read_bytes_of(file, kMaxWindowFile, tooBig);
-            if (!found || !inside_project(file, root)) continue;
-            std::string module = window_module_text(std::move(*found));
-            out.emplace(*name, sha256_hex(module));
-            todo.emplace_back(*name, std::move(module));
-        }
-    }
-    return out;
 }
 
 // Says why a window's command was refused when what is missing is what the person has not allowed yet.
@@ -171,6 +146,18 @@ public:
     // [{"path", "before", "after"}] of those that hold another thing now; empty when it is too much to keep.
     Json changes() {
         Json out = Json::array();
+        // A folder that was moved here was noted as one name that was not there: its files are what was made.
+        std::vector<std::string> arrived;
+        for (const auto& [path, before] : files_) {
+            std::error_code ec;
+            const stdfs::path folder = root_ / fs::path_from_utf8(path);
+            if (before || !stdfs::is_directory(folder, ec)) continue;
+            for (stdfs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+                if (it->is_regular_file(ec) && arrived.size() <= kMaxUndoFiles)
+                    arrived.push_back(fs::path_to_utf8(it->path().lexically_relative(root_)));
+        }
+        for (std::string& path : arrived) files_.try_emplace(std::move(path), std::nullopt);
+        tooMuch_ = tooMuch_ || files_.size() > kMaxUndoFiles;
         for (const auto& [path, before] : files_) {
             if (tooMuch_) break;
             bool tooBig = false;
@@ -187,6 +174,8 @@ public:
 private:
     void one(const stdfs::path& file) {
         const std::string path = fs::path_to_utf8(file.lexically_relative(root_));
+        // The temporary file of an atomic write, or of a move in progress, is nobody's file.
+        if (fs::path_to_utf8(file.filename()).find(".fa-tmp") != std::string::npos) return;
         if (path.empty() || path == "." || path.starts_with("..") || fs::is_managed_path(path) ||
             fs::is_scratch_path(path) || files_.contains(path) || tooMuch_)
             return;
@@ -207,6 +196,36 @@ private:
 };
 
 }  // namespace
+
+// What the file `path` of the project imports, and what that imports: path from the project -> SHA-256 of its text. The
+// names are resolved as the loader does it (window_import_path).
+ScriptModules project_imports(const stdfs::path& root, const std::string& path, const std::string& text,
+                              const std::atomic<bool>& cancel) {
+    ScriptModules out;
+    std::vector<std::pair<std::string, std::string>> todo{{path, text}};
+    while (!todo.empty() && !cancel.load()) {
+        const auto [base, source] = std::move(todo.back());
+        todo.pop_back();
+        for (const std::string& spec : scan_imports(source).specifiers) {
+            const std::optional<std::string> name = window_import_path(base, spec);
+            if (!name || out.size() >= kMaxImports || out.contains(*name)) continue;
+            const stdfs::path file = root / fs::path_from_utf8(*name);
+            bool tooBig = false;
+            std::optional<std::string> found = read_bytes_of(file, kMaxProjectScript, tooBig);
+            if (!found || !inside_project(file, root)) continue;
+            std::string module = window_module_text(std::move(*found));
+            out.emplace(*name, sha256_hex(module));
+            todo.emplace_back(*name, std::move(module));
+        }
+    }
+    return out;
+}
+
+std::string script_key(const std::string& text, const ScriptModules& modules) {
+    std::string all = sha256_hex(text);
+    for (const auto& [name, hash] : modules) all += "\n" + hash + " " + name;
+    return sha256_hex(all);
+}
 
 ProjectWindows::ProjectWindows(Editor& editor) : editor_(editor), gate_(std::make_shared<Gate>()) {
     gate_->queue = &editor.queue_;
@@ -256,7 +275,7 @@ void ProjectWindows::scan() {
                 const std::string path = std::string("tools/") + folder + "/" + file.id + ".js";
                 if (kind != SourceKind::Window) file.id = std::string(folder) + "/" + file.id;
                 bool tooBig = false;
-                std::optional<std::string> text = read_bytes_of(it->path(), kMaxWindowFile, tooBig);
+                std::optional<std::string> text = read_bytes_of(it->path(), kMaxProjectScript, tooBig);
                 ExtensionHead head;
                 if (!inside_project(it->path(), root))
                     file.problem =
@@ -278,10 +297,8 @@ void ProjectWindows::scan() {
                             file.problem = missing_script(root, head.when.script);
                     }
                     file.declared = scan_declared_capabilities(*text, true);
-                    Modules modules = imports_of(root, path, *text, cancel);
-                    std::string all = sha256_hex(*text);
-                    for (const auto& [name, hash] : modules) all += "\n" + hash + " " + name;
-                    file.key = sha256_hex(all);
+                    Modules modules = project_imports(root, path, *text, cancel);
+                    file.key = script_key(*text, modules);
                     file.modules = std::make_shared<const Modules>(std::move(modules));
                     file.text = std::make_shared<const std::string>(std::move(*text));
                 }
@@ -468,10 +485,12 @@ bool ProjectWindows::verified() const {
 
 std::uint64_t ProjectWindows::revision() const { return editor_.files_revision() + editor_.projBrowser_.revision + 1; }
 
-bool ProjectWindows::needs_allow(const std::string& id, const CapabilitySet& asks, const std::string& key) const {
+bool ProjectWindows::needs_allow(const Window& w) const { return editor_.file_needs_allow(w.file, w.asks, w.key); }
+
+bool Editor::file_needs_allow(const std::string& id, const CapabilitySet& asks, const std::string& key) const {
     if (capability_sets::agent().has_all(asks)) return false;
-    const auto let = editor_.windowAllowances_.find(editor_.projectDir_);
-    if (let == editor_.windowAllowances_.end()) return true;
+    const auto let = windowAllowances_.find(projectDir_);
+    if (let == windowAllowances_.end()) return true;
     const auto allowed = let->second.keys.find(id);
     return allowed == let->second.keys.end() || allowed->second != key;
 }
@@ -617,6 +636,7 @@ void ProjectWindows::start(Window& w) {
 }
 
 void ProjectWindows::close(Window& w) {
+    if (w.control) end_control_gesture(w);
     if (!w.runtime) return;
     // A window closed before it ran anything has nothing to say of what was typed: what was kept stays.
     if (std::shared_ptr<const Json> typed = w.runtime->state().typed) w.typed = std::move(typed);
@@ -701,7 +721,7 @@ void ProjectWindows::declare(const std::string& id) {
     body.layout.scroll = toolui::ScrollAxis::Y;
     body.layout.paddingX = body.layout.paddingY = toolui::Space::X8;
     body.layout.gap = toolui::Space::X8;
-    if (w.text && needs_allow(w) && verified()) declare_allow(w);
+    if (w.text && needs_allow(w) && verified() && editor_.declare_file_allow_bar(ui, w.path, w.asks)) allow(w);
     w.node = ui.child_id("win");
     ui.open("win", body);
     const auto sentence = [&ui](const char* key, toolui::Text text) {
@@ -741,16 +761,19 @@ void ProjectWindows::declare(const std::string& id) {
     ui.close();
 }
 
-// The bar over a window whose file changed and asks for more than an agent gets: what it asks for, and the person's yes.
 void ProjectWindows::declare_allow(Window& w) {
-    toolui::Ui& ui = editor_.shell_->ui();
+    if (editor_.declare_file_allow_bar(editor_.shell_->ui(), w.path, w.asks)) allow(w);
+}
+
+// The bar over a panel whose file changed and asks for more than an agent gets: what it asks for, and the person's yes.
+bool Editor::declare_file_allow_bar(toolui::Ui& ui, const std::string& path, const CapabilitySet& asks) {
     toolui::NodeDesc bar;
     bar.kind = "panel";
     bar.layout.paddingX = bar.layout.paddingY = toolui::Space::X8;
     bar.layout.gap = toolui::Space::X8;
     ui.open("allow", bar);
     std::string en, es;
-    for (const std::string& name : w.asks.missing_from(capability_sets::agent()).names()) {
+    for (const std::string& name : asks.missing_from(capability_sets::agent()).names()) {
         const bool outside = name == capability_name(Capability::WriteAnywhere);
         const bool publish = name == capability_name(Capability::Publish);
         en += std::string(en.empty() ? "" : ", ") + (outside   ? "write files outside the project"
@@ -761,16 +784,17 @@ void ProjectWindows::declare_allow(Window& w) {
                                                                : name.c_str());
     }
     toolui::LabelProps says;
-    says.text = toolui::Text::localized(Json{
-        {"en", w.path + " changed since you let it run, and it asks to: " + en + ". Until you allow it, it cannot."},
-        {"es", w.path + " cambió desde que lo dejaste correr y pide: " + es + ". Hasta que lo permitas no puede."}});
+    says.text = toolui::Text::localized(
+        Json{{"en", path + " changed since you let it run, and it asks to: " + en + ". Until you allow it, it cannot."},
+             {"es", path + " cambió desde que lo dejaste correr y pide: " + es + ". Hasta que lo permitas no puede."}});
     says.wrap = true;
     toolui::label(ui, "says", says);
     toolui::ButtonProps yes;
     yes.name = words("Allow", "Permitir");
     yes.icon = toolui::Icon::Check;
-    if (toolui::button(ui, "yes", yes).clicked && !editor_.pressed_by_agent() && !editor_.heldCaps_) allow(w);
+    const bool pressed = toolui::button(ui, "yes", yes).clicked && !pressed_by_agent() && !heldCaps_;
     ui.close();
+    return pressed;
 }
 
 void ProjectWindows::allow(Window& w) {
@@ -829,7 +853,12 @@ void ProjectWindows::events() {
                 else
                     w.agentTyped.erase(path);
             }
-            w.runtime->send({path, e.event, e.value, e.secret, cause(w, step, by)});
+            WindowEvent given{path, e.event, e.value, e.secret, cause(w, step, by), nullptr, nullptr};
+            if (w.control && w.control->shownContext < w.control->since) {  // of the selection before
+                given.about = w.control->before.context;
+                given.then = w.control->context;
+            }
+            w.runtime->send(std::move(given));
             if (w.busySince < 0.0) w.busySince = editor_.time_;
             editor_.wake_in(kStillWorking, "project windows");  // to say so if it is still at it then
             break;
@@ -885,7 +914,7 @@ ProjectWindows::Admitted ProjectWindows::admit(const std::string& tag) {
     if (!trusted) {
         out.caps = out.caps.intersect(capability_sets::test_script());
         out.hint = untrusted_tool_hint();
-    } else if (!code.let || needs_allow(w.file, code.asks, code.key)) {
+    } else if (!code.let || editor_.file_needs_allow(w.file, code.asks, code.key)) {
         out.caps = out.caps.intersect(capability_sets::agent());
         static const std::shared_ptr<const CapabilityHintProvider> hint = std::make_shared<AllowHint>();
         out.hint = hint;
@@ -916,36 +945,46 @@ CommandResult ProjectWindows::run_command(const std::string& tag, const std::str
         }
         return control_command(found->second, step, actor, args);
     }
-    const CommandInfo* info = editor_.engine_->commands().info(name);
-    const bool mutating = info && !info->readOnly && editor_.command_edits_scene(name, args);
-    FilesBefore files(fs::path_from_utf8(editor_.projectDir_));
+    bool wrote = false;
+    {
+        const ScriptCodeScope code;  // the project's code asks, never the person
+        r = editor_.run_as_one_step("window:" + std::to_string(step), step, name, args, &wrote);
+    }
+    if (wrote) gate_->revision.store(revision());  // the window's next command looks at the trust with these files in
+    return r;
+}
+
+CommandResult Editor::run_as_one_step(const std::string& key, std::uint64_t step, const std::string& name,
+                                      const Json& args, bool* wroteFiles) {
+    (void)finish_aside_writes();  // a tool or a window reads what was typed, and does not write under it
+    CommandResult r;
+    const CommandInfo* info = engine_->commands().info(name);
+    const bool mutating = info && !info->readOnly && command_edits_scene(name, args);
+    FilesBefore files(fs::path_from_utf8(projectDir_));
     {
         const fs::WriteWatch watch([&files](const stdfs::path& p) { files.note(p); });
-        const ScriptCodeScope code;  // the project's code asks, never the person
-        if (mutating && editor_.play_ == PlayState::Edit) {
-            const std::string key = "window:" + std::to_string(step);
+        if (mutating && play_ == PlayState::Edit) {
             // What one event changes is one entry, however long it takes.
-            if (editor_.lastEditKey_ == key) editor_.lastEditTime_ = editor_.time_;
-            r = editor_.edit_command(key, name, args, nullptr, true, false);
-            if (editor_.lastEditKey_ == key && !editor_.undo_.empty() &&
-                editor_.undo_.back().kind == UndoEntry::Kind::Snapshot && !editor_.undo_.back().group)
-                editor_.undo_.back().group = step;
+            if (lastEditKey_ == key) lastEditTime_ = time_;
+            r = edit_command(key, name, args, nullptr, true, false);
+            if (lastEditKey_ == key && !undo_.empty() && undo_.back().kind == UndoEntry::Kind::Snapshot &&
+                !undo_.back().group)
+                undo_.back().group = step;
         } else {
-            editor_.fx_preview_before_command(name);
-            r = editor_.engine_->commands().call(name, args);
-            editor_.after_command(name, args, r);
+            fx_preview_before_command(name);
+            r = engine_->commands().call(name, args);
+            after_command(name, args, r);
         }
     }
     Json changed = files.changes();
     if (files.too_much())
-        FA_WARN("editor", "{}: {} changed more than {} MB or {} files: Undo does not bring them back", tag, name,
+        FA_WARN("editor", "{}: {} changed more than {} MB or {} files: Undo does not bring them back", key, name,
                 kMaxUndoBytes >> 20, kMaxUndoFiles);
     if (changed.empty()) return r;
-    UndoStack& undo = editor_.undo_;
     // The step's own entry on top takes more of them: a file keeps what it held before the first change.
-    if (!undo.empty() && undo.back().group == step && undo.back().kind == UndoEntry::Kind::Special &&
-        undo.back().is_special(kFilesKey)) {
-        UndoEntry top = undo.take_back();
+    if (!undo_.empty() && undo_.back().group == step && undo_.back().kind == UndoEntry::Kind::Special &&
+        undo_.back().is_special(kFilesKey)) {
+        UndoEntry top = undo_.take_back();
         Json all = std::move(top.data[kFilesKey]);
         std::unordered_map<std::string, std::size_t> at;
         for (std::size_t i = 0; i < all.size(); ++i) at.emplace(all[i]["path"].get<std::string>(), i);
@@ -960,10 +999,10 @@ CommandResult ProjectWindows::run_command(const std::string& tag, const std::str
     }
     UndoEntry entry = UndoEntry::special(Json{{kFilesKey, std::move(changed)}, {"group", step}});
     entry.group = step;
-    undo.push_back(std::move(entry));
-    editor_.redo_.clear();
-    editor_.project_files_changed();
-    gate_->revision.store(revision());  // the window's next command looks at the trust with these files in
+    undo_.push_back(std::move(entry));
+    redo_.clear();
+    project_files_changed();
+    if (wroteFiles) *wroteFiles = true;
     return r;
 }
 

@@ -205,7 +205,8 @@ void ProjectWindows::declare_actions_status() {
                   toolui::Text::localized(Json{{"en", title + " changed and asks for more than an agent gets."},
                                                {"es", title + " ha cambiado y pide más de lo que tiene un agente."}}));
             if (button("allow-" + stem, words("Allow", "Permitir"))) {
-                if (!acting()) allow(w);  // only a person says yes
+                if (acting()) continue;  // only a person says yes, and the question stays for them
+                allow(w);
                 ask_.erase(id);
                 break;
             }

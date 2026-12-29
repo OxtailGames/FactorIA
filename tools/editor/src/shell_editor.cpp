@@ -122,7 +122,10 @@ void Editor::build_shell() {
     shell_->set_panel_body("feedback", [this] { declare_help_panel(); }, true);
     shell_->set_panel_body("export", [this] { declare_export_panel(); });
     shell_->set_panel_body("devices", [this] { declare_devices_panel(); });
-    if (engine_) projectWindows_ = std::make_unique<ProjectWindows>(*this);
+    if (engine_) {
+        projectWindows_ = std::make_unique<ProjectWindows>(*this);
+        toolForms_ = std::make_unique<ToolForms>(*this);
+    }
     quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())
@@ -196,6 +199,7 @@ void Editor::save_shell() {
 void Editor::drop_shell() {
     if (!shell_) return;
     projectWindows_.reset();  // their threads stop, and their panels go with the frame
+    toolForms_.reset();
     save_shell();
     if (const Result<void> wrote = shell_->store().flush(); !wrote) FA_WARN("editor", "{}", wrote.error().message);
     shell_.reset();

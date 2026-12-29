@@ -123,6 +123,20 @@ TEST_CASE("table writes: the press on a big table returns before the file is wri
     CHECK(r.cell("r3", "n") == 500);
 }
 
+TEST_CASE("table writes: a tool's run finds the cells typed before it, and its step does not hold them") {
+    Rig r(kBig);
+    REQUIRE(r.set("r3", 500).ok);
+    REQUIRE(r.ed->aside_.size() == 1);
+    const Json args{{"table", "a"}, {"row", "r4"}, {"column", "n"}, {"value", 600}};
+    REQUIRE(r.ed->run_as_one_step("tool:1", 1, "data.set", args).ok);
+    CHECK(r.ed->aside_.empty());
+    CHECK(r.cell("r3", "n") == 500);
+    CHECK(r.cell("r4", "n") == 600);
+    r.ed->undo();
+    CHECK(r.cell("r3", "n") == 500);
+    CHECK(r.cell("r4", "n") != 600);
+}
+
 TEST_CASE("table writes: a small table is written in the press") {
     Rig r(kSmall);
     REQUIRE(r.set("r3", 500).ok);

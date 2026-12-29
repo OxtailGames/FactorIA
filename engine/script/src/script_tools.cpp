@@ -429,6 +429,7 @@ void Impl::reload_tools(bool askAgain) {
         }
     }
     toolsLoadedTrusted = trustCache;  // empty when nothing asked: refresh_modules then has nothing to compare
+    ++toolsRevision;
     std::set<std::string> after;
     for (auto& [name, t] : tools) after.insert(name);
     if (toolsChanged && before != after)

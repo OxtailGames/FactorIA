@@ -286,8 +286,12 @@ void ProjectWindows::control_context(ControlSurface& surface, InspectorBlock& bl
     }
     const std::uint64_t seq = ++contexts_;
     if (other || !c.context) {
+        // A selection passed over before its tree was made was never on screen: the one that is stays the one before.
+        if (c.context && c.shownContext >= c.since)
+            c.before = {std::move(c.ids), c.context, editor_.scene_path(), c.since};
         c.since = seq;
         c.of = model.target();
+        c.ids = model.ids();
         c.pendingSince = -1.0;
         c.previewKey.clear();
     }
@@ -467,8 +471,16 @@ bool ProjectWindows::inspector_rows(ControlSurface& surface, InspectorBlock& blo
 bool ProjectWindows::control_event(Window& w, const std::string& path, const std::string& event) {
     ControlState& c = *w.control;
     ControlSurface* surface = editor_.control_surface();
-    // A tree of the selection before: what is done in it is of nothing that is selected.
-    if (!surface || c.shownContext < c.since || surface->control_model().target() != c.of) return false;
+    if (!surface) return false;
+    if (c.shownContext < c.since || surface->control_model().target() != c.of) {
+        // A tree of the selection before: what was typed in it is written where it was typed, and the rest is of
+        // nothing that is selected.
+        const bool known = c.shownContext >= c.since || (c.before.context && c.shownContext >= c.before.since);
+        if (event == "commit" && known) return true;
+        if (event == "commit" || event == "cancel") w.gestures.erase(path);
+        return false;
+    }
+    if (event == "commit") c.previewOver = true;
     if (event == "cancel") {
         if (const auto going = w.gestures.find(path); going != w.gestures.end()) c.cancelled = going->second;
         if (!c.wroteKey.empty() && surface->control_gesture() == c.wroteKey) surface->control_done(c.wroteKey, true);
@@ -479,6 +491,17 @@ bool ProjectWindows::control_event(Window& w, const std::string& path, const std
     return true;
 }
 
+void ProjectWindows::end_control_gesture(Window& w) {
+    ControlState& c = *w.control;
+    ControlSurface* surface = editor_.engine_ ? editor_.control_surface() : nullptr;
+    if (surface && !c.wroteKey.empty() && surface->control_gesture() == c.wroteKey)
+        surface->control_done(c.wroteKey, !c.previewKey.empty());
+    c.wroteKey.clear();
+    c.previewKey.clear();
+    c.previewOver = false;
+    c.resend = true;
+}
+
 CommandResult ProjectWindows::control_command(Window& w, std::uint64_t step, std::size_t actor, const Json& args) {
     CommandResult r;
     const auto refuse = [&r](const char* code, std::string message, std::string hint) {
@@ -487,17 +510,50 @@ CommandResult ProjectWindows::control_command(Window& w, std::uint64_t step, std
     };
     ControlState& c = *w.control;
     ControlSurface* surface = editor_.control_surface();
-    const auto seq = args.find("context");
-    if (!surface || seq == args.end() || !seq->is_number_unsigned() || seq->get<std::uint64_t>() < c.since ||
-        surface->control_model().target() != c.of)
-        return refuse("selection_changed", "the selection changed since the control was shown",
-                      "Write from `on`, with what the control shows now.");
-    if (step == c.cancelled) return refuse("cancelled", "the person cancelled this change", "Nothing to do.");
+    // What came too late or at a bad moment is no mistake of the code: nothing is written, and the control goes on.
+    const auto drop = [&r](const char* why) {
+        r.ok = true;
+        r.result = Json{{"dropped", why}};
+        return r;
+    };
+    if (step == c.cancelled) return drop("cancelled");
+    const auto seqAt = args.find("context");
+    const std::uint64_t seq =
+        seqAt != args.end() && seqAt->is_number_unsigned() ? seqAt->get<std::uint64_t>() : std::uint64_t(0);
+    const auto previewAt = args.find("preview");
+    const bool preview = previewAt != args.end() && previewAt->is_boolean() && previewAt->get<bool>();
+    if (!surface) return drop("selection_changed");
     const auto field = args.find("field");
     if (field == args.end() || !field->is_string() || field->get<std::string>().empty())
         return refuse("bad_args", "ctx.set takes the name of a field and its value", "Write ctx.set(\"speed\", 3).");
     const std::string name = field->get<std::string>();
     std::string target = name, prop;
+    const auto value = args.find("value");
+    if (seq < c.since || surface->control_model().target() != c.of) {
+        // Its entities are no longer the selection: a write is still of them, a preview has nothing to show.
+        const bool here = seq >= c.since;
+        if (preview || (!here && (!c.before.context || seq < c.before.since || c.before.scene != editor_.scene_path())))
+            return drop("selection_changed");
+        const TypeInfo* type = TypeRegistry::global().find(c.component);
+        if (type && !type->field(name)) {
+            if (!c.script) {
+                std::vector<std::string> names;
+                for (const FieldInfo& each : type->fields) names.push_back(each.name);
+                return refuse("unknown_field", c.component + " has no field \"" + name + "\"",
+                              did_you_mean(name, names));
+            }
+            target = "props";
+            prop = name;
+        }
+        const ScriptCodeScope code;  // the project's code writes, never the person
+        const std::string why =
+            surface->control_write_to(here ? c.ids : c.before.ids, std::string(kKeyPrefix) + std::to_string(step),
+                                      c.component, target, prop, value == args.end() ? Json() : *value);
+        if (!why.empty()) return refuse("refused", why, "");
+        r.ok = true;
+        r.result = Json::object();
+        return r;
+    }
     InspectorBlock* block = nullptr;
     for (InspectorBlock& b : surface->control_model().blocks())
         if (b.type->name == c.component) block = &b;
@@ -515,19 +571,21 @@ CommandResult ProjectWindows::control_command(Window& w, std::uint64_t step, std
     if (!row->readOnly.empty()) return refuse("read_only", name + " cannot be edited: " + row->readOnly, "");
     const std::string going = surface->control_gesture();
     if (c.previewKey != going) c.previewKey.clear();
+    // A person's gesture is never cut by an agent, nor made longer: a preview of theirs is theirs.
+    const bool theirs = !c.previewKey.empty() && !c.agentPreview;
+    if (actor > 0 && theirs) return drop("busy");
+    if (actor == 0 && c.agentPreview) c.previewKey.clear();
     const std::string key = c.previewKey.empty() ? std::string(kKeyPrefix) + std::to_string(step) : c.previewKey;
-    // A person's gesture is never cut by an agent.
-    if (actor > 0 && !going.empty() && going != key)
-        return refuse("busy", "the person is editing in the Inspector", "Try again when the edit is over.");
-    const auto value = args.find("value");
+    if (actor > 0 && !going.empty() && going != key) return drop("busy");
     std::string why;
     {
         const ScriptCodeScope code;  // the project's code writes, never the person
         why = surface->control_write(key, c.component, target, prop, value == args.end() ? Json() : *value);
     }
     c.wroteKey = key;
-    const auto preview = args.find("preview");
-    c.previewKey = preview != args.end() && preview->is_boolean() && preview->get<bool>() ? key : std::string();
+    c.previewKey = preview ? key : std::string();
+    c.agentPreview = preview && actor > 0;
+    if (!preview) c.previewOver = false;
     c.resend = true;
     editor_.shell_->ui().invalidate();
     if (!why.empty()) return refuse("refused", why, "");
@@ -546,6 +604,15 @@ void ProjectWindows::controls_frame() {
             continue;
         }
         ControlState& c = *w.control;
+        if (w.state.fault) {
+            w.gestures.clear();  // its tree is gone, and what was going on in it
+            if (!c.wroteKey.empty()) end_control_gesture(w);
+        }
+        // A drag that previewed and ended with no write leaves what there was.
+        if (c.previewOver && (!w.runtime || w.runtime->idle()) && w.gestures.empty()) {
+            if (!c.previewKey.empty()) end_control_gesture(w);
+            c.previewOver = false;
+        }
         // The gesture of its writes is over once its code is done and no drag or typing goes on in its tree.
         if (surface && !c.wroteKey.empty() && c.previewKey.empty() && surface->control_gesture() == c.wroteKey &&
             (!w.runtime || w.runtime->idle()) && w.gestures.empty()) {
