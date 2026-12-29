@@ -40,6 +40,24 @@ TEST_CASE("toolui layout: a column places its children with padding and gap") {
     CHECK_RECT(w.ui.nodes()[0].rect, 0, 0, 800, 600);
 }
 
+TEST_CASE("toolui layout: in a narrow column a width with a smaller minimum gives way, a plain one is kept") {
+    Window w;
+    w.build([](Ui& ui) {
+        ui.column("c", sized(100, 100));
+        NodeDesc yields = box(160, 20);
+        yields.layout.minWidth = 40;
+        ui.leaf("yields", yields);
+        ui.leaf("kept", box(160, 20));
+        NodeDesc least = box(160, 20);
+        least.layout.minWidth = 120;
+        ui.leaf("least", least);
+        ui.close();
+    });
+    CHECK(w.at("c/yields").rect.w == 100);
+    CHECK(w.at("c/kept").rect.w == 160);
+    CHECK(w.at("c/least").rect.w == 120);
+}
+
 TEST_CASE("toolui layout: free space is shared by grow, to the pixel") {
     for (const float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
         Window w;

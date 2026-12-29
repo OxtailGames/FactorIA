@@ -123,7 +123,8 @@ The rules that matter:
 - **A size you ask for is kept.** What gives way when there is not room is what takes its size from its content: a text
   is cut with an ellipsis (down to about two characters; a wrapping one to about four), a scroll area shrinks to
   nothing along its axis, however deep in rows and columns it is. Give `minWidth` / `minHeight` to let a sized node
-  shrink, down to that. What still does not fit is clipped.
+  shrink, down to that; a `width` with a `minWidth` also shrinks to a column narrower than it. What still does not fit
+  is clipped.
 - The result is whole pixels of the device. Space is shared with cumulative rounding, so neighbours touch exactly at
   1.25x and 1.5x.
 - A node that is not `shown` takes no room.
