@@ -113,16 +113,16 @@ struct Rig {
         ed = std::make_unique<Editor>(EditorOptions{});
         ed->engine_ = std::make_unique<Engine>();
         EngineConfig c;
-        c.projectDir = dir.generic_string();
+        c.projectDir = fs::path_to_utf8(dir);
         c.headless = true;
         c.graphics = false;
         c.hotReload = false;
         c.editorMode = true;
         std::string err;
         REQUIRE_MESSAGE(ed->engine_->init(c, nullptr, &err), err);
-        register_fs_commands(ed->engine_->commands(), dir.generic_string());
+        register_fs_commands(ed->engine_->commands(), fs::path_to_utf8(dir));
         ed->openText_ = [](const std::string&) { return std::string(); };  // never a program of this machine
-        ed->projectDir_ = dir.generic_string();
+        ed->projectDir_ = fs::path_to_utf8(dir);
         ed->sync_scene_path();
         if (trusted) {
             REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());
