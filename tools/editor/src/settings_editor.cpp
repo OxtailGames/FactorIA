@@ -49,6 +49,12 @@ SettingsDock& Editor::settings_dock() {
     window.set_page(
         "assets", [this](SettingsForm& form) { settings_assets_page(form, false); },
         [this](SettingsForm& form) { settings_assets_page(form, true); });
+    window.set_page(
+        "extensions", [this](SettingsForm& form) { settings_extensions_page(form, false); },
+        [this](SettingsForm& form) { settings_extensions_page(form, true); });
+    window.set_page(
+        "savers", [this](SettingsForm& form) { settings_savers_page(form, false); },
+        [this](SettingsForm& form) { settings_savers_page(form, true); });
     window.set_page("agents", [this](SettingsForm& form) { settings_agents_page(form); });
     window.set_page("memory", [this](SettingsForm& form) { settings_memory_page(form); });
     window.set_page("feedback", [this](SettingsForm& form) { settings_share_page(form); });
@@ -84,8 +90,19 @@ void Editor::declare_settings_panel() {
 // After the frame: what the window scrolls to, and its widgets by name for the autotest and agents.
 void Editor::update_settings_panel() {
     run_platform_acts();
+    if (shell_ && settings_) {
+        poll_ai_economizer();
+        if (AiSettingsDraft::ExtensionsDraft& x = aiSettings_.ext; x.browse) {
+            x.browse = false;
+            const std::string picked = pick_folder(x.addKind == 1 ? "Skill folder" : "Plugin folder",
+                                                   x.addPath.empty() ? home_dir() : x.addPath);
+            if (!picked.empty()) x.addPath = picked;
+            shell_->ui().invalidate();
+        }
+    }
     if (!shell_ || !settings_ || !shell_->shown("settings")) return;
     settings_->window.after_layout(shell_->ui());
+    if (settings_->window.page() == "extensions") look_at_ai_extensions();
     if (settings_->window.page() == "graphics" && !projectDir_.empty() && graphicsDir_ == projectDir_ &&
         files_due(graphicsPolled_, graphicsSeen_, 0.5))
         graphics_settings_check_disk();

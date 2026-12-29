@@ -716,6 +716,16 @@ public:
     bool ai_assets_pending();    // routes, sites, keys, programs or limits that Save has not written
     bool save_ai_limits();       // the person alone
     void reset_ai_assets_tab();  // the project's routes and sites back to your defaults
+    void settings_extensions_page(SettingsForm& form, bool footer);  // settings_extensions_editor.cpp
+    void settings_extensions_footer(SettingsForm& form);             // one Save for it and the Token savers
+    void look_at_ai_extensions();                                    // whether each one loads, read aside
+    bool ai_extensions_pending() const;
+    bool save_ai_extensions();  // the person alone
+    void add_ai_extension();
+    void import_ai_hooks();
+    void settings_savers_page(SettingsForm& form, bool footer);  // settings_savers_editor.cpp
+    void declare_ai_economizer(SettingsForm& form);
+    void poll_ai_economizer();
     std::string ai_roles_summary();  // the current roles, one per line (tooltip of the AI menu's Roles...)
     // AI settings window (ai_settings.cpp; AI > AI Settings... and AI > Roles...): a Roles tab (the provider and model of each role),
     // and an Assets tab: where each kind of asset is made (provider, model, voice, API key) and which websites the AI looks at. Save goes through
@@ -2854,6 +2864,10 @@ public:
             std::vector<ai::SkillInfo>
                 skills;  // every skill the Skills list shows (ai::scan_skills of the working copy), refreshed with `status`
             ai::Savers savers;  // the token savers' switches, the working copy (ai.json "savers")
+            ai::Savers saversLoaded;     // as saved
+            bool inheritLoaded = true;   // as saved
+            std::string openSkill;       // the skill whose description and roles are shown
+            bool browse = false;         // "Browse..." was pressed: the system's dialog opens after the build
             Json saversReport;  // ai::savers_report: this project's counts and the proposals, refreshed every second
             double saversAt = -10;
             std::uint64_t saversSeen = 0;

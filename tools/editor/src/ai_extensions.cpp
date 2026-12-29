@@ -402,7 +402,9 @@ void Editor::ai_extensions_load(const ai::AiConfig& cfg) {
     x.user = cfg.extensions.entries;
     x.userLoaded = x.user;
     x.inherit = cfg.extensions.inheritUserPlugins;
+    x.inheritLoaded = x.inherit;
     x.savers = cfg.savers;
+    x.saversLoaded = cfg.savers;
     {
         std::lock_guard<std::mutex> lock(aiPluginJob_->mu);
         aiPluginJob_->probeDone = false;  // the tab asks the Claude Code CLI again about TokenEconomizer

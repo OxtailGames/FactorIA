@@ -26,6 +26,9 @@ namespace {
     X("feedback", Editor, "Feedback", "Feedback Settings sharing GitHub engine developers", "set:page:feedback")       \
     X("roles", Ai, "Roles", "AI Settings Roles provider model effort context", "aiset:tab:roles")                      \
     X("assets", Ai, "Assets", "AI Settings Assets image provider keys sites spending limits", "aiset:tab:assets")     \
+    X("extensions", Ai, "Extensions", "AI Settings Extensions plugins skills hooks MCP trust", "aiset:tab:extensions") \
+    X("savers", Ai, "Token savers", "AI Settings Extensions loop guard TokenEconomizer retrospective",                 \
+      "aiset:tab:savers")                                                                                              \
     X("agents", Ai, "Agent permissions", "AI Settings Agents Permission mode", "aiset:tab:agents")                     \
     X("memory", Ai, "Memory", "AI Memory window project facts decisions preferences", "mem:tab")                       \
     X("tools", Ai, "Tool servers", "AI Settings External tools MCP servers Scenario", "aiset:tab:tools")
@@ -450,6 +453,41 @@ namespace {
     X("assets.perDay", "Most per day",                                                                                 \
       "The same for all of today's paid calls of this project, in every editor and terminal. 0: no limit.",            \
       "limits.maxAssetCostUsd.perDay")                                                                                 \
+    X("extensions.list", "Plugins and hooks", "The plugin folders, skill folders and hooks the AI agents load.",      \
+      "extensions.plugins")                                                                                            \
+    X("extensions.skills", "Skills", "Topic guides the AI reads when the work needs them, on or off per role.",       \
+      "extensions.skills")                                                                                             \
+    X("extensions.add", "Add a folder", "A plugin folder or .zip, a skill folder or an installed Claude Code plugin.", \
+      "extensions")                                                                                                    \
+    X("extensions.hooks", "Hooks", "Programs that run when something happens: paste them, and see what ran.",          \
+      "extensions.hooks")                                                                                              \
+    X("extensions.inherit", "Claude Code also loads my own",                                                           \
+      "On: what you installed in Claude Code keeps working in FactorIA's runs. Off: runs get only the list here.",     \
+      "extensions.inheritUserPlugins")                                                                                 \
+    X("extensions.trust", "This project",                                                                              \
+      "A project's plugins, hooks and Claude Code settings load only after you trust it.", "trust")                    \
+    X("savers.loopGuard", "Loop guard",                                                                                \
+      "The same command failing the same way three times in a run gets one short redirect to another way.",            \
+      "savers.loopGuard")                                                                                              \
+    X("savers.judge", "Loop guard judge",                                                                              \
+      "A role whose model reads the stuck run and writes the redirect: one short model call each time.",               \
+      "savers.loopGuardJudge")                                                                                         \
+    X("savers.groups", "Learned tool groups",                                                                          \
+      "Proposes loading up front the tools a project's runs keep asking the catalog for. Nothing applies alone.",      \
+      "savers.learnedToolGroups")                                                                                      \
+    X("savers.facts", "Project facts",                                                                                 \
+      "Proposes a line for the project's AGENTS.md when runs keep failing the same way. Written when you accept.",     \
+      "savers.projectFacts")                                                                                           \
+    X("savers.retrospective", "Retrospective",                                                                         \
+      "After a long run, one short call of the fast role looks for waste and notes it in ENGINE_FEEDBACK.json.",       \
+      "savers.retrospective")                                                                                          \
+    X("savers.retroSteps", "Retrospective after calls", "A run of this many model calls is looked at.",                \
+      "savers.retrospectiveSteps")                                                                                     \
+    X("savers.retroCost", "Retrospective after cost", "A run that cost this many US dollars is looked at.",            \
+      "savers.retrospectiveCostUsd")                                                                                   \
+    X("savers.proposals", "What the runs learned", "Proposals that wait for your answer.", "savers")                   \
+    X("savers.economizer", "TokenEconomizer",                                                                          \
+      "Microsoft's plugin for Claude Code that cuts the tokens a coding agent spends.", "tokeneconomizer")             \
     X("agents.mode", "Permission mode",                                                                                \
       "How much a command-line agent may do without asking you: the permissionMode of its provider in your ai.json.",  \
       "permissionMode")                                                                                                \
@@ -866,8 +904,8 @@ void add_words(Json& words) {
         {"noKey", "No key."},
         {"noKeySet", "No key: set {0} or paste one."},
         {"noKeys", "No chosen provider needs a key."},
-        {"programWhat", "A command that writes the file. In the arguments, {prompt} is the prompt and {output} the file "
-                        "to write (also {width} {height} {seconds} {kind} {model} {seed}). docs/AI_PROVIDERS.md, "
+        {"programWhat", "A command that writes the file. In the arguments, {{prompt}} is the prompt and {{output}} the file "
+                        "to write (also {{width}} {{height}} {{seconds}} {{kind}} {{model}} {{seed}}). docs/AI_PROVIDERS.md, "
                         "\"asset-command\"."},
         {"program", "Program"},
         {"programOf", "{0}: program"},
@@ -875,7 +913,7 @@ void add_words(Json& words) {
         {"arguments", "Arguments"},
         {"argumentsOf", "{0}: arguments"},
         {"argumentsTip", "Separated by spaces; put double quotes around one that has spaces. The program must write the "
-                         "result to {output}."},
+                         "result to {{output}}."},
         {"noProgram", "Shown when a kind uses a program of your own."},
         {"noSites", "No site yet: the AI searches the internet as it wishes."},
         {"onlyThese", "Only the sites below are used for assets."},
@@ -911,6 +949,126 @@ void add_words(Json& words) {
         {"defaults", "Save as my defaults"},
         {"defaultsTip", "Writes every route and site you see here into your ai.json ({0}), so every new project starts "
                         "from them. The keys and programs you typed are saved too."}};
+    words["extensions"] = {
+        {"intro", "Plugins, skills and hooks the AI agents load besides FactorIA's own tools. Skills reach every "
+                  "provider. Plugins are for Claude Code; the API providers run the hooks, and so does the engine "
+                  "around its own commands; Codex takes no plugins or hooks, and the run says so."},
+        {"noneYet", "None yet. Add a plugin or skill folder, or paste hooks."},
+        {"onTip", "Off: no agent loads it; its settings stay."},
+        {"entry", "{0}, {1}"},
+        {"fromYou", "yours"},
+        {"fromProject", "the project's"},
+        {"fromEngine", "FactorIA's"},
+        {"off", "Off"},
+        {"looking", "Looking..."},
+        {"ready", "Ready"},
+        {"notTrusted", "Not trusted"},
+        {"cannotLoad", "Cannot load"},
+        {"remove", "Remove"},
+        {"reviewRole", "Reviewers only look at the game: load an extension for them only on purpose."},
+        {"skillsWhat", "Topic guides the AI reads when the work needs them. Save keeps what you switch here."},
+        {"noSkills", "No skills found."},
+        {"skillOnTip", "Off: no role is offered this skill; its files stay."},
+        {"replaced", "Replaced: another skill with this name ({0}) is used instead."},
+        {"more", "Roles"},
+        {"less", "Hide roles"},
+        {"kind", "What to add"},
+        {"kindPlugin", "Plugin folder or .zip"},
+        {"kindSkill", "Skill folder"},
+        {"kindInstalled", "Installed Claude Code plugin"},
+        {"kindTip", "A plugin is a folder with .claude-plugin/plugin.json, or its .zip. A skill folder holds a "
+                    "SKILL.md, or folders that do. An installed plugin is one Claude Code put on this computer."},
+        {"path", "Folder or plugin"},
+        {"pathTip", "The folder or .zip. ~ is your home folder. In a project's file the path is relative to the "
+                    "project."},
+        {"installedTip", "name@marketplace, as `claude plugin list` shows it."},
+        {"browse", "Browse..."},
+        {"name", "Name"},
+        {"nameHint", "from the folder"},
+        {"nameTip", "What it is called in this list: letters, digits, '_' and '-'. Empty: taken from the folder."},
+        {"onlyProject", "Only for this project"},
+        {"onlyProjectTip", "Kept in this project's .factoria/extensions.json instead of your ai.json. A project's "
+                           "plugin runs only after you trust the project."},
+        {"add", "Add"},
+        {"addTip", "Puts it in the list. Save keeps the list."},
+        {"pasteHooks", "Paste hooks..."},
+        {"hideHooks", "Hide the paste box"},
+        {"hooksTip", "Hooks run a program when something happens (before a tool, when the agent stops...). Paste the "
+                     "hooks of a Claude Code settings.json."},
+        {"hooksText", "Hooks JSON"},
+        {"importHooks", "Import hooks"},
+        {"asSaved", "As saved, with the runs of this editor since it started. Claude Code's own runs are in its "
+                    "transcript, not here."},
+        {"runsEngine", "FactorIA, all callers"},
+        {"runsAll", "every provider"},
+        {"runsClaude", "Claude Code only"},
+        {"noHooks", "No hooks yet. Paste them here, or write them in .factoria/extensions.json (docs/HOOKS.md)."},
+        {"fileIgnored", "The project's extensions file is ignored: {0}"},
+        {"runs", "Recent runs: {0}, failed: {1}"},
+        {"clearRuns", "Forget the runs"},
+        {"noRuns", "No hook has run in this editor yet."},
+        {"noFile", "The project has no extensions file. \"Only for this project\" above makes one."},
+        {"textOnly", "This project's extensions are skills (text only): nothing to trust."},
+        {"trusted", "You trust this project's plugins, hooks and Claude Code settings. The trust ends when its "
+                    "extensions file or either settings file changes."},
+        {"untrust", "Stop trusting this project"},
+        {"asks", "This project has plugins, hooks or Claude Code settings that run programs or widen what the AI may "
+                 "do. They do not load until you trust it."},
+        {"review", "Review what would run..."},
+        {"hideReview", "Hide what would run"},
+        {"trust", "Trust this project"},
+        {"trustTip", "Remembered for this folder and these exact files (the extensions file and "
+                     ".claude/settings*.json), in {0}. If one changes, the trust ends."},
+        {"saveFirst", "Save your changes first: the trust applies to the saved file."},
+        {"whereUser", "Saved in {0}, your own file outside any project. Only extensions and savers are rewritten."},
+        {"whereProject", "Saved in {0} and in this project's .factoria/extensions.json. Only extensions and savers are "
+                         "rewritten."},
+        {"save", "Save"},
+        {"saveTip", "Saves the extensions and the token savers. The next message to the AI uses them."},
+        {"revert", "Revert"},
+        {"revertTip", "Drops what is not saved and reads the files again."},
+        {"nothing", "Nothing to take back."}};
+    words["savers"] = {
+        {"intro", "The engine's own savers for the built-in AI (API providers; Claude Code and Codex run their own "
+                  "loops). Their cost counts in the run's costs and limits."},
+        {"noJudge", "None (fixed text)"},
+        {"guardOff", "The loop guard is off."},
+        {"retroOff", "The retrospective is off."},
+        {"noProject", "Open a project to see what its runs learned."},
+        {"nothing", "Nothing to propose yet for this project. Proposals appear after {0} runs that needed the same "
+                    "tool group, or hit and fixed the same failure."},
+        {"group", "Load the '{0}' tools up front for {1}? {2} runs needed {3}. About {4} tokens more on every step of "
+                  "that role."},
+        {"loadUpFront", "Load up front"},
+        {"loadTip", "From the next run, in this project only. Your ai.json is not changed."},
+        {"noThanks", "No thanks"},
+        {"fact", "Add to AGENTS.md (runs that hit this: {0}):"},
+        {"addFact", "Add to AGENTS.md"},
+        {"addFactTip", "Appends the line under \"## Project facts\" in this project's AGENTS.md."},
+        {"ecoWhat", "Microsoft's plugin for Claude Code that cuts the tokens a coding agent spends. One click installs "
+                    "it with Claude Code's own plugin commands and adds it to your extensions."},
+        {"installing", "Installing..."},
+        {"stop", "Stop"},
+        {"stopTip", "Stops the Claude Code command that is running. What it already installed stays."},
+        {"asking", "Asking Claude Code what is installed..."},
+        {"notAsked", "Claude Code is not asked here."},
+        {"checkAgain", "Check again"},
+        {"installed", "Installed in Claude Code and listed in your extensions."},
+        {"notListed", "Installed in Claude Code, but it is not in your extensions, so FactorIA's runs do not load it."},
+        {"addEntry", "Add the entry"},
+        {"addEntryTip", "Adds only the entry {0} to {1}; nothing is installed. Your other unsaved changes stay."},
+        {"addEco", "Add TokenEconomizer..."},
+        {"addEcoTip", "Shows what will be installed. Nothing runs until you confirm."},
+        {"hide", "Hide"},
+        {"python", "Needs Python {0} or newer: {1}."},
+        {"noPython", "Needs Python {0} or newer: {1}. Install it first, then press Check again."},
+        {"ecoDoes", "It learns small skills per repository, so the agent stops reading again what it had worked out; "
+                    "trims the tools the agent is offered; and guards against the same failing call over and over."},
+        {"thirdParty", "It is a third-party plugin: its hooks run on this computer whenever Claude Code runs for you."},
+        {"install", "Install"},
+        {"needsPython", "It needs Python."},
+        {"cancel", "Cancel"},
+        {"kept", "It is in ai.json already; Save keeps any other change you made here."}};
     words["agents"] = {
         {"intro",
          "How much each command-line agent may do without asking you. It applies to the roles that run on that "
