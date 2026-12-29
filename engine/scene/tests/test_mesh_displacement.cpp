@@ -1,0 +1,305 @@
+// M129.5a: a height picture made into geometry: no cracks at seams, hard edges, part borders or between levels, the
+// same bytes every time, and a surface near the picture.
+
+#include <doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <map>
+#include <string>
+
+#include "fa/core/fs.h"
+#include "fa/core/image.h"
+#include "fa/scene/components.h"
+#include "fa/scene/mesh_displacement.h"
+
+using namespace fa;
+using namespace fa::displacement;
+
+namespace {
+
+struct TempProject {
+    std::filesystem::path dir, oldRoot;
+    TempProject() {
+        oldRoot = fs::project_root();
+        dir = std::filesystem::temp_directory_path() /
+              ("fa_test_displacement_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(dir);
+        fs::set_project_root(dir);
+    }
+    ~TempProject() {
+        fs::set_project_root(oldRoot);
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+};
+
+// Blocks and ramps without trigonometry: detail everywhere, not the same on opposite borders.
+GrayImage16 rough(int size) {
+    GrayImage16 g;
+    g.width = g.height = size;
+    g.sixteenBit = true;
+    g.samples.resize(std::size_t(size) * std::size_t(size));
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x) {
+            const int blocks = ((x / 9) * 37 + (y / 7) * 91) % 64;
+            g.samples[std::size_t(y) * std::size_t(size) + std::size_t(x)] =
+                std::uint16_t(blocks * 700 + (x * 20000) / size);
+        }
+    return g;
+}
+
+GrayImage16 flat(int size, std::uint16_t value) {
+    GrayImage16 g;
+    g.width = g.height = size;
+    g.samples.assign(std::size_t(size) * std::size_t(size), value);
+    return g;
+}
+
+// One smooth hill in the middle: 0 at the border, 1 at the centre.
+GrayImage16 hill(int size) {
+    GrayImage16 g;
+    g.width = g.height = size;
+    g.sixteenBit = true;
+    g.samples.resize(std::size_t(size) * std::size_t(size));
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x) {
+            const float u = (float(x) + 0.5f) / float(size), v = (float(y) + 0.5f) / float(size);
+            const float h = 16.0f * u * (1.0f - u) * v * (1.0f - v);
+            g.samples[std::size_t(y) * std::size_t(size) + std::size_t(x)] = std::uint16_t(h * 65535.0f + 0.5f);
+        }
+    return g;
+}
+
+Settings settings(const std::string& mesh, float scale) {
+    Settings s;
+    s.mesh = mesh;
+    s.map = "assets/height.png";
+    s.scale = scale;
+    return s;
+}
+
+// Edges of the triangles, by the bits of the positions, that no other triangle walks the other way.
+std::size_t open_edges(const clusters::Source& s) {
+    using P = std::array<std::uint32_t, 3>;
+    std::map<std::pair<P, P>, int> edges;
+    auto at = [&](std::uint32_t i) {
+        P p;
+        std::memcpy(p.data(), &s.positions[i], sizeof p);
+        return p;
+    };
+    for (std::size_t i = 0; i + 2 < s.indices.size(); i += 3)
+        for (std::size_t k = 0; k < 3; ++k) {
+            const P a = at(s.indices[i + k]), b = at(s.indices[i + (k + 1) % 3]);
+            if (a == b) continue;
+            if (a < b) ++edges[{a, b}];
+            else --edges[{b, a}];
+        }
+    std::size_t open = 0;
+    for (const auto& [edge, count] : edges) open += count != 0;
+    return open;
+}
+
+clusters::Source primitive(const std::string& name) {
+    auto source = read_source(name, ImportLimits{});
+    REQUIRE(source.ok());
+    return std::move(*source);
+}
+
+clusters::Source moved(const clusters::Source& source, const GrayImage16& height, const Settings& s,
+                       std::uint64_t maxTriangles = kDefaultTriangles, Stats* stats = nullptr) {
+    auto out = displace(source, height, s, maxTriangles, stats);
+    if (!out.ok()) FAIL(out.error().message);
+    return std::move(*out);
+}
+
+void write_height(const std::string& path, const GrayImage16& image) {
+    const auto png = encode_png_gray16(image);
+    REQUIRE(fs::write_bytes(path, png.data(), png.size()).ok());
+}
+
+}  // namespace
+
+TEST_CASE("displacement: a cube, a sphere with a seam and two parts that touch stay watertight") {
+    const GrayImage16 height = rough(128);
+    for (const char* name : {"cube", "sphere", "capsule", "cylinder", "cone"}) {
+        CAPTURE(name);
+        const clusters::Source base = primitive(name);
+        Stats stats;
+        const clusters::Source out = moved(base, height, settings(name, 0.1f), 200'000, &stats);
+        CHECK(stats.triangles > stats.sourceTriangles * 4);
+        CHECK(open_edges(out) == 0);
+    }
+    // The cube as two materials of three faces each, with their own stretch of the picture: they meet along edges.
+    clusters::Source two = primitive("cube");
+    two.parts = {{"a", 0, false, false, 0, 18}, {"b", 1, false, false, 18, 18}};
+    for (std::size_t i = 12; i < two.uv0.size(); ++i) two.uv0[i] = {two.uv0[i].x * 0.5f, two.uv0[i].y * 0.25f};
+    const clusters::Source out = moved(two, height, settings("cube", 0.1f), 100'000);
+    CHECK(open_edges(out) == 0);
+    REQUIRE(out.parts.size() == 2);
+    CHECK(out.parts[0].indexCount > 18);
+    CHECK(out.parts[1].indexCount > 18);
+    CHECK(out.parts[0].material == 0);
+    CHECK(out.parts[1].material == 1);
+}
+
+TEST_CASE("displacement: every level of the cluster file is closed") {
+    const Settings s = settings("sphere", 0.08f);
+    const clusters::Source out = moved(primitive("sphere"), rough(256), s, 120'000);
+    REQUIRE(out.indices.size() / 3 > 20'000);
+    auto built = clusters::build(out);
+    REQUIRE(built.ok());
+    auto written = clusters::write_cluster_file(*built, clusters::Key{});
+    REQUIRE(written.ok());
+    const clusters::Reader read = ktx2_memory_reader(written->data(), written->size());
+    const auto info = clusters::read_cluster_info(read, written->size(), "test");
+    REQUIRE(info.ok());
+    std::size_t finest = 0;
+    for (const float error : {0.0f, 0.002f, 0.008f, 0.03f, 10.0f}) {
+        CAPTURE(error);
+        const auto cut = decode_cut(read, *info, error, "test");
+        REQUIRE(cut.ok());
+        CHECK(open_edges(*cut) == 0);
+        if (error == 0.0f) finest = cut->indices.size();
+        CHECK(cut->indices.size() <= finest);
+    }
+    // The cut for a budget is within it.
+    const auto small = decode_cut(read, *info, error_for_budget(*info, 8000), "test");
+    REQUIRE(small.ok());
+    CHECK(small->indices.size() / 3 <= 8000);
+    CHECK(small->indices.size() / 3 > 2000);
+}
+
+TEST_CASE("displacement: the surface follows the picture within the error, and the limit of triangles holds") {
+    const GrayImage16 height = hill(256);
+    Settings s = settings("quad", 0.2f);  // a 1 x 1 m quad facing +Z
+    s.middle = 0.0f;
+    s.error = 0.001f;
+    Stats stats;
+    const clusters::Source out = moved(primitive("quad"), height, s, kDefaultTriangles, &stats);
+    CHECK_FALSE(stats.limited);
+    CHECK(stats.reached <= 0.0011f);
+    auto expected = [](float u, float v) { return 0.2f * 16.0f * u * (1.0f - u) * v * (1.0f - v); };
+    float worst = 0.0f;
+    for (std::size_t i = 0; i + 2 < out.indices.size(); i += 3) {
+        const std::uint32_t a = out.indices[i], b = out.indices[i + 1], c = out.indices[i + 2];
+        const Vec3 p = (out.positions[a] + out.positions[b] + out.positions[c]) / 3.0f;
+        const Vec2 uv{(out.uv0[a].x + out.uv0[b].x + out.uv0[c].x) / 3.0f,
+                      (out.uv0[a].y + out.uv0[b].y + out.uv0[c].y) / 3.0f};
+        if (uv.x < 0.02f || uv.x > 0.98f || uv.y < 0.02f || uv.y > 0.98f) continue;  // the wrap at the border
+        worst = std::max(worst, std::fabs(p.z - expected(uv.x, uv.y)));
+    }
+    CHECK(worst < 0.0025f);
+    for (const Vec3& n : out.normals) CHECK(n.z > 0.5f);
+
+    Stats capped;
+    const clusters::Source few = moved(primitive("quad"), height, s, 500, &capped);
+    CHECK(capped.limited);
+    CHECK(few.indices.size() / 3 <= 500);
+    CHECK(few.indices.size() / 3 > 250);
+
+    // A flat picture moves the surface and subdivides nothing.
+    Stats even;
+    const clusters::Source plain = moved(primitive("cube"), flat(64, 65535), settings("cube", 0.1f), 1000, &even);
+    CHECK(even.triangles == 12);
+    CHECK(open_edges(plain) == 0);
+    for (const Vec3& p : plain.positions) CHECK(std::fabs(std::fabs(p.x) - 0.55f) < 1e-4f);
+}
+
+TEST_CASE("displacement: a file baked twice is the same, and is made again when its picture changes") {
+    TempProject project;
+    write_height("assets/height.png", rough(96));
+    const Settings s = settings("plane", 0.1f);
+    Options options;
+    options.maxTriangles = 50'000;
+    const auto first = bake(s, options), second = bake(s, options);
+    REQUIRE(first.ok());
+    REQUIRE(second.ok());
+    CHECK(first->bytes == second->bytes);
+
+    const auto made = bake_to_cache(s, options);
+    REQUIRE(made.ok());
+    CHECK(made->built);
+    CHECK(made->file == cache_path(name_of(s)));
+    const auto again = bake_to_cache(s, options);
+    REQUIRE(again.ok());
+    CHECK_FALSE(again->built);
+    CHECK(again->triangles == made->triangles);
+
+    write_height("assets/height.png", hill(96));
+    const auto changed = bake_to_cache(s, options);
+    REQUIRE(changed.ok());
+    CHECK(changed->built);
+    const auto key = content_key(s, options);
+    REQUIRE(key.ok());
+    CHECK(*key != first->key);
+
+    Options fewer = options;
+    fewer.maxTriangles = 1000;
+    CHECK(*content_key(s, fewer) != *key);
+}
+
+TEST_CASE("displacement: the collision geometry is within 2 cm and the meshError of the drawn surface") {
+    TempProject project;
+    write_height("assets/height.png", flat(32, 65535));  // the sphere of radius 0.5 grows to 0.55
+    const Settings s = settings("sphere", 0.1f);
+    const float meshError = 0.01f;
+    const auto geometry = displacement::geometry(s, meshError, Options{}, false);
+    REQUIRE(geometry.ok());
+    float nearest = 10.0f, farthest = 0.0f;
+    for (const Vec3& p : (*geometry)->positions) {
+        nearest = std::min(nearest, length(p));
+        farthest = std::max(farthest, length(p));
+    }
+    CHECK(nearest > 0.55f - 0.02f - meshError);
+    CHECK(farthest < 0.55f + 0.001f);
+    // An exported game reads the packed file and makes nothing.
+    const auto missing = displacement::geometry(s, meshError, Options{}, true);
+    REQUIRE_FALSE(missing.ok());
+    CHECK(missing.error().message.find(packed_path(name_of(s))) != std::string::npos);
+}
+
+TEST_CASE("displacement: what a component displaces, and what a mesh or a picture cannot give") {
+    TempProject project;
+    MeshRenderer r;
+    CHECK_FALSE(settings_of(r).has_value());
+    r.displacementMap = "assets/height.png";
+    const auto s = settings_of(r);
+    REQUIRE(s.has_value());
+    CHECK(s->mesh == "cube");
+    CHECK(is_name(name_of(*s)));
+    CHECK(name_of(*s) == name_of(*settings_of(r)));
+    r.uvScale = {2, 1};
+    CHECK(name_of(*settings_of(r)) != name_of(*s));
+    r.displacementScale = 0.0f;
+    CHECK_FALSE(settings_of(r).has_value());
+    r.displacementScale = 0.1f;
+    r.mesh = "voxel:rock";
+    CHECK_FALSE(settings_of(r).has_value());
+
+    const auto missing = bake(*s, Options{});
+    REQUIRE_FALSE(missing.ok());
+    CHECK(missing.error().message.find("assets/height.png") != std::string::npos);
+    CHECK_FALSE(missing.error().hint.empty());
+
+    clusters::Source bare = primitive("cube");
+    bare.uv0.clear();
+    const auto none = displace(bare, rough(8), *s, 100);
+    REQUIRE_FALSE(none.ok());
+    CHECK(none.error().message.find("texture coordinates") != std::string::npos);
+    // A picture of one pixel moves everything by one amount.
+    const clusters::Source one = moved(primitive("cube"), flat(1, 0), settings("cube", 0.1f), 1000);
+    CHECK(one.indices.size() == 36);
+
+    REQUIRE(fs::write_text("shaders/wave.glsl", "void surface() {}\nvoid  vertex\n(inout VertexData v) {}\n").ok());
+    REQUIRE(fs::write_text("shaders/still.glsl", "// void vertex(x)\n/* void vertex() */\nvoid surface() {}\n").ok());
+    REQUIRE(fs::write_text("m/wave.material.json", R"({"shader": "shaders/wave.glsl"})").ok());
+    REQUIRE(fs::write_text("m/still.material.json", R"({"shader": "shaders/still.glsl"})").ok());
+    CHECK(material_moves_vertices("m/wave.material.json"));
+    CHECK_FALSE(material_moves_vertices("m/still.material.json"));
+    CHECK_FALSE(material_moves_vertices(""));
+}

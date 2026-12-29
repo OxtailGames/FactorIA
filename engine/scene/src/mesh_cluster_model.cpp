@@ -15,6 +15,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/gltf_file.h"
 #include "mesh_attributes.h"
+#include "mesh_cluster_source.h"
 
 namespace fa::clusters {
 namespace {
@@ -23,10 +24,6 @@ struct FreeGltf {
     void operator()(cgltf_data* data) const { cgltf_free(data); }
 };
 using Gltf = std::unique_ptr<cgltf_data, FreeGltf>;
-
-struct Reason {
-    std::string why, fix;
-};
 
 constexpr std::string_view kNever = "Set the import setting \"clusters\" of the model to \"off\" to leave it as it is.";
 
@@ -64,6 +61,10 @@ bool animated(const cgltf_data& data, const cgltf_node* node) {
                 if (data.animations[a].channels[c].target_node == node) return true;
     return false;
 }
+
+}  // namespace
+
+namespace detail {
 
 // What keeps a model from being drawn as still clusters, from its JSON alone.
 Reason reason_of(const cgltf_data& data) {
@@ -265,6 +266,10 @@ Key content_key(const std::vector<std::uint8_t>& bytes, const cgltf_data& data) 
     return hash.finish();
 }
 
+}  // namespace detail
+
+namespace {
+
 void take_numbers(const FileInfo& info, ModelClusters& out) {
     out.clusters = info.clusters.size();
     out.levels = info.levels;
@@ -333,7 +338,7 @@ Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const I
                      "The file must be a valid glTF 2.0 (.gltf or .glb) file."};
     const Gltf data(parsed);
     out.triangles = triangles_of(*data);
-    Reason reason = reason_of(*data);
+    detail::Reason reason = detail::reason_of(*data);
     if (reason.why.empty()) {
         if (out.triangles > kMaxSourceTriangles)
             reason = {std::format("it has {} triangles, more than the {} the builder takes", out.triangles,
@@ -359,7 +364,7 @@ Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const I
     if (cgltf_load_buffers(&opts, data.get(), model.c_str()) != cgltf_result_success)
         return Error{std::format("cannot load the buffers of '{}'", model),
                      "External .bin files must sit next to the .gltf and inside the project."};
-    const Key key = content_key(*bytes, *data);
+    const Key key = detail::content_key(*bytes, *data);
     const std::string file = cache_path(model);
     if (cached(key, out, file)) {
         out.file = file;
@@ -372,7 +377,7 @@ Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const I
     }
     if (auto packed = gltf_decode_compressed(data.get(), model, limits); !packed) return packed.error();
     if (auto sound = gltf_check(data.get(), model); !sound) return sound.error();
-    Source source = source_of(*data);
+    Source source = detail::source_of(*data);
     auto built = build(source, options);
     if (!built) return Error{std::format("{}: {}", model, built.error().message), built.error().hint};
     source = {};

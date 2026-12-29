@@ -1617,6 +1617,9 @@ enum class MeshFilter : std::int32_t { Inherit, Linear, Nearest };
 enum class SceneFilter : std::int32_t { Linear, Nearest };
 enum class FogMode : std::int32_t { Exp2, Linear };
 
+// The channel of a displacement map that holds the height.
+enum class DisplacementChannel { R, G, B, A };
+
 // mesh: "cube" | "sphere" | "plane" | "cylinder" | "capsule" | "cone" | "quad"
 //       or an asset path to a .gltf/.glb file ("assets/models/ship.glb").
 struct MeshRenderer {
@@ -1635,7 +1638,13 @@ struct MeshRenderer {
     bool castShadows = true;
     bool receiveShadows = true;
     Vec2 uvScale{1, 1};    // texture tiling
-    std::string material;  // "" = the standard material; else a *.material.json (docs/SHADERS.md)
+    // M129.5a: a height map that builds real geometry on a static mesh (fa/scene/mesh_displacement.h); "" = none.
+    std::string displacementMap;
+    DisplacementChannel displacementChannel = DisplacementChannel::R;
+    float displacementScale = 0.05f;  // metres of the model from the map's 0 to its 1
+    float displacementMiddle = 0.5f;  // the value of the map that does not move the surface
+    float displacementError = 0.0f;   // how far the geometry may be from the map, in metres; 0 = chosen from the scale
+    std::string material;             // "" = the standard material; else a *.material.json (docs/SHADERS.md)
     Json materialParams =
         Json::object();  // per-entity overrides of the material's params and textures: {"glow": [1,0,0,1]}
     Json materialColors =
@@ -2704,6 +2713,7 @@ struct Collider3D {
     std::string noCollideGroup;  // colliders with the same non-empty value do not collide with each other
     std::string surface;         // what a wheel meets on it (fa/scene/surface.h); "" = asphalt
     float meshError = 0.0f;  // convex / mesh of a model: above 0, a coarser cut of its mesh clusters this near to it
+    bool displaced = false;  // convex / mesh: collide with what the displacement of the MeshRenderer draws
 };
 
 // The samples of a heightfield collider (terrain): a Collider3D with shape "heightfield" on the same entity collides with

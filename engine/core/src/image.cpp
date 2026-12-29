@@ -174,6 +174,53 @@ Result<GrayImage16> decode_gray16(const std::uint8_t* data, std::size_t size, co
     return img;
 }
 
+Result<GrayImage16> decode_channel16(const std::uint8_t* data, std::size_t size, int channel,
+                                     const ImportLimits& limits, std::string_view file) {
+    const std::string name = file.empty() ? std::string("the file") : std::string(file);
+    constexpr const char* kFix = "Use a PNG (16 bits keep their precision). Re-export the file from your image editor.";
+    if (channel < 0 || channel > 3)
+        return make_error(std::format("{}: there is no channel {}", name, channel), "The channels are r, g, b and a.");
+    if (!data || size == 0 || size > std::size_t(std::numeric_limits<int>::max()))
+        return make_error(std::format("{}: cannot decode the image: {}", name,
+                                      size == 0 ? "the file is empty" : "the file is larger than 2 GB"),
+                          kFix);
+    if (is_raw_ktx2(data, size)) {  // the twin of an 8-bit picture
+        auto img = decode_raw_ktx2(data, size, limits, file);
+        if (!img) return img.error();
+        GrayImage16 out;
+        out.width = img->width;
+        out.height = img->height;
+        out.samples.resize(std::size_t(img->width) * std::size_t(img->height));
+        for (std::size_t i = 0; i < out.samples.size(); ++i)
+            out.samples[i] = std::uint16_t(img->rgba[i * 4 + std::size_t(channel)] * 257u);
+        return out;
+    }
+    int hw = 0, hh = 0, hcomp = 0;
+    if (stbi_info_from_memory(data, int(size), &hw, &hh, &hcomp))
+        if (auto fit = check_picture(limits, hw, hh, 4, stbi_is_16_bit_from_memory(data, int(size)) != 0, file);
+            !fit.ok())
+            return fit.error();
+    const bool sixteen = stbi_is_16_bit_from_memory(data, int(size)) != 0;
+    int w = 0, h = 0, comp = 0;
+    stbi_us* px = stbi_load_16_from_memory(data, int(size), &w, &h, &comp, 4);
+    if (!px) {
+        const char* why = stbi_failure_reason();
+        return make_error(std::format("{}: cannot decode the image: {}", name, why ? why : "unknown format"), kFix);
+    }
+    if (w <= 0 || h <= 0) {
+        stbi_image_free(px);
+        return make_error(std::format("{}: the image has no pixels", name), kFix);
+    }
+    GrayImage16 img;
+    img.width = w;
+    img.height = h;
+    img.sixteenBit = sixteen;
+    img.samples.resize(std::size_t(w) * std::size_t(h));
+    for (std::size_t i = 0; i < img.samples.size(); ++i) img.samples[i] = px[i * 4 + std::size_t(channel)];
+    stbi_image_free(px);
+    return img;
+}
+
 Result<Image> load_image(std::string_view path, const ImportLimits& limits) {
     auto bytes = fs::read_bytes(picture_file(path));
     if (!bytes) return bytes.error();
