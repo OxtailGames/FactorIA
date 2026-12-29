@@ -13,7 +13,6 @@
 
 #include "editor_internal.h"
 #include "fa/ai/session.h"
-#include "imgui_internal.h"
 #include "sokol_app.h"
 #include "ui_backend.h"
 
@@ -132,34 +131,6 @@ void Editor::inject_mouse(int type, Vec2 logicalPos, int button) {
     on_event(&ev);
 }
 
-// Shown: the point the autotest clicks is inside the visible part of its window. A widget half scrolled out of a small
-// window is visible (ImGui::IsItemVisible), but a click on its centre lands on whatever is below the window's edge.
-static bool centre_shown(Vec2 c) {
-    if (!ImGui::IsItemVisible()) return false;
-    const ImGuiWindow* window = ImGui::GetCurrentWindow();
-    if (window->PopupId == GImGui->LastItemData.ID)
-        return true;  // an open BeginMenu(): the item is in the parent window
-    // A window larger than the display has a clip rectangle past its edge: the point must be on the display too.
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const ImRect display(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y));
-    return window->ClipRect.Contains(ImVec2(c.x, c.y)) && display.Contains(ImVec2(c.x, c.y));
-}
-
-void Editor::at_track(const std::string& name, bool enabled) {
-    if (!at_recording()) return;
-    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-    const Vec2 centre{(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f};
-    atWidgets_[name] = centre;
-    atWidgetFrame_[name] = uiFrame_;
-    atWidgetEnabled_[name] = enabled;
-    atWidgetShown_[name] = centre_shown(centre);  // false when a scrolling area (or a collapsed section) hides it
-    // The script waits for this widget (at_widget): scroll its window (and the windows around it) until it is in view, as a
-    // person on a small screen would.
-    if (!atWidgetShown_[name] && (name == atScrollTo_ || agent_wants_scroll(name)))
-        ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleCenterX | ImGuiScrollFlags_KeepVisibleCenterY);
-    agent_record(name, Vec2{a.x, a.y}, Vec2{b.x, b.y}, enabled, atWidgetShown_[name]);
-}
-
 namespace {
 constexpr int kSettleMs = 500;  // what woke the loop last has drawn its frames by then
 }
@@ -180,29 +151,6 @@ void Editor::at_hold(const std::shared_ptr<AtStill>& still, double seconds) {
         const jobs::Info pool = jobs::info();
         return still->held.load() && !running_job() && pool.pending == 0 && pool.mainTasksQueued == 0;
     };
-}
-
-void Editor::at_track_number(const std::string& name, bool enabled) {
-    at_track(name, enabled);
-    agent_record_number();
-}
-
-void Editor::at_track_at(const std::string& name, Vec2 centre, bool enabled) {
-    if (!at_recording()) return;
-    atWidgets_[name] = centre;
-    atWidgetFrame_[name] = uiFrame_;
-    atWidgetEnabled_[name] = enabled;
-    atWidgetShown_[name] = centre_shown(centre);
-    agent_record(name, Vec2{centre.x - 4, centre.y - 4}, Vec2{centre.x + 4, centre.y + 4}, enabled,
-                 atWidgetShown_[name]);
-    if (!atWidgetShown_[name] && (name == atScrollTo_ || agent_wants_scroll(name))) {
-        // The point may sit in a child window (the tile palette) of a scrolled panel: every window up the chain scrolls, as
-        // keyboard navigation does, not only the innermost one.
-        const ImRect target(centre.x - 1, centre.y - 1, centre.x + 1, centre.y + 1);
-        for (ImGuiWindow* win = ImGui::GetCurrentWindow(); win;
-             win = (win->Flags & ImGuiWindowFlags_ChildWindow) ? win->ParentWindow : nullptr)
-            ImGui::ScrollToRect(win, target, ImGuiScrollFlags_KeepVisibleCenterX | ImGuiScrollFlags_KeepVisibleCenterY);
-    }
 }
 
 bool Editor::at_enabled(const std::string& name) const {
@@ -604,7 +552,7 @@ void Editor::autotest_pre_frame() {
         showFeedback_ = false;  // Help is over the scene, which the next steps click
         pendingFocus_ = "Console";
     } else if (f == 84) {
-        // Real event path: synthetic sapp events -> ImGui -> viewport click. A click only selects (it never moves anything).
+        // Real event path: synthetic sapp events -> the scene's input -> viewport click. A click only selects (it never moves anything).
         select_id("");
         Renderer* r = engine_->renderer();
         Entity pl = w.find_by_id("player");

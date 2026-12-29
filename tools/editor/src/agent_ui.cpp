@@ -143,16 +143,27 @@ bool pressable(toolui::Role role) {
     return role == Button || role == MenuItem || role == Link || role == Canvas;
 }
 
-AgentAccess node_access(const toolui::Node& node, std::string_view alias) {
-    return agent_node_access(node.id, alias, pressable(node.role), node.decor.skin == toolui::Skin::Danger);
+// What the window knows of the node at this moment, over what its name says.
+AgentAccess as_it_stands(AgentAccess access, const AgentHost& host, std::string_view id) {
+    if (host.node_replaces(id)) {
+        access.classified = true;
+        access.person = "as it stands it writes over a file";
+    }
+    return access;
+}
+
+AgentAccess node_access(const AgentHost& host, const toolui::Node& node, std::string_view alias) {
+    return as_it_stands(
+        agent_node_access(node.id, alias, pressable(node.role), node.decor.skin == toolui::Skin::Danger), host, node.id);
 }
 
 // A node, or an item a node shows, by its id.
-AgentAccess id_access(const toolui::Ui& ui, const std::string& id, std::string_view alias) {
-    if (const toolui::Node* node = ui.find(id)) return node_access(*node, alias);
+AgentAccess id_access(const AgentHost& host, const toolui::Ui& ui, const std::string& id, std::string_view alias) {
+    if (const toolui::Node* node = ui.find(id)) return node_access(host, *node, alias);
     const Json item = toolui::registry_find(ui, id);
     const std::string role = item.is_object() ? text_of(item, "role") : std::string();
-    return agent_node_access(id, alias, role == "button" || role == "menuItem" || role == "link", false);
+    return as_it_stands(agent_node_access(id, alias, role == "button" || role == "menuItem" || role == "link", false),
+                        host, id);
 }
 
 bool is_png(const std::filesystem::path& path) {
@@ -536,11 +547,11 @@ Json AgentUi::list(const Json& args) const {
             const std::string_view older =
                 alias == aliasOf.end() ? std::string_view() : std::string_view(alias->second);
             if (!older.empty()) entry["alias"] = std::string(older);
-            if (const AgentAccess access = node_access(*row.node, older); access.person)
+            if (const AgentAccess access = node_access(host_, *row.node, older); access.person)
                 entry["needsPerson"] = access.person;
         } else if (!row.item.empty()) {
             entry = toolui::registry_find(*ui, row.item);
-            if (const AgentAccess access = id_access(*ui, row.item, {}); access.person)
+            if (const AgentAccess access = id_access(host_, *ui, row.item, {}); access.person)
                 entry["needsPerson"] = access.person;
         } else {
             const auto& [legacy, widget] = *row.widget;
@@ -644,7 +655,7 @@ AgentAccess AgentUi::access_of(const Target& target, const std::string& id) cons
     if (alias.empty())
         for (const auto& [legacy, node] : host_.node_aliases())
             if (node == id) alias = legacy;
-    return id_access(*host_.window_ui(), target.nodeId, alias);
+    return id_access(host_, *host_.window_ui(), target.nodeId, alias);
 }
 
 bool AgentUi::locked(Job& job) {
@@ -677,12 +688,12 @@ bool AgentUi::allowed_under(Job& job, const Target& target) {
             const toolui::Node& node = ui->node(hit);
             if (const toolui::NodeItems* held = ui->items(node.id))
                 if (const std::string item = held->at(job.at); !item.empty() && item != target.nodeId)
-                    judge(item, id_access(*ui, item, {}));
+                    judge(item, id_access(host_, *ui, item, {}));
             // Up to the target, or to what does not take a press.
             for (toolui::NodeIndex i = hit; i != toolui::kNoNode; i = ui->node(i).parent) {
                 const toolui::Node& on = ui->node(i);
                 if (on.id == target.nodeId) break;
-                if (on.input.click) judge(std::string(on.id), node_access(on, alias_of(on.id)));
+                if (on.input.click) judge(std::string(on.id), node_access(host_, on, alias_of(on.id)));
             }
         }
     } else {

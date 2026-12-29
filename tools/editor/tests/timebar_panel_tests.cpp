@@ -211,6 +211,34 @@ TEST_CASE("editor: a moment is kept, gone to, renamed and forgotten from its mar
     CHECK_FALSE(b.ed->timebar_.kept());
 }
 
+TEST_CASE("editor: while the game plays, the figures of the list of moments change ten times a second at most") {
+    Bar b;
+    b.click("/time/keep");
+    b.click("/time/moments");
+    REQUIRE(b.ed->timebarPopup_);
+    REQUIRE(b.ed->play_ == PlayState::Playing);
+    // Each step of the game moves all of them: the reach, and how long ago the moment was.
+    int reach = 0, when = 0;
+    std::string reachWas, whenWas;
+    for (int i = 0; i < 60; ++i) {  // one second
+        b.frame();
+        const toolui::Node* r = b.node("/reach");
+        const toolui::Node* w = b.node("/row0/says");
+        REQUIRE(r);
+        REQUIRE(w);
+        if (r->text != reachWas) reachWas = r->text, ++reach;
+        if (w->text != whenWas) whenWas = w->text, ++when;
+    }
+    CHECK(reach >= 5);
+    CHECK(reach <= 11);
+    CHECK(when >= 5);
+    CHECK(when <= 11);
+    // Stopped, they say what is on screen at once.
+    b.ed->pause();
+    b.frames();
+    CHECK(b.node("/reach")->text == b.ed->timebar_.reach_text());
+}
+
 TEST_CASE("editor: a narrow toolbar has one button for the time bar, and its list holds the bar") {
     Bar b;
     b.width = 320.0f;

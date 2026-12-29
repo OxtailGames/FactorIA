@@ -487,7 +487,7 @@ panel that is ported, comes or goes changes both.
 
 | Panel or window | Drawn today as | Its place |
 |---|---|---|
-| Scene | ImGui panel | always at hand |
+| Scene | toolkit panel | always at hand |
 | Hierarchy | toolkit panel | always at hand |
 | Inspector | toolkit panel | always at hand |
 | Console | toolkit panel | always at hand |
@@ -544,4 +544,4 @@ panel that is ported, comes or goes changes both.
 | Model paint | toolkit view | right panel, with the selection |
 | World Map | toolkit view | right panel, with the selection |
 
-25 places of their own, with Settings and Help; 31 panels and windows join one of them or another panel. The toolkit draws 53 of the 54.
+25 places of their own, with Settings and Help; 31 panels and windows join one of them or another panel. The toolkit draws 54 of the 54.

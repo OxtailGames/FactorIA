@@ -33,7 +33,6 @@
 #include "fa/scene/terrain.h"
 #include "fa/scene/wind.h"
 #include "fa/core/jobs.h"
-#include "imgui_internal.h"
 #include "level_model.h"
 #include "sokol_app.h"
 #include "fa/platform/app.h"
@@ -98,7 +97,7 @@ Key map_key(sapp_keycode k) {
 
 // The autotest types and clicks through its own events (inject_*), which go straight to on_event. The OS's input and
 // focus events would get in its way: someone moving the mouse over the window moves the autotest's mouse, and another
-// window taking focus makes ImGui drop the keys and characters typed in that frame.
+// window taking focus makes the editor drop the keys and characters typed in that frame.
 bool autotest_ignores(const sapp_event* e) {
     switch (e->type) {
         case SAPP_EVENTTYPE_KEY_DOWN:
@@ -348,8 +347,8 @@ int Editor::run() {
         app_note_window_event(e->type);  // the editor takes the events itself: the loop still has to know about them
         g_editor->on_event(e);
     };
-    // Copy and paste: the ImGui backend (imgui_backend.cpp) pastes on sokol_app's CLIPBOARD_PASTED event (which
-    // comes after the Ctrl+V key), and both need the clipboard enabled. 1 MB, not sokol's 8 KB: a pasted log or design doc must not be refused.
+    // Copy and paste go through clipboard.cpp; sokol_app needs the clipboard enabled. 1 MB, not sokol's 8 KB: a pasted
+    // log or design doc must not be refused.
     s.enable_clipboard = true;
     s.clipboard_size = int(kClipboardBytes);
     sapp_run(&s);  // macOS: does not return, the platform layer exits with d.exit_code()
@@ -888,16 +887,6 @@ bool Editor::boot(const std::string& dirIn) {
         gfxUp_ = true;
     }
     ui::setup(iniPath_.empty() ? nullptr : iniPath_.c_str());
-    // sokol_app hands back the last pasted text when the clipboard holds no text (a picture): ImGui would paste that
-    // again, and the AI panel's Ctrl+V would never see an empty clipboard and attach the picture.
-    // Both directions go through the editor's clipboard (clipboard.cpp), which is private to the process under the
-    // autotest.
-    ImGui::GetPlatformIO().Platform_GetClipboardTextFn = [](ImGuiContext*) {
-        return clipboard_has_text() ? clipboard_get_text() : "";
-    };
-    ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) {
-        clipboard_set_text(text);
-    };
     uiUp_ = true;
     queue_.reopen();
 
@@ -1249,8 +1238,6 @@ void Editor::on_event(const sapp_event* e) {
     } else if (e->type == SAPP_EVENTTYPE_UNFOCUSED) {
         focused_ = false;
         ++focusLosses_;  // a brush stroke in progress is given up
-    } else if (e->type == SAPP_EVENTTYPE_KEY_DOWN || e->type == SAPP_EVENTTYPE_CHAR) {
-        typedAt_ = std::chrono::steady_clock::now();
     }
     if (!uiUp_) return;
     // While a move writes, the open scene follows it or one is undone nothing else may edit or save: presses, typing and drops are
@@ -1578,13 +1565,6 @@ bool sprite_fx_moves(const SpriteFx& fx, bool windy) {
            (fx.wobbleAmount != 0.0f && fx.wobbleSpeed != 0.0f) || fx.hologramAmount > 0.0f || sway;
 }
 
-bool any_input_held() {
-    if (ImGui::IsAnyMouseDown()) return true;
-    for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k)
-        if (ImGui::IsKeyDown(ImGuiKey(k))) return true;
-    return false;
-}
-
 }  // namespace
 
 bool Editor::draws_on_demand() const { return autotest_ ? atOnDemand_ : drawOnDemand_; }
@@ -1643,7 +1623,7 @@ FrameRequest Editor::needs_frame() {
     }
     a.playing = play_ == PlayState::Playing;
     if (uiUp_) {
-        a.held = any_input_held();
+        a.held = sceneInput_.any_held();
     }
     a.job = running_job();
     const jobs::Info pool = jobs::info();  // imports, bakes, streaming: their results arrive on a frame
@@ -1675,14 +1655,6 @@ FrameRequest Editor::needs_frame() {
     if (scenePicture_.settling() && play_ != PlayState::Playing && !app_window_hidden()) {
         a.moving = true;
         a.movingBy = "scene";
-    }
-    if (uiUp_ && focused_) {
-        const ImGuiContext& g = *ImGui::GetCurrentContext();
-        if (g.IO.WantTextInput && g.IO.ConfigInputTextCursorBlink && g.ActiveId != 0 &&
-            g.InputTextState.ID == g.ActiveId) {
-            const double idle = std::chrono::duration<double>(std::chrono::steady_clock::now() - typedAt_).count();
-            a.caretIn = caret_change_in(double(g.InputTextState.CursorAnim), idle);
-        }
     }
     const double now = clock_now();  // the deadlines count from here
     if (const auto [at, owner] = wakes_.next(); owner) {
@@ -1807,7 +1779,7 @@ void Editor::on_frame(double dt) {
         Renderer::commit_context();
         return;  // fresh GPU state; start rendering next frame
     }
-    if (coverPending_) {  // a save in the last frame: the capture commits the GPU frame, so it runs here and not inside the ImGui build
+    if (coverPending_) {  // a save in the last frame: the capture commits the GPU frame, so it runs here and not inside the build of the frame
         coverPending_ = false;
         if (play_ == PlayState::Edit) write_project_cover(false);
     }
@@ -1841,7 +1813,7 @@ void Editor::on_frame(double dt) {
         if (play_ == PlayState::Edit) {
             cells_.refresh(world());
             cells_.update(world(),
-                          ImGui::IsMouseDown(ImGuiMouseButton_Left));  // a drag is checked when the button is up
+                          sceneInput_.down[0] || (shell_ && shell_->ui().pointer_down()));  // a drag is checked when the button is up
         }
         ai_drain_events();
         console_poll_device();
@@ -1885,7 +1857,7 @@ void Editor::on_frame(double dt) {
             tilemapHiddenBits_ = tilemap_hidden_bits(world(), tilemap_.hidden, play_ == PlayState::Edit);
             const TilemapHideScope hideScope(engine_->renderer(), tilemapHiddenBits_);
             // The viewport keeps its picture while nothing it shows can have changed (frame_policy.h, ScenePicture).
-            const bool moving = play_ == PlayState::Playing || movedBefore || any_input_held() ||
+            const bool moving = play_ == PlayState::Playing || movedBefore || sceneInput_.any_held() ||
                                 fxPreview_.kind != FxPreview::Kind::None;
             const bool draws = scenePicture_.wants(scene_key(), moving, play_ == PlayState::Paused);
             engine_->keep_picture(!draws);
@@ -1907,15 +1879,16 @@ void Editor::on_frame(double dt) {
     const int fbW = sapp_width(), fbH = sapp_height();
     const auto interfaceStart = std::chrono::steady_clock::now();
     // A dialog that opens and Play that starts take a drag over the scene away.
-    const bool dialog =
-        ImGui::GetTopMostPopupModal() != nullptr || (shell_ && shell_->ui().blocking_modal(0) != toolui::kNoNode);
+    const bool dialog = popup_open();
     const bool playing = play_ == PlayState::Playing;
     if ((dialog && !sceneDialog_) || (playing && !scenePlaying_)) sceneInput_.abandon();
     sceneDialog_ = dialog;
     scenePlaying_ = playing;
     sceneInput_.next(float(step.ui));
     if (sceneInput_.pending()) wake_in(0.0, "scene");
-    ui::new_frame(fbW, fbH, step.ui, dpi_, shell_ ? shell_->router().cursor(shell_->ui()) : std::nullopt);
+    std::optional<AppCursor> cursor = shell_ ? shell_->router().cursor(shell_->ui()) : std::nullopt;
+    if (!cursor) cursor = sceneCursor_;
+    ui::new_frame(fbW, fbH, step.ui, dpi_, cursor);
     ++uiFrame_;
     free_retired_textures();
     const bool overView = vpHovered_;
@@ -1936,7 +1909,7 @@ void Editor::on_frame(double dt) {
         echoAt_ = time_ + 2.1;
     }
 
-    // The window pass: the editor's UI (ImGui, its own GPU client) draws into it; the game's picture is a texture in the UI.
+    // The window pass: the editor's UI (its own GPU client) draws into it; the game's picture is a texture in the UI.
     const auto acquireStart = std::chrono::steady_clock::now();
     const std::chrono::duration<double, std::milli> built = acquireStart - interfaceStart;
     const GfxSwapchain swapchain = app_gfx_swapchain();
@@ -2419,7 +2392,7 @@ bool Editor::ai_blocks_play() {
 }
 
 bool Editor::typing() const {
-    return (ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput) || (shell_ && shell_->ui().text_input().wanted);
+    return shell_ && shell_->ui().text_input().wanted;
 }
 
 void Editor::play() {
@@ -2452,9 +2425,11 @@ void Editor::play() {
     run_.skipNext = true;
     engine_->set_paused(false);
     play_ = PlayState::Playing;
-    // Keys reach the game only while the viewport is focused: focus it now (draw_viewport), unless the user types elsewhere.
-    vpFocusNext_ = !typing();
-    if (vpFocusNext_ && shell_) shell_->keys_to_view();
+    // Keys reach the game only while the viewport is focused: focus it now, unless the user types elsewhere.
+    if (!typing() && shell_) {
+        shell_->show_window("###Viewport");
+        shell_->keys_to_view();
+    }
 }
 
 void Editor::pause() {
@@ -2893,7 +2868,6 @@ void Editor::open_screenshots_folder() {
 // ------------------------------------------------------------------------------------------
 // Layout and top-level UI
 void Editor::build_ui() {
-    ImGuiIO& io = ImGui::GetIO();
     poll_export();
     poll_devices();
     poll_phone();
@@ -2912,44 +2886,44 @@ void Editor::build_ui() {
     if (!engine_) welcome_keys();
 
     // F1 is Help, also while typing: it types nothing.
-    if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) open_help({});
+    const auto key = [this](toolui::UiKey k) { return sceneInput_.pressed(k); };
+    if (key(toolui::UiKey::F1)) open_help({});
 
     // Keyboard shortcuts (not while typing).
-    if (engine_ && !typing() && panelFieldReturning_ == 0) {
+    if (engine_ && !typing()) {
         // With the system menu bar (macOS) Cmd+S, Z and Shift+Z are key equivalents of its Save, Undo and Redo items: the menu takes
         // the key, and handling it here too would act twice.
-        const bool ctrl = io.KeyCtrl && !nativeMenu_;
-        if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) save_focused_document();
-        if (ctrl && shell_ && ImGui::IsKeyPressed(ImGuiKey_Comma, false)) open_interface_settings();
-        if (ctrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)) undo();
-        if ((ctrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) ||
-            (ctrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)))
-            redo();
+        const bool ctrl = sceneInput_.ctrl && !nativeMenu_;
+        const bool shift = sceneInput_.shift;
+        if (ctrl && key(toolui::UiKey::S)) save_focused_document();
+        if (ctrl && shell_ && key(toolui::UiKey::Comma)) open_interface_settings();
+        if (ctrl && !shift && key(toolui::UiKey::Z)) undo();
+        if ((ctrl && key(toolui::UiKey::Y)) || (ctrl && shift && key(toolui::UiKey::Z))) redo();
         // Copy, Cut and Paste of entities, while the Hierarchy or the Viewport has the keyboard (the other panels keep these keys).
         // The native menu on macOS binds none of them (it would take the key from the Animation panel too), so the key is
-        // always seen here, with Cmd as io.KeyCtrl.
-        if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && entity_clipboard_keys_active()) {
-            if (ImGui::IsKeyPressed(ImGuiKey_C, false)) entity_copy();
-            if (ImGui::IsKeyPressed(ImGuiKey_X, false)) entity_cut();
-            if (ImGui::IsKeyPressed(ImGuiKey_V, false)) entity_paste();
+        // always seen here, with Cmd as `ctrl`.
+        if (sceneInput_.ctrl && !shift && !sceneInput_.alt && entity_clipboard_keys_active()) {
+            if (key(toolui::UiKey::C)) entity_copy();
+            if (key(toolui::UiKey::X)) entity_cut();
+            if (key(toolui::UiKey::V)) entity_paste();
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
-            if (play_ == PlayState::Edit && io.KeyShift)
+        if (key(toolui::UiKey::F5)) {
+            if (play_ == PlayState::Edit && shift)
                 play_from_viewport_centre();  // Shift+F5: Play with the player at the surface in the middle of the viewport
             else if (play_ == PlayState::Edit)
                 play();
             else
                 stop();
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_F6, false)) {
+        if (key(toolui::UiKey::F6)) {
             if (play_ == PlayState::Playing)
                 pause();
             else
                 play();
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_F8, false)) timebar_step_back();
-        if (ImGui::IsKeyPressed(ImGuiKey_F10, false)) step_once();
-        if (ImGui::IsKeyPressed(ImGuiKey_F9, false)) mark_problem();
+        if (key(toolui::UiKey::F8)) timebar_step_back();
+        if (key(toolui::UiKey::F10)) step_once();
+        if (key(toolui::UiKey::F9)) mark_problem();
     }
 
     // The frame: the toolbar, the dock that says where each panel goes, the status line (shell.h).
@@ -2965,7 +2939,6 @@ void Editor::build_ui() {
             resetLayout_ = false;
         }
         shell_->sync(flags);
-        carry_panel_drag();
         const bool full = full_play();
         // Below the window's menu bar (macOS draws its own above the window).
         shell_->begin(sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f, menu_bar_height(),
@@ -3052,12 +3025,11 @@ void Editor::build_ui() {
         update_level_gen_section();
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
         if (pendingFocus_) {
-            if (shell_) shell_->show_window(pendingFocus_);
-            ImGui::SetWindowFocus(pendingFocus_);
+            if (shell_ && shell_->show_window(pendingFocus_) && shell_window_index(pendingFocus_) == 0)
+                shell_->keys_to_view();
             pendingFocus_ = nullptr;
         }
         if (shell_) {
-            shell_->after_panels();
             save_shell();
             for (std::size_t i = 0; i < kShellPanels; ++i) {
                 if (*flags[i] !=
@@ -3068,11 +3040,6 @@ void Editor::build_ui() {
             }
         }
     }
-    if (panelFieldReturning_ > 0) {
-        --panelFieldReturning_;
-        wake_in(0.0, "panels");
-    }
-
 }
 
 }  // namespace fa::editor

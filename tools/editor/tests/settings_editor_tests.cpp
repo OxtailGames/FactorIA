@@ -822,7 +822,9 @@ TEST_CASE("settings window: with no project it stands alone, its project pages g
 
     r.click("editor/alone/header/back");
     CHECK_FALSE(r.ed->showSettings_);
-    CHECK_FALSE(r.ed->shell_);
+    CHECK_FALSE(r.ed->welcome_settings_open());  // the toolkit's window stays: it is the start screen's
+    r.settle();
+    CHECK_FALSE(r.ui().find("editor/alone/header/back"));
 }
 
 TEST_CASE("settings window: on the start screen a draft not saved is asked about and holds off a project") {
@@ -852,7 +854,9 @@ TEST_CASE("settings window: on the start screen a draft not saved is asked about
     f.answer("tools:close-discard");
     r.settle();
     CHECK_FALSE(r.ed->has_unsaved_work());
-    CHECK_FALSE(r.ed->shell_);
+    CHECK_FALSE(r.ed->welcome_settings_open());
+    r.settle();
+    CHECK_FALSE(r.ui().find("editor/alone/header/back"));
     CHECK(f.bytes() == ToolsFile::kOne);
 }
 

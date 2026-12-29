@@ -5,7 +5,6 @@
 #include "fa/core/math.h"
 #include "fa/render/renderer.h"
 #include "fa/scene/world.h"
-#include "imgui.h"
 
 namespace fa::editor {
 

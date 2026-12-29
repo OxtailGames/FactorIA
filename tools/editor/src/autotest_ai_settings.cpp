@@ -22,7 +22,6 @@
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 
 namespace fa::editor {
 

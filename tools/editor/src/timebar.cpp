@@ -131,6 +131,19 @@ void Editor::timebar_keep_moment() {
 // ------------------------------------------------------------------------------------------
 // Declaring
 
+const TimebarModel::Figures& Editor::timebar_figures() {
+    const std::vector<TimebarMark>& marks = timebar_.marks();
+    TimebarModel::Figures& out = timebarFigures_;
+    bool same = out.moments.size() == marks.size();
+    for (std::size_t i = 0; same && i < marks.size(); ++i) same = out.moments[i].first == marks[i].name;
+    if (play_ == PlayState::Playing && same && timebarFiguresAt_ >= 0.0 && time_ - timebarFiguresAt_ < 0.1) return out;
+    timebarFiguresAt_ = time_;
+    out.reach = timebar_.reach_text();
+    out.moments.resize(marks.size());
+    for (std::size_t i = 0; i < marks.size(); ++i) out.moments[i] = {marks[i].name, timebar_.when(marks[i].step)};
+    return out;
+}
+
 void Editor::declare_timebar_slider(toolui::Ui& ui, float width) {
     const std::string& why = timebar_.why();
     if (!timebar_.draggable() || (!why.empty() && play_ == PlayState::Playing)) {
@@ -232,7 +245,7 @@ void Editor::declare_timebar_slider(toolui::Ui& ui, float width) {
     bar.value = timebar_.when(timebar_.now());
     // The words are made only for the pointer over the bar: the bar is built at every frame of a game.
     if (response.hovered)
-        bar.tooltip = toolui::literal_text(why + (why.empty() ? "" : "\n") + timebar_.reach_text() +
+        bar.tooltip = toolui::literal_text(why + (why.empty() ? "" : "\n") + timebar_figures().reach +
                                            "\nDrag to take the game back (F8: one step).");
     bar.input.drag = bar.input.focus = bar.input.arrows = bar.input.presses = true;
     bar.input.keepsKeyboard = true;  // a press on it or on a mark gives it the arrows
@@ -267,7 +280,7 @@ void Editor::declare_timebar_slider(toolui::Ui& ui, float width) {
         point.role = toolui::Role::Button;
         point.name = toolui::literal_text(m.name);
         if (mark.hovered)
-            point.tooltip = toolui::literal_text(m.name + " (" + timebar_.when(m.step) +
+            point.tooltip = toolui::literal_text(m.name + " (" + timebar_figures().moments[i].second +
                                                  ")\nClick to go there; right click to rename or forget it.");
         point.input.click = point.input.focus = point.input.context = true;
         // A moment at the step on screen sits on the knob: only its upper part takes the pointer, the knob still drags.
@@ -333,8 +346,13 @@ void Editor::declare_timebar_mark_row(toolui::Ui& ui, const TimebarMark& m, std:
         }
     } else {
         toolui::LabelProps says;
-        says.text = toolui::literal_text(
-            m.name + "  (" + (m.otherRun ? std::string("another run of events") : timebar_.when(m.step)) + ")");
+        const TimebarModel::Figures& figures = timebar_figures();
+        const bool said = index < figures.moments.size() && figures.moments[index].first == m.name;
+        says.text = toolui::literal_text(m.name + "  (" +
+                                         (m.otherRun ? std::string("another run of events")
+                                          : said     ? figures.moments[index].second
+                                                     : timebar_.when(m.step)) +
+                                         ")");
         says.layout.grow = 1.0f;
         toolui::label(ui, "says", says);
         if (press("go", "editor.app.time.go"_k, tag + "go:" + m.name)) {
@@ -371,7 +389,7 @@ void Editor::declare_timebar_popup(toolui::Ui& ui, const std::string& anchor, bo
     props.anchor = anchor;
     props.layout.width = 420.0f;
     props.layout.gap = toolui::Space::X4;
-    const toolui::PopoverResult open = toolui::popover_begin(ui, "moments", props);
+    const toolui::PopoverResult open = toolui::popover_begin(ui, "list", props);  // (not the button's key)
     if (open.node != toolui::kNoNode) {
         const auto note = [&ui](std::string_view key, const toolui::Text& text) {
             toolui::LabelProps says;
@@ -407,7 +425,7 @@ void Editor::declare_timebar_popup(toolui::Ui& ui, const std::string& anchor, bo
             ui.close();
         }
         if (!timebar_.why().empty()) note("why", toolui::literal_text(timebar_.why()));
-        if (timebar_.kept()) note("reach", toolui::literal_text(timebar_.reach_text()));
+        if (timebar_.kept()) note("reach", toolui::literal_text(timebar_figures().reach));
 
         title("kept-title", "editor.app.time.kept"_k);
         const std::vector<TimebarMark> marks = timebar_.marks();  // a row may forget one
@@ -499,7 +517,7 @@ void Editor::declare_timebar(toolui::Ui& ui) {
     if (compact) {
         opener("open", "editor.app.time.open"_k,
                toolui::literal_text("Take the running game back (F8: one step)\n" +
-                                    (timebar_.why().empty() ? timebar_.reach_text() : timebar_.why())),
+                                    (timebar_.why().empty() ? timebar_figures().reach : timebar_.why())),
                "toolbar:timebar");
     } else {
         toolui::ButtonProps keep;
@@ -534,7 +552,8 @@ void Editor::declare_timebar(toolui::Ui& ui) {
             props.at = Rect{timebarMenuAt_.x, timebarMenuAt_.y, 0.0f, 0.0f};
             props.layout.width = 420.0f;
             const toolui::PopoverResult open = toolui::popover_begin(ui, "mark-menu", props);
-            if (open.node != toolui::kNoNode) declare_timebar_mark_row(ui, mark, 0, true);
+            if (open.node != toolui::kNoNode)
+                declare_timebar_mark_row(ui, mark, static_cast<std::size_t>(it - marks.begin()), true);
             toolui::popover_end(ui, open);
             if (open.closed) timebarMenu_.clear(), ui.invalidate();
         }

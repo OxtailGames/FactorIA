@@ -17,7 +17,6 @@
 
 #include "brush_view.h"
 #include "editor_internal.h"
-#include "imgui_internal.h"
 
 namespace fa::editor {
 

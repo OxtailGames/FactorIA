@@ -32,7 +32,6 @@
 #include "fa/tooling/qr.h"
 #include "settings_dock.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -329,9 +328,9 @@ void Editor::at_section_P(AtScript& at) {
         at_check(!world().find("RevertCoin").is_null(), "...as ONE Ctrl+Z step");
     });
     // The viewport as it was when the run started, over the one of now.
-    const auto tap = [step](ImGuiKey key) {
-        step(1, [key] { ImGui::GetIO().AddKeyEvent(key, true); });
-        step(2, [key] { ImGui::GetIO().AddKeyEvent(key, false); });
+    const auto tap = [this, step](int key) {
+        step(1, [this, key] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, key); });
+        step(2, [this, key] { inject_key(SAPP_EVENTTYPE_KEY_UP, key); });
     };
     const auto camera = std::make_shared<std::string>();
     scroll_to("ai:change:compare", "AI Assistant", 6);
@@ -343,9 +342,9 @@ void Editor::at_section_P(AtScript& at) {
     click("ai:change:compare");
     step(4, [this] { at_check(!aiCompare_.shown().empty(), "Compare puts the picture of before over the viewport"); });
     snap("editor_ai_compare.png");
-    tap(ImGuiKey_LeftArrow);
+    tap(SAPP_KEYCODE_LEFT);
     step(2, [this] { at_check(aiCompare_.split() < 0.5f, "an arrow moves the line"); });
-    tap(ImGuiKey_Escape);
+    tap(SAPP_KEYCODE_ESCAPE);
     step(3, [this, camera] {
         at_check(aiCompare_.shown().empty(), "Escape closes the comparison");
         at_check(*camera == viewCam_.camera.to_json().dump() + (viewCam_.free ? " free" : " game"),
@@ -711,7 +710,7 @@ void Editor::at_section_U(AtScript& at) {
     // ------------------------------------------------------------------------------------ U. Layout kept
     // A layout the user changed (a panel floated, a tab moved to another dock, a column made wider) is in the layout file when the
     // editor goes down, and comes back when a project opens again: straight away, and after a visit to the welcome screen (which
-    // has its own ImGui context). The layout file is the autotest's own.
+    // is another interface). The layout file is the autotest's own.
     {
         auto reopen_wait = [this](bool viaWelcome) {
             const std::string dir = projectDir_;

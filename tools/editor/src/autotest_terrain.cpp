@@ -14,8 +14,6 @@
 #include "editor_internal.h"
 #include "fa/core/fs.h"
 #include "fa/scene/terrain.h"
-#include "imgui.h"
-#include "imgui_internal.h"
 #include "sokol_app.h"
 
 namespace fa::editor {

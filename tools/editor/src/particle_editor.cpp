@@ -6,7 +6,6 @@
 
 #include "editor_internal.h"
 #include "fa/core/strings.h"
-#include "imgui.h"  // the time of the frame
 
 namespace fa::editor {
 
@@ -202,7 +201,7 @@ void Editor::update_particle_panel() {
         m.set_status("The file changed on disk and was read again.");
         wake_in(0.0, "particle");
     }
-    if (particle_tick(u.play, m, *u.preview, double(ImGui::GetIO().DeltaTime))) wake_in(0.0, "particle");
+    if (particle_tick(u.play, m, *u.preview, ui_dt())) wake_in(0.0, "particle");
 }
 
 Vec2 Editor::particle_time_pos(double seconds, double yFraction) const {

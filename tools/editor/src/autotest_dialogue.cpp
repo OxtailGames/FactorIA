@@ -7,7 +7,6 @@
 #include "autotest_common.h"
 #include "dialogue_panel.h"
 #include "editor_internal.h"
-#include "imgui_internal.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -526,9 +525,6 @@ void Editor::at_section_D3(AtScript& at) {
     // ---- clean up: the panel closes, its file and the two files are gone
     step(2, [this, project_file, rel] {
         shell_->layout().restore();  // maximized above: the sections after this one need the viewport in sight
-        // Keys were used above, so Dear ImGui shows its keyboard cursor; while it does, a window that appears takes the
-        // hover from under a still mouse, and the next section's first grab would not count as over the viewport.
-        ImGui::SetNavCursorVisible(false);
         showDialogue_ = false;
         dialogue_ = DialogueUi{};
         std::error_code ec;

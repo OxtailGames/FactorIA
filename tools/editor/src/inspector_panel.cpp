@@ -1158,4 +1158,27 @@ void Editor::inspector_prefab_edit(const std::string& command, const std::string
     }
 }
 
+const Editor::MaterialInfoEntry& Editor::material_info_for(const std::string& path) {
+    MaterialInfoEntry& entry = materialInfo_[path];
+    if (entry.checkedAt + 0.5 < time_) {
+        entry.checkedAt = time_;
+        const std::int64_t mtime = fs::modified_time(path);
+        if (mtime != entry.mtime || !entry.error.empty()) {
+            entry.mtime = mtime;
+            entry.error.clear();
+            entry.info = Json();
+            if (!engine_ || !engine_->commands().info("material.info")) {
+                entry.error = "This build has no material.info command.";
+            } else {
+                CommandResult r = engine_->commands().call("material.info", Json::object({{"material", path}}));
+                if (r.ok)
+                    entry.info = r.result;
+                else
+                    entry.error = command_error_text(r.error);
+            }
+        }
+    }
+    return entry;
+}
+
 }  // namespace fa::editor

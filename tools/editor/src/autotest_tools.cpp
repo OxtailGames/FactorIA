@@ -30,7 +30,6 @@
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -162,7 +161,6 @@ void Editor::at_build_tools_script() {
         step(2, [this, at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at()); });
         struct Wheel {
             float dy, lastY = -1e9f;
-            bool lastOfWidget = false;
             int stuck = 0;
         };
         auto wheel = std::make_shared<Wheel>(Wheel{dy});
@@ -171,16 +169,10 @@ void Editor::at_build_tools_script() {
                 const std::string name = nameOf();
                 auto it = atWidgets_.find(name);
                 if (at_shown(name) && it != atWidgets_.end() && it->second.y < maxY && it->second.y > minY) return;
-                // Whether the wheel still moves anything: the widget's y while it is drawn, else the scroll of the window
-                // being wheeled (a widget scrolled out of a child window is not drawn at all, so its y never changes).
-                const bool ofWidget = it != atWidgets_.end() && at_visible(name);
-                const ImGuiContext& g = *ImGui::GetCurrentContext();
-                const ImGuiWindow* wheeled = g.WheelingWindow ? g.WheelingWindow : g.HoveredWindow;
-                if (ofWidget || wheeled) {
-                    const float y = ofWidget ? it->second.y : wheeled->Scroll.y;
-                    wheel->stuck = ofWidget == wheel->lastOfWidget && y == wheel->lastY ? wheel->stuck + 1 : 0;
-                    wheel->lastY = y;
-                    wheel->lastOfWidget = ofWidget;
+                // Whether the wheel still moves anything: the widget's y while it is drawn.
+                if (it != atWidgets_.end() && at_visible(name)) {
+                    wheel->stuck = it->second.y == wheel->lastY ? wheel->stuck + 1 : 0;
+                    wheel->lastY = it->second.y;
                     if (wheel->stuck == 2) wheel->dy = -wheel->dy;
                 }
                 const Vec2 where = at();
@@ -198,12 +190,9 @@ void Editor::at_build_tools_script() {
     // The visible middle of a window, wherever this display put it: where the wheel goes to scroll that window. A widget
     // below the fold of a small display (the macOS runner's 1024x642) needs it before a click.
     auto window_middle = [this](const char* window) {
-        std::optional<Rect> w = at_panel_rect(window);
-        if (!w)  // not a panel of the dock: a window of its own
-            if (const ImGuiWindow* loose = ImGui::FindWindowByName(window))
-                w = Rect{loose->Pos.x, loose->Pos.y, loose->Size.x, loose->Size.y};
+        const std::optional<Rect> w = at_panel_rect(window);
         if (!w) return Vec2{500, 300};
-        const ImVec2 d = ImGui::GetIO().DisplaySize;
+        const Vec2 d{float(sapp_width()) / dpi_, float(sapp_height()) / dpi_};
         const float top = std::max(w->y, 0.0f), bottom = std::min(w->y + w->h, d.y - 24.0f);
         return Vec2{std::clamp(w->x + w->w * 0.5f, 0.0f, d.x), (top + bottom) * 0.5f};
     };

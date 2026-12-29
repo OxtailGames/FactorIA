@@ -1,6 +1,5 @@
 // The start screen (no project open), and Settings and Help there: what needs no project, alone in the window.
 #include "editor_internal.h"
-#include "imgui.h"
 #include "settings_dock.h"
 #include "sokol_app.h"
 
@@ -106,10 +105,9 @@ void Editor::leave_welcome_settings() {
 
 // Cmd/Ctrl+, and Cmd/Ctrl+K on the start screen (with the window open the field takes Cmd/Ctrl+K itself).
 void Editor::welcome_keys() {
-    const ImGuiIO& io = ImGui::GetIO();
-    if (!io.KeyCtrl || io.KeyShift || io.KeyAlt) return;
-    if (!nativeMenu_ && ImGui::IsKeyPressed(ImGuiKey_Comma, false)) open_interface_settings();
-    if (!welcome_settings_open() && ImGui::IsKeyPressed(ImGuiKey_K, false)) {
+    if (!sceneInput_.ctrl || sceneInput_.shift || sceneInput_.alt) return;
+    if (!nativeMenu_ && sceneInput_.pressed(toolui::UiKey::Comma)) open_interface_settings();
+    if (!welcome_settings_open() && sceneInput_.pressed(toolui::UiKey::K)) {
         welcomeAsk_ = true;
         open_welcome_settings();
     }

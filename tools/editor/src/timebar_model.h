@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fa/core/json.h"
@@ -47,6 +48,10 @@ struct TimebarRequest {
 
 class TimebarModel {
 public:
+    struct Figures {
+        std::string reach;                                          // reach_text()
+        std::vector<std::pair<std::string, std::string>> moments;  // name and when() of each mark
+    };
     // A new play session: nothing asked, nothing edited.
     void reset();
     // The engine's play.snapshots answer (Engine::rewind_status) of this frame.

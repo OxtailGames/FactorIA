@@ -437,7 +437,7 @@ void Editor::track_dialogue() {
         atWidgetFrame_[name] = uiFrame_;
         atWidgetEnabled_[name] = graph->enabled;
         atWidgetShown_[name] = true;
-        agent_record(name, Vec2{at.x - 4, at.y - 4}, Vec2{at.x + 4, at.y + 4}, graph->enabled, true);
+        agent_record(name, Vec2{at.x - 4, at.y - 4}, Vec2{at.x + 4, at.y + 4}, graph->enabled, true, graph->id);
         if (++recorded >= 200) break;
     }
 }

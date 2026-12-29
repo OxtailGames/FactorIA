@@ -1,6 +1,6 @@
-// The table of the editor's panels and windows in docs/design/TOOLUI.md: which the toolkit draws, which are still
-// ImGui's, and where each goes. It is generated here from the dock's panels, from the sources and from the list below, so
-// that a window that comes, goes or is ported changes the document too.
+// The table of the editor's panels and windows in docs/design/TOOLUI.md: how each is drawn and where it goes. It is
+// generated here from the dock's panels and from the list below, so that a panel or window that comes or goes changes
+// the document too.
 #include <doctest.h>
 
 #include <filesystem>
@@ -93,31 +93,10 @@ const Loose kLoose[] = {
     {"World Map", "world_map_section.cpp", "toolkit view", "right panel, with the selection"},
 };
 
-// How many times each file calls ImGui::Begin: the windows above, the notices, the time bar, the shell's panels. A new call is a window to put in the list.
-const std::map<std::string, int> kBegins = {
-    {"dialogs.cpp", 3},       // the project dialog, toasts, the update notice
-    {"shell.cpp", 1},         // Shell::begin_panel: every panel of the dock
-    {"shell_editor.cpp", 1},  // the time bar of the viewport
-};
-
 }  // namespace
 
 TEST_CASE("editor: docs/design/TOOLUI.md lists every panel and window as they are") {
     const std::filesystem::path sources = fs::path_from_utf8(FA_REPO_ROOT) / "tools/editor/src";
-    std::map<std::string, int> begins;
-    std::string all;
-    for (const auto& entry : std::filesystem::directory_iterator(sources)) {
-        const std::string name = fs::path_to_utf8(entry.path().filename());
-        if (entry.path().extension() != ".cpp" || name.rfind("autotest", 0) == 0) continue;
-        const std::string text = source_text(entry.path());
-        for (std::size_t at = text.find("ImGui::Begin("); at != std::string::npos;
-             at = text.find("ImGui::Begin(", at + 1))
-            ++begins[name];
-        all += text;
-    }
-    REQUIRE(all.size() > 100000);
-    CHECK_MESSAGE(begins == kBegins, "a window of ImGui's came or went: update kLoose and kBegins here and the table");
-
     std::string table = "| Panel or window | Drawn today as | Its place |\n|---|---|---|\n";
     int kept = 0, joined = 0, toolkit = 0;
     const auto row = [&](std::string_view name, std::string_view today, std::string_view place) {
@@ -134,8 +113,7 @@ TEST_CASE("editor: docs/design/TOOLUI.md lists every panel and window as they ar
     for (const ShellPanel& panel : shell_panels()) {
         const auto place = kPanelPlaces.find(panel.id);
         REQUIRE_MESSAGE(place != kPanelPlaces.end(), "the panel " << panel.id << " has no place in kPanelPlaces");
-        const bool imgui = all.find("begin_panel(\"" + std::string(panel.id) + "\"") != std::string::npos;
-        row(panel.name, imgui ? "ImGui panel" : "toolkit panel", place->second);
+        row(panel.name, "toolkit panel", place->second);
     }
     CHECK(kPanelPlaces.size() == shell_panels().size());
     for (const Loose& window : kLoose) {

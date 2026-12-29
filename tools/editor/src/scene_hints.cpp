@@ -88,7 +88,7 @@ void Editor::declare_scene_popups() {
     }
 
     const SceneTip& tip = sceneTip_;
-    if (!tip.shown || tip.text.empty() || here.open || vpImageFrame_ + 1 < uiFrame_) return;
+    if (!tip.shown || tip.text.empty() || here.open || vpDrawnFrame_ + 1 < uiFrame_) return;
     toolui::Overlay where;
     where.rect = Rect{tip.at.x * scale, tip.at.y * scale, 1.0f, 18.0f * scale};  // under the pointer's arrow
     where.offset = toolui::Space::X4;

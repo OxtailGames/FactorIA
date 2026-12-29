@@ -281,13 +281,6 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
     return r;
 }
 
-void draw_play_banner(const Editor& ed) {
-    if (ed.play_state() == PlayState::Edit) return;
-    ImGui::PushStyleColor(ImGuiCol_Text, kStatusWarn);
-    ImGui::TextWrapped("Game running: edits change the running game and are lost on Stop.");
-    ImGui::PopStyleColor();
-}
-
 void Editor::hierarchy_spawn(const std::string& parentId, const std::string& name, const Json& components) {
     Json args = Json::object({{"name", name}});
     if (!components.empty()) args["components"] = components;
@@ -695,8 +688,6 @@ void Editor::declare_hierarchy_panel() {
 
     const std::string& focus = ui.focus();
     if (focus.compare(0, area.size(), area) == 0) {
-        // No window of ImGui keeps the keyboard with it, so that its keys (Delete, the gizmo's) are not two panels'.
-        if (hierFocusFrame_ == 0 || hierFocusFrame_ + 1 < uiFrame_) ImGui::SetWindowFocus(nullptr);
         hierFocusFrame_ = uiFrame_;
     }
 }

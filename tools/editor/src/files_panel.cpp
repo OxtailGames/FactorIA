@@ -5,7 +5,7 @@
 // (file_thumbnails.h).
 //
 // Actions, all through the commands the AI uses: dragging a file onto an Inspector asset field sets that field and a
-// prefab onto the Viewport spawns it (shell_editor.cpp hands the drag to the ImGui panels); a double click opens it;
+// prefab onto the Viewport spawns it (viewport_drop); a double click opens it;
 // the right-click menu reveals it, copies its path, renames it, regenerates it, runs an art action on it
 // (files_actions.cpp) or deletes it (fs.delete, after a confirmation). F2 and "Rename" edit a name in place, and files
 // and folders dragged onto a folder of the tree move there: both are assets.move (files_move.cpp).
@@ -779,8 +779,6 @@ void Editor::declare_files_panel() {
     }
 
     if (ui.focus().starts_with(area)) {
-        // No window of ImGui keeps the keyboard with it, so that its keys (Delete, the gizmo's) are not two panels'.
-        if (filesFocusFrame_ == 0 || filesFocusFrame_ + 1 < uiFrame_) ImGui::SetWindowFocus(nullptr);
         filesFocusFrame_ = uiFrame_;
     }
     panel.thumbs.end_build();                  // tiles that no longer show (a grid left out, a folder left) let go
@@ -807,7 +805,7 @@ std::vector<menus::Item> Editor::file_menu_items(const std::string& path) {
         const std::string err = reveal_in_file_manager(projectDir_ + "/" + path);
         if (!err.empty()) notify(err, 1);
     }));
-    out.push_back(files_item("proj:ctx:copy", "Copy path", [path] { ImGui::SetClipboardText(path.c_str()); }));
+    out.push_back(files_item("proj:ctx:copy", "Copy path", [path] { clipboard_set_text(path.c_str()); }));
     if (f && !(pb.byMeaning && !trim(pb.query.search).empty())) out.push_back(rename_menu_item(path, false));
     if (const AssetRecipeStatus* recipe = recipe_of_file(pb.listing, path)) {
         menus::Item again = files_item("proj:ctx:regenerate", "Regenerate",
@@ -1086,50 +1084,56 @@ void Editor::track_files() {
     at_track_menu(panel.menu);
 }
 
-// A file dragged over the Viewport (viewport.cpp calls this right after the viewport's hit item; `design` is the mouse in
-// design pixels). A prefab dropped here becomes an entity with scene.spawn {prefab, position} and a geometry cache
-// (.fageo) an entity with a GeometryCache that plays it: in 2D at the world point under the mouse on the z = 0 plane, in
-// 3D where the mouse ray meets the ground (y = 0), else 10 units in front of the camera. It is selected. Other file
-// types are refused (the tooltip says so).
-void Editor::viewport_accept_drop(Renderer& r, Vec2 design) {
-    if (!ImGui::BeginDragDropTarget()) return;
-    const ImGuiPayload* live = ImGui::GetDragDropPayload();
-    if (live && live->IsDataType(kAssetPayload) && live->Data) {
-        const std::string path(static_cast<const char*>(live->Data));
-        const std::string type = asset_type_of(path);
-        if (type != "prefab" && type != "geometryCache") {
-            ImGui::SetTooltip(
-                "Only prefabs (.prefab.json) and geometry caches (.fageo) can be dropped on the Viewport");
-        } else if (const ImGuiPayload* got = ImGui::AcceptDragDropPayload(kAssetPayload)) {
-            (void)got;
-            Json pos;
-            if (view_is_flat()) {
-                const Vec3 wp = r.view_screen_to_world(design, 0.0f);
-                pos = Json::array({wp.x, wp.y});
-            } else {
-                Vec3 o, d;
-                r.view_screen_ray(design, o, d);
-                const Vec3 wp = drop_point_3d(o, d);
-                pos = Json::array({wp.x, wp.y, wp.z});
-            }
-            Json args = Json::object({{"prefab", path}, {"position", pos}});
-            if (type == "geometryCache") {
-                const std::size_t slash = path.find_last_of('/');
-                const std::string file = slash == std::string::npos ? path : path.substr(slash + 1);
-                args =
-                    Json::object({{"name", file.substr(0, file.find_last_of('.'))},
-                                  {"position", pos},
-                                  {"components", Json::object({{"GeometryCache", Json::object({{"cache", path}})}})}});
-            }
-            std::string err;
-            CommandResult res = edit_command("proj:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
-            if (!res.ok)
-                notify("Could not spawn " + path + ": " + err, 2);
-            else
-                select_id(res.result.value("id", std::string()));
-        }
+// A file dragged over the view (declare_scene_room calls this as the view's room is declared). A prefab dropped there
+// becomes an entity with scene.spawn {prefab, position} and a geometry cache (.fageo) an entity with a GeometryCache that
+// plays it: in 2D at the world point under the mouse on the z = 0 plane, in 3D where the mouse ray meets the ground
+// (y = 0), else 10 units in front of the camera. It is selected. Other file types are refused (the pointer says so).
+void Editor::viewport_drop(toolui::Ui& ui, const toolui::DropHover& over) {
+    using toolui::operator""_k;
+    if (over.data->kind != "asset" || !over.data->data.is_string() || !engine_) return;
+    Renderer* r = engine_->renderer();
+    const float scale = dpi_ > 0.0f ? dpi_ : 1.0f;
+    const Vec2 at{over.pointer.x / scale - vpImageMin_.x, over.pointer.y / scale - vpImageMin_.y};
+    // Only the picture of the game takes it: not the bands around it, a comparison or Play in the whole window.
+    if (!r || vpImageFrame_ + 1 < uiFrame_ || at.x < 0.0f || at.y < 0.0f || at.x >= vpImageSize_.x ||
+        at.y >= vpImageSize_.y) {
+        ui.drop_verdict(toolui::drop_refuse());
+        return;
     }
-    ImGui::EndDragDropTarget();
+    const std::string path = over.data->data.get<std::string>();
+    const std::string type = asset_type_of(path);
+    if (type != "prefab" && type != "geometryCache") {
+        ui.drop_verdict(toolui::drop_refuse("editor.view.dropOnly"_k));
+        return;
+    }
+    ui.drop_verdict(toolui::drop_accept());
+    if (!over.dropped) return;
+    const Vec2 design{at.x / vpImageSize_.x * float(r->target_width()),
+                      at.y / vpImageSize_.y * float(r->target_height())};
+    Json pos;
+    if (view_is_flat()) {
+        const Vec3 wp = r->view_screen_to_world(design, 0.0f);
+        pos = Json::array({wp.x, wp.y});
+    } else {
+        Vec3 o, d;
+        r->view_screen_ray(design, o, d);
+        const Vec3 wp = drop_point_3d(o, d);
+        pos = Json::array({wp.x, wp.y, wp.z});
+    }
+    Json args = Json::object({{"prefab", path}, {"position", pos}});
+    if (type == "geometryCache") {
+        const std::size_t slash = path.find_last_of('/');
+        const std::string file = slash == std::string::npos ? path : path.substr(slash + 1);
+        args = Json::object({{"name", file.substr(0, file.find_last_of('.'))},
+                             {"position", pos},
+                             {"components", Json::object({{"GeometryCache", Json::object({{"cache", path}})}})}});
+    }
+    std::string err;
+    CommandResult res = edit_command("proj:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
+    if (!res.ok)
+        notify("Could not spawn " + path + ": " + err, 2);
+    else
+        select_id(res.result.value("id", std::string()));
 }
 
 // What the registry of kinds says opens a file; false when nothing does.

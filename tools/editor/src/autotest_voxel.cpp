@@ -13,8 +13,6 @@
 #include "autotest_common.h"
 #include "editor_internal.h"
 #include "fa/scene/voxel_doc.h"
-#include "imgui.h"
-#include "imgui_internal.h"
 #include "sokol_app.h"
 #include "voxel_panel.h"
 

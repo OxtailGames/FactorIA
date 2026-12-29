@@ -260,7 +260,7 @@ void Editor::level_guides_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 
                 }
             }
             // a scene that skipped a mesh it could not load is collected again, at most every 120 frames
-            const int frame = ImGui::GetFrameCount();
+            const std::uint64_t frame = uiFrame_;
             const bool retry = u.guideSceneValid && u.guideScene.skipped && frame - u.guideSceneRetry >= 120;
             if (!u.guideSceneValid || u.guideSceneKey != key || retry) {
                 u.guideScene = collect_surface_scene(world(), lg);

@@ -30,7 +30,6 @@
 #include "fa/tooling/qr.h"
 #include "log_views.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -363,7 +362,7 @@ void Editor::at_section_C(AtScript& at) {
     step(1, [this] { select_id("test_hud_text"); });
     snap("editor_select_hud.png");
     // M109: in a perspective view a Sprite with a Billboard is the quad the renderer draws for the camera, picked and outlined
-    // as that quad. The outline is an ImGui draw list that cannot be read back, so the check is the pick against the real
+    // as that quad. The outline is drawn over the picture and cannot be read back, so the check is the pick against the real
     // renderer's camera (the same quad the outline uses) and a screenshot of the selected billboard.
     step(2, [this] {
         World& w = world();
@@ -471,8 +470,7 @@ void Editor::at_section_D(AtScript& at) {
 void Editor::at_section_E(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     // ------------------------------------------------------------------------- E. Ctrl+V into the AI Assistant input
-    // sokol_app sends the V key and then CLIPBOARD_PASTED. The toolkit pastes on the first, ImGui on the second, and a box
-    // takes the text once.
+    // sokol_app sends the V key and then CLIPBOARD_PASTED: a box takes the text once.
     static const char* kPasted = "A 3D tower game.\nThree levels.";
     click("ai:input");
     step(4, [this] {

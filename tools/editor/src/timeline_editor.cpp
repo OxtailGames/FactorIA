@@ -7,7 +7,6 @@
 
 #include "editor_internal.h"
 #include "fa/core/strings.h"
-#include "imgui.h"
 #include "timeline_panel.h"
 
 namespace fa::editor {
@@ -396,7 +395,7 @@ void Editor::update_timeline_panel() {
     if (p.playing && doc) {
         wake_in(0.0, "timeline");
         const double before = p.playhead;
-        const double dt = double(ImGui::GetIO().DeltaTime);
+        const double dt = ui_dt();
         const bool loops = timeline_loops();
         double t = before + dt;
         if (t >= doc->duration) {
@@ -455,7 +454,7 @@ void Editor::track_timeline() {
         atWidgetFrame_[name] = uiFrame_;
         atWidgetEnabled_[name] = tracks->enabled;
         atWidgetShown_[name] = shown;
-        agent_record(name, Vec2{at.x - 4, at.y - 4}, Vec2{at.x + 4, at.y + 4}, tracks->enabled, shown);
+        agent_record(name, Vec2{at.x - 4, at.y - 4}, Vec2{at.x + 4, at.y + 4}, tracks->enabled, shown, panel.tracks_id());
         ++recorded;
     };
     if (const auto ruler = panel.time_px(ui, 0.0, -1)) put("tl:ruler", Vec2{(left + area.x + area.w) * 0.5f, ruler->y});

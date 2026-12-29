@@ -115,7 +115,7 @@ void Editor::at_section_M7(AtScript& at) {
                  "Edit opens the entry's text in place");
     });
     type(
-        " black");  // the box has the keyboard focus: an active ImGui input keeps its own copy of the text, so the test types
+        " black");  // the box has the keyboard focus: an active field keeps its own copy of the text, so the test types
     wait_until([this] { return settings_dock().memory.editText.find("black") != std::string::npos; },
                "the typed word in the edit box");
     wait_until([this] { return at_visible("mem:edit:save:mem-1"); }, "Save");

@@ -10,7 +10,6 @@
 #include "fa/core/jobs.h"
 #include "fa/tooling/feedback_share.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 
 namespace fa::editor::at_support {
 

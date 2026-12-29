@@ -50,6 +50,8 @@ public:
         return went_[i] || (repeat && again_[i]);
     }
     bool key_down(toolui::UiKey key) const { return keys_[std::size_t(key)]; }
+    // A button, a key or a modifier is down.
+    bool any_held() const { return down[0] || down[1] || down[2] || keys_.any() || ctrl || shift || alt || super; }
     // A drag under way is to be given up: Escape, or abandon().
     bool cancelled() const { return abandoned || pressed(toolui::UiKey::Escape); }
 

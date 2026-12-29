@@ -25,7 +25,6 @@
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -381,7 +380,7 @@ void Editor::at_section_L(AtScript& at) {
             step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name), 1); });
             step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name), 1); });
         };
-        // Drag `from` over `to` and let go: ImGui's drag and drop needs the mouse to travel with the button held.
+        // Drag `from` over `to` and let go: a drag starts only once the mouse has travelled with the button held.
         auto drag = [this, &step](const std::string& from, const std::string& to) {
             auto start = std::make_shared<Vec2>();
             step(2, [this, from, start] {
@@ -1081,7 +1080,7 @@ void Editor::at_section_M(AtScript& at) {
         auto ctrl = [this, &step](bool down) {
             step(2, [this, down] {
 #if defined(__APPLE__)
-                // Dear ImGui swaps Cmd and Ctrl on macOS (io.KeyCtrl is Cmd): the key a Mac user holds to snap is Cmd.
+                // The scene's tools read Cmd as Ctrl on macOS: the key a Mac user holds to snap is Cmd.
                 atMods_ = down ? SAPP_MODIFIER_SUPER : 0;
                 inject_key(down ? SAPP_EVENTTYPE_KEY_DOWN : SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_SUPER);
 #else
@@ -1592,7 +1591,7 @@ void Editor::at_section_N(AtScript& at) {
                 atWaitUntil_ = cond;
             });
         };
-        // Drag a tile (or any tracked widget) to a point: the mouse travels with the button held, as ImGui's drag and drop needs.
+        // Drag a tile (or any tracked widget) to a point: the mouse travels with the button held, as a drag needs.
         auto drag_to = [this, &step, bz](const std::string& from, std::function<Vec2()> target) {
             step(2, [this, from, bz] {
                 bz->from = at_widget(from);
@@ -1615,7 +1614,7 @@ void Editor::at_section_N(AtScript& at) {
         auto ctrl_z = [this, &step] {
             step(2, [this] {
 #if defined(__APPLE__)
-                atMods_ = SAPP_MODIFIER_SUPER;  // Dear ImGui swaps Cmd and Ctrl on macOS
+                atMods_ = SAPP_MODIFIER_SUPER;  // Cmd is Ctrl to the scene's tools on macOS
                 inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_LEFT_SUPER);
 #else
                 atMods_ = SAPP_MODIFIER_CTRL;
@@ -1825,8 +1824,7 @@ void Editor::at_section_N(AtScript& at) {
         snap("editor_project_menu.png");
         click_widget("proj:ctx:copy");
         step(4, [this] {
-            at_check(std::string(ImGui::GetClipboardText() ? ImGui::GetClipboardText() : "") ==
-                         "assets/autotest_trash.txt",
+            at_check(std::string(clipboard_get_text()) == "assets/autotest_trash.txt",
                      "Copy path puts the project-relative path on the clipboard");
         });
         right_click_widget("proj:file:assets/autotest_trash.txt");
@@ -1944,7 +1942,7 @@ void Editor::at_section_M4(AtScript& at) {
             step(2, [this, shift, down] {
 #if defined(__APPLE__)
                 const int mod =
-                    shift ? SAPP_MODIFIER_SHIFT : SAPP_MODIFIER_SUPER;  // Dear ImGui swaps Cmd and Ctrl on macOS
+                    shift ? SAPP_MODIFIER_SHIFT : SAPP_MODIFIER_SUPER;  // Cmd is Ctrl to the scene's tools on macOS
                 const int key = shift ? SAPP_KEYCODE_LEFT_SHIFT : SAPP_KEYCODE_LEFT_SUPER;
 #else
                 const int mod = shift ? SAPP_MODIFIER_SHIFT : SAPP_MODIFIER_CTRL;
@@ -2160,7 +2158,7 @@ void Editor::at_section_M4(AtScript& at) {
             undo();
             at_check(pos_of("player").x == m->player.x && pos_of("coin_3").x == m->coin3.x, "Undo restores both");
         });
-        // Typing exactly the primary's own value into the "—" number still writes it to the others (ImGui reports no change).
+        // Typing exactly the primary's own value into the "—" number still writes it to the others (the field reports no change).
         step(2, [this, m, pos_of] {
             at_check(pos_of("player").x != pos_of("coin_3").x, "the two entities differ in x again");
             m->undo = undo_depth();
@@ -2318,7 +2316,7 @@ void Editor::at_section_M5(AtScript& at) {
         auto hold_ctrl = [this, &step](bool down) {
             step(2, [this, down] {
 #if defined(__APPLE__)
-                atMods_ = down ? SAPP_MODIFIER_SUPER : 0;  // Dear ImGui swaps Cmd and Ctrl on macOS
+                atMods_ = down ? SAPP_MODIFIER_SUPER : 0;  // Cmd is Ctrl to the scene's tools on macOS
                 inject_key(down ? SAPP_EVENTTYPE_KEY_DOWN : SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_SUPER);
 #else
                 atMods_ = down ? SAPP_MODIFIER_CTRL : 0;
@@ -2326,8 +2324,7 @@ void Editor::at_section_M5(AtScript& at) {
 #endif
             });
         };
-        // Ctrl+C and Ctrl+X arrive as key events; Ctrl+V too, and after it a CLIPBOARD_PASTED, on which imgui_backend.cpp
-        // presses it for ImGui.
+        // Ctrl+C and Ctrl+X arrive as key events; Ctrl+V too, and after it a CLIPBOARD_PASTED.
         auto chord = [this, &step, hold_ctrl](int keyCode) {
             hold_ctrl(true);
             step(3, [this, keyCode] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, keyCode); });
@@ -2371,7 +2368,7 @@ void Editor::at_section_M5(AtScript& at) {
         });
 
         // 1b. In a text field of the toolkit's the same chord pastes text and no entities: sokol_app sends the key and
-        // CLIPBOARD_PASTED, which reaches Dear ImGui.
+        // CLIPBOARD_PASTED: the box takes the text once.
         auto right_click = [this, &step](const std::string& name) {
             step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget(name)); });
             step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name), 1); });
