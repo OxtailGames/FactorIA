@@ -3,11 +3,18 @@
 // (docs/design/TOOLUI.md, "Texts").
 #pragma once
 
+#include <string_view>
+
 #include "fa/toolui/text.h"
 
 namespace fa::editor {
 
 // Adds the editor's tables to `strings`: English and the language in use at once, the others when they are chosen.
 void add_editor_strings(toolui::Strings& strings);
+
+// An explanation whose English is in the code (the doc string of a field, a component or a command): what table
+// "reference" of the language in use says for reference.<kind>.<name>, else the English.
+toolui::Text described(const toolui::Strings& strings, std::string_view kind, std::string_view name,
+                       std::string_view english);
 
 }  // namespace fa::editor

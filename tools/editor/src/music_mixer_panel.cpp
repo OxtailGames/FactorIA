@@ -7,6 +7,8 @@
 #include <format>
 
 #include "fa/audio/song_instruments.h"
+
+#include "editor_strings.h"
 #include "fa/toolui/theme.h"
 #include "fa/toolui/widgets/feedback.h"
 #include "fa/toolui/widgets/layout.h"
@@ -758,7 +760,7 @@ void MusicPanel::declare_effects(toolui::Ui& ui, const MusicHost& host, const st
         ui.row("step." + std::to_string(i), parts::wrapping_row());
         const bool stepOpen = openStep == static_cast<int>(i);
         if (toggle(ui, "type", "mus:fx:" + base, literal_text(st.type), stepOpen,
-                   info ? literal_text(info->doc) : Text(), true))
+                   info ? described(ui.strings(), "audioStep", st.type, info->doc) : Text(), true))
             openEffects_[id] = stepOpen ? -1 : static_cast<int>(i);
         if (button(ui, "remove", ("mus:fx_remove:" + base).c_str(), plain("editor.music.remove"_k, edit))) {
             Json next = list;
@@ -772,7 +774,7 @@ void MusicPanel::declare_effects(toolui::Ui& ui, const MusicHost& host, const st
             if (f.key == "type" || !st.params.is_object() || !st.params.contains(f.key)) continue;
             const Json& current = st.params.at(f.key);
             const std::string name = "mus:fx:" + base + ":" + f.key;
-            const Text tip = literal_text(f.doc);
+            const Text tip = described(ui.strings(), "audioStep", st.type + "." + f.key, f.doc);
             const auto put = [&](Json value) {
                 Json next = list;
                 next[i][f.key] = std::move(value);

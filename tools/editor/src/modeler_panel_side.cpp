@@ -6,6 +6,8 @@
 #include <cstdio>
 
 #include "fa/toolui/widgets/lists.h"
+
+#include "editor_strings.h"
 #include "fa/toolui/widgets/menus.h"
 #include "fa/toolui/widgets/pickers.h"
 #include "fa/tooling/model_variants.h"
@@ -510,7 +512,7 @@ void ModelPanel::bind_form(Ui& ui, const ModelPanelHost& host, const Json& field
     for (const ModelKnob& k : list) {
         if (!knob_fits(type, k.type)) continue;
         track("mod:bind:knob:" + k.name, ui.child_id(k.name));
-        if (toolui::button(ui, k.name, button_of(literal_text(k.name), true, literal_text(k.doc))).clicked) {
+        if (toolui::button(ui, k.name, button_of(literal_text(k.name), true, described(ui.strings(), "modelKnob", k.name, k.doc))).clicked) {
             std::optional<double> scale, offset;
             if (k.type == "number") {
                 if (u_.bindScale != 1.0) scale = u_.bindScale;

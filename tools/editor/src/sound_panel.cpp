@@ -1,5 +1,7 @@
 #include "sound_panel.h"
 
+#include "editor_strings.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -77,14 +79,15 @@ double number_or(const Json& value, const std::optional<Json>& def, double other
     return otherwise;
 }
 
-std::string range_text(const std::string& doc, std::optional<double> min, std::optional<double> max,
-                       const std::string& def) {
-    std::string out = doc;
-    if (min && max)
-        out += std::format("\n({} to {}{})", *min, *max, def.empty() ? std::string() : ", default " + def);
-    else if (!def.empty())
-        out += "\n(default " + def + ")";
-    return out;
+Text range_text(const toolui::Strings& words, const Text& doc, std::optional<double> min, std::optional<double> max,
+                const std::string& def) {
+    const std::string about = words.resolve(doc);
+    if (min && max && !def.empty())
+        return Text("editor.sound.rangeDefaultTip"_k,
+                    Json{{"doc", about}, {"min", *min}, {"max", *max}, {"value", def}});
+    if (min && max) return Text("editor.sound.rangeTip"_k, Json{{"doc", about}, {"min", *min}, {"max", *max}});
+    if (!def.empty()) return Text("editor.sound.defaultTip"_k, Json{{"doc", about}, {"value", def}});
+    return doc;
 }
 
 bool wide_range(std::optional<double> min, std::optional<double> max) {
@@ -931,7 +934,7 @@ void SoundPanel::declare_number(toolui::Ui& ui, const SoundHost& host, const Sou
     node("snd:field:" + f.pointer, ui.child_id("value"));
     const toolui::NumberFieldResult r =
         number_control(ui, literal_text(f.key), value, f.min, f.max, integer,
-                       literal_text(range_text(f.doc, f.min, f.max, def)), host.canEdit, "editor.sound.stopFirst"_k);
+                       range_text(ui.strings(), described(ui.strings(), "soundField", f.key, f.doc), f.min, f.max, def), host.canEdit, "editor.sound.stopFirst"_k);
     const auto preview = [&] {
         if (integer)
             m.preview_field(f.pointer, Json(whole(r.value)));
@@ -958,7 +961,7 @@ void SoundPanel::declare_text_value(toolui::Ui& ui, const SoundHost& host, const
     toolui::TextFieldProps props;
     props.name = literal_text(f.key);
     if (!from.is_null()) props.value = from.is_string() ? from.get<std::string>() : from.dump();
-    props.tooltip = literal_text(f.doc);
+    props.tooltip = described(ui.strings(), "soundField", f.key, f.doc);
     props.enabled = host.canEdit;
     props.reason = "editor.sound.stopFirst"_k;
     props.reportsEdits = false;
@@ -1015,7 +1018,7 @@ void SoundPanel::declare_fields(toolui::Ui& ui, const SoundHost& host, const std
             toolui::SectionProps section;
             section.name = literal_text(f.key);
             section.defaultOpen = top || f.present;
-            section.tooltip = literal_text(f.doc);
+            section.tooltip = described(ui.strings(), "soundField", f.key, f.doc);
             node(tag, ui.child_id(key));
             toolui::section(ui, key, section, [&] {
                 if (!f.required &&
@@ -1034,7 +1037,7 @@ void SoundPanel::declare_fields(toolui::Ui& ui, const SoundHost& host, const std
             const int count = static_cast<int>(std::min<std::size_t>(f.value.size(), 1000));
             toolui::SectionProps section;
             section.name = Text("editor.sound.itemCount"_k, Json{{"key", f.key}, {"n", count}});
-            section.tooltip = literal_text(f.doc);
+            section.tooltip = described(ui.strings(), "soundField", f.key, f.doc);
             node(tag, ui.child_id(key));
             toolui::section(ui, key, section, [&] {
                 for (int i = 0; i < count; ++i) {
@@ -1099,7 +1102,7 @@ void SoundPanel::declare_fields(toolui::Ui& ui, const SoundHost& host, const std
         }
         toolui::FormRowProps row;
         row.name = literal_text(f.key);
-        row.tooltip = literal_text(f.doc);
+        row.tooltip = described(ui.strings(), "soundField", f.key, f.doc);
         toolui::form_row(ui, key, row, [&] {
             if (f.kind == "number" || f.kind == "integer") {
                 declare_number(ui, host, f);
@@ -1110,7 +1113,7 @@ void SoundPanel::declare_fields(toolui::Ui& ui, const SoundHost& host, const std
                 props.name = literal_text(f.key);
                 props.hideName = true;
                 props.value = on ? toolui::CheckState::On : toolui::CheckState::Off;
-                props.tooltip = literal_text(f.doc);
+                props.tooltip = described(ui.strings(), "soundField", f.key, f.doc);
                 props.enabled = host.canEdit;
                 props.reason = reason;
                 node(tag, ui.child_id("value"));
@@ -1129,7 +1132,7 @@ void SoundPanel::declare_fields(toolui::Ui& ui, const SoundHost& host, const std
                 props.options = choices;
                 props.revision = 1;
                 props.value = current;
-                props.tooltip = literal_text(f.doc);
+                props.tooltip = described(ui.strings(), "soundField", f.key, f.doc);
                 props.enabled = host.canEdit;
                 props.reason = reason;
                 props.layout.grow = 1.0f;
@@ -1169,10 +1172,11 @@ void SoundPanel::declare_step(toolui::Ui& ui, const SoundHost& host, const Sound
         const std::string tag = base + field.key;
         const std::string label = "Set " + step.type + " " + field.key;
         const std::string def = field.def ? Json(*field.def).dump() : std::string();
-        const Text tip = literal_text(range_text(field.doc, field.min, field.max, def));
+        const Text tip = range_text(ui.strings(), described(ui.strings(), "audioStep", step.type + "." + field.key, field.doc),
+                                  field.min, field.max, def);
         toolui::FormRowProps row;
         row.name = literal_text(field.key);
-        row.tooltip = literal_text(field.doc);
+        row.tooltip = described(ui.strings(), "audioStep", step.type + "." + field.key, field.doc);
         toolui::form_row(ui, "field." + field.key, row, [&] {
             if (field.type == "number" || field.type == "integer") {
                 const bool integer = field.type == "integer";
@@ -1406,7 +1410,7 @@ void SoundPanel::declare_chain(toolui::Ui& ui, const SoundHost& host) {
     std::vector<toolui::DropOption> types;
     for (const AudioStepInfo& s : audio_step_types()) {
         types.push_back(option(s.type, literal_text(s.type)));
-        types.back().tooltip = literal_text(s.doc);
+        types.back().tooltip = described(ui.strings(), "audioStep", s.type, s.doc);
     }
     note(ui, "label", "editor.sound.newStep"_k);
     toolui::DropDownProps type;

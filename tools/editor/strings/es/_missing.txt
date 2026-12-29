@@ -2419,6 +2419,8 @@ editor.inspector.editGraph
 editor.inspector.editGraphTip
 editor.inspector.editJson
 editor.inspector.editRows
+editor.inspector.headerAdded
+editor.inspector.headerOverridden
 editor.inspector.idTip
 editor.inspector.interpolation
 editor.inspector.jsonTip
@@ -2445,7 +2447,9 @@ editor.inspector.nothingOverridden
 editor.inspector.onBone
 editor.inspector.openGraph
 editor.inspector.openGraphTip
+editor.inspector.overriddenTip
 editor.inspector.partial
+editor.inspector.partialOf
 editor.inspector.paste
 editor.inspector.pasteNothing
 editor.inspector.physical
@@ -2465,6 +2469,7 @@ editor.inspector.previewReveal
 editor.inspector.previewRunning
 editor.inspector.previewStopTip
 editor.inspector.previewTip
+editor.inspector.rangeTip
 editor.inspector.remove
 editor.inspector.removeElement
 editor.inspector.removeKey
@@ -4937,6 +4942,7 @@ editor.sound.clipping
 editor.sound.compare
 editor.sound.compareMatch
 editor.sound.compareNone
+editor.sound.defaultTip
 editor.sound.document
 editor.sound.down
 editor.sound.enabled
@@ -4992,6 +4998,8 @@ editor.sound.playTip
 editor.sound.playVariant
 editor.sound.preset
 editor.sound.presets
+editor.sound.rangeDefaultTip
+editor.sound.rangeTip
 editor.sound.reload
 editor.sound.reloadTip
 editor.sound.remove

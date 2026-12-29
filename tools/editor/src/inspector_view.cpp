@@ -1,6 +1,9 @@
 #include "inspector_view.h"
 
+#include "editor_strings.h"
+
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <utility>
 
@@ -291,11 +294,21 @@ struct Pass {
         model.read(world, block, row);
         const std::string& type = block.type->name;
         const Json& value = view.editPath == row.path ? view.editValue : row.value;
+        const toolui::Strings& words = ui.strings();
         std::string tip = row.tip;
+        if (words.language() != "en") {
+            tip = words.resolve(described(words, "field", type + "." + row.field->name, row.field->doc));
+            if (field_has_range(*row.field)) {
+                const auto number = [](float v) { return std::round(double(v) * 10000.0) / 10000.0; };
+                tip += "\n" + words.resolve(toolui::Text("editor.inspector.rangeTip"_k,
+                                                         Json{{"min", number(row.field->minValue)},
+                                                              {"max", number(row.field->maxValue)}}));
+            }
+        }
         if (!row.readOnly.empty()) tip += "\n" + row.readOnly;
         if (row.overridden)
-            tip += "\nOverridden: the prefab has " + row.prefabValue +
-                   ". Right-click to revert it or apply it to the prefab.";
+            tip += "\n" + words.resolve(
+                              toolui::Text("editor.inspector.overriddenTip"_k, Json{{"value", row.prefabValue}}));
         host.named("insp:label:" + row.path, rowId + "/name", true);
         toolui::FormRowProps props;
         props.name = literal_text(info.name);
@@ -396,16 +409,17 @@ struct Pass {
         }());
         ui.row("title", row_of(toolui::Space::X4));
         {
-            std::string name = type;
+            toolui::Text name = literal_text(type);
             if (block.added)
-                name += " (added to the instance)";
+                name = toolui::Text("editor.inspector.headerAdded"_k, Json{{"name", type}});
             else if (block.overrides > 0)
-                name += std::format(" ({} overridden)", block.overrides);
+                name = toolui::Text("editor.inspector.headerOverridden"_k,
+                                    Json{{"name", type}, {"count", block.overrides}});
             host.named("insp:hdr:" + type, ui.child_id("header"), true);
             toolui::ButtonProps header;
-            header.name = literal_text(name);
+            header.name = name;
             header.icon = open ? toolui::Icon::ChevronDown : toolui::Icon::ChevronRight;
-            header.tooltip = literal_text(block.type->doc);
+            header.tooltip = described(ui.strings(), "component", type, block.type->doc);
             header.layout = grow();
             if (toolui::button(ui, "header", header).clicked) {
                 if (!view.closed.erase(type)) view.closed.insert(type);
@@ -509,14 +523,16 @@ struct Pass {
                 if (std::any_of(model.blocks().begin(), model.blocks().end(),
                                 [&](const InspectorBlock& b) { return b.type == t; }))
                     continue;
-                std::string name = t->name;
+                toolui::Text name = literal_text(t->name);
                 for (const auto& [type, count] : model.partial())
-                    if (type == t) name += std::format(" ({} of {})", count, model.ids().size());
+                    if (type == t)
+                        name = toolui::Text("editor.inspector.partialOf"_k,
+                                            Json{{"name", t->name}, {"count", count}, {"total", model.ids().size()}});
                 toolui::SearchEntry e;
                 e.key = t->name;
-                e.name = literal_text(name);
+                e.name = name;
                 e.section = literal_text(t->category);
-                e.detail = literal_text(t->doc);
+                e.detail = described(ui.strings(), "component", t->name, t->doc);
                 view.addable.push_back(std::move(e));
             }
         }

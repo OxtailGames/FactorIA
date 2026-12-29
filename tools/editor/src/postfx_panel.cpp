@@ -15,6 +15,8 @@
 #include <utility>
 
 #include "edit_host.h"
+
+#include "editor_strings.h"
 #include "editor_internal.h"
 #include "fa/core/reflect.h"
 #include "fa/core/strings.h"
@@ -363,7 +365,7 @@ void Editor::declare_postfx_section(toolui::Ui& ui, InspectorHost& base, const I
     ui.row("presets", panel_wrapping_row());
     for (const PostPreset& p : postprocess_presets()) {
         named("postfx:preset:" + p.name, ui.child_id(p.name));
-        if (tool_button(ui, p.name, literal_text(p.name), literal_text(p.doc))) {
+        if (tool_button(ui, p.name, literal_text(p.name), described(ui.strings(), "postPreset", p.name, p.doc))) {
             postfx_preset(p.name);
             ui.invalidate();
         }
@@ -495,7 +497,7 @@ void Editor::declare_postfx_section(toolui::Ui& ui, InspectorHost& base, const I
             named("postfx:label:" + f.name, rowId + "/name");
             toolui::FormRowProps row;
             row.name = literal_text(f.name);
-            row.tooltip = literal_text(f.doc);
+            row.tooltip = described(ui.strings(), "postField", f.name, f.doc);
             toolui::form_row(ui, f.name, row, [&] {
                 toolui::Layout line = panel_line();
                 line.grow = 1.0f;

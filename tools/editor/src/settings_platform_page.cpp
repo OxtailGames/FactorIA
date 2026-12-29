@@ -1,5 +1,7 @@
 #include "settings_platform_page.h"
 
+#include "editor_strings.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -236,8 +238,9 @@ void Rows::choice(std::string_view row, const char* mark, const std::vector<Sett
     for (const SettingsChoice& c : choices) {
         DropOption option;
         option.key = c.value;
-        option.name = literal_text(c.label);
-        option.tooltip = literal_text(c.note);
+        const std::string id = std::string(row) + "." + c.value;
+        option.name = described(ui().strings(), "choice", id, c.label);
+        option.tooltip = described(ui().strings(), "choiceNote", id, c.note);
         options.push_back(std::move(option));
         known = known || value == c.value;
     }
@@ -373,7 +376,8 @@ void Rows::macos() {
         std::vector<DropOption> options;
         bool known = false;
         for (const SettingsChoice& c : mac_game_categories()) {
-            options.push_back({.key = c.value, .name = literal_text(c.label)});
+            options.push_back({.key = c.value,
+                               .name = described(u.strings(), "choice", std::string("macos.category.") + c.value, c.label)});
             known = known || value == c.value;
         }
         if (!known) options.push_back({.key = value, .name = "editor.settings.platform.other"_k});

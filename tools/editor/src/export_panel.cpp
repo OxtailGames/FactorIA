@@ -1,5 +1,7 @@
 #include "export_panel.h"
 
+#include "editor_strings.h"
+
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -246,8 +248,9 @@ void ExportPanel::declare_platform(toolui::Ui& ui, const ExportViewState& view, 
         std::vector<toolui::DropOption> options;
         options.reserve(choices.size());
         for (const SettingsChoice& c : choices) {
-            toolui::DropOption option{.key = c.value, .name = literal_text(c.label)};
-            option.tooltip = literal_text(c.note);
+            const std::string id = platform + ".format." + c.value;
+            toolui::DropOption option{.key = c.value, .name = described(ui.strings(), "choice", id, c.label)};
+            option.tooltip = described(ui.strings(), "choiceNote", id, c.note);
             options.push_back(std::move(option));
         }
         toolui::DropDownProps props;

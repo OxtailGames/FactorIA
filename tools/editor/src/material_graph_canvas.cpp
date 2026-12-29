@@ -5,6 +5,8 @@
 #include <numeric>
 
 #include "fa/platform/clipboard.h"
+
+#include "editor_strings.h"
 #include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/feedback.h"
 #include "fa/toolui/widgets/fields.h"
@@ -536,7 +538,7 @@ void MaterialGraphPanel::value_widget(Ui& ui, const MaterialGraphHost& host, con
     const std::string port = in.port;
     Text tip = unset && !reads_text(in.fallback).empty()
                    ? Text("editor.graph.unlinked_reads"_k, Json{{"value", reads_text(in.fallback)}})
-                   : literal_text(in.doc);
+                   : described(ui.strings(), "graphInput", node + "." + in.port, in.doc);
     track(name, ui.child_id("value"));
     toolui::Layout field;
     field.width = width;
@@ -933,7 +935,7 @@ void MaterialGraphPanel::palette(Ui& ui, const MaterialGraphHost& host) {
             e.key = t->type;
             e.name = literal_text(t->type);
             e.section = literal_text(t->category);
-            e.detail = literal_text(t->doc);
+            e.detail = described(ui.strings(), "graphNode", t->type, t->doc);
             listed.insert(t->type);
             entries.push_back(std::move(e));
         }

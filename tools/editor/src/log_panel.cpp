@@ -1,5 +1,7 @@
 #include "log_panel.h"
 
+#include "editor_strings.h"
+
 #include <algorithm>
 #include <cmath>
 #include <system_error>
@@ -574,7 +576,7 @@ void LogPanel::declare_command(toolui::Ui& ui, const LogHost& host, const std::s
                 d.kind = "row";
                 d.role = toolui::Role::Button;
                 d.name = literal_text(offer.label);
-                d.tooltip = literal_text(offer.doc);
+                d.tooltip = described(ui.strings(), "completion", offer.label, offer.doc);
                 d.input.click = true;
                 d.input.hover = true;
                 d.decor.skin = toolui::Skin::Row;

@@ -16,4 +16,13 @@ void add_editor_strings(toolui::Strings& strings) {
     }
 }
 
+toolui::Text described(const toolui::Strings& strings, std::string_view kind, std::string_view name,
+                       std::string_view english) {
+    // In English there is nothing to look up (and nothing to build: a panel asks for one per row).
+    if (strings.language() == "en") return toolui::literal_text(std::string(english));
+    std::string key = "reference.";
+    key.append(kind).append(".").append(name);
+    return toolui::literal_text(strings.translation_or(key, english));
+}
+
 }  // namespace fa::editor

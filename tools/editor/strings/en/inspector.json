@@ -1,10 +1,15 @@
 {
   "editor": {
     "inspector": {
+      "headerAdded": "{name} (added to the instance)",
+      "headerOverridden": "{name} ({count} overridden)",
       "menu": {
         "showPlain": "Show the plain fields",
         "showProjectControl": "Show the project's control"
       },
+      "overriddenTip": "Overridden: the prefab has {value}. Right-click to revert it or apply it to the prefab.",
+      "partialOf": "{name} ({count} of {total})",
+      "rangeTip": "Range: {min} to {max}",
       "say": {
         "cannotListTheOverrides": "Cannot list the overrides: {inspOvWhy}",
         "childOf": "child of {parent}",

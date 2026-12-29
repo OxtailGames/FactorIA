@@ -67,7 +67,7 @@ void Editor::at_section_EN(AtScript& at) {
     step(4, [this, says, holds] {
         at_check(says("Idioma"), "...Spanish chosen says it in Spanish at once");
         at_check(holds("half typed"), "...and what was typed elsewhere is still there");
-        at_check(menu_words().resolve("editor.menu.file"_k) == "Archivo", "...the menus are in Spanish");
+        at_check(menu_words().resolve("editor.menu.item.file"_k) == "Archivo", "...the menus are in Spanish");
         if constexpr (!menu::kApple) at_check(says("Archivo"), "...and the menu bar shows it");
     });
     snap("editor_language_es.png");

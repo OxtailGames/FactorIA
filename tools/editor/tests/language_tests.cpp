@@ -274,7 +274,6 @@ TEST_CASE("no fixed text: what is shown as it is holds no words") {
     // What may stay in a literal, by file: it is not of any language.
     const std::set<std::pair<std::string, std::string>> allowed{
         // Names of the data a panel reads and writes (JSON keys, ids, code names), passed to what finds the text.
-        {"anim_forms.cpp", "doc"},
         {"anim_forms.cpp", "summary"},
         {"anim_graph_forms.cpp", "message"},
         {"anim_graph_forms.cpp", "name"},
