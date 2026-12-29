@@ -214,7 +214,9 @@ void Editor::at_section_M7(AtScript& at) {
     step(3, [this, ms, memory_file] {
         const MemoryTidyReport& rep = *aiMemory_->tidy_report();
         at_check(rep.ok && rep.dryRun, "Tidy first shows a preview (" + rep.error + ")");
-        at_check(rep.result.value("changed", false) && !rep.result["merged"].empty(),
+        // A Tidy that failed has no result: the check above says why.
+        const Json result = rep.result.is_object() ? rep.result : Json::object();
+        at_check(result.value("changed", false) && !result.value("merged", Json::array()).empty(),
                  "...that merges the two copies of the sentence");
         at_check(memory_file() == ms->before, "...and writes nothing");
         at_check(at_visible("mem:tidy:summary") && at_visible("mem:tidy:apply"), "...with an Apply button");
