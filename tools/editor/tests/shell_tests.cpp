@@ -449,6 +449,62 @@ TEST_CASE("the editor's panels: a body that asks for it keeps the keyboard; the 
     stdfs::remove_all(dir);
 }
 
+TEST_CASE("the editor's panels: closing a popup of ImGui's leaves the toolkit's tab in front") {
+    const stdfs::path dir = stdfs::temp_directory_path() / "fa_shell_popup_tab";
+    stdfs::remove_all(dir);
+    stdfs::create_directories(dir);
+    ImGuiContext* before = ImGui::GetCurrentContext();
+    ImGuiContext* own = ImGui::CreateContext();
+    ImGui::SetCurrentContext(own);
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.LogFilename = nullptr;
+    io.DisplaySize = ImVec2(1200, 800);
+    io.DeltaTime = 1.0f / 60.0f;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    {
+        fa::editor::Shell shell(dir / "layout.json", dir / "missing.ini", {});
+        std::array<bool, fa::editor::kShellPanels> on{};
+        std::array<bool*, fa::editor::kShellPanels> flags{};
+        for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
+        shell.set_panel_body(
+            "feedback", [&shell] { shell.ui().leaf("body", toolui::NodeDesc{}); }, true);
+        on[0] = on[fa::editor::shell_panel_index("feedback")] = true;
+        shell.sync(flags);
+        bool open = false, close = false;
+        const auto frame = [&] {
+            ImGui::NewFrame();
+            shell.begin(1200, 800, 1.0f, 0.0f);
+            shell.declare_dock();
+            shell.end(flags);
+            ImGui::Begin("###Viewport");  // the only window of ImGui's: the one it falls back to
+            ImGui::End();
+            if (open) {
+                ImGui::OpenPopup("question");
+                shell.show_window("Help");
+            }
+            open = false;
+            if (ImGui::BeginPopupModal("question")) {
+                if (close) ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+            shell.after_panels();
+            ImGui::Render();
+        };
+        for (int i = 0; i < 3; ++i) frame();  // the view has ImGui's focus
+        // As the editor does it: the question opens in the frame that asks for the tab, so the view is what ImGui goes back to.
+        open = true;
+        for (int i = 0; i < 3; ++i) frame();
+        REQUIRE(shell.shown("feedback"));
+        close = true;
+        for (int i = 0; i < 3; ++i) frame();
+        CHECK(shell.shown("feedback"));
+    }
+    ImGui::DestroyContext(own);
+    ImGui::SetCurrentContext(before);
+    stdfs::remove_all(dir);
+}
+
 TEST_CASE("the editor's panels: the first start shows the scene and the right column") {
     const stdfs::path dir = stdfs::temp_directory_path() / "fa_shell_first";
     stdfs::remove_all(dir);

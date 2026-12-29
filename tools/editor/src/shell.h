@@ -150,6 +150,7 @@ private:
     std::string dockFocus_;             // the panel the dock said has the keyboard, in the last build
     bool keysToView_ = false;
     std::string navWindow_;                          // the ImGui window that had it after the last frame
+    bool popupWas_ = false;                          // an ImGui popup was open after the last frame
     std::array<std::string, kShellPanels> bodyIds_;  // of each panel's body in the dock, made once
     std::array<std::string, kShellPanels> areaIds_;  // and of the room in it that its ImGui window takes
     std::function<void()> viewHeader_;

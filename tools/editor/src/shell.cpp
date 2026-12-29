@@ -467,12 +467,17 @@ void Shell::after_panels() {
     ImGuiContext& g = *ImGui::GetCurrentContext();
     const std::string_view nav = g.NavWindow ? g.NavWindow->RootWindow->Name : "";
     const std::size_t i = shell_window_index(nav);
+    // When a popup closes, ImGui gives the focus back to a window it may pick by itself (a panel of the toolkit has
+    // none of its own): that is nobody asking for its tab.
+    const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+    const bool closed = popupWas_ && !popup;
+    popupWas_ = popup;
     if (stage_) {
         // Keys must not reach a panel that is out of sight.
         if (i > 0 && i < kShellPanels && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
             ImGui::SetWindowFocus(shell_panels()[0].window);
     } else if (i < kShellPanels && !placed_[i].front && layout().contains(shell_panels()[i].id)) {
-        if (nav != navWindow_) {
+        if (nav != navWindow_ && !closed) {
             layout().activate(shell_panels()[i].id);  // the code asked for this window: its tab comes forward
         } else {
             ImGui::SetWindowFocus(nullptr);  // its tab went behind another: it lets go of the keyboard
