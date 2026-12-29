@@ -3212,9 +3212,10 @@ static void register_meshes_and_lights(TypeRegistry& r) {
             "and the weight grows toward the crown. 0 (default) = only the scene's wind (sceneWind) moves it. The "
             "GPU moves the vertices, in the colour pass, the shadow maps, the depth prepass and its motion vectors "
             "alike, so there is no cost on a mesh without the channel. The graphics preset's vegetationQuality "
-            "chooses the levels: off = none, cheap = the trunk, full = trunk, branches and leaves. A skinned, "
-            "morphed or lightmapped mesh, one with a material of its own or alphaMode \"clip\", and the path "
-            "tracer and ray tracing, stay still. docs/OUTDOORS.md, \"Wind\".")
+            "chooses the levels: off = none, cheap = the trunk, full = trunk, branches and leaves. The cut-out "
+            "parts of an alphaMode \"clip\" glTF material (leaf cards) sway with the rest. A skinned, morphed or "
+            "lightmapped mesh, one with a custom material, and the path tracer and ray tracing, stay still. "
+            "docs/OUTDOORS.md, \"Wind\".")
         .range(0, 10)
         .field("windFrequency", &MeshRenderer::windFrequency,
                "Plants (M111.2b): swings per second of the trunk's sway, 0..20; the branches swing about 3 times and "

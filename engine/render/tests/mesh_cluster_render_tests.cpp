@@ -2694,7 +2694,7 @@ TEST_CASE("mesh clusters: a model with wind weights sways in its clusters as the
         if (z == 7.0f) {
             s.w.settings().wind = {0.0f, 0.0f, 0.0f};
             const Image calm = clustered(g, s.w);
-            CHECK(differing(calm, got, 16) > covered(want) / 50);  // it did move
+            CHECK(differing(calm, got, 16) > covered(want) / 20);  // it did move
             s.w.settings().wind = {15.0f, 0.0f, 0.0f};
         }
     }
@@ -2732,6 +2732,7 @@ TEST_CASE(
             CHECK(off_pixels(want, got, 24) <= covered(want) / 100);  // the masked half too: it covers a third
             s.w.settings().wind = {0.0f, 0.0f, 0.0f};
             const Image calm = clustered(g, s.w);
+            // A lower floor than the opaque model's: `covered` counts the floor too, and the ball is small at 14 m.
             CHECK(differing(calm, got, 16) > covered(want) / 50);
             CHECK(off_pixels(whole(g, s.w), calm, 24) <= covered(want) / 100);  // still air: as the whole mesh
             s.w.settings().wind = {15.0f, 0.0f, 0.0f};
