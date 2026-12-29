@@ -182,7 +182,7 @@ private:
         refined_;              // the refined heights WITHOUT the sculpt, where a tile was applied (samples x samples)
     std::vector<char> built_;  // per tile: refined_ holds it
     bool stepOpen_ = false;
-    WorldRect feed_;            // pixels still to be handed over
+    WorldRect feed_;           // pixels still to be handed over
     int fedW_ = 0, fedH_ = 0;  // the size of the map the worker's copy is of (0: it has nothing to patch)
     std::size_t copyPixels_ = kWorldMapCopyPixels;
     std::atomic<std::uint64_t> gen_{0};

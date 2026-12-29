@@ -210,8 +210,9 @@ Map coordinates start at the north-west corner; a `Terrain3D` is centred on its 
 adds half the map size.
 
 - **Tile by tile.** After a stroke the job asks `refine_detail_affected_tiles` which 128-sample tiles the pixels reach and
-  rebuilds only those with `refine_detail_tile` on a copy of the painted grid, on a worker thread (the terrain is never touched
-  there). A tile that finishes while a newer stroke has made it obsolete is dropped and counted, never applied; the tiles that
+  rebuilds only those with `refine_detail_tile` on a worker thread, from the worker's own copy of the painted grid (the terrain is
+  never touched there). The worker is handed the pixels that changed, at most a megapixel a frame, and starts when its copy holds
+  them all. A tile that finishes while a newer stroke has made it obsolete is dropped and counted, never applied; the tiles that
   were still wanted are rebuilt from the newest copy, so the result equals a full `refine_detail` of the final painting, bit for
   bit.
 - **A whole-map rebuild** (Build, or every tile still pending) of a terrain with more than four tile rows (more than 513 samples a
@@ -219,8 +220,7 @@ adds half the map size.
   A newer stroke or a cancel is noticed between two bands: the rest of the old rebuild never runs and none of its bands is applied.
   A banded rebuild costs somewhat more than one `refine_detail` (each band recomputes the overlap with its neighbours: erosion
   droplets and noise), and gives the same heights.
-  Within a stroke the terrain follows the brush at most four times a second (each update copies the painted map); the end of the
-  stroke sends what is left.
+  Within a stroke the terrain follows the brush at most four times a second; the end of the stroke sends what is left.
 - **Writing the heights.** On the main thread each finished tile is converted to raw `uint16` (generated height plus the sculpt
   layer) and written into the live `TerrainHeights`, with a dirty rectangle per tile. The tiles that finish after `begin_stroke`
   join one `TerrainStep`, so the step groups by stroke only when the previous stroke finished applying: tiles of stroke 1 still

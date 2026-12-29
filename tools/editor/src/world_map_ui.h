@@ -39,7 +39,7 @@ struct WorldMapUi {
     std::unique_ptr<WorldMapOverlayJob> overlayJob;
     // The painted maps being copied for the next request, a slice a frame (null: none): a change drops it and starts again.
     std::unique_ptr<WorldMapOverlayRequest> overlayCopy;
-    std::size_t copyPixels = kWorldMapCopyPixels;  // pixels copied a frame for those workers (tests make it small)
+    std::size_t copyPixels = kWorldMapCopyPixels;      // pixels copied a frame for those workers (tests make it small)
     std::shared_ptr<const WorldMapOverlays> overlays;  // the newest overlays the job gave back
     bool overlaysStale = true;                         // the painting changed since the overlays were asked for
     bool overlaysAsked = false;                        // a request is in flight
@@ -82,10 +82,10 @@ struct WorldMapUi {
     bool paintFreed = false;    // the worker has no copy
     bool loading = false;       // it is being filled again
     int loadRow = 0, loadRainRow = 0;
-    int wholeSends = 0;  // times all of the maps were quantised at once (the tests count it: once, at the open)
-    std::uint64_t draws = 0;            // pictures of the canvas made
-    std::uint64_t drawRevision = 1;     // moves when what the canvas draws changes
-    Vec2 hover{};                       // the map metres under the mouse (2D or 3D), valid when hasHover
+    int wholeSends = 0;       // times all of the maps were quantised at once (the tests count it: once, at the open)
+    std::uint64_t draws = 0;  // pictures of the canvas made
+    std::uint64_t drawRevision = 1;  // moves when what the canvas draws changes
+    Vec2 hover{};                    // the map metres under the mouse (2D or 3D), valid when hasHover
     bool hasHover = false;
     bool hover3d = false;  // the hover came from the viewport
     Vec3 hoverWorld{};     // the ground under the mouse in the viewport (3D hover)

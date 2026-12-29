@@ -181,8 +181,7 @@ std::vector<std::uint16_t> map_quantize(const WorldGrid& grid, WorldRect rect) {
     std::size_t i = 0;
     for (int y = rect.y; y < rect.y + rect.h; ++y) {
         const float* row = grid.v.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(grid.w);
-        for (int x = rect.x; x < rect.x + rect.w; ++x)
-            out[i++] = map_quantize_value(row[x]);
+        for (int x = rect.x; x < rect.x + rect.w; ++x) out[i++] = map_quantize_value(row[x]);
     }
     return out;
 }

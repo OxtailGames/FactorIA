@@ -78,7 +78,7 @@ struct MapSnapshot {
 // stroke is closed without copying anything.
 struct MapEdit {
     MapLayer layer = MapLayer::Elevation;
-    WorldRect rect;  // what the stroke changed
+    WorldRect rect;                                                    // what the stroke changed
     std::vector<std::pair<std::uint64_t, std::vector<float>>> chunks;  // chunk key -> its pixels
     std::size_t bytes() const;
 };

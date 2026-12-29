@@ -157,7 +157,7 @@ void WorldMapJob::submit(const WorldGrid& elevation, WorldRect changed) {
     feed_ = join(feed_, changed);
     {
         std::lock_guard lock(mu_);
-        gen_.fetch_add(1);  // what is being built is from before the change
+        gen_.fetch_add(1);                      // what is being built is from before the change
         staleDropped_ += int(results_.size());  // results of the generation before are obsolete
         results_.clear();
         plan_.reset();

@@ -486,7 +486,7 @@ TEST_CASE("world map section: the worker's copy is given up out of sight, and fi
     CHECK(rig.map().worker->paint_bytes() == 4 * pixels);
 
     rig.ed->select(rig.ed->world().find("other"));  // the section is not shown for it
-    for (int i = 0; i < 150; ++i) rig.frame();            // 2.5 s
+    for (int i = 0; i < 150; ++i) rig.frame();      // 2.5 s
     rig.map().worker->wait_idle();
     CHECK_FALSE(rig.map().paintFreed);
     for (int i = 0; i < 60; ++i) rig.frame();
