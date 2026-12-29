@@ -3088,3 +3088,62 @@ TEST_CASE("mesh clusters: a bone carries its clusters out of the rest box, and t
     CHECK(g.renderer.stats().clusterTriangles < 38400 / 2);  // coarser levels, with the weights of their borders
     CHECK(holes(far3, coarse) == 0);
 }
+
+TEST_CASE("mesh clusters: a skinned mesh in clusters is in the thin G-buffer and the debug views of the clusters") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const ClustersOff off;
+    if (!able(g)) return;
+    write_arm();
+    struct Restore {
+        ~Restore() {
+            gfx().renderer.set_debug_view(DebugView::None);
+            RendererTestAccess::force_gbuffer(gfx().renderer, false);
+        }
+    } const restore;
+    std::vector<float> images[2][2];  // [in clusters][albedo, material]
+    int width = 0, height = 0;
+    for (const bool inClusters : {false, true}) {
+        CAPTURE(inClusters);
+        World w;
+        const Arm arm = build_arm(w, false, {0, 1.2f, 3.5f}, false);
+        update_animators(w, 0.45f);
+        RendererTestAccess::force_gbuffer(g.renderer, true);
+        if (inClusters) {
+            clustered(g, w, 0.05f);
+        } else {
+            g.renderer.set_gpu_driven(false);
+            g.renderer.set_mesh_clusters(false, 1.0f);
+            frames(g, w, 3);
+        }
+        for (const int which : {0, 1}) {
+            std::string error;
+            const bool read = RendererTestAccess::read_gbuffer(g.renderer, which, images[inClusters][which], width,
+                                                               height, &error);
+            REQUIRE_MESSAGE(read, error);
+        }
+        if (!inClusters) continue;
+        CHECK(g.renderer.stats().clusterInstances == 1);
+        RendererTestAccess::force_gbuffer(g.renderer, false);
+        // The views the GPU scene itself draws: each shows the tube, without it the picture is another one.
+        for (const DebugView view : {DebugView::Clusters, DebugView::ClusterLevels, DebugView::Overdraw}) {
+            CAPTURE(int(view));
+            g.renderer.set_debug_view(view);
+            const Image with = frames(g, w, 3);
+            CHECK(g.renderer.stats().clusterInstances == 1);
+            w.get<Transform>(arm.rig)->position.x = 30.0f;
+            const Image bare = frames(g, w, 3);
+            w.get<Transform>(arm.rig)->position.x = 0.0f;
+            CHECK(off_pixels(bare, with, 12) > with.width * with.height / 50);
+        }
+    }
+    for (const int which : {0, 1}) {
+        CAPTURE(which);
+        REQUIRE(images[0][which].size() == images[1][which].size());
+        int differ = 0;
+        for (std::size_t i = 0; i < images[0][which].size(); ++i)
+            differ += std::abs(images[0][which][i] - images[1][which][i]) > 0.05f ? 1 : 0;
+        CHECK(differ < width * height / 100);
+    }
+}
