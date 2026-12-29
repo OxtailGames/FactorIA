@@ -570,3 +570,47 @@ TEST_CASE("file editors: an agent saves only with the right to write the project
     CHECK(r.on_disk(kA).find("Wolves!") != std::string::npos);  // written before the call ends: the agent reads it next
     CHECK_FALSE(r.windows().has_unsaved(kA));
 }
+
+TEST_CASE("file editors: the examples of docs/EXTENDING_EDITOR.md do what they say") {
+    const std::string page = content(fs::path_from_utf8(FA_REPO_ROOT "/docs/EXTENDING_EDITOR.md"));
+    std::string doc = page;
+    std::erase(doc, '\r');
+    // The ```fence block that follows `after`.
+    const auto block = [&doc](const std::string& after, const std::string& fence) {
+        const std::size_t at = doc.find(after);
+        REQUIRE(at != std::string::npos);
+        const std::size_t from = doc.find("```" + fence + "\n", at);
+        REQUIRE(from != std::string::npos);
+        const std::size_t start = from + fence.size() + 4;
+        return doc.substr(start, doc.find("```", start) - start);
+    };
+    const std::string script = block("## A file editor", "js");
+    REQUIRE(script.starts_with("// tools/editors/recipes.js\n"));
+    Rig r({{"tools/editors/recipes.js", script},
+           {"schemas/recipe.schema.json", block("in `schemas/recipe.schema.json`", "json")}});
+    r.settle();
+    REQUIRE(r.windows().create_file("recipes", "recipes") == "");
+    r.settle();
+    const std::string file = "recipes/recipes.recipe.json";
+    REQUIRE(r.tab(file));
+    CHECK(Json::parse(r.on_disk(file)) == Json{{"name", "New recipe"}, {"seconds", 1}, {"parts", Json::array()}});
+    CHECK(r.tab(file)->errors.empty());
+
+    r.click("/win/root/add");
+    r.click("/win/root/add");
+    CHECK(r.doc_of(file)["parts"] == Json::array({Json{{"item", "flour"}, {"count", 1}},
+                                                  Json{{"item", "flour"}, {"count", 1}}}));
+    bool row = false;
+    for (const toolui::Node& n : r.ui().nodes())
+        row = row || std::string_view(n.name) == "flour x 1";
+    CHECK(row);
+
+    r.click("/win/root/name");
+    r.send(InputEvent::typed(" two", r.clock += 1.0));
+    r.key(UiKey::Enter);
+    CHECK(r.doc_of(file)["name"].get<std::string>().find("two") != std::string::npos);
+
+    r.ed->save_focused_document();
+    r.settle();
+    CHECK(Json::parse(r.on_disk(file)) == r.doc_of(file));
+}

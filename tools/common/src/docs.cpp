@@ -480,7 +480,8 @@ const std::vector<DocManifestEntry>& manifest() {
         {"project-windows", "Editor windows a project makes with JavaScript (tools/windows/<id>.js).",
          aud({kGameAi, kUser})},
         {"extending-editor",
-         "A project's own Inspector controls (tools/inspector) and editor actions (tools/actions) in JavaScript.",
+         "A project's own Inspector controls (tools/inspector), editor actions (tools/actions) and file editors "
+         "(tools/editors) in JavaScript.",
          aud({kGameAi, kUser})},
         {"publishing", "One checklist per store: Steam, itch.io, Epic, Google Play, App Store.", aud({kUser, kGameAi})},
         {"rendering", "Cameras that draw into textures and photographs of the world.", aud({kGameAi})},

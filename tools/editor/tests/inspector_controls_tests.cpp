@@ -725,6 +725,7 @@ TEST_CASE("inspector controls: the examples of docs/EXTENDING_EDITOR.md do what 
         REQUIRE(end != std::string::npos);
         const std::string text = doc.substr(from, end - from);
         REQUIRE(text.starts_with("// tools/"));
+        if (text.starts_with("// tools/editors/")) continue;  // project_file_editors_tests.cpp runs those
         files.emplace_back(text.substr(3, text.find('\n') - 3), text);
     }
     REQUIRE(files.size() == 2);
