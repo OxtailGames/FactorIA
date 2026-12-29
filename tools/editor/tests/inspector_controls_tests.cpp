@@ -7,6 +7,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <random>
 #include <string>
@@ -17,6 +18,7 @@
 #include "ai_runs.h"
 #include "editor_internal.h"
 #include "fa/authoring/authoring.h"
+#include "fa_test_paths.h"
 #include "fa/toolui/registry.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
@@ -555,4 +557,63 @@ TEST_CASE("inspector controls: a write is a prefab override, and the header's me
     press("/c-MeshRenderer/title/menu~1");
     press("/list/project");
     CHECK(rig.said(kDialRough) == "rough 0.5 " + id);
+}
+
+TEST_CASE("inspector controls: the examples of docs/EXTENDING_EDITOR.md do what they say") {
+    std::ifstream in(fs::path_from_utf8(FA_REPO_ROOT "/docs/EXTENDING_EDITOR.md"), std::ios::binary);
+    std::string doc{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    std::erase(doc, '\r');
+    // Every ```js block, under the file its first line names.
+    std::vector<std::pair<std::string, std::string>> files;
+    for (std::size_t open = doc.find("```js\n"); open != std::string::npos; open = doc.find("```js\n", open + 1)) {
+        const std::size_t from = open + 6;
+        const std::size_t end = doc.find("```", from);
+        REQUIRE(end != std::string::npos);
+        const std::string text = doc.substr(from, end - from);
+        REQUIRE(text.starts_with("// tools/"));
+        files.emplace_back(text.substr(3, text.find('\n') - 3), text);
+    }
+    REQUIRE(files.size() == 2);
+
+    Rig r(2, files);
+    r.select({"e0"});
+    CHECK(r.has("/tree/root/presets/matte"));
+    CHECK_FALSE(r.has("/c-MeshRenderer/f-roughness"));  // the control stands for it
+    r.click("/presets/mirror");
+    CHECK(r.mesh("e0").roughness == 0.0f);
+    CHECK(r.mesh("e0").metallic == 1.0f);
+    CHECK(r.ed->undo_depth() == 1);
+    r.click("/presets/matte");
+    CHECK(r.mesh("e0").roughness == 1.0f);
+    CHECK(r.ed->undo_depth() == 2);
+
+    // A drag of the slider: previews, then the write, one step.
+    r.select({"e0", "e1"});
+    const toolui::Node* slider = r.node("/tree/root/roughness");
+    REQUIRE(slider);
+    const Vec2 at{slider->rect.x + slider->rect.w * 0.5f, slider->rect.y + slider->rect.h * 0.5f};
+    r.clock += 2.0;
+    r.send(InputEvent::move(at.x, at.y, r.clock));
+    r.send(InputEvent::down(at.x, at.y, r.clock));
+    r.send(InputEvent::move(at.x - 12.0f, at.y, r.clock + 0.1));
+    r.settle();
+    r.send(InputEvent::move(at.x - 24.0f, at.y, r.clock + 0.2));
+    r.settle();
+    r.send(InputEvent::up(at.x - 24.0f, at.y, r.clock + 0.3));
+    r.settle();
+    CHECK(r.ed->undo_depth() == 3);
+    CHECK(r.mesh("e0").roughness == r.mesh("e1").roughness);
+    CHECK(r.mesh("e0").roughness < 1.0f);
+    r.ed->undo();
+    r.settle();
+    CHECK(r.mesh("e0").roughness == 1.0f);
+    CHECK(r.mesh("e1").roughness == 0.6f);  // what the component starts with
+
+    CHECK(r.offers("hierarchy", "polish"));
+    r.run("hierarchy", "polish");
+    CHECK(r.mesh("e0").roughness == 0.1f);
+    CHECK(r.mesh("e1").roughness == 0.1f);
+    CHECK(r.ed->undo_depth() == 3);
+    r.ed->undo();
+    CHECK(r.mesh("e0").roughness == 1.0f);
 }

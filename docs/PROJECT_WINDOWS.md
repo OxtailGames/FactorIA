@@ -4,9 +4,11 @@ A file `tools/windows/<id>.js` is a window of the editor made by the project: a 
 data, a button that does in one press what takes ten by hand. The `<id>` is the file's name (letters, digits, `_`, `-`
 and `.`, at most 64). It opens from the Panels menu and the search field, under the project's group, and docks like any
 other panel; the layout remembers it. Agents see it and press it with `editor.ui.*`.
+A project's own controls in the Inspector and its own actions in the menus are in
+[EXTENDING_EDITOR.md](EXTENDING_EDITOR.md).
 
-The other files of `tools/` are command tools (`factoria docs extending`); those under `tools/windows/` are not loaded
-as tools, and no file of `tools/` goes into an exported game.
+The other files of `tools/` are command tools (`factoria docs extending`); those under `tools/windows/`, `tools/inspector/`
+and `tools/actions/` are not loaded as tools, and no file of `tools/` goes into an exported game.
 
 ## The file
 
