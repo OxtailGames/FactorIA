@@ -258,8 +258,9 @@ struct GiSystem {
     struct Job {
         std::uint64_t grid = 0;
         int probe = 0, face = 0, distIndex = 0;
-        bool last = false;   // the sixth face of the capture: the block is filtered after it
-        bool first = false;  // the probe's first capture: it replaces the block instead of blending into it
+        bool last = false;           // the sixth face of the capture: the block is filtered after it
+        bool first = false;          // the probe's first capture: it replaces the block instead of blending into it
+        std::uint64_t prevLast = 0;  // the probe's place in the grid's order, for a capture that waits
         // A capture planned next to the ray traced update of the same probe (`rtInsured`): gi_finish drops it when the rays ran, and makes it
         // the probe's update when they did not.
         bool insurance = false;

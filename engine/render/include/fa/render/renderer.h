@@ -325,6 +325,12 @@ struct RenderStats {
     int views = 0;  // CameraViews drawn this frame (each one renders its camera into an image first)
     int renderTargets =
         0;  // cameras with Camera.renderTarget drawn into their texture this frame (before the cameras that show them)
+    // The uniform memory of the frame (each block counts 256 bytes at least; Metal and WebGPU hold 16 MB of it): what
+    // was set; the captures of reflection probes (by face), RealtimeGI probes and ProbeVolume probes that waited for
+    // another frame because it would not hold them; and the blocks refused outside captures, whose draws were lost.
+    std::uint64_t uniformBytes = 0;
+    int capturesDeferred = 0;
+    int uniformDrops = 0;
     int lights =
         0;  // 3D lights in the light tables of the frame's views (at most 1024 per view, 32 directional); Light2D is counted in lights2d
     int lightsDropped = 0;  // 3D lights over those limits that were left out (the least relevant ones)
@@ -1261,6 +1267,8 @@ public:
     // Asks for the probe's next capture as soon as the budget allows (an `onDemand` probe captures only then). False when it is not a
     // realtime probe of this renderer.
     bool probe_refresh(Entity probe);
+    // Tests: the uniform memory of a frame holds `bytes` (0: the backend's own), after init().
+    void set_uniform_budget(std::uint64_t bytes);
     // The most faces of realtime probes drawn in a frame, in all (1..12; default 2: a probe is complete every three frames).
     void probe_set_budget(int faces);
     // A synchronous capture of one probe, for probe.bake and tests: the six faces drawn at once into an image of their own (the atlas of

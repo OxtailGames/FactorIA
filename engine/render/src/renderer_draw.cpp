@@ -955,8 +955,23 @@ void Renderer::Impl::plan_view_job(World& world, Frame& fr, ViewTarget& target, 
     }
 }
 
+// The passes of a probe's, a GI probe's or a probe volume's face.
+static bool is_capture_job(const std::string& pass) {
+    return pass.starts_with("probe:") || pass.starts_with("gi:") || pass.starts_with("pv:");
+}
+
+// ... whose draws may wait for another frame when the uniform memory runs short: not the passes whose picture is kept for
+// later frames, which a job that waits would leave half drawn for good.
+static bool is_capture_pass(const std::string& pass) {
+    if (!is_capture_job(pass)) return false;
+    const std::string_view name = std::string_view(pass).substr(pass.rfind('/') + 1);
+    return name != "sky-env" && name != "sky-view" && name != "light-cookies" && name != "light-functions" &&
+           name != "shadow-pages";
+}
+
 // Starts the frame graph of a frame: nothing declared, no job yet.
 void Renderer::Impl::begin_frame_graph(bool countPost) {
+    deferredCaptures.clear();
     if (!passHooksSet) {
         passHooksSet = true;
         // Every pass is a GPU timestamp pair while the GPU timer measures the frame (the profiler is on) and a zone of the
@@ -964,10 +979,16 @@ void Renderer::Impl::begin_frame_graph(bool countPost) {
         PassHooks hooks;
         hooks.begin = [this](const std::string& pass) {
             if (Profiler::on()) gpuTimer.begin_pass(pass);
+            if (gpu.has_device() && is_capture_pass(pass)) gpu.device().set_capture_uniforms(true);
         };
         hooks.end = [this](const std::string& pass, double cpuMs) {
             gpuTimer.end_pass();
             if (Profiler::on()) Profiler::get().add_zone(pass, cpuMs);
+            if (!gpu.has_device()) return;
+            gpu.device().set_capture_uniforms(false);
+            // Refused once, refused for the rest of the frame: this job and every capture after it wait.
+            if (gpu.device().capture_uniforms_ran_out() && is_capture_job(pass))
+                deferredCaptures.insert(pass.substr(0, pass.rfind('/')));
         };
         // Async compute (M77-P10d): a pass that declares a target the compute queue still holds (the prepass the depth pyramid
         // reads) makes the graphics queue wait for that work first. Without async compute nothing is ever pending: no hook.

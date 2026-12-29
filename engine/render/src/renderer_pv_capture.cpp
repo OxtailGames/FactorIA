@@ -107,6 +107,10 @@ void Renderer::Impl::pv_capture_finish() {
         const PvLiveVolume& s = ps.pvLive.settings(std::size_t(pick.volume));
         if (job.face == 0) skipping = !ps.gpu.prepare_scratch(kPvScratchSlot, s.resolution);
         if (skipping) continue;
+        if (capture_deferred("pv:", job.distIndex)) {  // no uniform memory left: the probe stays pending
+            if (job.face == 5) ++stats.capturesDeferred;
+            continue;
+        }
         const float maxDistance = ps.pvPlans[i].maxDistance;
         ps.gpu.face_gi(gpu, kPvScratchSlot, job.face, job.picture,
                        ps.pvPlans[i].drawn ? ps.gpu.dist_view(job.distIndex) : gpu::View{}, maxDistance, &calls);

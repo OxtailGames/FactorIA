@@ -571,8 +571,27 @@ void Renderer::Impl::probes_plan(World& world) {
     pv_capture_plan(world);
 }
 
+// Frames in a row without one capture drawn before the log says so.
+constexpr int kCapturesStarvedFrames = 120;
+
 void Renderer::Impl::probes_finish() {
     ProbeSystem& ps = probes;
+    // Every capture found the frame's uniform memory taken, frame after frame: they would never be drawn.
+    const std::size_t captureJobs = ps.jobs.size() + ps.gi.jobs.size() + ps.pvJobs.size();
+    if (captureJobs > 0) capturesStarved = deferredCaptures.size() >= captureJobs ? capturesStarved + 1 : 0;
+    if (capturesStarved == kCapturesStarvedFrames)
+        FA_WARN(
+            "render",
+            "No probe or GI capture has been drawn for {} frames: the cameras leave no room in the uniform memory of "
+            "a frame for one. Hint: fewer draws a frame (cameras, shadow casters, meshes a capture sees: its "
+            "hideTags); game.render_stats uniformBytes and capturesDeferred show it",
+            kCapturesStarvedFrames);
+    // Newest first: a slot that one probe gave to the next is given back in the order it was taken.
+    for (std::size_t i = ps.jobs.size(); i-- > 0;)
+        if (capture_deferred("probe:", int(i))) {
+            ps.scheduler.defer(ps.jobs[i].id, ps.jobs[i].slot, ps.jobs[i].face);
+            ++stats.capturesDeferred;
+        }
     gi_finish();
     pv_capture_finish();
     if (ps.jobs.empty() && ps.uploads.empty()) {
@@ -588,7 +607,9 @@ void Renderer::Impl::probes_finish() {
         return;
     }
     int calls = 0;
-    for (const ProbeSystem::Job& job : ps.jobs) {
+    for (std::size_t i = 0; i < ps.jobs.size(); ++i) {
+        const ProbeSystem::Job& job = ps.jobs[i];
+        if (capture_deferred("probe:", int(i))) continue;  // the scheduler hands the face out again
         ps.gpu.face_to_cube(gpu, job.slot, job.face, job.picture, &calls);
         if (!job.last) continue;
         auto it = ps.entries.find(job.id);
@@ -719,9 +740,16 @@ bool Renderer::Impl::probe_sync_capture(World& world, Entity probe, Renderer::Pr
         plan.name = "probe-capture";
         plan.coarseTextures = true;
         plan_view_job(world, fr, *viewTargets[kProbeSyncKey], kProbeSyncKey, plan);
+        const std::uint64_t drops = gpu.device().uniform_drops();
         run_frame_graph();
         graphFromCapture = true;
         renderScene.reset();
+        if (gpu.device().uniform_drops() != drops) {
+            cleanup();
+            return fail(
+                "a face of the capture needs more uniform memory than a frame holds, so it would be half drawn (hint: "
+                "fewer draws in it: hideTags on the probe, or render.gpuDriven)");
+        }
         ps.gpu.face_to_cube(gpu, kSlot, face, tex->view, &calls);
         if (face + 1 == kProbeFaces && !completed) {
             completed = true;

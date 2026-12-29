@@ -142,6 +142,21 @@ The probes of the renderer are keyed by entity bits, which the scene's reload an
 keeps the `World` and `World::scene_generation()` it planned for; when either changes it forgets every entry and the scheduler's
 state (the atlas stays, and its tiles are given back through the entries), and the probes of the new scene capture from zero.
 
+**Uniform memory.** sokol's Metal and WebGPU backends hold 16 MB of per-draw uniforms a frame, and passing it asserts.
+`gpu::Device::take_uniforms` counts every block (each rounded to 256 bytes) and refuses one that would not fit; the draws
+under it are left out. The passes of a capture job (`probe:`, `gi:`, `pv:`) stop earlier, 1 MiB or a quarter short of the
+capacity, so the camera's passes keep their room. When a block of a capture is refused, that job and the captures after it
+in the frame are thrown away whole and drawn again later: the probe's faces go back with `ProbeScheduler::defer` (the faces
+drawn before stay), a GI probe and a volume probe are not marked as captured. `render_stats` shows `uniformBytes`,
+`capturesDeferred` and `uniformDrops` (0 unless the cameras alone need more than a frame holds; the log says it once, and
+says it also when no capture has been drawn for 120 frames). `probe.bake` and the other synchronous captures fail with an
+error instead. Vulkan, Direct3D 12, Direct3D 11 and OpenGL have no such limit (`Limits::uniformBytesPerFrame` 0); a test
+sets one with `Renderer::set_uniform_budget`.
+
+The faces of a capture do not share their draws' blocks: sokol copies every block it is given, also one equal to the
+last face's. Sharing what does not change with the view (the material) would take mesh shaders that read it from a
+storage buffer at an offset, a variant of every mesh shader, which the engine does not have.
+
 While a capture is under way the tile keeps the last complete picture (the sixth face's filter overwrites it in one frame), so a
 reader never sees half a capture. `render.probes` shows `facesDone` (0..5) and `captures` for each probe.
 

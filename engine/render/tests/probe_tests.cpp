@@ -437,6 +437,37 @@ TEST_CASE("probe scheduler: a capture that plan() completed but was not drawn is
     CHECK(s.plan(5).empty());
 }
 
+TEST_CASE("probe scheduler: a face that is put off is handed out again, and the faces before it stay") {
+    ProbeScheduler s;
+    s.set_budget(6);
+    s.set_probes({ProbeSpec{1, ProbeUpdateKind::OnDemand, 0, 64}});
+    auto work = s.plan(1);
+    REQUIRE(work.size() == 6);
+    // Faces 2..5 were not drawn: given back newest first.
+    for (int i = 5; i >= 2; --i) s.defer(1, work[std::size_t(i)].slot, i);
+    CHECK(s.info(1).captures == 0);
+    CHECK(s.info(1).facesDone == 2);
+    CHECK(s.info(1).pending);
+    work = s.plan(2);
+    REQUIRE(work.size() == 4);
+    CHECK(work.front().face == 2);
+    CHECK(work.back().last);
+    CHECK(s.info(1).captures == 1);
+    // All six of a second capture put off: nothing counted, still owed, from face 0.
+    s.refresh(1);
+    work = s.plan(3);
+    REQUIRE(work.size() == 6);
+    for (int i = 5; i >= 0; --i) s.defer(1, work[std::size_t(i)].slot, i);
+    CHECK(s.info(1).captures == 1);
+    CHECK(s.info(1).lastFrame == 2);
+    CHECK(s.info(1).facesDone == 0);
+    work = s.plan(4);
+    REQUIRE(work.size() == 6);
+    CHECK(work.front().face == 0);
+    CHECK(s.info(1).captures == 2);
+    CHECK(s.plan(5).empty());
+}
+
 TEST_CASE("probe manifest: JSON round trip, and an error that names the pointer and the fix") {
     ProbeManifest m;
     m.resolution = 64;

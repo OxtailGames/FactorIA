@@ -2683,6 +2683,7 @@ void VulkanDevice::commit() {
         for (int k = 0; k < kQueueKinds; ++k) f.values[k] = queues_[k].value;
         frameValues_.push_back(f);
         ring_.end_frame(frame_);
+        reset_uniform_frame();
         ++frame_;
         // The frame that starts now reuses the slot (descriptor pool, ring room) of frame_ - framesInFlight_.
         if (frame_ >= std::uint64_t(framesInFlight_)) {

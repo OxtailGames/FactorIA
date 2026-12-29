@@ -1651,7 +1651,15 @@ struct Renderer::Impl {
         testGpuFrames;  // GPU frame times a test injected; poll_gpu_frames hands them out as the timer's
     void
     poll_gpu_frames();  // reads the timer's answers into gpuFrames and, while the dynamic resolution asks, gpuFrameMs
-    bool passHooksSet = false;      // begin_frame_graph() gave the graph its pass hooks
+    bool passHooksSet = false;  // begin_frame_graph() gave the graph its pass hooks
+    // The capture jobs of this frame's graph ("probe:3", "gi:12", "pv:0") that found no uniform memory left
+    // (gpu::Device::capture_uniforms_ran_out): nothing of them is used, and they are captured in a later frame.
+    std::set<std::string> deferredCaptures;
+    int capturesStarved = 0;  // frames in a row in which every capture waited
+    bool uniformsWarned = false;
+    bool capture_deferred(const char* kind, int index) const {
+        return !deferredCaptures.empty() && deferredCaptures.count(kind + std::to_string(index)) > 0;
+    }
     bool graphFromCapture = false;  // the graph holds the last capture_world's frame, not the last render()'s
     std::unordered_map<std::uint64_t, JobImage> jobImages;
     // The targets the jobs of the frame share, one resource each (imported when the first job that uses it is declared).

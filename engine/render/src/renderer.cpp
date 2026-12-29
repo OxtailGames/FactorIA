@@ -46,6 +46,9 @@ Json RenderStats::to_json() const {
              {"triangles", triangles},
              {"views", views},
              {"renderTargets", renderTargets},
+             {"uniformBytes", uniformBytes},
+             {"capturesDeferred", capturesDeferred},
+             {"uniformDrops", uniformDrops},
              {"shadowCasters", shadowCasters},
              {"shadowPages", Json{{"resident", shadowPagesResident},
                                   {"asked", shadowPagesAsked},
@@ -1126,6 +1129,10 @@ void Renderer::begin_frame() {
         impl_->rt_begin_frame();  // the same: ray tracing on or off, the compaction answers of the frames before
     impl_->gpu.begin_frame();
     impl_->latency.mark(render::LatencyMarker::RenderSubmitStart);
+}
+
+void Renderer::set_uniform_budget(std::uint64_t bytes) {
+    if (initialized()) impl_->gpu.device().set_uniform_budget(bytes);
 }
 
 void Renderer::note_commit() {
@@ -2707,6 +2714,7 @@ void Renderer::Impl::render(World& world, float dt) {
         gpuFrames.clear();
     }
     stats = RenderStats{};
+    const std::uint64_t dropsBefore = gpu.has_device() ? gpu.device().uniform_drops() : 0;
     lodFades.begin_frame(&world, cut_view_histories(world));
     materialsCounted.clear();
     anyFrameRendered = true;
@@ -3326,6 +3334,18 @@ void Renderer::Impl::render(World& world, float dt) {
     assets->set_drawing(false);
     debug.clear();
     gpuTimer.end();  // closes the query begun above even if the profiler was switched off meanwhile
+    if (gpu.has_device()) {
+        stats.uniformBytes = gpu.device().uniform_bytes();
+        stats.uniformDrops = int(std::min<std::uint64_t>(gpu.device().uniform_drops() - dropsBefore, 0x7fffffffu));
+        if (stats.uniformDrops > 0 && !uniformsWarned) {
+            uniformsWarned = true;
+            FA_ERROR("render",
+                     "A frame needs more uniform memory than the GPU backend holds for one: {} blocks were refused and "
+                     "their draws were left out. Hint: fewer draws a frame (cameras, shadow casters, material "
+                     "overrides; render.gpuDriven draws static meshes with far fewer)",
+                     stats.uniformDrops);
+        }
+    }
     auto t1 = std::chrono::steady_clock::now();
     stats.cpuMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
 }
