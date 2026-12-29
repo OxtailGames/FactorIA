@@ -1,5 +1,5 @@
 // The non-UI half of per-project editing on the AI pages of Settings (docs/ai-providers/AI_PROVIDERS_AGENT.md, "The AI pages of Settings"; docs/AI_PROVIDERS.md, "Per
-// project"): where a row's value comes from, what the Roles and Assets tabs would write to <project>/.factoria/ai/settings.json,
+// project"): where a row's value comes from, what the Roles and Assets pages would write to <project>/.factoria/ai/settings.json,
 // and what "Save as my defaults" writes to ai.json. The window itself is in ai_settings.cpp and ai_project_ui.cpp.
 #pragma once
 
@@ -19,7 +19,7 @@ const char* ai_source_label(ai::SettingSource source);
 // Default. `pointer` is a JSON pointer into ai::settings_view.
 ai::SettingSource ai_group_source(const ai::ResolvedAiConfig& resolved, std::string_view pointer);
 
-// The edits of the Roles tab (roles) and of the Assets tab (routes, sources) laid over `base`. A null part stays as `base` has it.
+// The edits of the Roles page (roles) and of the Assets page (routes, sources) laid over `base`. A null part stays as `base` has it.
 // `routes` holds every kind by name; a kind with an empty provider has no route.
 ai::AiConfig ai_apply_edits(const ai::AiConfig& base, const std::map<std::string, ai::RoleConfig>* roles,
                             const std::map<std::string, ai::AssetRoute>* routes, const ai::AssetSources* sources);

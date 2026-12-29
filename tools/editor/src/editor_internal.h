@@ -2800,11 +2800,11 @@ public:
     LimitsByProvider aiLimits_;     // plan windows reported since the editor started, shared by every tab
     bool aiRolesOpen_ = false;      // request to restart the role edits from the loaded config this frame
     std::optional<ai::AiConfig>
-        aiRolesBase_;  // the config aiRolesEdit_ started from (what the Roles tab showed): an edit is a row that differs from it
+        aiRolesBase_;  // the config aiRolesEdit_ started from (what the Roles page showed): an edit is a row that differs from it
     bool aiRolesKeepEdits_ =
         false;  // with aiRolesOpen_: the restart keeps the rows edited since aiRolesBase_ (a reload behind the window's back, Accept)
     float aiInputH_ = 0;  // the AI message box's height the user dragged it to (0 = 3 lines); kept in the layout file
-    std::map<std::string, ai::RoleConfig> aiRolesEdit_;  // the roles being edited in the Roles tab
+    std::map<std::string, ai::RoleConfig> aiRolesEdit_;  // the roles being edited in the Roles page
     std::set<std::string> aiRolesTyping_;                // roles whose model is a text box (Other... picked)
     struct AiSettingsDraft {  // the AI pages' working copy (dropped when Settings closes: a typed key must not linger)
         bool loaded = false;

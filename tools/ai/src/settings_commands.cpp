@@ -284,8 +284,8 @@ void register_settings_commands(CommandRegistry& registry, std::function<std::st
                         std::string("scope \"user\" changes the user's own defaults (their ai.json), which only the "
                                     "user does: refused for ") +
                             command_caller_name(command_caller()),
-                        "Tell the user which setting you want and ask the user to change it in the editor's AI "
-                        "settings window (Your defaults). "
+                        "Tell the user which setting you want and ask the user to change it in the editor (Settings > "
+                        "AI, Save as my defaults). "
                         "scope \"project\" changes this project's file instead (the user accepts it in the editor).");
                 }
                 if (scope == "user")

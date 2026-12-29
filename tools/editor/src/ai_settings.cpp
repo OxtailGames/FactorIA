@@ -69,7 +69,7 @@ void Editor::ai_settings_load(const ai::AiConfig& cfg, bool keepAssets) {
     options.probeVersions = false;  // only PATH lookups and key checks: nothing slow on the UI thread
     d.status = ai::detect_providers(cfg, options);
     if (keepAssets) {
-        d.ext = std::move(old.ext);  // an Extensions tab save reloads its own draft afterwards
+        d.ext = std::move(old.ext);  // a save on the Extensions page reloads its own draft afterwards
         d.routes = std::move(old.routes);
         d.sources = std::move(old.sources);
         d.keys = std::move(old.keys);
@@ -110,7 +110,7 @@ bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
     const auto newUrl = d.newUrl;
     const auto newNote = d.newNote;
     const std::string siteError = d.siteError;
-    // ai.json unchanged: the draft's own parts (typed keys, programs, the Extensions tab) stay as they are. ai.json changed: they load again.
+    // ai.json unchanged: the draft's own parts (typed keys, programs, the Extensions page) stay as they are. ai.json changed: they load again.
     ai_settings_load(ai_user_config(), !userChanged);
     const ai::AiConfig now = d.base;
     d.routes = ai_routes_keep_edits(routes, shown, now);
@@ -225,7 +225,7 @@ bool Editor::ai_settings_dirty(const ai::AiConfig& cfg) const {
     return false;
 }
 
-// Save (asDefaults false) and Save as my defaults of the Assets tab. Without a project both write ai.json. With one, Save writes the
+// Save (asDefaults false) and Save as my defaults of the Assets page. Without a project both write ai.json. With one, Save writes the
 // project's file: the routes and sites that differ from ai.json (the keys and programs of the providers still go to ai.json, a
 // project's file cannot hold them); Save as my defaults writes the whole draft to ai.json and keeps the project's file in step.
 bool Editor::ai_settings_save_assets(bool asDefaults) {

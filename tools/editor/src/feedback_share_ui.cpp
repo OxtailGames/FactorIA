@@ -240,7 +240,7 @@ void Editor::share_start_ai_checks() {
     };
     ao.projectDir = [dir = projectDir_] { return dir; };
     // The same hooks as the AI panel's run: ai.settings.get/set read and write the ai.json the editor loaded, and the editor is told when
-    // a command changed a file, so the AI settings window does not keep showing (and later saving over) the old values.
+    // a command changed a file, so the AI pages of Settings do not keep showing (and later saving over) the old values.
     ao.aiConfigPath = ai_user_config().sourcePath;
     ao.onUserConfigChanged = [this] {
         ai_project_invalidate();

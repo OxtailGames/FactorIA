@@ -1,4 +1,4 @@
-// The AI settings window's data: asset routes and asset sites in ai.json, how they reach the prompt and Claude Code's argv.
+// The data of the AI pages of Settings: asset routes and asset sites in ai.json, how they reach the prompt and Claude Code's argv.
 #include "fa/ai/assets.h"
 #include "fa/ai/cli_agent.h"
 #include "fa/core/fs.h"
