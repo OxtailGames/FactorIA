@@ -310,9 +310,11 @@ into a built-in in-memory `MaterialAsset`, and `part_draw` gives it to a part wi
 material (`PartDraw::mat`, `PartDraw::clip`), so the shadow, prepass and main passes reuse the custom-material path
 (programs, extras, `bind_extras`) unchanged. A clip part that moves in the wind takes `ClipMaterial::wind` instead, a
 second asset made of the vertex stages of `shaders/mesh_clip_wind.glsl` and the fragment stages of `mesh_clip.glsl`
-(`with_vertex_stage`), built the first time a batch needs it (`MeshBatch::sways`, set with the instance rows: some item
-of it has a wind channel and a sway of its own or a scene wind that is not calm). `Renderer::Impl::part_wind` picks it
-and the level for the shadow, prepass and main passes; a build that fails holds every plant still (`Gpu::fail_wind`). The cutoff is `fa_layers_d.w` (the specular colour uses xyz), the
+(`with_vertex_stage`). The load of a mesh with a clip part and a wind channel builds it and its pipelines (the clip part
+hook, `AssetStore::set_clip_part_hook`), whatever its wind is then. A batch takes it when `MeshBatch::sways` (some item
+of it has a wind channel and a sway of its own or a scene wind that is not calm: set with the instance rows and, for a
+batch of the GPU scene's records, in `GpuScene::append`). `Renderer::Impl::part_wind` picks it and the level for the
+shadow, prepass and main passes; a build that fails holds every plant still (`Gpu::fail_wind`). The cutoff is `fa_layers_d.w` (the specular colour uses xyz), the
 alpha-to-coverage flag `fa_layers_c.w` (set by the main pass only; both written by `fill_layers` / the pass).
 `fa_alpha_clip(alpha)` in `mesh_common.glsl`: with the flag, the coverage `clamp((alpha - cutoff) / max(fwidth(alpha),
 1e-3) + 0.5, 0, 1)` is discarded at 0 and returned as the output alpha (the pipeline has `alphaToCoverageEnabled`:

@@ -1776,6 +1776,44 @@ Image paged(Gfx& g, World& w, bool driven) {
 
 }  // namespace
 
+// M129.4c1d: the virtual shadow pages make their record batches themselves. The trees stand outside the picture, which holds only
+// their shadows on the floor.
+TEST_CASE("gpu scene: the virtual shadow of records with cut leaf cards sways as on the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    const char* file = "assets/vsm_wind_tree.gltf";
+    write_wind_tree_gltf(file, Crown::Cut, 1.6f);
+    World w;
+    const Entity cam = make(w, "cam", {0, 12, -2});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    w.get<Camera>(cam)->fov = 20.0f;
+    w.get<Transform>(cam)->rotation = {-90, 0, 0};
+    w.settings().ambientLight = Color{0.3f, 0.3f, 0.3f, 1};
+    const Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-45, 0, 0};
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.castShadows = true;
+    add_mesh(w, "plane", {0, 0, 0}, Color::hex(0xc0c0c0), 40.0f);
+    for (const float x : {-2.4f, 0.0f, 2.4f}) w.add<MeshRenderer>(make(w, "tree", {x, 0, 1.5f})).mesh = file;
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 60.0f;
+    if (!g.renderer.supports("virtualShadows") || !supported(g, w) ||
+        !RendererTestAccess::device(g.renderer)->features().drawIndirectFirstInstance)
+        return;
+    const Image calm = paged(g, w, true);
+    w.settings().wind = {12.0f, 0.0f, 0.0f};
+    w.advance_clock(0.43);
+    const Image cpu = paged(g, w, false);
+    const Image driven = paged(g, w, true);
+    CHECK(g.renderer.stats().gpuInstances >= 3);
+    CHECK(g.renderer.stats().shadowPagesResident > 0);
+    CHECK(diff_images(calm, cpu, 0.1f).differingPixels > 100);  // the shadow does move
+    check_same(cpu, driven);
+}
+
 TEST_CASE("gpu scene: virtual shadow maps draw the records, and redraw only the pages of what changed") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

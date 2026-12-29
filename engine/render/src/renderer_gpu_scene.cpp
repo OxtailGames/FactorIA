@@ -2435,8 +2435,9 @@ GpuSceneCounts GpuScene::counts(const Job& job) const {
     return c;
 }
 
-void GpuScene::append(const Job& job, const std::vector<std::uint32_t>& shadowViews, std::vector<MeshItem>& items,
-                      std::vector<MeshBatch>& batches, std::vector<ShadowRun>& runs) const {
+void GpuScene::append(const Job& job, const std::vector<std::uint32_t>& shadowViews, bool calm,
+                      std::vector<MeshItem>& items, std::vector<MeshBatch>& batches,
+                      std::vector<ShadowRun>& runs) const {
     for (const std::uint32_t i : draw_order(job)) {
         const Bucket& bucket = buckets_[i];
         if (!bucket.parts) continue;
@@ -2478,6 +2479,10 @@ void GpuScene::append(const Job& job, const std::vector<std::uint32_t>& shadowVi
         if (mirrored) mi.model.m[0] = -1.0f;
         mi.mirrored = mirrored;
         mi.casts = batch.runCount != 0;
+        // Said here, where a batch of records is born: not every caller writes instance rows (the virtual shadow pages do not). The
+        // records of a variant share every wind value of its renderer.
+        batch.sways = wind_moves(mi, calm);
+        batches.back().sways = batch.sways;
         if (!plant) continue;
         mi.foliage = true;
         if (!(seen & 1u)) continue;

@@ -372,8 +372,9 @@ public:
     // The frame has no depth prepass after all: culls again as without the pyramid. Outside passes.
     bool without_occlusion(Gpu& gpu, Job& job, std::uint64_t frameSerial);
     // Appends one representative item and one batch per bucket to the camera's opaque lists. `shadowViews`: for each
-    // view of GpuCullView after the camera, the index of the job's shadow view.
-    void append(const Job& job, const std::vector<std::uint32_t>& shadowViews, std::vector<MeshItem>& items,
+    // view of GpuCullView after the camera, the index of the job's shadow view. `calm` = the scene has no wind (wind_moves,
+    // for MeshBatch::sways).
+    void append(const Job& job, const std::vector<std::uint32_t>& shadowViews, bool calm, std::vector<MeshItem>& items,
                 std::vector<MeshBatch>& batches, std::vector<ShadowRun>& runs) const;
     // The draw of part `part` of the batch with MeshBatch::gpu = `batchGpu`, for culling view `view` (0 = camera).
     GpuDrawSlice slice(const Job& job, std::uint32_t batchGpu, std::uint32_t view, std::size_t part) const;

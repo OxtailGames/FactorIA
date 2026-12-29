@@ -410,6 +410,10 @@ struct ShadowRun {
     std::uint64_t glassParts = 0;
 };
 
+// Whether the wind moves `mi` (fa_wind_offset, mesh_common.glsl): by its own sway, or with the scene's wind where there is one (`calm` =
+// there is none, WindField::calm).
+bool wind_moves(const MeshItem& mi, bool calm);
+
 struct MeshBatch {
     std::size_t rep = 0;  // index in `items` of the first item (stands for the material of the whole batch)
     std::uint32_t mainFirst = 0, mainCount = 0;
@@ -426,8 +430,8 @@ struct MeshBatch {
     // 1 + the bucket of renderer_gpu_scene.h whose instances the GPU culls and draws (indirect); 0: the CPU's instances.
     std::uint32_t gpu = 0;
     // The wind can move something of the batch, casters included: a plant with the channel that sways by itself (windStrength), or follows
-    // the scene's wind while there is one. Set with the instance rows (write_instance_rows); false = the alphaMode "clip" parts keep the
-    // programs without wind (Renderer::Impl::part_wind).
+    // the scene's wind while there is one. Set with the instance rows (write_instance_rows) and, for a batch of the GPU scene's records, where
+    // it is made (GpuScene::append); false = the alphaMode "clip" parts keep the programs without wind (Renderer::Impl::part_wind).
     bool sways = false;
 };
 

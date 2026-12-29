@@ -3396,7 +3396,8 @@ void Renderer::Impl::vsm_pages_pass(DrawContext& ctx) {
         if (!views.empty()) pages = scene->stage_pages(gpu, *ctx.gpuJob, views, frameSerial);
         if (pages) {
             std::vector<render::ShadowRun> runs;  // unused: a rectangle is a view of its batch
-            scene->append(*pages, {0u}, records, recordBatches, runs);
+            const bool calm = scene_wind_field(ctx.world.settings(), double(ctx.world.time())).calm();
+            scene->append(*pages, {0u}, calm, records, recordBatches, runs);
         }
     }
 
@@ -3755,7 +3756,8 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
                                   pyramid ? ctx.camPx.w : 0, pyramid ? ctx.camPx.h : 0, capture ? &later : nullptr);
     if (!ctx.gpuJob) return;
     ctx.gpuView = gpuRecords->main_view(*ctx.gpuJob);
-    gpuRecords->append(*ctx.gpuJob, shadowViews, opaque, opaqueBatches, ctx.shadowRuns);
+    const bool calm = scene_wind_field(ctx.world.settings(), double(ctx.world.time())).calm();
+    gpuRecords->append(*ctx.gpuJob, shadowViews, calm, opaque, opaqueBatches, ctx.shadowRuns);
     if (capture) {
         GraphPass p;
         p.name = ctx.plan.name + "/gpu-cull";
@@ -4482,11 +4484,6 @@ void Renderer::Impl::build_quad_stream(DrawContext& ctx) {
 // image of upload_skin_palettes, the first texel of its previous palettes (the opaque items only, upload_prev_palettes) and its tint. Done after
 // build_batches wrote the matrices and after both palette images gave their places, so it walks the items the way build_batches did: the
 // visible items of each batch fill mainMats[mainFirst ..), the casters of each shadow view of a group fill shadowMats[run.first ..).
-// Whether the wind moves `mi` (fa_wind_offset, mesh_common.glsl): by its own sway, or with the scene's wind where there is one.
-static bool wind_moves(const MeshItem& mi, bool calm) {
-    return mi.mr && mi.mesh && mi.mesh->hasWind && (mi.mr->windStrength > 0.0f || (!calm && mi.mr->sceneWind > 0.0f));
-}
-
 void Renderer::Impl::DrawContext::write_instance_rows() {
     const bool calm = scene_wind_field(world.settings(), double(world.time())).calm();
     auto fill = [&](Mat4& m, const std::vector<MeshItem>& items, std::size_t i, bool opaqueItems) {
@@ -4514,11 +4511,18 @@ void Renderer::Impl::DrawContext::write_instance_rows() {
             set_instance_extra(m, mi.anim ? skin_base(*mi.anim, 0) : -1, prev, pack_instance_tint(mi.tint));
     };
     auto walk = [&](const std::vector<MeshItem>& items, std::vector<MeshBatch>& batches, bool opaqueItems) {
-        for (std::size_t bi = 0; bi < batches.size(); ++bi) {
+        // From the last batch back: the first batch of a shadow group casts for the whole group (its shadowEnd reaches past the next
+        // batch), so it takes what the later ones found and no item is looked at twice.
+        for (std::size_t bi = batches.size(); bi-- > 0;) {
             MeshBatch& b = batches[bi];
+            const bool more = bi + 1 < batches.size();
+            const std::size_t end = more ? batches[bi + 1].rep : items.size();
+            if (more && end < b.shadowEnd) b.sways = b.sways || batches[bi + 1].sways;
+            for (std::size_t i = b.rep; i < end && !b.sways; ++i) b.sways = wind_moves(items[i], calm);
+        }
+        for (std::size_t bi = 0; bi < batches.size(); ++bi) {
+            const MeshBatch& b = batches[bi];
             const std::size_t end = bi + 1 < batches.size() ? batches[bi + 1].rep : items.size();
-            for (std::size_t i = b.rep; i < std::max<std::size_t>(end, b.shadowEnd) && !b.sways; ++i)
-                b.sways = wind_moves(items[i], calm);
             if (b.gpu) continue;  // its rows are the culling kernel's: mainFirst and its runs name the rows of others
             std::size_t k = b.mainFirst;
             for (std::size_t i = b.rep; i < end; ++i)
