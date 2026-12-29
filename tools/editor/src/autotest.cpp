@@ -288,6 +288,11 @@ void Editor::autotest_pre_frame() {
         }
         atWaitAi_ = false;
     }
+    // A step counts frames; a file command that runs aside takes as long as the machine needs, so its frames do not count.
+    if (!atWaitUntil_ && engine_ && !aside_.empty()) {
+        --atFrame_;
+        return;
+    }
     if (atWaitUntil_) {  // hold the script until a step's condition holds (an export on its worker thread)
         if (!atWaitUntil_()) {
             if (at_keep_waiting()) {
