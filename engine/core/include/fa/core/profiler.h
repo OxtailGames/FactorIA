@@ -1,5 +1,5 @@
 // Profiler: CPU time per engine system and per script behaviour class, GPU time and memory, summarised for play.report,
-// perf.profile and the editor's Profiler panel (docs/PERFORMANCE.md, "Finding what is slow").
+// perf.profile and the editor's Performance panel (docs/PERFORMANCE.md, "Finding what is slow").
 //
 // It only measures. Off by default: when off every probe is one branch on a flag and nothing is stored. Nothing it records
 // reaches the simulation, game.state, replays or saved data (same rule as RenderStats::cpuMs): the numbers are wall-clock
@@ -137,7 +137,7 @@ public:
     // Main thread only. The input-to-present time of the frame being measured (ProfFrame::latencyMs); a negative value means none.
     void set_latency_ms(double ms) { cur_.latencyMs = ms >= 0 ? ms : -1; }
     // Main thread only. Marks the frame as over the budget `name` ("scripts"): it spent `ms` against a budget of `limitMs`. The
-    // profile summary counts these frames per name (`overBudget` in perf.profile and play.report) and the editor's Profiler panel
+    // profile summary counts these frames per name (`overBudget` in perf.profile and play.report) and the editor's Performance panel
     // shows the count. A second call with the same name in one frame keeps the larger `ms`.
     void add_over_budget(std::string_view name, double ms, double limitMs);
     // `count` jobs of one name and their total time on a lane (jobs::current_lane()). Any thread; the job system calls

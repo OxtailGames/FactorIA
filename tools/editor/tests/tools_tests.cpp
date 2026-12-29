@@ -219,11 +219,11 @@ TEST_CASE("profiler view: smooths the per-frame profile, sorts the behaviour cla
     ProfFrame only;
     only.totalMs = 5;
     only.classes = {{"Idle", "idle.js", 0.1, 1}};
-    for (int i = 0; i < 400; ++i) v.add_frame(only);
+    for (int i = 0; i < 600; ++i) v.add_frame(only);
     REQUIRE(v.rows.size() == 1);
     CHECK(v.rows[0].className == "Idle");
 
-    CHECK(v.frameMs.size() == ProfilerView::kHistory);
+    CHECK(v.history.size() == kPerfHistory);
     v.reset();
     CHECK(v.frames == 0);
     CHECK(v.rows.empty());

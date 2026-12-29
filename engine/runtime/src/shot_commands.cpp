@@ -873,7 +873,8 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "with `profileFrames` (default 8, 0 to 60) this command switches it on for the call when it is off and the "
          "backend can time the GPU, draws the current state up to that many times until the GPU times arrive, and "
          "puts the profiler back; `profileFrames: 0` is the call that only reads: it neither switches the profiler "
-         "on nor draws a frame again (gpuMs is then -1 unless a profile or the editor's Profiler panel already runs). "
+         "on nor draws a frame again (gpuMs is then -1 unless a profile or the editor's Performance panel already "
+         "runs). "
          "Example: render.frame_graph {\"profileFrames\":8}" FA_COMMAND_DETAILS
          "`frame` is the engine's frame counter (the same number as game.state's `frame`) when the graph was read: "
          "the graph itself is the one of the last frame drawn. `profileFrames` is how many frames this call drew "
@@ -917,7 +918,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "pass of the job has one). `gpu` says whether GPU times exist: {supported, measuring, reason, "
          "maxTimedPasses}: "
          "they exist on Direct3D 11 (Windows) and desktop OpenGL (Linux), only while the profiler is on (this "
-         "command's profileFrames, perf.profile, play.report's profile, the editor's Profiler panel), and at most "
+         "command's profileFrames, perf.profile, play.report's profile, the editor's Performance panel), and at most "
          "maxTimedPasses passes per frame are timed; "
          "`reason` "
          "says why there are none (Metal, GLES3 and WebGL2 have no timer queries here). `postProcess` is the "

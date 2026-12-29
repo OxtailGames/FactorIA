@@ -20,6 +20,8 @@
 #include "autotest_common.h"
 #include "autotest_sections.h"
 #include "editor_internal.h"
+#include "reports_panel.h"
+#include "shell.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
 #include "fa/ai/savers.h"
@@ -665,9 +667,16 @@ void Editor::at_section_S3(AtScript& at) {
             return project_file(".factoria/sessions/" + name);
         };
         auto row_of = [this](const std::string& name) -> const PlaySessionRow* {
-            for (const PlaySessionRow& r : playSessionRows_)
+            for (const PlaySessionRow& r : reports_panel().sessions())
                 if (r.name == name) return &r;
             return nullptr;
+        };
+        // The list, a report and what "Attach last play session" takes are read off this thread.
+        auto wait_reports = [this, &step](std::function<bool()> ready) {
+            step(1, [this, ready] {
+                atWaitCount_ = 0;
+                atWaitUntil_ = [this, ready] { return !reports_panel().busy() && ready(); };
+            });
         };
         step(2, [this, as, sessions_dir] {
             as->exe = !auto_play_executable().empty();
@@ -689,8 +698,10 @@ void Editor::at_section_S3(AtScript& at) {
         click("menu:play");
         step(3, [] {});
         click("menu:play-sessions");
+        wait_reports([this, row_of, as] { return row_of(as->bot) != nullptr && reports_panel().report() != nullptr; });
         step(4, [this, as, row_of] {
-            at_check(showPlaySessions_, "Play > Play Sessions opens the Play sessions window");
+            at_check(shell_->shown("reports") && reports_panel().tab() == "sessions",
+                     "Play > Play Sessions opens the Reports panel on the play sessions");
             const PlaySessionRow* p = row_of(as->person);
             const PlaySessionRow* b = row_of(as->bot);
             at_check(p && !p->isAuto && p->marks == 1, "the list has the session you played, not marked as the AI's");
@@ -699,25 +710,28 @@ void Editor::at_section_S3(AtScript& at) {
             at_check(b && play_session_label(*b).find("AI") != std::string::npos && p &&
                          play_session_label(*p).find("you") != std::string::npos,
                      "...the rows say who played");
-            at_check(at_shown("playsessions:row:" + as->person) && at_shown("playsessions:row:" + as->bot) &&
-                         at_shown("playsessions:run"),
+            at_check(at_shown("rep:row:" + as->person) && at_shown("rep:row:" + as->bot) && at_shown("rep:run"),
                      "...the rows and the Let the AI play button are on screen");
         });
-        click("playsessions:row:" + as->bot);
+        click("rep:row:" + as->bot);
+        wait_reports(
+            [this, as] { return reports_panel().report() != nullptr && reports_panel().report()->name == as->bot; });
         step(3, [this, as] {
-            at_check(playSessionsPick_ == as->bot, "a click on a row picks it");
-            at_check(at_shown("playsessions:ended") && at_shown("playsessions:attach"),
+            at_check(reports_panel().picked() == as->bot, "a click on a row picks it");
+            at_check(at_shown("rep:ended") && at_shown("rep:attach"),
                      "...its report shows how the bot's run ended, and the Attach button");
-            at_check(playSessionDoc_.is_object() &&
-                         playSessionDoc_.value("endedWhy", std::string()) == "fake bot stuck",
-                     "...read from its session.json");
+            const SessionReport* r = reports_panel().report();
+            at_check(r && r->endedWhy == "fake bot stuck", "...read from its session.json");
         });
         snap("editor_play_sessions.png");
         // ---- "Attach last play session" is the person's, even when the bot's session is newer
-        step(2, [this, as] {
+        step(2, [this] {
             ai_sync_chats();
             chat_.current().input.clear();
             ai_attach_last_session();
+        });
+        wait_reports([] { return true; });
+        step(2, [this, as] {
             const std::string in = chat_.current().input;
             at_check(in.find("fake person mark") != std::string::npos,
                      "Attach last play session puts in the session you played...");
@@ -726,11 +740,14 @@ void Editor::at_section_S3(AtScript& at) {
             chat_.current().input.clear();
             std::error_code ec;
             stdfs::remove_all(stdfs::path(projectDir_ + "/.factoria/sessions/" + as->person), ec);
-            playSessionsDirty_ = true;
+            reports_panel().sessions_changed();
         });
-        step(3, [this, as] {
+        step(3, [this] {
             toasts_.clear();
             ai_attach_last_session();
+        });
+        wait_reports([] { return true; });
+        step(2, [this, as] {
             const std::string in = chat_.current().input;
             at_check(in.find("played with play.auto, not one the user played") != std::string::npos,
                      "with none of your own, the bot's session is attached and the text says whose play it was");
@@ -740,7 +757,7 @@ void Editor::at_section_S3(AtScript& at) {
             chat_.current().input.clear();
             std::error_code ec;
             stdfs::remove_all(stdfs::path(projectDir_ + "/.factoria/sessions/" + as->bot), ec);
-            playSessionsDirty_ = true;
+            reports_panel().sessions_changed();
         });
         // ---- a real run. The script is built before anything runs, so what depends on this machine (is there a factoria next to the
         // editor?) is decided inside the steps.
@@ -758,18 +775,23 @@ void Editor::at_section_S3(AtScript& at) {
                     atWaitUntil_ = [this] { return !autoPlay_.running() && autoPlayLast_.has_value(); };
                 });
         };
+        wait_reports([row_of, as] { return row_of(as->bot) == nullptr; });
         step(3, [this, as, row_of] {
             at_check(row_of(as->bot) == nullptr, "the list follows the folder: a removed session is gone");
             as->frames0 = atFramesDrawn_;
             autoPlayLast_.reset();
         });
-        click("playsessions:run");
+        click("rep:run");
         // A quick run (a tiny project gets stuck at once) can end between two frames: then it is neither running nor collected yet
         // (poll_auto_play takes the result on a later frame), so a finished result that waits counts as started too.
         step(1, [this, as] {
             as->sawRunning = autoPlay_.running() || autoPlay_.has_result() || autoPlayLast_.has_value();
         });
         wait_run_ends();
+        wait_reports([this, as, row_of] {
+            return !as->exe || !autoPlayLast_ || !autoPlayLast_->ok ||
+                   (row_of(autoPlayLast_->session) != nullptr && reports_panel().report() != nullptr);
+        });
         step(4, [this, as, row_of] {
             at_check(as->sawRunning, "Let the AI play starts the run at once (the button does not wait for the bot)");
             at_check(autoPlayLast_.has_value(), "the run ended");
@@ -779,12 +801,12 @@ void Editor::at_section_S3(AtScript& at) {
                          "...with a session (" + autoPlayLast_->error + " " + autoPlayLast_->hint + ")");
                 at_check(atFramesDrawn_ - as->frames0 >= 5, "the window kept drawing frames while the bot played");
                 as->realSession = autoPlayLast_->session;
-                at_check(!as->realSession.empty() && playSessionsPick_ == as->realSession,
+                at_check(!as->realSession.empty() && reports_panel().picked() == as->realSession,
                          "the finished run's session is picked in the list");
                 const PlaySessionRow* r = row_of(as->realSession);
                 at_check(r && r->isAuto, "...marked as the AI's");
                 at_check(r && !r->ended.empty(), "...with how the run ended (" + (r ? r->ended : std::string()) + ")");
-                at_check(at_shown("playsessions:ended"), "...and its report is open");
+                at_check(at_shown("rep:ended"), "...and its report is open");
                 at_check(std::any_of(toasts_.begin(), toasts_.end(),
                                      [](const Toast& t) { return t.text.find("The AI played") == 0; }),
                          "...and a toast says how it went");
@@ -794,7 +816,7 @@ void Editor::at_section_S3(AtScript& at) {
                 at_check(!autoPlayLast_->ok && autoPlayLast_->error.find("not found") != std::string::npos &&
                              !autoPlayLast_->hint.empty(),
                          "with no factoria tool the run says what is missing and how to fix it");
-                at_check(at_shown("playsessions:error"), "...under the button");
+                at_check(at_shown("rep:error"), "...under the button");
             }
         });
         // ---- Cancel: the child is stopped and no session is written
@@ -821,7 +843,7 @@ void Editor::at_section_S3(AtScript& at) {
             set_env("FA_FACTORIA_EXE", as->sleeper);
             at_check(!auto_play_executable().empty(), "the sleeping stand-in is the factoria of this run");
         });
-        click("playsessions:run");
+        click("rep:run");
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] { return autoPlay_.running() || autoPlayLast_.has_value(); };
@@ -829,30 +851,30 @@ void Editor::at_section_S3(AtScript& at) {
         step(3, [this, as] {
             as->sawRunning = autoPlay_.running();
             at_check(as->sawRunning, "the run with the sleeping stand-in is going");
-            at_check(at_shown("playsessions:cancel") && at_shown("playsessions:running"),
-                     "while the bot plays the window shows its progress and Cancel");
+            at_check(at_shown("rep:cancel") && at_shown("rep:running"),
+                     "while the bot plays the panel shows its progress and Cancel");
         });
         // The first run's toast ("Open report") is drawn at the top in the middle of the window and takes clicks: on a 1024 px
         // wide screen (the macOS runner) it lies over Cancel, and a toast with a button stays while the mouse is over it.
         step(1, [this] { toasts_.clear(); });
         step(2, [this] {
-            if (autoPlay_.running() && at_shown("playsessions:cancel"))
-                inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("playsessions:cancel"));
+            if (autoPlay_.running() && at_shown("rep:cancel"))
+                inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("rep:cancel"));
         });
         step(2, [this] {
-            if (autoPlay_.running() && at_shown("playsessions:cancel"))
-                inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget("playsessions:cancel"));
+            if (autoPlay_.running() && at_shown("rep:cancel"))
+                inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget("rep:cancel"));
         });
         step(4, [this] {
-            if (autoPlay_.running() && at_shown("playsessions:cancel"))
-                inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget("playsessions:cancel"));
+            if (autoPlay_.running() && at_shown("rep:cancel"))
+                inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget("rep:cancel"));
         });
         wait_run_ends();
         step(3, [this, as, sessions_count] {
             at_check(autoPlayLast_.has_value() && autoPlayLast_->cancelled, "Cancel ends the run as cancelled");
             at_check(!autoPlay_.running(), "...the child is stopped");
             at_check(sessions_count() == as->frames0, "...and a cancelled run writes no session");
-            at_check(!at_shown("playsessions:error"), "...and shows no error");
+            at_check(!at_shown("rep:error"), "...and shows no error");
         });
         // ---- leave the editor as the other sections expect it
         step(2, [this, as, set_env] {

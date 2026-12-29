@@ -63,6 +63,8 @@ struct PlotResult : WidgetResult {
     std::ptrdiff_t cursor = -1;  // the sample under the pointer or the keyboard, -1 none
     std::optional<PlotRange> selection;
     bool selectionChanged = false;
+    // The pointer went down on the plot without Shift: `cursor` is the sample pressed. It selects no range by itself.
+    bool picked = false;
 };
 PlotResult plot(Ui& ui, std::string_view key, const PlotProps& props);
 

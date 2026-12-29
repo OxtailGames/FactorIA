@@ -46,7 +46,8 @@ const std::map<std::string, std::string> kPanelPlaces = {
     {"sound", kWithFile},  {"music", kWithFile},     {"particle", kWithFile}, {"graph", kWithFile},
     {"table", kWithFile},  {"dialogue", kWithFile},  {"modeler", kWithFile},  {"voxel", kWithFile},
     {"level", kWithFile},  {"animation", kWithFile}, {"timeline", kWithFile}, {"profiler", kPublish},
-    {"export", kPublish},  {"devices", kPublish},    {"settings", kSettings}, {"feedback", kHelp},
+    {"reports", kPublish}, {"export", kPublish},     {"devices", kPublish},   {"settings", kSettings},
+    {"feedback", kHelp},
 };
 
 // The windows that are not panels of the dock. `source`: the file that opens it.
@@ -57,7 +58,6 @@ struct Loose {
     const char* place;
 };
 const Loose kLoose[] = {
-    {"Play sessions", "play_sessions_panel.cpp", "ImGui window", kPublish},
     // Pages of the Settings window.
     {"Graphics", "settings_graphics_page.cpp", "toolkit page", kSettings},
     {"Interface settings", "settings_interface_page.cpp", "toolkit page", kSettings},
@@ -72,7 +72,7 @@ const Loose kLoose[] = {
     {"Engine Feedback", "feedback_panel.cpp", "toolkit view", kHelp},
     {"Audio", "log_views.cpp", "toolkit view", "Log"},
     {"Validation report", "log_views.cpp", "toolkit view", "Log"},
-    {"AI reviews", "ai_panel_view.cpp", "toolkit view", "AI Assistant"},
+    {"AI reviews", "reports_panel.cpp", "toolkit view", "Reports"},
     {"Art check", "image_panel_side.cpp", "toolkit view", "Image"},
     {"Animation sheets", "anim3d_view_inspector.cpp", "toolkit view", "Animation"},
     {"Review", "review_view.cpp", "toolkit view", "AI Assistant"},
@@ -95,8 +95,7 @@ const Loose kLoose[] = {
 
 // How many times each file calls ImGui::Begin: the windows above, the notices, the time bar, the shell's panels. A new call is a window to put in the list.
 const std::map<std::string, int> kBegins = {
-    {"dialogs.cpp", 3},  // the project dialog, toasts, the update notice
-    {"play_sessions_panel.cpp", 1},
+    {"dialogs.cpp", 3},       // the project dialog, toasts, the update notice
     {"shell.cpp", 1},         // Shell::begin_panel: every panel of the dock
     {"shell_editor.cpp", 1},  // the time bar of the viewport
 };

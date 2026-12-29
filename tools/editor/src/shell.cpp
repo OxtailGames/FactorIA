@@ -10,6 +10,8 @@
 #include "level_sections.h"
 #include "music_panel.h"
 #include "particle_panel.h"
+#include "perf_panel.h"
+#include "reports_panel.h"
 #include "cells_ui.h"
 #include "level_gen_ui.h"
 #include "postfx_ui.h"
@@ -71,8 +73,9 @@ constexpr PanelAbout kAbout[kShellPanels] = {
              "The project's files: filter, search, drag onto the Inspector or the Viewport, open scenes"),
     FA_ABOUT("ai", kAlways, "Ask the AI to build or change the game"),
     FA_ABOUT("feedback", kHelp, "The documentation, and what the engine could not do"),
-    FA_ABOUT("profiler", kPublish,
-             "Where the time goes while the game plays: each engine system and script class, GPU time, memory"),
+    FA_ABOUT(
+        "profiler", kPublish,
+        "Where the time of a frame goes: systems and scripts, threads, post-processing, GPU, memory and the network"),
     FA_ABOUT("animation", kFile,
              "The clips of the selected entity's Animator: dopesheet, curves, record mode, events and onion skin"),
     FA_ABOUT(
@@ -101,6 +104,7 @@ constexpr PanelAbout kAbout[kShellPanels] = {
     FA_ABOUT("voxel", kFile,
              "Edit a voxel document (*.voxel.json): its palette, layers and frames, one slice of cells at a time"),
     FA_ABOUT("level", kFile, "Edit a greybox level document (*.level.json): brushes, groups and material slots"),
+    FA_ABOUT("reports", kPublish, "What your play sessions and the AI's found, and the AI's reviews of the game"),
     FA_ABOUT("export", kPublish, "Package the game for Windows, macOS, Linux, Android, iOS or the web"),
     FA_ABOUT("devices", kPublish,
              "Run the game on a phone, an emulator or a simulator, and send it what you save while it runs"),
@@ -129,7 +133,7 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"project", "Project", "Project", "editor.panel.project"_k, Icon::Folder, kBottom, 720, 240},
         {"ai", "AI Assistant", "AI Assistant", "editor.panel.ai"_k, Icon::Assistant, kLeft, 420, 600},
         {"feedback", "Help", "Help", "editor.panel.feedback"_k, Icon::Help, kCentre, 900, 640},
-        {"profiler", "Profiler", "Profiler", "editor.panel.profiler"_k, Icon::Warning, kBottom, 640, 300},
+        {"profiler", "Performance", "Performance", "editor.panel.profiler"_k, Icon::Warning, kBottom, 640, 300},
         {"animation", "Animation", "Animation", "editor.panel.animation"_k, Icon::Step, kBottom, 980, 340},
         {"image", "Image", "Image", "editor.panel.image"_k, Icon::Image, kCentre, 720, 600},
         {"vector", "Vector", "Vector", "editor.panel.vector"_k, Icon::Link, kCentre, 900, 600},
@@ -144,6 +148,7 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"table", "Table", "Table", "editor.panel.table"_k, Icon::Grid, kBottom, 900, 420},
         {"voxel", "Voxel", "Voxel", "editor.panel.voxel"_k, Icon::Model, kBeside, 640, 600},
         {"level", "Level", "Blockout", "editor.panel.level"_k, Icon::Scene, kBeside, 640, 600},
+        {"reports", "Reports", "Reports", "editor.panel.reports"_k, Icon::Eye, kBottom, 720, 420},
         {"export", "Export", "Export", "editor.panel.export"_k, Icon::Export, kLower, 420, 520},
         {"devices", "Devices", "Devices", "editor.panel.devices"_k, Icon::Settings, kBottom, 560, 480},
     }};
@@ -227,6 +232,10 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     if (auto r = strings_.add("en", dialogue_panel_strings(), "tools/editor/src/dialogue_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", settings_strings(), "tools/editor/src/settings_catalog.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", perf_strings(), "tools/editor/src/perf_strings.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", reports_strings(), "tools/editor/src/reports_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     const auto& panels = shell_panels();
     for (std::size_t i = 0; i < kShellPanels; ++i) {

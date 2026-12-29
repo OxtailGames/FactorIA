@@ -30,10 +30,11 @@ using toolui::operator""_k;
 using toolui::literal_text;
 
 std::array<bool*, kShellPanels> Editor::panel_flags() {
-    return {&showViewport_, &showHierarchy_, &showInspector_, &showConsole_, &showProject_,  &showAi_,
-            &showFeedback_, &showProfiler_,  &showAnimation_, &showImage_,   &showVector_,   &showSound_,
-            &showMusic_,    &showModeler_,   &showParticle_,  &showGraph_,   &showSettings_, &showTimeline_,
-            &showDialogue_, &showTable_,     &showVoxel_,     &showLevel_,   &showExport_,   &showDevices_};
+    return {&showViewport_, &showHierarchy_, &showInspector_, &showConsole_,   &showProject_,
+            &showAi_,       &showFeedback_,  &showProfiler_,  &showAnimation_, &showImage_,
+            &showVector_,   &showSound_,     &showMusic_,     &showModeler_,   &showParticle_,
+            &showGraph_,    &showSettings_,  &showTimeline_,  &showDialogue_,  &showTable_,
+            &showVoxel_,    &showLevel_,     &showReports_,   &showExport_,    &showDevices_};
 }
 
 // What a panel leaves behind when it is closed: a preview, a stroke, a sound. Also run on every frame it stays closed,
@@ -100,6 +101,8 @@ void Editor::build_shell() {
     shell_->set_panel_body("project", [this] { declare_files_panel(); });
     shell_->set_panel_body("inspector", [this] { declare_inspector_panel(); });
     shell_->set_panel_body("console", [this] { declare_log_panel(); });
+    shell_->set_panel_body("profiler", [this] { declare_perf_panel(); }, true);
+    shell_->set_panel_body("reports", [this] { declare_reports_panel(); }, true);
     shell_->set_panel_body("timeline", [this] { declare_timeline_panel(); });
     shell_->set_panel_body("table", [this] { declare_table_panel(); });
     shell_->set_panel_body("particle", [this] { declare_particle_panel(); });

@@ -164,6 +164,24 @@ TEST_CASE("toolui: the cursor and the range of a plot work from the keyboard") {
     CHECK_MESSAGE(c.stage.ui.errors().empty(), c.stage.first_error());
 }
 
+TEST_CASE("toolui: a press on a plot says which sample, and selects no range") {
+    Chart c(1, 100);
+    const Rect area = c.stage.at("frames/area").rect;
+    const Vec2 at{area.x + area.w * 0.505f, area.y + area.h * 0.5f};
+    c.stage.ui.feed(InputEvent::move(at.x, at.y));
+    c.stage.frame();
+    CHECK_FALSE(c.last.picked);
+    c.stage.ui.feed(InputEvent::down(at.x, at.y, 1.0));
+    c.stage.frame();
+    CHECK(c.last.picked);
+    CHECK(c.last.cursor == 50);
+    CHECK_FALSE(c.selection);
+    c.stage.ui.feed(InputEvent::up(at.x, at.y, 1.0));
+    c.stage.frame();
+    CHECK_FALSE(c.last.picked);
+    CHECK_FALSE(c.selection);
+}
+
 TEST_CASE("toolui: a plot of one sample draws it") {
     for (const PlotKind kind : {PlotKind::Line, PlotKind::Stacked, PlotKind::Bars}) {
         CAPTURE(int(kind));

@@ -215,7 +215,7 @@ With a session `xr.info` `timing` says `frames` drawn, `missedFrames` (refreshes
 each counted once), `periodMs` and `budgetMs` (the display's period), `waitMs` (spent waiting for the headset), `cpuMs`
 (from that wait to the frame handed back) and `gpuMs` where the GPU can be timed. The times are smoothed. While the
 profiler records (`perf.profile`, `docs/PERFORMANCE.md`), the wait is the zone `headset:wait` and a frame over the
-period is the over-budget entry `headset.frame`. The editor's **Panels > Profiler** draws a line at the period across its
+period is the over-budget entry `headset.frame`. The editor's **Panels > Performance** draws a line at the period across its
 frame graph.
 
 `latencyMs` is the age the head's pose has when the frame is seen: from the moment the frame's poses were read to the

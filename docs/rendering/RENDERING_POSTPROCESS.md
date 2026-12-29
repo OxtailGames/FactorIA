@@ -189,7 +189,7 @@ writes one: on a GPU its cost is the fill rate of the frame, and bloom's chain r
 
 Where to see what the effects cost: `render.frame_graph` has a `postProcess` object with the post-processing passes (`bloom-*`,
 `exposure-*`, `post`...) and their summed `cpuMs` and `gpuMs`; the GPU time is `null` with `gpuStatus` `"unavailable"` and a reason where
-the backend has no timer (never 0), and the editor's Profiler panel shows the same in its "Post-processing" tab. The effects that share
+the backend has no timer (never 0), and the editor's Performance panel shows the same in its "Post-processing" tab. The effects that share
 the single `post` pass are not timed one by one (no per-effect estimate): `post` is their total
 ([PERFORMANCE_PROFILING.md](../performance/PERFORMANCE_PROFILING.md)).
 

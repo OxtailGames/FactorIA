@@ -97,7 +97,7 @@ void Editor::console_print(const CommandResult& r) {
 
 void Editor::console_poll_device() {
     for (const auto& [name, r] : deviceConsole_.poll()) {
-        if (name == "play.auto") playSessionsOutside_ = true;  // the Play sessions window reads the folder again
+        if (name == "play.auto") playSessionsOutside_ = true;  // the Reports panel reads the folder again
         console_print(r);
     }
 }

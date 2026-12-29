@@ -249,6 +249,7 @@ PlotResult plot(Ui& ui, std::string_view key, const PlotProps& props) {
                 s.keys = false;
                 s.cursor = std::ptrdiff_t(at);
                 selection = shift ? std::optional<PlotRange>(span_of(s.anchor, at)) : std::nullopt;
+                out.picked = !shift;
             } else if (input.kind == FieldInput::Kind::Key) {
                 const std::size_t was = s.cursor < 0 ? 0 : std::min(std::size_t(s.cursor), samples - 1);
                 const std::size_t page = std::max<std::size_t>(1, samples / 10);

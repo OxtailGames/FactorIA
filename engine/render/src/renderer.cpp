@@ -1430,7 +1430,8 @@ Json Renderer::frame_graph_report() const {
     else if (!measuring)
         why =
             "the profiler is off and the GPU timers only run while it is on (perf.profile, play.report's profile, the "
-            "editor's Profiler panel; render.frame_graph switches it on for its own call when profileFrames is above "
+            "editor's Performance panel; render.frame_graph switches it on for its own call when profileFrames is "
+            "above "
             "0)";
     else if (!anyGpu)
         why = "no GPU time has come back yet: timer queries are read a few frames late, so draw a few more frames with "

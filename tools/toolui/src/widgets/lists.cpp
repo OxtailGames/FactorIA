@@ -1184,6 +1184,7 @@ ListResult list(Ui& ui, std::string_view key, const ListProps& props) {
     spec.renameCheck = &props.renameCheck;
     spec.typeToFind = props.typeToFind;
     spec.followEnd = props.followEnd;
+    spec.panelKeys = props.panelKeys;
     if (props.rename) spec.rename = &*props.rename;
     spec.dropBetween = props.dropBetween;
     spec.dropInto = props.dropInto;
