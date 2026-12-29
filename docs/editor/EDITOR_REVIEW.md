@@ -203,7 +203,8 @@ Every Play .. Stop is recorded, so the AI can see what you saw. Nothing to switc
 ## Going back while you play
 
 While the game plays or is paused in the editor, the toolbar has a time bar ([REWIND.md](../REWIND.md) says
-what the engine keeps and what goes back):
+what the engine keeps and what goes back). When Play fills the window, the bar is under Pause and Stop while the game is
+paused. A narrow window shows one button that opens the list of **Moments** with the bar in it.
 
 - **Keep this moment** keeps the game as it is now, named `moment 1`, `moment 2`...
 - **The bar** goes from the oldest step still kept (left) to the newest (right). Dragging it pauses the game and shows that

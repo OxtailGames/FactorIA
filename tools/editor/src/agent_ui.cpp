@@ -1114,10 +1114,10 @@ void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui) {
     };
     add("editor.ui.list", true, "What is on the editor's screen, as a list to act on.",
         "Returns {items, total, nextCursor?, dialog?}. An item has id, role, name, rect (pixels), enabled, shown, and "
-        "where they apply value, reason (why it is off), actions, secret, needsPerson. The panels not yet rebuilt on "
-        "the toolkit give role \"legacy\": their id is the widget's name (\"insp:add\"), with its panel, and a value "
-        "only for a text field while it has the keyboard. Only what is drawn is listed: open a panel to see inside "
-        "it. Filter to keep answers short. Example: editor.ui.list {\"panel\":\"inspector\"}.",
+        "where they apply value, reason (why it is off), actions, secret, needsPerson. What a canvas draws for itself "
+        "and can be pressed (handles over the scene) gives role \"legacy\": its id is the name it records, with its "
+        "panel and a rect, no value. Only what is drawn is listed: open a panel to see inside it. Filter to keep "
+        "answers short. Example: editor.ui.list {\"panel\":\"inspector\"}.",
         R"({"type":"object","properties":{
             "panel":{"type":"string","description":"Only of this panel (\"inspector\", \"toolbar\")."},
             "role":{"type":"string","description":"Only of this role (\"button\", \"textField\", \"legacy\")."},
