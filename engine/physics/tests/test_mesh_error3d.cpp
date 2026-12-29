@@ -7,8 +7,10 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "fa/core/fs.h"
@@ -95,7 +97,8 @@ struct Ground {
     }
     int triangles() const {
         for (const Json& j : physics.debug_state(world))
-            if (j["entity"] == "ground") return j.value("triangles", 0);
+            if (j.value("entity", "") == "ground" && j.contains("shapes") && !j.at("shapes").empty())
+                return j.at("shapes").at(0).value("triangles", 0);
         return 0;
     }
 };
@@ -126,20 +129,39 @@ TEST_CASE("physics mesh error: a coarser collider of the model's clusters, with 
         CHECK(std::memcmp((*cut)->positions.data(), (*again)->positions.data(),
                           (*cut)->positions.size() * sizeof(Vec3)) == 0);
         CHECK((*cut)->indices.size() / 3 < kTriangles / 4);
+        // Closed: a side that only one triangle has is on the border of the ground.
+        std::map<std::pair<std::uint32_t, std::uint32_t>, int> sides;
+        const std::vector<std::uint32_t>& idx = (*cut)->indices;
+        for (std::size_t t = 0; t + 2 < idx.size(); t += 3)
+            for (int k = 0; k < 3; ++k) {
+                const std::uint32_t a = idx[t + std::size_t(k)], b = idx[t + std::size_t((k + 1) % 3)];
+                ++sides[{std::min(a, b), std::max(a, b)}];
+            }
+        const auto border = [&](std::uint32_t v) {
+            const Vec3& p = (*cut)->positions[v];
+            return std::abs(p.x) > kSize / 2 - 0.01f || std::abs(p.z) > kSize / 2 - 0.01f;
+        };
+        int open = 0;
+        for (const auto& [side, count] : sides)
+            if (count != 2 && !(count == 1 && border(side.first) && border(side.second))) ++open;
+        CHECK(open == 0);
 
         Ground coarse(model, kError);
         coarse.step();
         CHECK(coarse.triangles() == int((*cut)->indices.size() / 3));
+        // Off the grid: a ray exactly along a side of two triangles can pass between them, in any mesh.
         int missed = 0;
         float worst = 0.0f;
         for (int z = 0; z < 97; ++z)
             for (int x = 0; x < 97; ++x) {
-                const float px = -9.6f + 0.2f * float(x), pz = -9.6f + 0.2f * float(z);
+                const float px = -9.6f + 0.2f * float(x) + 0.0013f, pz = -9.6f + 0.2f * float(z) + 0.0029f;
                 const auto hit = coarse.physics.raycast3d(coarse.world, {px, 5.0f, pz}, {0, -1, 0}, 10.0f);
-                if (!hit)
+                if (!hit) {
                     ++missed;
-                else
+                    MESSAGE("missed at ", px, " ", pz);
+                } else {
                     worst = std::max(worst, std::abs(hit->point.y - height(px, pz)));
+                }
             }
         CHECK(missed == 0);
         CHECK(worst < 2.0f * kError);
