@@ -26,11 +26,13 @@ struct gc_instance {
     vec4 p0; vec4 p1; vec4 p2;  // the previous game frame's
     vec4 extra;                 // the values of the instance matrix's 4th row (set_instance_extra)
     uvec4 info;                 // x = chain, y = flags (1 alive, 2 casts shadows), z = generation of the slot,
-                                // w = the thinning rank of a Foliage instance (0 otherwise)
+                                // w = the thinning rank of a Foliage instance, or the box of a skinned or morphed one
 };
 struct gc_table { uvec4 a; uvec4 b; uvec4 c; };  // a chain of levels or a bucket (GpuTable, renderer_gpu_scene.cpp)
 // A chain: a = the bucket of each level, b = the distance or screen size of each (floats; level 0 has none),
-//          c = x 1 by screen size, y levels (1 to 4).
+//          c = x 1 by screen size, y levels (1 to 4), w of skinned and morphed records: the first of their boxes in
+//          this table (0: every instance has its bucket's box).
+// A box (after the buckets): a = bmin and b = bmax of one record's pose, in model space; info.w says which.
 // A chain of Foliage: a = the bucket of each level, b = x the field, y lodDistance, z fadeStart, w fadeEnd (floats),
 //          c = x 2, y levels (1 or 2), z the field's density (a float), w its group of pushers + 1 (0: none).
 // A bucket: a = bmin and b = bmax (floats: the culling box of the level's mesh, in model space), a.w = how far the wind
@@ -308,7 +310,7 @@ void main() {
             float dist = length(model[3].xyz - camera.xyz) * camera.w;
             float screen = 0.0;
             if (by_size) {
-                gc_table near_level = gc_tables.item[uint(occlusion.w) + ch.a.x];
+                gc_table near_level = gc_tables.item[ch.c.w != 0u ? ch.c.w + s.info.w : uint(occlusion.w) + ch.a.x];
                 screen = gc_screen_size(length(uintBitsToFloat(near_level.b.xyz) - uintBitsToFloat(near_level.a.xyz)) * scale,
                                         dist);
             }
@@ -322,6 +324,11 @@ void main() {
     gc_table b = gc_tables.item[uint(occlusion.w) + ch.a[level]];
     vec3 bmin = uintBitsToFloat(b.a.xyz);
     vec3 bmax = uintBitsToFloat(b.b.xyz);
+    if (!plant && ch.c.w != 0u) {  // a skinned or morphed record: the box of the pose it is in now
+        gc_table posed = gc_tables.item[ch.c.w + s.info.w];
+        bmin = uintBitsToFloat(posed.a.xyz);
+        bmax = uintBitsToFloat(posed.b.xyz);
+    }
     if (pushed > 0.0) {
         float pad = pushed * max(bmax.y, 0.05);
         bmin -= vec3(pad);

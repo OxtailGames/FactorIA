@@ -23,6 +23,7 @@
 #include "mesh_batch.h"
 #include "probe_select.h"
 #include "renderer_clusters.h"
+#include "renderer_gpu_skin.h"
 
 namespace fa::render {
 
@@ -243,6 +244,14 @@ public:
         clustersOn_ = on;
         pixelError_ = pixelError;
     }
+    // Skinned and morphed meshes can be records (renderer_gpu_skin.h): `maxActive` morph targets of a mesh at once
+    // and `rowCap` rows of their palette images at most. Off where rays walk the scene (they need the posed triangles).
+    void set_skinning(bool on, int maxActive, int rowCap) { skins_.set(on, maxActive, rowCap); }
+    // The images the records' palettes and morph headers are in (MeshItem::gpuSkin): this frame's and the one before.
+    gpu::View skin_view() const { return skins_.view(); }
+    gpu::View skin_previous_view() const { return skins_.previous_view(); }
+    std::uint32_t skinned_records() const { return skins_.live(); }  // tests
+    std::uint64_t skin_rows_written() const { return skins_.rows_written(); }  // tests
     // Whether models are still on their way to the GPU, and a wait for the jobs that read them (they still have to be
     // uploaded, a piece a frame).
     bool clusters_loading() const;
@@ -412,6 +421,8 @@ private:
         std::shared_ptr<const ClusterModel> clusters;
         std::vector<int> clusterParts;  // the part of the clusters each submesh draws, -1 none
         std::uint32_t twoSided = 0;     // a bit a cluster part
+        // Of skinned and morphed records: what their draws need. Its address is the items' until the variant goes.
+        std::unique_ptr<GpuSkinDraw> skin;
         // The wind (M111.2b): a mesh with the wind channel carries its wind values in the records; `sway` is the most it
         // moves a vertex, in metres (its culling boxes are grown by it); `swaying`: that changes with time.
         bool windy = false, swaying = false;
@@ -439,6 +450,7 @@ private:
         // Where it is counted among the swaying ones (swayCells_).
         bool swayCounted = false, swayQueued = false;
         std::uint64_t swayCell = 0;
+        std::uint32_t skin = kNone;  // its record among skins_ (variant with a GpuSkinDraw)
     };
     // The swaying casters whose centre is in one square of the ground plane: how many, and the box of their shadows.
     struct Plants;  // the records of one Foliage
@@ -476,6 +488,8 @@ private:
     // Asks for what the cuts of `job` wrote and takes what an earlier frame's did.
     void read_cuts(Gpu& gpu, Job& job, std::uint32_t mainView);
     void place(Slot& slot, const Mat4& model);
+    void drop_skin(Slot& slot);
+    void update_skins(World& world);  // the poses of this frame
     // The level the culling kernel draws (gpu_cull.glsl, gc_pick and its hysteresis); `before`: the one it drew.
     static std::uint32_t level_of(const Variant& v, const Mat4& model, const GpuRayLens& lens, std::uint32_t before);
     void log_box(const Vec3& lo, const Vec3& hi);  // where a shadow changed
@@ -490,6 +504,7 @@ private:
     void step_history(std::uint64_t postSerial);
     void give_up();  // a buffer failed: warns once
     bool upload(Gpu& gpu, std::uint64_t frameSerial);
+    bool upload_boxes(Gpu& gpu, std::uint64_t frameSerial);
     bool dispatch(Gpu& gpu, Job& job, std::uint64_t frameSerial);
     void run_kernel(Gpu& gpu, Job& job, const Job& stateOf);
     void forget(Gpu& gpu);  // reset() but for the clusters' models
@@ -526,6 +541,9 @@ private:
     std::uint64_t assetGeneration_ = 0;
     std::uint64_t postSerial_ = 0;
     std::uint64_t layoutVersion_ = 1;
+    GpuSkins skins_;
+    std::uint32_t boxCap_ = 0;  // boxes the tables have room for, after the buckets
+    bool skinBoxesDirty_ = false;
     // ray_records: what a record says (rayContent_), and which records there are and the group of each (rayStructure_).
     std::uint64_t rayContent_ = 1, rayStructure_ = 1;
     std::uint64_t listContent_ = 0, listStructure_ = 0, rayWalked_ = 0;

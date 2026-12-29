@@ -16,6 +16,7 @@
 
 namespace fa::render {
 
+struct GpuSkinDraw;
 struct TerrainDraw;
 struct ImpostorDraw;
 struct WaterDraw;
@@ -41,6 +42,16 @@ inline int skin_slot(const Animator& a, int skin) {
 // matrix; at least one joint, at most kMaxSkinJoints): a 2-joint skin takes 6 texels, not the 3 * kMaxSkinJoints of the largest one.
 inline int skin_palette_texels(std::size_t paletteSize) {
     return 3 * int(std::clamp<std::size_t>(paletteSize, 1, std::size_t(kMaxSkinJoints)));
+}
+// One palette as a palette image holds it (skin_palette_texels(palette.size()) RGBA32F texels from `out`: 3 per joint,
+// at most kMaxSkinJoints joints, an empty palette is one identity joint): joint j is texels 3j .. 3j+2, texel r of its
+// 3x4 matrix holds m.at(c, r) in component c.
+inline void pack_palette_texels(const std::vector<Mat4>& palette, float* out) {
+    for (int j = 0, joints = skin_palette_texels(palette.size()) / 3; j < joints; ++j) {
+        const Mat4 m = std::size_t(j) < palette.size() ? palette[std::size_t(j)] : Mat4::identity();
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c) *out++ = m.at(c, r);
+    }
 }
 // The texels from the first palette of the animator (skin 0's) to the one of `skin`: what fa_skin_info.x of a draw holds.
 inline int skin_texel_offset(const Animator& a, int skin) {
@@ -122,6 +133,9 @@ struct MeshItem {
     bool morph = false;          // a part blends a morph target (M108.1, mesh_cull_bounds): never batched with another
     bool geoCache = false;       // a slot of a GeometryCache (geo_cache_draw.h): not in the ray tracing scene
     GeoAnim* geoAnim = nullptr;  // ... one that plays from the GPU: its frames are picked per instance
+    // The records of a skinned or morphed variant of the GPU scene (M129.4c2): each instance row carries where its
+    // palettes and morph headers are in the records' own images, which every pass binds for this item.
+    const GpuSkinDraw* gpuSkin = nullptr;
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};  // model-space bounds used for culling (the mesh's, or the skinned ones)
     bool visible = true;                // inside the camera frustum: drawn in the main pass
     bool casts = false;                 // inside a shadow map's frustum and castShadows: drawn in the shadow pass
