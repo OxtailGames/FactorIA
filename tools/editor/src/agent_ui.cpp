@@ -877,8 +877,10 @@ bool AgentUi::advance_action(Job& job) {
                 const toolui::Node* node = target->widget || !ui ? nullptr : ui->find(target->nodeId);
                 if (target->widget ? !target->widget->takesText : !node || !node->input.text) {
                     fail(job, "invalid_argument", head + "it takes no text",
-                         "Type into a field (\"takesText\" or the action \"type\" in the list). A widget of several "
-                         "numbers takes none: the command that sets what it edits does.");
+                         node && node->input.set
+                             ? "Give it its value with editor.ui.set {\"id\", \"value\"}."
+                             : "Type into a field (\"takesText\" or the action \"type\" in the list). A widget of "
+                               "several numbers takes none: the command that sets what it edits does.");
                     return true;
                 }
                 if (focused()) return start_typing();
@@ -1123,7 +1125,8 @@ void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui) {
             "button":{"type":"string","enum":["primary","menu"],"description":"\"menu\": the context menu."},
             "times":{"type":"integer","description":"2 for a double click."}}})");
     add("editor.ui.type", false, "Type text into a field of the editor.",
-        "Only what takes text or a number is typed into (editor.ui.list: takesText, or the action \"type\"). Gives "
+        "Only what takes text is typed into (editor.ui.list: takesText, or the action \"type\"; a number of the "
+        "toolkit takes editor.ui.set). Gives "
         "it the keyboard with a click when it has not got it, then types. \"\\n\" is the Enter key "
         "(refused while a dialog is open and where it would send a message to an AI). Secrets are never typed. "
         "Example: editor.ui.type {\"id\":\"ask:field\",\"text\":\"save\",\"clear\":true}.",

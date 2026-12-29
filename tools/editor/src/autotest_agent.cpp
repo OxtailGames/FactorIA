@@ -179,7 +179,7 @@ void Editor::at_section_AU(AtScript& at) {
         graphics_settings_reload();
         reload_scene_from_disk();
     });
-    // Typing into a slider holds the key with which ImGui opens it for typing: the press gives it no value of its own.
+    // A number is set, not typed: the field keeps its limits and its undo step as when a person gives it one.
     step(4, [this] {
         const CommandResult r = engine_->commands().call(
             "scene.spawn",
@@ -187,10 +187,11 @@ void Editor::at_section_AU(AtScript& at) {
         at_check(r.ok, "an entity with a TimeOfDay for Scene Settings" + (r.ok ? "" : ": " + r.error.dump()));
         open_level_section("sceneSettings");
     });
-    call("editor.ui.type", fixed({{"id", "tod:speed"}, {"text", "3.5\n"}}));
-    answered("editor.ui.type fills a slider");
+    call("editor.ui.set", fixed({{"id", "tod:speed"}, {"value", 3.5}}));
+    answered("editor.ui.set gives a number field its value");
     step(2, [this] {
-        at_check(std::abs(todUi_.speed - 3.5f) < 0.001f, "...with what was typed: " + std::to_string(todUi_.speed));
+        at_check(std::abs(todUi_.speed - 3.5f) < 0.001f,
+                 "...the one that was asked for: " + std::to_string(todUi_.speed));
         levelAt_.reset();
     });
 

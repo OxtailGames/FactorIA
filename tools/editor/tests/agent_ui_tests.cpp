@@ -539,6 +539,7 @@ TEST_CASE("editor.ui.set and editor.ui.wait") {
     CHECK(e.ok("editor.ui.set", {{"id", "editor/grid"}, {"value", true}}).value("value", false));
     e.host.next_frame();
     CHECK(on);
+    CHECK(has(e.refused("editor.ui.type", {{"id", "editor/grid"}, {"text", "a"}}), "editor.ui.set {"));
     CHECK(has(e.refused("editor.ui.set", {{"id", "insp:add"}, {"value", 1}}), "takes no value"));
     CHECK(has(e.refused("editor.ui.set", {{"id", "editor/grid"}}), "value"));
 

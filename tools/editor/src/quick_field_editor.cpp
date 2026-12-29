@@ -80,7 +80,9 @@ std::vector<QuickFixed> Editor::quick_fixed() {
         item.detail = words.resolve(tool.about);
         out.push_back(std::move(item));
     }
-    for (const LevelSectionEntry& level : level_section_entries()) {
+    const std::span<const LevelSectionEntry> levels =
+        engine_ ? std::span<const LevelSectionEntry>(level_section_entries()) : std::span<const LevelSectionEntry>();
+    for (const LevelSectionEntry& level : levels) {
         QuickFixed item;
         item.kind = QuickKind::Panel;
         item.key = level.id;
