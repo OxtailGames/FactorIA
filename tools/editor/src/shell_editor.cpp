@@ -277,7 +277,7 @@ void Editor::declare_toolbar() {
     model.have = engine_ != nullptr;
     model.editing = editing;
     model.playing = play_ == PlayState::Playing;
-    model.timebar = model.have && !editing;  // draw_timebar_window: still ImGui's, in the toolbar's middle
+    if (model.have && !editing) model.timebar = [this](toolui::Ui& bar) { declare_timebar(bar); };
     model.mode = gizmoMode_;
     model.canPlay = !aiEditing;
     if (aiEditing) model.playReason = barText_.note(ai_note_signature(), [this] { return ai_editing_note(); });
@@ -379,6 +379,7 @@ void Editor::declare_play_overlay() {
     where.rect = Rect{float(sapp_width()) * 0.5f, 8.0f * scale, 0.0f, 0.0f};
     where.align = toolui::Align::Center;
     bar.overlay = where;
+    const std::string playbar = ui.child_id("playbar");
     ui.open("playbar", bar);
 
     // A button pressed here hands the keyboard back to the game: Space must not press it again.
@@ -418,41 +419,24 @@ void Editor::declare_play_overlay() {
     }
     ui.close();
     if (used) ui.set_focus(Shell::kStage);
-}
 
-void Editor::draw_timebar_window() {
-    if (play_ == PlayState::Edit) return;
-    ImVec2 pos, size;
-    if (shell_->stage()) {
-        // In the whole window the past is offered while the game is paused, under Pause and Stop.
-        if (play_ != PlayState::Paused) return;
-        const toolui::Node* bar = shell_->ui().find("editor/playbar");
-        if (!bar) return;
-        const float window = float(sapp_width()) / dpi_;
-        size = ImVec2(std::clamp(window - 24.0f, 1.0f, 760.0f), ImGui::GetFrameHeight() + 8.0f);
-        pos = ImVec2(std::floor((window - size.x) * 0.5f), std::floor((bar->rect.y + bar->rect.h) / dpi_ + 6.0f));
-    } else {
-        const toolui::Node* area = shell_->ui().find("editor/toolbar/timebar");
-        if (!area || area->rect.w < 1.0f) return;
-        pos = ImVec2(area->rect.x / dpi_, area->rect.y / dpi_);
-        size = ImVec2(area->rect.w / dpi_, area->rect.h / dpi_);
+    // In the whole window the past is offered while the game is paused, under Pause and Stop.
+    if (!engine_ || play_ != PlayState::Paused) return;
+    const Rect above = ui.last_rect(playbar);
+    if (above.h <= 0.0f) {
+        ui.invalidate();  // the next build knows where the buttons are
+        return;
     }
-    ImGui::SetNextWindowPos(pos);
-    ImGui::SetNextWindowSize(size);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 2));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
-    // Over the scene it is another window: one made to stay behind would be behind the scene.
-    const ImGuiWindowFlags over =
-        shell_->stage() ? 0 : ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus;
-    ImGui::Begin(shell_->stage() ? "##timebarOver" : "##timebar", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
-                     ImGuiWindowFlags_NoFocusOnAppearing | over);  // the keyboard stays with the game
-    timebarRestW_ = 0.0f;
-    draw_timebar();
-    ImGui::End();
-    ImGui::PopStyleVar(3);
+    toolui::NodeDesc past = bar;
+    past.kind = "playpast";
+    past.layout.width = std::clamp(float(sapp_width()) / scale - 24.0f, 1.0f, 760.0f);
+    toolui::Overlay under;
+    under.rect = Rect{float(sapp_width()) * 0.5f, above.y + above.h + 6.0f * scale, 0.0f, 0.0f};
+    under.align = toolui::Align::Center;
+    past.overlay = under;
+    ui.open("playpast", past);
+    declare_timebar(ui);
+    ui.close();
 }
 
 void Editor::at_track_node(const std::string& name, const std::string& nodeId) {
@@ -646,7 +630,7 @@ bool Editor::route_event(const sapp_event& e) {
         ImGui::FindHoveredWindowEx(ImVec2(e.mouse_x / dpi_, e.mouse_y / dpi_), false, &hovered, &under);
         if (hovered) {
             const char* root = hovered->RootWindow->Name;
-            side.over = shell_window_index(root) >= kShellPanels && std::string_view(root) != "##timebar";
+            side.over = shell_window_index(root) >= kShellPanels;
         }
     }
     const bool inField = quick_ && quick_->focused(shell_->ui());

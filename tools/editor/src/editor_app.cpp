@@ -3036,7 +3036,6 @@ void Editor::build_ui() {
         for (const char* what : {"play", "pause", "stop"})
             at_track_node(std::string("play:") + what, std::string("editor/playbar/") + what);
         for (std::size_t i = 0; i < kShellPanels; ++i) before[i] = *flags[i];
-        draw_timebar_window();
     }
 
     if (engine_) {

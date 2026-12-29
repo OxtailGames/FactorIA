@@ -427,11 +427,12 @@ public:
     void timebar_step_back();  // F8
     void timebar_keep_moment();
     void timebar_toggle_keep();
-    void draw_timebar();
-    bool draw_timebar_slider(float width);  // true while it is dragged
-    void timebar_moved();                   // after the engine restored: selection, scene path, what to say
-    void draw_timebar_popup(bool withBar);
-    void draw_timebar_mark_row(const TimebarMark& mark, bool inMenu);
+    void timebar_moved();      // after the engine restored: selection, scene path, what to say
+    // The bar as a row of the toolbar or of the Play overlay, with its popups.
+    void declare_timebar(toolui::Ui& ui);
+    void declare_timebar_slider(toolui::Ui& ui, float width);  // 0: the room there is
+    void declare_timebar_popup(toolui::Ui& ui, const std::string& anchor, bool withBar);
+    void declare_timebar_mark_row(toolui::Ui& ui, const TimebarMark& mark, std::size_t index, bool inMenu);
     void mark_finish(bool save);
     bool declare_mark_ask();  // true: the question is up (declare_app_dialogs)
     void ai_attach_session(const SessionReport& report, const std::string& note);  // summary + mark pictures
@@ -698,7 +699,6 @@ public:
     void validate_now();     // File > Validate Project
     void take_screenshot();  // File > Save Screenshot
     void declare_status_bar();
-    void draw_timebar_window();
     bool route_event(const sapp_event& e);  // true: the ImGui side got it (and the running game may too)
     bool begin_panel(const char* id, const char* title, ImGuiWindowFlags flags = 0) {
         if (!shell_) return ImGui::Begin(title, nullptr, flags);
@@ -2220,11 +2220,13 @@ public:
     TimebarPrefs timebarPrefs_;                  // kept in the layout file
     std::vector<std::string> timebarSelected_;   // what was selected when Play started
     std::string timebarRename_, timebarForget_;  // the moment being renamed, or waiting for the second click
-    char timebarRenameText_[65] = {};
-    bool timebarRowDrawn_ =
-        false;                    // a row of a kept moment is on screen this frame (its rename and forget state stays)
-    float timebarRestW_ = 0.0f;   // the width of the toolbar's buttons after the bar
-    float timebarDragW_ = 0.0f;   // the slider's width while it is dragged (0 = not)
+    std::string timebarRenameText_;
+    std::string timebarMenu_;  // the moment whose right click menu is open
+    Vec2 timebarMenuAt_{};     // framebuffer px
+    bool timebarPopup_ = false;
+    // The bar's picture, drawn again only when what it shows changes.
+    std::shared_ptr<const toolui::Canvas> timebarPicture_;
+    std::uint64_t timebarPictureOf_ = 0;
     bool timebarFailed_ = false;  // this drag already said it could not go somewhere
     bool timebarDragging_ = false, timebarJumped_ = false;
     // A long AI command (game.step with many frames, project.test) run one slice per UI frame; returns true when done.

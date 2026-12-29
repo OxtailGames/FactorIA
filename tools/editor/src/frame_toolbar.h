@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -21,7 +22,8 @@ struct ToolbarModel {
     float height = 0.0f;
     bool have = false;  // there is a project's engine
     bool editing = true, playing = false;
-    bool timebar = false;  // the past of the running game takes the room in the middle
+    // Declares the past of the running game in the room in the middle; empty: there is none to show.
+    std::function<void(toolui::Ui&)> timebar;
     GizmoMode mode = GizmoMode::Move;
     bool canPlay = true;
     toolui::Text playReason;

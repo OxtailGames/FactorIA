@@ -84,7 +84,7 @@ struct Editor::AgentSide final : AgentHost {
         const ImGuiWindow* hovered = hovered_at(at);
         if (!hovered) return {};
         const std::string_view root = hovered->RootWindow->Name;
-        if (shell_window_index(root) < kShellPanels || root == "##timebar") return {};
+        if (shell_window_index(root) < kShellPanels) return {};
         return window_label(hovered->RootWindow);
     }
     std::string covering(const PanelWidget& widget, Vec2 at) const override {
