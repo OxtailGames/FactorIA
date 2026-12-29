@@ -156,9 +156,9 @@ TEST_CASE("the editor's toolbar: the Panels button lists every panel, and a pick
     Bar bar("fa_toolbar_panels", 1024, 642);
     bar.click(bar.item("panels"));
     REQUIRE(bar.state.panelsOpen);
-    // Every panel of the dock, and the tools that are sections of the Inspector.
+    // Every panel of the dock, the tools that are sections of the Inspector, and the project's "New window...".
     CHECK(bar.state.entries.size() ==
-          fa::editor::kShellPanels + fa::editor::kToolKinds + fa::editor::level_section_entries().size());
+          fa::editor::kShellPanels + fa::editor::kToolKinds + fa::editor::level_section_entries().size() + 1);
     // Typing and Enter opens the panel found.
     bar.type("conso");
     bar.press(UiKey::Enter);

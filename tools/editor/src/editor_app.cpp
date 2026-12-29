@@ -16,6 +16,7 @@
 
 #include "app_icon.h"
 #include "autotest_sections.h"
+#include "project_windows.h"
 #include "recent_projects.h"
 #include "undo_inverse.h"
 #include "editor_internal.h"
@@ -3062,6 +3063,7 @@ void Editor::build_ui() {
         declare_ai_revert_dialog();
         declare_review_pick_dialog();
         declare_settings_dialogs();
+        if (projectWindows_) projectWindows_->declare_dialogs();
         shell_->end(flags);
         if (projectWindows_) projectWindows_->events();
         if (toolForms_) toolForms_->events();

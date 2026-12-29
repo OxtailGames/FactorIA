@@ -79,6 +79,13 @@ void declare_panels_list(toolui::Ui& ui, const ToolbarModel& model, ToolbarState
     if (state.entries.empty() || state.entriesSerial != panels.serial()) {  // a window of the project came
         state.entriesSerial = panels.serial();
         state.entries = toolui::dock_panel_entries(panels);
+        toolui::SearchEntry make;  // the last of the project's group, which dock_panel_entries lists last
+        make.key = "editor.newWindow";
+        make.name = "editor.newWindow"_k;
+        make.icon = toolui::Icon::Add;
+        make.detail = "editor.newWindowTip"_k;
+        make.section = "toolui.dock.group.own"_k;
+        if (model.have) state.entries.push_back(std::move(make));
         for (const ToolSectionEntry& tool :
              tool_section_entries()) {  // sections of the Inspector, opened as panels are
             toolui::SearchEntry entry;

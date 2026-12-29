@@ -8,6 +8,7 @@
 #include "fa/runtime/project.h"
 #include "frame_strings.h"
 #include "level_sections.h"
+#include "project_windows.h"
 #include "tool_sections.h"
 
 namespace fa::editor {
@@ -54,6 +55,12 @@ std::vector<menus::Item> Editor::quick_actions() {
             },
             true, {});
     add("editor.resetLayout"_k, "", [this] { resetLayout_ = true; }, true, {});
+    add(
+        "editor.newWindow"_k, "",
+        [this] {
+            if (projectWindows_) projectWindows_->ask_new();
+        },
+        projectWindows_ != nullptr, say("editor.noProject"_k));
     out.push_back(menus::submenu(say("editor.ask.toolbar"_k), std::move(bar)));
     return out;
 }

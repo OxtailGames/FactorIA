@@ -59,6 +59,12 @@ public:
     void frame();   // before the dock is declared: the files, the panels, what the runtimes say
     void events();  // after the build ended: what the person did in a window goes to it
 
+    // "New window...": asks for its name, over the whole window (declared after the dock), writes the file with
+    // project.new_window, opens its panel and, for the person, the file in their text editor.
+    void ask_new();
+    void declare_dialogs();
+    static constexpr const char* kNewKey = "editor.newWindow";  // of its entry in the Panels list
+
     // The tag of the queue's calls that a window makes.
     static bool is_call_tag(std::string_view tag) { return tag.starts_with("window:"); }
     // False: the queue's ordinary way runs this command (those that go on over several frames).
@@ -148,6 +154,7 @@ private:
         std::atomic<std::uint64_t> revision{1};  // revision(), for the windows' threads
     };
 
+    void create_new();
     void scan();
     void take(std::vector<File> files);
     void add_missing_from_layout();
@@ -178,6 +185,11 @@ private:
     std::map<std::string, Window, std::less<>> windows_;
     std::uint64_t steps_ = 0;  // the last Undo step given
     std::uint64_t loads_ = 0;  // the last WindowSource::load given
+    struct Naming {
+        bool open = false;
+        std::string name, error;
+    } naming_;              // of "New window..."
+    std::string openSoon_;  // the panel to open once it is registered
 };
 
 }  // namespace fa::editor
