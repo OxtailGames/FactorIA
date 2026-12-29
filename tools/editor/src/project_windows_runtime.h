@@ -50,7 +50,8 @@ struct WindowReply {
 // Runs a command for the window and waits for it. `cause` is the one of the message that runs. It returns soon after
 // `cancel` turns true.
 using WindowCall = std::function<WindowReply(const std::string& name, const Json& args,
-                                             const std::shared_ptr<const void>& cause, std::atomic<bool>& cancel)>;
+                                             const std::shared_ptr<const void>& cause, std::uint64_t load,
+                                             std::atomic<bool>& cancel)>;
 
 struct WindowSource {
     std::string path;            // "tools/windows/x.js", UTF-8, from the project
@@ -60,7 +61,12 @@ struct WindowSource {
     std::function<bool()> trusted;
     // Set: only these files may be imported, holding this text (path from the project -> SHA-256).
     std::shared_ptr<const std::map<std::string, std::string>> modules;
+    // Which load of the host this is, never lower than an earlier one: every command says which its code came with.
+    std::uint64_t load = 0;
 };
+
+// The text of a file a window runs, as it is run and hashed: its bytes without a UTF-8 BOM.
+std::string window_module_text(std::string bytes);
 
 // The file of the project that `spec` imported from `base` names, as a path from the project; nothing: it is not relative,
 // or it leaves the project.
@@ -107,6 +113,7 @@ public:
     bool idle() const;                     // nothing waits and nothing runs
     bool wait_idle(double seconds) const;  // tests
     std::size_t memory_bytes() const;      // of the QuickJS heap after the last message
+    std::uint64_t loaded() const;          // WindowSource::load of the code it has now: no earlier one runs again
 
 private:
     struct Shared;

@@ -69,6 +69,8 @@ public:
     bool idle() const;
     const WindowRuntime* runtime(std::string_view id) const;
     void look_again() { seen_ = kNever; }  // the trust changed, or tests with the watcher off
+    // The person just trusted the project: its windows, as last read, run as their files say, and are loaded again.
+    void let_run_what_is_there();
 
 private:
     static constexpr std::uint64_t kNever = ~std::uint64_t(0);
@@ -91,6 +93,12 @@ private:
         const AiRun* run = nullptr;
         long long startMs = 0;
     };
+    // The text one load of a window was made from, for the commands its code asks for.
+    struct Loaded {
+        CapabilitySet asks;
+        std::string key;
+        bool let = false;  // it was not waiting for Allow when it was loaded (its imports were then pinned)
+    };
     struct Window {
         std::string id, panel, path;
         std::shared_ptr<const std::string> text;  // null: the file is not there
@@ -100,6 +108,7 @@ private:
         CapabilitySet asks;  // of `declared`
         std::string key;
         std::shared_ptr<const Modules> modules;
+        std::map<std::uint64_t, Loaded> loaded;  // by WindowSource::load: the loads that may still ask
         std::map<std::string, Actor> agentTyped;  // path -> the agent whose change there is not committed yet
         std::unique_ptr<WindowRuntime> runtime;
         std::shared_ptr<const Json> typed;  // kept while it has no runtime
@@ -140,11 +149,13 @@ private:
     void log_mistakes(Window& w);
     bool verified() const;                    // the project is known to be trusted
     std::uint64_t revision() const;           // another one when a file of the project may have changed; never 0
-    bool needs_allow(const Window& w) const;  // its file changed, and it asks for more than an agent gets
+    // Its file changed, and it asks for more than an agent gets.
+    bool needs_allow(const Window& w) const { return needs_allow(w.id, w.asks, w.key); }
+    bool needs_allow(const std::string& id, const CapabilitySet& asks, const std::string& key) const;
     void allow(Window& w);                    // the person's press on the bar
     void declare_allow(Window& w);
     std::optional<Actor> acting() const;  // the agent whose press is being fed
-    WindowSource source(const Window& w) const;
+    WindowSource source(Window& w);  // a new load, noted in w.loaded
     std::shared_ptr<const Cause> cause(const Window& w, std::uint64_t step, const std::optional<Actor>& by);
 
     Editor& editor_;
@@ -158,6 +169,7 @@ private:
     std::vector<Actor> actors_;    // the runs that pressed
     std::map<std::string, Window, std::less<>> windows_;
     std::uint64_t steps_ = 0;  // the last Undo step given
+    std::uint64_t loads_ = 0;  // the last WindowSource::load given
 };
 
 }  // namespace fa::editor

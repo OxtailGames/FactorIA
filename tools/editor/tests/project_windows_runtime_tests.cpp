@@ -38,7 +38,7 @@ struct Commands {
 
     WindowCall fn() {
         return [this](const std::string& name, const Json& args, const std::shared_ptr<const void>& cause,
-                      std::atomic<bool>& cancel) {
+                      std::uint64_t, std::atomic<bool>& cancel) {
             std::unique_lock lock(mutex);
             calls.emplace_back(name, args);
             causes.push_back(cause);

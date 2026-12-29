@@ -2862,6 +2862,8 @@ void Editor::step_history(bool forward) {
 
 // One step of the person: an entry, or all those one event of a window made (UndoEntry::group).
 void Editor::step_group(bool forward) {
+    // Refused with a sentence; the step whose move runs still has the rest of its entries to take (waitingGroup_).
+    if (filesMove_) return step_history(forward);
     UndoStack& from = forward ? redo_ : undo_;
     const std::uint64_t group = from.empty() ? 0 : from.back().group;
     waitingGroup_ = 0;

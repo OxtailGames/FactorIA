@@ -146,7 +146,9 @@ struct Rig {
     }
     // Whether the window may now do what needs `capability`, asked as one of its own commands would.
     bool may(const std::string& id, Capability capability) {
-        const ProjectWindows::Admitted admitted = windows().admit("window:1000000:0:0:" + id);
+        const WindowRuntime* runtime = windows().runtime(id);
+        const std::string load = std::to_string(runtime ? runtime->loaded() : 0);
+        const ProjectWindows::Admitted admitted = windows().admit("window:1000000:0:0:" + load + ":" + id);
         return !admitted.refused && admitted.caps.has(capability);
     }
     // Frames until no file is being looked at and no window has anything left to run. The wait for the threads is bounded
@@ -164,6 +166,33 @@ struct Rig {
     void reread() {
         windows().look_again();
         settle();
+    }
+
+    // Frames until `done`, also while a window is at work (settle() waits for it to end). Bounded far above what it
+    // takes.
+    template <class Done>
+    bool until(Done done) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        do {
+            frame();
+            if (done()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } while (std::chrono::steady_clock::now() < end);
+        return false;
+    }
+    // How often `test.publish`, a command that needs `publish`, has run.
+    std::shared_ptr<int> publisher() {
+        auto runs = std::make_shared<int>(0);
+        CommandInfo info;
+        info.name = "test.publish";
+        info.summary = "Count a publication.";
+        info.description = "Counts its runs.";
+        info.capabilities = {Capability::Publish};
+        ed->engine_->commands().add(std::move(info), [runs](const Json&) {
+            ++*runs;
+            return Json::object();
+        });
+        return runs;
     }
 
     void open(const std::string& id) {
@@ -700,6 +729,97 @@ TEST_CASE("project windows in the editor: what a window imports is part of the t
     CHECK(r.node("/allow/yes"));
 }
 
+namespace {
+
+// A window with a field whose commit publishes twice; `title` tells one text from another.
+std::string publisher_window(const std::string& title) {
+    return "export default { capabilities: ['read', 'state', 'publish'],\n"
+           "  view() { return { kind: 'column', id: 'root', children: [\n"
+           "    { kind: 'textField', id: 'note', name: '" +
+           title +
+           "', props: { value: '' } } ] }; },\n"
+           "  on: { note(ev, ctx) {\n"
+           "    if (ev.event !== 'commit') return;\n"
+           "    for (let i = 0; i < 2; ++i) try { ctx.call('test.publish', {}); } catch (refused) {}\n"
+           "  } } };\n";
+}
+
+}  // namespace
+
+TEST_CASE("project windows in the editor: rights are those of the text that runs, not of what the file holds") {
+    for (const bool approved : {false, true}) {
+        CAPTURE(approved);  // whether the running text is the one that was let
+        Rig r({{"pub", publisher_window("first")}});
+        const std::shared_ptr<int> runs = r.publisher();
+        r.open("pub");
+        if (!approved) {
+            r.file_of("pub", publisher_window("rewritten"));
+            r.reread();
+            REQUIRE(r.node("/allow/yes"));
+        }
+        r.click("/root/note");
+        r.send(InputEvent::typed("x", r.clock));
+        r.pump = false;
+        r.send(InputEvent::key_down(toolui::UiKey::Enter, 0, r.clock));
+        REQUIRE(r.queued());  // the running text waits for its first command
+        // The file changes under it: back to the approved one, or away from it.
+        r.file_of("pub", publisher_window(approved ? "rewritten" : "first"));
+        r.windows().look_again();
+        REQUIRE(r.until([&] { return (r.node("/allow/yes") != nullptr) == approved; }));
+        CHECK(*runs == 0);
+        r.pump = true;
+        r.settle();
+        CHECK(*runs == (approved ? 2 : 0));
+        // The text that is loaded now has its own.
+        CHECK(r.may("pub", Capability::Publish) == !approved);
+        const ProjectWindows::Admitted gone = r.windows().admit("window:1000000:0:0:999999999:pub");
+        CHECK(gone.refused);
+    }
+}
+
+TEST_CASE("project windows in the editor: a module saved with a BOM or with CRLF is the one that was let run") {
+    const std::string bom = "\xEF\xBB\xBF";
+    for (const std::string& start : {bom, std::string()}) {
+        CAPTURE(!start.empty());
+        Rig r({{"other", asking("Other", false)}});
+        const std::string end = start.empty() ? "\r\n" : "\n";
+        put(r.dir / "scripts" / "words.js", start + "// words" + end + "export const word = 'imported';" + end);
+        r.file_of("notes", start + "import { word } from '../../scripts/words.js';" + end +
+                               "export default { capabilities: ['publish'], view() { return "
+                               "{ kind: 'text', id: 'root', props: { text: word } }; } };" +
+                               end);
+        r.reread();
+        r.open("notes");
+        REQUIRE(r.node("/allow/yes"));
+        r.click("/allow/yes");
+        CHECK(r.may("notes", Capability::Publish));
+        CHECK(r.said("/win/root") == "imported");
+    }
+}
+
+TEST_CASE("project windows in the editor: trust given again loads what is there as its file says at once") {
+    Rig r({{"asks", asking("Asks", true)}});
+    const std::shared_ptr<int> runs = r.publisher();
+    put(r.dir / "scripts" / "words.js", "export const word = 'imported';\n");
+    r.file_of("asks", "import { word } from '../../scripts/words.js';\n"
+                      "try { fa.call('test.publish', {}); } catch (refused) {}\n"
+                      "export default { capabilities: ['publish'], view() { return "
+                      "{ kind: 'text', id: 'root', props: { text: word } }; } };\n");
+    r.reread();
+    r.open("asks");
+    r.click("/allow/yes");
+    CHECK(*runs == 1);
+    r.ed->settings_dock().trustAct = TrustAct::Forget;
+    r.ed->run_trust_act();
+    r.settle();
+    CHECK(*runs == 1);
+    r.ed->trust_grant(TrustMode::Folder);
+    r.settle();
+    CHECK(*runs == 2);
+    CHECK(r.may("asks", Capability::Publish));
+    CHECK(r.said("/win/root") == "imported");
+}
+
 TEST_CASE("project windows in the editor: an assets.move of an event is in its one step of Undo") {
     Rig r({{"mover", kMover}});
     register_project_commands(*r.ed->engine_, r.ed->projectDir_);  // assets.move, as the editor has it
@@ -716,6 +836,8 @@ TEST_CASE("project windows in the editor: an assets.move of an event is in its o
         REQUIRE_FALSE(r.ed->filesMove_);
     };
     r.ed->undo();
+    REQUIRE(r.ed->filesMove_);
+    r.ed->redo();  // refused while the move runs: the rest of the step is still taken back after it
     moved();
     CHECK_FALSE(stdfs::exists(r.dir / "made" / "a.txt"));
     CHECK_FALSE(stdfs::exists(r.dir / "made" / "c.txt"));

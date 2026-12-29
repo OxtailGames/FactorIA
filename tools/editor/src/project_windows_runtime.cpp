@@ -244,6 +244,7 @@ struct WindowRuntime::Shared {
     std::atomic<bool> cancel{false};  // what runs is to end now: quit, stop or reload
     std::atomic<bool> stopRequested{false};
     std::atomic<std::uint64_t> serial{0};
+    std::atomic<std::uint64_t> loadedNow{0};  // source.load, for the host
 
     // ---- The window's thread ----------------------------------------------------------------------------------------
     JSRuntime* rt = nullptr;
@@ -311,7 +312,7 @@ struct WindowRuntime::Shared {
             reply.message = "the arguments of " + name + " are not an object";
             reply.hint = "Write call(\"" + name + "\", { ... }).";
         } else if (!s->cancel.load()) {
-            reply = s->call(name, args, s->cause, s->cancel);
+            reply = s->call(name, args, s->cause, s->source.load, s->cancel);
         }
         if (s->cancel.load()) {  // stopped while it waited: the code gets no chance to catch it
             JS_ThrowInternalError(c, "stopped");
@@ -356,13 +357,13 @@ struct WindowRuntime::Shared {
             JS_ThrowReferenceError(c, "cannot load module '%s': it is a link that leads out of the project", name);
             return nullptr;
         }
-        auto read = !ec && size <= kMaxModuleBytes ? fs::read_text(fs::path_to_utf8(path))
-                                                   : Result<std::string>(Error{"unreadable", ""});
+        auto read = !ec && size <= kMaxModuleBytes ? fs::read_bytes(fs::path_to_utf8(path))
+                                                   : Result<std::vector<std::uint8_t>>(Error{"unreadable", ""});
         if (!read) {
             JS_ThrowReferenceError(c, "cannot load module '%s': no such file, or it is over 1 MB", name);
             return nullptr;
         }
-        const std::string text = std::move(*read);
+        const std::string text = window_module_text(std::string(read->begin(), read->end()));
         if (s->source.modules) {
             const auto let = s->source.modules->find(name);
             if (let == s->source.modules->end() || let->second != sha256_hex(text)) {
@@ -860,6 +861,7 @@ struct WindowRuntime::Shared {
         try {
             if (m.kind == Kind::Load) {
                 source = std::move(m.source);
+                loadedNow.store(source.load);
                 {
                     const std::lock_guard lock(mutex);
                     state.fault.reset();
@@ -943,6 +945,11 @@ struct WindowRuntime::Shared {
         FA_WARN("window", "{}: what was done in the window was not run: {}", path, why);
     }
 };
+
+std::string window_module_text(std::string bytes) {
+    if (bytes.starts_with("\xEF\xBB\xBF")) bytes.erase(0, 3);
+    return bytes;
+}
 
 WindowRuntime::WindowRuntime(WindowSource source, std::shared_ptr<const Json> typed, WindowCall call,
                              std::function<void()> wake, std::shared_ptr<const void> cause, WindowLimits limits)
@@ -1034,6 +1041,8 @@ void WindowRuntime::stop() {
 }
 
 std::uint64_t WindowRuntime::serial() const { return s_->serial.load(); }
+
+std::uint64_t WindowRuntime::loaded() const { return s_->loadedNow.load(); }
 
 WindowState WindowRuntime::state() const {
     const std::lock_guard lock(s_->mutex);

@@ -82,7 +82,9 @@ A window that asks for more than an agent gets (`writeAnywhere` or `publish`) ru
 what it imports, is the text the editor found when the project was opened. When the text changes, or the file is new,
 the window gets no more than an agent does, and a bar at the top of its panel names what it asks for. **Allow** gives it,
 for that text only: the next edit asks again, whoever made it. Only the person can press Allow. Such a window imports
-files by name: a module it did not have when it was looked at is not loaded.
+files by name: a module it did not have when it was looked at is not loaded. Each command has the rights of the text
+whose code asks for it, not of what the file holds by then. Trusting the project again counts as opening it: the windows
+get the rights their files declare.
 
 ## Agents
 
