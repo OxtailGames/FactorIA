@@ -37,6 +37,9 @@ struct WorldMapUi {
     std::unique_ptr<WorldMapModel> model;  // null: no map is open
     std::unique_ptr<WorldMapJob> job;      // the terrain rebuild (made with the model)
     std::unique_ptr<WorldMapOverlayJob> overlayJob;
+    // The painted maps being copied for the next request, a slice a frame (null: none): a change drops it and starts again.
+    std::unique_ptr<WorldMapOverlayRequest> overlayCopy;
+    std::size_t copyPixels = kWorldMapCopyPixels;  // pixels copied a frame for those workers (tests make it small)
     std::shared_ptr<const WorldMapOverlays> overlays;  // the newest overlays the job gave back
     bool overlaysStale = true;                         // the painting changed since the overlays were asked for
     bool overlaysAsked = false;                        // a request is in flight

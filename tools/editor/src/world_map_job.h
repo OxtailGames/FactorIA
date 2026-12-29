@@ -10,9 +10,10 @@
 // count. The worker only reads a private copy of the painted elevation and writes its own result grids: it never touches a World, a
 // TerrainHeights or the model. Everything that touches them (`poll`, `apply_sculpt`, `rebuild_*`) runs on the main thread.
 //
-// GENERATIONS. Every `rebuild_*` call takes a snapshot of the painted map and a new generation number. The tiles the worker still has
-// to build are the tiles of THIS change plus the ones no result has been applied for yet (a stale result is dropped, never applied, and
-// its tile stays pending), all built from the newest snapshot. So after a burst of strokes the terrain equals a full `refine_detail` of
+// GENERATIONS. Every `rebuild_*` call takes a new generation number and hands the worker the pixels of the painted map that changed
+// (all of them the first time), which it keeps in a copy of its own. A big piece is handed over in slices by `feed`, and the build
+// starts when the copy holds it all. The tiles the worker still has to build are the tiles of THIS change plus the ones no result has
+// been applied for yet (a stale result is dropped, never applied, and its tile stays pending), all built from the newest copy. So after a burst of strokes the terrain equals a full `refine_detail` of
 // the final painting, whatever the order the results arrived in, and the work of a tile that a newer stroke made obsolete is thrown
 // away. A tile in flight is not interrupted (refine_detail_tile has no stop): its result is dropped when it arrives. A whole-map
 // rebuild of more than kWholeBandTiles tile rows is built in bands of that many tile rows (full width, refine_detail_tile each, bit for
@@ -74,6 +75,9 @@ struct WorldMapPoll {
 // Tile rows in one band of a whole-map rebuild: the worker looks for a newer change or cancel() between two bands.
 inline constexpr int kWholeBandTiles = 4;
 
+// The most pixels of the painted elevation copied for the worker in one call (on the main thread).
+inline constexpr std::size_t kWorldMapCopyPixels = std::size_t(1) << 20;
+
 class WorldMapJob {
 public:
     WorldMapJob() = default;
@@ -96,6 +100,13 @@ public:
     // refine_detail_affected_tiles, each rebuilt with refine_detail_tile. Errors: not configured, `changed` empty or outside the map.
     Result<void> rebuild_region(const WorldGrid& elevation, WorldRect changed);
 
+    // A change of at most kWorldMapCopyPixels is handed over in the rebuild call itself. A bigger one is not: while feeding()
+    // is true, call feed() (once a frame) with the model's elevation as it then is, one slice a call. A change made in between
+    // has its own rebuild_region, which hands those pixels over again.
+    bool feeding() const { return !feed_.empty(); }
+    void feed(const WorldGrid& elevation);
+    void set_copy_pixels(std::size_t pixels) { copyPixels_ = pixels; }  // for tests
+
     // MAIN THREAD, once a frame: takes the finished results of the current generation and writes them into `heights`: the sculpt
     // layer of `model` is added to each sample, the sum is quantized, and the changed samples go in as a TerrainStep (the first
     // result after `begin_stroke` applies it, the others extend it; `heights.mark_dirty` is called by the step for each tile's own
@@ -116,9 +127,9 @@ public:
     int pending_tiles() const { return int(pending_.size()); }
     // The part of the newest change that is computed, 0 to 1 (a whole map in bands moves band by band).
     float progress() const { return progress_.load(); }
-    // True while the worker is building a plan the newest generation still wants.
+    // True while there is a slice to hand over, or the worker is building a plan the newest generation still wants.
     bool busy() const;
-    // Blocks until the worker has finished (or given up) the newest plan; its results wait for `poll`. For tests and for a save that
+    // Blocks until the worker has finished (or given up) the newest plan (not while feeding()); its results wait for `poll`. For tests and for a save that
     // wants the final terrain; the panel never calls it.
     void wait_idle();
     // Drops everything pending; results already finished are not applied.
@@ -137,11 +148,17 @@ public:
 private:
     struct Plan {
         std::uint64_t gen = 0;
-        std::shared_ptr<const WorldGrid> base;
         WorldMapParams params;
         int samples = 0;
         bool whole = false;
         std::vector<WorldRect> rects;
+    };
+    // Pixels of the painted elevation on their way to the worker's copy, `w` x `h` the size of the whole map.
+    struct Patch {
+        int w = 0, h = 0;
+        float cellSize = 1.0f;
+        WorldRect rect;
+        std::vector<float> v;
     };
     struct TileResult {
         std::uint64_t gen = 0;
@@ -150,7 +167,7 @@ private:
         std::string error;
     };
 
-    void submit(const WorldGrid& elevation);
+    void submit(const WorldGrid& elevation, WorldRect changed);
     void run();
     int tile_of(int column, int row) const;
     std::size_t sample_index(int x, int y) const { return std::size_t(y) * std::size_t(samples_) + std::size_t(x); }
@@ -165,6 +182,9 @@ private:
         refined_;              // the refined heights WITHOUT the sculpt, where a tile was applied (samples x samples)
     std::vector<char> built_;  // per tile: refined_ holds it
     bool stepOpen_ = false;
+    WorldRect feed_;            // pixels still to be handed over
+    int fedW_ = 0, fedH_ = 0;  // the size of the map the worker's copy is of (0: it has nothing to patch)
+    std::size_t copyPixels_ = kWorldMapCopyPixels;
     std::atomic<std::uint64_t> gen_{0};
     std::atomic<float> progress_{0.0f};
 
@@ -172,11 +192,13 @@ private:
     mutable std::mutex mu_;
     std::condition_variable cv_;
     std::shared_ptr<const Plan> plan_;
+    std::vector<Patch> patches_;  // for the worker's copy, in order
     std::uint64_t finishedGen_ = 0;
     std::vector<TileResult> results_;
     int staleDropped_ = 0;
     bool stop_ = false;
     Hooks hooks_;
+    WorldGrid painted_;  // the worker's copy of the elevation (its thread only)
     std::thread thread_;
 };
 

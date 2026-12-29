@@ -336,6 +336,49 @@ TEST_CASE("world map model: a layer made by a cancelled or empty first stroke is
 }
 
 // ------------------------------------------------------------------------------------------------------------------- the job
+TEST_CASE("world map model: overlapping strokes come back the same, pixel for pixel, undone and redone") {
+    WorldMapModel m = make_model(129, 129);
+    struct Maps {
+        std::vector<float> elevation, rain;
+        std::vector<std::uint16_t> sculpt;
+        bool operator==(const Maps&) const = default;
+    };
+    const auto maps = [&m] { return Maps{m.elevation().v, m.rainfall().v, m.sculpt().v}; };
+    std::vector<Maps> after;
+    // Strokes over one another, two of them across chunk borders, on every layer.
+    stroke(m, brush(MapLayer::Elevation, MapTool::Raise, 90.0f, 0.2f), {{120, 120}, {200, 140}});
+    after.push_back(maps());
+    stroke(m, brush(MapLayer::Elevation, MapTool::Smooth, 70.0f, 0.3f), {{150, 130}});
+    after.push_back(maps());
+    stroke(m, brush(MapLayer::Rainfall, MapTool::Lower, 80.0f, 0.4f), {{160, 130}});
+    after.push_back(maps());
+    stroke(m, brush(MapLayer::Sculpt, MapTool::Raise, 80.0f, 6.0f), {{160, 130}});
+    after.push_back(maps());
+    stroke(m, brush(MapLayer::Elevation, MapTool::Lower, 100.0f, 0.15f), {{140, 140}, {380, 380}});
+    after.push_back(maps());
+    const Maps first = after.front(), last = after.back();
+    REQUIRE(first.elevation != last.elevation);
+    REQUIRE(m.undo_depth() == 5);
+    for (int round = 0; round < 2; ++round) {
+        for (int i = 3; i >= 0; --i) {
+            REQUIRE(m.undo().has_value());
+            // The rainfall and sculpt layers stay once made: undone, they are all default.
+            const Maps got = maps();
+            CHECK(got.elevation == after[std::size_t(i)].elevation);
+            if (!after[std::size_t(i)].rain.empty()) CHECK(got.rain == after[std::size_t(i)].rain);
+            if (!after[std::size_t(i)].sculpt.empty()) CHECK(got.sculpt == after[std::size_t(i)].sculpt);
+        }
+        for (int i = 1; i < 5; ++i) {
+            REQUIRE(m.redo().has_value());
+            const Maps got = maps();
+            CHECK(got.elevation == after[std::size_t(i)].elevation);
+            if (!after[std::size_t(i)].rain.empty()) CHECK(got.rain == after[std::size_t(i)].rain);
+            if (!after[std::size_t(i)].sculpt.empty()) CHECK(got.sculpt == after[std::size_t(i)].sculpt);
+        }
+        CHECK(maps() == last);
+    }
+}
+
 TEST_CASE("world map job: a stroke rebuilds only the affected tiles and equals a full refine bit for bit") {
     Fixture f;
     CHECK(same(f.heights->data, reference(f.model, kSamples, f.mapping)));
@@ -410,6 +453,30 @@ TEST_CASE("world map job: a stroke rebuilds only the affected tiles and equals a
     f.paint({450, 450});
     f.settle();
     CHECK(f.heights->undo_depth() == depth + 2);
+    CHECK(same(f.heights->data, reference(f.model, kSamples, f.mapping)));
+}
+
+TEST_CASE("world map job: a change handed over in slices builds the same terrain, with another change in between") {
+    Fixture f;
+    f.job.set_copy_pixels(40);  // of 17 x 17: two rows of the whole map a call
+    f.job.begin_stroke();
+    const WorldRect a = stroke(f.model, brush(MapLayer::Elevation, MapTool::Raise, 200.0f), {{256, 256}});
+    REQUIRE(f.job.rebuild_region(f.model.elevation(), a).ok());
+    REQUIRE(f.job.feeding());
+    CHECK(f.job.busy());
+    const std::vector<std::uint16_t> initial = f.heights->data;
+    f.job.feed(f.model.elevation());
+    f.job.feed(f.model.elevation());
+    REQUIRE(f.job.feeding());
+    // A second change over rows that were already handed over.
+    const WorldRect b = stroke(f.model, brush(MapLayer::Elevation, MapTool::Lower, 120.0f), {{256, 200}});
+    REQUIRE(f.job.rebuild_region(f.model.elevation(), b).ok());
+    CHECK(f.job.poll(*f.heights, f.model).tilesApplied == 0);  // nothing is built from half a change
+    CHECK(f.heights->data == initial);
+    for (int i = 0; i < 100 && f.job.feeding(); ++i) f.job.feed(f.model.elevation());
+    REQUIRE_FALSE(f.job.feeding());
+    CHECK(f.settle().error.empty());
+    CHECK(f.job.pending_tiles() == 0);
     CHECK(same(f.heights->data, reference(f.model, kSamples, f.mapping)));
 }
 

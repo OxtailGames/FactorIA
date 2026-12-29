@@ -84,6 +84,7 @@ void Editor::worldmap_close_map() {
     W.overlayJob.reset();
     W.overlays.reset();
     W.overlaysAsked = false;
+    W.overlayCopy.reset();
     W.built = false;
     W.openPath.clear();
     W.undoSerials.clear();
@@ -124,6 +125,7 @@ bool Editor::worldmap_open(
     worldmap_close_map();
     W.model = std::make_unique<WorldMapModel>(std::move(*m));
     W.job = std::make_unique<WorldMapJob>();
+    W.job->set_copy_pixels(W.copyPixels);
     W.overlayJob = std::make_unique<WorldMapOverlayJob>();
     W.openPath = path;
     W.path = path;
@@ -164,19 +166,50 @@ bool Editor::worldmap_save() {
 void Editor::worldmap_request_overlays() {
     WorldMapUi& W = worldMap_;
     W.overlaysStale = true;
+    W.overlayCopy.reset();  // of the pixels as they were
     if (!W.model || !W.overlayJob) return;
     if (!(W.showBiomes || W.showRivers || W.showLakes)) return;  // the passes only run for what is shown
     if (W.stroke.active()) return;                               // asked again when the stroke ends
-    WorldMapOverlayRequest q;
-    q.elevation = W.model->elevation();
-    q.rainfall = W.model->rainfall();
-    q.sculptMetres = W.model->sculpt_metres_grid(kOverlayResolution);
-    q.params = W.model->params();
-    q.rules = W.model->rules();
-    q.resolution = kOverlayResolution;
-    W.overlayJob->request(std::move(q));
+    auto q = std::make_unique<WorldMapOverlayRequest>();
+    // The pictures are copied by worldmap_copy_maps: here only their sizes and room.
+    const auto room = [](WorldGrid& to, const WorldGrid& from) {
+        to.w = from.w;
+        to.h = from.h;
+        to.cellSize = from.cellSize;
+        to.v.reserve(from.v.size());
+    };
+    room(q->elevation, W.model->elevation());
+    room(q->rainfall, W.model->rainfall());
+    q->sculptMetres = W.model->sculpt_metres_grid(kOverlayResolution);
+    q->params = W.model->params();
+    q->rules = W.model->rules();
+    q->resolution = kOverlayResolution;
+    W.overlayCopy = std::move(q);
     W.overlaysAsked = true;
     W.overlaysStale = false;
+}
+
+// What the workers need of the painted maps, at most kWorldMapCopyPixels a frame: the terrain first, then the overlays.
+void Editor::worldmap_copy_maps() {
+    WorldMapUi& W = worldMap_;
+    if (!W.model) return;
+    if (W.job && W.job->feeding()) {
+        W.job->feed(W.model->elevation());
+    } else if (W.overlayCopy && !W.stroke.active()) {
+        std::size_t room = W.copyPixels;
+        const auto copy = [&room](std::vector<float>& to, const std::vector<float>& from) {
+            const std::size_t n = std::min(room, from.size() - std::min(from.size(), to.size()));
+            const auto at = from.begin() + static_cast<std::ptrdiff_t>(to.size());
+            to.insert(to.end(), at, at + static_cast<std::ptrdiff_t>(n));
+            room -= n;
+            return to.size() >= from.size();
+        };
+        const bool elevation = copy(W.overlayCopy->elevation.v, W.model->elevation().v);
+        if (copy(W.overlayCopy->rainfall.v, W.model->rainfall().v) && elevation) {
+            W.overlayJob->request(std::move(*W.overlayCopy));
+            W.overlayCopy.reset();
+        }
+    }
 }
 
 bool Editor::worldmap_build() {
@@ -273,6 +306,10 @@ void Editor::worldmap_stroke_begin(Vec2 at, bool from3d) {
     W.strokeBrush = MapBrush{W.layer, W.tool, W.brush, W.amount[std::size_t(li)], W.value[std::size_t(li)]};
     brush_clamp(W.strokeBrush.brush, std::max(kBrushMinRadius, 0.5f * W.model->size()));
     W.model->begin_stroke(W.layer);
+    if (W.overlayCopy) {  // half copied: asked for again when the stroke ends
+        W.overlayCopy.reset();
+        W.overlaysStale = true;
+    }
     if (W.job) W.job->begin_stroke();
     W.stroke.begin(at, W.strokeBrush.brush.radius);
     W.strokeFrom3d = from3d;
@@ -538,13 +575,15 @@ void Editor::worldmap_update() {
         if (o) {
             W.overlays = std::move(o);
             worldmap_send_look();
-            if (!W.overlayJob->busy()) W.overlaysAsked = false;
+            if (!W.overlayJob->busy() && !W.overlayCopy) W.overlaysAsked = false;
         } else if (!err.empty() && err.find("cancelled") == std::string::npos) {
             W.error = "Overlays: " + err;
             W.overlaysAsked = false;
         }
     }
     if (W.overlaysStale && !W.stroke.active()) worldmap_request_overlays();
+    worldmap_copy_maps();
+    if ((W.job && W.job->feeding()) || (W.overlayCopy && !W.stroke.active())) wake_in(0.0, "world map copy");
     worldmap_follow_terrain();
     if (!inSight || !shell_) return;
     const std::size_t shown = worldmap_shown();

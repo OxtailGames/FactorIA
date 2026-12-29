@@ -25,6 +25,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "brush.h"
@@ -72,9 +73,14 @@ struct MapSnapshot {
     std::size_t bytes() const { return f.size() * sizeof(float) + u.size() * sizeof(std::uint16_t); }
 };
 
-// One stroke: the rectangle before and after.
+// One stroke in the history: the chunks of pixels it touched, each holding the other side of the step: as the pixels were
+// before while the stroke is on the map, as it left them while it is undone. Undo and redo swap them with the map's, so a
+// stroke is closed without copying anything.
 struct MapEdit {
-    MapSnapshot before, after;
+    MapLayer layer = MapLayer::Elevation;
+    WorldRect rect;  // what the stroke changed
+    std::vector<std::pair<std::uint64_t, std::vector<float>>> chunks;  // chunk key -> its pixels
+    std::size_t bytes() const;
 };
 
 // What an undo, a redo or a restore changed: the layer and the pixel rectangle (the layer's own pixels).
@@ -152,8 +158,6 @@ public:
     std::optional<MapChange> redo();
     std::size_t undo_depth() const { return undo_.size(); }
     std::size_t redo_depth() const { return redo_.size(); }
-    // The newest stroke closed by end_stroke (null: none yet). A panel that keeps its own undo list copies it.
-    const MapEdit* last_edit() const { return undo_.empty() ? nullptr : &undo_.back(); }
 
     // ---- snapshots (for a panel's own undo entries) ----------------------------------------------------------------------------
     // The pixels of `rect` of `layer` (clamped to the layer; an empty snapshot for an empty rectangle or a layer that does not exist).
@@ -178,7 +182,7 @@ private:
     bool layer_exists(MapLayer layer) const;
     void mark_unsaved(MapLayer layer);
     void save_chunks(MapLayer layer, WorldRect rect);
-    WorldRect apply(const MapEdit& e, bool useAfter);
+    void swap_chunks(MapEdit& e);
     void push_history(MapEdit edit);
 
     WorldMapDoc doc_;

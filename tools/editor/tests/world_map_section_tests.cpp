@@ -510,4 +510,38 @@ TEST_CASE("world map section: the worker's copy is given up out of sight, and fi
     CHECK(rig.still());
 }
 
+TEST_CASE("world map section: the maps are copied for the overlays a slice a frame, and a stroke in between counts") {
+    Rig rig;
+    REQUIRE(rig.ed->open_level_section("worldMap"));
+    rig.map().copyPixels = 500;  // of 65 x 65
+    rig.map().showBiomes = true;
+    rig.create_map();
+    rig.finish();
+    REQUIRE(rig.map().overlays);
+    rig.ed->worldmap_stroke_begin(Vec2{512.0f, 512.0f}, false);
+    rig.ed->worldmap_stroke_end();
+    rig.frame();
+    REQUIRE(rig.map().overlayCopy);  // the release copies a slice of it, not all
+    CHECK(rig.map().overlayCopy->elevation.v.size() == 500);
+    rig.ed->worldmap_stroke_begin(Vec2{700.0f, 700.0f}, false);  // before the copy is whole
+    CHECK_FALSE(rig.map().overlayCopy);
+    rig.ed->worldmap_stroke_end();
+    rig.finish();
+    CHECK_FALSE(rig.map().overlayCopy);
+    CHECK(rig.still());
+
+    const WorldMapModel& model = *rig.map().model;
+    WorldMapOverlayRequest q;
+    q.elevation = model.elevation();
+    q.rainfall = model.rainfall();
+    q.sculptMetres = model.sculpt_metres_grid(rig.map().overlays->resolution);
+    q.params = model.params();
+    q.rules = model.rules();
+    q.resolution = rig.map().overlays->resolution;
+    const auto want = compute_world_map_overlays(q, {});
+    REQUIRE(want.ok());
+    CHECK(rig.map().overlays->heights.v == want->heights.v);
+    CHECK(rig.map().overlays->biomes == want->biomes);
+}
+
 }  // namespace fa::editor
