@@ -1,0 +1,30 @@
+{
+    "editor": {
+        "level_model": {
+            "say": {
+                "modeOff": "Off",
+                "modeSelect": "Select",
+                "modeBox": "Draw box",
+                "modePolygon": "Draw polygon",
+                "modeFace": "Face",
+                "modeEdge": "Edge",
+                "modeVertex": "Vertex",
+                "modeMove": "Move",
+                "modeRotate": "Rotate",
+                "modeClip": "Clip",
+                "modeHollow": "Hollow",
+                "hintOff": "The viewport selects entities. Pick a mode to work on the level's brushes.",
+                "hintSelect": "Click a brush (its group comes with it); Shift adds it to the selection or, when it is all selected, takes it out; Alt picks one brush out of its group.",
+                "hintBox": "Drag a rectangle on the ground or on the face under the mouse, then move up or down and click for the height. Esc cancels.",
+                "hintPolygon": "Click the corners on the ground or on a floor, Enter closes the outline, move for the height and click. Backspace takes the last corner back, Esc cancels.",
+                "hintFace": "Drag a face of the selected brush along its normal (click a brush first to select it). Esc cancels.",
+                "hintEdge": "Drag an edge of the selected brush; X, Y or Z held keeps it on that axis. Esc cancels.",
+                "hintVertex": "Drag a corner of the selected brush; X, Y or Z held keeps it on that axis. Esc cancels.",
+                "hintMove": "Drag the selected brushes on the horizontal plane; X, Y or Z held moves along that axis. Esc cancels.",
+                "hintRotate": "Drag round the centre of the selected brushes to turn them about Y (hold X or Z for that axis), snapped to 15 degrees. Esc cancels.",
+                "hintClip": "Click two points: the plane goes through them and along the view. Tab changes the side that stays, Enter cuts, Esc cancels.",
+                "hintHollow": "Click a brush to select it, then Enter makes it a room with the wall thickness below."
+            }
+        }
+    }
+}

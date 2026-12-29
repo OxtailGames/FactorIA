@@ -319,8 +319,10 @@ TEST_CASE("the Blockout panel: the mode texts are the ones of the model") {
     fa::editor::add_editor_strings(strings);
     for (int i = 0; i < fa::editor::kLevelToolModeCount; ++i) {
         const auto mode = static_cast<LevelToolMode>(i);
-        CHECK(strings.resolve_english(names[std::size_t(i)]) == std::string(fa::editor::level_tool_mode_name(mode)));
-        CHECK(strings.resolve_english(hints[std::size_t(i)]) == std::string(fa::editor::level_tool_mode_hint(mode)));
+        CHECK(strings.resolve_english(names[std::size_t(i)]) ==
+              strings.resolve_english(fa::editor::level_tool_mode_name(mode)));
+        CHECK(strings.resolve_english(hints[std::size_t(i)]) ==
+              strings.resolve_english(fa::editor::level_tool_mode_hint(mode)));
     }
 }
 

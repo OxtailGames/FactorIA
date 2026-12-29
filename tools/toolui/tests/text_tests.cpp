@@ -37,6 +37,9 @@ TEST_CASE("toolui texts: keys, arguments, plurals and a language switch") {
     CHECK(strings.resolve("toolui.close"_k) == "Cerrar");
     CHECK(strings.resolve(Text("toolui.error.count"_k, {{"count", 1}})) == "1 problema");
     CHECK(strings.resolve(Text("toolui.error.count"_k, {{"count", 2}})) == "2 problemas");
+    // What the assistant and the log read takes the English form of the count too, whatever the language in use.
+    CHECK(strings.resolve_english(Text("toolui.error.count"_k, {{"count", 1}})) == "1 problem");
+    CHECK(strings.resolve_english(Text("toolui.error.count"_k, {{"count", 2}})) == "2 problems");
     const auto bad = strings.set_language("fr");
     CHECK_FALSE(bad);
     CHECK(strings.language() == "es");

@@ -274,9 +274,10 @@ void SettingsWindow::declare_nav(Ui& ui) {
 }
 
 void SettingsWindow::declare_results(Ui& ui) {
-    if (!resultsMade_ || resultsFor_ != query_) {
+    if (!resultsMade_ || resultsFor_ != query_ || resultsGeneration_ != ui.strings().generation()) {
         resultsMade_ = true;
         resultsFor_ = query_;
+        resultsGeneration_ = ui.strings().generation();
         results_.items.clear();
         for (const SettingsRow* row : settings_search(ui.strings(), query_)) {
             const SettingsPage* page = settings_page(row->page);

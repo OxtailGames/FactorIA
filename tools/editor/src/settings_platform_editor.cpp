@@ -394,7 +394,7 @@ void Editor::run_platform_acts() {
                 notify(toolui::literal_text(imported.error().message + " " + imported.error().hint), 2);
             } else {
                 *path = imported->relPath;
-                if (imported->copied) notify(toolui::literal_text(imported->note), 0);
+                if (imported->copied) notify(imported->note, 0);
                 d.icons.clear();
             }
             break;

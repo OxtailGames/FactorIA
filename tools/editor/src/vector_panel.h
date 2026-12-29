@@ -71,7 +71,7 @@ struct VectorViewState {
     double shadeDepth = 0;
     int shadeLight = 0;
     double newGuide = 0;
-    std::string openError;
+    toolui::Text openError;
 };
 
 class VectorPanel {
@@ -137,7 +137,7 @@ private:
     // it ends.
     void
     forget_edit(VectorModel* model);  // what a field holds that the drawing does not have; the preview with a model
-    void live(const VectorHost& host, const std::string& id, const toolui::WidgetResult& r, const std::string& label,
+    void live(const VectorHost& host, const std::string& id, const toolui::WidgetResult& r, const toolui::Text& label,
               const std::function<bool()>& preview, const std::function<VectorEditOutcome()>& apply);
     void shape_params(toolui::Ui& ui, const VectorHost& host);
     // vector_panel_canvas.cpp

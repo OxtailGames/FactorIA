@@ -104,6 +104,7 @@ private:
     int revealTries_ = 0;
     std::uint64_t searchReset_ = 0;
     toolui::VectorModel results_;
+    std::uint64_t resultsGeneration_ = 0;  // of the strings their words were read from
     std::string resultsFor_;
     bool resultsMade_ = false;
     toolui::Selection resultSelection_;

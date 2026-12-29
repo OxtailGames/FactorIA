@@ -268,7 +268,17 @@ std::string Strings::resolve_english(const Text& text) const {
         Json copy;
         const Json& args =
             said_args(text.extra(), copy, [this](const Json& v) { return resolve_english(Text::of_arg(v)); });
-        return valid_utf8(format_message(it->second.fallback_text(), args, nullptr, "en"));
+        // A plural entry takes the form of its count, as translate() would in English.
+        const StringEntry& entry = it->second;
+        const std::string* said = &entry.fallback_text();
+        if (entry.plural() && args.is_object()) {
+            const auto count = args.find("count");
+            if (count != args.end() && count->is_number()) {
+                const auto form = entry.forms.find(plural_category("en", count->get<double>()));
+                if (form != entry.forms.end()) said = &form->second;
+            }
+        }
+        return valid_utf8(format_message(*said, args, nullptr, "en"));
     }
     if (text.kind() == Text::Kind::Localized) {
         const Json& texts = text.extra();

@@ -233,7 +233,7 @@ void Anim3DView::update(double now) {
     if (m.is_open() && u.drag == Anim3DUi::Drag::None && !sheet_.dragging() &&
         ed_.files_due(u.lastPoll, u.seen, 0.33)) {
         if (m.poll()) {
-            u.status = "The file changed on disk and was read again.";
+            u.status = toolui::Text("editor.anim3d_view.say.theFileChangedOnDisk"_k);
             ed_.wake_in(0.0, "anim file");
         }
     }
@@ -368,7 +368,7 @@ void Anim3DView::declare(toolui::Ui& ui) {
             scan_lists(ui);
             declare_toolbar(ui);
             if (!u.status.empty()) {
-                mark(nodes_, ui, "a3:status", note(ui, "status", literal_text(u.status), toolui::ColorRole::TextDim));
+                mark(nodes_, ui, "a3:status", note(ui, "status", u.status, toolui::ColorRole::TextDim));
             }
             if (!m.is_open() || !m.clip()) {
                 note(ui, "choose", "editor.anim3d.choose"_k);

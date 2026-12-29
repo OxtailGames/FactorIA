@@ -3,12 +3,14 @@
 #include <cstdlib>
 #include <string>
 
+#include "editor_rig.h"
 #include "doctest.h"
 #include "fa/scene/voxel_mesh.h"
 #include "voxel_model.h"
 
 using namespace fa;
 using namespace fa::editor;
+using fa::editor::testing::en;
 
 TEST_CASE("voxel slice: the cell under the mouse") {
     const VoxelSliceGeom g{100.0f, 50.0f, 10.0f, 4, 3};
@@ -160,7 +162,7 @@ TEST_CASE("voxel undo: the entry is {$voxel: restore}") {
     CHECK(voxel_undo_args(Json::object({{"$voxel", 3}})).is_null());
 
     const Json skipped = Json::object({{"restore", nullptr}, {"restoreSkipped", "the old file is over 8 MiB."}});
-    CHECK(voxel_no_undo_note(skipped) == "This edit cannot be undone: the old file is over 8 MiB.");
+    CHECK(en(voxel_no_undo_note(skipped)) == "This edit cannot be undone: the old file is over 8 MiB.");
 }
 
 // ---- the viewport tool

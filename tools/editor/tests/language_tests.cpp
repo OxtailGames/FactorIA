@@ -317,6 +317,30 @@ TEST_CASE("no fixed text: what is shown as it is holds no words") {
         {"sound_panel.cpp", "1 kHz"},
         {"sound_panel.cpp", "10 kHz"},
         {"files_actions.cpp", "UVs"},  // the term of 3D work, the same in every language
+        // Identifiers of the platforms, written into factoria.json and shown as they are.
+        {"platform_settings.cpp", "APK"},
+        {"platform_settings.cpp", "Pico"},
+        {"platform_settings.cpp", "Game"},
+        {"platform_settings.cpp", "ActionGame"},
+        {"platform_settings.cpp", "AdventureGame"},
+        {"platform_settings.cpp", "ArcadeGame"},
+        {"platform_settings.cpp", "BoardGame"},
+        {"platform_settings.cpp", "BlocksGame"},
+        {"platform_settings.cpp", "CardGame"},
+        {"platform_settings.cpp", "KidsGame"},
+        {"platform_settings.cpp", "LogicGame"},
+        {"platform_settings.cpp", "RolePlaying"},
+        {"platform_settings.cpp", "Shooter"},
+        {"platform_settings.cpp", "Simulation"},
+        {"platform_settings.cpp", "SportsGame"},
+        {"platform_settings.cpp", "StrategyGame"},
+        {"settings_platform_page.cpp", "INTERNET"},
+        {"settings_platform_page.cpp", "ACCESS_NETWORK_STATE"},
+        {"settings_platform_page.cpp", "VIBRATE"},
+        {"settings_platform_page.cpp", "WAKE_LOCK"},
+        // The name of a component or a command before the engine's own message.
+        {"anim3d_view_inspector.cpp", "SpringBones: "},
+        {"anim3d_view_inspector.cpp", "rig.add_chain: "},
     };
     std::set<std::pair<std::string, std::string>> used;
     for (const auto& [file, text] : sources()) {

@@ -213,7 +213,7 @@ void Editor::at_section_M7(AtScript& at) {
     wait_until(tidy_done, "the Tidy preview");
     step(3, [this, ms, memory_file] {
         const MemoryTidyReport& rep = *aiMemory_->tidy_report();
-        at_check(rep.ok && rep.dryRun, "Tidy first shows a preview (" + rep.error + ")");
+        at_check(rep.ok && rep.dryRun, "Tidy first shows a preview (" + english(rep.error) + ")");
         // A Tidy that failed has no result: the check above says why.
         const Json result = rep.result.is_object() ? rep.result : Json::object();
         at_check(result.value("changed", false) && !result.value("merged", Json::array()).empty(),
@@ -229,7 +229,7 @@ void Editor::at_section_M7(AtScript& at) {
         },
         "Apply to finish");
     step(3, [this, entry, removed_has, project_file] {
-        at_check(aiMemory_->tidy_report()->ok, "Apply ran: " + aiMemory_->tidy_report()->error);
+        at_check(aiMemory_->tidy_report()->ok, "Apply ran: " + english(aiMemory_->tidy_report()->error));
         at_check(entry("mem-3") != nullptr && entry("mem-4") == nullptr, "the older copy stays, the newer is gone");
         at_check(removed_has("mem-4"), "...and what the merge replaced is under Recently removed");
         at_check(std::filesystem::exists(std::filesystem::path(project_file(".factoria/ai/memory.json.bak"))),

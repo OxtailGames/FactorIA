@@ -34,6 +34,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/toolui/text.h"
 #include "fa/core/json.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/world.h"
@@ -54,11 +55,11 @@ struct CellRow {
 
 struct CellSaveReport {
     bool ok = true;
-    std::string error;                 // what went wrong; nothing was changed then
+    toolui::Text error;                // what went wrong; nothing was changed then
     std::vector<std::string> written;  // files written, in order
     int moved = 0;                     // entities re-filed into another cell
     bool indexWritten = false;
-    std::vector<std::string> notes;
+    std::vector<toolui::Text> notes;
 };
 
 class CellEdit {
@@ -72,23 +73,25 @@ public:
     bool has_index() const { return hasIndex_; }
     const std::string& index_path() const { return indexPath_; }
     const WorldIndex& index() const { return index_; }
-    const std::string& error() const { return error_; }  // the index could not be read ("" = none)
+    const toolui::Text& error() const { return error_; }  // the index could not be read ("" = none)
     // Forgets everything (another scene is open): loaded cells are not touched in the world (the caller replaced it).
     void reset();
 
     // ---- loading
-    bool load(World& world, std::int32_t i, std::int32_t j, std::string* error);
+    bool load(World& world, std::int32_t i, std::int32_t j, toolui::Text* error);
     // Loads the cells of the index whose bounds are within `radius` metres of the plane point (a, b), nearest first (ties by (j, i)),
     // at most `maxCells` that are not loaded yet. `loaded` = how many it loaded, `left` = how many more were in range.
     bool load_around(World& world, double a, double b, double radius, int maxCells, int* loaded, int* left,
-                     std::string* error);
+                     toolui::Text* error);
     // Unloads a cell. A dirty one is refused unless `discard` (its changes are lost).
-    bool unload(World& world, std::int32_t i, std::int32_t j, bool discard, std::string* error);
+    bool unload(World& world, std::int32_t i, std::int32_t j, bool discard, toolui::Text* error);
     int unload_clean(World& world);  // every loaded cell that is not dirty; returns how many
     bool is_loaded(std::int32_t i, std::int32_t j) const { return slots_.count({i, j}) != 0; }
     int loaded_count() const { return int(slots_.size()); }
     Entity root_of(std::int32_t i, std::int32_t j) const;
-    const std::string& warnings() const { return warnings_; }  // what the last load said (references to other cells...)
+    const toolui::Text& warnings() const {
+        return warnings_;
+    }  // what the last load said (references to other cells...)
 
     // ---- dirty
     // Something may have changed and the editor cannot say where: every loaded cell is checked by the next update.
@@ -155,12 +158,13 @@ private:
     Json entities_json(World& world, Entity root, PrefabSave mode);
     std::uint64_t fingerprint(World& world, Entity root);
     Entity make_root(World& world, const Key& k);
-    bool place(World& world, const Key& k, Slot& slot, const Json& entities, std::string* error);
+    bool place(World& world, const Key& k, Slot& slot, const Json& entities, toolui::Text* error);
     const WorldCell* find_cell(const Key& k) const;
     std::string new_cell_path(const Key& k) const;
 
     bool hasIndex_ = false;
-    std::string indexPath_, triedPath_, error_, warnings_;
+    std::string indexPath_, triedPath_;
+    toolui::Text error_, warnings_;
     WorldIndex index_;
     std::map<Key, Slot> slots_;
     bool pending_ = false, suspended_ = false, indexDirty_ = false;

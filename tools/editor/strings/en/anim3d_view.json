@@ -1,0 +1,9 @@
+{
+    "editor": {
+        "anim3d_view": {
+            "say": {
+                "theFileChangedOnDisk": "The file changed on disk and was read again."
+            }
+        }
+    }
+}

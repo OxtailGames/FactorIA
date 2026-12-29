@@ -496,8 +496,7 @@ bool Editor::view_camera_input(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered
 // A movement ended: with "Follow the view" on (the Cells section), the cells around it are loaded.
 void Editor::view_camera_rest() {
     if (!viewCam_.free || !cellsUi_.follow || !cells_.has_index()) return;
-    std::string message;
-    cells_load_around_view(&message);
+    cells_load_around_view(nullptr);
 }
 
 }  // namespace fa::editor

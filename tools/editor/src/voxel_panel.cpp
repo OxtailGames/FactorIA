@@ -243,7 +243,7 @@ void VoxelPanel::declare_open(toolui::Ui& ui, const VoxelHost& host) {
 void VoxelPanel::declare_info(toolui::Ui& ui, const VoxelHost& host, const VoxelDoc& doc) {
     VoxelUi& u = *host.state;
     if (!host.editable) note(ui, "running", "editor.voxel.gameRuns"_k);
-    if (!u.noUndoNote.empty()) note(ui, "no-undo", literal_text(u.noUndoNote));
+    if (!u.noUndoNote.empty()) note(ui, "no-undo", u.noUndoNote);
     note(ui, "doc", literal_text(u.openPath));
     note(ui, "size",
          Text("editor.voxel.size"_k, Json{{"x", doc.size.x},
@@ -650,7 +650,7 @@ void VoxelPanel::declare_tool(toolui::Ui& ui, const VoxelHost& host, const Voxel
                 if (chosen.value == voxel_tool_mode_name(entry.mode) && entry.mode != u.toolMode) {
                     u.tool.cancel();
                     u.toolMode = entry.mode;
-                    u.toolStatus.clear();
+                    u.toolStatus = {};
                 }
         if (u.toolMode != VoxelToolMode::Off) {
             note(ui, "help",
@@ -660,7 +660,7 @@ void VoxelPanel::declare_tool(toolui::Ui& ui, const VoxelHost& host, const Voxel
             if (!host.editable) note(ui, "read-only", "editor.voxel.readOnly"_k);
             if (host.baking) note(ui, "bake-wait", "editor.voxel.bakeWait"_k);
             if (!doc.layers[static_cast<std::size_t>(u.sel.layer)].visible) note(ui, "hidden", "editor.voxel.hidden"_k);
-            if (!u.toolStatus.empty()) note(ui, "tool-status", literal_text(u.toolStatus));
+            if (!u.toolStatus.empty()) note(ui, "tool-status", u.toolStatus);
         }
     }
     toolui::section_end(ui, section);

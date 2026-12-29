@@ -1383,7 +1383,7 @@ public:
     void
     cells_refresh_rows();  // cellsUi_.rows: the loaded cells and the nearest ones of the index, when the view or the state changed
     bool cells_view_point(double& a, double& b);  // the camera's position on the world's plane (absolute metres)
-    bool cells_load_around_view(std::string* message);
+    bool cells_load_around_view(toolui::Text* message);
     bool cells_save(bool only, std::int32_t i, std::int32_t j);
     // "Cell 1,0" under the entity's name in the Inspector, and the warning that Save moves it ("": none).
     void cells_inspector_lines(Entity e, std::string& line, std::string& warning);
@@ -1594,7 +1594,8 @@ public:
     void voxel_tool_drag(Vec3 origin, Vec3 dir);                  // adds what the ray points at to the stroke
     bool voxel_tool_release();  // sends the stroke as one command; false when nothing was sent
     void voxel_tool_cancel();   // drops the stroke, sends nothing
-    bool voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool opposite, VoxelCoord& at, std::string* why);
+    bool voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool opposite, VoxelCoord& at,
+                            toolui::Text* why);
     VoxelUi voxel_;
     std::shared_ptr<VoxelDock> voxelDock_;
     std::shared_ptr<LevelDock> levelDock_;

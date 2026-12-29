@@ -56,7 +56,7 @@ void Editor::voxel_tool_keys() {
     for (int i = 0; i < 5; ++i)
         if (sceneInput_.pressed(modeKeys[i])) {
             u.toolMode = voxel_tool_mode_for_key(i + 1);
-            u.toolStatus.clear();
+            u.toolStatus = {};
         }
     const int last = std::min(255, voxel_palette_count(*u.doc));
     if (sceneInput_.pressed(toolui::UiKey::LeftBracket, true))
@@ -83,19 +83,19 @@ VoxelPick Editor::voxel_tool_pick(Vec3 origin, Vec3 dir) {
 // The cell `mode` writes at for `pick` and whether the selected layer lets it: a mode that takes a filled cell needs the selected
 // layer to hold it (the pick sees every visible layer, an edit goes to one).
 bool Editor::voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool opposite, VoxelCoord& at,
-                                std::string* why) {
+                                toolui::Text* why) {
     const VoxelUi& u = voxel_;
     if (!u.doc || mode == VoxelToolMode::Off) return false;
     const VoxelDoc& doc = *u.doc;
     if (!voxel_pick_target(pick, mode, opposite, u.preview.visible, at)) {
         if (why) {
             if (!pick.valid)
-                *why = "The mouse points at nothing: aim at a voxel, or at the ground (y = 0) inside the document.";
+                *why = toolui::Text("editor.voxel_tool.say.pointsAtNothing"_k);
             else if (voxel_tool_fills(mode, opposite))
-                *why = "That cell is outside the document (voxel.resize makes it bigger).";
+                *why = toolui::Text("editor.voxel_tool.say.cellOutside"_k);
             else
-                *why = "Nothing to " + std::string(mode == VoxelToolMode::Paint ? "paint" : "change") +
-                       " on the ground: aim at a voxel.";
+                *why = mode == VoxelToolMode::Paint ? toolui::Text("editor.voxel_tool.say.nothingToPaint"_k)
+                                                    : toolui::Text("editor.voxel_tool.say.nothingToChange"_k);
         }
         return false;
     }
@@ -104,14 +104,12 @@ bool Editor::voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool 
         const int frame = std::clamp(u.sel.frame, 0, std::max(0, int(doc.frames.size()) - 1));
         const int layer = std::clamp(u.sel.layer, 0, std::max(0, int(doc.layers.size()) - 1));
         if (doc.grid(std::size_t(frame), std::size_t(layer)).get(at.x, at.y, at.z) == 0) {
-            if (why)
-                *why = "That voxel is on another layer: pick its layer in the Layers list (edits go to the selected "
-                       "layer).";
+            if (why) *why = toolui::Text("editor.voxel_tool.say.otherLayer"_k);
             return false;
         }
     }
     if (mode == VoxelToolMode::Extrude && voxel_face_name(pick.normal).empty()) {
-        if (why) *why = "Aim at the outside of a face: the ray starts inside this voxel.";
+        if (why) *why = toolui::Text("editor.voxel_tool.say.aimOutside"_k);
         return false;
     }
     return true;
@@ -120,12 +118,11 @@ bool Editor::voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool 
 bool Editor::voxel_tool_press(Vec3 origin, Vec3 dir, bool opposite) {
     VoxelUi& u = voxel_;
     if (!voxel_tool_active() || u.tool.active()) return false;
-    u.toolStatus.clear();
+    u.toolStatus = {};
     if (!u.doc->layers.empty() &&
         !u.doc->layers[std::size_t(std::clamp(u.sel.layer, 0, int(u.doc->layers.size()) - 1))].visible) {
         // The pick sees the visible layers and an edit goes to the selected one: on a hidden layer an Add could overwrite its cells.
-        u.toolStatus =
-            "The selected layer is hidden: show it (the checkbox in the Layers list) or select another layer.";
+        u.toolStatus = toolui::Text("editor.voxel_tool.say.hiddenLayer"_k);
         return false;
     }
     const VoxelPick pick = voxel_tool_pick(origin, dir);
@@ -340,7 +337,7 @@ void Editor::voxel_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 si
             char text[96];
             std::snprintf(text, sizeof text, "%d x %d x %d", hi.x - lo.x + 1, hi.y - lo.y + 1, hi.z - lo.z + 1);
             const Vec2 mp = sceneInput_.mouse;
-            dl.text(Vec2(mp.x + 14, mp.y + 14), col, text);
+            dl.text(Vec2(mp.x + 14, mp.y + 14), col, u.cursor.c_str());
         } else if (u.hasPick && u.hasTarget && !s.active()) {
             cube(u.target, u.target, col, 1.6f);
             if (mode == VoxelToolMode::Extrude && !u.pick.ground) {  // the face that would be pushed
@@ -363,14 +360,31 @@ void Editor::voxel_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 si
                     if (all) dl.convex_filled(q, with_alpha(col, 90));
                 }
             }
-            char text[96];
-            std::snprintf(text, sizeof text, "%s  x %d  y %d  z %d%s", voxel_tool_mode_name(mode), u.target.x,
-                          u.target.y, u.target.z, u.pick.ground ? "  (ground)" : "");
+            const std::uint64_t language = menu_words().generation();
+            std::uint64_t key = static_cast<std::uint64_t>(mode) * 2 + (u.pick.ground ? 1 : 0);
+            for (const int v : {u.target.x, u.target.y, u.target.z})
+                key = key * 1000003u + static_cast<std::uint32_t>(v);
+            if (u.cursorLanguage != language || u.cursorKey != key) {
+                u.cursorLanguage = language;
+                u.cursorKey = key;
+                const Json at{
+                    {"mode", voxel_tool_mode_label(mode)}, {"x", u.target.x}, {"y", u.target.y}, {"z", u.target.z}};
+                u.cursor =
+                    menu_words().resolve(u.pick.ground ? toolui::Text("editor.voxel_tool.say.cursorOnGround"_k, at)
+                                                       : toolui::Text("editor.voxel_tool.say.cursor"_k, at));
+            }
             const Vec2 mp = sceneInput_.mouse;
-            dl.text(Vec2(mp.x + 14, mp.y + 14), col, text);
+            dl.text(Vec2(mp.x + 14, mp.y + 14), col, u.cursor.c_str());
         }
-        if (!u.toolStatus.empty())
-            dl.text(Vec2(imgMin.x + 8, imgMin.y + size.y - 24), Color::rgba8(255, 200, 100, 255), u.toolStatus);
+        if (!u.toolStatus.empty()) {
+            const std::uint64_t language = menu_words().generation();
+            if (u.saidLanguage != language || !(u.saidStatus == u.toolStatus)) {
+                u.saidLanguage = language;
+                u.saidStatus = u.toolStatus;
+                u.said = menu_words().resolve(u.toolStatus);
+            }
+            dl.text(Vec2(imgMin.x + 8, imgMin.y + size.y - 24), Color::rgba8(255, 200, 100, 255), u.said.c_str());
+        }
     }
 }
 

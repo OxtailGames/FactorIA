@@ -25,7 +25,8 @@ constexpr double kLevelSceneSeconds = 0.25;  // a script writes a component with
 // What the panel shows that something else than the panel changes: the viewport tool, a command, the scene.
 struct Seen {
     std::uint64_t docVersion = 0;
-    std::string openPath, error, noUndoNote, selectedGroup, selectedSlot, toolStatus, checkNote, selectedDocument;
+    std::string openPath, error, selectedGroup, selectedSlot, checkNote, selectedDocument;
+    toolui::Text toolStatus, noUndoNote;
     std::vector<std::string> selected;
     LevelToolMode toolMode = LevelToolMode::Off;
     bool snap = false, editable = false, inScene = false, checkDone = false, checkShow = false;
@@ -191,7 +192,7 @@ bool Editor::open_level_document(const std::string& rel) {
     LevelUi& u = level_;
     u.openPath = level_normal_path(rel);
     u.path = u.openPath;
-    u.noUndoNote.clear();
+    u.noUndoNote = {};
     u.status.clear();
     u.selected.clear();
     u.selectedGroup.clear();
@@ -332,7 +333,7 @@ bool Editor::level_ran(const std::string& command, const Json& args, const Comma
     }
     if (!entry && !u.noUndoNote.empty()) {
         redo_.clear();  // the file changed in a way the redo steps do not know
-        notify(toolui::literal_text(u.noUndoNote), 1);
+        notify(u.noUndoNote, 1);
     }
     if (read && args.value("path", std::string()) == u.openPath) {
         u.lastPollAt = time_;
@@ -347,10 +348,8 @@ bool Editor::level_ran(const std::string& command, const Json& args, const Comma
 }
 
 void Editor::level_refused_stale() {
-    level_.toolStatus =
-        "The level file changed while you were editing (the Console, an AI or another program): the edit was not "
-        "written. Press Reload in the Blockout panel and do it again.";
-    notify(toolui::literal_text(level_.toolStatus), 1);
+    level_.toolStatus = toolui::Text("editor.level_editor.say.theLevelFileChanged"_k);
+    notify(level_.toolStatus, 1);
     level_reload(true);
 }
 

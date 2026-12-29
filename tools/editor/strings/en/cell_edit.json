@@ -1,0 +1,37 @@
+{
+    "editor": {
+        "cell_edit": {
+            "say": {
+                "cellDoesNotLoad": "Cell {k} ({scene}) does not load: {errors}",
+                "stopTheGameBeforeLoadingCells": "Stop the game before loading cells: Play streams them by distance.",
+                "thisSceneHasNoStreamedWorld": "This scene has no streamed world to load cells from.",
+                "cellHasUnsavedChangesSaveIt": "Cell {first} has unsaved changes. Save it first, or discard them.",
+                "theRootEntityOfCellWas": "The root entity of cell {k} was deleted while the cell had unsaved changes: the cell is now empty and unsaved. Save writes it empty; Undo brings it back.",
+                "theRootEntityOfCellWas2": "The root entity of cell {k} was deleted: the cell is closed and its file is unchanged.",
+                "cellWasWrittenEmptyItsRoot": "Cell {first} was written empty (its root entity had been deleted) and is closed.",
+                "theIndexCouldNotBeRead": "The index '{indexPath}' could not be read before this save ({diskIndexError}): it was overwritten from the editor's copy, so any proxy that world.bake_cell_hlods named in it since the editor read it is gone. Run that command again for the cells you had baked.",
+                "cellWarns": "Cell {k}: {warns}",
+                "noStreamedWorldNamesAnIndex": "This scene has no streamed world to load cells from (no StreamedWorld names an index).",
+                "noStreamedWorldBecause": "This scene has no streamed world to load cells from: {why}",
+                "alreadyCellsLoaded": {
+                    "one": "Already {count} cell is loaded, the most the editor holds. Unload some first.",
+                    "other": "Already {count} cells are loaded, the most the editor holds. Unload some first."
+                },
+                "theIndexHasNoCell": "The index {path} has no cell {k}. (Moving an entity into that area and saving makes the cell.)",
+                "cannotReadCell": "Cannot read cell {k} '{scene}': {why}",
+                "isNotASceneFile": "{scene} is not a scene file (a JSON object with \"entities\").",
+                "stopTheGameBeforeSavingCells": "Stop the game before saving cells (play-mode changes are temporary).",
+                "nothingWasSaved": "Nothing was saved.",
+                "cellPathRefused": "Cell {k} '{path}': {why}",
+                "indexPathRefused": "The index '{path}': {why}",
+                "cellWouldBeANewFile": "Cell {k} would be a new file '{path}', but that file exists and is not in the index. Nothing was saved. Move or delete it, or list it in the index.",
+                "theIndexWouldBeInvalid": "The index would be invalid after this save: {why} ({hint}) Nothing was saved; the entities stay where they are.",
+                "tooManyCellsToAdd": "Too many cells are loaded to add cell {k}. Unload some first. Nothing was saved.",
+                "theIndexWouldBeInvalidNothingWritten": "The index would be invalid after this save: {why} ({hint}) Nothing was written; the entities stay where they are in the editor.",
+                "cannotWriteCell": "Cannot write cell {k} '{scene}': {why}",
+                "theCellsWereWrittenButNot": "The cells were written but the index '{path}' was not: {why}. Save again.",
+                "theRootEntityOfCellWas2Empty": "The root entity of cell {k} was deleted: the cell is closed and its file is unchanged (it holds no entity either)."
+            }
+        }
+    }
+}

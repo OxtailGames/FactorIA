@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include "fa/toolui/text.h"
 #include <string>
 #include <thread>
 #include <vector>
@@ -86,7 +87,7 @@ struct LevelUi {
         doc;                     // what the file holds now (read again after every command and when its file changes)
     std::string error;           // why the document did not open or load
     std::string status;          // the last thing that happened
-    std::string noUndoNote;      // set when the last edit said `restoreSkipped`: it cannot be undone
+    toolui::Text noUndoNote;     // set when the last edit said `restoreSkipped`: it cannot be undone
     Json lastResult;             // the result of the last command level_run ran
     double lastPollAt = -100.0;  // Editor::time_ of the last look at the file (about every 0.3 s)
     std::uint64_t seen = 0;
@@ -103,8 +104,12 @@ struct LevelUi {
     LevelToolMode toolMode = LevelToolMode::Off;
     bool snap = true;  // snap to the document's grid size; Ctrl held turns it the other way
     bool modShift = false, modAlt = false, modCtrl = false;
-    int modAxis = -1;        // 0, 1, 2: the axis key X, Y or Z held (-1 none)
-    std::string toolStatus;  // the last thing the tool said (a teaching error, or what to do next)
+    int modAxis = -1;         // 0, 1, 2: the axis key X, Y or Z held (-1 none)
+    toolui::Text toolStatus;  // the last thing the tool said (a teaching error, or what to do next)
+    // The overlay of the tool as last drawn: made again when what it says or the language changes.
+    std::string head, said;
+    toolui::Text saidError;
+    std::uint64_t headKey = 0, saidLanguage = 0;
     LevelGesture gesture;
     std::optional<LevelPick> hover;  // what the mouse points at (the frame sets it every frame)
     LevelPlane
@@ -116,7 +121,7 @@ struct LevelUi {
     Vec3 camForward{0, 0, 0};  // the camera's direction in level space (a clip plane contains it); 0 = use the ray
     std::shared_ptr<const LevelDoc> hollowPreview;  // Hollow mode: the room the selected brush would become
     std::string hollowKey;                          // what hollowPreview was made from
-    std::string hollowError;                        // why there is no hollowPreview for hollowKey (shown every frame)
+    toolui::Text hollowError;                       // why there is no hollowPreview for hollowKey (shown every frame)
     // the face meshes the picks use (level_pick), kept for the document version they were built for
     LevelPickCache pickCache;
     std::uint64_t pickCacheVersion = ~std::uint64_t{0};

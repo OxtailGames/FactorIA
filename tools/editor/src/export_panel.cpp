@@ -248,9 +248,8 @@ void ExportPanel::declare_platform(toolui::Ui& ui, const ExportViewState& view, 
         std::vector<toolui::DropOption> options;
         options.reserve(choices.size());
         for (const SettingsChoice& c : choices) {
-            const std::string id = platform + ".format." + c.value;
-            toolui::DropOption option{.key = c.value, .name = described(ui.strings(), "choice", id, c.label)};
-            option.tooltip = described(ui.strings(), "choiceNote", id, c.note);
+            toolui::DropOption option{.key = c.value, .name = c.label};
+            option.tooltip = c.note;
             options.push_back(std::move(option));
         }
         toolui::DropDownProps props;

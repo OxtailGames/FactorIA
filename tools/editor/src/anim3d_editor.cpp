@@ -61,7 +61,7 @@ bool Editor::open_anim3d_clip(const std::string& rel, const std::string& rig) {
     u.drag = Anim3DUi::Drag::None;
     u.fitNext = true;
     u.picture.key = ~0ULL;
-    u.status.clear();
+    u.status = {};
     const bool ok = m.open(rel, rig);
     if (ok && !m.has_rig() && !u.lastRig.empty())
         m.set_rig(u.lastRig);  // a clip that names no rig is posed with the last one
@@ -81,12 +81,12 @@ bool Editor::open_anim3d_clip(const std::string& rel, const std::string& rig) {
 void Editor::anim3d_commit(const Anim3DEdit& e) {
     Anim3DUi& u = anim3d_;
     if (!e.ok) {
-        u.status = e.error;
+        u.status = toolui::literal_text(e.error);
         notify(toolui::literal_text(e.error), 2);
         return;
     }
     ++u.commits;
-    u.status.clear();
+    u.status = {};
     if (e.undo.is_object() && e.undo.contains("args")) {
         undo_.push_back(Json::object({{"$clip3d", e.undo["args"]}}));
         redo_.clear();
@@ -118,7 +118,7 @@ void Editor::anim3d_apply_undo(const Json& entry, bool forward) {
         if (!m.reload()) {  // the undo removed the clip (a generated one): nothing left to show
             m.close();
             u.selection.clear();
-            u.status = "The clip file is gone (undone). Redo brings it back.";
+            u.status = toolui::Text("editor.anim3d_editor.say.theClipFileIsGone"_k);
         }
     } else if (!path.empty() && args.contains("clip") && !args["clip"].is_null()) {
         open_anim3d_clip(path);
@@ -209,7 +209,7 @@ void Editor::anim3d_show_filmstrip() {
     Anim3DUi& u = anim3d_;
     Anim3DModel& m = anim3d_ensure_model();
     if (!m.is_open() || m.rig_path().empty()) {
-        u.status = "The filmstrip needs the baked rig the clip is for.";
+        u.status = toolui::Text("editor.anim3d_editor.say.theFilmstripNeedsTheRig"_k);
         return;
     }
     const std::string clipPath = m.path();
@@ -248,7 +248,7 @@ void Editor::anim3d_show_weights() {
     Anim3DModel& m = anim3d_ensure_model();
     const std::string doc = anim3d::rig_document_of(projectDir_, m.rig_path());
     if (doc.empty()) {
-        u.status = "The weights come from the rig document (name.rig.json) next to the baked rig.";
+        u.status = toolui::Text("editor.anim3d_editor.say.theWeightsComeFromTheRig"_k);
         return;
     }
     const std::string clipPath = m.path();

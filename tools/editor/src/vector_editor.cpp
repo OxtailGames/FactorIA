@@ -183,14 +183,14 @@ void Editor::vector_save() {
     }
     const VectorEditOutcome out = vector_->save();
     if (!out.ok)
-        notify(toolui::literal_text(out.error), 2);
+        notify(out.error, 2);
     else
         project_files_changed();
 }
 
 void Editor::vector_edited(const VectorEditOutcome& out) {
     if (!out.ok) {
-        notify(toolui::literal_text(out.error), 1);
+        notify(out.error, 1);
         return;
     }
     if (out.step <= 0 || !vector_) return;

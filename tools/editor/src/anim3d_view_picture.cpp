@@ -597,7 +597,7 @@ void Anim3DView::declare_picture(toolui::Ui& ui) {
                 const Vec2 at = in_picture(pointer_);
                 const int picked = pick_bone_at(g, at.x, at.y);
                 pick_bone(picked >= 0 ? rows[static_cast<std::size_t>(picked)].name : std::string());
-                if (picked >= 0) u.status.clear();
+                if (picked >= 0) u.status = {};
             }
         } else if (u.dragMoved && node >= 0) {
             if (kind == Drag::Ring) {

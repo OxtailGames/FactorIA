@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "fa/toolui/text.h"
 
 #include "anim3d_model.h"
 #include "fa/core/json.h"
@@ -112,17 +113,20 @@ struct Anim3DUi {
     std::string generateParams;  // optional JSON object of generator parameters
     bool replaceOutput = false;  // generate / retarget may replace an existing file
     std::string eventName = "footstep";
-    std::string eventTextKey;               // the picked event the errors below are about
-    std::string eventData, eventDataError;  // its data as JSON text
-    std::string newEventFeel,
-        newEventError;  // the new-event row: feel actions as JSON text (optional when there is a name), and why Add refused
-    std::string eventFeel, eventFeelError;  // its game feel actions as JSON text (an object or an array)
-    std::string markerName = "footL";       // what a new sync marker is called
-    std::array<float, 4> keyVals{};         // the picked key's value as shown
+    std::string eventTextKey;          // the picked event the errors below are about
+    std::string eventData;             // its data as JSON text
+    toolui::Text eventDataError;       // why that text was not taken
+    std::string newEventFeel;          // the new-event row: feel actions as JSON text (optional when there is a name)
+    toolui::Text newEventError;        // why Add refused
+    std::string eventFeel;             // its game feel actions as JSON text (an object or an array)
+    toolui::Text eventFeelError;       // why the game feel actions typed there were not taken
+    std::string markerName = "footL";  // what a new sync marker is called
+    std::array<float, 4> keyVals{};    // the picked key's value as shown
 
     // ---- the form that adds a chain to the rig (rig.add_chain)
     bool addChainOpen = false;
-    std::string chainPart, chainFrom, chainName, chainError;
+    std::string chainPart, chainFrom, chainName;
+    toolui::Text chainError;
     int chainSegments = 3;
 
     // ---- the sheets the preview commands draw (filmstrip, weights)
@@ -142,8 +146,8 @@ struct Anim3DUi {
     int bonesDrawn = 0;    // bone outlines the viewport drew in the last frame
     int handlesDrawn = 0;  // gizmo and IK handles drawn in the last frame
     int keysDrawn = 0;
-    int commits = 0;     // edits the panel sent as commands
-    std::string status;  // the last problem or note
+    int commits = 0;      // edits the panel sent as commands
+    toolui::Text status;  // the last problem or note
 };
 
 }  // namespace fa::editor

@@ -156,13 +156,11 @@ void Rows::icon_control(const char* id, std::string& path, const std::string& fa
             }
             if (!view.check.error.empty())
                 form.note("unreadable",
-                          literal_text(
-                              own.empty() ? std::string(u.strings().resolve("editor.settings.platform.gameIconBad"_k)) +
-                                                " " + view.check.error
-                                          : view.check.error),
+                          own.empty() ? two_sentences("editor.settings.platform.gameIconBad"_k, view.check.error)
+                                      : view.check.error,
                           true);
             for (std::size_t i = 0; i < view.check.warnings.size(); ++i)
-                form.warning("check:" + std::to_string(i), literal_text(view.check.warnings[i]));
+                form.warning("check:" + std::to_string(i), view.check.warnings[i]);
         }
     }
     warning(pointer);
@@ -208,8 +206,9 @@ void Rows::list(std::string_view row, const char* id, std::vector<std::string>& 
             if (std::find(items.begin(), items.end(), c.value) != items.end()) continue;
             menus::Item item;
             item.key = c.value;
-            item.label = c.label;
-            item.tooltip = c.note;
+            item.label = u.strings().resolve(c.label);
+            item.searchAlso = u.strings().resolve_english(c.label);
+            item.tooltip = u.strings().resolve(c.note);
             menu.items.push_back(std::move(item));
         }
         menus::Item other;
@@ -239,9 +238,8 @@ void Rows::choice(std::string_view row, const char* mark, const std::vector<Sett
     for (const SettingsChoice& c : choices) {
         DropOption option;
         option.key = c.value;
-        const std::string id = std::string(row) + "." + c.value;
-        option.name = described(ui().strings(), "choice", id, c.label);
-        option.tooltip = described(ui().strings(), "choiceNote", id, c.note);
+        option.name = c.label;
+        option.tooltip = c.note;
         options.push_back(std::move(option));
         known = known || value == c.value;
     }
@@ -281,7 +279,7 @@ void Rows::colour(std::string_view row, const char* mark, std::string& value) {
 }
 
 void Rows::notices() {
-    if (!ps.fileError.empty()) form.note("fileError", literal_text(ps.fileError), true);
+    if (!ps.fileError.empty()) form.note("fileError", ps.fileError, true);
     if (!ps.parseErrors.empty()) {
         std::string what = std::string(ui().strings().resolve("editor.settings.platform.hasProblems"_k)) + " (" +
                            std::to_string(ps.parseErrors.size()) + "). " +
@@ -377,9 +375,7 @@ void Rows::macos() {
         std::vector<DropOption> options;
         bool known = false;
         for (const SettingsChoice& c : mac_game_categories()) {
-            options.push_back(
-                {.key = c.value,
-                 .name = described(u.strings(), "choice", std::string("macos.category.") + c.value, c.label)});
+            options.push_back({.key = c.value, .name = c.label});
             known = known || value == c.value;
         }
         if (!known) options.push_back({.key = value, .name = "editor.settings.platform.other"_k});
@@ -421,10 +417,14 @@ void Rows::linux_page() {
 
 const std::vector<SettingsChoice>& android_permissions() {
     static const std::vector<SettingsChoice> known = {
-        {"android.permission.INTERNET", "INTERNET", "Open network connections."},
-        {"android.permission.ACCESS_NETWORK_STATE", "ACCESS_NETWORK_STATE", "Know whether the phone is online."},
-        {"android.permission.VIBRATE", "VIBRATE", "Vibrate the phone."},
-        {"android.permission.WAKE_LOCK", "WAKE_LOCK", "Keep the screen or CPU awake."},
+        {"android.permission.INTERNET", toolui::literal_text("INTERNET"),
+         toolui::Text("editor.platform_settings.say.openNetworkConnections"_k)},
+        {"android.permission.ACCESS_NETWORK_STATE", toolui::literal_text("ACCESS_NETWORK_STATE"),
+         toolui::Text("editor.platform_settings.say.knowWhetherThePhoneIsOnline"_k)},
+        {"android.permission.VIBRATE", toolui::literal_text("VIBRATE"),
+         toolui::Text("editor.platform_settings.say.vibrateThePhone"_k)},
+        {"android.permission.WAKE_LOCK", toolui::literal_text("WAKE_LOCK"),
+         toolui::Text("editor.platform_settings.say.keepTheScreenAwake"_k)},
     };
     return known;
 }
@@ -526,11 +526,12 @@ void Rows::android() {
         const SecretStatus ks = ps.keystore_password_status(), ky = ps.key_password_status();
         open_box(ui(), "passwords", Direction::Column, true);
         const auto say = [&](const char* key, toolui::TextKey name, const SecretStatus& status) {
-            const std::string what = ui().strings().resolve(name);
+            const toolui::Text line("editor.settings_platform.say.secretLine"_k,
+                                    Json{{"what", toolui::Text(name)}, {"state", status.text}});
             if (status.set)
-                form.note(key, literal_text(what + ": " + status.text));
+                form.note(key, line);
             else
-                form.warning(key, literal_text(what + ": " + status.text));
+                form.warning(key, line);
         };
         say("store", "editor.settings_platform.say.keystorePassword"_k, ks);
         say("key", "editor.settings_platform.say.keyPassword"_k, ky);

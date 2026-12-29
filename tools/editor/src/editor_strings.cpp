@@ -25,4 +25,13 @@ toolui::Text described(const toolui::Strings& strings, std::string_view kind, st
     return toolui::literal_text(strings.translation_or(key, english));
 }
 
+std::string english_of(const toolui::Text& text) {
+    static const toolui::Strings strings = [] {
+        toolui::Strings out;
+        add_editor_strings(out);
+        return out;
+    }();
+    return strings.resolve_english(text);
+}
+
 }  // namespace fa::editor

@@ -3,6 +3,7 @@
 // (docs/design/TOOLUI.md, "Texts").
 #pragma once
 
+#include <string>
 #include <string_view>
 
 #include "fa/toolui/text.h"
@@ -16,6 +17,17 @@ void add_editor_strings(toolui::Strings& strings);
 // "reference" of the language in use says for reference.<kind>.<name>, else the English.
 toolui::Text described(const toolui::Strings& strings, std::string_view kind, std::string_view name,
                        std::string_view english);
+
+// The English of a text where there is no window to ask (a model that answers with an Error). Reads the tables once, at
+// the first call.
+std::string english_of(const toolui::Text& text);
+
+// An engine error on one line: its message and, when there is one, its hint. The words are the engine's, shown as they are.
+inline toolui::Text with_hint(const std::string& message, const std::string& hint) {
+    using toolui::operator""_k;
+    if (hint.empty()) return toolui::literal_text(message);
+    return toolui::Text("editor.common.withHint"_k, Json{{"message", message}, {"hint", hint}});
+}
 
 // Two whole sentences, one after the other; an empty one is left out.
 inline toolui::Text two_sentences(const toolui::Text& first, const toolui::Text& second) {

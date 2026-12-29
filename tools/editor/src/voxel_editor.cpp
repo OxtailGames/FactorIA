@@ -118,7 +118,7 @@ bool Editor::open_voxel_document(const std::string& rel) {
     voxel_idle();
     u.openPath = normal_path(rel);
     u.path = u.openPath;
-    u.noUndoNote.clear();
+    u.noUndoNote = {};
     u.status.clear();
     voxel_reload(true);
     showVoxel_ = true;
@@ -262,7 +262,7 @@ bool Editor::voxel_ran(const std::string& command, const Json& args, const Comma
     }
     if (!entry && !u.noUndoNote.empty()) {
         redo_.clear();  // the file changed in a way the redo steps do not know
-        notify(toolui::literal_text(u.noUndoNote), 1);
+        notify(u.noUndoNote, 1);
     }
     if (read && args.value("path", std::string()) == u.openPath) {
         u.lastPollAt = time_;

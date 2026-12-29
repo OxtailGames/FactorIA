@@ -451,9 +451,8 @@ void VectorPanel::forget_edit(VectorModel* model) {
     editedNumber_ = 0;
 }
 
-void VectorPanel::live(const VectorHost& host, const std::string& id, const toolui::WidgetResult& r,
-                       const std::string& label, const std::function<bool()>& preview,
-                       const std::function<VectorEditOutcome()>& apply) {
+void VectorPanel::live(const VectorHost& host, const std::string& id, const toolui::WidgetResult& r, const Text& label,
+                       const std::function<bool()>& preview, const std::function<VectorEditOutcome()>& apply) {
     VectorModel& m = *host.model;
     const bool small = m.scene().items.size() <= kVectorLiveItems && m.svg().size() <= kVectorLiveBytes;
     if (r.cancelled) {
@@ -504,7 +503,8 @@ void VectorPanel::paint_row(Ui& ui, const VectorHost& host, const char* prop, co
     if (shown.empty()) note(ui, "value", "editor.vector.side.default"_k);
     ui.close();
 
-    const std::string label = std::string("Change ") + prop;
+    const Text label("editor.vector_model.say.changeWhat"_k,
+                     Json{{"what", fill ? Text("editor.vector.side.fill"_k) : Text("editor.vector.side.stroke"_k)}});
     if (nowNone != none && host.editable) {
         host.edited(m.set_style(Json{{prop, nowNone ? "none" : fill ? "#6d9eeb" : "#101018"}}, label));
         changed();
@@ -541,7 +541,8 @@ void VectorPanel::inspector(Ui& ui, const VectorHost& host) {
             if (push(ui, nodes_, "assign", "vec:assign_ids",
                      button_of("editor.vector.side.assignIds"_k, "editor.vector.side.assignIdsTip"_k, editable,
                                "editor.vector.playingShort"_k))) {
-                host.edited(m.edit("Name elements", "vector.assign_ids", Json::object()));
+                host.edited(m.edit(toolui::Text("editor.vector_model.say.stepNameElements"_k), "vector.assign_ids",
+                                   Json::object()));
                 changed();
                 ui.invalidate();
             }
@@ -605,7 +606,7 @@ void VectorPanel::inspector(Ui& ui, const VectorHost& host) {
                     } else if (i >= 2 && x > 1e-6 && v[i] > 1e-9 && std::abs(x - v[i]) > 1e-9) {
                         const double f = x / v[i];
                         host.edited(
-                            m.edit_selection("Resize", "vector.transform",
+                            m.edit_selection(toolui::Text("editor.vector_model.say.stepResize"_k), "vector.transform",
                                              Json{{"scale", i == 2 ? Json::array({f, 1.0}) : Json::array({1.0, f})},
                                                   {"about", Json::array({v[0], v[1]})}}));
                     }
@@ -620,7 +621,7 @@ void VectorPanel::inspector(Ui& ui, const VectorHost& host) {
         }
     }
     ui.row("turn", row_of(true));
-    const auto turn = [&](const char* key, const char* test, Text text, Text tip, const char* label, Json args) {
+    const auto turn = [&](const char* key, const char* test, Text text, Text tip, const Text& label, Json args) {
         if (push(ui, nodes_, key, test,
                  button_of(std::move(text), std::move(tip), editable, "editor.vector.playingShort"_k))) {
             host.edited(m.edit_selection(label, "vector.transform", std::move(args)));
@@ -628,12 +629,12 @@ void VectorPanel::inspector(Ui& ui, const VectorHost& host) {
             ui.invalidate();
         }
     };
-    turn("flipH", "vec:insp:flipH", "editor.vector.side.flipH"_k, "editor.vector.side.flipHTip"_k, "Flip",
-         Json{{"flip", "horizontal"}});
-    turn("flipV", "vec:insp:flipV", "editor.vector.side.flipV"_k, "editor.vector.side.flipVTip"_k, "Flip",
-         Json{{"flip", "vertical"}});
-    turn("rot90", "vec:insp:rot90", "editor.vector.side.rotate90"_k, "editor.vector.side.rotate90Tip"_k, "Rotate",
-         Json{{"rotate", 90}});
+    turn("flipH", "vec:insp:flipH", "editor.vector.side.flipH"_k, "editor.vector.side.flipHTip"_k,
+         toolui::Text("editor.vector_model.say.stepFlip"_k), Json{{"flip", "horizontal"}});
+    turn("flipV", "vec:insp:flipV", "editor.vector.side.flipV"_k, "editor.vector.side.flipVTip"_k,
+         toolui::Text("editor.vector_model.say.stepFlip"_k), Json{{"flip", "vertical"}});
+    turn("rot90", "vec:insp:rot90", "editor.vector.side.rotate90"_k, "editor.vector.side.rotate90Tip"_k,
+         toolui::Text("editor.vector_model.say.stepRotate"_k), Json{{"rotate", 90}});
     ui.close();
     toolui::separator(ui, "paint");
 
@@ -672,7 +673,7 @@ void VectorPanel::inspector(Ui& ui, const VectorHost& host) {
         ui.close();
         if (r.changed) editedNumber_ = r.value;
         const double v = r.changed ? r.value : editedNumber_;
-        const std::string label = std::string("Change ") + prop;
+        const Text label("editor.vector_model.say.changeWhat"_k, Json{{"what", text}});
         live(
             host, id, r, label,
             [&] { return m.preview_edit("vector.set", Json{{"elements", m.selection()}, {prop, v}}); },
@@ -701,7 +702,7 @@ void VectorPanel::inspector(Ui& ui, const VectorHost& host) {
     const std::string chosen = toolui::drop_down(ui, "rule", rule).value;
     ui.close();
     if (chosen != rule.value && editable) {
-        host.edited(m.set_style(Json{{"fillRule", chosen}}, "Change fill rule"));
+        host.edited(m.set_style(Json{{"fillRule", chosen}}, toolui::Text("editor.vector_model.say.stepFillRule"_k)));
         changed();
         ui.invalidate();
         return;
@@ -756,8 +757,8 @@ void VectorPanel::shape_params(Ui& ui, const VectorHost& host) {
         Json next = args;
         next[param.key] = r.changed ? r.value : editedNumber_;
         live(
-            host, id, r, "Change " + kind, [&] { return m.preview_shape_args(ref, kind, next); },
-            [&] { return m.set_shape_args(ref, kind, next); });
+            host, id, r, Text("editor.vector_model.say.changeWhat"_k, Json{{"what", kind}}),
+            [&] { return m.preview_shape_args(ref, kind, next); }, [&] { return m.set_shape_args(ref, kind, next); });
         if (r.committed) return;  // the drawing was read again: `args` are old
     }
 }

@@ -1,4 +1,5 @@
 #include "ai_memory_model.h"
+#include "editor_strings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -9,9 +10,11 @@
 
 #include "fa/core/fs.h"
 #include "fa/platform/app.h"
+#include "fa/toolui/text.h"
 
 namespace fa::editor {
 
+using toolui::operator""_k;
 namespace {
 
 std::string lower(std::string_view s) {
@@ -25,13 +28,13 @@ std::string json_text(const Json& j, const char* key) {
     return j[key].get<std::string>();
 }
 
-// The command's message and hint on one line.
-std::string error_text(const CommandResult& r) {
-    std::string out = r.error.is_object() ? json_text(r.error, "message") : std::string();
+// The command's message and hint on one line: the engine's words, shown as they are.
+toolui::Text error_text(const CommandResult& r) {
+    const std::string message = r.error.is_object() ? json_text(r.error, "message") : std::string();
     const std::string hint = r.error.is_object() ? json_text(r.error, "hint") : std::string();
-    if (out.empty()) out = "the command failed";
-    if (!hint.empty()) out += " " + hint;
-    return out;
+    return two_sentences(message.empty() ? toolui::Text("editor.ai_memory_model.say.theCommandFailed"_k)
+                                         : toolui::literal_text(message),
+                         toolui::literal_text(hint));
 }
 
 long long days_from_civil(long long y, unsigned m, unsigned d) {
@@ -51,11 +54,11 @@ const std::vector<std::string>& memory_kinds_in_order() {
     return kinds;
 }
 
-std::string memory_kind_title(std::string_view kind) {
-    if (kind == ai::kMemoryKindFact) return "Facts";
-    if (kind == ai::kMemoryKindDecision) return "Decisions";
-    if (kind == ai::kMemoryKindPreference) return "Preferences";
-    return std::string(kind);
+toolui::Text memory_kind_title(std::string_view kind) {
+    if (kind == ai::kMemoryKindFact) return toolui::Text("editor.ai_memory_model.say.facts"_k);
+    if (kind == ai::kMemoryKindDecision) return toolui::Text("editor.ai_memory_model.say.decisions"_k);
+    if (kind == ai::kMemoryKindPreference) return toolui::Text("editor.ai_memory_model.say.preferences"_k);
+    return toolui::literal_text(std::string(kind));
 }
 
 std::string memory_source_label(std::string_view source) { return std::string(source); }
@@ -98,18 +101,19 @@ long long memory_epoch_seconds(std::string_view iso) {
     return days_from_civil(y, static_cast<unsigned>(mo), static_cast<unsigned>(d)) * 86400 + h * 3600 + mi * 60 + s;
 }
 
-std::string memory_age_label(std::string_view iso, long long nowEpoch) {
+toolui::Text memory_age_label(std::string_view iso, long long nowEpoch) {
     const long long t = memory_epoch_seconds(iso);
-    if (t < 0) return std::string(iso);
+    if (t < 0) return toolui::literal_text(std::string(iso));
     const long long age = nowEpoch - t;
-    if (age < 60) return "just now";  // also a time a little in the future (clocks differ)
-    if (age < 3600) return std::to_string(age / 60) + " min ago";
-    if (age < 86400) return std::to_string(age / 3600) + " h ago";
+    if (age < 60)
+        return toolui::Text(
+            "editor.ai_memory_model.say.justNow"_k);  // also a time a little in the future (clocks differ)
+    if (age < 3600) return toolui::Text("editor.ai_memory_model.say.minAgo"_k, Json{{"age", age / 60}});
+    if (age < 86400) return toolui::Text("editor.ai_memory_model.say.hAgo"_k, Json{{"age", age / 3600}});
     if (age < 30LL * 86400) {
-        const long long days = age / 86400;
-        return std::to_string(days) + (days == 1 ? " day ago" : " days ago");
+        return toolui::Text("editor.ai_memory_model.say.daysAgo"_k, Json{{"count", age / 86400}});
     }
-    return std::string(iso.substr(0, 10));
+    return toolui::literal_text(std::string(iso.substr(0, 10)));
 }
 
 bool memory_has_private(std::string_view text) {
@@ -118,21 +122,20 @@ bool memory_has_private(std::string_view text) {
     return removed;
 }
 
-std::string memory_text_problem(std::string_view text) {
+toolui::Text memory_text_problem(std::string_view text) {
     std::string kept = ai::strip_private(text);
     const auto first = kept.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos)
-        return "Nothing to store: the text is empty (text inside <private> is never stored).";
+    if (first == std::string::npos) return toolui::Text("editor.ai_memory_model.say.nothingToStoreTheTextIs"_k);
     const auto last = kept.find_last_not_of(" \t\r\n");
     const std::size_t bytes = last - first + 1;
     if (bytes > ai::kMemoryMaxTextBytes)
-        return "Too long: " + std::to_string(bytes) + " bytes, at most " + std::to_string(ai::kMemoryMaxTextBytes) +
-               ". One entry is one short statement.";
+        return toolui::Text("editor.ai_memory_model.say.tooLongBytesAtMostOne"_k,
+                            Json{{"bytes", bytes}, {"kMemoryMaxTextBytes", ai::kMemoryMaxTextBytes}});
     return {};
 }
 
-std::vector<std::string> memory_tidy_lines(const Json& result) {
-    std::vector<std::string> lines;
+std::vector<toolui::Text> memory_tidy_lines(const Json& result) {
+    std::vector<toolui::Text> lines;
     auto list = [&](const char* key) -> const Json* {
         return result.is_object() && result.contains(key) && result[key].is_array() ? &result[key] : nullptr;
     };
@@ -142,21 +145,29 @@ std::vector<std::string> memory_tidy_lines(const Json& result) {
             if (m.is_object() && m.contains("removed") && m["removed"].is_array())
                 for (const Json& r : m["removed"])
                     if (r.is_string()) removed += (removed.empty() ? "" : ", ") + r.get<std::string>();
-            lines.push_back("Merge " + removed + " into " + json_text(m, "kept") + ": " + json_text(m, "reason"));
+            lines.push_back(toolui::Text(
+                "editor.ai_memory_model.say.mergeInto"_k,
+                Json{{"removed", removed}, {"kept", json_text(m, "kept")}, {"reason", json_text(m, "reason")}}));
         }
     if (const Json* dropped = list("dropped"))
         for (const Json& d : *dropped)
-            lines.push_back("Drop " + json_text(d, "id") + " (" + json_text(d, "kind") +
-                            "): " + json_text(d, "reason"));
+            lines.push_back(toolui::Text(
+                "editor.ai_memory_model.say.dropLine"_k,
+                Json{{"id", json_text(d, "id")}, {"kind", json_text(d, "kind")}, {"reason", json_text(d, "reason")}}));
     if (const Json* linked = list("linked"))
         for (const Json& l : *linked)
-            lines.push_back("Link " + json_text(l, "a") + " and " + json_text(l, "b") + ": " + json_text(l, "reason"));
+            lines.push_back(toolui::Text(
+                "editor.ai_memory_model.say.linkLine"_k,
+                Json{{"a", json_text(l, "a")}, {"b", json_text(l, "b")}, {"reason", json_text(l, "reason")}}));
     if (const Json* ignored = list("ignored"))
         for (const Json& i : *ignored)
-            lines.push_back("Ignored (" + json_text(i, "what") + "): " + json_text(i, "why"));
+            lines.push_back(toolui::Text("editor.ai_memory_model.say.ignoredLine"_k,
+                                         Json{{"what", json_text(i, "what")}, {"why", json_text(i, "why")}}));
     if (const Json* notes = list("notes"))
         for (const Json& n : *notes)
-            if (n.is_string()) lines.push_back("Note: " + n.get<std::string>());
+            if (n.is_string())
+                lines.push_back(
+                    toolui::Text("editor.ai_memory_model.say.noteLine"_k, Json{{"note", n.get<std::string>()}}));
     return lines;
 }
 
@@ -174,9 +185,9 @@ AiMemoryModel::~AiMemoryModel() {
 
 CommandResult AiMemoryModel::call(const std::string& name, const Json& args) { return registry_.call(name, args); }
 
-bool AiMemoryModel::fail(const CommandResult& r, const std::string& what) {
-    error_ = what + ": " + error_text(r);
-    notice_.clear();
+bool AiMemoryModel::fail(const CommandResult& r, const toolui::Text& what) {
+    error_ = toolui::Text("editor.ai_memory_model.say.whatWhy"_k, Json{{"what", what}, {"why", error_text(r)}});
+    notice_ = {};
     // A change to a broken file moves it aside and reports it; the window reads again to show the new, empty memory.
     if (unreadable()) refresh();
     return false;
@@ -226,7 +237,8 @@ AiMemoryModel::Read AiMemoryModel::read_memory(const std::string& projectDir) {
     Read read;
     read.stamp = stamp_of_file(projectDir, true);
     const auto failed = [](const Error& e) {
-        return "Cannot read the project memory: " + e.message + (e.hint.empty() ? std::string() : " " + e.hint);
+        return toolui::Text("editor.ai_memory_model.say.cannotReadTheProjectMemory"_k,
+                            Json{{"why", e.message}, {"hint", (e.hint.empty() ? std::string() : " " + e.hint)}});
     };
     auto entries = ai::memory_list(projectDir);
     if (!entries) {
@@ -297,28 +309,29 @@ std::size_t AiMemoryModel::linked_from(std::string_view id) const {
 
 bool AiMemoryModel::add(std::string_view kind, std::string_view text) {
     if (tidyRunning_) {
-        error_ = "Tidy is running: wait for it to finish.";
+        error_ = toolui::Text("editor.ai_memory_model.say.tidyIsRunningWaitForIt"_k);
         return false;
     }
-    if (const std::string problem = memory_text_problem(text); !problem.empty()) {
+    if (const toolui::Text problem = memory_text_problem(text); !problem.empty()) {
         error_ = problem;
         return false;
     }
     CommandResult r = call(
         "ai.memory_set",
         Json::object({{"kind", std::string(kind)}, {"text", std::string(text)}, {"source", ai::kMemorySourceUser}}));
-    if (!r.ok) return fail(r, "Cannot add the entry");
+    if (!r.ok) return fail(r, toolui::Text("editor.ai_memory_model.say.cannotAddTheEntry"_k));
     const std::string id = json_text(r.result, "id");
-    error_.clear();
-    notice_ =
-        r.result.value("privateRemoved", false) ? "Added " + id + " without the <private> text." : "Added " + id + ".";
+    error_ = {};
+    notice_ = r.result.value("privateRemoved", false)
+                  ? toolui::Text("editor.ai_memory_model.say.addedWithoutThePrivateText"_k, Json{{"id", id}})
+                  : toolui::Text("editor.ai_memory_model.say.added"_k, Json{{"id", id}});
     drop_preview();
     refresh();
     if (!id.empty()) {
         MemoryUndoStep s;
         s.op = MemoryUndoStep::Op::Add;
         s.id = id;
-        s.label = "adding " + id;
+        s.label = toolui::Text("editor.ai_memory_model.say.adding"_k, Json{{"id", id}});
         record_after(s);
         undo_.push_back(std::move(s));
     }
@@ -327,15 +340,15 @@ bool AiMemoryModel::add(std::string_view kind, std::string_view text) {
 
 bool AiMemoryModel::edit(std::string_view id, std::string_view kind, std::string_view text) {
     if (tidyRunning_) {
-        error_ = "Tidy is running: wait for it to finish.";
+        error_ = toolui::Text("editor.ai_memory_model.say.tidyIsRunningWaitForIt"_k);
         return false;
     }
     const ai::MemoryEntry* old = find(id);
     if (!old) {
-        error_ = "There is no entry " + std::string(id) + " any more (it was removed outside this window).";
+        error_ = toolui::Text("editor.ai_memory_model.say.thereIsNoEntryAnyMore"_k, Json{{"id", std::string(id)}});
         return false;
     }
-    if (const std::string problem = memory_text_problem(text); !problem.empty()) {
+    if (const toolui::Text problem = memory_text_problem(text); !problem.empty()) {
         error_ = problem;
         return false;
     }
@@ -345,15 +358,17 @@ bool AiMemoryModel::edit(std::string_view id, std::string_view kind, std::string
                                                           {"kind", std::string(kind)},
                                                           {"text", std::string(text)},
                                                           {"source", ai::kMemorySourceUser}}));
-    if (!r.ok) return fail(r, "Cannot save " + std::string(id));
-    error_.clear();
-    notice_ = r.result.value("privateRemoved", false) ? "Saved " + std::string(id) + " without the <private> text."
-                                                      : "Saved " + std::string(id) + ".";
+    if (!r.ok) return fail(r, toolui::Text("editor.ai_memory_model.say.cannotSave"_k, Json{{"id", std::string(id)}}));
+    error_ = {};
+    notice_ =
+        r.result.value("privateRemoved", false)
+            ? toolui::Text("editor.ai_memory_model.say.savedWithoutThePrivateText"_k, Json{{"id", std::string(id)}})
+            : toolui::Text("editor.ai_memory_model.say.saved"_k, Json{{"id", std::string(id)}});
     MemoryUndoStep s;
     s.op = MemoryUndoStep::Op::Edit;
     s.id = before.id;
     s.before = before;
-    s.label = "edit of " + before.id;
+    s.label = toolui::Text("editor.ai_memory_model.say.editOf"_k, Json{{"id", before.id}});
     drop_preview();
     refresh();
     record_after(s);
@@ -363,21 +378,22 @@ bool AiMemoryModel::edit(std::string_view id, std::string_view kind, std::string
 
 bool AiMemoryModel::remove(std::string_view id) {
     if (tidyRunning_) {
-        error_ = "Tidy is running: wait for it to finish.";
+        error_ = toolui::Text("editor.ai_memory_model.say.tidyIsRunningWaitForIt"_k);
         return false;
     }
     const ai::MemoryEntry* old = find(id);
     const ai::MemoryEntry before = old ? *old : ai::MemoryEntry{};
     CommandResult r = call("ai.memory_delete", Json::object({{"id", std::string(id)}}));
-    if (!r.ok) return fail(r, "Cannot delete " + std::string(id));
-    error_.clear();
-    notice_ = "Deleted " + std::string(id) + ". It is under Recently removed.";
+    if (!r.ok) return fail(r, toolui::Text("editor.ai_memory_model.say.cannotDelete"_k, Json{{"id", std::string(id)}}));
+    error_ = {};
+    notice_ =
+        toolui::Text("editor.ai_memory_model.say.deletedItIsUnderRecentlyRemoved"_k, Json{{"id", std::string(id)}});
     if (old) {
         MemoryUndoStep s;
         s.op = MemoryUndoStep::Op::Delete;
         s.id = before.id;
         s.before = before;
-        s.label = "delete of " + before.id;
+        s.label = toolui::Text("editor.ai_memory_model.say.deleteOf"_k, Json{{"id", before.id}});
         undo_.push_back(std::move(s));
     }
     drop_preview();
@@ -387,27 +403,29 @@ bool AiMemoryModel::remove(std::string_view id) {
 
 bool AiMemoryModel::restore(std::string_view id) {
     if (tidyRunning_) {
-        error_ = "Tidy is running: wait for it to finish.";
+        error_ = toolui::Text("editor.ai_memory_model.say.tidyIsRunningWaitForIt"_k);
         return false;
     }
     CommandResult r = call("ai.memory_set", Json::object({{"restore", std::string(id)}}));
-    if (!r.ok) return fail(r, "Cannot restore " + std::string(id));
-    error_.clear();
-    notice_ = "Restored " + std::string(id) + " (its links to other entries do not come back).";
+    if (!r.ok)
+        return fail(r, toolui::Text("editor.ai_memory_model.say.cannotRestore"_k, Json{{"id", std::string(id)}}));
+    error_ = {};
+    notice_ =
+        toolui::Text("editor.ai_memory_model.say.restoredItsLinksToOtherEntries"_k, Json{{"id", std::string(id)}});
     drop_preview();
     refresh();
     return true;
 }
 
-const std::string& AiMemoryModel::undo_label() const {
-    static const std::string none;
+const toolui::Text& AiMemoryModel::undo_label() const {
+    static const toolui::Text none;
     return undo_.empty() ? none : undo_.back().label;
 }
 
 bool AiMemoryModel::undo() {
     if (undo_.empty()) return false;
     if (tidyRunning_) {
-        error_ = "Tidy is running: wait for it to finish.";
+        error_ = toolui::Text("editor.ai_memory_model.say.tidyIsRunningWaitForIt"_k);
         return false;
     }
     const MemoryUndoStep s = undo_.back();
@@ -417,22 +435,23 @@ bool AiMemoryModel::undo() {
     if (unreadable()) return false;
     if (s.op != MemoryUndoStep::Op::Delete) {
         const ai::MemoryEntry* now = find(s.id);
-        const char* why = nullptr;
+        std::optional<toolui::TextKey> why;  // the sentence to say
         if (!now)
-            why = " is gone (it was removed outside this window)";
+            why = "editor.ai_memory_model.say.cannotUndoIsGone"_k;
         else if (s.hasAfter && (now->text != s.after.text || now->kind != s.after.kind ||
                                 now->lastSeen != s.after.lastSeen || now->links != s.after.links))
-            why = " was changed since (by the assistant or another program)";
+            why = "editor.ai_memory_model.say.cannotUndoWasChanged"_k;
         if (why) {
             undo_.pop_back();  // it can never apply again
-            error_ = "Cannot undo the " + s.label + ": " + s.id + why + ". Nothing was changed.";
-            notice_.clear();
+            error_ = toolui::Text(*why, Json{{"label", s.label}, {"id", s.id}});
+            notice_ = {};
             return false;
         }
     } else if (find(s.id)) {
         undo_.pop_back();
-        error_ = "Cannot undo the " + s.label + ": " + s.id + " is already back. Nothing was changed.";
-        notice_.clear();
+        error_ = toolui::Text("editor.ai_memory_model.say.cannotUndoTheIsAlreadyBack"_k,
+                              Json{{"label", s.label}, {"id", s.id}});
+        notice_ = {};
         return false;
     }
     bool ok = false;
@@ -445,27 +464,28 @@ bool AiMemoryModel::undo() {
                 "ai.memory_set",
                 Json::object({{"id", s.id}, {"kind", s.before.kind}, {"text", s.before.text}, {"source", source}}));
             ok = r.ok;
-            if (!ok) fail(r, "Cannot undo the " + s.label);
+            if (!ok) fail(r, toolui::Text("editor.ai_memory_model.say.cannotUndoThe"_k, Json{{"label", s.label}}));
             break;
         }
         case MemoryUndoStep::Op::Add: {
             CommandResult r = call("ai.memory_delete", Json::object({{"id", s.id}}));
             ok = r.ok;
-            if (!ok) fail(r, "Cannot undo the " + s.label);
+            if (!ok) fail(r, toolui::Text("editor.ai_memory_model.say.cannotUndoThe"_k, Json{{"label", s.label}}));
             break;
         }
         case MemoryUndoStep::Op::Delete: {
             CommandResult r = call("ai.memory_set", Json::object({{"restore", s.id}}));
             ok = r.ok;
-            if (!ok) fail(r, "Cannot undo the " + s.label);
+            if (!ok) fail(r, toolui::Text("editor.ai_memory_model.say.cannotUndoThe"_k, Json{{"label", s.label}}));
             break;
         }
     }
     undo_.pop_back();  // a step that cannot be taken is dropped, not retried for ever
     if (ok) {
-        error_.clear();
-        notice_ = "Undid the " + s.label + "." +
-                  (s.op == MemoryUndoStep::Op::Delete ? " Its links to other entries did not come back." : "");
+        error_ = {};
+        notice_ = toolui::Text("editor.ai_memory_model.say.undidThe"_k, Json{{"label", s.label}});
+        if (s.op == MemoryUndoStep::Op::Delete)
+            notice_ = two_sentences(notice_, toolui::Text("editor.ai_memory_model.say.itsLinksDidNotComeBack"_k));
         drop_preview();
     }
     refresh();
@@ -495,8 +515,8 @@ bool AiMemoryModel::start_tidy(bool dryRun, bool useModel) {
     if (!tidy_available() || tidyRunning_) return false;
     if (tidyThread_.joinable()) tidyThread_.join();
     tidyRunning_ = true;
-    error_.clear();
-    notice_.clear();
+    error_ = {};
+    notice_ = {};
     report_.reset();
     previewStale_ = false;
     if (changed_on_disk()) refresh();  // the entries the pass starts from are the ones the preview is compared with
@@ -534,12 +554,14 @@ bool AiMemoryModel::poll_tidy() {
     if (!done) return false;
     if (tidyThread_.joinable() && !tidyRunning_) tidyThread_.join();
     report_ = std::move(done);
+    ++reportSerial_;
     previewStale_ = false;
     if (changed_on_disk()) refresh();  // changed while it ran: refresh() marks the preview when an entry differs
     if (!report_->ok)
-        error_ = "Tidy failed: " + report_->error;
+        error_ = toolui::Text("editor.ai_memory_model.say.tidyFailed"_k, Json{{"error", report_->error}});
     else if (!report_->dryRun) {
-        notice_ = "Tidied: " + json_text(report_->result, "summary") + ". The old file is memory.json.bak.";
+        notice_ = toolui::Text("editor.ai_memory_model.say.tidiedTheOldFileIsMemory"_k,
+                               Json{{"result", json_text(report_->result, "summary")}});
         undo_.clear();  // an undo step may name an entry the pass merged away
         refresh();
     }

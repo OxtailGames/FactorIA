@@ -18,11 +18,11 @@ struct VoxelUi {
     std::string path;      // the project path typed in the Open field
     std::string openPath;  // the document that is open ("" = none)
     std::shared_ptr<const VoxelDoc>
-        doc;                 // what the file holds now (read again after every command and a few times a second)
-    std::string error;       // why the document did not open or load
-    std::string status;      // the last thing that happened (a toast says the same for errors)
-    std::string noUndoNote;  // set when the last edit said `restoreSkipped`: it cannot be undone
-    Json lastResult;         // the result of the last command voxel_run ran
+        doc;                  // what the file holds now (read again after every command and a few times a second)
+    std::string error;        // why the document did not open or load
+    std::string status;       // the last thing that happened (a toast says the same for errors)
+    toolui::Text noUndoNote;  // set when the last edit said `restoreSkipped`: it cannot be undone
+    Json lastResult;          // the result of the last command voxel_run ran
     VoxelSelection sel;
     VoxelStroke stroke;
     double lastPollAt = -100.0;  // Editor::time_ of the last look at the file (the panel looks about every 0.3 s)
@@ -37,11 +37,15 @@ struct VoxelUi {
     VoxelToolMode toolMode = VoxelToolMode::Off;
     bool showPreview = true;  // draw the document's mesh in the viewport
     VoxelToolStroke tool;
-    VoxelPick pick;          // under the mouse in the last frame the tool ran
-    bool hasPick = false;    // `pick` is current (the mouse is over the viewport)
-    bool hasTarget = false;  // the mode has a cell at `pick`
-    VoxelCoord target;       // that cell
-    std::string toolStatus;  // why the last click did nothing ("" = nothing to say)
+    VoxelPick pick;           // under the mouse in the last frame the tool ran
+    bool hasPick = false;     // `pick` is current (the mouse is over the viewport)
+    bool hasTarget = false;   // the mode has a cell at `pick`
+    VoxelCoord target;        // that cell
+    toolui::Text toolStatus;  // why the last click did nothing (empty = nothing to say)
+    // What the viewport paints, resolved once per change.
+    std::string said, cursor;
+    toolui::Text saidStatus;
+    std::uint64_t saidLanguage = 0, cursorKey = 0, cursorLanguage = 0;
     float lastMouseX = 0.0f,
           lastMouseY = 0.0f;  // the mouse of the previous frame of a stroke (the drag fills in between)
     VoxelPreview preview;

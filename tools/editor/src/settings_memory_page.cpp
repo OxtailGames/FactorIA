@@ -143,8 +143,9 @@ void make_rows(const AiMemoryModel& model, MemoryPageState& state) {
 }
 
 std::string meta_of(Ui& ui, const ai::MemoryEntry& e, long long now) {
-    std::string out = e.id + "  [" + memory_source_label(e.source) + "]  " +
-                      filled(ui, "editor.settings.memory.seen"_k, memory_age_label(e.lastSeen, now));
+    std::string out =
+        e.id + "  [" + memory_source_label(e.source) + "]  " +
+        filled(ui, "editor.settings.memory.seen"_k, ui.strings().resolve(memory_age_label(e.lastSeen, now)));
     if (!e.links.empty())
         out += "  " + filled(ui, "editor.settings.memory.linkCount"_k, std::to_string(e.links.size()));
     return out;
@@ -221,7 +222,7 @@ void declare_row(SettingsForm& form, AiMemoryModel& model, MemoryPageState& stat
             panel_note(ui, "text", literal_text(one_line(d.entry.text)), false, false, false);
             panel_note(ui, "meta",
                        literal_text(d.entry.id + "  " + word(ui, kind_name(d.entry.kind)) + "  " +
-                                    memory_age_label(d.deletedAt, now) + "  " + d.reason),
+                                    ui.strings().resolve(memory_age_label(d.deletedAt, now)) + "  " + d.reason),
                        false, false);
             ui.close();
             if (small_button(form, "restore", "mem:restore:" + d.entry.id, "editor.settings.memory.restore"_k,
@@ -270,9 +271,9 @@ void declare_detail(SettingsForm& form, AiMemoryModel& model, MemoryPageState& s
         }
         form.mark("mem:edit:text:" + e.id, areaKey);
         state.editText = typed.value;
-        const std::string problem = memory_text_problem(state.editText);
+        const Text problem = memory_text_problem(state.editText);
         if (!problem.empty())
-            form.note("editProblem", literal_text(problem), true);
+            form.note("editProblem", problem, true);
         else if (memory_has_private(state.editText))
             form.note("editPrivate", "editor.settings.memory.private"_k);
         // A change nobody has seen yet: its warning comes first, and Save writes on the next press.
@@ -283,7 +284,7 @@ void declare_detail(SettingsForm& form, AiMemoryModel& model, MemoryPageState& s
         form.note("editOwn", "editor.settings.memory.editOwn"_k);
         ui.open("buttons", line());
         const bool can = problem.empty() && !busy;
-        const Text why = busy ? Text("editor.settings.memory.busy"_k) : literal_text(problem);
+        const Text why = busy ? Text("editor.settings.memory.busy"_k) : problem;
         if (small_button(form, "save", "mem:edit:save:" + e.id, "editor.settings.memory.save"_k, ButtonStyle::Primary,
                          {}, can, why) ||
             (typed.submitted && can)) {
@@ -352,27 +353,29 @@ void declare_tidy(SettingsForm& form, AiMemoryModel& model, MemoryPageState& sta
     ui.open("tidy", stack());
     const bool changed = rep.ok && rep.result.value("changed", false);
     if (!rep.ok) {
-        form.note("tidyError", literal_text(filled(ui, "editor.settings.memory.tidyFailed"_k, rep.error)), true);
+        form.note("tidyError", Text("editor.settings.memory.tidyFailed"_k, Json{{"0", rep.error}}), true);
         form.mark("mem:tidy:error", "tidyError");
     } else {
         const Text head = rep.dryRun ? Text("editor.settings.memory.preview"_k) : "editor.settings.memory.tidied"_k;
         form.warning("tidySummary", literal_text(word(ui, head) + " " + rep.result.value("summary", std::string())));
         form.mark("mem:tidy:summary", "tidySummary");
-        const std::vector<std::string> lines = memory_tidy_lines(rep.result);
         std::vector<toolui::VectorModel::Item>& items = state.tidyLines.items;
-        if (!std::ranges::equal(items, lines, {}, &toolui::VectorModel::Item::text)) {
+        if (state.tidyLinesReport != model.report_serial() || state.tidyLinesLanguage != ui.strings().generation()) {
+            state.tidyLinesReport = model.report_serial();
+            state.tidyLinesLanguage = ui.strings().generation();
             items.clear();
-            for (const std::string& text : lines) items.push_back({std::to_string(items.size()), text, std::nullopt});
+            for (const Text& line : memory_tidy_lines(rep.result))
+                items.push_back({std::to_string(items.size()), ui.strings().resolve(line), std::nullopt});
             state.tidyLines.changed();
         }
         // All of them, before Apply is offered: a list that scrolls and declares only the rows in sight.
-        if (!lines.empty()) {
+        if (!items.empty()) {
             ListProps list_props;
             list_props.name = "editor.settings.memory.preview"_k;
             list_props.model = &state.tidyLines;
             list_props.multiple = false;
             list_props.typeToFind = false;
-            list_props.layout.height = ui.theme().size(Size::Control) * float(std::min(lines.size(), kListRows));
+            list_props.layout.height = ui.theme().size(Size::Control) * float(std::min(items.size(), kListRows));
             list_props.layout.shrink = 0.0f;
             (void)toolui::list(ui, "tidyLines", list_props);
             form.mark("mem:tidy:lines", "tidyLines");
@@ -448,7 +451,7 @@ void declare_memory_page(SettingsForm& form, AiMemoryModel* model, MemoryPageSta
         const TextFieldResult typed = text_field(ui, "text", field);
         form.mark("mem:add:text", "text");
         if (open && !busy) state.addText = typed.value;
-        const std::string problem = state.addText.empty() ? std::string() : memory_text_problem(state.addText);
+        const Text problem = state.addText.empty() ? Text() : memory_text_problem(state.addText);
         const bool can = open && !busy && !state.addText.empty() && problem.empty();
         const bool pressed = small_button(form, "add", "mem:add", "editor.settings.memory.add"_k, ButtonStyle::Plain,
                                           {}, can, !open || busy ? whyNot : Text("editor.settings.memory.typeFirst"_k));
@@ -458,7 +461,7 @@ void declare_memory_page(SettingsForm& form, AiMemoryModel* model, MemoryPageSta
         }
         ui.close();
         if (!problem.empty()) {
-            form.note("addProblem", literal_text(problem), true);
+            form.note("addProblem", problem, true);
             form.mark("mem:add:problem", "addProblem");
         } else if (memory_has_private(state.addText)) {
             form.note("addPrivate", "editor.settings.memory.private"_k);
@@ -482,7 +485,7 @@ void declare_memory_page(SettingsForm& form, AiMemoryModel* model, MemoryPageSta
             model->refresh_aside();
         const bool undo = open && !busy && model->can_undo();
         const Text what = open && model->can_undo()
-                              ? literal_text(filled(ui, "editor.settings.memory.undoTip"_k, model->undo_label()))
+                              ? Text("editor.settings.memory.undoTip"_k, Json{{"0", model->undo_label()}})
                               : Text();
         if (small_button(form, "undo", "mem:undo", "editor.settings.memory.undo"_k, ButtonStyle::Plain, what, undo,
                          !open || busy ? whyNot : Text("editor.settings.memory.nothingUndo"_k)))
@@ -493,10 +496,10 @@ void declare_memory_page(SettingsForm& form, AiMemoryModel* model, MemoryPageSta
             return;
         }
         if (!model->error().empty()) {
-            form.note("error", literal_text(model->error()), true);
+            form.note("error", model->error(), true);
             form.mark("mem:error", "error");
         } else if (!model->notice().empty()) {
-            form.note("notice", literal_text(model->notice()));
+            form.note("notice", model->notice());
             form.mark("mem:notice", "notice");
         }
 

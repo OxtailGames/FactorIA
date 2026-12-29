@@ -461,7 +461,9 @@ bool VectorPanel::take_picture() {
     if (std::optional<VectorPictureDone> done = renderer_.take()) {
         rasterMs_ = done->ms;
         if (!done->error.empty()) {
-            if (model_) model_->set_status("Cannot draw the picture: " + done->error);
+            if (model_)
+                model_->set_status(toolui::Text("editor.vector_model.say.cannotDraw"_k,
+                                                Json{{"why", toolui::literal_text(done->error)}}));
             return true;
         }
         uploading_ = std::move(*done);
@@ -876,7 +878,9 @@ void VectorPanel::press(CanvasPoint at, std::uint8_t modifiers, int presses) {
                                                                                 {"subpath", static_cast<int>(si)},
                                                                                 {"node", static_cast<int>(ni)},
                                                                                 {"to", to}})}),
-                                                     std::string("Make ") + to));
+                                                     std::string_view(to) == "corner"
+                                                         ? toolui::Text("editor.vector_model.say.stepMakeCorner"_k)
+                                                         : toolui::Text("editor.vector_model.say.stepMakeSmooth"_k)));
                             return;
                         }
                         if (shift)
@@ -908,7 +912,7 @@ void VectorPanel::press(CanvasPoint at, std::uint8_t modifiers, int presses) {
                                                               {"subpath", nearest.subpath},
                                                               {"segment", nearest.segment},
                                                               {"t", std::clamp(nearest.t, 1e-3, 1 - 1e-3)}})}),
-                                   "Add node"));
+                                   toolui::Text("editor.vector_model.say.stepAddNode"_k)));
                     m.select_nodes({});
                     return;
                 }
@@ -1161,7 +1165,10 @@ void VectorPanel::release() {
         case Drag::Kind::Move:
         case Drag::Kind::Scale:
         case Drag::Kind::Rotate: {
-            const char* label = d.kind == Drag::Kind::Move ? "Move" : d.kind == Drag::Kind::Scale ? "Scale" : "Rotate";
+            const toolui::Text label = d.kind == Drag::Kind::Move ? toolui::Text("editor.vector_model.say.stepMove"_k)
+                                       : d.kind == Drag::Kind::Scale
+                                           ? toolui::Text("editor.vector_model.say.stepScale"_k)
+                                           : toolui::Text("editor.vector_model.say.stepRotate"_k);
             if (d.moved && d.live && m.previewing())
                 host_->edited(m.commit_preview(label));
             else if (d.moved && !d.live && d.args.is_object())
@@ -1177,7 +1184,9 @@ void VectorPanel::release() {
         }
         case Drag::Kind::NodeMove:
         case Drag::Kind::HandleMove: {
-            const char* label = d.kind == Drag::Kind::NodeMove ? "Move nodes" : "Move handle";
+            const toolui::Text label = d.kind == Drag::Kind::NodeMove
+                                           ? toolui::Text("editor.vector_model.say.stepMoveNodes"_k)
+                                           : toolui::Text("editor.vector_model.say.stepMoveHandle"_k);
             if (d.moved && d.live && m.previewing())
                 host_->edited(m.commit_preview(label));
             else if (d.moved && !d.live && d.args.is_array())
@@ -1264,7 +1273,7 @@ bool VectorPanel::key(const toolui::FieldInput& in) {
                 if (n.shape == shape)
                     ops.push_back(Json::object(
                         {{"op", "move"}, {"subpath", n.subpath}, {"node", n.node}, {"by", Json::array({dx, dy})}}));
-            host_->edited(m.node_ops(shape, ops, "Nudge nodes"));
+            host_->edited(m.node_ops(shape, ops, toolui::Text("editor.vector_model.say.stepNudgeNodes"_k)));
         } else {
             host_->edited(m.move_selection(dx, dy));
         }
@@ -1285,7 +1294,7 @@ void VectorPanel::delete_nodes(VectorModel& m) {
     Json ops = Json::array();
     for (const VectorNodeRef& n : sel)
         if (n.shape == shape) ops.push_back(Json::object({{"op", "delete"}, {"subpath", n.subpath}, {"node", n.node}}));
-    host_->edited(m.node_ops(shape, ops, "Delete nodes"));
+    host_->edited(m.node_ops(shape, ops, toolui::Text("editor.vector_model.say.stepDeleteNodes"_k)));
     m.select_nodes({});
 }
 

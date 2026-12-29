@@ -41,6 +41,7 @@ const std::vector<menus::Item>& Editor::view_items() {
     key = key * 256u + std::uint64_t(viewportView_);
     ProjectScene* drawings = projectWindows_ ? &projectWindows_->scene() : nullptr;
     if (drawings) key ^= drawings->menu_key() * 0x100000001b3ull;
+    if (shell_) key ^= shell_->strings().generation() * 0x9e3779b97f4a7c15ull;  // another language: other words
     if (key == viewItemsKey_ && !viewItems_.empty()) return viewItems_;
     viewItemsKey_ = key;
     viewItems_.clear();

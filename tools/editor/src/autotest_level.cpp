@@ -288,7 +288,7 @@ void Editor::at_section_L2(AtScript& at) {
         at_check(level_.gesture.brush.has_value(), "the preview is a box: " + level_.gesture.error);
         at_check(undo_depth() == m->undo0, "nothing is written before the click");
         at_check(level_tool_press(Vec3{10.0f, 2.0f, 2.5f}, Vec3{-1, 0, 0}),
-                 "the click commits the box: " + level_.toolStatus);
+                 "the click commits the box: " + english(level_.toolStatus));
         at_check(!level_.gesture.active, "the gesture ended");
         at_check(undo_depth() == m->undo0 + 1,
                  "the drawn box is ONE undo step: " + std::to_string(undo_depth() - m->undo0));
@@ -312,7 +312,8 @@ void Editor::at_section_L2(AtScript& at) {
     // ---- drag the +x face from x = 3 to x = 5: ONE level.set_brush, the file and the live level change
     step(1, [this] {
         const Ray a{Vec3{10.0f, 1.0f, 2.5f}, Vec3{-1, 0, 0}};
-        at_check(level_tool_press(a.o, a.d), "a press on the +x face starts a face drag: " + level_.toolStatus);
+        at_check(level_tool_press(a.o, a.d),
+                 "a press on the +x face starts a face drag: " + english(level_.toolStatus));
         at_check(level_.gesture.active && level_.gesture.pick.face == "+x", "the pick is the +x face");
         // from z = 10 looking along -z: the ray comes closest to the face's normal line 2 m further along +x
         level_tool_move(Vec3{5.0f, 1.0f, 10.0f}, Vec3{0, 0, -1});
@@ -363,8 +364,8 @@ void Editor::at_section_L2(AtScript& at) {
         const std::size_t undo1 = undo_depth();
         level_.camForward = Vec3{0, -1, 0};  // the viewport sets it every frame; the press reads it in this same step
         const Ray a = down(2.0f, 0.0f), b = down(2.0f, 8.0f);
-        at_check(level_tool_press(a.o, a.d), "the first click of the clip: " + level_.toolStatus);
-        at_check(level_tool_press(b.o, b.d), "the second click of the clip: " + level_.toolStatus);
+        at_check(level_tool_press(a.o, a.d), "the first click of the clip: " + english(level_.toolStatus));
+        at_check(level_tool_press(b.o, b.d), "the second click of the clip: " + english(level_.toolStatus));
         at_check(level_.gesture.active && level_.gesture.stage == 2, "the plane is set");
         at_check(level_.gesture.preview != nullptr, "the preview shows what stays: " + level_.gesture.error);
         level_tool_flip();
@@ -373,7 +374,7 @@ void Editor::at_section_L2(AtScript& at) {
         level_tool_flip();
         at_check(level_.gesture.keep == LevelClipKeep::Below, "Tab again keeps the first side");
         at_check(undo_depth() == undo1, "nothing was written yet");
-        at_check(level_tool_confirm(), "Enter cuts: " + level_.toolStatus);
+        at_check(level_tool_confirm(), "Enter cuts: " + english(level_.toolStatus));
         at_check(undo_depth() == undo1 + 1, "the cut is ONE undo step");
         at_check(level_.doc && !(*level_.doc == *m->before), "the document changed");
     });
@@ -393,7 +394,7 @@ void Editor::at_section_L2(AtScript& at) {
 
     // ---- hollow: the selected box becomes a room
     step(1, [this, m] {
-        at_check(level_tool_confirm(), "Enter hollows the selected box: " + level_.toolStatus);
+        at_check(level_tool_confirm(), "Enter hollows the selected box: " + english(level_.toolStatus));
         at_check(undo_depth() == m->undo0 + 1, "the hollow is ONE undo step");
         at_check(level_.doc && level_.doc->brushes.size() > 1, "the room has more brushes than the box");
     });
@@ -434,13 +435,15 @@ void Editor::at_section_L2(AtScript& at) {
             0.0f;  // no camera numbers: the grab distance is 0.08 m, not pixels of the test's view
         level_.gesture = LevelGesture{};
         level_.toolMode = LevelToolMode::Edge;
-        at_check(!level_tool_press(mid.o, mid.d) && level_.toolStatus.find("Aim at an edge") != std::string::npos,
-                 "Edge mode on the middle of a face says to aim at an edge: " + level_.toolStatus);
+        at_check(!level_tool_press(mid.o, mid.d) &&
+                     english(level_.toolStatus).find("Aim at an edge") != std::string::npos,
+                 "Edge mode on the middle of a face says to aim at an edge: " + english(level_.toolStatus));
         level_.toolMode = LevelToolMode::Vertex;
-        at_check(!level_tool_press(mid.o, mid.d) && level_.toolStatus.find("Aim at a corner") != std::string::npos,
-                 "Vertex mode on the middle of a face says to aim at a corner: " + level_.toolStatus);
-        at_check(!level_tool_press(away.o, away.d) && level_.toolStatus.find("no brush") != std::string::npos,
-                 "...and a ray that meets nothing says there is no brush: " + level_.toolStatus);
+        at_check(!level_tool_press(mid.o, mid.d) &&
+                     english(level_.toolStatus).find("Aim at a corner") != std::string::npos,
+                 "Vertex mode on the middle of a face says to aim at a corner: " + english(level_.toolStatus));
+        at_check(!level_tool_press(away.o, away.d) && english(level_.toolStatus).find("no brush") != std::string::npos,
+                 "...and a ray that meets nothing says there is no brush: " + english(level_.toolStatus));
     });
 
     // ---- Move: the selected brush follows the mouse on the plane of the grabbed point, as ONE step
@@ -450,10 +453,10 @@ void Editor::at_section_L2(AtScript& at) {
         level_.toolMode = LevelToolMode::Move;
         level_.selected.clear();
         const Ray a = down(2.0f, 2.5f), b = down(4.0f, 2.5f);  // the top of the box, then 2 m along +x
-        at_check(level_tool_press(a.o, a.d), "a press on the box starts a move: " + level_.toolStatus);
+        at_check(level_tool_press(a.o, a.d), "a press on the box starts a move: " + english(level_.toolStatus));
         level_tool_move(b.o, b.d);
         at_check(level_.gesture.preview != nullptr, "the move has a preview: " + level_.gesture.error);
-        at_check(level_tool_release(), "the release writes the move: " + level_.toolStatus);
+        at_check(level_tool_release(), "the release writes the move: " + english(level_.toolStatus));
         at_check(undo_depth() == m->undo0 + 1, "the move is ONE undo step");
     });
     wait_until([live_synced, this] {
@@ -480,7 +483,7 @@ void Editor::at_section_L2(AtScript& at) {
         m->undo0 = undo_depth();
         level_.toolMode = LevelToolMode::Move;
         const Ray a = down(4.0f, 2.5f), b = down(2.0f, 2.5f);
-        at_check(level_tool_press(a.o, a.d), "a press on the moved box: " + level_.toolStatus);
+        at_check(level_tool_press(a.o, a.d), "a press on the moved box: " + english(level_.toolStatus));
         level_tool_move(b.o, b.d);
         // somebody else (the Console, an AI, another program) edits the file while the mouse button is down
         LevelBrush other = before->brushes[0];
@@ -514,10 +517,10 @@ void Editor::at_section_L2(AtScript& at) {
         level_.modAxis = -1;
         level_.selected.clear();
         const Ray a = down(cx + 1.0f, cz), b = down(cx, cz + 1.0f);
-        at_check(level_tool_press(a.o, a.d), "a press on the brush starts a rotation: " + level_.toolStatus);
+        at_check(level_tool_press(a.o, a.d), "a press on the brush starts a rotation: " + english(level_.toolStatus));
         level_tool_move(b.o, b.d);
         at_check(level_.gesture.preview != nullptr, "the rotation has a preview: " + level_.gesture.error);
-        at_check(level_tool_release(), "the release writes the rotation: " + level_.toolStatus);
+        at_check(level_tool_release(), "the release writes the rotation: " + english(level_.toolStatus));
         at_check(undo_depth() == m->undo0 + 1, "the rotation is ONE undo step");
         m->before = std::make_shared<LevelDoc>(*before);
         m->turnW = w0;

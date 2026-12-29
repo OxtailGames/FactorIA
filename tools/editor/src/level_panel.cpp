@@ -281,7 +281,7 @@ void LevelPanel::declare(toolui::Ui& ui, const LevelHost& host) {
         toolui::scroll_area_begin(ui, "body", body);
         ui.edit_target(u.openPath);
         if (!host.editable) panel_note(ui, "running", "editor.level.gameRuns"_k);
-        if (!u.noUndoNote.empty()) panel_note(ui, "no-undo", literal_text(u.noUndoNote));
+        if (!u.noUndoNote.empty()) panel_note(ui, "no-undo", u.noUndoNote);
         panel_note(ui, "doc", literal_text(u.openPath));
         panel_note(ui, "size",
                    Text("editor.level.size"_k, Json{{"brushes", doc.brushes.size()},
@@ -367,6 +367,11 @@ void LevelPanel::declare_open(toolui::Ui& ui, const LevelHost& host) {
     ui.close();
 }
 
+// The widget keys of the mode buttons, by LevelToolMode: the same in every language.
+constexpr const char* kModeKeys[] = {"Off",    "Select", "Draw box", "Draw polygon", "Face",  "Edge",
+                                     "Vertex", "Move",   "Rotate",   "Clip",         "Hollow"};
+static_assert(sizeof kModeKeys / sizeof kModeKeys[0] == kLevelToolModeCount);
+
 void LevelPanel::declare_tool(toolui::Ui& ui, const LevelHost& host) {
     LevelUi& u = *host.state;
     mark("lev:tool", ui.child_id("tool"));
@@ -387,9 +392,9 @@ void LevelPanel::declare_tool(toolui::Ui& ui, const LevelHost& host) {
             mode.enabled = host.editable;
             mode.reason = "editor.level.gameRuns"_k;
             mode.layout.shrink = 0.0f;
-            if (toolui::button(ui, level_tool_mode_name(entry.mode), mode).clicked) {
+            if (toolui::button(ui, kModeKeys[static_cast<std::size_t>(entry.mode)], mode).clicked) {
                 u.toolMode = mode.on ? LevelToolMode::Off : entry.mode;  // a press on the mode in use leaves it
-                u.toolStatus.clear();
+                u.toolStatus = {};
                 ui.invalidate();
             }
         }
@@ -401,7 +406,7 @@ void LevelPanel::declare_tool(toolui::Ui& ui, const LevelHost& host) {
         for (int i = 0; i < kLevelToolModeCount; ++i)
             if (modes[i].mode == u.toolMode) panel_note(ui, "hint", modes[i].hint);
         panel_note(ui, "keys", "editor.level.keysHint"_k);
-        if (!u.toolStatus.empty()) panel_note(ui, "tool-status", literal_text(u.toolStatus), false, true, false);
+        if (!u.toolStatus.empty()) panel_note(ui, "tool-status", u.toolStatus, false, true, false);
     }
     toolui::section_end(ui, open);
 }
