@@ -200,6 +200,7 @@ constexpr Rule kRules[] = {
     {"phone:open", kProgram},
     {"phone:start", kProgram},
     {"toast:screenshot-reveal", kProgram},
+    {"toasts:more", nullptr},  // the line of folded messages: it opens the log
     {"playsessions:*", nullptr},
     {"playsessions:run", "it starts a separate process: use play.auto"},
     {"recipe:notice", nullptr},

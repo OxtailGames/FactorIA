@@ -290,12 +290,12 @@ TEST_CASE("Claude Code: the listed sites become WebFetch rules, onlyListed also 
     CHECK(codex == base);
 }
 
-TEST_CASE("assets.generate_*: the no_provider hint points at the editor's AI settings; asset_default_model names the "
+TEST_CASE("assets.generate_*: the no_provider hint points at Settings > AI > Assets; asset_default_model names the "
           "defaults") {
     AiConfig cfg = default_config();
     auto target = resolve_asset_target(cfg, MediaKind::Image);
     REQUIRE_FALSE(target);
-    CHECK(has(target.error().hint, "AI settings"));
+    CHECK(has(target.error().hint, "Settings > AI > Assets"));
     CHECK(has(target.error().hint, "\"assets\": {\"image\":"));  // ai.json is still named
     CHECK(asset_default_model(*cfg.provider("openai"), MediaKind::Image) == "gpt-image-1");
     CHECK(asset_default_model(*cfg.provider("openai"), MediaKind::Voice) == "gpt-4o-mini-tts");
