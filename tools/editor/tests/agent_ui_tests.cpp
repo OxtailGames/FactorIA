@@ -717,7 +717,7 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
                              "update:now",
                              "platform:keystore-choose",
                              "platform:choose:icon",
-                             "export:android",
+                             "exp:android",
                              "project:open",
                              "proj:delete-confirm",
                              "gr:conflict:overwrite",

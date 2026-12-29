@@ -78,11 +78,11 @@ void Editor::at_section_DV(AtScript& at) {
         atWaitUntil_ = [this] { return devices_.attached().contains("devices") && !devices_.status().empty(); };
     });
     step(3, [this] {
-        at_check(at_visible("devices:start"), "the panel offers Start live updates");
-        at_check(at_visible("devices:run:emulator-5554"), "an attached device offers Run on this device");
+        at_check(at_visible("dev:start"), "the panel offers Start live updates");
+        at_check(at_visible("dev:run:emulator-5554"), "an attached device offers Run on this device");
     });
     snap("editor_devices.png");
-    click("devices:start");
+    click("dev:start");
     step(2, [this] {
         atWaitCount_ = 0;
         // The panel's own status too: it is read a moment later, and the rows it adds move the buttons under them.
@@ -93,7 +93,7 @@ void Editor::at_section_DV(AtScript& at) {
     step(3, [this] {
         at_check(live_host().running(), "Start live updates starts project.live (" + devices_.live_error() + ")");
     });
-    click("devices:run:emulator-5554");
+    click("dev:run:emulator-5554");
     step(2, [this] {
         atWaitCount_ = 0;
         atWaitUntil_ = [this] { return !devices_.deploying() && devicesLast_.has_value(); };
@@ -104,13 +104,17 @@ void Editor::at_section_DV(AtScript& at) {
         at_check(askedFor == "android emulator-5554", "Run on this device asks for that device (" + askedFor + ")");
     });
     snap("editor_devices_failed.png");
-    click("devices:shot:1");
+    click("dev:shot:1");
+    step(2, [this] {  // the picture is written by a thread
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return !opened.empty() && !devices_.taking_screenshot(); };
+    });
     step(3, [this] {
         std::error_code ec;
         at_check(!opened.empty() && std::filesystem::is_regular_file(fa::fs::path_from_utf8(opened), ec),
                  "Screenshot writes the device's picture and opens it (" + opened + ")");
     });
-    click("devices:log");
+    click("dev:log");
     step(3, [this] {
         at_check(showConsole_ && log_panel().query().category == "device",
                  "Device log shows the Console filtered to the devices");
@@ -118,13 +122,13 @@ void Editor::at_section_DV(AtScript& at) {
         pendingFocus_ = "Devices";
     });
     step(3, [] { hold = true; });
-    click("devices:run:emulator-5554");
+    click("dev:run:emulator-5554");
     step(2, [this] {
         atWaitCount_ = 0;
         atWaitUntil_ = [this] { return devices_.deploying(); };
     });
     step(3, [] {});
-    click("devices:start");  // disabled while the run goes on
+    click("dev:start");  // disabled while the run goes on
     step(3, [this] {
         at_check(devices_.deploying() && !devices_.changing_live() && live_host().running(),
                  "Stop live updates waits while a run is going on");
@@ -133,14 +137,14 @@ void Editor::at_section_DV(AtScript& at) {
         atWaitUntil_ = [this] { return !devices_.deploying(); };
     });
     step(3, [] { otherDeploy.emplace(); });  // a devices.deploy that this panel did not start
-    click("devices:start");
+    click("dev:start");
     step(3, [this] {
         at_check(!devices_.deploying() && !devices_.changing_live() && live_host().running(),
                  "Stop live updates waits for a deploy started elsewhere too");
         otherDeploy.reset();
     });
     step(3, [] {});
-    click("devices:start");  // now "Stop live updates"
+    click("dev:start");  // now "Stop live updates"
     step(2, [this] {
         atWaitCount_ = 0;
         atWaitUntil_ = [this] { return !devices_.changing_live() && !live_host().running(); };

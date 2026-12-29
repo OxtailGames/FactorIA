@@ -276,7 +276,7 @@ Editor::~Editor() {
     if (updateThread_.joinable()) updateThread_.join();
     if (launcherThread_.joinable()) launcherThread_.join();
     share_.join_all();  // sign-in, flush and AI review threads (they only touch share_)
-    phone_.wait();      // the Play on Phone window's start or stop...
+    phone_.wait();      // Play on phone's start or stop...
     // A Review pick still moving files is given time to finish (killing it could leave a sheet half answered; it takes about a second);
     // one that hangs is killed after kReviewPickShutdownSeconds, so closing never waits minutes.
     review_end_pick_for_shutdown(false);
@@ -1592,7 +1592,7 @@ bool Editor::draws_on_demand() const { return autotest_ ? atOnDemand_ : drawOnDe
 // Work on another thread wakes the loop when it ends; while it runs, the screen follows its progress 10 times a second.
 const char* Editor::running_job() {
     const std::pair<bool, const char*> jobs[] = {
-        {exportJob_.running(), "export"},
+        {export_.job.running(), "export"},
         {setupJob_.running(), "set up"},
         {devices_.deploying(), "deploy"},
         {devices_.changing_live(), "devices"},
@@ -2897,6 +2897,7 @@ void Editor::open_screenshots_folder() {
 void Editor::build_ui() {
     ImGuiIO& io = ImGui::GetIO();
     poll_export();
+    poll_devices();
     poll_phone();
     poll_auto_play();
     poll_review();
@@ -3023,6 +3024,8 @@ void Editor::build_ui() {
         track_modeler();
         at_track_node("ask:field", "editor/status/ask");
         update_settings_panel();
+        update_export_panel();
+        update_devices_panel();
         update_help_panel();
         for (const char* what : {"panels", "export", "more"})
             at_track_node(std::string("toolbar:") + what, std::string("editor/toolbar/") + what);
@@ -3040,7 +3043,6 @@ void Editor::build_ui() {
             if (!*flags[i]) panel_closed(i);
         cancel_strokes_on_focus_loss();
         if (showViewport_) draw_viewport();
-        draw_devices_panel();
         scene_paint_tick();  // (before the Model panel: it says who has the brush)
         update_tool_sections();
         update_level_sections();
@@ -3066,8 +3068,6 @@ void Editor::build_ui() {
         }
     }
     draw_project_dialog();
-    draw_export_window();
-    draw_phone_window();
     draw_toasts();
     draw_mark_popup();
     feedback_share_tick();

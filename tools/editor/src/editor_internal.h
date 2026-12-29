@@ -104,7 +104,8 @@
 #include "perf_model.h"
 #include "device_call.h"
 #include "devices_model.h"
-#include "export_job.h"
+#include "devices_panel.h"
+#include "export_panel.h"
 #include "fa/tooling/live_host.h"
 #include "phone_model.h"
 #include "cells_ui.h"
@@ -1911,23 +1912,25 @@ public:
     int trustAutoReopens_ = 0;     // how many times the check reopened a project by itself (the autotest counts them)
     bool trustAutoReopen_ = true;  // the autotest turns it off outside its trust section
 
-    // Export window (export_panel.cpp): one button per platform. Each row is checked with fa::plan_export and a button
-    // runs fa::export_project on a worker thread (export_job.h); the window shows the report it returns.
+    // The Export panel (export_editor.cpp, export_panel.h; File > Export Game..., Panels > Export): one button per
+    // platform. export_model.h checks each row with fa::plan_export on a thread of its own and a button runs
+    // fa::export_project on another (export_job.h); the panel shows the report it returns.
     void open_export_window();
-    void draw_export_window();
-    void poll_export();            // every frame, window open or not: takes a finished export's report
-    void refresh_export_status();  // plan_export for every platform
-    void reset_export_state();     // project switch: waits for a running export, forgets settings and report
+    void declare_export_panel();  // the toolkit panel "export"
+    void update_export_panel();   // after the frame: what it asked for, and its widgets by name
+    void run_export_act();
+    void poll_export();         // every frame, window open or not: takes a finished export's report
+    void reset_export_state();  // project switch: waits for a running export, forgets settings and report
 
-    // Devices panel (devices_panel.cpp; Panels > Devices): project.live and "Run on this device" (devices_model.h).
-    void draw_devices_panel();   // every frame, shown or not: takes a finished run's result
+    // Devices panel (devices_editor.cpp, devices_panel.h; Panels > Devices): project.live, "Run on this device"
+    // (devices_model.h) and "Play on phone", the web server of project.serve_web for the Wi-Fi (phone_model.h).
+    void poll_devices();           // every frame, shown or not: takes a finished run's result and a device's picture
+    void declare_devices_panel();  // the toolkit panel "devices"
+    void update_devices_panel();   // after the frame: what it asked for, what changed, and its widgets by name
+    void run_devices_act();
     void reset_devices_state();  // project switch: cancels what runs and stops project.live
-
-    // Play on Phone window (phone_panel.cpp; File > Play on Phone...): the web server of project.serve_web for the Wi-Fi, its address as
-    // a QR code, what to check when the phone cannot open it. The server itself is web_server() (fa/tooling/serve_web.h).
-    void open_phone_window();
-    void draw_phone_window();
-    void poll_phone();  // every frame: takes a finished start's error
+    void open_phone_window();    // File > Play on Phone...: the Devices panel at its phone part
+    void poll_phone();           // every frame: takes a finished start's error
     void
     reset_phone_state();  // project switch: asks for the server of the project that closes to stop (on the helper thread)
     // Play > Let the AI Play (reports_editor.cpp, auto_play_job.h): play.auto in a child process on a worker thread. Its
@@ -1970,7 +1973,7 @@ public:
                                             bool projectFile);
 
     // The platform pages of the Settings window (settings_platform_editor.cpp; File > Platform Settings..., the Export
-    // window's Settings... buttons): the game icon and what each platform's export needs, as a working copy that Save
+    // panel's Settings... buttons): the game icon and what each platform's export needs, as a working copy that Save
     // writes with fa::save_export_settings (platform_settings.h has the logic).
     void open_platform_settings(SettingsTab tab = SettingsTab::General);
     bool platform_settings_shown() const;
@@ -1987,12 +1990,11 @@ public:
     void reset_platform_settings_state();                  // project switch: forgets the working copy
     void request_close_platform_settings();                // closes now, or asks first when there are unsaved changes
     void set_windows_format(
-        const std::string& format);  // the Export window's Windows format combo: saves export.windows.format
-    void
-    set_android_format(const std::string& format);  // the Export window's format combo: saves export.android.format
+        const std::string& format);  // the Export panel's Windows format menu: saves export.windows.format
+    void set_android_format(const std::string& format);  // the Export panel's format menu: saves export.android.format
 
     // The page "Set up this computer" of the Settings window (setup_panel.cpp; File > Set Up This Computer..., the
-    // "Set up" buttons of the Export window and the platform pages): the components fa::setup_status looks at and
+    // "Set up" buttons of the Export panel and the platform pages): the components fa::setup_status looks at and
     // fa::setup_install on a worker thread (setup_job.h has the logic). Nothing is installed without a click; the
     // Android SDK license is shown first.
     void open_setup_window();
@@ -2003,9 +2005,6 @@ public:
     void poll_setup();     // every frame: takes a finished install, status and license text in; keeps the status fresh
     // Runs `action` (the Android SDK license dialog first when the license is not accepted yet) and shows the Set up this computer page.
     void request_setup(const SetupAction& action);
-    // The "Set up" buttons of `platform`'s row (Export window, Platform settings tabs); idPrefix names them for the autotest.
-    // `explain`: say why the row is not ready above them (the tabs do not show the row's own error).
-    void draw_setup_buttons(const std::string& platform, const char* idPrefix, bool explain = false);
     SetupContext
     make_setup_context();  // the real downloader and process runner, the editor's shared Android listing cache
     void start_setup_install(const SetupAction& action, bool acceptLicenses);
@@ -2534,16 +2533,11 @@ public:
     std::vector<ReviewAnnounce> reviewInbox_;
     bool autoPlayPictures_ = true;
 
-    // Export window
-    bool showExport_ = false, exportFocus_ = false, exportScroll_ = false;
-    ExportSettings exportSettings_;
-    std::vector<ExportStatus> exportStatus_;  // one per export_targets() entry, refreshed every few seconds while shown
-    double exportChecked_ = -100;
-    std::uint64_t exportSeen_ = 0;
-    ExportJob exportJob_;
-    std::optional<ExportOutcome> exportLast_;  // the last export's report (or error), shown under the buttons
-    ProjectExportSettings exportSaved_;  // what factoria.json says now (the Android row's format), read with the rows
-    std::string exportSavedError_;       // why it could not be read ("" = fine)
+    // Export panel (export_editor.cpp)
+    bool showExport_ = false;
+    ExportModel export_;
+    ExportPanel exportPanel_;
+    std::uint64_t exportSeen_ = 0;  // files_revision() at the last look
 
     // Devices panel
     bool showDevices_ = false, devicesLan_ = false;
@@ -2551,14 +2545,19 @@ public:
     DeviceConsoleCalls deviceConsole_;          // the Console's commands that wait for a device
     std::optional<DeployOutcome> devicesLast_;  // the last "Run on this device", shown under the lists
 
-    // Play on Phone window
-    bool showPhone_ = false, phoneFocus_ = false;
+    DevicesPanel devicesPanel_;
+    // What the panel draws, read again when the model says it changed.
+    Json devicesStatus_ = Json::object(), devicesAttached_ = Json::object();
+    std::vector<std::string> devicesLines_;
+    std::uint64_t devicesRead_ = 0, devicesLinesRead_ = 0;
+    double devicesLinesAt_ = 0.0;  // time_ of the last read of the lines
+    std::string devicesSeen_;      // what the panel was last built from, but for the models' revisions
+
+    // Play on phone, a part of the Devices panel
     PhoneSession phone_;
     bool phoneStopPending_ = false;  // a project switch asked for the server to stop; poll_phone() starts the stop job
     std::string phoneError_, phoneHint_;  // why the last Start did not start the server
-    std::string phoneQrUrl_;              // the address phoneQr_ was made for
-    std::optional<QrCode> phoneQr_;
-    int phoneUrlIndex_ = 0;  // which LAN address the code shows
+    std::size_t phoneUrlIndex_ = 0;       // which LAN address the code shows
     std::string
         phonePlayer_;  // ServeWebOptions::playerBinary ("" = the installed web player); the autotest sets a stand-in
     bool phoneAllowMismatch_ =
@@ -3259,7 +3258,7 @@ inline void first_floating_window(ImVec2 pos, ImVec2 wanted) {
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + x, vp->WorkPos.y + y), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(size, ImGuiCond_FirstUseEver);
 }
-// Status colours of the Export window and the platform pages.
+// Status colours of the platform pages.
 inline const ImVec4 kStatusReady(0.5f, 0.9f, 0.55f, 1), kStatusFailed(1, 0.45f, 0.4f, 1),
     kStatusWarn(1, 0.8f, 0.35f, 1);
 inline const ImVec4 kProjectBlue(0.55f, 0.75f, 1.0f, 1.0f);  // "This project" in the rows of a level's settings

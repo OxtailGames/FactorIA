@@ -646,14 +646,14 @@ void Editor::at_section_G(AtScript& at) {
 
 void Editor::at_section_H(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // ------------------------------------------------- H. Export window: a button per platform, then the export's report
+    // ------------------------------------------------- H. Export panel: a button per platform, then the export's report
     // Export Game in the menu bar opens it. Every platform's row says what an export there writes, or why it cannot run here
     // (another OS's desktop player is not in this build tree). This machine's platform is exported for real, with the
     // factoria_player of the build tree, on the export's worker thread; the report shows the folder and the next steps.
     const std::string host = normalize_export_platform("");
     auto host_status = [this, host]() -> const ExportStatus* {
-        for (size_t i = 0; i < export_targets().size() && i < exportStatus_.size(); ++i)
-            if (host == export_targets()[i].platform) return &exportStatus_[i];
+        for (size_t i = 0; i < export_targets().size() && i < export_.found.rows.size(); ++i)
+            if (host == export_targets()[i].platform) return &export_.found.rows[i];
         return nullptr;
     };
     step(2, [this] {
@@ -662,12 +662,20 @@ void Editor::at_section_H(AtScript& at) {
         at_check(at_visible("menu:version"), "the menu bar shows the engine version at its right end");
     });
     click("menu:export");
+    auto checked = [this] {
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return !export_.found.rows.empty() && !export_.checking(); };
+    };
+    step(4, [this] {
+        at_check(showExport_ && shell_->shown("export"), "the Export Game item of the menu bar opens the Export panel");
+        shell_->layout().maximize("export");  // every platform in view, however small the display is
+    });
+    step(2, checked);
     step(4, [this, host_status] {
-        at_check(showExport_, "the Export Game item of the menu bar opens the Export window");
-        at_check(exportStatus_.size() == export_targets().size(), "the Export window checked every platform");
-        for (size_t i = 0; i < exportStatus_.size() && i < export_targets().size(); ++i) {
+        at_check(export_.found.rows.size() == export_targets().size(), "the Export panel checked every platform");
+        for (size_t i = 0; i < export_.found.rows.size() && i < export_targets().size(); ++i) {
             const ExportTarget& t = export_targets()[i];
-            const ExportStatus& st = exportStatus_[i];
+            const ExportStatus& st = export_.found.rows[i];
             if (st.ready) continue;
             at_check(!st.error.empty() && !st.hint.empty(),
                      std::string(t.label) + " is not ready and says why and how to fix it");
@@ -682,20 +690,22 @@ void Editor::at_section_H(AtScript& at) {
                              "): exporting with a stand-in player");
             const std::string fake = atOutDir_ + "/stand-in-player/factoria_player";
             write_file(fake, "#!/bin/sh\nexit 0\n");
-            exportSettings_.players[normalize_export_platform("")] = fake;
-            exportChecked_ = -100;
+            export_.settings.players[normalize_export_platform("")] = fake;
+            export_.invalidate();
         }
     });
+    step(2, checked);
     snap("editor_export_window.png");
-    click("export:" + host);
+    scroll_to("exp:" + host, "Export", 6);
+    click("exp:" + host);
     step(1, [this] {
         atWaitCount_ = 0;
-        atWaitUntil_ = [this] { return !exportJob_.running() && exportLast_.has_value(); };
+        atWaitUntil_ = [this] { return !export_.job.running() && export_.last.has_value(); };
     });
-    step(2, [this, host] {
-        at_check(exportLast_.has_value(), "pressing this machine's Export button runs an export that finishes");
-        if (!exportLast_) return;
-        const ExportOutcome& o = *exportLast_;
+    step(4, [this, host] {
+        at_check(export_.last.has_value(), "pressing this machine's Export button runs an export that finishes");
+        if (!export_.last) return;
+        const ExportOutcome& o = *export_.last;
         at_check(o.ok && o.platform == host, "the " + host + " export succeeded (" + o.error + " " + o.hint + ")");
         if (!o.ok) return;
         std::error_code ec;
@@ -706,19 +716,24 @@ void Editor::at_section_H(AtScript& at) {
         at_check(stdfs::exists(out / o.report.notices),
                  "the license notices are where the report says (" + o.report.notices + ")");
         at_check(!o.report.nextSteps.empty(), "the report lists the next steps");
-        at_check(at_visible("export:reveal"), std::string("the report offers Show in ") + file_manager_name());
+        at_check(at_visible("exp:reveal"), std::string("the report offers Show in ") + file_manager_name());
+        at_check(o.bytes > 0 && export_report_text(o).find("Size: ") != std::string::npos,
+                 "the report says how big the export is");
         at_check(export_report_text(o).find(o.report.outputDir) != std::string::npos,
                  "Copy report includes the output folder");
     });
     snap("editor_export_report.png");
-    step(2, [this] { showExport_ = false; });
+    step(2, [this] {
+        shell_->layout().restore();
+        showExport_ = false;
+    });
 }
 
 void Editor::at_section_I(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     // ------------------------------------------------- I. Platform pages of the Settings window
-    // Opened from the Settings... button of the Android row in the Export window, then through the pages. Edits make it dirty,
-    // the Export window's format menu keeps working next to pending edits, Save writes factoria.json (and only that: this
+    // Opened from the Settings... button of the Android row in the Export panel, then through the pages. Edits make it dirty,
+    // the Export panel's format menu keeps working next to pending edits, Save writes factoria.json (and only that: this
     // computer's file is untouched), closing with unsaved changes asks, and File > Platform Settings... opens it again.
     // This computer's settings live in a scratch file (FACTORIA_EXPORT_CONFIG, set by on_init): never the user's own.
     const std::string machineFile = machine_export_config_path();
@@ -738,14 +753,17 @@ void Editor::at_section_I(AtScript& at) {
         at_check(save_png(icon, project_file("assets/icon.png")).ok(), "a game icon was written to assets/icon.png");
     });
     click("menu:export");
-    step(4, [this] {
-        at_check(at_visible("export:settings:android"),
-                 "the Export window has a Settings... button on the Android row");
+    step(1, [this] {
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return !export_.found.rows.empty() && !export_.checking(); };
     });
-    // On a smaller screen (the macOS runner's 1024x642) the Android row can be out of view: above it after section H (the
-    // window stays scrolled down to the report it showed), below it when this section runs alone. Scroll to it.
-    scroll_until("export:settings:android", 6, Vec2{700, 400}, 560);
-    click("export:settings:android");
+    step(4, [this] {
+        at_check(at_visible("exp:settings:android"), "the Export panel has a Settings... button on the Android row");
+    });
+    // The Android row can be out of view: above it after section H (the panel stays scrolled down to the report it
+    // showed), below it when this section runs alone. Scroll to it.
+    scroll_to("exp:settings:android", "Export");
+    click("exp:settings:android");
     step(4, [this] {
         at_check(platform_settings_shown(), "the Android row's Settings... button opens the Settings window");
         at_check(settings_->window.page() == "android", "...on the Android page");
@@ -795,12 +813,12 @@ void Editor::at_section_I(AtScript& at) {
     step(4, [this] { at_check(settings_->window.page() == "windows", "clicking Windows in the page list shows it"); });
     snap("editor_platform_windows.png");
 
-    // The Export window's format menu, with edits pending here: the format is saved at once and the working copy follows.
+    // The Export panel's format menu, with edits pending here: the format is saved at once and the working copy follows.
     step(2, [this] {
         set_android_format("aab");
         auto saved = load_export_settings(projectDir_);
         at_check(saved.ok() && saved->android.format == "aab",
-                 "the Export window's format menu saves export.android.format in factoria.json");
+                 "the Export panel's format menu saves export.android.format in factoria.json");
         at_check(saved.ok() && saved->android.versionCode == 0, "...and nothing else of the pending edits");
         at_check(platformSettings_.project.android.format == "aab" &&
                      platformSettings_.project.android.versionCode == 12,
@@ -814,7 +832,7 @@ void Editor::at_section_I(AtScript& at) {
         set_windows_format("msix");
         auto saved = load_export_settings(projectDir_);
         at_check(saved.ok() && saved->windows.format == "msix",
-                 "the Export window's Windows format menu saves export.windows.format in factoria.json");
+                 "the Export panel's Windows format menu saves export.windows.format in factoria.json");
         at_check(saved.ok() && saved->android.versionCode == 0, "...and nothing else of the pending edits");
         at_check(platformSettings_.project.windows.format == "msix" &&
                      platformSettings_.project.android.versionCode == 12,
@@ -887,7 +905,7 @@ void Editor::at_section_I(AtScript& at) {
 void Editor::at_section_J(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     // ------------------------------------------------- J. Set Up This Computer
-    // File > Set Up This Computer... lists the five components; the Export window and the Platform settings tabs offer the
+    // File > Set Up This Computer... lists the five components; the Export panel and the Platform settings tabs offer the
     // "Set up" button that fixes a row; the Android SDK license dialog only lets "I accept" through after its checkbox.
     // The editor's setup context in the autotest (on_init) can neither download nor run a program, and its FACTORIA_HOME is a
     // folder of the autotest's own: no step here can install anything, and none presses "I accept".
@@ -918,33 +936,35 @@ void Editor::at_section_J(AtScript& at) {
         add("xcode", "Xcode (iOS export)", "Xcode is not installed.", 0);
         setupStatus_.set(st, time_ + 100000.0);  // far in the future: the window's own refresh leaves it alone
         setupRefreshAgain_ = false;
-        exportStatus_.assign(export_targets().size(), ExportStatus{});
-        for (size_t i = 0; i < exportStatus_.size(); ++i) {
+        ExportCheck injected;
+        injected.rows.resize(export_targets().size());
+        for (size_t i = 0; i < injected.rows.size(); ++i) {
             const std::string platform = export_targets()[i].platform;
-            exportStatus_[i].ready = true;
-            exportStatus_[i].hint = "injected-autotest";
+            injected.rows[i].ready = true;
+            injected.rows[i].hint = "injected-autotest";
             if (platform == otherOs) {
-                exportStatus_[i].ready = false;
-                exportStatus_[i].error =
+                injected.rows[i].ready = false;
+                injected.rows[i].error =
                     "export: cannot export for " + platform + " without a player binary built for " + platform;
             } else if (platform == "android") {
-                exportStatus_[i].ready = false;
-                exportStatus_[i].error =
+                injected.rows[i].ready = false;
+                injected.rows[i].error =
                     "export: cannot build the Android app on this computer: No JDK 17 or newer was found.";
             }
         }
-        exportChecked_ = time_ + 100000.0;
-        exportLast_.reset();  // the report of section H would push the rows out of view
+        export_.inject(injected, time_ + 100000.0);  // far in the future: the panel's own look leaves it alone
+        export_.last.reset();                        // the report of section H would push the rows out of view
         // The platform pages read their own rows aside: the same answers there.
         settings_dock().rowsJob.cancel();
-        settings_dock().rows = exportStatus_;
+        settings_dock().rows = export_.found.rows;
         settings_dock().rowsStale = false;
     };
     auto action_labels = [this](const std::string& platform) {
         std::vector<std::string> out;
-        for (size_t i = 0; i < export_targets().size() && i < exportStatus_.size(); ++i)
+        for (size_t i = 0; i < export_targets().size() && i < export_.found.rows.size(); ++i)
             if (platform == export_targets()[i].platform)
-                for (const SetupAction& a : setup_actions_for_row(platform, exportStatus_[i], setupStatus_.status()))
+                for (const SetupAction& a :
+                     setup_actions_for_row(platform, export_.found.rows[i], setupStatus_.status()))
                     out.push_back(a.label);
         return out;
     };
@@ -990,36 +1010,37 @@ void Editor::at_section_J(AtScript& at) {
     snap("editor_setup_window.png");
     step(2, [this] { showSettings_ = false; });
 
-    // The Export window: the "Set up" button that fixes each row that is not ready.
+    // The Export panel: the "Set up" button that fixes each row that is not ready.
     step(2, [this, inject_setup] {
-        inject_setup();
         showExport_ = true;
-        exportFocus_ = true;
+        open_panel("export");
+        shell_->layout().maximize("export");
+        inject_setup();
     });
     step(4, [this, otherOs, ownOs, action_labels] {
-        at_check(at_visible("setup:export:android:android"),
+        at_check(at_visible("exp:setup:android:android"),
                  "the Android row that cannot find a JDK and SDK has a Set up button");
         at_check(action_labels("android") == std::vector<std::string>{"Install Android build tools"},
                  "...Install Android build tools");
         const std::string os = otherOs == "macos" ? "macOS" : (otherOs == "windows" ? "Windows" : "Linux");
-        at_check(at_visible("setup:export:" + otherOs + ":players-" + otherOs),
+        at_check(at_visible("exp:setup:" + otherOs + ":players-" + otherOs),
                  "the row that needs another OS's player has a Set up button");
         at_check(action_labels(otherOs) == std::vector<std::string>{"Download " + os + " player"},
                  "...Download " + os + " player");
-        at_check(at_visible("setup:export:ios:cmake") && at_visible("setup:export:ios:xcode"),
+        at_check(at_visible("exp:setup:ios:cmake") && at_visible("exp:setup:ios:xcode"),
                  "the iOS row, ready, still offers CMake and Xcode");
         at_check((action_labels("ios") == std::vector<std::string>{"Install CMake", "Open App Store (Xcode)"}),
                  "...Install CMake and Open App Store (Xcode)");
-        at_check(!at_visible("setup:export:" + ownOs + ":players-" + ownOs),
-                 "a row that is ready has no download button");
-        at_check(at_enabled("setup:export:android:android") && at_enabled("setup:export:ios:cmake"),
+        at_check(!at_visible("exp:setup:" + ownOs + ":players-" + ownOs), "a row that is ready has no download button");
+        at_check(at_enabled("exp:setup:android:android") && at_enabled("exp:setup:ios:cmake"),
                  "the Set up buttons can be pressed");
     });
     snap("editor_setup_export.png");
 
     // Pressing one runs the setup in the editor (here it can only fail, the autotest has no network) and shows its report.
-    scroll_until("setup:export:" + otherOs + ":players-" + otherOs, 6, Vec2{700, 400}, 500);
-    click("setup:export:" + otherOs + ":players-" + otherOs);
+    scroll_to("exp:setup:" + otherOs + ":players-" + otherOs, "Export", 6);
+    click("exp:setup:" + otherOs + ":players-" + otherOs);
+    step(2, [this] { shell_->layout().restore(); });
     step(1, [this] {
         atWaitCount_ = 0;
         atWaitUntil_ = [this] { return !setupJob_.running() && setupLast_.has_value(); };
@@ -1041,19 +1062,23 @@ void Editor::at_section_J(AtScript& at) {
                      setupLast_->options.platforms == std::vector<std::string>{otherOs},
                  "...it was the player of that platform");
         at_check(setupStatus_.status().host != "injected-autotest", "when it finished the status was read again");
-        at_check(!showExport_ && exportChecked_ < 0.0,
-                 "the Set Up page took the Export window's place, and its rows are marked to be read again");
+        at_check(showExport_, "opening the Set Up page leaves the Export panel open");
+        at_check(export_.checkedAt <= time_, "...and its rows are read again, not the injected ones");
         at_check(at_visible("setup:copy-report"), "the window shows the report with Copy report");
     });
     snap("editor_setup_failed.png");
     step(2, [this] {
         showSettings_ = false;
         showExport_ = true;
-        exportFocus_ = true;
+        open_panel("export");
+    });
+    step(1, [this] {
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return !export_.found.rows.empty() && !export_.checking(); };
     });
     step(4, [this] {
-        bool rechecked = !exportStatus_.empty();
-        for (const ExportStatus& st : exportStatus_) rechecked = rechecked && st.hint != "injected-autotest";
+        bool rechecked = !export_.found.rows.empty();
+        for (const ExportStatus& st : export_.found.rows) rechecked = rechecked && st.hint != "injected-autotest";
         at_check(rechecked, "...and so were the Export rows");
         showExport_ = false;
     });
@@ -1064,11 +1089,11 @@ void Editor::at_section_J(AtScript& at) {
         setupLicense_.reset();
         setupLast_.reset();
         showExport_ = true;
-        exportFocus_ = true;
+        open_panel("export");
     });
     step(3, [] {});
-    scroll_until("setup:export:android:android", -6, Vec2{700, 400}, 560);
-    click("setup:export:android:android");
+    scroll_to("exp:setup:android:android", "Export", 6);
+    click("exp:setup:android:android");
     step(1, [this] {
         atWaitCount_ = 0;
         atWaitUntil_ = [this] { return setupLicense_.state() == SetupLicenseLoad::State::Failed; };
@@ -1102,7 +1127,7 @@ void Editor::at_section_J(AtScript& at) {
         lic.text += "The end of the license.";
         setupLicense_.set(SetupLicenseLoad::State::Ready, {lic});
     });
-    click("setup:export:android:android");
+    click("exp:setup:android:android");
     step(4, [this] {
         at_check(setupLicenseOpen_ && at_visible("setup:license-text"),
                  "the license dialog shows the license text in a box of its own");
@@ -1168,7 +1193,8 @@ void Editor::at_section_J(AtScript& at) {
         request_close_platform_settings();
         platformCloseAsk_ = false;
         showSettings_ = false;
-        exportChecked_ = -100;
+        showExport_ = false;
+        export_.invalidate();
         setupRefreshAgain_ = true;  // what the windows show is read from this computer again
     });
 }

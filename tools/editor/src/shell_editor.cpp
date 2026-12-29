@@ -30,10 +30,11 @@ using toolui::operator""_k;
 using toolui::literal_text;
 
 std::array<bool*, kShellPanels> Editor::panel_flags() {
-    return {&showViewport_, &showHierarchy_, &showInspector_, &showConsole_, &showProject_,  &showAi_,
-            &showFeedback_, &showProfiler_,  &showAnimation_, &showImage_,   &showVector_,   &showSound_,
-            &showMusic_,    &showModeler_,   &showParticle_,  &showGraph_,   &showSettings_, &showTimeline_,
-            &showDialogue_, &showTable_,     &showVoxel_,     &showLevel_,   &showReports_,  &showDevices_};
+    return {&showViewport_, &showHierarchy_, &showInspector_, &showConsole_,   &showProject_,
+            &showAi_,       &showFeedback_,  &showProfiler_,  &showAnimation_, &showImage_,
+            &showVector_,   &showSound_,     &showMusic_,     &showModeler_,   &showParticle_,
+            &showGraph_,    &showSettings_,  &showTimeline_,  &showDialogue_,  &showTable_,
+            &showVoxel_,    &showLevel_,     &showReports_,   &showExport_,    &showDevices_};
 }
 
 // What a panel leaves behind when it is closed: a preview, a stroke, a sound. Also run on every frame it stays closed,
@@ -119,6 +120,8 @@ void Editor::build_shell() {
     shell_->set_panel_body("voxel", [this] { declare_voxel_panel(); }, true);
     shell_->set_panel_body("level", [this] { declare_level_panel(); }, true);
     shell_->set_panel_body("feedback", [this] { declare_help_panel(); }, true);
+    shell_->set_panel_body("export", [this] { declare_export_panel(); });
+    shell_->set_panel_body("devices", [this] { declare_devices_panel(); });
     quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())

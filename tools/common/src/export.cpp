@@ -1061,7 +1061,7 @@ Result<MobileSetup> resolve_mobile(const ExportOptions& o, const std::string& pl
             " not found) and no engine "
             "source checkout (the one factoria was built from, '" +
             builtFrom + "', has no " + need + ")",
-        "run `factoria setup players` (the editor: Set up in the Export window) to download the prebuilt players of "
+        "run `factoria setup players` (the editor: Set up in the Export panel) to download the prebuilt players of "
         "this FactorIA version" +
             std::string(android ? "" : " (the iOS ones come from the macOS package)") +
             ", use the FactorIA download from https://github.com/OxtailGames/FactorIA/releases, whose mobile/ folder "
@@ -1275,7 +1275,7 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
             return r.error();
     // A playable ad runs on the small player: its scenes, prefabs and scripts are read against the feature tables
     // (export_playable_features.cpp). The editor's repeated plan (scriptCheckMaxAgeMs) shows the last result while the files are as
-    // they were, so the Export window shows the check before Export; an export always reads them.
+    // they were, so the Export panel shows the check before Export; an export always reads them.
     if (plan.playable)
         if (auto r = check_playable_features_of(p, plan.outParent == p.dir ? plan.outRoot : plan.outParent,
                                                 forExport ? 0 : options.scriptCheckMaxAgeMs, plan.warnings);
@@ -1834,6 +1834,8 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
                    "Windows does not let a program delete or replace a file that is open, and the export replaces that "
                    "folder. "
                    "Nothing was deleted: the previous export is as it was.");
+    // Cancel is looked at between the steps: up to here the previous export is untouched.
+    if (is_cancelled(options.cancel)) return err("export: cancelled: nothing was replaced");
     remove_output(outRoot, kept, ec);
     if (ec) {
         const bool held = fs::is_sharing_violation(ec) && ec != std::errc::permission_denied;
@@ -1875,6 +1877,10 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
         !assetsReady.ok()) {
         remove_output(outRoot, kept, ec);
         return assetsReady.error();
+    }
+    if (is_cancelled(options.cancel)) {
+        remove_output(outRoot, kept, ec);
+        return err("export: cancelled: the half-written export was deleted");
     }
 
     // The storage secret goes into the player slot of a protected release export, so the factoria.json that ships has none.
@@ -1931,6 +1937,7 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     } else {
         r = export_desktop(options, p, platform, plan.player, plan.vulkanPlayer, outRoot, files, plan.icon, report);
     }
+    if (r.ok() && is_cancelled(options.cancel)) r = err("export: cancelled: the half-written export was deleted");
     if (r.ok()) r = write_notices(p, platform, outRoot, report);  // before the build: the APK carries the notices
     if (r.ok()) r = write_ai_disclosure(p, projectFiles, outRoot, report);
     if (r.ok() && platform == "web" && !options.singleFile)
