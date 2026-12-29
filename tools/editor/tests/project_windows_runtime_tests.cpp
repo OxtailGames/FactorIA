@@ -4,6 +4,8 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <filesystem>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -11,6 +13,7 @@
 
 #include "../src/project_windows_runtime.h"
 #include "fa/core/fs.h"
+#include "fa/core/hash.h"
 
 using fa::Json;
 using fa::editor::scan_window_head;
@@ -440,6 +443,112 @@ export default {
         // The destructor waits 100 ms at most; the margin is the scheduler's on a loaded machine.
         CHECK(std::chrono::steady_clock::now() - from < std::chrono::seconds(1));
         commands.release();
+    }
+}
+
+TEST_CASE("project windows: an import does not leave the project through a link, and a pinned one holds its text") {
+    const auto made = fa::fs::make_temp_dir("fa_window_links");
+    REQUIRE(made.ok());
+    const std::filesystem::path base = made.value(), root = base / "project";
+    std::filesystem::create_directories(root / "tools" / "windows");
+    REQUIRE(fa::fs::write_text(fa::fs::path_to_utf8(base / "outside.js"), "export const word = 'outside';").ok());
+    REQUIRE(fa::fs::write_text(fa::fs::path_to_utf8(root / "tools" / "windows" / "lib.js"),
+                               "export const word = 'inside';")
+                .ok());
+    const char* text = "import { word } from './lib.js';\n"
+                       "export default { view() { return { kind: 'text', id: 't', props: { text: word } }; } };";
+    const auto run = [&](std::shared_ptr<const std::map<std::string, std::string>> modules) {
+        Commands commands;
+        WindowSource s = source(text);
+        s.root = root;
+        s.modules = std::move(modules);
+        WindowRuntime runtime(std::move(s), nullptr, commands.fn(), {}, nullptr);
+        REQUIRE(runtime.wait_idle(30));
+        return runtime.state();
+    };
+    using Modules = std::map<std::string, std::string>;
+    const auto pin = [](const std::string& content) {
+        return std::make_shared<const Modules>(Modules{{"tools/windows/lib.js", fa::sha256_hex(content)}});
+    };
+    CHECK(prop_of(run(pin("export const word = 'inside';")), "t", "text") == "inside");
+    for (const auto& modules : {pin("export const word = 'other';"), std::make_shared<const Modules>()}) {
+        const WindowState s = run(modules);
+        REQUIRE(s.fault);
+        CHECK(s.fault->message.find("not as it was") != std::string::npos);
+    }
+
+    std::error_code ec;
+    std::filesystem::remove(root / "tools" / "windows" / "lib.js", ec);
+    std::filesystem::create_symlink(base / "outside.js", root / "tools" / "windows" / "lib.js", ec);
+    if (!ec) {  // not every Windows account may make a link
+        const WindowState s = run(nullptr);
+        REQUIRE(s.fault);
+        CHECK(s.fault->message.find("leads out of the project") != std::string::npos);
+    }
+    std::filesystem::remove_all(base, ec);
+}
+
+namespace {
+
+constexpr const char* kQueued = R"js(
+export default {
+  view() { return { kind: "column", id: "root", children: [
+    { kind: "button", id: "hold", name: "Hold" }, { kind: "button", id: "tap", name: "Tap" },
+    { kind: "textField", id: "note", name: "Note", props: { value: "" } } ] }; },
+  on: {
+    hold(ev, ctx) { ctx.call("wait", {}); },
+    tap(ev, ctx) { ctx.call("tap", {}); },
+    note(ev, ctx) { if (ev.event === "commit") { ctx.call("wait", {}); ctx.call("noted", { v: ev.value }); } },
+  },
+};
+)js";
+
+WindowEvent event_of(const char* path, const char* event, Json value = nullptr) {
+    return WindowEvent{path, event, std::move(value), false, nullptr};
+}
+
+std::vector<std::string> names_of(Commands& commands) {
+    const std::lock_guard lock(commands.mutex);
+    std::vector<std::string> names;
+    for (const auto& [name, args] : commands.calls) names.push_back(name);
+    return names;
+}
+
+}  // namespace
+
+TEST_CASE("project windows: a commit waits however full the queue is") {
+    WindowLimits limits;
+    limits.queued = 2;
+    Window w(kQueued, limits);
+    w.runtime.send(event_of("root/hold", "click"));
+    REQUIRE(w.commands.wait_waiting());
+    for (int i = 0; i < 4; ++i) w.runtime.send(event_of("root/tap", "click"));
+    w.runtime.send(event_of("root/note", "commit", "kept"));
+    w.commands.release();
+    REQUIRE(w.runtime.wait_idle(30));
+    CHECK(names_of(w.commands) == std::vector<std::string>{"wait", "tap", "tap", "wait", "noted"});
+}
+
+TEST_CASE("project windows: of what waited a reload keeps the commits, and a commit that runs is let finish") {
+    {
+        Window w(kQueued);
+        w.runtime.send(event_of("root/hold", "click"));
+        REQUIRE(w.commands.wait_waiting());
+        w.runtime.send(event_of("root/tap", "click"));
+        w.runtime.send(event_of("root/note", "commit", "kept"));
+        w.runtime.reload(source(kQueued), nullptr);  // ends what runs, a click, while both still wait
+        w.commands.release();
+        REQUIRE(w.runtime.wait_idle(30));
+        CHECK(names_of(w.commands) == std::vector<std::string>{"wait", "wait", "noted"});
+    }
+    {
+        Window w(kQueued);
+        w.runtime.send(event_of("root/note", "commit", "running"));
+        REQUIRE(w.commands.wait_waiting());
+        w.runtime.reload(source(kQueued), nullptr);
+        w.commands.release();
+        REQUIRE(w.runtime.wait_idle(30));
+        CHECK(names_of(w.commands) == std::vector<std::string>{"wait", "noted"});
     }
 }
 

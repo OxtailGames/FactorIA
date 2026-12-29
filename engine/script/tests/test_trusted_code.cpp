@@ -130,6 +130,19 @@ TEST_CASE("project trust: no host answer means not trusted") {
     CHECK(ran == 0);
 }
 
+TEST_CASE("project trust: a window of the project is no tool, however its folder is written") {
+    TestHost h("trust_windows");
+    h.projectIsTrusted = false;
+    h.file("tools/Windows/notes.js",
+           "globalThis.WINDOW_TOP = 1;\n"
+           "export default { title: 'Notes', capabilities: ['read'], view() { return { kind: 'column' }; } };");
+    REQUIRE(h.start());
+    auto r = h.scripts.eval("typeof globalThis.WINDOW_TOP");
+    REQUIRE(r.ok());
+    CHECK(r->get<std::string>() == "undefined");  // not evaluated as a tool
+    CHECK(h.scripts.skipped_tools().empty());
+}
+
 TEST_CASE("project trust: an untrusted project's wide tool is not evaluated, a narrow one loads") {
     TestHost h("trust_tools");
     h.projectIsTrusted = false;

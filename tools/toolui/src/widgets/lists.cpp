@@ -1284,11 +1284,14 @@ void declare_list(DataNode& node) {
     if (total) {
         const std::size_t first = std::min(number("first").value_or(0), *total);
         if (refilled || held.range.total != *total || held.range.first != first || !held.range.held) {
+            // Rows from where the last request began, of the same list, are its answer: one with fewer rows than were
+            // asked is all there is, and asking again would bring the same for ever. Any other rows start anew.
+            const bool answer = held.range.held && held.range.total == *total && first == held.askedFirst;
             held.range.held = &held.model;
             held.range.total = *total;
             held.range.first = first;
             held.range.changed();
-            held.askedCount = 0;  // new rows came: what is still missing is asked for again
+            if (!answer) held.askedCount = 0;
         }
     }
     const std::string value = widget::text_prop(node.props, "value");

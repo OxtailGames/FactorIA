@@ -772,6 +772,8 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
         CHECK_FALSE(agent_node_access(node, {}, true, false).person);
         CHECK(agent_node_access(node, {}, true, true).person);
     }
+    // Allowing what a changed window asks for is the person's.
+    CHECK(agent_node_access("editor/dock/panel/window.coins/area/allow/yes", {}, true, false).person);
     // What the Animation panel writes over is the person's to decide.
     for (const char* id : {"generate/body/overwrite", "generate/body/generate-replace", "autorig/body/overwrite",
                            "autorig/body/create-replace"}) {

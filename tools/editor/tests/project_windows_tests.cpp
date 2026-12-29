@@ -13,12 +13,15 @@
 #include <thread>
 #include <vector>
 
+#include "ai_runs.h"
 #include "editor_internal.h"
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/project_trust.h"
+#include "fa/tooling/tooling.h"
 #include "fa_test_paths.h"
+#include "settings_dock.h"
 
 using namespace fa;
 using namespace fa::editor;
@@ -46,6 +49,7 @@ struct Rig {
     std::unique_ptr<Editor> ed;
     ImGuiContext* imgui = nullptr;
     double clock = 1.0;
+    bool pump = true;  // false: what a window asks for stays queued
 
     explicit Rig(const std::vector<std::pair<std::string, std::string>>& windows, bool trusted = true) {
         dir = stdfs::temp_directory_path() / ("fa_windows_" + std::to_string(std::random_device{}()));
@@ -67,6 +71,7 @@ struct Rig {
         REQUIRE_MESSAGE(ed->engine_->init(c, nullptr, &err), err);
         register_fs_commands(ed->engine_->commands(), dir.generic_string());
         ed->projectDir_ = dir.generic_string();
+        ed->sync_scene_path();  // the open scene is the one the editor started with: no command switched it
         if (trusted) {
             REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());
             ed->trustVerifiedDir_ = ed->projectDir_;
@@ -75,6 +80,7 @@ struct Rig {
         start();
     }
     ~Rig() {
+        ed->aiRuns_.clear();
         ed->projectWindows_.reset();
         ed->shell_.reset();
         ed->engine_->shutdown();
@@ -101,6 +107,7 @@ struct Rig {
 
     void frame() {
         ed->wakes_.begin_frame(ed->time_ += 1.0 / 60.0);
+        if (ed->filesMove_) ed->poll_files_move();
         auto flags = ed->panel_flags();
         ed->shell_->sync(flags);
         ed->projectWindows_->frame();
@@ -108,7 +115,39 @@ struct Rig {
         ed->shell_->declare_dock();
         ed->shell_->end(flags);
         ed->projectWindows_->events();
+        if (pump) run_commands();
+    }
+    void run_commands() {
         ed->queue_.pump([this](const std::string& name, const Json& args) { return ed->run_queued(name, args); }, 10.0);
+    }
+    // Until a window's command waits to be run. The bound is far above what the window's thread takes.
+    bool queued() {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (ed->queue_.size() == 0 && std::chrono::steady_clock::now() < end)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return ed->queue_.size() != 0;
+    }
+    // A chat of the assistant whose run goes on.
+    void agent(const std::string& chat) {
+        ed->aiRuns_.push_back(std::make_unique<AiRun>(chat));
+        ed->aiRuns_.back()->running = true;
+        ed->aiTouch_.begin(chat);
+    }
+    // A press by that chat's agent; what it starts is run after it, as in the editor.
+    void agent_press(const std::string& chat, const std::string& end) {
+        pump = false;
+        ed->agent_held(capability_sets::agent(), chat, [&] { press(end); });
+        pump = true;
+    }
+    // What the node holds, as text.
+    std::string value_of(const std::string& end) {
+        const toolui::Node* n = node(end);
+        return n && n->value.is_string() ? n->value.get<std::string>() : std::string("(none)");
+    }
+    // Whether the window may now do what needs `capability`, asked as one of its own commands would.
+    bool may(const std::string& id, Capability capability) {
+        const ProjectWindows::Admitted admitted = windows().admit("window:1000000:0:0:" + id);
+        return !admitted.refused && admitted.caps.has(capability);
     }
     // Frames until no file is being looked at and no window has anything left to run. The wait for the threads is bounded
     // far above what they take.
@@ -452,9 +491,271 @@ TEST_CASE("project windows in the editor: the window of docs/PROJECT_WINDOWS.md 
     CHECK(r.ed->undo_depth() == 0);
 }
 
-// What the frame's start makes of it (Editor::build_shell) needs a project: the start screen has no windows and the
-// list of panels none of them.
-TEST_CASE("project windows in the editor: on the start screen there are none") {
+// The start screen with its own frame: the shell it builds, its settings window and its search.
+TEST_CASE("project windows in the editor: on the start screen there are none, and nothing lists one") {
     Editor ed{EditorOptions{}};
+    ImGuiContext* imgui = ImGui::CreateContext();
+    ed.autotest_ = true;  // never the person's own files
+    const auto frame = [&] {
+        ed.wakes_.begin_frame(ed.time_ += 1.0 / 60.0);
+        ed.welcome_settings_step(1600, 1000, 1.0f, 0.0f);
+    };
+    ed.welcomeAsk_ = true;
+    ed.open_welcome_settings();
+    for (int i = 0; i < 3; ++i) frame();
+    REQUIRE(ed.shell_);
     CHECK_FALSE(ed.projectWindows_);
+    for (const QuickFixed& item : ed.quick_fixed()) CHECK_FALSE(item.key.starts_with("window."));
+    ed.open_panel("window.notes");  // asked for by name: there is nothing to open
+    frame();
+    CHECK_FALSE(ed.shell_->panels().find("window.notes"));
+    CHECK_FALSE(ed.shell_->layout().contains("window.notes"));
+    ed.setupJob_.wait();
+    ed.shell_.reset();
+    ImGui::DestroyContext(imgui);
+}
+
+namespace {
+
+// A window that asks for more than an agent has by default, or for no more.
+std::string asking(const std::string& title, bool more, const std::string& imports = "") {
+    return imports + "export default { title: '" + title + "', capabilities: ['read', 'state', 'writeProject'" +
+           (more ? ", 'publish'" : "") + "], view() { return { kind: 'text', id: 'root', props: { text: '" + title +
+           "' } }; } };\n";
+}
+
+constexpr const char* kNoter = R"js(
+export default {
+  view() { return { kind: "column", id: "root", children: [
+    { kind: "textField", id: "note", name: "Note", props: { value: "" } } ] }; },
+  on: { note(ev, ctx) {
+    if (ev.event !== "commit") return;
+    try { ctx.call("fs.write", { path: "made/note.txt", content: ev.value }); } catch (refused) {}
+  } },
+};
+)js";
+
+constexpr const char* kMover = R"js(
+export default {
+  view() { return { kind: "button", id: "go", name: "Go" }; },
+  on: { go(ev, ctx) {
+    ctx.call("fs.write", { path: "made/a.txt", content: "one" });
+    ctx.call("assets.move", { from: "made/a.txt", to: "made/c.txt" });
+  } },
+};
+)js";
+
+constexpr const char* kSmaller = R"js(
+export default {
+  view() { return { kind: "button", id: "go", name: "Go" }; },
+  on: { go(ev, ctx) { ctx.call("fs.write", { path: "made/big.txt", content: "small" }); } },
+};
+)js";
+
+}  // namespace
+
+TEST_CASE("project windows in the editor: trust taken back is taken from what a window runs next, and given again") {
+    Rig r({{"maker", kMaker}});
+    r.open("maker");
+    r.pump = false;
+    r.press("/win/root/make");
+    REQUIRE(r.queued());
+    r.ed->settings_dock().trustAct = TrustAct::Forget;
+    r.ed->run_trust_act();
+    r.run_commands();  // what was queued before runs with the rights of now
+    r.pump = true;
+    r.settle();
+    CHECK_FALSE(stdfs::exists(r.dir / "made" / "a.txt"));
+    CHECK(r.x_of_a() == 1.0f);
+    CHECK_FALSE(r.may("maker", Capability::WriteProject));
+    r.ed->trust_grant(TrustMode::Folder);
+    r.settle();
+    CHECK(r.may("maker", Capability::WriteProject));
+    r.click("/win/root/make");
+    CHECK(content(r.dir / "made" / "a.txt") == "two");
+}
+
+TEST_CASE("project windows in the editor: a check that finds the project changed takes the rights too") {
+    Rig r({{"maker", kMaker}}, false);
+    REQUIRE(grant_project_trust(r.dir, TrustMode::Version).ok());
+    r.ed->trustVerifiedDir_ = r.ed->projectDir_;
+    r.reread();
+    r.open("maker");
+    CHECK(r.may("maker", Capability::WriteProject));
+    put(r.dir / "tools" / "added.js", "export default { name: 'added', run() {} };\n");  // a version trust covers tools
+    r.ed->trust_check_start(Editor::TrustCheck::Quiet);
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (r.ed->trustChecking_ && std::chrono::steady_clock::now() < end) {
+        r.ed->trust_check_poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK_FALSE(r.ed->trustChecking_);
+    CHECK(r.ed->trustVerifiedDir_.empty());
+    CHECK_FALSE(r.may("maker", Capability::WriteProject));
+}
+
+TEST_CASE("project windows in the editor: what an agent presses keeps to its run's folders and is in its record") {
+    for (const bool held : {true, false}) {
+        CAPTURE(held);
+        Rig r({{"maker", kMaker}});
+        r.agent("chat-a");
+        r.agent("chat-b");
+        r.open("maker");
+        std::vector<std::string> taken;
+        if (held) REQUIRE_FALSE(r.ed->aiLocks_.acquire("chat-b", {"made/other.txt"}, &taken).has_value());
+        r.agent_press("chat-a", "/win/root/make");
+        r.settle();
+        if (held) {
+            CHECK_FALSE(stdfs::exists(r.dir / "made" / "a.txt"));
+            CHECK(r.x_of_a() == 1.0f);
+        } else {
+            CHECK(content(r.dir / "made" / "a.txt") == "two");
+            CHECK(r.ed->aiTouch_.touched("chat-a").count("made/a.txt") == 1);
+            CHECK(r.ed->aiTouch_.touched("chat-b").empty());
+            CHECK(r.ed->aiLocks_.holder("made") == "chat-a");
+        }
+    }
+}
+
+TEST_CASE("project windows in the editor: what an agent pressed is refused once its run ended") {
+    Rig r({{"maker", kMaker}});
+    r.agent("chat-a");
+    r.open("maker");
+    r.agent_press("chat-a", "/win/root/make");
+    REQUIRE(r.queued());
+    r.ed->aiRuns_.back()->running = false;
+    r.settle();
+    CHECK_FALSE(stdfs::exists(r.dir / "made" / "a.txt"));
+    CHECK(r.x_of_a() == 1.0f);
+}
+
+TEST_CASE("project windows in the editor: what an agent typed keeps its rights when the person ends the edit") {
+    Rig r({{"noter", kNoter}});
+    r.agent("chat-a");
+    r.agent("chat-b");
+    std::vector<std::string> taken;
+    REQUIRE_FALSE(r.ed->aiLocks_.acquire("chat-b", {"made/other.txt"}, &taken).has_value());
+    r.open("noter");
+    r.click("/win/root/note");  // the person puts the keyboard there
+    r.ed->agent_held(capability_sets::agent(), "chat-a", [&] { r.send(InputEvent::typed("x", r.clock)); });
+    r.send(InputEvent::key_down(toolui::UiKey::Enter, 0, r.clock));
+    r.settle();
+    CHECK_FALSE(stdfs::exists(r.dir / "made" / "note.txt"));
+
+    // The person's own words are the person's.
+    r.click("/win/root/note");
+    r.send(InputEvent::typed("y", r.clock));
+    r.send(InputEvent::key_down(toolui::UiKey::Enter, 0, r.clock));
+    r.settle();
+    CHECK(stdfs::exists(r.dir / "made" / "note.txt"));
+}
+
+TEST_CASE("project windows in the editor: a file changed while the project is open asks before it gets more") {
+    Rig r({{"old", asking("There", true)}, {"notes", asking("First", false)}});
+    r.open("old");
+    CHECK(r.may("old", Capability::Publish));  // there since the project was opened: as declared
+    CHECK_FALSE(r.node("/allow/yes"));
+    r.open("notes");
+    r.file_of("notes", asking("Second", false));
+    r.reread();
+    CHECK_FALSE(r.node("/allow/yes"));  // no more than an agent's: never asked
+    r.file_of("notes", asking("Third", true));
+    r.reread();
+    CHECK(r.title("notes") == "Third");
+    REQUIRE(r.node("/allow/yes"));
+    CHECK_FALSE(r.may("notes", Capability::Publish));
+    CHECK(r.may("notes", Capability::WriteProject));
+    r.agent("chat-a");
+    r.agent_press("chat-a", "/allow/yes");
+    r.settle();
+    CHECK_FALSE(r.may("notes", Capability::Publish));
+    r.click("/allow/yes");
+    CHECK(r.may("notes", Capability::Publish));
+    CHECK_FALSE(r.node("/allow/yes"));
+    r.file_of("notes", asking("Fourth", true));  // the yes was for that text
+    r.reread();
+    CHECK_FALSE(r.may("notes", Capability::Publish));
+    CHECK(r.node("/allow/yes"));
+
+    // A file that was not there when the project was opened, opened by the person for the first time.
+    r.file_of("later", asking("Later", true));
+    r.reread();
+    r.open("later");
+    CHECK_FALSE(r.may("later", Capability::Publish));
+    CHECK(r.node("/allow/yes"));
+}
+
+TEST_CASE("project windows in the editor: what a window imports is part of the text that was let run") {
+    Rig r({{"notes", "export default { view() { return { kind: 'text', id: 'root' }; } };"}});
+    put(r.dir / "scripts" / "words.js", "export const word = 'a';\n");
+    r.file_of("asks", asking("Asks", true, "import { word } from '../../scripts/words.js';\n"));
+    r.reread();
+    r.open("asks");
+    REQUIRE(r.node("/allow/yes"));
+    r.click("/allow/yes");
+    CHECK(r.may("asks", Capability::Publish));
+    put(r.dir / "scripts" / "words.js", "export const word = 'b';\n");
+    r.reread();
+    CHECK_FALSE(r.may("asks", Capability::Publish));
+    CHECK(r.node("/allow/yes"));
+}
+
+TEST_CASE("project windows in the editor: an assets.move of an event is in its one step of Undo") {
+    Rig r({{"mover", kMover}});
+    register_project_commands(*r.ed->engine_, r.ed->projectDir_);  // assets.move, as the editor has it
+    r.ed->install_command_overrides();
+    r.open("mover");
+    r.click("/win/go");
+    REQUIRE(stdfs::exists(r.dir / "made" / "c.txt"));
+    const auto moved = [&] {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (r.ed->filesMove_ && std::chrono::steady_clock::now() < end) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            r.frame();
+        }
+        REQUIRE_FALSE(r.ed->filesMove_);
+    };
+    r.ed->undo();
+    moved();
+    CHECK_FALSE(stdfs::exists(r.dir / "made" / "a.txt"));
+    CHECK_FALSE(stdfs::exists(r.dir / "made" / "c.txt"));
+    CHECK(r.ed->undo_depth() == 0);
+    r.ed->redo();
+    moved();
+    CHECK(content(r.dir / "made" / "c.txt") == "one");
+    CHECK_FALSE(stdfs::exists(r.dir / "made" / "a.txt"));
+}
+
+TEST_CASE("project windows in the editor: a file too big to read in a frame is not kept for Undo") {
+    Rig r({{"small", kSmaller}});
+    put(r.dir / "made" / "big.txt", std::string(std::size_t(5) << 20, 'x'));
+    r.open("small");
+    r.click("/win/go");
+    CHECK(content(r.dir / "made" / "big.txt") == "small");
+    r.ed->undo();
+    CHECK(content(r.dir / "made" / "big.txt") == "small");  // nothing kept what it held before
+}
+
+TEST_CASE("project windows in the editor: what was typed stays through a close while the file does not load") {
+    const std::string good = kNoter;
+    Rig r({{"noter", good}});
+    r.open("noter");
+    r.click("/win/root/note");
+    r.send(InputEvent::typed("kept", r.clock));
+    r.send(InputEvent::key_down(toolui::UiKey::Enter, 0, r.clock));
+    r.settle();
+    const auto close = [&] {
+        r.ed->shell_->layout().close(r.ed->shell_->panels(), "window.noter");
+        r.settle();
+        REQUIRE(r.windows().runtime("noter") == nullptr);
+    };
+    close();
+    r.file_of("noter", "export default {");
+    r.reread();
+    r.open("noter");
+    close();
+    r.file_of("noter", good);
+    r.reread();
+    r.open("noter");
+    CHECK(r.value_of("/win/root/note") == "kept");
 }

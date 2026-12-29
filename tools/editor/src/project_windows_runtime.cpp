@@ -329,12 +329,15 @@ struct WindowRuntime::Shared {
     }
 
     static char* normalize(JSContext* c, const char* base, const char* name, void*) {
-        const std::optional<std::string> rel = window_import_path(base, name);
+        const std::string_view spec(name);
+        if (!spec.starts_with("./") && !spec.starts_with("../")) {
+            JS_ThrowReferenceError(c, "cannot import '%s': a window imports files of its project by a relative path",
+                                   name);
+            return nullptr;
+        }
+        const std::optional<std::string> rel = window_import_path(base, spec);
         if (!rel) {
-            JS_ThrowReferenceError(c,
-                                   "cannot import '%s' from %s: a window imports files of its project by a relative path "
-                                   "that stays in it",
-                                   name, base);
+            JS_ThrowReferenceError(c, "cannot import '%s' from %s: the path leaves the project folder", name, base);
             return nullptr;
         }
         return js_strdup(c, rel->c_str());

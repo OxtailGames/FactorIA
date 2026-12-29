@@ -301,4 +301,23 @@ TEST_CASE("toolui data: a list given its count asks for the rows in sight and no
     frame();
     CHECK(ranges().empty());  // what is in sight is held
     CHECK(w.first_error() == "");
+
+    // A host with fewer rows than were asked for is asked once, not for ever.
+    root["children"][0]["props"]["count"] = 50'000;
+    root["children"][0]["props"]["items"] = Json::array();
+    revision = 3;
+    std::vector<Json> again;
+    for (int i = 0; i < 3; ++i) {
+        frame();
+        for (Json& value : ranges()) again.push_back(std::move(value));
+    }
+    REQUIRE(again.size() == 1);
+    for (int answer = 0; answer < 3; ++answer) {
+        root["children"][0]["props"]["items"] = Json::array({"only", "these"});
+        root["children"][0]["props"]["first"] = again[0].value("first", 0);
+        ++revision;
+        frame();
+        frame();
+        CHECK(ranges().empty());
+    }
 }
