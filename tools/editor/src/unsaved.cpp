@@ -2,6 +2,7 @@
 // the welcome screen) and the refusal of scene.load / scene.reload over unsaved changes.
 #include "app_dialogs.h"
 #include "editor_internal.h"
+#include "project_windows.h"
 #include "graph_model.h"
 #include "settings_dock.h"
 
@@ -57,6 +58,13 @@ std::vector<UnsavedThing> Editor::unsaved_things() {
     if (!projectDir_.empty() && graphicsDir_ == projectDir_ && !(graphicsWork_ == graphicsSaved_))
         out.push_back({"Graphics settings have unsaved changes.", [this] { return save_unsaved_graphics_settings(); },
                        [this] { graphics_settings_reload(); }});
+    if (projectWindows_)  // the files open in a project's editors
+        for (const ProjectWindows::DirtyTab& tab : projectWindows_->dirty_tabs())
+            out.push_back({"'" + tab.file + "' has unsaved changes.",
+                           [this, id = tab.id] { return projectWindows_ && projectWindows_->save_tab(id); },
+                           [this, id = tab.id] {
+                               if (projectWindows_) projectWindows_->discard_tab(id);
+                           }});
     return out;
 }
 

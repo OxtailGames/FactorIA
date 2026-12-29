@@ -495,7 +495,7 @@ struct InspectorPanel final : InspectorViewHost, ControlSurface {
             const bool restore = !gesture.others && gesture.edits == ed.sceneEdits_;
             const bool dirty = gesture.dirtyBefore;
             end_gesture_now();
-            ed.undo();
+            ed.step_scene(false);
             ed.redo_.clear();
             if (restore) ed.dirty_ = dirty;
             redraw();

@@ -81,6 +81,7 @@ std::string FileRows::badge(std::size_t i) const {
 }
 
 std::string FileRows::mark(std::size_t i) const {
+    if (unsaved.contains(file(i).path)) return "unsaved";
     const AssetRecipeStatus* recipe = recipe_of_file(browser->listing, file(i).path);
     if (!recipe || (recipe->missing.empty() && !recipe->stale())) return {};
     return recipe->stale() ? "stale" : "no source";

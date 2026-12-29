@@ -58,19 +58,30 @@ using WindowCall =
                               std::uint64_t load, std::atomic<bool>& cancel)>;
 
 // What the file is: a window draws a tree, a control draws one in the Inspector from a context it is given (it writes
-// with ctx.set), an action has no tree and runs once (docs/EXTENDING_EDITOR.md).
+// with ctx.set), an action has no tree and runs once, a file editor draws a document and changes it with ctx.edit
+// (docs/EXTENDING_EDITOR.md).
 // A scene file (tools/scene) draws in the scene view from the same kind of context as a control: draw(ctx) gives the
 // list of shapes, which is published as the tree, and its handles and brush are events of `on`.
-enum class SourceKind : std::uint8_t { Window, Control, Action, Scene };
+enum class SourceKind : std::uint8_t { Window, Control, Action, Editor, Scene };
+
+// The document of a file editor, as its thread gets it: `base` with every one of `ops` (file_document.h).
+struct WindowDocument {
+    std::shared_ptr<const Json> base;
+    std::vector<std::shared_ptr<const Json>> ops;
+    std::uint64_t seq = 0;  // another one after every change
+    Json file;              // ctx.file: {"path", "name", "readOnly"}
+    Json errors;            // ctx.errors: [{"pointer", "message"}] of the schema
+};
 
 struct WindowSource {
     SourceKind kind = SourceKind::Window;
     // A control's: what it starts with: {seq, component, values, mixed, ids, schema, gesture}. A newer one is sent as
     // the event "context".
     std::shared_ptr<const Json> context;
-    std::string path;            // "tools/windows/x.js", UTF-8, from the project
-    std::string text;            // what the file holds
-    std::filesystem::path root;  // the project's folder, for its imports
+    std::shared_ptr<const WindowDocument> document;  // a file editor's; a newer one is sent as the event "doc"
+    std::string path;                                // "tools/windows/x.js", UTF-8, from the project
+    std::string text;                                // what the file holds
+    std::filesystem::path root;                      // the project's folder, for its imports
     // Whether the project is trusted, asked on the window's thread. Empty: it is not.
     std::function<bool()> trusted;
     // Set: only these files may be imported, holding this text (path from the project -> SHA-256).
@@ -102,6 +113,8 @@ struct WindowEvent {
     // Of a control, for what was done in the tree of a selection that is gone: the context the code handles it with, and
     // the one it has again after it.
     std::shared_ptr<const Json> about, then;
+    // Of "doc": the whole document anew; without it, `value` says {"seq", "ops"?, "errors"?, "file"?}.
+    std::shared_ptr<const WindowDocument> document = nullptr;
 };
 
 struct WindowState {

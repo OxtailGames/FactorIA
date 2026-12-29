@@ -6,6 +6,7 @@
 
 #include "editor_internal.h"
 #include "project_scene.h"
+#include "project_windows.h"
 
 namespace fa::editor {
 
@@ -41,6 +42,7 @@ TableEditResult Editor::run_aside(AsideCommand command) {
 }
 
 bool Editor::finish_aside_writes() {
+    if (projectWindows_) projectWindows_->finish_saves();  // a file of a project's editor on its way to the disk
     bool ok = true;
     while (!aside_.empty()) {
         start_aside();

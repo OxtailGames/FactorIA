@@ -13,9 +13,11 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "fa/render/glyph_atlas.h"
@@ -91,6 +93,16 @@ public:
     void set_run_time_panel(toolui::PanelDef def, std::function<void()> body);
     // Out of the list of panels; only for one that is in no layout.
     void drop_run_time_panel(std::string_view id);
+    // As set_run_time_panel(), for a panel with a tab per file: `body` declares the tab of one.
+    void set_file_panel(toolui::PanelDef def, std::function<void(const std::string& file)> body);
+    // Opens the tab of a file of such a panel and brings it to the front.
+    void open_file_panel(std::string_view id, const std::string& file);
+    // The file tab that had the keyboard last, which keeps it while a menu has it; nothing once another panel has it.
+    const std::optional<toolui::PanelTab>& focused_file() const { return focusedFile_; }
+    // The tab the dock did not close because it has unsaved work, once.
+    std::optional<toolui::PanelTab> take_refused_close() { return std::exchange(refusedClose_, std::nullopt); }
+    // Which tabs carry the mark of unsaved work.
+    void set_unsaved_tabs(std::function<bool(const toolui::PanelTab&)> unsaved) { unsavedTab_ = std::move(unsaved); }
     // True once after the dock gave the keyboard to a panel with a body (its tab was picked): the panel says which of its
     // widgets takes it. False when one of them has it already (the press was on a field, or opened a list with a search).
     // Called while the panel is being declared.
@@ -164,9 +176,12 @@ private:
     std::array<std::function<void()>, kShellPanels> toolkitBodies_;  // set_panel_body()
     std::shared_ptr<const toolui::Canvas> sceneCanvas_;
     std::array<bool, kShellPanels> bodyKeepsKeys_{};
-    std::map<std::string, std::function<void()>, std::less<>> runTimeBodies_;  // set_run_time_panel()
-    std::string reveal_;                                                       // reveal()
-    std::size_t keysFor_ = kShellPanels;                                       // take_keys()
+    std::map<std::string, std::function<void()>, std::less<>> runTimeBodies_;                 // set_run_time_panel()
+    std::map<std::string, std::function<void(const std::string&)>, std::less<>> fileBodies_;  // set_file_panel()
+    std::optional<toolui::PanelTab> focusedFile_, refusedClose_;
+    std::function<bool(const toolui::PanelTab&)> unsavedTab_;
+    std::string reveal_;                  // reveal()
+    std::size_t keysFor_ = kShellPanels;  // take_keys()
 };
 
 }  // namespace fa::editor

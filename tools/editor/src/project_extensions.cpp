@@ -408,6 +408,11 @@ void read_action(const Json& properties, ExtensionHead& head) {
 
 }  // namespace
 
+bool scan_literal_properties(const std::string& source, std::span<const std::string_view> wanted, Json& out,
+                             std::string& computed) {
+    return literal_properties(source, wanted, out, computed);
+}
+
 ControlTarget parse_control_target(std::string_view text, std::string& problem) {
     ControlTarget out;
     out.text = std::string(text);

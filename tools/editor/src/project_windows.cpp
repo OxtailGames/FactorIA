@@ -40,6 +40,8 @@ constexpr const char* kFilesKey = "$windowFiles";
 
 toolui::Text words(const char* en, const char* es) { return toolui::Text::localized(Json{{"en", en}, {"es", es}}); }
 
+}  // namespace
+
 // The bytes of a file; nothing: it is not there. `tooBig` is set for one larger than `most`.
 std::optional<std::string> read_bytes_of(const stdfs::path& file, std::uintmax_t most, bool& tooBig) {
     std::error_code ec;
@@ -57,6 +59,13 @@ std::optional<std::string> read_bytes_of(const stdfs::path& file, std::uintmax_t
     return bytes;
 }
 
+// Whether `file` is in the project's folder once its links are followed.
+bool inside_project(const stdfs::path& file, const stdfs::path& root) {
+    return path_is_inside(fs::path_to_utf8(file), fs::path_to_utf8(root));
+}
+
+namespace {
+
 // Kept as bytes: nothing of an Undo entry is written out as text.
 Json packed(const std::optional<std::string>& bytes) {
     if (!bytes) return Json();
@@ -67,11 +76,6 @@ std::optional<std::string> unpacked(const Json& value) {
     if (!value.is_binary()) return std::nullopt;
     const auto& bytes = value.get_binary();
     return std::string(bytes.begin(), bytes.end());
-}
-
-// Whether `file` is in the project's folder once its links are followed.
-bool inside_project(const stdfs::path& file, const stdfs::path& root) {
-    return path_is_inside(fs::path_to_utf8(file), fs::path_to_utf8(root));
 }
 
 // Says why a window's command was refused when what is missing is what the person has not allowed yet.
@@ -229,6 +233,8 @@ ProjectWindows::ProjectWindows(Editor& editor) : editor_(editor), gate_(std::mak
 }
 
 ProjectWindows::~ProjectWindows() {
+    finish_saves();  // a file on its way to the disk is written before the project goes
+    remove_editor_kinds();
     for (auto& [id, w] : windows_)
         if (w.runtime) w.runtime->stop();  // all of them at once, before the first one is waited for
     for (auto& [id, w] : windows_) w.runtime.reset();
@@ -244,8 +250,21 @@ bool ProjectWindows::takes(const std::string& name) {
 
 bool ProjectWindows::idle() const {
     if (scanning_) return false;
-    return std::all_of(windows_.begin(), windows_.end(),
-                       [](const auto& w) { return !w.second.runtime || w.second.runtime->idle(); });
+    return std::all_of(windows_.begin(), windows_.end(), [](const auto& w) {
+        const FileTab* tab = w.second.tab.get();
+        if (tab && (tab->loading.valid() || tab->saving.valid() || tab->looking.running() || tab->checking.valid()))
+            return false;
+        return !w.second.runtime || w.second.runtime->idle();
+    });
+}
+
+void ProjectWindows::look_again() {
+    seen_ = kNever;
+    for (auto& [id, w] : windows_)
+        if (w.tab) {
+            w.tab->lookedAt = -1.0e9;
+            w.tab->filesSeen = kNever;
+        }
 }
 
 const WindowRuntime* ProjectWindows::runtime(std::string_view id) const {
@@ -284,7 +303,11 @@ void ProjectWindows::scan() {
                 else {
                     if (kind == SourceKind::Window) file.head = scan_window_head(*text);
                     *text = window_module_text(std::move(*text));
-                    if (kind != SourceKind::Window) {
+                    if (kind == SourceKind::Editor) {
+                        auto editor = std::make_shared<const EditorHead>(scan_editor_head(*text));
+                        file.problem = editor->problem;
+                        file.editor = std::move(editor);
+                    } else if (kind != SourceKind::Window) {
                         head = scan_extension_head(*text, kind == SourceKind::Control  ? ExtensionKind::Control
                                                           : kind == SourceKind::Action ? ExtensionKind::Action
                                                                                        : ExtensionKind::Scene);
@@ -301,7 +324,8 @@ void ProjectWindows::scan() {
                     file.modules = std::make_shared<const Modules>(std::move(modules));
                     file.text = std::make_shared<const std::string>(std::move(*text));
                 }
-                if (kind != SourceKind::Window) file.extension = std::make_shared<const ExtensionHead>(std::move(head));
+                if (kind != SourceKind::Window && kind != SourceKind::Editor)
+                    file.extension = std::make_shared<const ExtensionHead>(std::move(head));
                 found.push_back(std::move(file));
             }
         };
@@ -317,6 +341,9 @@ void ProjectWindows::scan() {
             std::sort(found.extensions.begin(), found.extensions.end(), by_id);
             if (found.extensions.size() > kMaxWindows) found.extensions.resize(kMaxWindows);
             if (!found.extensions.empty()) found.chosen = chosen_controls(root);
+            read_folder("editors", SourceKind::Editor, found.editors);
+            std::sort(found.editors.begin(), found.editors.end(), by_id);
+            if (found.editors.size() > kMaxWindows) found.editors.resize(kMaxWindows);
         } catch (const std::exception&) {  // no memory, a folder that went: what was read so far
         }
         return found;
@@ -383,7 +410,7 @@ void ProjectWindows::take_extensions(std::vector<File> files) {
     ++extensionsRevision_;
     for (auto it = windows_.begin(); it != windows_.end();) {
         Window& w = it->second;
-        if (w.kind == SourceKind::Window) {
+        if (w.kind == SourceKind::Window || w.kind == SourceKind::Editor) {
             ++it;
             continue;
         }
@@ -403,13 +430,14 @@ void ProjectWindows::take(Found found) {
     // The first look at this project's files is what the person opened and trusted.
     WindowAllowances& let = editor_.windowAllowances_[editor_.projectDir_];
     if (!let.taken) {
-        for (const std::vector<File>* files : {&found.windows, &found.extensions})
+        for (const std::vector<File>* files : {&found.windows, &found.extensions, &found.editors})
             for (const File& f : *files)
                 if (f.text) let.keys.emplace(f.id, f.key);
         let.taken = true;
     }
     chosen_ = std::move(found.chosen);
     take_extensions(std::move(found.extensions));
+    take_editors(std::move(found.editors));
     std::set<std::string> there;
     for (File& f : found.windows) {
         there.insert(f.id);
@@ -502,8 +530,9 @@ void ProjectWindows::let_run_what_is_there() {
     let->second.keys.clear();
     for (const auto& [id, w] : windows_)
         if (w.text && w.kind == SourceKind::Window) let->second.keys.emplace(id, w.key);
-    for (const auto& [id, f] : extensions_)
-        if (f.text) let->second.keys.emplace(id, f.key);
+    for (const std::map<std::string, File, std::less<>>* files : {&extensions_, &editors_})
+        for (const auto& [id, f] : *files)
+            if (f.text) let->second.keys.emplace(id, f.key);
     verifiedFor_.clear();  // every window is loaded again, also when the project was trusted already
     look_again();
 }
@@ -529,6 +558,7 @@ WindowSource ProjectWindows::source(Window& w) {
     w.loaded.emplace(out.load, Loaded{w.asks, w.key, !needs_allow(w)});
     out.kind = w.kind;
     if (w.control) out.context = w.control->context;
+    if (w.tab) out.document = snapshot(*w.tab);
     if (w.sceneContext) out.context = w.sceneContext;
     out.path = w.path;
     out.text = w.text ? *w.text : std::string();
@@ -658,11 +688,12 @@ void ProjectWindows::frame() {
         editor_.open_panel(openSoon_);
         openSoon_.clear();
     }
-    const bool anyOpen =
-        std::any_of(windows_.begin(), windows_.end(),
-                    [this](const auto& w) { return editor_.shell_->layout().contains(w.second.panel); }) ||
-        (!extensions_.empty() && editor_.shell_->layout().contains("inspector")) ||
-        (scene_->any() && editor_.shell_->layout().contains("viewport"));
+    const bool anyOpen = std::any_of(windows_.begin(), windows_.end(),
+                                     [this](const auto& w) {
+                                         return w.second.tab || editor_.shell_->layout().contains(w.second.panel);
+                                     }) ||
+                         (!extensions_.empty() && editor_.shell_->layout().contains("inspector")) ||
+                         (scene_->any() && editor_.shell_->layout().contains("viewport"));
     const std::uint64_t now = revision();
     gate_->revision.store(now);
     // With no window in the layout only a change that was noticed is looked at: nothing polls.
@@ -678,6 +709,7 @@ void ProjectWindows::frame() {
             if (w.text) reload(w, acting());
     }
     controls_frame();
+    tabs_frame();
     scene_->frame();
     bool busy = false;
     for (auto it = windows_.begin(); it != windows_.end();) {
@@ -926,7 +958,7 @@ void ProjectWindows::events() {
                 else
                     w.agentTyped.erase(path);
             }
-            WindowEvent given{path, e.event, e.value, e.secret, cause(w, step, by), nullptr, nullptr};
+            WindowEvent given{path, e.event, e.value, e.secret, cause(w, step, by), nullptr, nullptr, nullptr};
             if (w.control && w.control->shownContext < w.control->since) {  // of the selection before
                 given.about = w.control->before.context;
                 given.then = w.control->context;
@@ -1005,6 +1037,18 @@ CommandResult ProjectWindows::run_command(const std::string& tag, const std::str
     }
     char* end = nullptr;
     const std::uint64_t step = std::strtoull(tag.c_str() + std::string_view("window:").size(), &end, 10);
+    if (name == "editor.edit") {  // ctx.edit of a file editor: the document is the editor's, not a command's
+        std::size_t at = 0;
+        for (int i = 0; i < 5; ++i) at = tag.find(':', at) + 1;
+        const auto found = windows_.find(std::string_view(tag).substr(at));
+        if (found == windows_.end() || !found->second.tab) {
+            r.error = Json{{"code", "not_an_editor"},
+                           {"message", "editor.edit is ctx.edit of a file editor"},
+                           {"hint", "A window changes a file with fs.write_text."}};
+            return r;
+        }
+        return edit_command(found->second, step, args);
+    }
     if (name == "inspector.set") {  // ctx.set of a control: not a command of the registry, the Inspector's own edit
         const std::size_t actor = *end == ':' ? std::size_t(std::strtoull(end + 1, &end, 10)) : 0;
         std::size_t at = 0;  // "window:<step>:<actor>:<checked>:<load>:<id>"

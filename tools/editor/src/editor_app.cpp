@@ -1581,6 +1581,7 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
 
 // Ctrl+S and File > Save: the document panel that has the keyboard saves its own file, any other focus saves the scene.
 void Editor::save_focused_document() {
+    if (projectWindows_ && projectWindows_->save_focused()) return;  // a tab of a project's file editor
     if (image_focused())
         image_save();  // the Image panel has the keyboard: it saves its document, not the scene
     else if (vector_focused())
@@ -2895,14 +2896,20 @@ void Editor::step_rest_of_group(std::uint64_t group, bool forward) {
     }
 }
 
+// A project's file editor that has the keyboard undoes its own document; otherwise the scene's history.
 void Editor::undo() {
-    release_scene_gestures();  // what is held is a step of its own before this takes one
-    step_group(false);
+    if (projectWindows_ && projectWindows_->undo_focused(false)) return;
+    step_scene(false);
 }
 
 void Editor::redo() {
-    release_scene_gestures();
-    step_group(true);
+    if (projectWindows_ && projectWindows_->undo_focused(true)) return;
+    step_scene(true);
+}
+
+void Editor::step_scene(bool forward) {
+    release_scene_gestures();  // what is held is a step of its own before this takes one
+    step_group(forward);
 }
 
 void Editor::set_window_title(const std::string& title) {

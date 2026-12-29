@@ -152,7 +152,7 @@ void Editor::soft_tool_end_drag(bool cancel) {
     if (d.wrote && !cancel) ++softTool_.drags;
     if (!cancel || !d.wrote || !engine_ || play_ != PlayState::Edit || undo_.empty()) return;
     // Esc: take the whole drag back and leave nothing behind, neither an undo step, a redo step nor a dirty scene.
-    undo();
+    step_scene(false);
     redo_ = std::move(d.redoBefore);
     dirty_ = d.dirtyBefore;
     lastEditKey_.clear();

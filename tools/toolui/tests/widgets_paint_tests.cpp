@@ -4,6 +4,8 @@
 #include <algorithm>
 
 #include "fa/toolui/paint.h"
+#include "fa/toolui/widgets/feedback.h"
+#include "fa/toolui/widgets/lists.h"
 #include "widgets_test_support.h"
 
 using namespace fa::toolui;
@@ -63,6 +65,36 @@ TEST_CASE("toolui paint: amber is what is selected, and nothing that is off has 
     CHECK(drawn.of_color(s.theme.color(ColorRole::Selected)) == 0);
     CHECK(drawn.of_color(s.theme.color(ColorRole::Text)) == 0);
     CHECK(drawn.of_color(s.theme.color(ColorRole::TextOff)) > 0);
+}
+
+TEST_CASE("toolui paint: a badge on a selected tile keeps the ink of its own ground") {
+    struct Marked : VectorModel {
+        std::string word;
+        std::string mark(std::size_t) const override { return word; }
+    } model;
+    model.items = {{"k", "Name", std::nullopt}};
+    Selection selection;
+    selection.keys.insert("k");
+    Stage s([&](Ui& ui) {
+        GridProps props;
+        props.name = literal_text("Assets");
+        props.model = &model;
+        props.selection = &selection;
+        props.layout = toolui_test::sized(200, 200);
+        grid(ui, "g", props);
+    });
+    Drawn drawn;
+    drawn.of(s);
+    const int without = drawn.of_color(s.theme.color(ColorRole::OnSelected));
+    const int plain = drawn.of_color(s.theme.color(ColorRole::Text));
+    CHECK(without > 0);
+    model.word = "unsaved";
+    model.changed();
+    s.frame();
+    s.frame();
+    drawn.of(s);
+    CHECK(drawn.of_color(s.theme.color(ColorRole::OnSelected)) == without);
+    CHECK(drawn.of_color(s.theme.color(ColorRole::Text)) > plain);
 }
 
 TEST_CASE("toolui paint: the focus ring is drawn for the keyboard, and Play is the one button of its colour") {

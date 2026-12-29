@@ -1,3 +1,4 @@
+#include "fa/tooling/file_document.h"
 #include "fa/tooling/window_runtime.h"
 
 #include <algorithm>
@@ -371,6 +372,7 @@ struct WindowRuntime::Shared {
     JSRuntime* rt = nullptr;
     JSContext* ctx = nullptr;
     JSValue def = JS_UNDEFINED, ctxObject = JS_UNDEFINED, valuesObject = JS_UNDEFINED;
+    JSValue documentApi = JS_UNDEFINED;  // a file editor's {load, apply}
     WindowSource source;
     std::shared_ptr<const void> cause;
     double cpuStart = 0;
@@ -394,10 +396,11 @@ struct WindowRuntime::Shared {
             JS_FreeValue(ctx, def);
             JS_FreeValue(ctx, ctxObject);
             JS_FreeValue(ctx, valuesObject);
+            JS_FreeValue(ctx, documentApi);
             JS_FreeContext(ctx);
         }
         if (rt) JS_FreeRuntime(rt);
-        def = ctxObject = valuesObject = JS_UNDEFINED;
+        def = ctxObject = valuesObject = documentApi = JS_UNDEFINED;
         ctx = nullptr;
         rt = nullptr;
     }
@@ -441,10 +444,14 @@ struct WindowRuntime::Shared {
             reply.message = "only the `on` of a control or of a scene file writes a field";
             reply.hint = "Write in on: { id(event, ctx) { ctx.set(\"field\", event.value); } }; view(ctx) and "
                          "draw(ctx) only show.";
+        } else if (name == "editor.edit" && (s->source.kind != SourceKind::Editor || !s->handling)) {
+            reply.message = "only a file editor's `on` changes the document";
+            reply.hint = "Write in on: { id(event, ctx) { ctx.edit(\"/path\", value); } }; view(ctx) only shows.";
         } else if (!s->cancel.load()) {
-            if (name == "inspector.set") {  // which context the code wrote for: the host drops one for a gone selection
+            if (name == "inspector.set" || name == "editor.edit") {
+                // Which context the code wrote for: the host drops one for a gone selection, or sends the document anew.
                 Json of = args;
-                of["context"] = s->contextSeq;
+                of[name == "editor.edit" ? "seq" : "context"] = s->contextSeq;
                 reply = s->call(name, of, s->cause, s->source.load, s->cancel);
             } else {
                 reply = s->call(name, args, s->cause, s->source.load, s->cancel);
@@ -698,7 +705,8 @@ struct WindowRuntime::Shared {
                 return shape("the default export has no run(ctx) function",
                              "An action is `export default { title: \"Name\", where: [\"hierarchy\"], run(ctx) {} }` "
                              "(docs/EXTENDING_EDITOR.md).");
-        } else if (!JS_IsFunction(ctx, prop(ctx, exported.get(), "view").get())) {
+        } else if (!JS_IsFunction(ctx, prop(ctx, exported.get(), "view").get()) &&
+                   !(source.kind == SourceKind::Editor && JS_IsUndefined(prop(ctx, exported.get(), "view").get()))) {
             if (control)
                 return shape("the default export has no view(ctx) function",
                              "A control is `export default { for: \"Health\", view(ctx) { return { kind: \"column\", "
@@ -737,6 +745,16 @@ struct WindowRuntime::Shared {
             Val done(ctx, JS_Call(ctx, define.get(), JS_UNDEFINED, 2, of));
             if (JS_IsException(done.get())) return take_exception();
         }
+        if (source.kind == SourceKind::Editor) {
+            const char* documentHelpers = document_prelude();
+            Val define(ctx, JS_Eval(ctx, documentHelpers, std::strlen(documentHelpers), "<document prelude>",
+                                    JS_EVAL_TYPE_GLOBAL));
+            if (JS_IsException(define.get())) return take_exception();
+            JSValue of[] = {object.get(), call_.get()};
+            Val made(ctx, JS_Call(ctx, define.get(), JS_UNDEFINED, 2, of));
+            if (JS_IsException(made.get())) return take_exception();
+            documentApi = made.release();
+        }
         JS_SetPropertyStr(ctx, object.get(), "call", call_.release());
         JS_SetPropertyStr(ctx, object.get(), "post", post_.release());
         ctxObject = JS_DupValue(ctx, object.get());
@@ -744,6 +762,8 @@ struct WindowRuntime::Shared {
         read_keys();
         if ((control || scene) && source.context)
             if (auto f = apply_context(*source.context)) return f;
+        if (source.kind == SourceKind::Editor && source.document)
+            if (auto f = load_document(*source.document)) return f;
         if (auto f = run_method("open", nullptr)) return f;
         if (action) return std::nullopt;
         return render(true);
@@ -858,6 +878,36 @@ struct WindowRuntime::Shared {
         const JSValue parsed = JS_ParseJSON(ctx, text.c_str(), text.size(), "<context>");
         if (JS_IsException(parsed)) return take_exception();
         JS_SetPropertyStr(ctx, ctxObject, name, parsed);
+        return std::nullopt;
+    }
+
+    // A file editor's document: ctx.doc, ctx.file and ctx.errors.
+    std::optional<WindowFault> load_document(const WindowDocument& document) {
+        if (!document.base) return std::nullopt;
+        Json ops = Json::array();
+        for (const std::shared_ptr<const Json>& op : document.ops) ops.push_back(*op);
+        if (auto f = document_call("load", document.base.get(), ops)) return f;
+        if (auto f = give("file", document.file)) return f;
+        if (auto f = give("errors", document.errors.is_null() ? Json(Json::array()) : document.errors)) return f;
+        contextSeq = document.seq;
+        return std::nullopt;
+    }
+
+    // documentApi.load(value, ops) or .apply(ops).
+    std::optional<WindowFault> document_call(const char* method, const Json* first, const Json& ops) {
+        const Val fn = prop(ctx, documentApi, method);
+        std::vector<Val> held;
+        held.reserve(2);
+        std::vector<JSValue> argv;
+        for (const Json* json : {first, &ops}) {
+            if (!json) continue;
+            const std::string text = json->dump(-1, ' ', false, Json::error_handler_t::replace);
+            held.emplace_back(ctx, JS_ParseJSON(ctx, text.c_str(), text.size(), "<document>"));
+            if (JS_IsException(held.back().get())) return take_exception();
+            argv.push_back(held.back().get());
+        }
+        Val done(ctx, JS_Call(ctx, fn.get(), JS_UNDEFINED, int(argv.size()), argv.data()));
+        if (JS_IsException(done.get())) return take_exception();
         return std::nullopt;
     }
 
@@ -1010,6 +1060,8 @@ struct WindowRuntime::Shared {
 
     std::optional<WindowFault> render(bool view) {
         mayPost = false;
+        // A file editor may have no view: the editor shows the document as fields.
+        if (source.kind == SourceKind::Editor && JS_IsUndefined(prop(ctx, def, "view").get())) return std::nullopt;
         if (source.kind == SourceKind::Scene) return render_shapes();
         if (view) {
             const Val fn = prop(ctx, def, "view");
@@ -1218,6 +1270,20 @@ struct WindowRuntime::Shared {
             if (auto f = apply_context(e.value)) return f;
             return render(true);
         }
+        if (source.kind == SourceKind::Editor && e.event == "doc" && e.path.empty()) {
+            if (e.document) {
+                if (auto f = load_document(*e.document)) return f;
+            } else if (e.value.is_object()) {
+                if (const auto ops = e.value.find("ops"); ops != e.value.end() && !ops->empty())
+                    if (auto f = document_call("apply", nullptr, *ops)) return f;
+                for (const char* name : {"file", "errors"})
+                    if (const auto it = e.value.find(name); it != e.value.end())
+                        if (auto f = give(name, *it)) return f;
+                if (const auto it = e.value.find("seq"); it != e.value.end() && it->is_number_unsigned())
+                    contextSeq = it->get<std::uint64_t>();
+            }
+            return render(true);
+        }
         if (source.kind == SourceKind::Scene) return dispatch_scene(e);
         if (e.about)
             if (auto f = apply_context(*e.about)) return f;
@@ -1337,8 +1403,9 @@ struct WindowRuntime::Shared {
         const bool stopped = stopRequested.load();
         if (stopped)
             fault = WindowFault{source.path, "stopped",
-                                source.kind == SourceKind::Action    ? "Run it again."
-                                : source.kind == SourceKind::Control ? "Press Start again."
+                                source.kind == SourceKind::Action ? "Run it again."
+                                : source.kind == SourceKind::Control || source.kind == SourceKind::Editor
+                                    ? "Press Start again."
                                 : source.kind == SourceKind::Scene
                                     ? "It starts again when its file is saved, when it is turned off and on in View > "
                                       "Project drawings, or after half a minute with nothing it is for selected."

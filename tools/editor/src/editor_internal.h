@@ -513,8 +513,11 @@ public:
     bool declare_project_switch_ask();
     // Throws unsaved_changes when a command that replaces the scene would drop unsaved changes without discardUnsaved.
     bool check_scene_replace(const char* command, const Json& args);
+    // What Ctrl+Z and the Edit menu do: a file's tab that has the keyboard steps its document, else the scene.
     void undo();
     void redo();
+    // The scene's history alone, whatever has the keyboard: what a tool or a control of the scene calls.
+    void step_scene(bool forward);
     // Records a command entry (forward and inverse command lists, nothing of the scene) as one undo step, coalesced the
     // way begin_edit coalesces: the same key within kEditCoalesceSeconds merges into the previous entry if that one is a
     // command entry (a snapshot entry and a command entry never merge into each other). Clears redo and marks the scene
@@ -1793,6 +1796,7 @@ public:
     void track_files();               // the autotest's and the agents' handles on it, once the frame is built
     std::vector<toolui::menus::Item> file_menu_items(const std::string& path);  // the right-click menu of a file
     toolui::menus::Item rename_menu_item(const std::string& key, bool folder);
+    std::vector<toolui::menus::Item> new_file_items(const std::string& folder);  // of the project's own editors
     toolui::DropVerdict move_verdict(const toolui::DragData& data, const std::string& folder) const;
     void
     regenerate_assets(const Json& args);  // assets.regenerate with a toast for the result; the panel rescans afterwards
@@ -3174,6 +3178,7 @@ public:
     void at_section_PW(AtScript& at);  // autotest_project_windows.cpp
     void at_section_EX(AtScript& at);  // autotest_extensions.cpp: a project's control and action
     void at_section_PF(AtScript& at);  // autotest_tool_forms.cpp
+    void at_section_EF(AtScript& at);  // autotest_file_editors.cpp: a project's own file editor
     void at_section_EY(AtScript& at);  // autotest_scene_scripts.cpp: a project's drawings in the scene
     void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_TB(AtScript& at);  // autotest_timebar.cpp: the time bar

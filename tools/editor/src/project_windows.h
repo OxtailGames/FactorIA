@@ -28,6 +28,7 @@
 #include "fa/tooling/window_runtime.h"
 #include "fa/toolui/menu_model.h"
 #include "project_extensions.h"
+#include "project_file_editors.h"
 
 namespace fa::editor {
 
@@ -82,6 +83,10 @@ ScriptModules project_imports(const std::filesystem::path& root, const std::stri
                               const std::atomic<bool>& cancel);
 // The key an allowance holds: of a file's text and of what it imports.
 std::string script_key(const std::string& text, const ScriptModules& modules);
+// The bytes of a file; nothing: it is not there. `tooBig` is set for one larger than `most`.
+std::optional<std::string> read_bytes_of(const std::filesystem::path& file, std::uintmax_t most, bool& tooBig);
+// Whether `file` is in the project's folder `root` once its links are followed.
+bool inside_project(const std::filesystem::path& file, const std::filesystem::path& root);
 
 class ProjectWindows {
 public:
@@ -137,10 +142,38 @@ public:
     void run_action(const std::string& id, ActionTarget target);
     void declare_actions_status();  // in the status bar: what is still running, and what asks to be allowed
 
+    // ---- the project's file editors (project_file_editors.cpp, docs/EXTENDING_EDITOR.md)
+    // Shows `path` (from the project) in a tab of the editor <name>; false: there is no such editor.
+    bool open_file(const std::string& name, const std::string& path);
+    // The editors that start a new file: {name, what one of its files is called}.
+    std::vector<std::pair<std::string, std::string>> new_files() const;
+    // Writes a new file of the editor in `folder` (from the project) and opens it. Returns why not, "": done.
+    std::string create_file(const std::string& name, const std::string& folder);
+    // Ctrl/Cmd+S, Undo and Redo for the tab that has the keyboard; false: none has it.
+    bool save_focused();
+    bool undo_focused(bool redo);
+    // Whether that tab has something to take back; nothing: no tab has the keyboard.
+    std::optional<bool> focused_can_undo(bool redo) const;
+    struct DirtyTab {
+        std::string id, file;
+    };
+    std::vector<DirtyTab> dirty_tabs() const;
+    bool has_unsaved(std::string_view file) const;  // a tab of it holds changes
+    std::uint64_t unsaved_revision() const { return unsavedRevision_; }
+    // The files with changes; unsaved_revision() is another number when that set changes.
+    const std::set<std::string, std::less<>>& unsaved_files() const { return unsaved_; }
+    bool save_tab(const std::string& id);     // now, on this thread; false: it was not saved
+    void discard_tab(const std::string& id);  // its changes go, and the tab with them
+    void finish_saves();                      // waits for the files being written
+    // Files were moved: `to` says where one is now, "": it was not moved.
+    void follow_moved(const std::function<std::string(const std::string&)>& to);
+    bool declare_close_ask();  // a tab with changes is being closed
+    const FileTab* tab_of(std::string_view file) const;
+
     // Tests: whether no file is being looked at and no window has a message to run; and a window's runtime (or null).
     bool idle() const;
     const WindowRuntime* runtime(std::string_view id) const;
-    void look_again() { seen_ = kNever; }  // the trust changed, or tests with the watcher off
+    void look_again();  // the trust changed, or tests with the watcher off
     // The person just trusted the project: its windows, as last read, run as their files say, and are loaded again.
     void let_run_what_is_there();
 
@@ -159,10 +192,12 @@ private:
         std::shared_ptr<const Modules> modules;  // what it imports
         SourceKind kind = SourceKind::Window;
         std::shared_ptr<const ExtensionHead> extension;  // of a control or an action
+        std::shared_ptr<const EditorHead> editor;        // of a file editor
     };
     // What one look at the project's files found.
     struct Found {
         std::vector<File> windows, extensions;      // the ids of the latter are "inspector/<name>", "actions/<name>"
+        std::vector<File> editors;                  // "editors/<name>"
         std::map<std::string, std::string> chosen;  // factoria.json editor.inspectorControls: target -> file name
     };
     // The actions offered in one place, worked out when what `key` stands for changed.
@@ -241,6 +276,7 @@ private:
         std::uint64_t generation = 0;                   // of its runtimes
         std::map<std::string, std::uint64_t> gestures;  // path -> the Undo step of the edit that is going on
         Json title;                                     // the one the panel is registered with
+        std::unique_ptr<FileTab> tab;                   // of a file editor: the file it holds
     };
     // What a command of a window is run as, handed through the runtime with each message.
     struct Cause {
@@ -266,6 +302,31 @@ private:
     // Gives `w` what the file holds now; true: its text or what it imports is another.
     bool apply(Window& w, File& f);
     void take_extensions(std::vector<File> files);
+    // project_file_editors.cpp
+    void take_editors(std::vector<File> files);
+    void register_editor_kinds();  // the files of each editor in the table of kinds
+    void remove_editor_kinds();
+    void show_editor(const std::string& name);  // the panel of its tabs
+    Window& tab_window(const std::string& name, const std::string& file);
+    Window* window_of_tab(std::string_view name, std::string_view file);
+    const Window* focused_tab() const;
+    Window* focused_tab();
+    void tabs_frame();
+    void take_tab_jobs(Window& w);
+    void declare_file(const std::string& name, const std::string& file);
+    void declare_strips(Window& w);
+    void declare_fields(Window& w);
+    // One change of the person or of the editor to the document; the script is told. Returns why it was refused.
+    std::string change_document(Window& w, const Json& ops, std::uint64_t step, const std::string& gesture);
+    void send_document(Window& w, const DocumentOps* ops);                        // null: the document anew
+    CommandResult edit_command(Window& w, std::uint64_t step, const Json& args);  // ctx.edit and ctx.replace
+    std::shared_ptr<const WindowDocument> snapshot(const FileTab& tab) const;
+    bool save(Window& w, bool force, bool wait);
+    void finish_save(Window& w, DocumentSaved done);
+    void undo_tab(Window& w, bool redo);
+    std::string may_write(const Actor& by, const std::string& path);
+    void close_tab(const std::string& id);
+    void note_unsaved();
     void reload(Window& w, const std::optional<Actor>& by);    // its runtime, with what it has now
     std::shared_ptr<const Cause> load_cause(const Window& w);  // what a load is run with
     // project_controls.cpp
@@ -320,6 +381,15 @@ private:
     std::vector<Actor> actors_;    // the runs that pressed
     std::map<std::string, Window, std::less<>> windows_;
     std::map<std::string, File, std::less<>> extensions_;  // by File::id
+    std::map<std::string, File, std::less<>> editors_;     // by File::id
+    std::vector<std::string> kinds_;                       // the ids of the kinds of file added
+    std::string kindsKey_;                                 // of what they say
+    std::uint64_t tabIds_ = 0;
+    std::map<std::string, std::string> kindProblems_;  // of an editor whose ending is taken, by File::id
+    std::vector<std::string> closing_;                 // tabs that go at the next frame
+    std::string askClose_;                             // the tab whose close is being asked, "": none
+    std::set<std::string, std::less<>> unsaved_;       // the files with changes
+    std::uint64_t unsavedRevision_ = 1;
     std::map<std::string, std::string> chosen_;            // editor.inspectorControls
     std::map<std::string, Offered, std::less<>> offered_;  // by `where`
     std::set<std::string> ask_;                            // actions that ran and ask for more than an agent gets

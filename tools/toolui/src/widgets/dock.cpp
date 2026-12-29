@@ -45,6 +45,7 @@ struct DockState {
     std::uint32_t window = 0;
     std::vector<std::pair<std::uint32_t, float>> startSizes;  // of every node, when a splitter was taken
     bool menuHad = false;                                     // the keyboard was in the panel whose menu is open
+    std::uint64_t pressSeen = 0;                              // Ui::presses() at the last build
     std::vector<Held> tabs;                                   // of every group shown, in the order of the screen
     std::vector<std::string> bodies;  // the ids of the panels declared that keep what they remember
     std::string dragging, menuFor;    // keys of tabs
@@ -538,13 +539,22 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
 
     // ---- What was done to the tabs on screen ----------------------------------------------------------------------
     std::uint32_t focused = 0;  // the group of the panel the keyboard is in
+    const std::string_view press = state.pressSeen != ui.presses() ? std::string_view(ui.pressed_content()) : "";
+    state.pressSeen = ui.presses();
     for (std::size_t i = 0; i < state.tabs.size(); ++i) {
         const Held held = state.tabs[i];
         const PanelTab& open = state.seen[held.at];
         const TabIds& ids = state.ids[held.at];
+        const auto holds = [](std::string_view node, std::string_view whole) {
+            return node == whole ||
+                   (node.size() > whole.size() && node.starts_with(whole) && node[whole.size()] == '/');
+        };
+        if (!press.empty() && (holds(press, ids.tab) || holds(press, ids.body) || holds(press, ids.close))) {
+            out.pressedPanel = open.panel;
+            out.pressedFile = open.file;
+        }
         const std::string_view at = ui.focus();
-        const bool here = at == ids.tab || at == ids.body ||
-                          (at.size() > ids.body.size() && at.starts_with(ids.body) && at[ids.body.size()] == '/');
+        const bool here = at == ids.tab || holds(at, ids.body);
         if (here) {
             focused = held.group;
             out.focused = true;

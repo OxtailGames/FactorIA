@@ -9,6 +9,7 @@
 #include "app_dialogs.h"
 #include "fa/core/engine_version.h"
 #include "editor_internal.h"
+#include "project_windows.h"
 #include "fa/core/fs.h"
 #include "fa/platform/app.h"
 #include "fa/tooling/project_trust.h"
@@ -818,7 +819,8 @@ void Editor::declare_app_dialogs() {
     }
     // One at a time, what would be lost first: the others wait until it is answered.
     if (declare_quit_ask() || declare_project_switch_ask() || declare_scene_ask() || declare_reload_ask() ||
-        declare_mark_ask() || declare_share_consent() || declare_send_window())
+        declare_mark_ask() || declare_share_consent() || declare_send_window() ||
+        (projectWindows_ && projectWindows_->declare_close_ask()))
         return;
     declare_update_dialog();
 }

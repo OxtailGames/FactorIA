@@ -1,11 +1,13 @@
-# A project's own controls, actions and scene drawings in the editor
+# A project's own controls, actions, scene drawings and file editors
 
-Three kinds of small file change how the editor edits one project:
+Four kinds of small file change how the editor edits one project:
 
 - `tools/inspector/<name>.js` is a **control**: it draws a component (or one field, or a script's properties) in the
   Inspector its own way, a slider with a preview, a curve, a row of presets.
 - `tools/actions/<name>.js` is an **action**: an entry of the menus, offered when the selection fits it.
 - `tools/scene/<name>.js` draws in the **scene view**: shapes around the entities, handles to drag and brushes.
+- `tools/editors/<name>.js` is a **file editor**: the project's own kind of file (recipes, quests, waves), which a
+  double click opens in a tab of its own ([A file editor](#a-file-editor)).
 
 All run as the [windows a project makes](PROJECT_WINDOWS.md) do: the same runtime on a thread of its own, the same tree
 of widgets, events, capabilities, trust, limits and Undo. Only the differences are written here. The files may be added,
@@ -243,6 +245,102 @@ asks for more than an agent gets and was changed since the project was opened wa
 action does. None of this is in the Game view, in
 `game.screenshot`, `play.snapshot`, thumbnails or an exported game.
 
+## A file editor
+
+```js
+// tools/editors/recipes.js
+export default {
+  title: { en: "Recipes", es: "Recetas" },
+  kind: { endings: [".recipe.json"], name: "Recipe", badge: "RCP", icon: "file" },
+  new: { name: "New recipe", seconds: 1, parts: [] },
+  schema: "schemas/recipe.schema.json",
+  view(ctx) {
+    return { kind: "column", id: "root", props: { gap: 8 }, children: [
+      { kind: "textField", id: "name", name: "Name", props: { value: ctx.doc.name } },
+      { kind: "slider", id: "seconds", name: "Seconds", props: { value: ctx.doc.seconds, min: 0, max: 60 } },
+      { kind: "button", id: "add", name: "Add a part" },
+      { kind: "list", id: "parts", name: "Parts", props: { count: ctx.doc.parts.length, grow: 1 } },
+    ] };
+  },
+  rows: {
+    parts(first, count, ctx) {
+      return ctx.doc.parts.slice(first, first + count).map((part) => part.item + " x " + part.count);
+    },
+  },
+  on: {
+    name(event, ctx) {
+      if (event.event === "commit") ctx.edit("/name", event.value);
+    },
+    seconds(event, ctx) {
+      if (event.event === "change" || event.event === "commit") ctx.edit("/seconds", event.value);
+    },
+    add(event, ctx) {
+      if (event.event === "press") ctx.edit("/parts/-", { item: "flour", count: 1 });
+    },
+  },
+};
+```
+
+With the schema, in `schemas/recipe.schema.json`:
+
+```json
+{
+  "type": "object",
+  "required": ["name"],
+  "properties": {
+    "name": { "type": "string" },
+    "seconds": { "type": "number", "minimum": 0, "maximum": 60 },
+    "parts": { "type": "array", "items": { "type": "object", "properties": {
+      "item": { "type": "string" },
+      "count": { "type": "integer", "minimum": 1 }
+    } } }
+  }
+}
+```
+
+**The head** (`title`, `kind`, `new`, `format`, `schema` and `capabilities`) is read without running the file, so write it
+as literal values.
+
+- **`kind`** is what the files are: `endings` (one to four, in lower case, such as `".recipe.json"`), `name`, and
+  optionally a `badge` of four letters and an `icon` of the toolkit. In the Project panel they get their tile and their
+  filter. A `.json`, `.txt` or `.md` alone, and an ending that another kind of file has, are refused: the Console says
+  why. The kind goes when the file of the editor goes.
+- **`new`** is what a new file holds. With it, the Project panel has **New** and each folder's menu "New Recipe".
+- **`format: "text"`** makes `ctx.doc` the whole text, for files that are not JSON; change it with `ctx.replace(text)`.
+- **`schema`** (optional) is a JSON Schema of the project. The places that do not fit are listed above the editor, each
+  with a jump to it, and the file can be saved with them.
+
+**The document** is the editor's, not the script's: a script that fails or is changed loses nothing. `ctx.doc` is the
+file as parsed, read only, and only `on` changes it:
+
+- `ctx.edit(path, value)` sets what is at a JSON Pointer (and adds it where there is nothing; `-` is the end of a list),
+  `ctx.edit(path)` removes it, and `ctx.edit([{ op, path, value }])` makes several `add`, `replace` or `remove` at once.
+  All of them or none: one that cannot be made throws and says why.
+- `ctx.replace(value)` takes the whole new document and records what differs.
+- JavaScript has one kind of number. `ctx.edit` and `ctx.replace` refuse `NaN`, `Infinity` and a whole number over 2^53,
+  which it does not hold exactly (write a large id as text), and say where it is. Such a number that is already in the
+  file stays as it is when what you write has it at the same place, and so does the `.0` of a number that had one.
+  A list with two such numbers that JavaScript cannot tell apart is changed element by element, by path: written whole,
+  it is refused.
+- One event is one step of Undo; a drag, from its first `change` to its `commit`, is one. `ctx.edit(path, value,
+  { gesture: "move" })` joins the events that carry the same name while the pointer is down. A tab keeps 200 steps and
+  64 MB of them: the oldest go first, the newest one stays however large it is.
+- `ctx.file` is `{ path, name, readOnly }` and `ctx.errors` the schema's `{ pointer, message, hint }`.
+
+`view`, `rows`, `on`, `state`, `open` and `capabilities` are those of a window (without `capabilities`: `read` and
+`state`; saving the file needs none of them). Ask only for the rows in sight, as above: a large file then makes no more
+widgets than a small one. Without a `view`, when it fails, or with **Fields** chosen in the tab, the document is a tree
+of fields made from the schema.
+
+**A tab** edits one file, and each file has its own: its mark when it is not saved (in the Project panel too), its Undo
+and Redo, and its Save (Ctrl/Cmd+S in the tab). The file keeps its indentation, line ends and byte order mark. Closing a
+tab, the editor or the project with changes asks. A file changed outside is read again when the tab has no changes;
+when it has, the tab asks **Keep mine** or **Take theirs**, and **Compare** lists what differs. A file deleted or renamed
+outside is not written again unless you say so. In a project that is not trusted the script does not run and the fields
+edit the file. A file may have 16 MB and 128 levels, and 32 files may be open.
+
+Nothing of `tools/` goes into an exported game; the documents travel as any file of the project does.
+
 ## Agents
 
 `editor.ui.list` (panel `inspector`) shows what a control draws, with ids that stay the same; `editor.ui.press`, `set`
@@ -256,3 +354,7 @@ handle a world point (an axis handle also takes the distance along its axis from
 one stroke, `[[x, y, z], ...]`, 256 at most; each is one Undo step. A point of a stroke gets its entity and tile cell as
 the pointer's would, so it has to show in the view over something `brush.on` names; if not, the call is refused. The
 brush's button is pressed with `editor.ui.press`. While a person holds a handle or draws a stroke, an agent's move is refused.
+
+A file of a file editor is opened with `editor.ui.press` on `proj:file:<path>` and `times: 2`, and its tab is read and
+pressed like the rest. Saving needs the caller's `writeProject` and keeps to the folders its chat holds. **Keep mine**,
+**Take theirs**, **Write it back**, **Don't save** and **Allow** are the person's.
