@@ -20,6 +20,7 @@
 #include "fa/ui/ui.h"
 #include "inspector_view.h"
 #include "project_browser_model.h"
+#include "project_windows.h"
 #include "shell.h"
 
 namespace fa::editor {
@@ -60,7 +61,7 @@ Json as_shown(Json v) {
 }  // namespace
 
 // The toolkit's Inspector: what it remembers, and the editor as the view and the drawers ask it.
-struct InspectorPanel final : InspectorViewHost {
+struct InspectorPanel final : InspectorViewHost, ControlSurface {
     explicit InspectorPanel(Editor& editor) : ed(editor) {
         add_builtin_drawers(drawers);
         add_drawers();
@@ -91,6 +92,12 @@ struct InspectorPanel final : InspectorViewHost {
     std::vector<Named> names;
     std::vector<toolui::menus::Item> menus;
 
+    // What a field of an entity held before the edit that is going on.
+    struct Held {
+        std::string id, component, field;
+        Json value;
+    };
+
     // The edit that is going on: from the first change of a value to the widget saying it is over.
     struct Gesture {
         std::string key;  // of edit_command; "": none
@@ -101,7 +108,7 @@ struct InspectorPanel final : InspectorViewHost {
         // last write, and whether anything else edited or saved the scene in between.
         bool dirtyBefore = false, others = false, wrote = false;
         std::uint64_t edits = 0;
-        std::vector<std::pair<std::string, Json>> before;
+        std::vector<Held> before;
     };
     Gesture gesture;
 
@@ -294,15 +301,19 @@ struct InspectorPanel final : InspectorViewHost {
     void end_gesture() {
         if (gesture.key.empty()) return;
         // Nothing is different from how it was: the step the gesture made says nothing.
-        const bool same = std::all_of(gesture.before.begin(), gesture.before.end(), [&](const auto& b) {
-            return (gesture.element ? element_of(b.first, gesture.component, gesture.field, *gesture.element)
-                                    : values_of(b.first, gesture.component, gesture.field)) == b.second;
+        const bool same = std::all_of(gesture.before.begin(), gesture.before.end(), [&](const Held& b) {
+            return (gesture.element ? element_of(b.id, b.component, b.field, *gesture.element)
+                                    : values_of(b.id, b.component, b.field)) == b.value;
         });
         if (same && ed.undo_depth() == gesture.depth + 1) {
             ed.undo_.pop_back();
             // The scene is as it was: unsaved only if it was, or something else touched it (a save keeps its mark).
             if (!gesture.others && gesture.edits == ed.sceneEdits_ && ed.dirty_) ed.dirty_ = gesture.dirtyBefore;
         }
+        end_gesture_now();
+    }
+
+    void end_gesture_now() {
         if (ed.lastEditKey_ == gesture.key) ed.lastEditKey_.clear();
         gesture = {};
         model.hold_mixes(false);
@@ -323,7 +334,10 @@ struct InspectorPanel final : InspectorViewHost {
     // Starts the undo step of the gesture of `key`, unless it is the one under way.
     void begin_gesture(const std::string& key, const std::string& component, const std::string& field,
                        std::optional<std::size_t> element) {
-        if (gesture.key == key) return;
+        if (gesture.key == key) {
+            add_before(component, field);
+            return;
+        }
         end_gesture();
         ed.lastEditKey_.clear();  // a new gesture is its own step, however soon after the last one
         gesture.key = key;
@@ -335,8 +349,18 @@ struct InspectorPanel final : InspectorViewHost {
         gesture.edits = ed.sceneEdits_;
         model.hold_mixes(true);
         for (const std::string& id : model.ids())
-            gesture.before.emplace_back(id, element ? element_of(id, component, field, *element)
-                                                    : values_of(id, component, field));
+            gesture.before.push_back(
+                {id, component, field,
+                 element ? element_of(id, component, field, *element) : values_of(id, component, field)});
+    }
+
+    // A control may write several fields in one gesture: what each held before is remembered too.
+    void add_before(const std::string& component, const std::string& field) {
+        if (gesture.element) return;
+        for (const Held& held : gesture.before)
+            if (held.component == component && held.field == field) return;
+        for (const std::string& id : model.ids())
+            gesture.before.push_back({id, component, field, values_of(id, component, field)});
     }
 
     // Before a write of the gesture: an edit or a save since its last one is somebody else's.
@@ -378,11 +402,14 @@ struct InspectorPanel final : InspectorViewHost {
         wrote(path, done, err);
     }
 
-    void write(const std::string& component, const std::string& field, const Json& value, std::uint32_t parts) {
+    // `under`: the key of the gesture, of a project's control; "": the field's own.
+    void write(const std::string& component, const std::string& field, const Json& value, std::uint32_t parts,
+               const std::string& under = {}) {
         const std::string path = component + "." + field;
-        const std::string key = "insp:" + model.ids().front() + ":" + path;
+        const std::string key = under.empty() ? "insp:" + model.ids().front() + ":" + path : under;
         begin_gesture(key, component, field, std::nullopt);
         watch_others();
+        const bool whole = !under.empty();  // a control says what the field is, on every entity
         const bool params = !material_field_of_params(field).empty() && value.is_object();
         const bool several = model.ids().size() > 1;
         const Json shown = as_shown(values_of(model.ids().front(), component, field));
@@ -396,7 +423,7 @@ struct InspectorPanel final : InspectorViewHost {
         Json list = Json::array();
         for (const std::string& id : model.ids()) {
             Json next = value;
-            if (!params && several) {
+            if (!params && several && !whole) {
                 next = multi_edit_value(values_of(id, component, field), shown, value, forced);
             } else if (!params && parts != 0 && value.is_array()) {
                 const Json now = values_of(id, component, field);
@@ -405,10 +432,10 @@ struct InspectorPanel final : InspectorViewHost {
             }
             if (batch) {
                 if (params) {  // the whole value each entity ends with, so later writes of the drag replace it
-                    Json whole = values_of(id, component, field);
-                    if (!whole.is_object()) whole = Json::object();
-                    whole.merge_patch(value);
-                    next = std::move(whole);
+                    Json full = values_of(id, component, field);
+                    if (!full.is_object()) full = Json::object();
+                    full.merge_patch(value);
+                    next = std::move(full);
                 }
                 list.push_back(Json::object({{"id", id}, {"fields", Json::object({{field, std::move(next)}})}}));
                 continue;
@@ -427,8 +454,120 @@ struct InspectorPanel final : InspectorViewHost {
         if (value.is_array() && shown.is_array())
             for (std::size_t i = 0; i < value.size() && i < shown.size() && i < 16; ++i)
                 if ((parts & (1u << i)) != 0 || value[i] != shown[i]) equal |= 1u << i;
-        if (done == model.ids().size() && !value.is_object() && (!value.is_array() || equal != 0))
+        if (done == model.ids().size() && !whole && !value.is_object() && (!value.is_array() || equal != 0))
             model.written(component, field, equal);
+        if (done == model.ids().size() && whole && !params) model.written(component, field, 0);
+        wrote(path, done, err);
+    }
+
+    // ---- the project's controls (project_controls.cpp)
+
+    bool project_rows(InspectorBlock& block, std::span<InspectorRow* const> rows,
+                      const ProjectWindows::DrawRow& draw) override {
+        return ed.projectWindows_ && ed.projectWindows_->inspector_rows(*this, block, rows, draw);
+    }
+
+    std::string control_menu(InspectorBlock& block) override {
+        return ed.projectWindows_ ? ed.projectWindows_->control_menu(*this, block) : std::string();
+    }
+
+    InspectorModel& control_model() override { return model; }
+    std::string control_gesture() const override { return gesture.key; }
+    void control_named(const std::string& name, const std::string& node) override { named(name, node, true); }
+
+    std::string control_write(const std::string& key, const std::string& component, const std::string& field,
+                              const std::string& prop, const Json& value) override {
+        if (model.ids().empty()) return "nothing is selected";
+        std::string refused;
+        const std::string path = component + "." + field;
+        ed.inspErrors_.erase(path);
+        if (prop.empty())
+            write(component, field, value, 0, key);
+        else
+            write_prop(component, field, prop, value, key);
+        if (const auto it = ed.inspErrors_.find(path); it != ed.inspErrors_.end()) refused = it->second;
+        return refused;
+    }
+
+    void control_done(const std::string& key, bool cancel) override {
+        if (gesture.key != key) return;
+        if (cancel && ed.undo_depth() == gesture.depth + 1) {
+            const bool restore = !gesture.others && gesture.edits == ed.sceneEdits_;
+            const bool dirty = gesture.dirtyBefore;
+            end_gesture_now();
+            ed.undo();
+            ed.redo_.clear();
+            if (restore) ed.dirty_ = dirty;
+            redraw();
+            return;
+        }
+        if (cancel && ed.play_state() != PlayState::Edit) {  // Play keeps no steps: each field gets back what it held
+            const std::vector<Held> before = std::move(gesture.before);
+            end_gesture_now();
+            for (const Held& held : before)
+                if (!held.value.is_null())
+                    ed.edit_command(key, "scene.set_component",
+                                    field_edit_args(held.id, held.component, held.field, held.value, false), nullptr);
+            redraw();
+            return;
+        }
+        end_gesture();
+    }
+
+    std::string control_write_to(const std::vector<std::string>& entities, const std::string& key,
+                                 const std::string& component, const std::string& field, const std::string& prop,
+                                 const Json& value) override {
+        std::string err;
+        for (const std::string& id : entities) {
+            const Json now = values_of(id, component, field);
+            if (now.is_null()) continue;  // the entity, or its component, is gone
+            Json next = value;
+            if (!prop.empty()) {
+                next = now.is_object() ? now : Json::object();
+                if (value.is_null())
+                    next.erase(prop);
+                else
+                    next[prop] = value;
+            }
+            if (next == now) continue;
+            if (!ed.edit_command(key, "scene.set_component", field_edit_args(id, component, field, next, false), &err)
+                     .ok)
+                return err;
+        }
+        redraw();
+        return {};
+    }
+
+    // One property of a map field (a script's props), on each selected entity: its other properties stay its own.
+    void write_prop(const std::string& component, const std::string& field, const std::string& prop, const Json& value,
+                    const std::string& key) {
+        const std::string path = component + "." + field;
+        begin_gesture(key, component, field, std::nullopt);
+        watch_others();
+        const bool batch = model.ids().size() > 1 && !ed.anim_recording();
+        Json list = Json::array();
+        std::string err;
+        std::size_t done = 0;
+        for (const std::string& id : model.ids()) {
+            Json next = values_of(id, component, field);
+            if (!next.is_object()) next = Json::object();
+            if (value.is_null())
+                next.erase(prop);
+            else
+                next[prop] = value;
+            if (batch) {
+                list.push_back(Json::object({{"id", id}, {"fields", Json::object({{field, std::move(next)}})}}));
+                continue;
+            }
+            if (!ed.edit_command(key, "scene.set_component", field_edit_args(id, component, field, next, false), &err)
+                     .ok)
+                break;
+            ++done;
+        }
+        if (batch) {
+            const Json args = Json::object({{"component", component}, {"entities", std::move(list)}});
+            if (ed.edit_command(key, "scene.set_components", args, &err).ok) done = model.ids().size();
+        }
         wrote(path, done, err);
     }
 
@@ -475,7 +614,9 @@ struct InspectorPanel final : InspectorViewHost {
         const TypeInfo* info = TypeRegistry::global().find(type);
         const Entity e = primary();
         if (!info || !e) return;
-        if (action == "revert" || action == "apply") {
+        if (action == "plain" || action == "project") {  // the project's control of this component, off and back on
+            if (ed.projectWindows_) ed.projectWindows_->show_plain(type, action == "plain");
+        } else if (action == "revert" || action == "apply") {
             ed.inspector_prefab_edit("prefab." + std::string(action), model.ids().front(), type, "");
         } else if (action == "copy") {
             const Json all = component_to_json(ed.world(), e, *info, true, false);
@@ -965,6 +1106,8 @@ void Editor::check_inspector_layout() {
     if (inspector_ && shell_ && shell_->shown("inspector") && inspector_rows_moved(shell_->ui(), inspector_->view))
         shell_->ui().invalidate();
 }
+
+ControlSurface* Editor::control_surface() { return inspector_.get(); }
 
 void Editor::sync_inspector() {
     if (!inspector_) inspector_ = std::make_shared<InspectorPanel>(*this);

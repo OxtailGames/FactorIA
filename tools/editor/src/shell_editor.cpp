@@ -363,6 +363,7 @@ void Editor::declare_status_bar() {
             show_log();
         }
     }
+    if (projectWindows_) projectWindows_->declare_actions_status();
     room("before");
     if (quick_) {
         toolui::Layout field;

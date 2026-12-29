@@ -1439,6 +1439,19 @@ constexpr const char* kSchemaText =
       },
       "additionalProperties": false
     },
+)JSON"
+    R"JSON(    "editor": {
+      "type": "object",
+      "description": "Settings of the editor that travel with the project. An exported game does not read them.",
+      "additionalProperties": false,
+      "properties": {
+        "inspectorControls": {
+          "type": "object",
+          "additionalProperties": {"type": "string"},
+          "description": "Which file of tools/inspector draws a component, a field, a script or a property when two name it: {\"Health\": \"dial\", \"scripts/enemy.js#patrol\": \"route\"}. The keys are what `for` names, the values the file's name without .js; with no entry the first by name is used. docs/EXTENDING_EDITOR.md."
+        }
+      }
+    },
     "ui": {
       "type": "object",
       "description": "Screen-space interface settings.",

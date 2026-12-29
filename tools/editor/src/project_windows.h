@@ -9,10 +9,13 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
+#include <span>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <condition_variable>
 #include <string>
 #include <string_view>
@@ -22,6 +25,8 @@
 #include "fa/core/capability.h"
 #include "fa/core/command.h"
 #include "fa/core/js_capability_scan.h"
+#include "fa/toolui/menu_model.h"
+#include "project_extensions.h"
 #include "project_windows_runtime.h"
 
 namespace fa::editor {
@@ -29,6 +34,29 @@ namespace fa::editor {
 class Editor;
 class MainThreadQueue;
 class AiRun;
+class InspectorModel;
+struct InspectorRow;
+struct InspectorBlock;
+
+// The Inspector as the project's controls use it (tools/inspector/<name>.js, docs/EXTENDING_EDITOR.md).
+class ControlSurface {
+public:
+    virtual ~ControlSurface() = default;
+    virtual InspectorModel& control_model() = 0;
+    // The Inspector's own edit of a field of the selection; all the writes of one `key` are one step of Undo. `prop`:
+    // one property of a map (a script's), "": the field whole. Returns why it was refused, "": done.
+    virtual std::string control_write(const std::string& key, const std::string& component, const std::string& field,
+                                      const std::string& prop, const Json& value) = 0;
+    // The same edit of entities that are no longer the selection, as a step of its own; one that is gone is left out.
+    virtual std::string control_write_to(const std::vector<std::string>& ids, const std::string& key,
+                                         const std::string& component, const std::string& field,
+                                         const std::string& prop, const Json& value) = 0;
+    virtual std::string control_gesture() const = 0;  // the key of the edit under way, "": none
+    // The gesture of `key` is over; `cancel`: what it wrote goes back to what it was.
+    virtual void control_done(const std::string& key, bool cancel) = 0;
+    // A part of a control the autotest and the agents find by `name`: the node `node`.
+    virtual void control_named(const std::string& name, const std::string& node) = 0;
+};
 
 // What the person let run of each window of a project that asks for more than an agent gets: the key of its text (and of
 // what it imports) as the editor first saw it, or as Allow was pressed on it. The editor keeps it, so opening the project
@@ -39,6 +67,12 @@ struct WindowAllowances {
     std::map<std::string, std::string, std::less<>> keys;  // by window id, and "tool:<name>" for a tool
 };
 
+// What one of the project's actions (tools/actions/<name>.js) is offered for and run on.
+struct ActionTarget {
+    std::vector<std::string> ids;    // entities
+    std::vector<std::string> paths;  // files, relative to the project
+    bool files = false;              // asked over files: `when.count` is of them
+};
 // What the windows and the tools' forms (tool_forms.h) read alike.
 inline constexpr std::uintmax_t kMaxProjectScript = std::uintmax_t(1) << 20;
 using ScriptModules = std::map<std::string, std::string>;  // path from the project -> SHA-256 of its text
@@ -75,6 +109,26 @@ public:
     Admitted admit(const std::string& tag);
     CommandResult run_command(const std::string& tag, const std::string& name, const Json& args);
 
+    // ---- the Inspector's controls (project_controls.cpp)
+    // Draws a row by the default drawers; `keys` set: of a map, only the keys it accepts.
+    using DrawRow = std::function<void(InspectorRow&, const std::function<bool(std::string_view)>& keys)>;
+    // Declares the rows of a component when the project has a control for it: the control and, under it, what it does
+    // not draw. False: it has none, and the caller draws the rows.
+    bool inspector_rows(ControlSurface& surface, InspectorBlock& block, std::span<InspectorRow* const> rows,
+                        const DrawRow& draw);
+    // What the menu of a component offers: "plain" (show the plain fields), "project" (show the control), "": neither.
+    std::string control_menu(ControlSurface& surface, InspectorBlock& block) const;
+    // Kept for the person, in the editor's settings, not in the project.
+    void show_plain(const std::string& component, bool plain);
+
+    // ---- the project's actions (project_actions.cpp)
+    // A menu entry for each action of the project offered at `where` ("hierarchy", "files", "scene", "search").
+    std::vector<toolui::menus::Item> action_items(std::string_view where, const ActionTarget& target);
+    ActionTarget selection_target() const;  // the selected entities and the selected file
+    // Runs it with the rights of whoever is pressing; all it does is one step of Undo.
+    void run_action(const std::string& id, ActionTarget target);
+    void declare_actions_status();  // in the status bar: what is still running, and what asks to be allowed
+
     // Tests: whether no file is being looked at and no window has a message to run; and a window's runtime (or null).
     bool idle() const;
     const WindowRuntime* runtime(std::string_view id) const;
@@ -95,6 +149,50 @@ private:
         DeclaredCapabilities declared;
         std::string key;                         // of the text and of everything it imports
         std::shared_ptr<const Modules> modules;  // what it imports
+        SourceKind kind = SourceKind::Window;
+        std::shared_ptr<const ExtensionHead> extension;  // of a control or an action
+    };
+    // What one look at the project's files found.
+    struct Found {
+        std::vector<File> windows, extensions;      // the ids of the latter are "inspector/<name>", "actions/<name>"
+        std::map<std::string, std::string> chosen;  // factoria.json editor.inspectorControls: target -> file name
+    };
+    // The actions offered in one place, worked out when what `key` stands for changed.
+    struct Offered {
+        std::uint64_t key = 0;
+        std::vector<std::string> ids;
+    };
+    // One control as it is shown: a file for one component (or a field of it). It keeps its runtime while the selection
+    // moves between entities that have the component.
+    struct ControlState {
+        std::string component, target;        // the block, and the text of `for` it answers
+        bool script = false;                  // `target` is a script's: ctx.values are its properties
+        std::string field;                    // the one field or property it is for, "": all
+        std::string previewKey;               // of the edit ctx.preview keeps open, "": none
+        std::string wroteKey;                 // of its last write
+        std::shared_ptr<const Json> context;  // the last one sent
+        std::shared_ptr<const Json> schema;
+        std::string of;                // InspectorModel::target() the context is of
+        std::vector<std::string> ids;  // of the entities the context is of
+        std::uint64_t sent = 0;        // "seq" of `context`
+        std::uint64_t since = 0;       // of the first context of this selection: an older tree or write is of another
+        std::uint64_t signature = 0;   // of what `context` was built from
+        bool resend = false;           // the next build sends the context even if nothing moved
+        double pendingSince = -1.0;    // since no tree answers this selection
+        double usedAt = 0.0;           // Editor::time_ when the Inspector last declared it
+        std::shared_ptr<const Json> shown;  // the last tree made for a selection of this component
+        std::uint64_t shownRevision = 0, shownContext = 0;
+        std::uint64_t cancelled = 0;  // a step the person cancelled: what it still asks to write is not written
+        bool agentPreview = false;    // an agent opened `previewKey`
+        bool previewOver = false;     // the drag that previewed ended: with no write after it, the preview goes
+        // The selection before this one, while its tree may still be on screen: what was typed there is committed when
+        // the press on another entity takes the keyboard away, and is of these.
+        struct Before {
+            std::vector<std::string> ids;
+            std::shared_ptr<const Json> context;
+            std::string scene;
+            std::uint64_t since = 0;
+        } before;
     };
     // Who pressed, when it was an agent.
     struct Actor {
@@ -109,8 +207,12 @@ private:
         std::string key;
         bool let = false;  // it was not waiting for Allow when it was loaded (its imports were then pinned)
     };
+    // A panel of a window, or one running control or action (kind).
     struct Window {
         std::string id, panel, path;
+        SourceKind kind = SourceKind::Window;
+        std::string file;  // the File::id its allowance is kept by
+        std::unique_ptr<ControlState> control;
         std::shared_ptr<const std::string> text;  // null: the file is not there
         std::string problem;
         WindowHead head;
@@ -125,6 +227,7 @@ private:
         WindowState state;
         std::string node;  // the id of the node its tree is declared in
         double busySince = -1.0;
+        double ranAt = 0.0;                             // of an action: when it was last run
         std::uint64_t logged = 0;                       // the revision whose mistakes were written to the log
         std::uint64_t generation = 0;                   // of its runtimes
         std::map<std::string, std::uint64_t> gestures;  // path -> the Undo step of the edit that is going on
@@ -149,7 +252,34 @@ private:
     };
 
     void scan();
-    void take(std::vector<File> files);
+    void take(Found found);
+    // Gives `w` what the file holds now; true: its text or what it imports is another.
+    bool apply(Window& w, File& f);
+    void take_extensions(std::vector<File> files);
+    void reload(Window& w, const std::optional<Actor>& by);    // its runtime, with what it has now
+    std::shared_ptr<const Cause> load_cause(const Window& w);  // what a load is run with
+    // project_controls.cpp
+    // The control files that answer a component of the selection, by the text of `for`, each list sorted by name.
+    using Candidates = std::map<std::string, std::vector<const File*>>;
+    using DrawField = std::function<void(std::string_view name)>;  // the default drawer of a field or a property
+    Candidates controls_of(ControlSurface& surface, InspectorBlock& block) const;
+    bool plain(const std::string& component) const;
+    void controls_frame();
+    CommandResult control_command(Window& w, std::uint64_t step, std::size_t actor, const Json& args);
+    // What the person did in the tree of a control; false: it is not for the code.
+    bool control_event(Window& w, const std::string& path, const std::string& event);
+    void end_control_gesture(Window& w);  // its code is gone: a preview goes back, what it wrote stays
+    // True: its tree stands in the place of what it covers.
+    bool control_declare(ControlSurface& surface, InspectorBlock& block, Window& w, const DrawField& field);
+    void control_context(ControlSurface& surface, InspectorBlock& block, Window& w);
+    Window& control_for(const std::string& component, const std::string& target, bool script,
+                        const std::vector<const File*>& files);
+    void declare_choice(const std::string& target, const std::vector<const File*>& files);  // two files for one
+    void choose_control(const std::string& target, const std::string& name);
+    // project_actions.cpp
+    const std::vector<std::string>& offered(std::string_view where, const ActionTarget& target);
+    std::string action_title(const Window& w) const;
+    void actions_frame();
     void add_missing_from_layout();
     Window& window(const std::string& id);
     void show(Window& w);  // its panel is registered, or says what it says now
@@ -161,14 +291,15 @@ private:
     std::uint64_t revision() const;  // another one when a file of the project may have changed; never 0
     // Its file changed, and it asks for more than an agent gets.
     bool needs_allow(const Window& w) const;
-    void allow(Window& w);                // the person's press on the bar
+    void allow(Window& w);  // the person's press on the bar
+    void declare_allow(Window& w);
     std::optional<Actor> acting() const;  // the agent whose press is being fed
     WindowSource source(Window& w);       // a new load, noted in w.loaded
     std::shared_ptr<const Cause> cause(const Window& w, std::uint64_t step, const std::optional<Actor>& by);
 
     Editor& editor_;
     std::shared_ptr<Gate> gate_;
-    BackgroundJob<std::vector<File>> job_;
+    BackgroundJob<Found> job_;
     bool scanning_ = false;
     std::uint64_t seen_ = kNever;  // revision() at the last scan
     double lookedAt_ = 0.0;
@@ -176,8 +307,14 @@ private:
     std::string verifiedFor_;      // trustVerifiedDir_ as it was last looked at
     std::vector<Actor> actors_;    // the runs that pressed
     std::map<std::string, Window, std::less<>> windows_;
-    std::uint64_t steps_ = 0;  // the last Undo step given
-    std::uint64_t loads_ = 0;  // the last WindowSource::load given
+    std::map<std::string, File, std::less<>> extensions_;  // by File::id
+    std::map<std::string, std::string> chosen_;            // editor.inspectorControls
+    std::map<std::string, Offered, std::less<>> offered_;  // by `where`
+    std::set<std::string> ask_;                            // actions that ran and ask for more than an agent gets
+    std::uint64_t extensionsRevision_ = 0;                 // another one when a control or an action changed
+    std::uint64_t contexts_ = 0;                           // the last "seq" given
+    std::uint64_t steps_ = 0;                              // the last Undo step given
+    std::uint64_t loads_ = 0;                              // the last WindowSource::load given
 };
 
 }  // namespace fa::editor

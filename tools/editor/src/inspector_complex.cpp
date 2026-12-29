@@ -229,6 +229,7 @@ struct Collection {
     std::uint64_t readAt = ~std::uint64_t(0);
     Json full;                          // the list or map; empty for a list read by parts
     bool windowed = false;              // a long list: `parts` holds what was read of it
+    bool filtered = false;              // `keys` are those InspectorField::keyShown accepts
     std::map<std::size_t, Json> parts;  // part number -> its elements
     std::vector<std::string> keys;      // of a map, sorted as the JSON object is
     Rows rows;
@@ -238,21 +239,25 @@ struct Collection {
 
 Collection& collection_of(InspectorField& f, const std::string& id, bool map) {
     Collection& c = target_state<Collection>(f.ui, id);
-    if (c.readAt != f.readAt) {
+    if (c.readAt != f.readAt || (map && (f.keyShown || c.filtered))) {
         c.readAt = f.readAt;
+        c.filtered = map && f.keyShown != nullptr;
         const bool cut = f.value.is_object() && (map ? f.value.contains("$keys") : f.value.contains("$elements"));
         c.windowed = !map && cut;
         c.parts.clear();
         c.full = c.windowed ? Json::array() : cut ? f.host.full_value(f.type.name, f.field.name) : f.value;
         c.keys.clear();
         if (map && c.full.is_object())
-            for (const auto& [k, v] : c.full.items()) c.keys.push_back(k);
+            for (const auto& [k, v] : c.full.items())
+                if (!f.keyShown || f.keyShown(k)) c.keys.push_back(k);
         c.rows.keys = map ? &c.keys : nullptr;
         c.rows.length = map                 ? c.keys.size()
                         : c.windowed        ? f.value["$elements"].get<std::size_t>()
                         : c.full.is_array() ? c.full.size()
                                             : 0;
         c.rows.changes = f.readAt;  // moves with the epoch of the model, over a reset state too
+        if (c.filtered)             // and with which keys another drawer left
+            for (const std::string& k : c.keys) c.rows.changes = c.rows.changes * 31 + std::hash<std::string>{}(k);
     }
     return c;
 }
@@ -569,32 +574,35 @@ InspectorChange draw_map_field(InspectorField& f, const std::function<const Insp
         if (e.value || e.done) changed.emplace(k, std::move(e));
         if (row_button(f.ui, "remove", "editor.inspector.removeKey"_k, toolui::Icon::Close, f.enabled)) removed = k;
     });
-    f.ui.row("adding", row_of(toolui::Space::X4));
-    toolui::TextFieldProps key;
-    key.name = "editor.inspector.newKey"_k;
-    key.value = c.newKey;
-    key.placeholder = "editor.inspector.newKey"_k;
-    key.enabled = f.enabled;
-    key.reason = literal_text(f.reason);
-    key.layout = grow();
-    f.host.named("insp:" + f.path, f.ui.child_id("new"), f.enabled);
-    const auto typed = toolui::text_field(f.ui, "new", key);
-    if (typed.changed || typed.committed) c.newKey = typed.value;
-    if (typed.cancelled) c.newKey.clear();
-    const bool taken = c.full.contains(c.newKey);
-    if (f.field.element.empty()) {
-        f.host.named("insp:" + f.path + ":kind", f.ui.child_id("kind"), f.enabled);
-        kind_box(f.ui, c.newKind, c.full, f.enabled, f.reason);
+    bool added = false;
+    if (!f.keyShown || f.keyShown("")) {  // not where the rows of one property are all there is
+        f.ui.row("adding", row_of(toolui::Space::X4));
+        toolui::TextFieldProps key;
+        key.name = "editor.inspector.newKey"_k;
+        key.value = c.newKey;
+        key.placeholder = "editor.inspector.newKey"_k;
+        key.enabled = f.enabled;
+        key.reason = literal_text(f.reason);
+        key.layout = grow();
+        f.host.named("insp:" + f.path, f.ui.child_id("new"), f.enabled);
+        const auto typed = toolui::text_field(f.ui, "new", key);
+        if (typed.changed || typed.committed) c.newKey = typed.value;
+        if (typed.cancelled) c.newKey.clear();
+        const bool taken = c.full.contains(c.newKey);
+        if (f.field.element.empty()) {
+            f.host.named("insp:" + f.path + ":kind", f.ui.child_id("kind"), f.enabled);
+            kind_box(f.ui, c.newKind, c.full, f.enabled, f.reason);
+        }
+        toolui::ButtonProps add;
+        add.name = "editor.inspector.addElement"_k;
+        add.enabled = f.enabled && !c.newKey.empty() && !taken;
+        add.reason = !f.enabled ? literal_text(f.reason)
+                     : taken    ? toolui::Text("editor.inspector.keyTaken"_k)
+                                : toolui::Text("editor.inspector.keyEmpty"_k);
+        f.host.named("insp:" + f.path + ":add", f.ui.child_id("add"), add.enabled);
+        added = (toolui::button(f.ui, "add", add).clicked || typed.submitted) && add.enabled;
+        f.ui.close();
     }
-    toolui::ButtonProps add;
-    add.name = "editor.inspector.addElement"_k;
-    add.enabled = f.enabled && !c.newKey.empty() && !taken;
-    add.reason = !f.enabled ? literal_text(f.reason)
-                 : taken    ? toolui::Text("editor.inspector.keyTaken"_k)
-                            : toolui::Text("editor.inspector.keyEmpty"_k);
-    f.host.named("insp:" + f.path + ":add", f.ui.child_id("add"), add.enabled);
-    const bool added = (toolui::button(f.ui, "add", add).clicked || typed.submitted) && add.enabled;
-    f.ui.close();
     f.ui.close();
 
     if (changed) {

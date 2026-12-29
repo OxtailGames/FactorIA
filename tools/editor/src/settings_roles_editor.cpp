@@ -168,7 +168,13 @@ void Editor::settings_ai_banner(SettingsForm& form) {
     if (act == Act::None) return;
     switch (act) {
         case Act::Accept: ai_project_accept(); break;
-        case Act::Ignore: aiProj_.ignoredHash = pendingHash; break;
+        case Act::Ignore:
+            aiProj_.ignoredHash = pendingHash;
+            // The person has just seen this file: the rows are made again with it, so a Save soon after does not take
+            // it for one that changed behind the page (the watch on the file can be a moment late).
+            if (pendingHash != aiRolesProjectHash_ || pendingHash != aiSettings_.projectHash)
+                (void)ai_settings_reload_keeping_edits(false);
+            break;
         case Act::Review: aiProj_.ignoredHash.clear(); break;
         case Act::Delete: aiProj_.deleteAsk = true; break;
         case Act::DeleteOk:
