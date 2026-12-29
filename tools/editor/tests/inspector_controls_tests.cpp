@@ -44,7 +44,7 @@ struct Rig {
         std::string scene = R"({"format":"factoria.scene/1","entities":[)";
         for (int i = 0; i < count; ++i)
             scene += std::string(i ? "," : "") + R"({"id":"e)" + std::to_string(i) +
-                     R"(","components":{"Transform":{"position":[)" + std::to_string(i) + R"(,0,0]},"Camera":{}}})";
+                     R"(","components":{"Transform":{"position":[)" + std::to_string(i) + R"(,0,0]},"MeshRenderer":{}}})";
         put(dir / "scenes/main.scene.json", scene + "]}");
         ed = std::make_unique<Editor>(EditorOptions{});
         ed->autotest_ = true;  // the layout file stays inside the project
@@ -62,7 +62,14 @@ struct Rig {
         ed->sync_scene_path();
         imgui = ImGui::CreateContext();
         ed->build_shell();
-        frame();
+        ed->showInspector_ = true;
+        ed->open_panel("inspector");
+        settle();
+        ed->shell_->layout().maximize("inspector");
+        settle();
+    }
+    void settle() {
+        for (int i = 0; i < 4; ++i) frame();
     }
     ~Rig() {
         ed->projectWindows_.reset();
