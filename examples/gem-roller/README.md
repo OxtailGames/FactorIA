@@ -50,6 +50,8 @@ under a hard shot.
   `anim3d.generate` made the walk and the idle from the skeleton's proportions (docs/ANIMATION.md, "Generators"). Open a clip in the editor's
   Animation panel (3D bone clips) to key it by hand. `scripts/scout.js` walks a loop at the walk clip's ground speed (no foot sliding) and
   cross-fades to the idle clip while the ball is near, turned towards it.
+- `data/main.course.json`: the rules of the level (time limit, the cost of a fall, how many gems and their seed).
+- `tests/editor_extensions.test.js`: the Course window and what the game does with what the editor files write.
 - `tests/gem_roller.test.js`: movement, rolling, moving platforms, gems, falling, the timer, winning, restart and
   every sound (`game.audioLog()`).
 - `prefabs/scout_doll.prefab.json`: the scout with its ragdoll, made by the engine: `ragdoll.create` (45 kg), then
@@ -60,6 +62,24 @@ under a hard shot.
   `physics.raycast3d` and `ragdoll.hit`, drags with `ragdoll.grab` and `ragdoll.release` and pushes with
   `ragdoll.activate`.
 - `tests/ragdoll_yard.test.js`: the push down the stairs and the get-up, both shots, a drag, the door and the chain.
+
+## What this project adds to the editor
+
+Small files under `tools/` that the editor runs and no export carries (`factoria docs editor-extensions` and
+`factoria docs project-windows`). Each does one job a person making this level does by hand:
+
+- `tools/windows/course.js`: the **Course** window (Panels, under the project's name): the gap of every jump from the
+  start to the goal, and which one the ball cannot make.
+- `tools/inspector/mover.js`: how a moving platform shows in the Inspector: metres each way, seconds a round trip.
+- `tools/scene/mover_path.js`: the line each mover travels, drawn in the scene view, with an arrow to drag.
+- `tools/scene/gem_brush.js`: **Paint gems**, a brush of the scene's toolbar. A painted gem is tagged `bonus`, so the
+  scatter at the start of the game keeps it.
+- `tools/actions/make_mover.js`: **Make a moving platform**, in the menu of a selected platform.
+- `tools/editors/course.js`: a double click on `data/main.course.json` (time, penalty, gems) opens it as a form; the
+  game reads that file. `course.schema.json` beside it says what is valid.
+
+`scripts/gem_entity.js` is what a gem is made of, for the scatter and for the brush alike. In a project you have not
+trusted none of these run: the editor asks when it opens it.
 
 ## What the engine does for this game
 
