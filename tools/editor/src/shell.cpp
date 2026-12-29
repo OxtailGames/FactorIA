@@ -311,7 +311,20 @@ void Shell::declare_dock() {
     props.layout.grow = 1.0f;
     props.body = [this](const toolui::PanelTab& tab) {
         const std::size_t i = shell_panel_index(tab.panel);
-        if (i >= kShellPanels) return;
+        if (i >= kShellPanels) {
+            const auto found = runTimeBodies_.find(tab.panel);
+            if (found == runTimeBodies_.end()) return;
+            toolui::NodeDesc area;
+            area.name = toolui::Text::literal(found->first);
+            area.kind = "panelBody";
+            area.layout.grow = 1.0f;
+            area.layout.minWidth = area.layout.minHeight = 0.0f;
+            area.input.keepsKeyboard = true;
+            ui_.open("area", area);
+            found->second();
+            ui_.close();
+            return;
+        }
         if (i == 0 && viewHeader_) viewHeader_();
         toolui::NodeDesc area;
         area.name = toolui::Text(shell_panels()[i].key);
@@ -335,7 +348,10 @@ void Shell::declare_dock() {
         dockFocus_ = r.focusedPanel;
         // A tab picked in the dock takes the keyboard to its panel, as a click on an ImGui tab did.
         const std::size_t i = shell_panel_index(dockFocus_);
-        if (i < kShellPanels && toolkitBodies_[i]) {
+        if (runTimeBodies_.contains(dockFocus_)) {
+            if (ImGui::GetCurrentContext() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
+                ImGui::SetWindowFocus(nullptr);
+        } else if (i < kShellPanels && toolkitBodies_[i]) {
             keysFor_ = i;
             ui_.invalidate();
             if (ImGui::GetCurrentContext() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
@@ -353,6 +369,20 @@ void Shell::set_panel_body(std::string_view id, std::function<void()> body, bool
     if (i >= kShellPanels) return;
     toolkitBodies_[i] = std::move(body);
     bodyKeepsKeys_[i] = keepsKeyboard;
+}
+
+void Shell::set_run_time_panel(toolui::PanelDef def, std::function<void()> body) {
+    const std::string id = def.id;
+    if (shell_panel_index(id) < kShellPanels) return;
+    if (const Result<void> set = panels_.set(std::move(def)); !set) return;
+    runTimeBodies_[id] = std::move(body);
+}
+
+void Shell::drop_run_time_panel(std::string_view id) {
+    const auto found = runTimeBodies_.find(id);
+    if (found == runTimeBodies_.end() || layout().contains(id)) return;
+    runTimeBodies_.erase(found);
+    panels_.remove(id);
 }
 
 bool Shell::take_keys(std::string_view id) {

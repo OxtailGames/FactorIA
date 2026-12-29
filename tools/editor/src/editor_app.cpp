@@ -1363,12 +1363,17 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         promise.set_value(std::move(gone));
     };
 
+    // A window of the project is not a chat of the assistant: its tag only says which event asked.
+    const bool window = ProjectWindows::is_call_tag(queue_.current_tag());
+    if (window && projectWindows_ && ProjectWindows::takes(name))
+        return projectWindows_->run_command(queue_.current_tag(), name, args);
+    const std::string chat = window ? std::string() : queue_.current_tag();
     if (agent_ && name.starts_with("editor.ui.")) return agent_run(name, args);
 
     // limits.folderLocks: a command of an AI run (the queue tags it with the chat) that writes where another live run holds the folder
     // is refused before it runs. The person's own actions have no tag and never take or hit a lock.
-    if (const std::string tag = queue_.current_tag(); !tag.empty()) {
-        if (std::optional<CommandResult> refused = ai_folder_lock_check(tag, name, args)) return refused;
+    if (!chat.empty()) {
+        if (std::optional<CommandResult> refused = ai_folder_lock_check(chat, name, args)) return refused;
     }
 
     // game.step with many frames: run it in slices of ~8 ms, one slice per UI frame. A first {frames:0} call applies
@@ -1504,7 +1509,7 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
 
     // A move plans and writes on a job; the queue waits for it (frame()), and the caller for its answer.
     if (name == "assets.move" && !testsRunning_) {
-        const std::string tag = queue_.current_tag();
+        const std::string tag = chat;
         std::shared_ptr<std::atomic<bool>> abandoned = queue_.current_abandoned();
         auto promise = queue_.take_current();
         defer_asset_move(
@@ -1531,9 +1536,9 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         r = engine_->commands().call(name, args);
         after_command(name, args, r);
     }
-    if (!queue_.current_tag().empty()) {
+    if (!chat.empty()) {
         aiSceneEdits_ += sceneEdits_ - edits;
-        ai_note_command(queue_.current_tag(), name, args, r);  // which chat's run changed what
+        ai_note_command(chat, name, args, r);  // which chat's run changed what
     }
     // A sheet the AI (or an MCP client) made for the person: offered as a review sheet, without taking the focus. Any command that
     // changes the project and answers with a review sheet id (review.sheet; assets.generate_image with a count: a sheet of candidates
@@ -1541,8 +1546,8 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
     if (r.ok && r.result.is_object() && info && !info->readOnly && name != "review.pick" && name != "assets.pick") {
         const ReviewAnnounce a = review_announce_from(r.result, args);
         if (!a.sheet.empty())
-            review_announce_sheet(a.sheet, a.label, a.slot, queue_.current_tag().empty() ? "A tool" : "The AI",
-                                  queue_.current_tag());
+            review_announce_sheet(a.sheet, a.label, a.slot, chat.empty() ? "A tool" : "The AI",
+                                  chat);
     }
     if (elapsed() > 100.0) FA_WARN("editor", "command {} took {:.0f} ms on the UI thread", name, elapsed());
     return r;
@@ -2782,6 +2787,7 @@ void Editor::step_history(bool forward) {
         {"$voxel", &Editor::voxel_apply_undo},             // voxel_panel.cpp
         {"$level", &Editor::level_apply_undo},             // level_panel.cpp
         {"$animgraph", &Editor::anim_graph_apply_undo},    // anim_graph_panel.cpp
+        {"$windowFiles", &Editor::window_files_apply_undo},  // project_windows.cpp
     };
     if (from.back().kind == UndoEntry::Kind::Special) {
         for (const Special& sp : kSpecials) {
@@ -2821,6 +2827,7 @@ void Editor::step_history(bool forward) {
     to.push_back(UndoEntry::snapshot(snapshot_state()));
     UndoEntry s = from.take_back();
     to.back().aiMarks = s.aiMarks;
+    to.back().group = s.group;
     restore_scene(s.data);
     if (s.aiMarks) ai_change_marks_follow(*s.aiMarks, forward);
     if (play_ == PlayState::Edit && engine_)
@@ -2830,9 +2837,21 @@ void Editor::step_history(bool forward) {
     lastEditKey_.clear();
 }
 
-void Editor::undo() { step_history(false); }
+// One step of the person: an entry, or all those one event of a window made (UndoEntry::group).
+void Editor::step_group(bool forward) {
+    UndoStack& from = forward ? redo_ : undo_;
+    const std::uint64_t group = from.empty() ? 0 : from.back().group;
+    step_history(forward);
+    while (group && !from.empty() && from.back().group == group) {
+        const std::size_t before = from.size();
+        step_history(forward);
+        if (from.size() >= before) break;  // refused (Play, a move that runs): the rest stays
+    }
+}
 
-void Editor::redo() { step_history(true); }
+void Editor::undo() { step_group(false); }
+
+void Editor::redo() { step_group(true); }
 
 void Editor::set_window_title(const std::string& title) {
     windowTitle_ = title;
@@ -2960,6 +2979,7 @@ void Editor::build_ui() {
             resetLayout_ = false;
         }
         shell_->sync(flags);
+        if (projectWindows_) projectWindows_->frame();
         carry_panel_drag();
         const bool full = full_play();
         // Below the menu bar of the window, which is ImGui's (macOS draws its own above the window).
@@ -2983,6 +3003,7 @@ void Editor::build_ui() {
         declare_review_pick_dialog();
         declare_settings_dialogs();
         shell_->end(flags);
+        if (projectWindows_) projectWindows_->events();
         stageShown_ = full;
         quick_pick(std::exchange(quickPick_, {}));
         if (full != full_play())

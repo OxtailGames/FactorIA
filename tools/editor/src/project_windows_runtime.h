@@ -1,4 +1,4 @@
-// The JavaScript of one window a project makes (tools/windows/<id>.js, docs/design/TOOLUI_PROJECT.md): a QuickJS
+// The JavaScript of one window a project makes (tools/windows/<id>.js, docs/PROJECT_WINDOWS.md): a QuickJS
 // runtime on a thread of its own, apart from the game's. It is told what happens by messages, runs commands through the
 // function its host gives it, and answers with the window's tree as data. Nothing here touches the editor or the toolkit.
 #pragma once

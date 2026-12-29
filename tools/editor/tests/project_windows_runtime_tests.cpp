@@ -264,7 +264,8 @@ export default {
     s = w.send("root/rows", "range", Json{{"first", 50000}, {"count", 60}});
     CHECK(prop_of(s, "rows", "first") == 50000);
     REQUIRE(prop_of(s, "rows", "items").size() == 60);
-    CHECK(prop_of(s, "rows", "items")[0] == "row 50000");
+    CHECK(prop_of(s, "rows", "items")[0].value("name", "") == "row 50000");
+    CHECK(prop_of(s, "rows", "items")[0].value("id", "") == "50000");
     // The end, and more than a range may be.
     s = w.send("root/rows", "range", Json{{"first", 99990}, {"count", 5000}});
     CHECK(prop_of(s, "rows", "items").size() == 10);

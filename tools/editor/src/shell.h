@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -82,6 +83,11 @@ public:
     // front, and it has no ImGui window. `keepsKeyboard`: a press anywhere in it gives the keys to its canvas
     // (toolui::Interaction); for a body that has no root node of its own to say it.
     void set_panel_body(std::string_view id, std::function<void()> body, bool keepsKeyboard = false);
+    // A panel that comes and goes while the editor runs (a window of the project): registered, or what its entry says
+    // now, with the body the dock declares where it is in front. It keeps the keys a press gives it.
+    void set_run_time_panel(toolui::PanelDef def, std::function<void()> body);
+    // Out of the list of panels; only for one that is in no layout.
+    void drop_run_time_panel(std::string_view id);
     // True once after the dock gave the keyboard to a panel with a body (its tab was picked): the panel says which of its
     // widgets takes it. False when one of them has it already (the press was on a field, or opened a list with a search).
     // Called while the panel is being declared.
@@ -156,6 +162,7 @@ private:
     std::function<void()> viewHeader_;
     std::array<std::function<void()>, kShellPanels> toolkitBodies_;  // set_panel_body()
     std::array<bool, kShellPanels> bodyKeepsKeys_{};
+    std::map<std::string, std::function<void()>, std::less<>> runTimeBodies_;  // set_run_time_panel()
     std::string reveal_;                  // reveal()
     std::size_t keysFor_ = kShellPanels;  // take_keys()
 };

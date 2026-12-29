@@ -214,7 +214,7 @@ struct Message {
 
 struct Typed {
     Json value;
-    std::optional<Json> baseline;  // what the code gave when it was typed; unset: the next one it gives
+    std::optional<Json> baseline;  // {kind, value} the code gave when it was typed; unset: the next one it gives
     std::uint64_t order = 0;
 };
 
@@ -494,7 +494,7 @@ struct WindowRuntime::Shared {
         };
         static constexpr const char* kShape =
             "A window is `export default { title: \"Name\", view(ctx) { return { kind: \"column\", id: \"root\" }; } }`"
-            " (docs/design/TOOLUI_PROJECT.md).";
+            " (docs/PROJECT_WINDOWS.md).";
         if (!JS_IsObject(exported.get())) return shape("the file has no default export that is an object", kShape);
         if (!JS_IsFunction(ctx, prop(ctx, exported.get(), "view").get()))
             return shape(JS_IsFunction(ctx, prop(ctx, exported.get(), "run").get())
@@ -664,6 +664,12 @@ struct WindowRuntime::Shared {
                                        "Return an array with the rows from `first`, `count` of them."};
                 if (std::int64_t(items.size()) > n)
                     items.erase(items.begin() + std::ptrdiff_t(n), items.end());
+                for (std::size_t i = 0; i < items.size(); ++i) {
+                    Json row = items[i].is_object() ? items[i] : Json{{"name", items[i]}};
+                    if (!row.contains("name") && row.contains("id")) row["name"] = row["id"];
+                    row["id"] = std::to_string(first + std::int64_t(i));
+                    items[i] = std::move(row);
+                }
                 (*props)["items"] = std::move(items);
                 (*props)["first"] = first;
             }
@@ -682,12 +688,11 @@ struct WindowRuntime::Shared {
     void overlay(Json& node, const std::string& path, int depth) {
         if (typed.empty() || !node.is_object() || depth > limits.depth) return;
         if (const auto it = typed.find(path); it != typed.end()) {
-            Json code;
-            const auto props = node.find("props");
-            if (props != node.end() && props->is_object() && props->contains("value")) code = (*props)["value"];
+            const Json code = what_code_gives(node);
             Typed& t = it->second;
             if (!t.baseline) t.baseline = code;
-            if (code == *t.baseline || code == t.value) {
+            // The same control, whose value the code did not move (or moved to what was typed).
+            if (code == *t.baseline || (code["kind"] == (*t.baseline)["kind"] && code["value"] == t.value)) {
                 Json& p = node["props"];
                 if (p.is_null()) p = Json::object();
                 if (p.is_object()) p["value"] = t.value;
@@ -704,15 +709,25 @@ struct WindowRuntime::Shared {
         }
     }
 
-    // The "value" the last view(ctx) gave the node at `path`; null: none.
-    Json code_value(std::string_view path) const {
+    // The kind and the "value" the code gave a node.
+    static Json what_code_gives(const Json& node) {
+        Json out{{"kind", nullptr}, {"value", nullptr}};
+        if (!node.is_object()) return out;
+        if (const auto kind = node.find("kind"); kind != node.end()) out["kind"] = *kind;
+        const auto props = node.find("props");
+        if (props != node.end() && props->is_object() && props->contains("value")) out["value"] = (*props)["value"];
+        return out;
+    }
+
+    // what_code_gives of the node at `path` in the last view(ctx); unset: there is none.
+    std::optional<Json> code_at(std::string_view path) const {
         const Json* node = &viewTree;
         std::string at;
         append_key(at, node_id(*node, 0));
-        if (!path.starts_with(at)) return {};
+        if (!path.starts_with(at)) return std::nullopt;
         while (at != path) {
             const auto children = node->is_object() ? node->find("children") : node->end();
-            if (!node->is_object() || children == node->end() || !children->is_array()) return {};
+            if (!node->is_object() || children == node->end() || !children->is_array()) return std::nullopt;
             const Json* next = nullptr;
             std::string under;
             for (std::size_t i = 0; i < children->size() && !next; ++i) {
@@ -720,14 +735,11 @@ struct WindowRuntime::Shared {
                 append_key(under, node_id((*children)[i], i));
                 if (path == under || (path.starts_with(under) && path[under.size()] == '/')) next = &(*children)[i];
             }
-            if (!next) return {};
+            if (!next) return std::nullopt;
             node = next;
             at = std::move(under);
         }
-        if (!node->is_object()) return {};
-        const auto props = node->find("props");
-        if (props == node->end() || !props->is_object() || !props->contains("value")) return {};
-        return (*props)["value"];
+        return what_code_gives(*node);
     }
 
     static std::string_view last_part(std::string_view path) {
@@ -756,7 +768,7 @@ struct WindowRuntime::Shared {
         if (bytes > limits.typedBytes / 4) return;
         const auto it = typed.find(e.path);
         if (it == typed.end()) {
-            Typed t{e.value, code_value(e.path), ++typedOrder};
+            Typed t{e.value, code_at(e.path), ++typedOrder};
             typed.emplace(e.path, std::move(t));
         } else {
             it->second.value = e.value;
@@ -777,7 +789,8 @@ struct WindowRuntime::Shared {
     std::optional<WindowFault> dispatch(const WindowEvent& e) {
         remember(e);
         const bool list = rowLists.contains(e.path);
-        if (list && e.event == "range" && e.value.is_object()) {
+        if (e.event == "range") {  // the list's own question, never an event of the code
+            if (!list || !e.value.is_object()) return std::nullopt;
             const auto at = [&](const char* key) {
                 const auto it = e.value.find(key);
                 return it != e.value.end() && it->is_number()
@@ -785,10 +798,7 @@ struct WindowRuntime::Shared {
                            : std::int64_t(0);
             };
             ranges[e.path] = {at("first"), std::min(at("count"), std::int64_t(limits.rowsPerRange))};
-            const Val rows = prop(ctx, def, "rows");
-            if (present(rows) && (present(prop(ctx, rows.get(), e.path.c_str())) ||
-                                  present(prop(ctx, rows.get(), std::string(last_part(e.path)).c_str()))))
-                return render(false);
+            return render(false);
         }
         const Val on = prop(ctx, def, "on");
         if (!present(on)) return render(true);
@@ -807,7 +817,7 @@ struct WindowRuntime::Shared {
             return WindowFault{source.path, "`on." + id + "` of the window is not a function",
                                "Write `on: { " + id + "(event, ctx) { ... } }`."};
         Json value = e.value;
-        if (list && value.is_string() && e.event != "range") {
+        if (list && value.is_string()) {
             const std::string& s = value.get_ref<const std::string&>();
             if (!s.empty() && s.size() < 10 && s.find_first_not_of("0123456789") == std::string::npos)
                 value = std::stoll(s);

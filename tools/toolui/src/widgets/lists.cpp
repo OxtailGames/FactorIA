@@ -1,6 +1,7 @@
 // The views of many rows and what they share (fa/toolui/widgets/lists.h): only the lines that are seen are declared, so
 // a model of 100,000 rows costs what a screen of them costs.
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <utility>
 
@@ -1208,16 +1209,51 @@ ListResult list(Ui& ui, std::string_view key, const ListProps& props) {
 
 namespace {
 
+constexpr std::size_t kMaxDataCount = 10'000'000;  // of a list that holds only some of its rows
+constexpr std::size_t kRangeMargin = 100, kRangeMost = 1000;
+
+// The rows of a list that was given its "count": row `i` is called by its number; only those of `items` have a text.
+class RangeModel final : public ListModel {
+public:
+    const VectorModel* held = nullptr;
+    std::size_t total = 0, first = 0;
+
+    std::size_t count() const override { return total; }
+    std::string key(std::size_t row) const override { return std::to_string(row); }
+    std::optional<std::size_t> index_of(std::string_view key) const override {
+        std::size_t row = 0;
+        const auto [end, error] = std::from_chars(key.data(), key.data() + key.size(), row);
+        if (error != std::errc() || end != key.data() + key.size() || row >= total) return std::nullopt;
+        return row;
+    }
+    std::string text(std::size_t row) const override {
+        return has(row) ? held->text(row - first) : std::string();
+    }
+    std::optional<Icon> icon(std::size_t row) const override {
+        return has(row) ? held->icon(row - first) : std::nullopt;
+    }
+    bool can_rename(std::size_t) const override { return false; }
+    std::uint64_t revision() const override { return revision_; }
+    void changed() { ++revision_; }
+
+private:
+    bool has(std::size_t row) const { return row >= first && row - first < held->count(); }
+    std::uint64_t revision_ = 0;
+};
+
 void declare_list(DataNode& node) {
     struct Held {
         DataSeen seen;
         VectorModel model;
+        RangeModel range;
         Selection selection;
         std::string value;
         bool filled = false;
+        std::size_t askedFirst = 0, askedCount = 0;  // the last rows asked for
     };
     const std::string id = node.ui.child_id(node.key);
     Held& held = node.ui.state<Held>(id);
+    bool refilled = false;
     if (node.changed(held.seen, "items")) {
         std::vector<VectorModel::Item> items;
         const auto given = node.props.find("items");
@@ -1239,6 +1275,23 @@ void declare_list(DataNode& node) {
         }
         held.model.items = std::move(items);
         held.model.changed();
+        refilled = true;
+    }
+    const auto number = [&](const char* name) -> std::optional<std::size_t> {
+        const auto it = node.props.find(name);
+        if (it == node.props.end() || !it->is_number()) return std::nullopt;
+        return std::size_t(std::clamp(it->get<double>(), 0.0, double(kMaxDataCount)));
+    };
+    const std::optional<std::size_t> total = number("count");
+    if (total) {
+        const std::size_t first = std::min(number("first").value_or(0), *total);
+        if (refilled || held.range.total != *total || held.range.first != first || !held.range.held) {
+            held.range.held = &held.model;
+            held.range.total = *total;
+            held.range.first = first;
+            held.range.changed();
+            held.askedCount = 0;  // new rows came: what is still missing is asked for again
+        }
     }
     const std::string value = widget::text_prop(node.props, "value");
     if (!held.filled || value != held.value) {
@@ -1250,10 +1303,12 @@ void declare_list(DataNode& node) {
 
     ListProps props;
     props.name = node.name;
-    props.model = &held.model;
+    props.model = total ? static_cast<const ListModel*>(&held.range) : &held.model;
     props.selection = &held.selection;
-    props.multiple = widget::bool_prop(node.props, "multiple", false);
+    props.multiple = !total && widget::bool_prop(node.props, "multiple", false);
+    props.typeToFind = !total;  // most of the rows are not here to be searched
     props.placeholder = widget::text_value(node.props, "placeholder");
+    props.panelKeys = true;  // where a press takes no keyboard, a press on a row of a tree from data still gives it one
     widget::common_from_data(props, node);
     const auto chosen = [&] {
         if (!props.multiple) return held.selection.keys.empty() ? Json("") : Json(*held.selection.keys.begin());
@@ -1266,6 +1321,15 @@ void declare_list(DataNode& node) {
     const Json before = chosen();
     const ListResult result = list(node.ui, node.key, props);
     if (result.changed) node.ui.edit_set(id, before, chosen());
+    if (!total || result.declared == 0) return;
+    const std::size_t from = result.first, to = std::min(from + result.declared, *total);
+    if (from >= held.range.first && to <= held.range.first + held.model.count()) return;
+    const std::size_t first = from - std::min(from, kRangeMargin);
+    const std::size_t count = std::min({to - first + kRangeMargin, kRangeMost, *total - first});
+    if (held.askedCount != 0 && from >= held.askedFirst && to <= held.askedFirst + held.askedCount) return;
+    held.askedFirst = first;
+    held.askedCount = count;
+    node.ui.note_range(id, first, count);
 }
 
 }  // namespace
@@ -1275,6 +1339,10 @@ void register_lists_kinds(KindTable& table) {
         "list", Role::List, false,
         {{"items", PropType::Rows, 0, 0, "", "", "The rows, 5,000 at most: ids, or {\"id\", \"name\", \"icon\"}."},
          {"value", PropType::String, 0, 0, "", "", "The id of the selected row."},
+         {"count", PropType::Integer, 0, 10'000'000, "", "",
+          "How many rows there are when \"items\" holds only some: a row's id is then its number, from 0, and the "
+          "event \"range\" asks for the rows that are needed."},
+         {"first", PropType::Integer, 0, 10'000'000, "", "0", "With \"count\": the number of the first row of items."},
          {"multiple", PropType::Bool, 0, 0, "", "false", "Shift and Cmd/Ctrl select more than one."},
          {"placeholder", PropType::Text, 0, 0, "", "", "Shown while there are no rows."}},
         "A list of rows of text, called by its \"name\".", declare_list));

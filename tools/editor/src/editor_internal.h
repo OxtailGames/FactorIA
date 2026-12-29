@@ -40,6 +40,7 @@
 #include "fa/ai/skills.h"
 #include "fa/ai/session.h"
 #include "project_wall.h"
+#include "project_windows.h"
 #include "shell.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/tooling/assets_move.h"
@@ -519,6 +520,7 @@ public:
 
 private:
     void step_history(bool forward);
+    void step_group(bool forward);
     // One undo (forward false) or redo step of a Command entry: all of its commands or none (a failure puts the scene back).
     bool run_undo_commands(const UndoCommands& cmds, bool forward);
 
@@ -1079,6 +1081,7 @@ public:
     bool open_image_document(const std::string& rel);  // opens (or switches to) it; false and a toast on failure
     void image_edited(const ImageEditOutcome& out);    // the undo entry, the Project panel, a toast for an error
     void image_apply_undo(const Json& entry, bool forward);
+    void window_files_apply_undo(const Json& entry, bool forward);  // project_windows.cpp
     void image_collect_steps();  // drops the undo steps no stack entry points to
     void image_release_textures();
     // The eyedropper of every colour picker (eyedropper.cpp): the image canvas, else the scene's picture.
@@ -2765,6 +2768,9 @@ public:
     FrameRecord frameRecord_;
     std::unique_ptr<FrameProbe> probe_;  // FA_EDITOR_PROBE (scripts/editor-baseline)
     MainThreadQueue queue_;
+    // The windows the project makes (project_windows.h); made with the frame, gone before the queue they call.
+    std::unique_ptr<ProjectWindows> projectWindows_;
+    friend class ProjectWindows;
     std::mutex aiMu_;
     ai::AiConfig aiConfig_;
     std::mutex aiProjMu_;           // the cache of ai_with_project_config(); never held while aiMu_ is taken

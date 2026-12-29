@@ -121,6 +121,7 @@ void Editor::build_shell() {
     shell_->set_panel_body("feedback", [this] { declare_help_panel(); }, true);
     shell_->set_panel_body("export", [this] { declare_export_panel(); });
     shell_->set_panel_body("devices", [this] { declare_devices_panel(); });
+    if (engine_) projectWindows_ = std::make_unique<ProjectWindows>(*this);
     quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())
@@ -193,6 +194,7 @@ void Editor::save_shell() {
 
 void Editor::drop_shell() {
     if (!shell_) return;
+    projectWindows_.reset();  // their threads stop, and their panels go with the frame
     save_shell();
     if (const Result<void> wrote = shell_->store().flush(); !wrote) FA_WARN("editor", "{}", wrote.error().message);
     shell_.reset();
@@ -228,7 +230,14 @@ void Editor::apply_interface() {
 void Editor::open_panel(std::string_view id) {
     if (open_tool_section(id) || open_level_section(id)) return;  // a section of the Inspector, not a window
     const std::size_t i = shell_panel_index(id);
-    if (i >= kShellPanels) return;
+    if (i >= kShellPanels) {  // a window of the project
+        if (shell_ && shell_->panels().find(id)) {
+            shell_->layout().open(shell_->panels(), id);
+            shell_->ui().invalidate();
+            wake_in(0.0, "panels");
+        }
+        return;
+    }
     *panel_flags()[i] = true;
     focus_window(shell_panels()[i].window);
     wake_in(0.0, "panels");  // a closed panel is opened by the next frame
@@ -295,6 +304,10 @@ void Editor::declare_toolbar() {
     if (!r.open.empty()) open_panel(r.open);
     if (const std::size_t i = shell_panel_index(r.close); i < kShellPanels) {
         *panel_flags()[i] = false;
+        wake_in(0.0, "panels");
+    } else if (!r.close.empty() && shell_->panels().find(r.close)) {
+        shell_->layout().close(shell_->panels(), r.close);
+        shell_->ui().invalidate();
         wake_in(0.0, "panels");
     }
 }

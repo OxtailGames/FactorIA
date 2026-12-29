@@ -278,6 +278,24 @@ TEST_CASE("export: Alembic sources and the leftovers of a killed write never shi
     }
 }
 
+TEST_CASE("export: a window of the project's editor never ships") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    testing::write_all(stdfs::path(proj) / "tools" / "windows" / "maker.js",
+                       "export default { view() { return { kind: \"column\" }; } };\n");
+
+    ExportOptions o;
+    o.projectDir = proj;
+    o.platform = "linux";
+    o.outDir = tmp.sub("out");
+    o.playerBinary = make_fake_player(tmp);
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const stdfs::path game = stdfs::path(tmp.sub("out/space-dodge-linux")) / "game";
+    CHECK(stdfs::exists(game / "factoria.json"));
+    CHECK_FALSE(stdfs::exists(game / "tools"));
+}
+
 TEST_CASE("export: the node positions of a graph file stay out of the game, the file in the project keeps them") {
     testing::TempDir tmp;
     const std::string proj = make_project(tmp);

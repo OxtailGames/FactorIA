@@ -147,6 +147,7 @@ void Impl::reload_tools(bool askAgain) {
 
     std::vector<std::string> files = fs::list("tools", true, ".js");
     for (const std::string& file : files) {
+        if (file.starts_with("tools/windows/")) continue;  // the editor's windows, not tools (TOOLUI_PROJECT.md)
         // A project nobody trusted runs no tool that asks for more than {read, state}: the file is not evaluated at all (its
         // top level would run with the user's rights), it is read as text and scanned. The same rule as the trust dialog's
         // list (fa/core/js_capability_scan.h). A file that cannot be read goes on: the import reports it. The text that was scanned is
