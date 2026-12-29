@@ -344,7 +344,7 @@ struct WindowRuntime::Shared {
     std::size_t calls = 0, modules = 0;
     std::vector<std::pair<std::string, Json>> posted;  // ctx.post of the message that runs
     bool mayPost = false;                              // false while view(ctx) and rows run
-    Json viewTree;  // what view(ctx) gave, before rows and typed values
+    Json viewTree;                                     // what view(ctx) gave, before rows and typed values
     std::string published;
     std::map<std::string, Typed, std::less<>> typed;  // by path
     std::uint64_t typedOrder = 0;
@@ -421,9 +421,9 @@ struct WindowRuntime::Shared {
     static JSValue native_post(JSContext* c, JSValueConst, int argc, JSValueConst* argv) {
         auto* s = static_cast<Shared*>(JS_GetContextOpaque(c));
         if (argc < 2 || !s->mayPost)
-            return JS_ThrowTypeError(c,
-                                     "ctx.post(id, value) is for open(ctx) and the handlers of `on`: view(ctx) and rows "
-                                     "run after every event, so it would never end");
+            return JS_ThrowTypeError(
+                c, "ctx.post(id, value) is for open(ctx) and the handlers of `on`: view(ctx) and rows "
+                   "run after every event, so it would never end");
         const std::string id = string_of(c, argv[0]);
         const std::string text = string_of(c, argv[1]);
         if (id.empty() || id.size() > 128 || text.size() > s->limits.textBytes)
@@ -1069,8 +1069,7 @@ struct WindowRuntime::Shared {
         if (posted.empty()) return std::nullopt;
         const std::size_t chain = is_post(m) ? m.chain + 1 : 1;
         if (chain > limits.posts)
-            return WindowFault{source.path,
-                               std::format("posted to itself {} times in a row", limits.posts),
+            return WindowFault{source.path, std::format("posted to itself {} times in a row", limits.posts),
                                "Stop calling ctx.post when the work is done."};
         const std::lock_guard lock(mutex);
         if (quit || cancel.load() || stopRequested.load()) return std::nullopt;

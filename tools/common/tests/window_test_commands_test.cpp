@@ -188,7 +188,8 @@ TEST_CASE("window test: mistakes teach, with the file and the line") {
     CHECK_MESSAGE(mentions(done["warnings"], "`on[\"wrte\"]` matches no widget"), done.dump());
     CHECK(mentions(done["warnings"], "Did you mean \"write\"?"));
 
-    const Json noName = p.refused("window_test.press", Json{{"window", "checker"}, {"role", "button"}, {"name", "Gret"}});
+    const Json noName =
+        p.refused("window_test.press", Json{{"window", "checker"}, {"role", "button"}, {"name", "Gret"}});
     CHECK(noName["hint"].get<std::string>().find("Did you mean 'Greet'?") != std::string::npos);
     const Json noWindow = p.refused("window_test.open", Json{{"window", "cheker"}});
     CHECK(noWindow["hint"].get<std::string>().find("Did you mean 'checker'?") != std::string::npos);
@@ -205,9 +206,8 @@ TEST_CASE("window test: a key of the export that is nearly one that is read is t
 
 TEST_CASE("window test: an untrusted project runs a window that asks for much only for who may do little") {
     Project p;
-    p.write("tools/windows/wide.js",
-            "export default { capabilities: ['read', 'state', 'writeProject'],\n"
-            "  view: () => ({ kind: 'column', id: 'root', children: [] }) };\n");
+    p.write("tools/windows/wide.js", "export default { capabilities: ['read', 'state', 'writeProject'],\n"
+                                     "  view: () => ({ kind: 'column', id: 'root', children: [] }) };\n");
     REQUIRE_FALSE(project_trusted(p.dir));
     // A person, or an agent that may write the project.
     const CommandResult opened = p.engine.commands().call("window_test.open", Json{{"window", "wide"}});
@@ -409,7 +409,8 @@ TEST_CASE("the examples of docs/PROJECT_WINDOWS.md: the level checker finds what
     const std::string sunk = spawn(p, "sunk", "coin", -5.0);
     spawn(p, "fine", "coin", 2.0);
     opened_clean(p, "level_check");
-    CHECK(rows_of(p, "level_check") == std::vector<std::string>{"sunk is under the floor", "Nothing has the tag player"});
+    CHECK(rows_of(p, "level_check") ==
+          std::vector<std::string>{"sunk is under the floor", "Nothing has the tag player"});
     CHECK(press(p, "level_check", "Check")["calls"][0]["command"] == "scene.list_entities");
     const Json lifted = press(p, "level_check", "Lift the coins");
     REQUIRE(lifted["calls"].size() == 3);
@@ -428,7 +429,8 @@ TEST_CASE("the examples of docs/PROJECT_WINDOWS.md: a table of 100,000 rows is f
     REQUIRE(!rows.empty());
     CHECK(rows.size() < 200);  // the rows in sight, not the 100,000
     CHECK(rows.front() == "item 0 · 0");
-    p.call("window_test.type", Json{{"window", "items"}, {"role", "textField"}, {"name", "Find"}, {"text", "item 99999"}});
+    p.call("window_test.type",
+           Json{{"window", "items"}, {"role", "textField"}, {"name", "Find"}, {"text", "item 99999"}});
     const std::string price = std::to_string(99999 * 37 % 997);
     rows = rows_of(p, "items");
     REQUIRE(rows == std::vector<std::string>{"item 99999 · " + price});

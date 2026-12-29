@@ -120,8 +120,10 @@ std::string in_words(std::string_view name) {
     std::string out;
     for (const char c : name) {
         const bool gap = c == '_' || c == '-' || c == '.';
-        if (!gap) out += c;
-        else if (!out.empty() && out.back() != ' ') out += ' ';
+        if (!gap)
+            out += c;
+        else if (!out.empty() && out.back() != ' ')
+            out += ' ';
     }
     while (!out.empty() && out.back() == ' ') out.pop_back();
     if (!out.empty()) out[0] = char(std::toupper(static_cast<unsigned char>(out[0])));
@@ -133,8 +135,10 @@ std::string plain_name(std::string_view name) {
     std::string out;
     for (const char c : name.substr(0, 64)) {
         const auto u = static_cast<unsigned char>(c);
-        if (u < 128 && std::isalnum(u)) out += char(std::tolower(u));
-        else if (!out.empty() && out.back() != '_') out += '_';
+        if (u < 128 && std::isalnum(u))
+            out += char(std::tolower(u));
+        else if (!out.empty() && out.back() != '_')
+            out += '_';
     }
     while (!out.empty() && out.back() == '_') out.pop_back();
     return out;
@@ -149,16 +153,14 @@ bool device_name(std::string_view name) {  // Windows opens a device instead of 
 void check_name(const Scaffold& kind, const std::string& name) {
     bool ok = window_id_ok(name) && name.front() != '.' && !device_name(name);
     if (kind.isCommand)
-        ok = ok && std::all_of(name.begin(), name.end(), [](char c) {
-                 return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
-             });
+        ok = ok && std::all_of(name.begin(), name.end(),
+                               [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; });
     if (ok) return;
     const std::string better = plain_name(name);
     throw CommandError("invalid_argument", "'" + name + "' cannot be the name of a " + kind.what,
-                       std::string(kind.nameHelp) +
-                           (better.empty() || better == name || device_name(better)
-                                ? std::string()
-                                : " Try \"" + better + "\"."));
+                       std::string(kind.nameHelp) + (better.empty() || better == name || device_name(better)
+                                                         ? std::string()
+                                                         : " Try \"" + better + "\"."));
 }
 
 Json write_new(const CommandRegistry& registry, const std::string& projectDir, const Scaffold& kind, const Json& a) {
@@ -178,9 +180,8 @@ Json write_new(const CommandRegistry& registry, const std::string& projectDir, c
                            "Choose another name: a tool cannot take the name of a command.");
     std::string title = a.value(kind.titleArg, std::string());
     if (title.empty()) title = in_words(name);
-    const std::string text = replace_all(
-        replace_all(kind.text, "{{NAME}}", name), "{{TITLE}}",
-        Json(title).dump(-1, ' ', false, Json::error_handler_t::replace));
+    const std::string text = replace_all(replace_all(kind.text, "{{NAME}}", name), "{{TITLE}}",
+                                         Json(title).dump(-1, ' ', false, Json::error_handler_t::replace));
     const bool dryRun = a.value("dryRun", false);
     if (!dryRun) {
         std::string err;
@@ -190,7 +191,8 @@ Json write_new(const CommandRegistry& registry, const std::string& projectDir, c
     Json next = Json::array();
     if (kind.isCommand) {
         out["command"] = "project." + name;
-        next.push_back("Run it: factoria call project." + name + " (in an editor or an MCP server that is open, it is "
+        next.push_back("Run it: factoria call project." + name +
+                       " (in an editor or an MCP server that is open, it is "
                        "there once the file is loaded).");
         next.push_back("Edit " + rel + ": `input` is the schema of its arguments, run(args) its code.");
     } else {
@@ -227,9 +229,8 @@ void register_scaffold_commands(CommandRegistry& registry, const std::string& pr
               {kind.titleArg, {{"type", "string"}, {"maxLength", 120}, {"description", kind.titleHelp}}},
               {"dryRun",
                {{"type", "boolean"}, {"default", false}, {"description", "true = write nothing, return the text."}}}}}};
-        registry.add(info, [&registry, projectDir, &kind](const Json& a) {
-            return write_new(registry, projectDir, kind, a);
-        });
+        registry.add(
+            info, [&registry, projectDir, &kind](const Json& a) { return write_new(registry, projectDir, kind, a); });
         declare_command_capabilities(registry, {{kind.command, capability_sets::writes_project()}});
     }
 }

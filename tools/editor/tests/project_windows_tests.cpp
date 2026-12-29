@@ -892,7 +892,8 @@ TEST_CASE("project windows in the editor: what was typed stays through a close w
 TEST_CASE("project windows in the editor: New window asks a name, writes the file, opens its panel and its file") {
     Rig r({});
     bool listed = false;  // in the search of actions, next to the other things the toolbar does
-    for (const QuickFixed& item : r.ed->quick_fixed()) listed = listed || item.name.find("New window") != std::string::npos;
+    for (const QuickFixed& item : r.ed->quick_fixed())
+        listed = listed || item.name.find("New window") != std::string::npos;
     CHECK(listed);
     const auto shows = [&](std::string_view words) {
         for (const toolui::Node& n : r.ui().nodes())

@@ -36,7 +36,6 @@ constexpr double kStillWorking = 0.5;    // seconds before the window says so
 constexpr std::string_view kPanelPrefix = "window.";
 constexpr const char* kFilesKey = "$windowFiles";
 
-
 toolui::Text words(const char* en, const char* es) { return toolui::Text::localized(Json{{"en", en}, {"es", es}}); }
 
 // The bytes of a file; nothing: it is not there. `tooBig` is set for one larger than `most`.
@@ -754,7 +753,8 @@ void ProjectWindows::log_mistakes(Window& w) {
     for (const toolui::UiError& e : editor_.shell_->ui().errors()) {
         if (!e.path.starts_with(under)) continue;
         any = true;
-        const int line = w.text && w.state.tree && looked++ < 8 ? window_error_line(*w.text, *w.state.tree, e.pointer) : 0;
+        const int line =
+            w.text && w.state.tree && looked++ < 8 ? window_error_line(*w.text, *w.state.tree, e.pointer) : 0;
         FA_WARN("editor", "{}{}: {}: {}. {}", w.path, line ? ":" + std::to_string(line) : std::string(),
                 e.path.substr(under.size()), e.message, e.hint);
     }

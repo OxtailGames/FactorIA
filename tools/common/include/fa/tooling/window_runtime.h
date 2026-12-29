@@ -98,9 +98,9 @@ struct WindowState {
     std::shared_ptr<const Json> typed;  // {path: value}: what the person typed, for a restart or a reload
     Json title;                         // of the module: a text or {"en", "es"}; null: not said
     std::optional<std::array<float, 2>> minSize;
-    std::optional<WindowFault> fault;  // the window stopped; reload() starts it again
-    bool busy = false;                 // a message runs
-    std::uint64_t ran = 0;             // messages run to their end
+    std::optional<WindowFault> fault;   // the window stopped; reload() starts it again
+    bool busy = false;                  // a message runs
+    std::uint64_t ran = 0;              // messages run to their end
     std::vector<std::string> handlers;  // the keys of `on`, when it is not one function
     // What looks like a mistake without stopping the window: a handler whose key matches no widget. At most a few, each
     // said once.

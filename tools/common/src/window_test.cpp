@@ -93,7 +93,8 @@ WindowReply run_call(CommandRegistry& registry, Session& s, const std::string& n
     if (const auto stand = s.answers.find(name); stand != s.answers.end()) {
         record["standIn"] = true;
         if (stand->contains("error")) {
-            reply.message = (*stand)["error"].is_string() ? (*stand)["error"].get<std::string>() : (*stand)["error"].dump();
+            reply.message =
+                (*stand)["error"].is_string() ? (*stand)["error"].get<std::string>() : (*stand)["error"].dump();
             reply.hint = stand->value("hint", std::string());
         } else {
             reply.ok = true;
@@ -105,7 +106,8 @@ WindowReply run_call(CommandRegistry& registry, Session& s, const std::string& n
     } else {
         CapabilitySet caps = s.asks;
         std::shared_ptr<const CapabilityHintProvider> hint;
-        if (!capability_sets::test_script().has_all(caps.intersect(caller_capabilities())) && !project_trusted(s.root)) {
+        if (!capability_sets::test_script().has_all(caps.intersect(caller_capabilities())) &&
+            !project_trusted(s.root)) {
             caps = caps.intersect(capability_sets::test_script());
             hint = untrusted_tool_hint();
         }
@@ -254,7 +256,8 @@ std::string target(const Session& s, const Json& a) {
     }
     for (const Json& node : found) ids.emplace_back(under(node["id"].get<std::string>()));
     if (!ids.empty())
-        throw CommandError("invalid_argument", std::to_string(ids.size()) + " widgets are a " + role + " named '" + name + "'",
+        throw CommandError("invalid_argument",
+                           std::to_string(ids.size()) + " widgets are a " + role + " named '" + name + "'",
                            "Say which by `id`: " + join(ids, ", ") + ".");
     const WindowState state = s.runtime->state();
     throw CommandError("not_found",
@@ -330,20 +333,21 @@ std::unique_ptr<Session> start(const std::string& projectDir, const Json& a) {
         channel->answered = false;
         return std::move(channel->reply);
     };
-    s->runtime = std::make_unique<WindowRuntime>(std::move(source), nullptr, std::move(call),
-                                                 [channel] { channel->changed.notify_all(); }, nullptr);
+    s->runtime = std::make_unique<WindowRuntime>(
+        std::move(source), nullptr, std::move(call), [channel] { channel->changed.notify_all(); }, nullptr);
     return s;
 }
 
 Json schema(const char* properties, const char* required) {
-    Json out = Json::parse(std::string(R"({"type":"object","additionalProperties":false,"properties":)") + properties + "}");
+    Json out =
+        Json::parse(std::string(R"({"type":"object","additionalProperties":false,"properties":)") + properties + "}");
     out["required"] = Json::parse(required);
     return out;
 }
 
-#define FA_WINDOW_WIDGET                                                                                             \
-    R"("window":{"type":"string","description":"The window: the name of tools/windows/<window>.js."},)"              \
-    R"("id":{"type":"string","description":"The widget, by the id window_test.read gives (\"root/form/apply\")."},)" \
+#define FA_WINDOW_WIDGET                                                                                               \
+    R"("window":{"type":"string","description":"The window: the name of tools/windows/<window>.js."},)"                \
+    R"("id":{"type":"string","description":"The widget, by the id window_test.read gives (\"root/form/apply\")."},)"   \
     R"("role":{"type":"string","description":"Or by role (\"button\", \"textField\"...), with `name`."},)"             \
     R"("name":{"type":"string","description":"Its accessible name: the words it shows."},)"
 
@@ -367,9 +371,12 @@ void register_window_test_commands(CommandRegistry& registry, const std::string&
 
     add("window_test.open", false, "Open a window of the project (tools/windows/<id>.js) without the editor.",
         "Loads the window's file, runs its `open` and `view`, and keeps it for window_test.read, press, type and set "
-        "until window_test.close (opening it again starts it anew). Its commands run for real, with your rights, no wider "
-        "than the window declares; a command named in `answers` is not run: the window gets that answer. A project that "
-        "is not trusted runs a window that asks for more than {read, state} only for who has no more than that (a test). "
+        "until window_test.close (opening it again starts it anew). Its commands run for real, with your rights, no "
+        "wider "
+        "than the window declares; a command named in `answers` is not run: the window gets that answer. A project "
+        "that "
+        "is not trusted runs a window that asks for more than {read, state} only for who has no more than that (a "
+        "test). "
         "Returns {window, title?, fault?, errors?[], warnings?[], calls[]}: what the window called while it opened. "
         "Example: {\"window\": \"level_check\", \"answers\": {\"project.validate\": {\"result\": {\"errors\": []}}}}.",
         schema(R"({
@@ -399,9 +406,12 @@ void register_window_test_commands(CommandRegistry& registry, const std::string&
             return out;
         });
 
-    add("window_test.read", false, "The tree of a window opened with window_test.open: what a person sees, by role and name.",
-        "Returns {window, title?, fault?, errors?[{widget, message, hint, at}], warnings?[], nodes[], more?}. A node is "
-        "{id, role, name, value?, enabled, reason?, shown, actions?}; `role` and `name` narrow the list. `at` of an error "
+    add("window_test.read", false,
+        "The tree of a window opened with window_test.open: what a person sees, by role and name.",
+        "Returns {window, title?, fault?, errors?[{widget, message, hint, at}], warnings?[], nodes[], more?}. A node "
+        "is "
+        "{id, role, name, value?, enabled, reason?, shown, actions?}; `role` and `name` narrow the list. `at` of an "
+        "error "
         "is the line of the window's file, as near as it can be told. Example: {\"window\": \"level_check\", \"role\": "
         "\"button\"}.",
         schema(R"({
@@ -474,12 +484,12 @@ void register_window_test_commands(CommandRegistry& registry, const std::string&
         [action](const Json& a) {
             return action(a, [&a](Session& s, const std::string& id) -> Result<void> {
                 const std::string button = a.value("button", std::string("primary"));
-                const Result<toolui::InputResult> done = toolui::registry_press(
-                    s.ui, id,
-                    button == "secondary" ? toolui::PointerButton::Secondary
-                    : button == "middle"  ? toolui::PointerButton::Middle
-                                          : toolui::PointerButton::Primary,
-                    a.value("times", 1));
+                const Result<toolui::InputResult> done =
+                    toolui::registry_press(s.ui, id,
+                                           button == "secondary" ? toolui::PointerButton::Secondary
+                                           : button == "middle"  ? toolui::PointerButton::Middle
+                                                                 : toolui::PointerButton::Primary,
+                                           a.value("times", 1));
                 if (!done) return done.error();
                 return {};
             });
