@@ -901,6 +901,7 @@ void replace_file(const stdfs::path& from, const stdfs::path& to, std::error_cod
     };
     std::error_code ignored;
     const bool toIsDir = stdfs::is_directory(to, ignored);  // renaming onto a folder never works: do not wait for it
+    about_to_change(from);                                  // it goes from where it is (a rename of a project file)
     about_to_change(to);
     attempt();
     // Windows refuses to replace a file that is open somewhere else (a reader without FILE_SHARE_DELETE, as every

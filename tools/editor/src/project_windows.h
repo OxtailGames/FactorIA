@@ -34,9 +34,19 @@ class AiRun;
 // what it imports) as the editor first saw it, or as Allow was pressed on it. The editor keeps it, so opening the project
 // again does not let a changed file in.
 struct WindowAllowances {
-    bool taken = false;                                    // the first look at the files happened
-    std::map<std::string, std::string, std::less<>> keys;  // by window id
+    bool taken = false;                                    // the first look at the windows happened
+    bool toolsTaken = false;                               // and at the tools (tool_forms.h)
+    std::map<std::string, std::string, std::less<>> keys;  // by window id, and "tool:<name>" for a tool
 };
+
+// What the windows and the tools' forms (tool_forms.h) read alike.
+inline constexpr std::uintmax_t kMaxProjectScript = std::uintmax_t(1) << 20;
+using ScriptModules = std::map<std::string, std::string>;  // path from the project -> SHA-256 of its text
+// What `text`, the file at `path` of the project, imports, and what those import.
+ScriptModules project_imports(const std::filesystem::path& root, const std::string& path, const std::string& text,
+                              const std::atomic<bool>& cancel);
+// The key an allowance holds: of a file's text and of what it imports.
+std::string script_key(const std::string& text, const ScriptModules& modules);
 
 class ProjectWindows {
 public:
@@ -150,10 +160,8 @@ private:
     bool verified() const;           // the project is known to be trusted
     std::uint64_t revision() const;  // another one when a file of the project may have changed; never 0
     // Its file changed, and it asks for more than an agent gets.
-    bool needs_allow(const Window& w) const { return needs_allow(w.id, w.asks, w.key); }
-    bool needs_allow(const std::string& id, const CapabilitySet& asks, const std::string& key) const;
-    void allow(Window& w);  // the person's press on the bar
-    void declare_allow(Window& w);
+    bool needs_allow(const Window& w) const;
+    void allow(Window& w);                // the person's press on the bar
     std::optional<Actor> acting() const;  // the agent whose press is being fed
     WindowSource source(Window& w);       // a new load, noted in w.loaded
     std::shared_ptr<const Cause> cause(const Window& w, std::uint64_t step, const std::optional<Actor>& by);

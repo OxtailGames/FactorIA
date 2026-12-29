@@ -70,6 +70,9 @@ constexpr Rule kRules[] = {
      "allowing what a window of the project asks for is the person's: a window runs with more than an agent gets only "
      "once a person has seen the file that asks for it"},
     {"editor/dock/panel/window.**", nullptr},
+    // The forms of the project's tools: a press runs the tool with what the caller may do, and no more.
+    {"editor/dock/panel/*/area/trust/open", kTrust},
+    {"editor/dock/panel/project.**", nullptr},
     {"editor/dock/panel/viewport/viewHeader/**", nullptr},
     {"editor/dock/panel/viewport/viewHeader/view.menu/list/onDemand", nullptr, kAnywhere},
     // The Hierarchy changes the open scene only, undo included: its rows, its menu and the dialog it opens.

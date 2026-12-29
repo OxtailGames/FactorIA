@@ -4233,6 +4233,7 @@
       return r.result;
     },
     commands() { return N.commands(); },
+    progress(message) { N.reportProgress(String(message)); },
   };
 
   // vfx.play(effect, { position, entity, rotation, scale, speed, loop }) -> the entity that plays the effect (null when 64 effects already
