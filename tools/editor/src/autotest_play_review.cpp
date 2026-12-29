@@ -11,6 +11,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <atomic>
 #include <thread>
 
@@ -121,6 +122,13 @@ void Editor::at_section_R3(AtScript& at) {
                      "...the plan is on screen, drawn from one picture");
         });
         snap("editor_level_generator.png");
+        // Still: with a level shown and nothing changing, neither the section nor its picture is made again.
+        auto seen = std::make_shared<std::pair<std::size_t, std::uint64_t>>();
+        step(30, [this, seen] { *seen = {levelGenUi_.shown, static_cast<std::uint64_t>(levelGenUi_.picture.view)}; });
+        step(60, [this, seen] {
+            at_check(levelGenUi_.shown == seen->first && levelGenUi_.picture.view == seen->second,
+                     "with a level shown and nothing changing, the section finds nothing to build again");
+        });
         scroll_to("levelgen:next", "Inspector");
         click("levelgen:next");
         wait_ready();
@@ -163,6 +171,9 @@ void Editor::at_section_R3(AtScript& at) {
             undo();
             at_check(world().find_by_id("at_generated").is_null(), "Ctrl+Z takes the kept level away");
         });
+        // The undo took the selected entity away, and its section with it: the person opens the generator again.
+        open_panel_by_name("Level generator");
+        step(3, [this] { shell_->layout().maximize("inspector"); });
         // The file exists now: Save asks before it replaces it.
         scroll_to("levelgen:next", "Inspector");
         click("levelgen:next");
