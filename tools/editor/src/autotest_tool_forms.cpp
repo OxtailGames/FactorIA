@@ -95,8 +95,8 @@ void Editor::at_section_PF(AtScript& at) {
                 const toolui::Node* n = node(what);
                 at_check(n != nullptr, std::string("the form's ") + what + " is on screen");
                 if (n)
-                    inject_mouse(type, Vec2{(n->rect.x + n->rect.w * 0.5f) / dpi_,
-                                            (n->rect.y + n->rect.h * 0.5f) / dpi_});
+                    inject_mouse(type,
+                                 Vec2{(n->rect.x + n->rect.w * 0.5f) / dpi_, (n->rect.y + n->rect.h * 0.5f) / dpi_});
             });
     };
     const auto marked = [this] { return fs::path_from_utf8(projectDir_) / "made" / "pf_mark.txt"; };
