@@ -224,9 +224,10 @@ plant resists: 1 = it does not move). A `MeshRenderer` has `windStrength` 0 by d
   Foliage whose mesh has no channel keeps its CPU shear.
 - **Still, whatever the wind:** a draw with a material (a custom material, which includes the clip leaf cards), a skinned or morphed mesh or one with an Animator, a lightmapped mesh, a mesh drawn
   from mesh buffers, the sub-surface and debug-view passes. Ray tracing (shadows, reflections, GI, translucency) and the
-  path tracer see the plant at its rest pose: they do not know the wind. The culling and shadow-caster bounds of a loose
-  `MeshRenderer` do not grow with the wind (only Foliage's do), so a loose plant that sways more than its bounds' edge can
-  be culled a frame early at the border of the screen.
+  path tracer see the plant at its rest pose: they do not know the wind. On the CPU path the culling and shadow-caster
+  bounds of a loose `MeshRenderer` do not grow with the wind (only Foliage's do), so a loose plant that sways more than
+  its bounds' edge can be culled a frame early at the border of the screen. With `render.gpuDriven` the bounds of the
+  plants it draws grow by the most the wind can move them.
 
 Reduce Motion: only `SpriteFx` changes (it drops the gusts and the sway and keeps the steady lean); foliage, particles
 and spring bones blow as usual.

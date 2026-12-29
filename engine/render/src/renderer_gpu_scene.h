@@ -126,6 +126,9 @@ struct GpuRayLens {
     Vec3 position;
     float lodDistanceScale = 1.0f;
     LodView view;
+    // For page_changes, of an orthographic view: its axis (of length 1) and width over height.
+    Vec3 forward{0.0f, 0.0f, -1.0f};
+    float aspect = 1.0f;
 };
 
 // What one camera's cached shadow pages (virtual shadow maps) know of the records, between two page_changes.
@@ -267,8 +270,9 @@ public:
     ProbePick record_probes(Entity e) const;
 
     // ---- cached shadow pages (virtual shadow maps) ----
-    // How far from the camera the shadow of a swaying record is drawn again every frame; farther ones keep the shape they
-    // were last drawn with until something else redraws their pages.
+    // How far from the camera (an orthographic one: from its axis, and no farther than its view reaches) the shadow of a
+    // swaying record is drawn again every frame; farther ones keep the shape they were last drawn with until something
+    // else redraws their pages.
     static constexpr float kSwayRedrawDistance = 100.0f;
     // Appends to `boxes` (pairs of minimum and maximum) where the shadows of the records changed since `sync` last asked:
     // records that came, went, moved or changed, that took another level of detail from `lens`, whose mesh clusters

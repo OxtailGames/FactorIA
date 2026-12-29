@@ -2110,3 +2110,121 @@ TEST_CASE("gpu scene: the cached shadow pages of swaying plants are drawn again,
         CHECK(g.renderer.stats().shadowPagesDrawn == 0);
     }
 }
+
+namespace {
+
+// One pass of the camera's cached pages over plants in the wind: what a frame that changes nothing draws.
+std::int64_t pages_drawn(Gfx& g, World& w) {
+    g.render(w);
+    return g.renderer.stats().shadowPagesDrawn;
+}
+
+}  // namespace
+
+// An orthographic camera may stand any distance away along its axis: what counts is what its picture covers.
+TEST_CASE("gpu scene: a top-down orthographic camera far above swaying plants redraws their cached shadows") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    const std::vector<Entity> plants = build_plants(w);
+    const Entity cam = w.find("cam");
+    w.get<Camera>(cam)->projection = Projection::Orthographic;
+    w.get<Camera>(cam)->orthoSize = 6.0f;
+    w.get<Transform>(cam)->position = {0, render::GpuScene::kSwayRedrawDistance + 50.0f, -3};
+    w.get<Transform>(cam)->rotation = {-90, 0, 0};
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 300;
+    if (!supported(g, w) || !g.renderer.supports("virtualShadows")) return;
+    const DrivenOff off;
+    paged(g, w, true);
+    REQUIRE(g.renderer.stats().shadowPagesResident > 0);
+    w.advance_clock(0.3);
+    CHECK(pages_drawn(g, w) > 0);
+}
+
+TEST_CASE("gpu scene: after a storm the pages under calm plants are those of the calm wind") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    build_plants(w);
+    w.settings().windGust = 0.0f;
+    w.settings().wind = {1.0f, 0.0f, 0.0f};
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 100;
+    if (!supported(g, w) || !g.renderer.supports("virtualShadows")) return;
+    const DrivenOff off;
+    paged(g, w, true);
+    pages_drawn(g, w);
+    const std::int64_t calm = pages_drawn(g, w);
+    REQUIRE(calm > 0);
+    // From one wind to another, neither still.
+    w.settings().wind = {40.0f, 0.0f, 0.0f};
+    paged(g, w, true);
+    CHECK(pages_drawn(g, w) >= calm);
+    w.settings().wind = {1.0f, 0.0f, 0.0f};
+    paged(g, w, true);
+    pages_drawn(g, w);
+    CHECK(pages_drawn(g, w) == calm);
+}
+
+TEST_CASE("gpu scene: another direction of the wind redraws the pages of the plants and keeps the others") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    build_plants(w);
+    // Still casters away from the plants, with pages of their own.
+    for (int i = 0; i < 12; ++i)
+        add_mesh(w, "cube", {i % 2 ? 9.0f : -9.0f, 1.0f, -float(i / 2) * 4.0f}, Color::hex(0xc0a060), 2.0f);
+    w.settings().windGust = 0.0f;
+    w.settings().wind = {4.0f, 0.0f, 0.0f};
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 100;
+    if (!supported(g, w) || !g.renderer.supports("virtualShadows")) return;
+    const DrivenOff off;
+    paged(g, w, true);
+    w.settings().wind = {0.0f, 0.0f, 4.0f};
+    const std::int64_t turned = pages_drawn(g, w);
+    paged(g, w, true);
+    pages_drawn(g, w);
+    CHECK(turned > 0);
+    CHECK(turned == pages_drawn(g, w));  // what the swaying plants alone take, not every page
+}
+
+// The cell of a plant let go just before a rebase, and taken again by another, counts it once.
+TEST_CASE("gpu scene: a rebase of the floating origin leaves no sway cell behind") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    build_plants(w);
+    std::vector<Entity> plants;
+    w.each<MeshRenderer>([&](Entity e, MeshRenderer& mr) {
+        if (mr.mesh == kPlant) plants.push_back(e);
+    });
+    for (const Entity e : plants) w.destroy(e);
+    const Vec3 at{1.0f, 0.0f, -2.0f};
+    const Entity first = add_plant(w, at, 0.3f);
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 100;
+    if (!supported(g, w) || !g.renderer.supports("virtualShadows")) return;
+    const DrivenOff off;
+    paged(g, w, true);
+    REQUIRE(pages_drawn(g, w) > 0);
+    // With cascades nothing counts the cells: the record goes, and the rebase comes before anything did.
+    w.settings().shadowMethod = ShadowMethod::Cascades;
+    w.destroy(first);
+    g.render(w);
+    w.rebase(Vec3{256.0f, 0.0f, 0.0f});
+    g.render(w);
+    w.rebase(Vec3{-256.0f, 0.0f, 0.0f});  // back, so the same square of the ground is near the camera again
+    const Entity second = add_plant(w, at, 0.3f);
+    g.render(w);
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    paged(g, w, true);
+    w.destroy(second);
+    paged(g, w, true);
+    for (int i = 0; i < 3; ++i) CHECK(pages_drawn(g, w) == 0);
+}

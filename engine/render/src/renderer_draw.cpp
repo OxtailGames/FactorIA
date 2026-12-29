@@ -3607,7 +3607,9 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
         if (render::GpuScene* records = renderScene.gpu_scene(); records && ctx.fr.wantWorld) {
             const render::GpuRayLens lens{ctx.fr.cam.position,
                                           qualityOn ? std::max(quality.lodDistanceScale, 1.0f) : 1.0f,
-                                          {ctx.fr.cam.perspective, ctx.fr.cam.fov, ctx.fr.cam.halfH}};
+                                          {ctx.fr.cam.perspective, ctx.fr.cam.fov, ctx.fr.cam.halfH},
+                                          ctx.fr.cam.forward,
+                                          float(ctx.camPx.w) / float(std::max(ctx.camPx.h, 1))};
             gpuAll = !records->page_changes(vsm->views[std::size_t(ctx.vsmJob->view)].gpuSync, lens, ctx.camPx.h,
                                             gpu.scene_a2c(false), gpuBoxes,
                                             quality.vegetationQuality != VegetationQuality::Off);

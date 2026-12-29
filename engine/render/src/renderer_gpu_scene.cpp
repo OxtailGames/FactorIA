@@ -533,13 +533,13 @@ void GpuScene::shift(const Vec3& offset) {
     swayCells_.clear();  // the squares of the ground are of the old origin
     for (std::uint32_t s = 0; s < slots_.size(); ++s) {
         Slot& slot = slots_[s];
+        slot.swayCounted = false;  // of a slot let go too: its cell went with the others
         if (slot.entity.is_null()) continue;
         slot.model = back * slot.model;
         slot.committed = back * slot.committed;
         slot.prev = back * slot.prev;
         slot.lo -= offset;  // the mesh is not read: an asset may have gone since the last build
         slot.hi -= offset;
-        slot.swayCounted = false;
         touch(s);
     }
     boxesDirty_ = true;
@@ -640,15 +640,21 @@ void GpuScene::begin_build(Gpu& gpu, Assets& assets, bool linear, GpuNeeds needs
             set_sway(v);
             swayed = swayed || was || v.sway > 0.0f;
         }
-        // Once per change of the wind: every record's box and every cached shadow of one is of another shape.
+        // The cells are counted anew: their unions were of the reaches of the wind before.
+        swayCells_.clear();
+        for (std::uint32_t s = 0; s < slots_.size(); ++s) {
+            Slot& slot = slots_[s];
+            slot.swayCounted = false;
+            if (slot.entity.is_null() || !variants_[slot.variant].windy) continue;
+            const float reach = std::max(slot.pad, variants_[slot.variant].sway);
+            slot.pad = variants_[slot.variant].sway;
+            queue_sway(s);
+            // Only the shadows of what sways are of another shape: what did, or does now.
+            if (reach > 0.0f && slot.casts)
+                log_box(slot.lo - Vec3{reach, reach, reach}, slot.hi + Vec3{reach, reach, reach});
+        }
+        // Once per change of the wind: every swaying record's box is of another shape.
         if (swayed) {
-            for (std::uint32_t s = 0; s < slots_.size(); ++s) {
-                Slot& slot = slots_[s];
-                if (slot.entity.is_null() || !variants_[slot.variant].windy) continue;
-                slot.pad = variants_[slot.variant].sway;
-                queue_sway(s);
-            }
-            forget_log();
             unionsVersion_ = ~0ull;
             ++layoutVersion_;
         }
@@ -2295,9 +2301,18 @@ bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, int pixel
     if (sway || (!fresh && sync.sway)) {
         for (const auto& [key, c] : swayCells_) {
             const Vec3& p = lens.position;
-            const Vec3 closest{std::clamp(p.x, c.lo.x, c.hi.x), std::clamp(p.y, c.lo.y, c.hi.y),
-                               std::clamp(p.z, c.lo.z, c.hi.z)};
-            if (length(p - closest) > kSwayRedrawDistance) continue;
+            if (lens.view.perspective) {
+                const Vec3 closest{std::clamp(p.x, c.lo.x, c.hi.x), std::clamp(p.y, c.lo.y, c.hi.y),
+                                   std::clamp(p.z, c.lo.z, c.hi.z)};
+                if (length(p - closest) > kSwayRedrawDistance) continue;
+            } else {
+                // How far the camera stands says nothing of what it shows: the cells within the view's half diagonal of
+                // its axis, at most the same distance.
+                const Vec3 from = (c.lo + c.hi) * 0.5f - p;
+                const float off = length(from - lens.forward * dot(from, lens.forward)) - length(c.hi - c.lo) * 0.5f;
+                const float covered = lens.view.halfHeight * std::sqrt(1.0f + lens.aspect * lens.aspect);
+                if (off > std::min(covered, kSwayRedrawDistance)) continue;
+            }
             boxes.push_back(c.lo);
             boxes.push_back(c.hi);
         }
