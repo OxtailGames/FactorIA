@@ -7,13 +7,13 @@ export default {
   description:
     'Example: {"count": 8, "seed": 7}. Gems are spawned at random spots (inset from the edges) above entities tagged "platform", ' +
     'spread across platforms in proportion to their area. Same seed + same platforms = same positions. ' +
-    '"clear" removes existing gems first. Returns {placed, gems:[{id, position:[x,y,z], platform}]}.',
+    '"clear" removes existing gems first, except the painted ones (tag "bonus"). Returns {placed, gems:[{id, position:[x,y,z], platform}]}.',
   input: {
     type: "object",
     properties: {
       count: { type: "integer", minimum: 1, maximum: 200, default: 8, description: "Number of gems." },
       seed: { type: "integer", default: 1, description: "Layout seed." },
-      clear: { type: "boolean", default: false, description: "Destroy existing gems (tag 'gem') first." },
+      clear: { type: "boolean", default: false, description: "Destroy existing gems (tag 'gem', not 'bonus') first." },
       height: { type: "number", default: 1.0, description: "Gem center height above the platform top (meters)." },
       margin: { type: "number", default: 0.8, description: "Keep gems this far from platform edges (meters)." },
     },

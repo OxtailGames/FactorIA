@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "required": ["timeLimit", "fallPenalty", "gems"],
+  "properties": {
+    "timeLimit": { "type": "number", "minimum": 10, "maximum": 600 },
+    "fallPenalty": { "type": "number", "minimum": 0, "maximum": 60 },
+    "gems": {
+      "type": "object",
+      "required": ["count", "seed"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 0, "maximum": 40 },
+        "seed": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

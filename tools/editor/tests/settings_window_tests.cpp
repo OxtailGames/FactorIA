@@ -232,7 +232,7 @@ TEST_CASE("settings window: a search goes to any setting, on a page never opened
         // The editor's own pages are not in this window: autotest section J walks setup, and settings_editor_tests.cpp
         // the AI ones.
         if (row.page == "setup" || row.page == "roles" || row.page == "assets" || row.page == "extensions" ||
-            row.page == "savers")
+            row.page == "savers" || row.page == "editorfiles")  // that one too: project_list_tests.cpp
             continue;
         CAPTURE(std::string(row.id));
         w.window.show("interface");

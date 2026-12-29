@@ -21,6 +21,8 @@ namespace {
     X("ios", Project, "iOS", "Platform Settings iOS Export", "platform:tab:ios")                                       \
     X("graphics", Project, "Graphics", "Graphics window", "set:page:graphics")                                         \
     X("trust", Project, "Project trust", "Project Trust", "set:page:trust")                                            \
+    X("editorfiles", Project, "Editor extensions", "Project windows inspector actions drawings editors",               \
+      "set:page:editorfiles")                                                                                          \
     X("setup", Computer, "Set up this computer", "Set Up This Computer", "set:page:setup")                             \
     X("interface", Editor, "Interface", "Editor settings Preferences", "set:page:interface")                           \
     X("feedback", Editor, "Feedback", "Feedback Settings sharing GitHub engine developers", "set:page:feedback")       \
@@ -377,6 +379,10 @@ namespace {
       "Whether this computer lets the project run the code it carries (scripts, tools, plugins and extensions), and "  \
       "what that code is.",                                                                                            \
       "")                                                                                                              \
+    X("editorfiles.list", "Editor extensions of this project",                                                         \
+      "The windows, Inspector controls, actions, scene drawings and file editors the project adds to the "             \
+      "editor (tools/): how each one is, and which of two is used.",                                                   \
+      "editor.chosenExtensions")                                                                                       \
     X("setup.folder", "Installed into",                                                                                \
       "The folder of this computer where FactorIA installs the tools it needs to export.", "")                         \
     X("setup.android", "Android build tools", "The JDK and the Android SDK, to build APK and AAB files.", "")          \
@@ -1289,6 +1295,15 @@ void add_words(Json& words) {
         {"loading", "Loading license..."},
         {"haveRead", "I have read the license above and I accept it"},
         {"nothingIfDecline", "Nothing is installed if you decline."}};
+    words["editorfiles"] = {{"noProject", "Open a project to see what it adds to the editor."},
+                            {"none",
+                             "This project adds nothing to the editor yet. A file in tools/ can add a window, a "
+                             "control of the Inspector, an action, a drawing in the scene or a file editor "
+                             "(docs/EXTENDING_EDITOR.md)."},
+                            {"open", "Open file"},
+                            {"reload", "Reload"},
+                            {"turnOff", "Turn off"},
+                            {"turnOn", "Turn on"}};
     words["trust"] = {
         {"title", "Project trust"},
         {"askRecord", "Do you trust this project?"},

@@ -255,7 +255,7 @@ test("restart key reloads the level", () => {
 
 test("the HUD is pinned to the screen corners with anchor and pivot", () => {
   game.load("scenes/main.scene.json");
-  // The behaviour exists right after game.load: the scene's props are already applied.
+  // The behaviour exists right after game.load, with the rules of data/main.course.json.
   expect(game.find("game").behaviour.timeLimit).toBe(90);
   const corner = (id, kind) => {
     const e = game.find(id);

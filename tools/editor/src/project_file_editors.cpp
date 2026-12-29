@@ -544,11 +544,17 @@ void ProjectWindows::remove_editor_kinds() {
 }
 
 void ProjectWindows::register_editor_kinds() {
+    // Who opens each ending: of two editors that are on, the chosen one, or the first by name.
+    std::map<std::string, std::vector<std::string>> claimed;
     std::string key;
     for (const auto& [id, f] : editors_) {
-        if (!f.editor || !f.editor->problem.empty() || !f.problem.empty()) continue;
+        if (!usable(f)) continue;
+        const std::string name = id.substr(id.find('/') + 1);
+        std::vector<std::string>& mine = claimed[id];
+        for (const std::string& ending : f.editor->endings)
+            if (winner("editors", ending, claimants("editors", ending)) == name) mine.push_back(ending);
         key += id + "|" + f.editor->name + "|" + f.editor->badge + "|" + std::to_string(int(f.editor->icon));
-        for (const std::string& ending : f.editor->endings) key += "|" + ending;
+        for (const std::string& ending : mine) key += "|" + ending;
         key += "\n";
     }
     // The same table again would make every reader of it read again, this one among them.
@@ -556,13 +562,15 @@ void ProjectWindows::register_editor_kinds() {
     remove_editor_kinds();
     kindsKey_ = std::move(key);
     kindProblems_.clear();
-    for (const auto& [id, f] : editors_) {
-        if (!f.editor || !f.editor->problem.empty() || !f.problem.empty()) continue;
+    claimed_.clear();
+    for (const auto& [id, endings] : claimed) {
+        if (endings.empty()) continue;  // another one opens every ending of it
+        const File& f = editors_.find(id)->second;
         const std::string name = id.substr(id.find('/') + 1);
         FileKind kind;
         kind.id = "editor:" + name;
         std::string refused;
-        for (const std::string& ending : f.editor->endings) {
+        for (const std::string& ending : endings) {
             if (refused.empty()) refused = editor_ending_refused(ending, *file_kinds(), kind.id);
             kind.endings.push_back(ending);
         }
@@ -579,6 +587,7 @@ void ProjectWindows::register_editor_kinds() {
             if (const Result<void> added = add_file_kind(std::move(kind)); !added) refused = added.error().message;
         if (refused.empty()) {
             kinds_.push_back("editor:" + name);
+            claimed_[id] = endings;
         } else {
             FA_WARN("editor", "tools/{}.js: {}", id, refused);
             kindProblems_[id] = std::move(refused);
@@ -597,6 +606,7 @@ void ProjectWindows::take_editors(std::vector<File> files) {
         now.emplace(std::move(id), std::move(f));
     }
     editors_ = std::move(now);
+    ++extensionsRevision_;
     register_editor_kinds();
     for (auto& [id, w] : windows_) {
         if (!w.tab) continue;
@@ -717,7 +727,24 @@ ProjectWindows::Window& ProjectWindows::tab_window(const std::string& name, cons
 
 bool ProjectWindows::open_file(const std::string& name, const std::string& path) {
     const auto found = editors_.find("editors/" + name);
-    if (found == editors_.end() || !found->second.text || !found->second.problem.empty()) return false;
+    if (found == editors_.end() || !found->second.text || !found->second.problem.empty() || off("editors/" + name))
+        return false;
+    // One tab per file: choosing another editor leaves the tab of the one before. With unsaved changes that tab is the
+    // one shown (a second would be saved over it, or it over the second); with none it gives way.
+    std::vector<std::string> before;
+    for (const auto& [id, w] : windows_) {
+        if (!w.tab || w.tab->file != path || w.tab->name == name) continue;
+        if (w.tab->loaded && w.tab->document.dirty()) {
+            editor_.notify(std::format("{} has unsaved changes in the tab of the editor '{}': save them or close that "
+                                       "tab to open it with '{}'",
+                                       path, w.tab->name, name),
+                           1);
+            editor_.shell_->open_file_panel(w.panel, path);
+            return true;
+        }
+        before.push_back(id);
+    }
+    for (const std::string& id : before) close_tab(id);
     show_editor(name);
     if (!window_of_tab(name, path)) {
         const auto open =
@@ -735,7 +762,7 @@ bool ProjectWindows::open_file(const std::string& name, const std::string& path)
 std::vector<std::pair<std::string, std::string>> ProjectWindows::new_files() const {
     std::vector<std::pair<std::string, std::string>> out;
     for (const auto& [id, f] : editors_)
-        if (f.editor && f.text && f.problem.empty() && f.editor->start && !kindProblems_.contains(id))
+        if (usable(f) && f.editor->start && claimed_.contains(id))
             out.emplace_back(id.substr(id.find('/') + 1), f.editor->name);
     return out;
 }
@@ -760,6 +787,8 @@ std::string ProjectWindows::create_file(const std::string& name, const std::stri
     if (found == editors_.end() || !found->second.editor || !found->second.editor->start)
         return "the editor " + name + " makes no new files: give it a `new` value";
     const EditorHead& head = *found->second.editor;
+    const auto mine = claimed_.find(found->first);
+    if (mine == claimed_.end()) return "another editor opens every file of " + name + ": choose it first";
     const stdfs::path root = fs::path_from_utf8(editor_.projectDir_);
     const stdfs::path into = fs::path_from_utf8(folder);
     if (into.is_absolute() || folder.find("..") != std::string::npos) return folder + " is not a folder of the project";
@@ -767,7 +796,7 @@ std::string ProjectWindows::create_file(const std::string& name, const std::stri
     std::error_code ec;
     for (int i = 1; i < 1000 && path.empty(); ++i) {
         const std::string stem = i == 1 ? name : name + "_" + std::to_string(i);
-        const std::string candidate = (folder.empty() ? std::string() : folder + "/") + stem + head.endings.front();
+        const std::string candidate = (folder.empty() ? std::string() : folder + "/") + stem + mine->second.front();
         if (!stdfs::exists(root / fs::path_from_utf8(candidate), ec)) path = candidate;
     }
     if (path.empty()) return "there is no free name left for a new file in " + folder;
@@ -1281,6 +1310,15 @@ void ProjectWindows::declare_file(const std::string& name, const std::string& fi
     }
     FileTab& tab = *w->tab;
     tab.inSight = true;
+    if (off(w->file) && !(tab.loaded && tab.document.dirty())) {
+        sentence(ui, "off", say(w->path + " is turned off.", w->path + " está apagado."));
+        toolui::ButtonProps on;
+        on.name = say("Turn on", "Encender");
+        if (toolui::button(ui, "turnOn", on).clicked)
+            if (const std::string why = set_off(w->file, false); !why.empty()) editor_.notify(why, 1);
+        editor_.at_track_node("turnOn:" + w->file, ui.child_id("turnOn"));
+        return;
+    }
     toolui::NodeDesc body;
     body.kind = "panel";
     body.role = toolui::Role::Group;
@@ -1460,6 +1498,23 @@ void ProjectWindows::declare_strips(Window& w) {
             else
                 closing_.push_back(w.id);  // this tab is being declared: it goes at the next frame
             ui.invalidate();
+        }
+    }
+    // Another editor claims an ending of this file: which opens it, and the others to take instead.
+    const auto& contested = contested_endings();
+    if (const auto f = editors_.find(w.file);
+        !contested.empty() && f != editors_.end() && f->second.editor) {  // else nothing is built
+        const std::string lowered = to_lower(w.tab->file);
+        for (const std::string& ending : f->second.editor->endings) {
+            const auto rivals = contested.find(ending);
+            if (rivals == contested.end() || !lowered.ends_with(ending)) continue;
+            const std::vector<std::string>& names = rivals->second;
+            std::string list;
+            for (const std::string& n : names) list += (list.empty() ? "" : ", ") + n + ".js";
+            const std::string used = winner("editors", ending, names);
+            declare_choice("editors", ending, names,
+                           say("Two editors open " + ending + " (" + list + "): " + used + ".js is used.",
+                               "Dos editores abren " + ending + " (" + list + "): se usa " + used + ".js."));
         }
     }
     if (!w.problem.empty())

@@ -615,6 +615,7 @@ const std::vector<std::string>& project_content_commands() {
                                                    "checkpoint.list",
                                                    "checkpoint.read",
                                                    "design.review",
+                                                   "editor.extensions",
                                                    "editor.ui.list",
                                                    "editor.ui.wait",
                                                    "engine.update_status",

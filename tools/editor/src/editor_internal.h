@@ -407,6 +407,8 @@ public:
     void play();
     void pause();
     void step_once();
+    bool game_may_run();
+    void load_game();
     void stop(bool tellWaiting = true);  // false: the caller applies what was changed during Play right after
     void tell_waiting_vehicle_changes();
     void check_vehicle();          // "Check vehicle": the report of the section's vehicle, worked out on a thread
@@ -1948,7 +1950,9 @@ public:
     void trust_check_join();
     bool trust_check_pending() const { return trustChecking_; }
     void settings_trust_page(SettingsForm& form);
-    void settings_agents_page(SettingsForm& form);  // settings_ai_editor.cpp
+    void settings_editor_files_page(SettingsForm& form);  // settings_files_page.cpp
+    Json editor_extensions();                             // what editor.extensions answers (project_list.cpp)
+    void settings_agents_page(SettingsForm& form);        // settings_ai_editor.cpp
     // The "checking" note and the question of an opened project, over the editor; {name, node id} of their widgets.
     void declare_trust_question(std::vector<std::pair<std::string, std::string>>& nodes);
     void run_trust_act();  // after the build: what a button of either asked for
@@ -3180,6 +3184,7 @@ public:
     void at_section_PF(AtScript& at);  // autotest_tool_forms.cpp
     void at_section_EF(AtScript& at);  // autotest_file_editors.cpp: a project's own file editor
     void at_section_EY(AtScript& at);  // autotest_scene_scripts.cpp: a project's drawings in the scene
+    void at_section_EZ(AtScript& at);  // autotest_project_extensions.cpp: the extensions of examples/gem-roller
     void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_TB(AtScript& at);  // autotest_timebar.cpp: the time bar
     void at_section_I(AtScript& at);

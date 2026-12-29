@@ -340,6 +340,68 @@ TEST_CASE("export: a window of the project's editor never ships, on no target") 
     no_tools(exported(source) / "game");
 }
 
+TEST_CASE("export: gem-roller with all its editor extensions ships none of them, on no target") {
+    testing::TempDir tmp;
+    const stdfs::path example = stdfs::path(FA_REPO_ROOT) / "examples" / "gem-roller";
+    const stdfs::path proj = stdfs::path(tmp.sub("gem-roller"));
+    stdfs::copy(example, proj, stdfs::copy_options::recursive);
+    stdfs::remove_all(proj / ".factoria");  // what running the example here left
+    // The extensions this is about are there, or the test would pass on an example that lost them.
+    for (const char* file : {"tools/windows/course.js", "tools/inspector/mover.js", "tools/actions/make_mover.js",
+                             "tools/scene/mover_path.js", "tools/scene/gem_brush.js", "tools/editors/course.js"})
+        REQUIRE_MESSAGE(stdfs::exists(proj / file), file);
+    turn_off_protection(proj.generic_string());
+
+    // What went out under `game`: the course the game reads, and nothing of the project's tools.
+    const auto game_only = [](const stdfs::path& game) {
+        CHECK(stdfs::exists(game / "data/main.course.json"));
+        CHECK(stdfs::exists(game / "scripts/game.js"));
+        for (const auto& entry : stdfs::recursive_directory_iterator(game)) {
+            const std::string file = stdfs::relative(entry.path(), game).generic_string();
+            CHECK_MESSAGE(!file.starts_with("tools"), file);
+        }
+    };
+    const auto exported = [](const ExportOptions& o) {
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        for (const std::string& file : r->files) CHECK_MESSAGE(file.find("tools/") == std::string::npos, file);
+        return stdfs::path(r->outputDir);
+    };
+    ExportOptions o;
+    o.projectDir = proj.generic_string();
+    o.playerBinary = make_fake_player(tmp);
+    for (const std::string platform : {"linux", "windows", "macos"}) {
+        CAPTURE(platform);
+        o.platform = platform;
+        const std::string data = platform == "macos" ? "Gem Roller.app/Contents/Resources" : "";
+        o.outDir = tmp.sub("loose");
+        o.release = false;
+        game_only(exported(o) / data / "game");
+        o.outDir = tmp.sub("release");
+        o.release = true;
+        const auto pack = PackReader::open(exported(o) / data / "game.pak");
+        REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().to_string()));
+        CHECK(pack.value()->contains("data/main.course.json"));
+        CHECK(pack.value()->list("tools", true).empty());
+    }
+    ExportOptions source;
+    source.projectDir = proj.generic_string();
+    source.engineRoot = FA_REPO_ROOT;
+    source.platform = "android";
+    source.format = "gradle";
+    source.outDir = tmp.sub("android");
+    const stdfs::path apk = exported(source) / "app/src/main/assets";
+    game_only(apk);
+    CHECK(testing::read_all(apk / "assets_index.txt").find("tools/") == std::string::npos);
+    source.format.clear();
+    for (const std::string platform : {"ios", "visionos"}) {
+        CAPTURE(platform);
+        source.platform = platform;
+        source.outDir = tmp.sub(platform);
+        game_only(exported(source) / "game");
+    }
+}
+
 TEST_CASE("export: the node positions of a graph file stay out of the game, the file in the project keeps them") {
     testing::TempDir tmp;
     const std::string proj = make_project(tmp);

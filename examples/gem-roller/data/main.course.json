@@ -1,0 +1,5 @@
+{
+  "timeLimit": 90,
+  "fallPenalty": 5,
+  "gems": { "count": 8, "seed": 7 }
+}

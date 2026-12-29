@@ -2447,31 +2447,44 @@ bool Editor::ai_blocks_play() {
 
 bool Editor::typing() const { return shell_ && shell_->ui().text_input().wanted; }
 
-void Editor::play() {
-    if (!engine_ || play_ == PlayState::Playing) return;
-    if (ai_blocks_play()) return;
+// Whether the game may start or go on now, with what it reads written down; says why not.
+bool Editor::game_may_run() {
+    if (ai_blocks_play()) return false;
     if (files_move_writing()) {
         notify("A move is still writing files: press Play when it has finished.", 1);
-        return;
+        return false;
     }
     release_scene_gestures();
     (void)finish_aside_writes();  // the game reads what was typed
+    return true;
+}
+
+// From Edit, for Play and for Step alike: the scene as it is edited is kept for Stop, and loaded again as the game's.
+void Editor::load_game() {
+    // As any scene load does: the game starts with the scripts and data modules that are on disk, not those the edit
+    // view imported earlier.
+    engine_->scripts().refresh_modules();
+    sync_scene_path();  // a scene the edit view has just loaded is the one the game starts from, and Stop returns to
+    give_up_scene_drags();  // before the snapshot: a drag in the middle is not what Play starts from
+    fx_preview_stop();
+    timeline_unpose();  // the cells and the snapshot read the scene's own values, not the preview's
+    tod_close();        // the game runs its own clock: the Time of day preview ends
+    cells_.update(world(), false);
+    playSnapshot_ = snapshot_state();
+    engine_->begin_load_trace();  // the session's loading section and first-use order start with the scene's load
+    // A fresh instantiate: scripts and physics start clean; the game streams its cells.
+    restore_scene(playSnapshot_, false);
+    // A command that writes scene data (lightmap.bake_status apply) skips it: Stop throws it away.
+    engine_->set_play_world(true);
+    reset_feel_choices();
+    // Nothing advanced the views while editing: old taps are not the first step's.
+    engine_->input().discard_pending_edges();
+}
+
+void Editor::play() {
+    if (!engine_ || play_ == PlayState::Playing || !game_may_run()) return;
     if (play_ == PlayState::Edit) {
-        sync_scene_path();  // a scene the edit view has just loaded is the one the game starts from, and Stop returns to
-        give_up_scene_drags();  // before the snapshot: a drag in the middle is not what Play starts from
-        fx_preview_stop();
-        timeline_unpose();  // the cells and the snapshot read the scene's own values, not the preview's
-        tod_close();        // the game runs its own clock: the Time of day preview ends
-        cells_.update(world(), false);
-        playSnapshot_ = snapshot_state();
-        engine_->begin_load_trace();  // the session's loading section and first-use order start with the scene's load
-        restore_scene(playSnapshot_,
-                      false);  // fresh instantiate: scripts and physics start clean; the game streams its cells
-        engine_->set_play_world(
-            true);  // a command that writes scene data (lightmap.bake_status apply) skips it: Stop throws it away
-        reset_feel_choices();
-        engine_->input()
-            .discard_pending_edges();  // nothing advanced the views while editing: old taps are not the first step's
+        load_game();
         session_begin();
         timebar_.reset();
         timebarSelected_ = selection_.ids();
@@ -2494,20 +2507,10 @@ void Editor::pause() {
 }
 
 void Editor::step_once() {
-    if (!engine_) return;
-    if (ai_blocks_play()) return;
+    if (!engine_ || !game_may_run()) return;
     scenePicture_.touch();
     if (play_ == PlayState::Edit) {
-        fx_preview_stop();
-        timeline_unpose();
-        tod_close();
-        cells_.update(world(), false);
-        playSnapshot_ = snapshot_state();
-        engine_->begin_load_trace();
-        restore_scene(playSnapshot_, false);
-        engine_->set_play_world(true);
-        reset_feel_choices();
-        engine_->input().discard_pending_edges();
+        load_game();
         play_ = PlayState::Paused;
         session_begin();
         timebar_.reset();

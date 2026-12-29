@@ -386,6 +386,54 @@ TEST_CASE("file editors: closing a tab with changes asks, and each answer does w
     CHECK_FALSE(r.tab(kA));
 }
 
+TEST_CASE("file editors: choosing another editor leaves one tab for a file with changes, so no save undoes them") {
+    Files files = quests();
+    files.push_back({"tools/editors/zquest.js", kQuest});  // the second claimant of the same ending
+    Rig r(files);
+    REQUIRE(r.open(kA));
+    r.click("/win/root/rename");
+    REQUIRE(r.tab(kA));
+    CHECK(r.tab(kA)->name == "quest");
+
+    CHECK(r.windows().choose("editors", ".quest.json", "zquest"));
+    r.settle();
+    const auto tabs_of_a = [&r] {
+        int n = 0;
+        for (const toolui::Node& node : r.ui().nodes())
+            if (node.role == toolui::Role::Tab && std::string(node.name).find("a.quest.json") != std::string::npos) ++n;
+        return n;
+    };
+    r.ed->toasts_.clear();
+    REQUIRE(r.open(kA));
+    // The tab with the changes is the one shown, and the person is told why it is not the chosen editor's.
+    CHECK(tabs_of_a() == 1);
+    CHECK(r.tab(kA)->name == "quest");
+    CHECK(r.doc_of(kA)["title"] == "Wolves!");
+    REQUIRE_FALSE(r.ed->toasts_.empty());
+    CHECK(r.ed->toasts_.back().text.find("unsaved changes") != std::string::npos);
+
+    // Saved and closed, the file opens with the chosen one.
+    r.close_tab_of(kA);
+    r.click("/buttons/save");
+    CHECK_FALSE(r.tab(kA));
+    CHECK(r.on_disk(kA).find("Wolves!") != std::string::npos);
+    REQUIRE(r.open(kA));
+    CHECK(tabs_of_a() == 1);
+    CHECK(r.tab(kA)->name == "zquest");
+
+    // A tab saved after the choice, and still open, gives way too.
+    r.click("/win/root/rename");
+    CHECK(r.windows().choose("editors", ".quest.json", "quest"));
+    r.settle();
+    CHECK(r.windows().save_focused());
+    r.settle();
+    CHECK(r.tab(kA)->name == "zquest");
+    REQUIRE(r.open(kA));
+    CHECK(tabs_of_a() == 1);
+    CHECK(r.tab(kA)->name == "quest");
+    CHECK(r.doc_of(kA)["title"] == "Wolves!!");
+}
+
 TEST_CASE("file editors: quitting with two files unsaved names both, and Save all writes both") {
     Rig r(quests());
     REQUIRE(r.open(kA));

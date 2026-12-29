@@ -351,13 +351,13 @@ TEST_CASE("inspector controls: the plain fields on demand, two files for one com
     Rig rig(2, {{"tools/inspector/dial.js", kDial}, {"tools/inspector/more.js", other}});
     rig.select({"e0"});
     CHECK(rig.said(kDialRough).starts_with("rough "));
-    CHECK(rig.has("/two-MeshRenderer/says"));
-    rig.click("/two-MeshRenderer/choose/more");
+    CHECK(rig.has("/two-inspector-MeshRenderer/says"));
+    rig.click("/two-inspector-MeshRenderer/choose/more");
     CHECK(rig.said("/ctl-more-MeshRenderer/tree/root/rough").starts_with("other "));
-    CHECK_FALSE(rig.has("/two-MeshRenderer/says"));
+    CHECK_FALSE(rig.has("/two-inspector-MeshRenderer/says"));
     std::ifstream in(rig.dir / "factoria.json", std::ios::binary);
     const std::string text(std::istreambuf_iterator<char>(in), {});
-    CHECK(Json::parse(text)["editor"]["inspectorControls"]["MeshRenderer"] == "more");
+    CHECK(Json::parse(text)["editor"]["chosenExtensions"]["inspector"]["MeshRenderer"] == "more");
 
     rig.ed->projectWindows_->show_plain("MeshRenderer", true);
     rig.settle();
@@ -528,7 +528,7 @@ TEST_CASE("inspector controls: an agent does not write in the person's drag") {
     rig.ed->aiRuns_.back()->running = true;
     rig.ed->aiTouch_.begin("chat");
     rig.select({"e0"});
-    rig.click("/two-MeshRenderer/choose/dial");
+    rig.click("/two-inspector-MeshRenderer/choose/dial");
     rig.click("/ctl-dial-MeshRenderer/tree/root/try");  // the person's preview, still open
     CHECK(rig.mesh("e0").roughness == 0.125f);
     rig.ed->agent_held(capability_sets::agent(), "chat", [&] { rig.click(kDialUp); });

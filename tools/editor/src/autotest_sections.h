@@ -124,6 +124,7 @@ inline constexpr AutotestSection kAutotestSections[] = {
     {"EY", "A project's drawings in the scene view (tools/scene): shapes and a handle of the selected entity, dragged by hand and set by an agent, one Undo step each and Esc puts back, a brush of the toolbar whose stroke is one step, and the same in a 2D scene"},
     {"PF", "The form of a project tool: its panel opened by name, filled with mouse and keys, run with Mod+Enter and undone, and filled and run by an agent through editor.ui.*"},
     {"EF", "A file editor the project makes: a file opened with a double click, edited by an agent and by hand, saved and undone with the keys, asked about on closing its tab, and a new one made from the Project panel"},
+    {"EZ", "The extensions examples/gem-roller carries in tools/, on a copy of it: its Inspector control, its action, the path it draws and its handle, its brush, and its file editor, whose change the game then plays"},
     {"AU", "An agent's hands: editor.ui.* alone, from another thread, opens a panel by name, fills its field and reads it back, takes its picture, is told the name it meant, and a wait on a still window draws next to nothing"},
 };
 // clang-format on

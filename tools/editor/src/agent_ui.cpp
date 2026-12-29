@@ -486,7 +486,7 @@ Json AgentUi::dialog() const {
     return ui ? toolui::registry_dialog(*ui) : Json(nullptr);
 }
 
-Json AgentUi::list(const Json& args) const {
+Json AgentUi::list(const Json& args, const CapabilitySet& caps) const {
     toolui::Ui* ui = host_.window_ui();
     const std::string panel = text_of(args, "panel"), role = text_of(args, "role"), id = text_of(args, "id");
     const std::string name = lower(text_of(args, "name"));
@@ -550,6 +550,13 @@ Json AgentUi::list(const Json& args) const {
     const std::string cursor = text_of(args, "cursor");
     const std::size_t from = cursor.empty() ? 0 : std::size_t(std::stoul(cursor));
     const std::size_t limit = std::size_t(number_of(args, "limit", kDefaultLimit, 1, kMaxLimit));
+    // What a press of it would be refused for, as refusal() says it.
+    const auto needs = [&caps](Json& entry, const AgentAccess& access) {
+        if (access.person)
+            entry["needsPerson"] = access.person;
+        else if (access.need != Capability::Read && !caps.has(access.need))
+            entry["needsCapability"] = std::string(capability_name(access.need));
+    };
     Json out = Json::array();
     for (std::size_t i = from; i < rows.size() && i - from < limit; ++i) {
         const Row& row = rows[i];
@@ -560,12 +567,10 @@ Json AgentUi::list(const Json& args) const {
             const std::string_view older =
                 alias == aliasOf.end() ? std::string_view() : std::string_view(alias->second);
             if (!older.empty()) entry["alias"] = std::string(older);
-            if (const AgentAccess access = node_access(host_, *row.node, older); access.person)
-                entry["needsPerson"] = access.person;
+            needs(entry, node_access(host_, *row.node, older));
         } else if (!row.item.empty()) {
             entry = toolui::registry_find(*ui, row.item);
-            if (const AgentAccess access = id_access(host_, *ui, row.item, {}); access.person)
-                entry["needsPerson"] = access.person;
+            needs(entry, id_access(host_, *ui, row.item, {}));
         } else {
             const auto& [legacy, widget] = *row.widget;
             entry = Json::object({{"id", legacy},
@@ -582,8 +587,8 @@ Json AgentUi::list(const Json& args) const {
                     entry["value"] = shown_text(*text);
             if (host_.secret_widget(widget))
                 entry["needsPerson"] = "a secret is typed by the person";
-            else if (const AgentAccess access = widget_access(legacy, widget); access.person)
-                entry["needsPerson"] = access.person;
+            else
+                needs(entry, widget_access(legacy, widget));
             if (widget.takesText) entry["takesText"] = true;
         }
         out.push_back(std::move(entry));
@@ -778,7 +783,7 @@ bool AgentUi::type_step(Job& job, const Target* target) {
 
 bool AgentUi::advance(Job& job, double now) {
     switch (job.kind) {
-        case Job::Kind::List: finish(job, list(job.args)); return true;
+        case Job::Kind::List: finish(job, list(job.args, job.caps)); return true;
         case Job::Kind::Wait: return advance_wait(job, now);
         case Job::Kind::Screenshot: return advance_screenshot(job);
         default: return advance_action(job);
@@ -1107,7 +1112,7 @@ bool AgentUi::advance_screenshot(Job& job) {
     return true;
 }
 
-void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui) {
+void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui, Editor* editor) {
     auto add = [&](const char* name, bool readOnly, const char* summary, const char* description, const char* schema) {
         CommandInfo info;
         info.name = name;
@@ -1130,7 +1135,8 @@ void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui) {
     };
     add("editor.ui.list", true, "What is on the editor's screen, as a list to act on.",
         "Returns {items, total, nextCursor?, dialog?}. An item has id, role, name, rect (pixels), enabled, shown, and "
-        "where they apply value, reason (why it is off), actions, secret, needsPerson. What a canvas draws for itself "
+        "where they apply value, reason (why it is off), actions, secret, needsPerson, needsCapability (a right this "
+        "caller lacks: a press of it is refused). What a canvas draws for itself "
         "and can be pressed (handles over the scene) gives role \"legacy\": its id is the name it records, with its "
         "panel and a rect, no value. Only what is drawn is listed: open a panel to see inside it. Filter to keep "
         "answers short. Example: editor.ui.list {\"panel\":\"inspector\"}.",
@@ -1194,6 +1200,7 @@ void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui) {
                                             {"editor.ui.type", act},
                                             {"editor.ui.set", act},
                                             {"editor.ui.wait", look}});
+    register_editor_extensions_command(registry, editor);
 }
 
 }  // namespace fa::editor

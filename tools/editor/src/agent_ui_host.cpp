@@ -143,7 +143,7 @@ struct Editor::AgentSide final : AgentHost {
 
 void Editor::agent_install() {
     if (!agent_) agent_ = std::make_shared<AgentSide>(*this);
-    register_agent_ui_commands(engine_->commands(), &agent_->jobs);
+    register_agent_ui_commands(engine_->commands(), &agent_->jobs, this);
 }
 
 bool Editor::agent_listening() const { return agent_ && agent_->jobs.listening(); }
