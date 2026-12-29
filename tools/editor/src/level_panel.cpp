@@ -212,6 +212,7 @@ void LevelPanel::run(const LevelHost& host, std::string command, Json args, std:
 // is when the command runs, so two edits of one build (a number given up by a press on a button) do not undo each other.
 void LevelPanel::run_from(const LevelHost& host, std::function<LevelDoc(const LevelDoc&)> edit) {
     later_.push_back([&host, path = host.state->openPath, edit = std::move(edit)] {
+        if (host.finishWrites) host.finishWrites();
         const std::shared_ptr<const LevelDoc> basis = host.state->doc;
         if (!host.runFrom || !basis || host.state->openPath != path) return;
         host.runFrom("level.restore", level_replace_args(path, edit(*basis)), *basis);

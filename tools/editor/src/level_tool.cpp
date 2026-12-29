@@ -209,6 +209,7 @@ std::optional<LevelPick> Editor::level_tool_pick(Vec3 o, Vec3 d, LevelToolMode m
 bool Editor::level_tool_press(Vec3 o, Vec3 d) {
     LevelUi& u = level_;
     if (!level_tool_active()) return false;
+    finish_document_writes();                            // the gesture starts from the document as it is
     const std::shared_ptr<const LevelDoc> held = u.doc;  // a command below replaces u.doc
     const LevelDoc& doc = *held;
     LevelGesture& g = u.gesture;

@@ -65,6 +65,7 @@ void Editor::run_console_line(const std::string& raw) {
             }
         }
         if (name == "assets.move") {  // it plans and writes on a job
+            (void)finish_aside_writes();
             FA_INFO("console", "assets.move: working, the answer appears here");
             defer_asset_move(
                 *args,

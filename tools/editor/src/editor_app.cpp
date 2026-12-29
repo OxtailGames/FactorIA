@@ -1353,6 +1353,8 @@ void Editor::drop_sliced_job() {
 // ------------------------------------------------------------------------------------------
 std::optional<CommandResult> Editor::run_queued(const std::string& name, const Json& args) {
     const auto t0 = std::chrono::steady_clock::now();
+    // these have a way of their own below, which does not pass fx_preview_before_command
+    if (name == "game.step" || name == "project.test" || name == "assets.move") (void)finish_aside_writes();
     auto elapsed = [&] {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     };

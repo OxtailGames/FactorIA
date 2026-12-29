@@ -317,14 +317,25 @@ TEST_CASE(
     "the Blockout panel: a number left in a field and the button that took the keyboard both reach the document") {
     Window w;
     std::vector<fa::LevelDoc> written;
-    w.host.runFrom = [&w, &written](const std::string& command, const Json& args, const fa::LevelDoc& basis) {
+    bool aside = false;  // a big document: its write ends later, or when somebody waits for it
+    SUBCASE("written in the press") {}
+    SUBCASE("written on a thread") { aside = true; }
+    std::shared_ptr<const fa::LevelDoc> pending;
+    w.host.finishWrites = [&w, &pending] {
+        if (!pending) return;
+        w.state.doc = std::move(pending);
+        pending.reset();
+        ++w.state.docVersion;
+    };
+    w.host.runFrom = [&](const std::string& command, const Json& args, const fa::LevelDoc& basis) {
+        w.host.finishWrites();
         w.commands.emplace_back(command, args);
         CHECK(basis == *w.state.doc);
         const auto doc = fa::parse_level_doc(args["doc"], "a.level.json");
         REQUIRE(doc.ok());
         written.push_back(*doc);
-        w.state.doc = std::make_shared<const fa::LevelDoc>(*doc);
-        ++w.state.docVersion;
+        pending = std::make_shared<const fa::LevelDoc>(*doc);
+        if (!aside) w.host.finishWrites();
         return true;
     };
     auto doc = std::make_shared<fa::LevelDoc>(*document(2));
@@ -346,6 +357,7 @@ TEST_CASE(
     (void)ui.feed(InputEvent::down(at.x, at.y, w.time + 1.0));
     (void)ui.feed(InputEvent::up(at.x, at.y, w.time + 1.05));
     w.settle();
+    w.host.finishWrites();
     REQUIRE(written.size() == 2);
     CHECK(w.state.doc->gridSize == 1.5f);
     CHECK_FALSE(w.state.doc->guides.has_value());

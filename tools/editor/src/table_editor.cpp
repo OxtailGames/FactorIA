@@ -182,7 +182,8 @@ bool Editor::open_table_document(const std::string& rel) {
     showTable_ = true;
     open_panel("table");
     TableUi& u = table_;
-    if (u.loading.running() || u.loading.ready()) {
+    // with writes on their way to disk it is read after the last one
+    if (u.loading.running() || u.loading.ready() || (!u.model && u.pendingWrites > 0)) {
         u.notifyUnread = true;
         return true;
     }

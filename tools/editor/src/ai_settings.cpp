@@ -118,7 +118,8 @@ void Editor::ai_settings_discard() {
 void Editor::ai_settings_load(const ai::AiConfig& cfg, AiDraftKeep keep) {
     AiSettingsDraft& d = aiSettings_;
     AiSettingsDraft old = std::move(d);
-    const AiSettingsDraft was = keep == AiDraftKeep::Nothing ? AiSettingsDraft{} : old;  // parts of `old` are moved on
+    const AiSettingsDraft typed =
+        keep == AiDraftKeep::Nothing ? AiSettingsDraft{} : old;  // parts of `old` are moved on
     d = AiSettingsDraft{};
     d.loaded = true;
     d.project = projectDir_;
@@ -127,7 +128,9 @@ void Editor::ai_settings_load(const ai::AiConfig& cfg, AiDraftKeep keep) {
     d.limAsk = cfg.limits.askAboveUsd;
     d.limWas = {d.limRun, d.limDay, d.limAsk};
     if (ai_project_open()) {
-        if (const AiProjectUi& p = ai_project_refresh(); p.have) d.projectHash = p.resolved.fileHash;
+        // a file that does not resolve has a hash too: the one Save compares with
+        const AiProjectUi& p = ai_project_refresh();
+        d.projectHash = p.have ? p.resolved.fileHash : ai::read_project_settings_file(projectDir_).hash;
     }
     ai_extensions_load(cfg);
     d.read.routes = cfg.assets;
@@ -165,7 +168,7 @@ void Editor::ai_settings_load(const ai::AiConfig& cfg, AiDraftKeep keep) {
     if (old.limDay != old.limWas[1]) d.limDay = old.limDay;
     if (old.limAsk != old.limWas[2]) d.limAsk = old.limAsk;
     if (keep == AiDraftKeep::OtherPages) {
-        ai_mark_collisions(was, false);
+        ai_mark_collisions(typed, false);
         return;
     }
     d.routes = ai_routes_keep_edits(old.routes, old.base, d.base);
@@ -185,7 +188,7 @@ void Editor::ai_settings_load(const ai::AiConfig& cfg, AiDraftKeep keep) {
     d.newNote = std::move(old.newNote);
     d.siteError = std::move(old.siteError);
     d.saveError = std::move(old.saveError);
-    ai_mark_collisions(was, true);
+    ai_mark_collisions(typed, true);
 }
 
 bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
@@ -210,7 +213,7 @@ bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
     const auto newUrl = d.newUrl;
     const auto newNote = d.newNote;
     const std::string siteError = d.siteError;
-    const AiSettingsDraft was = d;
+    const AiSettingsDraft typed = d;
     // ai.json unchanged: the draft's own parts (typed keys, programs, the Extensions page) stay as they are. ai.json changed: they load again.
     ai_settings_load(ai_user_config(), userChanged ? AiDraftKeep::Nothing : AiDraftKeep::Typed);
     const ai::AiConfig now = d.base;
@@ -235,7 +238,7 @@ bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
             if (argsEdited && line != args.end()) d.args[name] = line->second;
         }
     }
-    ai_mark_collisions(was, true);
+    ai_mark_collisions(typed, true);
     if (ext) {  // the draft stays; if what it was made from changed, the page says what Save and Revert do now
         const AiSettingsDraft::ExtensionsDraft& file = d.ext;
         const bool theirs =

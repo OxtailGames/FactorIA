@@ -68,6 +68,7 @@ LevelDock& Editor::level_dock() {
     d.host.runFrom = [this](const std::string& command, const Json& args, const LevelDoc& basis) {
         return level_run_from(command.c_str(), args, basis);
     };
+    d.host.finishWrites = [this] { finish_document_writes(); };
     d.host.body = [this] { return level_body(); };
     d.host.check = [this] { level_check_start(); };
     d.host.focusFinding = [this](int finding) { level_focus_finding(finding); };
