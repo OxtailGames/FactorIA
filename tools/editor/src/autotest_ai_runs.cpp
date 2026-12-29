@@ -829,11 +829,11 @@ void Editor::at_section_U(AtScript& at) {
         wait_until([this] { return !engine_ && at_visible("project:settings"); });
         click_widget("project:settings");
         wait_until([this] { return at_visible("aiset:tab:agents") && at_visible("welcome:back"); });
-        step(2, [this, &at] {
+        step(2, [this] {
             at_check(!engine_ && showSettings_ && !at_enabled("platform:tab:general") && at_enabled("aiset:tab:agents"),
                      "with no project Settings opens alone, the project's pages greyed");
-            at.snap("welcome_settings");
         });
+        at.snap("editor_welcome_settings.png");
         click_widget("welcome:back");
         wait_until([this] { return !shell_ && at_visible("project:settings"); });
         step(1, [this] {

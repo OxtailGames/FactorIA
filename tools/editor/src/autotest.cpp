@@ -380,6 +380,8 @@ void Editor::autotest_pre_frame() {
             at_check(false, "engine started with the temp project");
             sapp_request_quit();
         }
+        // A section that stays on the start screen on purpose (it reopens the project itself) goes on without one.
+        if (atReopenIn_ > 1000) at_run_steps(f);
         return;
     }
     if (f == 2) {  // what the sections were written against (a first start opens only the scene and the right column)
