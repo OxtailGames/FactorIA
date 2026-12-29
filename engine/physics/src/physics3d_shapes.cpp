@@ -354,8 +354,8 @@ bool Physics3D::ray_body(const Body& b, Vec3 origin, Vec3 dir, float maxT, float
 
 // A procedural mesh ("mesh:N", fa/scene/mesh_store.h) is cached under its id and version, so an update builds a new shape and
 // the bodies using the mesh pick it up; prune_procedural_shapes() drops the ones nobody can ask for any more.
-std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::string& mesh, bool bvh,
-                                                       float meshError, std::string& problem) {
+std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::string& mesh, bool bvh, float meshError,
+                                                       std::string& problem) {
     if (shapesLimitsGen_ != world.import_limits_generation()) {
         // The project's importLimits changed: the shapes read from a file were made under the old ones (a procedural mesh does not depend
         // on them), so they are made again, and a model over the new limits is refused.

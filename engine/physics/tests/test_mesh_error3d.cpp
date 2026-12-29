@@ -195,8 +195,8 @@ TEST_CASE("physics mesh error: a coarser collider of the model's clusters, with 
             }
         }
         for (int i = 0; i < 12; ++i)
-            travelled = std::max(travelled, std::abs(g.world.world_position(balls[std::size_t(i)]).x -
-                                                     (-6.0f + 1.1f * float(i))));
+            travelled = std::max(travelled,
+                                 std::abs(g.world.world_position(balls[std::size_t(i)]).x - (-6.0f + 1.1f * float(i))));
         CHECK(lowest > 0.2f - 2.0f * kError);  // the centre stays about a radius above the source
         CHECK(travelled > 1.0f);
     }

@@ -127,10 +127,10 @@ struct GpuScene::Job {
     std::uint32_t viewCount = 0, rowsPerView = 0, argsPerView = 0;
     // With the depth pyramid `viewCount` ends in the second list and the main one (gpu_cull.glsl).
     bool occlusion = false;
-    bool whole = false;               // the captures' lists: clustered meshes are drawn whole
-    bool z01 = false;                 // the depth of its views goes from 0
-    bool pages = false;               // rectangles of shadow pages: every view is one (stage_pages)
-    gpu::Buffer staged{};             // their views and then `zero`, of this frame
+    bool whole = false;    // the captures' lists: clustered meshes are drawn whole
+    bool z01 = false;      // the depth of its views goes from 0
+    bool pages = false;    // rectangles of shadow pages: every view is one (stage_pages)
+    gpu::Buffer staged{};  // their views and then `zero`, of this frame
     std::size_t stagedZeroAt = 0;
     std::vector<std::uint64_t> seen;  // the captures' lists, by bucket: a bit a view that sees it (empty: all of them)
     int depthW = 0, depthH = 0, levels = 0;
@@ -1628,8 +1628,8 @@ void GpuScene::zero_args(Job& job, std::uint32_t viewCount, std::size_t argWords
 
 std::size_t GpuScene::page_batch() const {
     constexpr std::size_t kBytes = 48u << 20, kMost = 32;  // of the rows of a batch, and of its views
-    std::size_t batch = std::clamp<std::size_t>(kBytes / std::max<std::size_t>(std::size_t(rows_) * kRowBytes, 1), 1,
-                                                kMost);
+    std::size_t batch =
+        std::clamp<std::size_t>(kBytes / std::max<std::size_t>(std::size_t(rows_) * kRowBytes, 1), 1, kMost);
     // A page is cached: the lists of the cuts of a batch must not be cut short, so the views of one batch are no more
     // than the lists hold whole.
     std::uint64_t entries = 0;  // of one view
@@ -2150,7 +2150,8 @@ bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, int pixel
                     const Vec3& p = lens.position;
                     const Vec3 closest{std::clamp(p.x, slot.lo.x, slot.hi.x), std::clamp(p.y, slot.lo.y, slot.hi.y),
                                        std::clamp(p.z, slot.lo.z, slot.hi.z)};
-                    const float pixel = lod_view_height(lens.view, length(p - closest)) / float(std::max(pixelHeight, 1));
+                    const float pixel =
+                        lod_view_height(lens.view, length(p - closest)) / float(std::max(pixelHeight, 1));
                     level = int(std::floor(std::log2(std::clamp(pixel, 1.0e-6f, 1.0e9f))));
                 } else if (v.levels > 1) {
                     level = int(level_of(v, slot.model, lens, same ? std::uint32_t(was.level) : 0u));

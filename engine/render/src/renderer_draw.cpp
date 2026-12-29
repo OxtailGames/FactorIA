@@ -3364,9 +3364,8 @@ void Renderer::Impl::vsm_pages_pass(DrawContext& ctx) {
             for (std::size_t r = 0; r < job.rects.rects.size(); ++r) {
                 const render::PageRect& rect = job.rects.rects[r];
                 if (rect.round != round) continue;
-                render::GpuCullView view{render::vsm_page_matrix(job, r, ctx.z01, gpu.is_gl()),
-                                         {0, 0, 0, -1},
-                                         float(rect.texels_w())};
+                render::GpuCullView view{
+                    render::vsm_page_matrix(job, r, ctx.z01, gpu.is_gl()), {0, 0, 0, -1}, float(rect.texels_w())};
                 if (rect.light) {
                     const render::LightFace& face = job.rectFaces[r];
                     view.sphere = {face.position.x, face.position.y, face.position.z, face.farPlane};
@@ -6668,8 +6667,7 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         };
         // A bucket of the GPU scene: `first` is the culling view, the rows and the instance count are the compute pass's.
         render::GpuDrawSlice culled;
-        if (batch.gpu)
-            culled = renderScene.gpu_scene()->slice(gpuJob ? *gpuJob : *ctx.gpuJob, batch.gpu, first, index);
+        if (batch.gpu) culled = renderScene.gpu_scene()->slice(gpuJob ? *gpuJob : *ctx.gpuJob, batch.gpu, first, index);
         // Mesh clusters: the engine takes no other material than its own there, so the programs are its own or the clip ones.
         if (culled.clustered) {
             const render::ClusterProgram which =

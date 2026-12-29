@@ -998,8 +998,8 @@ TEST_CASE("gpu scene: render.gpuDriven toggled in a running game, the realtime p
             REQUIRE(render::renderer_probe_tile(r, probe.bits(), tile));
             std::vector<float> texels;
             std::string error;
-            REQUIRE(render::renderer_read_probe_atlas(r, tile.x, tile.y, tile.resolution, tile.resolution, texels,
-                                                      &error));
+            REQUIRE(
+                render::renderer_read_probe_atlas(r, tile.x, tile.y, tile.resolution, tile.resolution, texels, &error));
             return texels;
         };
         // A frame draws at most the face budget (2 here, probe_report "faceBudget") and a tile is filtered when its sixth
@@ -1842,9 +1842,8 @@ TEST_CASE("gpu scene: virtual shadow maps draw the records, and redraw only the 
     changed("casts no more", [&] { w.get<MeshRenderer>(cubes[2])->castShadows = false; });
     changed("casts again", [&] { w.get<MeshRenderer>(cubes[2])->castShadows = true; });
     changed("destroyed", [&] { w.destroy(cubes[11]); });
-    changed("a level of detail", [&] {
-        w.get<MeshRenderer>(cubes[3])->lods = Json::parse(R"([{"mesh":"sphere","distance":1}])");
-    });
+    changed("a level of detail",
+            [&] { w.get<MeshRenderer>(cubes[3])->lods = Json::parse(R"([{"mesh":"sphere","distance":1}])"); });
     changed("the sun turns", [&] { w.get<Transform>(sun)->rotation = {-55, 40, 0}; }, false);
     {
         INFO("after all the changes");

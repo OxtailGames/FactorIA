@@ -927,8 +927,8 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     const auto records_key = [&] {
         std::uint64_t h = 0xCBF29CE484222325ull;
         mix_of(h, gpu->version);
-        mix_of(h, std::uint32_t(linear) | std::uint32_t(tintShadows_) << 1 |
-                      std::uint32_t(surfaces_.enabled()) << 2 | std::uint32_t(trackChanges_) << 3);
+        mix_of(h, std::uint32_t(linear) | std::uint32_t(tintShadows_) << 1 | std::uint32_t(surfaces_.enabled()) << 2 |
+                      std::uint32_t(trackChanges_) << 3);
         mix_of(h, cap_);
         const auto stamped = [&](const Stamp& s) {
             mix_of(h, s.untraced);
@@ -975,9 +975,8 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     settled_ = false;
     // The records' items are kept apart from the lists' while none of them changes by itself, and then they are read
     // again only when the records say something else.
-    bool apart = !records.empty() && std::none_of(stamps.begin(), stamps.end(), [](const Item& it) {
-                     return it.skinned || it.customMaterial;
-                 });
+    bool apart = !records.empty() && std::none_of(stamps.begin(), stamps.end(),
+                                                  [](const Item& it) { return it.skinned || it.customMaterial; });
     const bool reuse = apart && recordsKey == recordsKey_ && listed + recordItems_.size() <= cap_;
     if (!reuse) invalidate_records();
     RecordStats added;  // what reading the records adds to the counts
@@ -1107,7 +1106,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     release_idle_morph();
     plan_custom();
     lastTraceable_ = std::uint32_t(items_.size() + recordItems_.size());  // final for the frame (the skin trim ran)
-    untracedCollected_ = stats_.untracedCasters;    // record_frame adds the instances whose BLAS is not ready
+    untracedCollected_ = stats_.untracedCasters;  // record_frame adds the instances whose BLAS is not ready
     stats_.blasLive = std::uint32_t(blas_.size());
 }
 
