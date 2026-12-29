@@ -13,6 +13,7 @@
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
+#include "fa/scene/wind.h"
 #include "fa/scene/retro3d.h"
 #include "fa/scene/shells.h"
 #include "fa/scene/probe_volume_world.h"
@@ -554,6 +555,13 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         needs.bakedProbes = probes != nullptr;
         needs.volumesOnGpu = volumesOnGpu_;
         needs.lodGroups = world.any<LodGroup>();
+        if (const WindField wind = scene_wind_field(world.settings(), 0.0); !wind.calm()) {
+            needs.windSpeed = std::ceil(length(wind.wind) * (1.0f + wind.gust) * 4.0f) / 4.0f;
+            const Vec3 dir = normalize(wind.wind);
+            needs.windDir = {std::round(dir.x * 16.0f) / 16.0f, std::round(dir.y * 16.0f) / 16.0f,
+                             std::round(dir.z * 16.0f) / 16.0f};
+            needs.gusts = wind.gust > 0.0f && wind.gustFrequency > 0.0f;
+        }
         capture_masks(world, needs);
         gpu->begin_build(*device, assets, linear, std::move(needs));
     }

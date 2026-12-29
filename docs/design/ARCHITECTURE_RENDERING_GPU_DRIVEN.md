@@ -64,10 +64,12 @@ on (the acceleration structures are built from a part's own buffers), a mesh fir
 a mesh asset (terrain, water, impostors, voxels, procedural meshes, sprite and canvas quads).
 
 A `SubMesh` says where it starts: `ibOffset` in the index buffer, and `baseVertex` with `vertex_offset()`, its bytes in
-the vertex buffer. Every draw binds `sm.vb` at `vertex_offset()` and keeps indices counted from 0, so the streams a part
-binds beside it (second UV set, second colour, wind) start at their own 0. A draw that used the pool's `baseVertex`
-instead, as an indirect draw over many meshes would, would read those streams from the wrong element: it must be limited
-to parts without them, or have them in the pool too.
+the vertex buffer. Every draw binds `sm.vb` at `vertex_offset()` and keeps indices counted from 0.
+
+**Extra streams.** The second UV set, the second colour and the wind channel of a pooled mesh are in pool pages of their
+own stream, with ranges of their own: a mesh without the stream takes nothing there. A draw binds them at the part's
+`uv1At`, `color1At` and `windAt` bytes, so element 0 is the mesh's first vertex in every stream and no program or vertex
+layout changes.
 
 ## The GPU-driven path (`render.gpuDriven`)
 
@@ -84,6 +86,13 @@ entity destroyed, hidden or no longer eligible leaves in the same frame. A still
 nothing. A rebase of the floating origin moves the records with the world, the previous matrices too, so it writes
 every record once and adds no motion. A change of a
 MeshRenderer other than `tint` makes the record anew, so that frame has no motion vector for it.
+
+**Wind.** A mesh with a wind channel is a record like any other: its MeshRenderer's wind values travel in the row, as on
+the CPU path, and the same programs sway it in the prepass, the main pass, the shadows and the captures, the motion
+vectors from the sway at the time of the frame before. The box the kernel tests is grown by the most the wind can move a
+vertex, from the MeshRenderer and the scene's wind (speed and gusts in quarters of a metre a second, direction in
+sixteenths). That bound is computed when either changes, never per frame. With a custom material, or `vegetationQuality`
+off, nothing sways, as on the CPU path.
 
 **Buckets.** Records whose MeshRenderer differs in nothing but `tint` share a variant; a bucket is one level of one
 variant and winding, with one indirect draw for each part of its mesh. The CPU sizes the buckets (capacity in powers of
@@ -132,8 +141,7 @@ scene"); `render.stats.shadowCasters` then counts the CPU path's casters only.
 | --- | --- |
 | blended, `transmission`, `subsurface` | drawn in order or in a pass of their own |
 | skinned, morph targets, runtime meshes (`mesh:`, voxel, procedural, geometry caches), billboards, canvases | vertices of their own, or new each frame: not in the pool |
-| meshes with a second UV set, second colour or wind stream | the stream starts at 0, the pool's vertices do not |
-| custom materials with `vertex()` or `alphaMode: "clip"`, full programs, buffers, per-instance values | the box does not bound the vertices, or the row carries other values |
+| custom materials with `vertex()` or `alphaMode: "clip"`, full programs, buffers, per-instance values, the second UV set or the second colour | the box does not bound the vertices, or the row carries other values |
 | `materials` (per slot), `instances`, impostors, `inGroundTexture`, `groundBlend` | more than one row or program each |
 | `lodCrossFade` above 0 with `lods`, four or more `lods`, HLOD groups and proxies, streaming proxies | two levels at once, or chosen for a group |
 | render-target textures, virtual textures | per-mesh values |

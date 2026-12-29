@@ -1866,11 +1866,34 @@ TEST_CASE("gpu scene: virtual shadow maps draw the records, and redraw only the 
     check_same(away[0], away[1]);
 }
 
-TEST_CASE("gpu scene: a texture swapped in place redraws the shadow pages of the records that wear it") {
+namespace {
+
+// A flat card of 1 x 1 m whose glTF material has alphaMode MASK: its shadow is cut by the alpha of the texture it wears.
+void write_masked_card(const char* path) {
+    const float data[20] = {-0.5f, 0, -0.5f, 0.5f, 0, -0.5f, 0.5f, 0, 0.5f, -0.5f, 0, 0.5f,  // positions
+                            0,     0, 1,     0,    1, 1,     0,    1};                       // texture coordinates
+    const std::uint16_t ix[6] = {0, 2, 1, 0, 3, 2};
+    std::string bin(reinterpret_cast<const char*>(data), sizeof(data));
+    bin.append(reinterpret_cast<const char*>(ix), sizeof(ix));
+    REQUIRE(fs::write_text("assets/swap_card.bin", bin).ok());
+    REQUIRE(fs::write_text(path, R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "materials":[{"alphaMode":"MASK","alphaCutoff":0.5,"doubleSided":true}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0}]}],
+        "buffers":[{"byteLength":92,"uri":"swap_card.bin"}],
+        "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":32},
+                       {"buffer":0,"byteOffset":80,"byteLength":12}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-0.5,0,-0.5],"max":[0.5,0,0.5]},
+                     {"bufferView":1,"componentType":5126,"count":4,"type":"VEC2"},
+                     {"bufferView":2,"componentType":5123,"count":6,"type":"SCALAR"}]})")
+                .ok());
+}
+
+// What streaming does with a finer mip level: the same TextureAsset, another view with another alpha. `cut`: the record
+// that wears it is a masked card, whose shadow is that alpha; else an opaque box.
+void swap_worn_texture(bool cut) {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     g.renderer.clear_asset_cache();
-    // What streaming does with a finer mip level: the same TextureAsset, another view with another alpha.
     Image image;
     image.width = image.height = 64;
     image.rgba.assign(64 * 64 * 4, 255);
@@ -1879,6 +1902,7 @@ TEST_CASE("gpu scene: a texture swapped in place redraws the shadow pages of the
         for (int x = 0; x < 64; ++x)
             if ((x / 16 + y / 16) % 2) image.set_pixel(x, y, Color{1, 1, 1, 0});
     REQUIRE(save_png(image, "assets/swap_holes.png").ok());
+    write_masked_card("assets/swap_card.gltf");
     World w;
     const Entity cam = make(w, "cam", {0, 6, 12});
     w.add<Camera>(cam).projection = Projection::Perspective;
@@ -1892,15 +1916,15 @@ TEST_CASE("gpu scene: a texture swapped in place redraws the shadow pages of the
     l.type = LightType::Directional;
     l.castShadows = true;
     add_mesh(w, "plane", {0, -0.5f, 0}, Color::hex(0xb0b0b0), 40.0f);
-    const Entity card = add_mesh(w, "cube", {0, 2.0f, 0}, Color::white(), 3.0f);
-    w.get<Transform>(card)->scale.y = 0.05f;
+    const Entity card = add_mesh(w, cut ? "assets/swap_card.gltf" : "cube", {0, 2.0f, 0}, Color::white(), 3.0f);
+    if (!cut) w.get<Transform>(card)->scale.y = 0.05f;
     w.get<MeshRenderer>(card)->texture = "assets/swap_holes.png";
     w.get<MeshRenderer>(card)->cutoutShadow = CutoutShadow::Hard;
     if (!supported(g, w) || !g.renderer.supports("virtualShadows")) return;
     const DrivenOff off;
 
     const Image before = paged(g, w, true);
-    REQUIRE(g.renderer.stats().gpuInstances > 0);
+    REQUIRE(g.renderer.stats().gpuInstances == 2);
     render::Assets* assets = RendererTestAccess::assets(g.renderer);
     render::TextureAsset* worn = assets->streamed_texture("assets/swap_holes.png");
     render::TextureAsset* other = assets->texture("assets/swap_full.png");
@@ -1910,11 +1934,179 @@ TEST_CASE("gpu scene: a texture swapped in place redraws the shadow pages of the
     };
     swap();
     g.render(w);
-    CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+    if (cut)
+        CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+    else
+        CHECK(g.renderer.stats().shadowPagesDrawn == 0);
     const Image kept = paged(g, w, true);
     CHECK(diff_images(before, kept, 0.0f).maxError > 0.0);
     w.bump_scene_generation();
     check_same(paged(g, w, true), kept);
     swap();
     g.renderer.clear_asset_cache();
+}
+
+}  // namespace
+
+TEST_CASE("gpu scene: a texture swapped in place redraws the shadow pages of the records that wear it") {
+    swap_worn_texture(true);
+}
+
+TEST_CASE("gpu scene: a texture swapped on an opaque record redraws no shadow page") { swap_worn_texture(false); }
+
+namespace {
+
+constexpr const char* kPlant = "assets/gpu_wind_bar.gltf";
+
+Entity add_plant(World& w, Vec3 pos, float strength) {
+    const Entity e = add_mesh(w, kPlant, pos, Color::hex(0x50c060), 0.7f);
+    auto& mr = *w.get<MeshRenderer>(e);
+    mr.windStrength = strength;
+    mr.windFrequency = 0.8f;
+    return e;
+}
+
+// Rows of plants with the wind channel on a ground, a sun with shadows, gusty wind across them.
+std::vector<Entity> build_plants(World& w) {
+    write_wind_bar_gltf(kPlant, true);
+    const Entity cam = make(w, "cam", {0, 4, 11});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    w.get<Transform>(cam)->rotation = {-15, 0, 0};
+    w.settings().ambientLight = Color{0.25f, 0.25f, 0.3f, 1};
+    w.settings().wind = {6.0f, 0.0f, 2.0f};
+    w.settings().windGust = 0.5f;
+    const Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-50, 35, 0};
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.castShadows = true;
+    add_mesh(w, "plane", {0, 0, 0}, Color::hex(0x909090), 40.0f);
+    std::vector<Entity> plants;
+    for (int i = 0; i < 15; ++i)
+        plants.push_back(add_plant(w, {float(i % 5) * 2.0f - 4.0f, 0.0f, -float(i / 5) * 2.5f}, 0.1f * float(i % 4)));
+    return plants;
+}
+
+}  // namespace
+
+// M129.4c1: a mesh with wind weights is a record like any other.
+TEST_CASE("gpu scene: plants in the wind are records, drawn, shadowed and moved as on the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        const std::vector<Entity> plants = build_plants(w);
+        if (!supported(g, w)) return;
+        Image before;
+        for (const double t : {1.3, 0.9}) {
+            w.advance_clock(t);
+            const Image cpu = shot(g, w, false);
+            const Image driven = shot(g, w, true);
+            check_same(cpu, driven);
+            CHECK(g.renderer.stats().gpuInstances == std::int64_t(plants.size()) + 1);
+            CHECK(stayed(g).is_null());
+            if (before.width) CHECK(diff_images(before, driven, 0.0f).maxError > 0.0);
+            before = driven;
+        }
+    }
+    // The motion vectors: the sway of the frame before at the time of the frame before (motion blur shows them). Two
+    // worlds, so that both paths run over the same times.
+    std::vector<Image> moving;
+    for (const bool driven : {false, true}) {
+        World w;
+        build_plants(w);
+        auto& p = w.add<PostProcess>(make(w, "post"));
+        p.motionBlurEnabled = true;
+        p.motionBlurIntensity = 1.0f;
+        g.renderer.clear_asset_cache();
+        g.renderer.set_gpu_driven(driven);
+        Image img;
+        for (int frame = 0; frame < 6; ++frame) img = g.render(w, 1.0f / 20.0f);
+        moving.push_back(img);
+    }
+    check_same(moving[0], moving[1]);
+}
+
+TEST_CASE("gpu scene: a plant whose box is outside the view is drawn when the wind leans it in") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    write_wind_bar_gltf(kPlant, true);
+    World w;
+    const Entity cam = add_view(w);
+    w.settings().ambientLight = Color{0.6f, 0.6f, 0.6f, 1};
+    w.settings().wind = {40.0f, 0.0f, 0.0f};  // the top leans between 1 and 2 m
+    w.settings().windGust = 0.0f;
+    const Image empty = frames(g, w);
+    const float aspect = float(empty.width) / float(empty.height);
+    const float halfWidth =
+        6.0f * std::tan(w.get<Camera>(cam)->fov * 0.5f * 3.14159265f / 180.0f) * aspect;  // at the plant's depth
+    const Entity plant = add_plant(w, {-halfWidth - 0.45f, -2.0f, 0.0f}, 0.0f);
+    w.get<MeshRenderer>(plant)->windFrequency = 0.0f;  // it leans and holds
+    if (!supported(g, w)) return;
+    CHECK(diff_images(empty, shot(g, w, false), 0.0f).maxError == 0.0);  // the CPU path culls it by its box at rest
+    CHECK(diff_images(empty, shot(g, w, true), 0.0f).maxError > 0.0);
+}
+
+TEST_CASE("gpu scene: the cached shadow pages of swaying plants are drawn again, and of still ones are not") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    const std::vector<Entity> plants = build_plants(w);
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 300;
+    if (!supported(g, w) || !g.renderer.supports("virtualShadows")) return;
+    const DrivenOff off;
+
+    paged(g, w, true);
+    REQUIRE(g.renderer.stats().shadowPagesResident > 0);
+    // The kept pages are those of the plants as they are now: the same picture as with every page drawn anew.
+    const auto fresh = [&] {
+        g.render(w);
+        const Image kept = paged(g, w, true);
+        w.bump_scene_generation();
+        check_same(paged(g, w, true), kept);
+    };
+    w.advance_clock(0.7);
+    g.render(w);
+    CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+    fresh();
+    // No sway of their own and no wind: nothing is drawn again.
+    w.settings().wind = {0, 0, 0};
+    for (const Entity e : plants) w.get<MeshRenderer>(e)->windStrength = 0.0f;
+    fresh();
+    for (int i = 0; i < 3; ++i) {
+        w.advance_clock(0.1);
+        g.render(w);
+        CHECK(g.renderer.stats().shadowPagesDrawn == 0);
+    }
+    // The wind picks up: their pages again.
+    w.settings().wind = {5.0f, 0.0f, 0.0f};
+    fresh();
+    g.render(w);
+    CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+    // vegetationQuality off: once more, without the sway, then never.
+    render::QualityLimits still;
+    still.vegetationQuality = render::VegetationQuality::Off;
+    g.renderer.set_quality(still);
+    g.render(w);
+    CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+    fresh();
+    w.advance_clock(0.1);
+    g.render(w);
+    CHECK(g.renderer.stats().shadowPagesDrawn == 0);
+    g.renderer.set_quality(render::QualityLimits{});
+    fresh();
+    // Past the distance their shadow keeps the shape it was drawn with.
+    for (const Entity e : plants) w.get<Transform>(e)->position.z -= render::GpuScene::kSwayRedrawDistance + 30.0f;
+    paged(g, w, true);
+    for (int i = 0; i < 3; ++i) {
+        w.advance_clock(0.1);
+        g.render(w);
+        CHECK(g.renderer.stats().shadowPagesDrawn == 0);
+    }
 }

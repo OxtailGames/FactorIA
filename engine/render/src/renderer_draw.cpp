@@ -3609,7 +3609,8 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
                                           qualityOn ? std::max(quality.lodDistanceScale, 1.0f) : 1.0f,
                                           {ctx.fr.cam.perspective, ctx.fr.cam.fov, ctx.fr.cam.halfH}};
             gpuAll = !records->page_changes(vsm->views[std::size_t(ctx.vsmJob->view)].gpuSync, lens, ctx.camPx.h,
-                                            gpu.scene_a2c(false), gpuBoxes);
+                                            gpu.scene_a2c(false), gpuBoxes,
+                                            quality.vegetationQuality != VegetationQuality::Off);
         }
         render::vsm_casters(*vsm, *ctx.vsmJob, opaque, blended, quality.vegetationQuality != VegetationQuality::Off,
                             gpu.scene_a2c(false), gpuBoxes, gpuAll, vsmFrame);
@@ -5524,8 +5525,20 @@ static void bind_extras(gpu::Bindings& b, const MaterialAsset& m, const SubMesh&
         b.vertexBuffers[kInstanceDataBuffer] = data;
         b.vertexBufferOffsets[kInstanceDataBuffer] = int(floatOffset * sizeof(float));
     }
-    if (m.uv1) b.vertexBuffers[kUv1Buffer] = part.uv1Vb;
-    if (m.color1) b.vertexBuffers[kColor1Buffer] = part.color1Vb;
+    if (m.uv1) {
+        b.vertexBuffers[kUv1Buffer] = part.uv1Vb;
+        b.vertexBufferOffsets[kUv1Buffer] = part.uv1At;
+    }
+    if (m.color1) {
+        b.vertexBuffers[kColor1Buffer] = part.color1Vb;
+        b.vertexBufferOffsets[kColor1Buffer] = part.color1At;
+    }
+}
+
+// The part's wind channel where the wind programs read it, in the place of uv1.
+static void bind_wind_stream(gpu::Bindings& b, const SubMesh& part) {
+    b.vertexBuffers[kUv1Buffer] = part.windVb;
+    b.vertexBufferOffsets[kUv1Buffer] = part.windAt;
 }
 
 // What one part of an item is drawn with (reads ctx.white).
@@ -6721,7 +6734,7 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         b.vertexBuffers[1] = batch.gpu ? culled.rows : inst;
         b.vertexBufferOffsets[1] = int(batch.gpu ? culled.rowOffset : first * kMeshInstanceBytes);
         if (skinned) b.vertexBuffers[2] = p.skinVb;
-        if (wind) b.vertexBuffers[kUv1Buffer] = p.windVb;
+        if (wind) bind_wind_stream(b, p);
         if (prog) bind_extras(b, *pd.mat, p, extraBuf, extra);
         b.indexBuffer = p.ib;
         b.indexBufferOffset = batch.gpu ? 0 : p.ibOffset;
@@ -7271,7 +7284,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                 b.vertexBufferOffsets[1] = int(batch.gpu ? culled.rowOffset : batch.mainFirst * kMeshInstanceBytes);
                 if (skinned) b.vertexBuffers[2] = part.skinVb;
                 if (custom) bind_extras(b, *pd0.mat, part, ctx.mainExtra, batch.mainExtra);
-                if (wind) b.vertexBuffers[kUv1Buffer] = part.windVb;
+                if (wind) bind_wind_stream(b, part);
                 // The previous model of each instance (vertex buffer 6) when the program reads it; with no velocity image the pipeline still
                 // has the attributes, so the instance buffer stands in for it (never read: fa_vel_on is 0).
                 MeshExtras windExtras;
@@ -7426,7 +7439,7 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             b.vertexBufferOffsets[1] = int(batch.gpu ? culled.rowOffset : batch.mainFirst * kMeshInstanceBytes);
             if (skinned) b.vertexBuffers[2] = part.skinVb;
             if (custom) bind_extras(b, *mat, part, ctx.mainExtra, batch.mainExtra);
-            if (wind) b.vertexBuffers[kUv1Buffer] = part.windVb;
+            if (wind) bind_wind_stream(b, part);
             // The previous model of each instance (vertex buffer 6) is in the vertex layout of the prepass's programs: the instance buffer stands
             // in for it (never read: fa_vel_on.x is 0).
             MeshExtras windExtras;
@@ -7808,9 +7821,12 @@ void Renderer::Impl::sss_draw_pass(DrawContext& ctx, const Target& a, const Targ
             bind.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
             if (skinned)
                 bind.vertexBuffers[2] = part.skinVb;
-            else  // like the main pass: the lightmap UV, or zeros
-                bind.vertexBuffers[kUv1Buffer] =
-                    part.uv1Vb.id && mi.lm.mesh ? part.uv1Vb : assets->zero_uv1(std::size_t(part.vertexCount));
+            else if (part.uv1Vb.id && mi.lm.mesh) {  // like the main pass: the lightmap UV, or zeros
+                bind.vertexBuffers[kUv1Buffer] = part.uv1Vb;
+                bind.vertexBufferOffsets[kUv1Buffer] = part.uv1At;
+            } else {
+                bind.vertexBuffers[kUv1Buffer] = assets->zero_uv1(std::size_t(part.vertexCount));
+            }
             bind.indexBuffer = part.ib;
             bind.indexBufferOffset = part.ibOffset;
             bind_textures(ctx, bind, d, &prog, MaterialInputs{}, false, true);
@@ -9069,12 +9085,16 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                         if (pd.mat)
                             bind_extras(b, *pd.mat, part, doubled ? ctx.stereoExtra : ctx.mainExtra,
                                         batch.mainExtra * (doubled ? 2 : 1));
-                        else if (
-                            !skinned)  // the engine's program always reads uv1: the lightmap UV, the wind channel, or zeros
-                            b.vertexBuffers[kUv1Buffer] = windLvl > 0 ? part.windVb
-                                                          : part.uv1Vb.id && mi.lm.mesh
-                                                              ? part.uv1Vb
-                                                              : assets->zero_uv1(std::size_t(part.vertexCount));
+                        else if (!skinned) {  // the engine's program always reads uv1
+                            if (windLvl > 0) {
+                                bind_wind_stream(b, part);
+                            } else if (part.uv1Vb.id && mi.lm.mesh) {  // the lightmap UV
+                                b.vertexBuffers[kUv1Buffer] = part.uv1Vb;
+                                b.vertexBufferOffsets[kUv1Buffer] = part.uv1At;
+                            } else {
+                                b.vertexBuffers[kUv1Buffer] = assets->zero_uv1(std::size_t(part.vertexCount));
+                            }
+                        }
                         b.indexBuffer = part.ib;
                         b.indexBufferOffset = batch.gpu ? 0 : part.ibOffset;
                         bind_textures(ctx, b, pd, prog, inputs, false, !isBlend);

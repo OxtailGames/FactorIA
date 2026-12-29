@@ -568,6 +568,9 @@ struct SubMesh {
     // (the trunk, branch and leaf weights and the phase; exact in a float). It takes the place of uv1 in the vertex buffer of the wind
     // programs (kUv1Buffer); a part without COLOR_1, or lightmapped, is drawn without it. id 0 = none.
     gpu::Buffer windVb{};
+    // Where the part's first element of uv1Vb, color1Vb and windVb is, in bytes: 0 for buffers of its own, the range of a
+    // part in the shared buffers (poolMesh), where the three are pages of the pool's.
+    int uv1At = 0, color1At = 0, windAt = 0;
     int skin = -1;                           // index of the glTF skin that deforms it (-1 = not skinned)
     int skinJoints = 0;                      // the joints of that skin (0 = not skinned)
     std::shared_ptr<const MorphData> morph;  // the morph targets of the primitive (null = none)
@@ -586,7 +589,8 @@ struct SubMesh {
     int indexCount = 0;
     // A part whose vertices and indices are ranges of the shared buffers (geometry_pool.h; Assets::set_geometry_pool): where
     // its vertices start in `vb`, and its id in the pool (0 = `vb` and `ib` are its own). Indices count from the part's first
-    // vertex, so `vb` is bound at vertex_offset(); the other vertex streams of a part are its own and start at 0.
+    // vertex, so `vb` is bound at vertex_offset(), and uv1Vb, color1Vb and windVb at uv1At, color1At and windAt. A skin
+    // stream is its own and starts at 0 (a skinned part is never in the shared buffers).
     int baseVertex = 0;
     std::uint32_t poolMesh = 0;
     int vertex_offset() const { return baseVertex * int(sizeof(MeshVertex)); }

@@ -75,6 +75,11 @@ struct GpuNeeds {
     bool bakedProbes = false;                                // it has light probes: they are read at each mesh
     bool volumesOnGpu = false;                               // ProbeVolumes light the pixels
     bool lodGroups = false;                                  // the world has LodGroups
+    // The scene's wind, rounded so that a slow change of it is judged now and then, not every frame: the most it blows
+    // (gusts included, m/s, rounded up), where it blows and whether gusts change it over time.
+    float windSpeed = 0.0f;
+    Vec3 windDir{};
+    bool gusts = false;
 };
 
 // The motion history of a mesh that changes path: what Renderer::Impl::PrevModel holds of a mesh of the CPU path.
@@ -132,6 +137,7 @@ struct GpuPageSync {
     int pixelHeight = 0;
     bool alphaToCoverage = false;
     float pixelError = 0;
+    bool sway = false;  // the swaying records' boxes were listed
     struct Level {
         std::uint32_t generation = 0;
         std::int16_t level = 0;
@@ -142,7 +148,8 @@ struct GpuPageSync {
     struct Model {
         std::uint32_t variant = 0;
         std::uint64_t serial = 0, loads = 0;
-        std::size_t views = 0;  // of its textures: streaming swaps them in place, and a cutout's shadow is their alpha
+        std::size_t views =
+            0;  // of a cut variant's textures (streaming swaps them in place; its shadow is their alpha)
     };
     std::vector<Model> models;  // by variant: what its shadow is drawn from
 };
@@ -260,12 +267,16 @@ public:
     ProbePick record_probes(Entity e) const;
 
     // ---- cached shadow pages (virtual shadow maps) ----
+    // How far from the camera the shadow of a swaying record is drawn again every frame; farther ones keep the shape they
+    // were last drawn with until something else redraws their pages.
+    static constexpr float kSwayRedrawDistance = 100.0f;
     // Appends to `boxes` (pairs of minimum and maximum) where the shadows of the records changed since `sync` last asked:
     // records that came, went, moved or changed, that took another level of detail from `lens`, whose mesh clusters
     // arrived or changed, or that `lens` (in a picture `pixelHeight` high) now sees about twice as near or as far, where
     // their clusters are cut otherwise. False: more than is kept, every page has to be drawn again.
+    // `sway`: the graphics settings move the plants, so where records sway near `lens` is listed too.
     bool page_changes(GpuPageSync& sync, const GpuRayLens& lens, int pixelHeight, bool alphaToCoverage,
-                      std::vector<Vec3>& boxes);
+                      std::vector<Vec3>& boxes, bool sway = true);
     // Whether a record of the bucket of MeshBatch::gpu = `batchGpu` can be in `view`.
     // `batchGpu` 0: any bucket that casts.
     bool page_reaches(std::uint32_t batchGpu, const GpuCullView& view, bool depthZeroToOne);
@@ -339,6 +350,10 @@ private:
         std::shared_ptr<const ClusterModel> clusters;
         std::vector<int> clusterParts;  // the part of the clusters each submesh draws, -1 none
         std::uint32_t twoSided = 0;     // a bit a cluster part
+        // The wind (M111.2b): a mesh with the wind channel carries its wind values in the records; `sway` is the most it
+        // moves a vertex, in metres (its culling boxes are grown by it); `swaying`: that changes with time.
+        bool windy = false, swaying = false;
+        float sway = 0.0f;
     };
     struct Slot {
         Entity entity;                     // null: free
@@ -358,6 +373,15 @@ private:
         bool dirty = false;    // in dirty_
         // Of this build: its mesh is among the SceneMeshes again, and adopt() keeps the record or lets it go.
         bool lifted = false;
+        float pad = 0.0f;  // Variant::sway when it was placed: what its shadow reaches beyond lo and hi
+        // Where it is counted among the swaying ones (swayCells_).
+        bool swayCounted = false, swayQueued = false;
+        std::uint64_t swayCell = 0;
+    };
+    // The swaying casters whose centre is in one square of the ground plane: how many, and the box of their shadows.
+    struct SwayCell {
+        std::uint32_t count = 0;
+        Vec3 lo, hi;
     };
     struct Bucket {  // one level of one variant and winding, at variant * 8 + mirrored * 4 + level
         std::uint32_t firstRow = 0, firstArg = 0, parts = 0, capacity = 0;
@@ -368,6 +392,12 @@ private:
     void drop_variant(std::uint32_t index);  // no record uses it
     void lift(std::uint32_t s);
     void touch(std::uint32_t s);  // dirty
+    void queue_sway(std::uint32_t s);
+    void sync_sway();                 // counts the queued records in their cells
+    void set_sway(Variant& v) const;  // from its MeshRenderer and the wind of needs_
+    void log_shadow(const Slot& slot) {
+        log_box(slot.lo - Vec3{slot.pad, slot.pad, slot.pad}, slot.hi + Vec3{slot.pad, slot.pad, slot.pad});
+    }
     // Asks for what the cuts of `job` wrote and takes what an earlier frame's did.
     void read_cuts(Gpu& gpu, Job& job, std::uint32_t mainView);
     void place(Slot& slot, const Mat4& model);
@@ -399,6 +429,9 @@ private:
     std::vector<Slot> slots_;
     std::vector<std::uint32_t> free_, slotOf_, held_, changed_, moved_, dirty_;
     std::vector<std::uint32_t> lifted_;
+    std::vector<std::uint32_t> swayPending_;
+    std::unordered_map<std::uint64_t, SwayCell> swayCells_;
+    std::uint64_t windKey_ = 0;
     std::vector<std::uint8_t> verdict_;
     std::vector<GpuHistory> left_;
     std::vector<Entity> joined_;
