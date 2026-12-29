@@ -909,6 +909,63 @@ TEST_CASE("gpu scene: reflection probes are picked per mesh, the records pick wh
     check_same(cpu[1], driven[1]);
 }
 
+// The faces of a realtime probe are spread over frames and the schedule is the renderer's own, so each path gets a renderer
+// of its own: in a shared one the second run would capture on other frames and reflect another moment.
+TEST_CASE("gpu scene: a realtime probe reflects a moving object as on the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w) || !g.renderer.supports("floatTargets")) return;
+    }
+    for (const ProbeUpdate update : {ProbeUpdate::EveryFrame, ProbeUpdate::TimeSliced}) {
+        CAPTURE(int(update));
+        std::vector<Image> pictures[2];
+        std::vector<std::vector<float>> captures[2];
+        for (const bool driven : {false, true}) {
+            Own o(g);
+            REQUIRE(o.ok);
+            o.r.set_gpu_driven(driven);
+            World w;
+            add_view(w);
+            const Entity probe = make(w, "probe", {0, 0, 0});
+            auto& rp = w.add<ReflectionProbe>(probe);
+            rp.mode = ProbeMode::Realtime;
+            rp.update = update;
+            rp.boxSize = {6, 6, 6};
+            rp.blendDistance = 2.0f;
+            rp.clear = ProbeClear::Color;
+            rp.clearColor = Color{0.8f, 0.1f, 0.6f, 1};
+            const Entity mover = add_mesh(w, "sphere", {1.5f, 0, 0}, Color::white(), 1.4f);
+            w.get<MeshRenderer>(mover)->metallic = 1.0f;
+            w.get<MeshRenderer>(mover)->roughness = 0.2f;
+            o.frames(w, 20);
+            for (int k = 1; k <= 12; ++k) {  // out of the probe's blend band, then at rest
+                const float at = float(std::min(k, 8));
+                w.get<Transform>(mover)->position = {1.5f + at * 0.2f, at * 0.15f, 0};
+                pictures[driven].push_back(o.frames(w, 1));
+                render::ProbeTile tile;
+                REQUIRE(render::renderer_probe_tile(o.r, probe.bits(), tile));
+                std::vector<float> texels;
+                std::string error;
+                REQUIRE(render::renderer_read_probe_atlas(o.r, tile.x, tile.y, tile.resolution, tile.resolution, texels,
+                                                          &error));
+                captures[driven].push_back(std::move(texels));
+            }
+            CHECK((o.r.stats().gpuInstances > 0) == driven);
+        }
+        CHECK(captures[0].front() != captures[0].back());  // the capture does follow the object
+        for (std::size_t k = 0; k < pictures[0].size(); ++k) {
+            CAPTURE(k);
+            CHECK(captures[0][k] == captures[1][k]);
+            check_same(pictures[0][k], pictures[1][k]);
+        }
+    }
+}
+
 TEST_CASE("gpu scene: the capture lists of a frame share a staging buffer, however many faces it draws") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
