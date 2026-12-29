@@ -226,6 +226,8 @@ struct Renderer::Impl::DrawContext {
     // M88, the counting debug views (overdraw, cost, uvDensity): plan_debug_view decided the job draws the "debug-view" pass and paints it.
     // debugUnit: what one count adds to the image's red channel (1 in RGBA16F; 8/255 in RGBA8, 1/8 for the texel density there).
     bool doDebugView = false;
+    // What the job's visibility buffer resolves, for the cost view (draw_visibility).
+    std::vector<VisDraw> countResolved;
     float debugUnit = 1.0f;
     // The G-buffer programs of the terrain and of the impostor cards exist (plan_prepass makes them when the job's opaque batches hold such a draw, so
     // that none is made while the frame graph runs); gbuffer_pass draws their batches only when set.
@@ -7529,6 +7531,7 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
 void Renderer::Impl::plan_debug_view(DrawContext& ctx) {
     ctx.doDebugView = false;
     ctx.debugUnit = 1.0f;
+    ctx.countResolved.clear();
     if (!mesh3d_on() || !is_counting_view(debugView) || ctx.plan.view || ctx.plan.gi || !ctx.fr.wantWorld ||
         ctx.camPx.w < 1 || ctx.camPx.h < 1 || !gpu.prepass_view_ready())
         return;
@@ -7537,15 +7540,21 @@ void Renderer::Impl::plan_debug_view(DrawContext& ctx) {
     // The programs are made now (a frame graph pass makes nothing); one that does not compile leaves its draws out, with one logged error.
     gpu.debug_view_ready();
     if (debugView != DebugView::UvDensity) gpu.debug_quads_ready();
+    // Mesh clusters (only the GPU scene draws them).
+    const render::GpuScene* records = renderScene.gpu_scene();
+    if (records && !records->empty()) gpu.cluster_program(render::ClusterProgram::Counting);
     ctx.doDebugView = true;
 }
 
 // Draws the camera's meshes again into `t` (cleared to zero) with the "debugview" programs of mesh.glsl: the same batches, instances,
-// skins and uniforms as the prepass, opaque and blended ones. Overdraw and cost add every fragment (One/One, no depth test) and then the
-// world's quads (debug_quads.glsl); uvDensity keeps the nearest surface (depth test). Left out, as the engine's program cannot draw them:
-// terrain nodes, impostor cards, meshes placed from GPU buffers; a custom material is drawn with the engine's vertex stage (no vertex()).
-// Reads: ctx.opaque / opaqueBatches, ctx.blended / blendedBatches, ctx.mainInst, ctx.vuScene, ctx.gWorld, ctx.vbuf, ctx.debugUnit.
-// Writes: `t`; stats.drawCalls.
+// skins and uniforms as the prepass, opaque and blended ones. The batches of the GPU scene are drawn from the lists its cull left for
+// the camera (indirect draws), mesh clusters with their vertex-pulling stage. Overdraw and cost add every fragment (One/One, no depth
+// test) and then the world's quads (debug_quads.glsl); uvDensity keeps the nearest surface (depth test). In the cost view a part the
+// visibility buffer draws is added once per pixel, where it is the nearest of those parts (its depth goes in first). Left out, as the
+// engine's program cannot draw them: terrain nodes, impostor cards, meshes placed from GPU buffers; a custom material is drawn with
+// the engine's vertex stage (no vertex()), and nothing sways.
+// Reads: ctx.opaque / opaqueBatches, ctx.blended / blendedBatches, ctx.mainInst, ctx.vuScene, ctx.gWorld, ctx.vbuf, ctx.debugUnit,
+// ctx.gpuJob, ctx.gpuView, ctx.countResolved. Writes: `t`; stats.drawCalls.
 void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
     PassDesc pd = pass_into(t, "debug-view");
     pd.colorLoad = gpu::LoadAction::Clear;
@@ -7560,14 +7569,56 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
     mesh_fa_mesh_vs_params_t vu = ctx.vuScene;
     copy_mat(vu.fa_light_vp, ctx.fr.cam.view);  // the prepass's vertex stage reads the view matrix there
     mesh_fa_vel_params_t velU{};                // fa_vel_on.x = 0: the vertex stage skips the motion work
+    vu.fa_wind_a[3] = 0.0f;
     const bool meshesOk = gpu.debug_view_ready();
+    const auto part_slice = [&](const MeshBatch& batch, const MeshItem& mi, const SubMesh& part) {
+        return renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, ctx.gpuView,
+                                              std::size_t(&part - mi.mesh->parts.data()));
+    };
+    // Mesh clusters: the prepass's pulling stage with debug_fs.
+    const auto draw_clusters = [&](const MeshItem& mi, const SubMesh& part, const PartDraw& pd0,
+                                   const MeshBufferUse& mbu, const render::GpuDrawSlice& culled, bool doubleSided,
+                                   render::CountDraw how, const mesh_fa_debug_params_t& du) {
+        const MaterialProgram* of = gpu.cluster_program(render::ClusterProgram::Counting);
+        if (!of || !culled.cluster.data.id) return;
+        const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
+        cl.set_pipeline(gpu.cluster_count_pipeline(pd.format, doubleSided, how));
+        PartDraw bind = pd0;
+        bind.mat = nullptr;
+        gpu::Bindings b;
+        bind_textures(ctx, b, bind, of, MaterialInputs{}, false, false);
+        if ((of->viewMask >> VIEW_mesh_fa_shadow_tex) & 1u) b.views[VIEW_mesh_fa_shadow_tex] = ctx.white->view;
+        if ((of->viewMask >> VIEW_mesh_fa_screen_tex) & 1u) b.views[VIEW_mesh_fa_screen_tex] = ctx.white->view;
+        if ((of->viewMask >> VIEW_mesh_fa_lightmap) & 1u) b.views[VIEW_mesh_fa_lightmap] = ctx.white->view;
+        render::bind_cluster(gpu, b, culled.cluster, true);
+        cl.set_bindings(b);
+        apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
+        if (of->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
+        if (of->has_ub(UB_mesh_fa_mesh_fs_params))
+            apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
+        if (of->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+        if (of->has_ub(UB_mesh_fa_debug_params)) apply_uniforms(cl, UB_mesh_fa_debug_params, du);
+        render::apply_cluster(cl, culled.cluster, 0);
+        draw_culled(cl, culled);
+        ++stats.drawCalls;
+    };
+    // The depth of what the visibility buffer resolves, before anything counts.
+    for (const VisDraw& d : ctx.countResolved) {
+        if (!meshesOk) break;
+        const MeshItem& mi = ctx.opaque[d.batch->rep];
+        vu.fa_uv_scale[0] = mi.mr->uvScale.x;
+        vu.fa_uv_scale[1] = mi.mr->uvScale.y;
+        fill_retro_vs(vu, ctx.retroAspect, mesh_retro(ctx.fr, ctx.retroScene, *mi.mr));
+        draw_clusters(mi, *d.part, part_draw(ctx, mi, *d.part), MeshBufferUse{}, d.slice, d.doubleSided,
+                      render::CountDraw::DepthOnly, mesh_fa_debug_params_t{});
+    }
     for (int phase = 0; phase < 2 && meshesOk; ++phase) {
         const std::vector<MeshBatch>& batches = phase == 0 ? ctx.opaqueBatches : ctx.blendedBatches;
         const std::vector<MeshItem>& items = phase == 0 ? ctx.opaque : ctx.blended;
         for (const MeshBatch& batch : batches) {
             if (batch.mainCount == 0) continue;
             const MeshItem& mi = items[batch.rep];
-            if (mi.terrain || mi.impostor || mi.water || mi.shell || !mi.mesh || batch.gpu) continue;
+            if (mi.terrain || mi.impostor || mi.water || mi.shell || !mi.mesh) continue;
             const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, mi);
             if (mbu.skip || mbu.active) continue;  // the engine's program cannot place what the buffers place
             vu.fa_uv_scale[0] = mi.mr->uvScale.x;
@@ -7589,26 +7640,39 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
                 int morphBase = part_morph_base(ctx, mi, part);
                 if (morphBase >= 0 && !gpu.debug_view_morph_ready(skinned)) morphBase = -1;
                 const bool morphed = morphBase >= 0;
+                const bool doubleSided = part.doubleSided || (pd0.mat && pd0.mat->doubleSided);
+                render::GpuDrawSlice culled;
+                if (batch.gpu) culled = part_slice(batch, mi, part);
+                du.fa_dbg[3] = part.hasUv ? 1.0f : 0.0f;
+                if (culled.clustered) {
+                    bool once = false;  // resolved by the visibility buffer: the cost of one fragment a pixel
+                    for (const VisDraw& v : ctx.countResolved) once = once || (v.batch == &batch && v.part == &part);
+                    draw_clusters(mi, part, pd0, mbu, culled, doubleSided,
+                                  !additive ? render::CountDraw::Nearest
+                                  : once    ? render::CountDraw::AddVisible
+                                            : render::CountDraw::Add,
+                                  du);
+                    continue;
+                }
                 const MaterialProgram* prog = &gpu.debug_view_program(skinned, morphed);
                 PartDraw bind = pd0;
                 bind.mat = nullptr;  // the engine's program has no material textures
                 const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
                 const gpu::Pipeline pipe =
-                    gpu.debug_view_pipeline(pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided),
-                                            skin_kind(part, skinned), additive, morphed);
+                    gpu.debug_view_pipeline(pd.format, doubleSided, skin_kind(part, skinned), additive, morphed);
                 if (!pipe.id) continue;
                 cl.set_pipeline(pipe);
                 gpu::Bindings b;
                 b.vertexBuffers[0] = part.vb;
                 b.vertexBufferOffsets[0] = part.vertex_offset();
-                b.vertexBuffers[1] = ctx.mainInst;
-                b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
+                b.vertexBuffers[1] = batch.gpu ? culled.rows : ctx.mainInst;
+                b.vertexBufferOffsets[1] = int(batch.gpu ? culled.rowOffset : batch.mainFirst * kMeshInstanceBytes);
                 if (skinned) b.vertexBuffers[2] = part.skinVb;
                 // The previous model of each instance is in the vertex layout: the instance buffer stands in (fa_vel_on.x is 0).
-                b.vertexBuffers[kPrevModelBuffer] = ctx.mainInst;
-                b.vertexBufferOffsets[kPrevModelBuffer] = int(batch.mainFirst * kMeshInstanceBytes);
+                b.vertexBuffers[kPrevModelBuffer] = b.vertexBuffers[1];
+                b.vertexBufferOffsets[kPrevModelBuffer] = b.vertexBufferOffsets[1];
                 b.indexBuffer = part.ib;
-                b.indexBufferOffset = part.ibOffset;
+                b.indexBufferOffset = batch.gpu ? 0 : part.ibOffset;
                 bind_textures(ctx, b, bind, prog, inputs, false, false);
                 // The light data (the clusters) is read; the images of the frame graph (the shadow map, the prepass, the refraction atlas) are
                 // not, so the pass declares no read of them: the white image takes their slots.
@@ -7630,9 +7694,11 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
                 if (prog->has_ub(UB_mesh_fa_mesh_fs_params))
                     apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
                 if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
-                du.fa_dbg[3] = part.hasUv ? 1.0f : 0.0f;
                 if (prog->has_ub(UB_mesh_fa_debug_params)) apply_uniforms(cl, UB_mesh_fa_debug_params, du);
-                cl.draw(0, part.indexCount, int(batch.mainCount));
+                if (batch.gpu)
+                    draw_culled(cl, culled);
+                else
+                    cl.draw(0, part.indexCount, int(batch.mainCount));
                 ++stats.drawCalls;
             }
         }
@@ -8640,7 +8706,8 @@ SsgiFrame Renderer::Impl::ssgi_frame(const DrawContext& ctx, const JobPlan& plan
 
 void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const mesh_fa_mesh_vs_params_t& vs) {
     if (!ctx.gpuJob || mp.format.samples > 1 ||
-        (debugView != DebugView::None && debugView != DebugView::ClusterTiles) || ctx.fr.noProbes || ctx.fr.giCapture)
+        (debugView != DebugView::None && debugView != DebugView::ClusterTiles && !is_counting_view(debugView)) ||
+        ctx.fr.noProbes || ctx.fr.giCapture)
         return;
     for (const MeshBatch& batch : ctx.opaqueBatches) {
         if (batch.mainCount == 0 || !batch.gpu) continue;
@@ -8714,6 +8781,7 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
         ++stats.drawCalls;
     }
     cl.end_pass();
+    if (ctx.doDebugView && debugView == DebugView::Cost) ctx.countResolved = visDraws;
     visibility.classify(gpu, std::uint32_t(visDraws.size()));
     visibility.read_back(gpu);
     mp.depthLoad = gpu::LoadAction::Load;

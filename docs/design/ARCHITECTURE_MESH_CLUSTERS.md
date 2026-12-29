@@ -297,13 +297,16 @@ GPU scene can hold). Custom materials, graph materials included, blended and tra
 ([the user's table](../assets/ASSETS_MESH_CLUSTERS.md#how-it-is-drawn)).
 
 The whole camera draws forward with MSAA (an id per sample would need a resolve per sample), a viewport smaller than the
-picture (split screen), both eyes in one pass, a variable shading rate, a debug view other than `clusterTiles`, and in
+picture (split screen), both eyes in one pass, a variable shading rate, a debug view other than `clusterTiles` and the counting ones (`overdraw`, `cost`,
+`uvDensity`), and in
 the captures of reflection probes and realtime GI. A camera with a render target resolves like the screen's. Headsets,
 In those captures the clustered meshes are drawn whole; headsets and camera tag masks keep the whole scene off the
 GPU-driven path.
 
 **Measured** (Apple M5, Release, 1920 x 1080, each frame waited for on the GPU, load average 5 to 8; medians of six
 blocks of 60 frames a path, taken off, on, on, off). The overdraw is the one the `overdraw` debug view counts.
+The counting views and the visibility buffer: see [Rendering, post](ARCHITECTURE_RENDERING_POST.md), "Counting debug
+views".
 
 | Scene | Overdraw | Forward | Visibility buffer |
 |---|---|---|---|

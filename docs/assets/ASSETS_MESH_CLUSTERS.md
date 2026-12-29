@@ -149,7 +149,7 @@ model has a cluster file that is on the GPU. Everything else is drawn as before,
 | Skinned, morphed, runtime and procedural meshes, billboards, canvases, impostors | Their vertices change, or are not in the file. |
 | `Shells`, `Crowd`, highlighted or flashing entities, `inGroundTexture`, `groundBlend`, render-target and virtual textures | Drawn apart, or with values per mesh. |
 | An entity with `lods` and `lodCrossFade` above 0, or with four or more `lods` | It asked for its own levels, so it keeps them. |
-| A scene with a `LodGroup`, `ReflectionProbe`, `RealtimeGI`, `ProbeVolume`, lightmaps or baked probes, virtual shadow maps, virtual textures or a headset; a render debug view other than `clusters`, `clusterLevels`, `clusterTiles` and `clusterStreaming`; a camera with a tag mask | The whole scene keeps the CPU path, so nothing is drawn as clusters. |
+| A scene with a `LodGroup`, `ReflectionProbe`, `RealtimeGI`, `ProbeVolume`, lightmaps or baked probes, virtual shadow maps, virtual textures or a headset; a render debug view other than `clusters`, `clusterLevels`, `clusterTiles`, `clusterStreaming`, `overdraw`, `cost` and `uvDensity`; a camera with a tag mask | The whole scene keeps the CPU path, so nothing is drawn as clusters. |
 
 **Shading once a pixel.** The engine can first draw which triangle each pixel of the camera shows and then run the
 material once a pixel, so overlapping clustered meshes stop paying for the layers behind. The picture is the same within
@@ -159,7 +159,8 @@ draws: never GLES3 or WebGL2); it has not been measured there. `"off"` shades fr
 materials, MSAA, split screen and the other cases of the
 [design page](../design/ARCHITECTURE_MESH_CLUSTERS.md#the-visibility-buffer) (repository only, not in the binary) are
 shaded as the fragments come either way. `render.supports` says what this machine does. The `overdraw` debug view shows
-the layers a scene has (it draws the meshes whole).
+the layers a scene has, and `cost` how much shading they are: with the visibility buffer a clustered mesh it shades once
+adds one fragment a pixel, not one a layer.
 
 **Ray tracing** (`render.rayTracing`) traces a clustered model as a coarser cut of its own clusters, so its
 acceleration structure takes a fraction of the memory and of the build time: at most `meshClusterRayDetail` of the

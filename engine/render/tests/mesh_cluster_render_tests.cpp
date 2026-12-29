@@ -2708,3 +2708,115 @@ TEST_CASE("mesh clusters: a model with wind weights sways in its clusters as the
     CHECK(holes(forward, resolved) == 0);
     CHECK(differing(forward, resolved, 16) <= covered(forward) / 500);
 }
+
+namespace {
+
+// The counting views (M88) of the shared renderer, their counts read back; it goes back to the picture at the end.
+struct CountingViews {
+    Renderer& r = gfx().renderer;
+    CountingViews() { RendererTestAccess::force_debug_probe(r, true); }
+    ~CountingViews() {
+        r.set_debug_view(DebugView::None);
+        RendererTestAccess::force_debug_probe(r, false);
+    }
+    // The red channel (the counts, or the texel density) of the view's image after a few frames of `w`.
+    std::vector<float> of(World& w, DebugView view) {
+        r.set_debug_view(view);
+        frames(gfx(), w, 4);
+        std::vector<float> rgba;
+        int width = 0, height = 0;
+        std::string err;
+        const bool read = RendererTestAccess::read_debug_view(r, rgba, width, height, &err);
+        INFO("read_debug_view: " << err);
+        REQUIRE(read);
+        std::vector<float> red(rgba.size() / 4);
+        for (std::size_t i = 0; i < red.size(); ++i) red[i] = rgba[i * 4];
+        return red;
+    }
+};
+
+double sum_of(const std::vector<float>& v) {
+    double s = 0;
+    for (float x : v) s += double(x);
+    return s;
+}
+
+// Pixels of `got` that are not within `tolerance` (a share of the value) of `want`.
+std::size_t apart(const std::vector<float>& want, const std::vector<float>& got, float tolerance) {
+    REQUIRE(want.size() == got.size());
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < want.size(); ++i)
+        n += std::abs(want[i] - got[i]) > tolerance * std::max(want[i], 1.0f) ? 1u : 0u;
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("mesh clusters: the counting debug views count what the GPU scene and the clusters draw") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    ClustersOff off;
+    VisibilityBack back;
+    CountingViews views;
+    write_checker();
+    Shape mapped;
+    mapped.attributes = true;
+    const std::string bumpy = write_model("count_clusters", mapped);
+    World w;
+    add_camera(w, {0, 0, 5.0f});
+    add_sun(w);
+    // Two that overlap, the far one partly hidden (never wholly: occlusion culling must keep it), a textured one and a
+    // cube of the GPU scene that is not cut in clusters.
+    add_mesh(w, bumpy, {-0.8f, 0, 0});
+    const Entity behind = add_mesh(w, bumpy, {0.1f, 0.3f, -1.5f});
+    w.get<MeshRenderer>(behind)->texture = "assets/mc_checker.png";
+    add_mesh(w, "cube", {1.9f, -0.9f, 0});
+
+    g.renderer.set_cluster_visibility("off");
+    g.renderer.set_gpu_driven(false);
+    const std::vector<float> overdraw = views.of(w, DebugView::Overdraw);
+    const std::vector<float> cost = views.of(w, DebugView::Cost);
+    const std::vector<float> density = views.of(w, DebugView::UvDensity);
+    REQUIRE(g.renderer.stats().clusterInstances == 0);
+    const std::size_t some = overdraw.size() / 200;  // edges: the pages hold quantised positions
+    REQUIRE(sum_of(overdraw) > double(overdraw.size()) / 20.0);
+
+    // The same scene from the GPU scene's lists, the two models as clusters at their finest.
+    views.r.set_debug_view(DebugView::None);
+    clustered(g, w, 0.01f);
+    const std::vector<float> overdrawClusters = views.of(w, DebugView::Overdraw);
+    CHECK(g.renderer.stats().gpuOff.empty());
+    CHECK(g.renderer.stats().clusterInstances == 2);
+    CHECK(apart(overdraw, overdrawClusters, 0.0f) < some);
+    CHECK(sum_of(overdrawClusters) == doctest::Approx(sum_of(overdraw)).epsilon(0.02));
+    const std::vector<float> costClusters = views.of(w, DebugView::Cost);
+    CHECK(apart(cost, costClusters, 0.0f) < some);
+    const std::vector<float> densityClusters = views.of(w, DebugView::UvDensity);
+    CHECK(apart(density, densityClusters, 0.1f) < some);
+
+    // The whole meshes of the GPU scene (indirect draws, no clusters).
+    g.renderer.set_mesh_clusters(false, 1.0f);
+    const std::vector<float> overdrawGpu = views.of(w, DebugView::Overdraw);
+    CHECK(g.renderer.stats().gpuOff.empty());
+    CHECK(g.renderer.stats().clusterInstances == 0);
+    CHECK(apart(overdraw, overdrawGpu, 0.0f) == 0);
+
+    if (!resolves(g)) return;
+    // Through the visibility buffer: the id raster rasterises the same layers, the resolve shades each pixel once.
+    views.r.set_debug_view(DebugView::None);
+    g.renderer.set_cluster_visibility("on");
+    clustered(g, w, 0.01f);
+    const std::vector<float> overdrawIds = views.of(w, DebugView::Overdraw);
+    REQUIRE(g.renderer.stats().clusterMaterialsResolved > 0);
+    CHECK(apart(overdrawClusters, overdrawIds, 0.0f) == 0);
+    const std::vector<float> costResolved = views.of(w, DebugView::Cost);
+    CHECK(sum_of(costResolved) < sum_of(costClusters) * 0.95);
+    std::size_t dearer = 0, lost = 0;
+    for (std::size_t i = 0; i < costResolved.size(); ++i) {
+        dearer += costResolved[i] > costClusters[i] ? 1u : 0u;
+        lost += costClusters[i] > 0 && costResolved[i] <= 0 ? 1u : 0u;
+    }
+    CHECK(dearer == 0);
+    CHECK(lost == 0);
+}

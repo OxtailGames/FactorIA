@@ -189,7 +189,7 @@ hidden behind others (1,192 drawn in that forest, under dense tree crowns), whic
 | highlighted or flashing, `Shells`, `Crowd` | drawn apart |
 
 **The whole scene** keeps the CPU path while the open GPU lacks compute or indirect draws, with a headset, in a render
-debug view, or when a camera (a render target's
+debug view other than the cluster ones and the counting ones (`overdraw`, `cost`, `uvDensity`), or when a camera (a render target's
 and a `CameraView`'s included) has a tag mask or is a studio camera. Records end at 262,144, variants at 512 for the entities
 and 512 more for the Foliage fields (one for each mesh of each field), and rows of one view at 524,288: what does not fit
 is drawn by the CPU. If a buffer of the path cannot be made, a warning says so once and the

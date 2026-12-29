@@ -3069,7 +3069,7 @@ void Renderer::Impl::render(World& world, float dt) {
             off = "no compute shaders or indirect draws";
         else if (stereoView)
             off = "stereo";
-        else if (debugView != DebugView::None && !is_cluster_view(debugView))
+        else if (debugView != DebugView::None && !is_cluster_view(debugView) && !is_counting_view(debugView))
             off = "render debug view";
         else if (masked)
             off = "a camera with a tag mask or a studio camera";
