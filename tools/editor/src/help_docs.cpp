@@ -155,9 +155,7 @@ void HelpDocs::follow(const std::string& link) {
     note_.clear();
     const HelpLink to = help_link(current_, link);
     switch (to.kind) {
-        case HelpLink::Kind::Web:
-            web_ = to.target;
-            break;
+        case HelpLink::Kind::Web: web_ = to.target; break;
         case HelpLink::Kind::Anchor:
             if (doc_ && doc_->anchor(to.anchor))
                 go(current_, to.anchor);
@@ -174,9 +172,7 @@ void HelpDocs::follow(const std::string& link) {
                 note_ += " The reference is not a page here: factoria docs components prints the components, "
                          "factoria call docs.commands the commands.";
             break;
-        case HelpLink::Kind::Other:
-            note_ = "This link is not opened: " + to.target;
-            break;
+        case HelpLink::Kind::Other: note_ = "This link is not opened: " + to.target; break;
     }
 }
 
@@ -397,9 +393,9 @@ void HelpDocs::declare(Ui& ui, const HelpDocsHost& host) {
         mark("help:next", "next");
         if (button(ui, "next", m).clicked) step_match(1);
         if (!find_.empty() && finding_ == find_ && doc_) {
-            const std::string count =
-                matches_.empty() ? std::string(ui.strings().resolve(Text("editor.help.noMatch"_k)))
-                                 : std::to_string(match_ + 1) + " / " + std::to_string(matches_.size());
+            const std::string count = matches_.empty()
+                                          ? std::string(ui.strings().resolve(Text("editor.help.noMatch"_k)))
+                                          : std::to_string(match_ + 1) + " / " + std::to_string(matches_.size());
             mark("help:count", "count");
             panel_note(ui, "count", literal_text(count), false, false);
         }
@@ -476,7 +472,8 @@ void HelpDocs::declare(Ui& ui, const HelpDocsHost& host) {
                 if (i < results_.size()) {
                     const DocHit& hit = results_[i];
                     find_ = searched_;
-                    if (hit.path != current_) go(hit.path, markdown_slug(hit.heading));
+                    if (hit.path != current_)
+                        go(hit.path, markdown_slug(hit.heading));
                     else if (doc_)
                         if (const auto block = doc_->anchor(markdown_slug(hit.heading))) place_ = {*block, -8.0f, true};
                 }

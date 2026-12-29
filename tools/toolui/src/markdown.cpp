@@ -222,8 +222,8 @@ struct Inline {
                 const bool twice = i + 1 < to && s[i + 1] == c;
                 const std::size_t n = twice ? 2 : 1;
                 const bool opens = i + n < to && !space(s[i + n]) && (c != '_' || i == from || !word(s[i - 1]));
-                const Marks::Kind kind = twice ? (c == '*' ? Marks::Stars : Marks::Unders)
-                                               : (c == '*' ? Marks::Star : Marks::Under);
+                const Marks::Kind kind =
+                    twice ? (c == '*' ? Marks::Stars : Marks::Unders) : (c == '*' ? Marks::Star : Marks::Under);
                 const std::size_t j = opens && depth < 3 ? marks.next(kind, i + n + 1) : kNpos;
                 if (j != kNpos && j + n <= to && !space(s[j - 1]) && (c != '_' || j + n >= to || !word(s[j + n]))) {
                     flush(i);
@@ -447,8 +447,7 @@ struct MarkdownReader {
                 inline_into(source.substr(0, cut_at(source, room)), b.text, b.spans);
                 bytes += source.size();
                 if (table.width.size() <= c) table.width.push_back(1);
-                const std::size_t wide =
-                    std::min<std::size_t>(characters(std::string_view(b.text).substr(start)), 60);
+                const std::size_t wide = std::min<std::size_t>(characters(std::string_view(b.text).substr(start)), 60);
                 table.width[c] = std::max(table.width[c], static_cast<std::uint16_t>(wide));
             }
             push(std::move(b));
@@ -475,8 +474,10 @@ struct MarkdownReader {
             if (fence) {
                 std::string_view inside = line;
                 if (fenceQuote) {
-                    if (!t.starts_with(">")) t = {};
-                    else t.remove_prefix(t.size() > 1 && t[1] == ' ' ? 2 : 1);
+                    if (!t.starts_with(">"))
+                        t = {};
+                    else
+                        t.remove_prefix(t.size() > 1 && t[1] == ' ' ? 2 : 1);
                     inside = t;
                     t = trim(t);
                 } else {

@@ -104,7 +104,8 @@ int above(const Sizes& z, const MarkdownDoc& doc, std::size_t i) {
     switch (b.kind) {
         case MarkdownKind::Heading: return z.space(b.level <= 2 ? Space::X24 : Space::X16);
         case MarkdownKind::Item: return z.space(before.kind == MarkdownKind::Item ? Space::X4 : Space::X8);
-        case MarkdownKind::Row: return before.kind == MarkdownKind::Row && before.group == b.group ? 0 : z.space(Space::X12);
+        case MarkdownKind::Row:
+            return before.kind == MarkdownKind::Row && before.group == b.group ? 0 : z.space(Space::X12);
         case MarkdownKind::Code: return b.continued ? 0 : z.space(Space::X12);
         default: return b.continued ? 0 : z.space(Space::X8);
     }
@@ -163,8 +164,7 @@ struct Painter {
                     r.x += at.x;
                     r.y += at.y;
                     if (span.style & kMarkdownCode)
-                        canvas.under.push_back(
-                            {r, theme.color(ColorRole::Sunken), theme.radius(Radius::Small) * z.s});
+                        canvas.under.push_back({r, theme.color(ColorRole::Sunken), theme.radius(Radius::Small) * z.s});
                     if (span.style & kMarkdownBold)
                         thick.push_back({layout, {at.x + std::max(0.5f, 0.5f * z.s), at.y}, run.color, {}, r});
                     if (!(span.style & kMarkdownLink) || span.link == kNoMarkdownIndex) continue;
@@ -206,8 +206,8 @@ void lay(Ui& ui, const Sizes& z, const MarkdownDoc& doc, std::size_t i, int widt
     switch (b.kind) {
         case MarkdownKind::Heading: {
             const FontStep step = b.level == 1 ? FontStep::Display : b.level == 2 ? FontStep::Title : FontStep::Strong;
-            body = paint.text(0, size, {left, float(top)}, w, style_of(ui, z, step, false, true), ColorRole::Text,
-                              true);
+            body =
+                paint.text(0, size, {left, float(top)}, w, style_of(ui, z, step, false, true), ColorRole::Text, true);
             if (b.level <= 2) {
                 const float at = float(top) + body + float(z.space(Space::X4));
                 canvas->under.push_back({{left, at, w, std::max(1.0f, z.s)}, theme.color(ColorRole::Line)});
@@ -219,8 +219,11 @@ void lay(Ui& ui, const Sizes& z, const MarkdownDoc& doc, std::size_t i, int widt
             const float gutter = float(z.space(Space::X16) + z.space(Space::X4));
             if (!b.marker.empty()) {
                 render::UiTextStyle small = plain;
-                canvas->texts.push_back({ui.shape(b.marker, small), {left + float(z.space(Space::X4)), float(top)},
-                                         theme.color(ColorRole::TextDim), {}, {}});
+                canvas->texts.push_back({ui.shape(b.marker, small),
+                                         {left + float(z.space(Space::X4)), float(top)},
+                                         theme.color(ColorRole::TextDim),
+                                         {},
+                                         {}});
             }
             body = paint.text(0, size, {left + gutter, float(top)}, w - gutter, plain, ColorRole::Text, true);
             break;
@@ -239,12 +242,11 @@ void lay(Ui& ui, const Sizes& z, const MarkdownDoc& doc, std::size_t i, int widt
                                   theme.color(ColorRole::Sunken),
                                   more || b.continued ? 0.0f : theme.radius(Radius::Small) * z.s});
             if (!b.continued && !b.language.empty())
-                canvas->texts.push_back(
-                    {ui.shape(b.language, style_of(ui, z, FontStep::Small, false, false)),
-                     {left + pad, float(top) + pad / 2},
-                     theme.color(ColorRole::TextDim),
-                     {},
-                     {}});
+                canvas->texts.push_back({ui.shape(b.language, style_of(ui, z, FontStep::Small, false, false)),
+                                         {left + pad, float(top) + pad / 2},
+                                         theme.color(ColorRole::TextDim),
+                                         {},
+                                         {}});
             break;
         }
         case MarkdownKind::Row: {
@@ -262,18 +264,17 @@ void lay(Ui& ui, const Sizes& z, const MarkdownDoc& doc, std::size_t i, int widt
                 const float cell = std::max(least, std::min(natural, share * w));
                 const std::uint32_t from = b.cells[c];
                 const std::uint32_t to = c + 1 < b.cells.size() ? b.cells[c + 1] : size;
-                tallest = std::max(tallest, paint.text(from, to - from, {x + pad, float(top) + padY}, cell - 2 * pad,
-                                                       style_of(ui, z, FontStep::Body, false, b.header),
-                                                       ColorRole::Text, true));
+                tallest = std::max(tallest,
+                                   paint.text(from, to - from, {x + pad, float(top) + padY}, cell - 2 * pad,
+                                              style_of(ui, z, FontStep::Body, false, b.header), ColorRole::Text, true));
                 x += cell;
             }
             body = tallest + 2 * padY;
             if (b.header)
                 canvas->under.insert(canvas->under.begin(),
                                      {{left, float(top), x - left, body}, theme.color(ColorRole::Sunken)});
-            canvas->under.push_back(
-                {{left, float(top) + body - std::max(1.0f, z.s), x - left, std::max(1.0f, z.s)},
-                 theme.color(ColorRole::Line)});
+            canvas->under.push_back({{left, float(top) + body - std::max(1.0f, z.s), x - left, std::max(1.0f, z.s)},
+                                     theme.color(ColorRole::Line)});
             break;
         }
         case MarkdownKind::Rule:
@@ -372,8 +373,8 @@ MarkdownResult markdown(Ui& ui, std::string_view key, const MarkdownProps& props
     }
     const MarkdownDoc& doc = *props.doc;
     if (was.w <= 0.0f || was.h <= 0.0f) ui.invalidate();  // its size is known after this build
-    const int width = std::max(z.px(120.0f), int(std::lround((was.w > 0 ? was.w : 600.0f * s))) -
-                                                 2 * z.space(Space::X16));
+    const int width =
+        std::max(z.px(120.0f), int(std::lround((was.w > 0 ? was.w : 600.0f * s))) - 2 * z.space(Space::X16));
     const double view = was.h > 0 ? double(was.h) : 600.0 * double(s);
     const std::uint64_t look = (std::uint64_t(theme.color(ColorRole::Text).to_rgba8()) << 32) ^
                                std::uint64_t(std::lround(s * 1000.0f)) * 31 ^

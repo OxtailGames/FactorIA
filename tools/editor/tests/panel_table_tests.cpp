@@ -109,9 +109,7 @@ const Loose kLoose[] = {
 // How many times each file calls ImGui::Begin: the windows above, the notices, the time bar, the shell's panels. A new call is a window to put in the list.
 const std::map<std::string, int> kBegins = {
     {"dialogs.cpp", 3},  // the project dialog, toasts, the update notice
-    {"export_panel.cpp", 1},
-    {"phone_panel.cpp", 1},
-    {"play_sessions_panel.cpp", 1},
+    {"export_panel.cpp", 1}, {"phone_panel.cpp", 1}, {"play_sessions_panel.cpp", 1},
     {"shell.cpp", 1},         // Shell::begin_panel: every panel of the dock
     {"shell_editor.cpp", 1},  // the time bar of the viewport
 };
@@ -138,7 +136,8 @@ TEST_CASE("editor: docs/design/TOOLUI.md lists every panel and window as they ar
     int kept = 0, joined = 0, toolkit = 0;
     const auto row = [&](std::string_view name, std::string_view today, std::string_view place) {
         table += "| " + std::string(name) + " | " + std::string(today) + " | " + std::string(place) + " |\n";
-        if (name == "Settings" || name == "Help") return;  // the windows other rows join: two of the places, counted below
+        if (name == "Settings" || name == "Help")
+            return;  // the windows other rows join: two of the places, counted below
         const bool own = place == kAlways || place == kWithFile || place == kPublish;
         if (own)
             ++kept;

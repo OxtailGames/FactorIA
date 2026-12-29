@@ -117,8 +117,7 @@ public:
         if (column == "id") return en.value("id", std::string());
         if (column == "severity") return en.value("severity", std::string());
         // A closed entry that carries a reason is marked with "*": the row's tooltip says who closed it and why.
-        if (column == "status")
-            return en.value("status", std::string()) + (status_reason_text(en).empty() ? "" : " *");
+        if (column == "status") return en.value("status", std::string()) + (status_reason_text(en).empty() ? "" : " *");
         if (column == "share") return share_column(en).label;
         return text(row);
     }
@@ -234,9 +233,7 @@ void Editor::declare_feedback_tab() {
         send.name = "editor.fb.send"_k;
         send.tooltip = "editor.fb.sendTip"_k;
         send.enabled = !never && !unavailable && !feedbackDoc_.is_null();
-        send.reason = unavailable ? "editor.fb.unavailable"_k
-                      : never     ? "editor.fb.never"_k
-                                  : "editor.fb.noFile"_k;
+        send.reason = unavailable ? "editor.fb.unavailable"_k : never ? "editor.fb.never"_k : "editor.fb.noFile"_k;
         mark("fb:send", "send");
         if (toolui::button(ui, "send", send).clicked) open_send_window();
 
@@ -786,11 +783,12 @@ void Editor::declare_feedback_dialogs() {
         const Json* en = feedback_entry(id);
         toolui::DialogProps props;
         props.title = "editor.fb.deleteTitle"_k;
-        props.message = literal_text(
-            "Delete " + id + " \"" + shown_text(en ? en->value("title", std::string()) : std::string(), kShownTitle) +
-            "\" for good? It is removed from " + engine_->project().feedbackFile +
-            " and its archive; that cannot be undone. Its id is not used again, and what was already sent to the engine "
-            "developers stays with them.");
+        props.message = literal_text("Delete " + id + " \"" +
+                                     shown_text(en ? en->value("title", std::string()) : std::string(), kShownTitle) +
+                                     "\" for good? It is removed from " + engine_->project().feedbackFile +
+                                     " and its archive; that cannot be undone. Its id is not used again, and what was "
+                                     "already sent to the engine "
+                                     "developers stays with them.");
         toolui::DialogButton ok{"ok", "editor.fb.delete"_k};
         ok.danger = true;
         props.buttons = {ok, {"cancel", "editor.fb.cancel"_k, false, true}};

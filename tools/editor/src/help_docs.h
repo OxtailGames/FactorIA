@@ -47,7 +47,7 @@ public:
     void show(std::string_view page, std::string_view anchor = {});
     void declare(toolui::Ui& ui, const HelpDocsHost& host);
 
-    bool idle() const;                                   // nothing is being read, parsed or searched
+    bool idle() const;                                    // nothing is being read, parsed or searched
     const std::string& page() const { return current_; }  // the path of the page shown, "": none yet
     const std::vector<DocHit>& results() const { return results_; }
     const std::vector<toolui::MarkdownMatch>& matches() const { return matches_; }

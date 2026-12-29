@@ -36,16 +36,16 @@ struct MarkdownSpan {
 
 struct MarkdownBlock {
     MarkdownKind kind = MarkdownKind::Paragraph;
-    std::uint8_t level = 0;     // Heading: 1 to 6. Item and what goes on in one: how deep the list is
-    bool quote = false;         // a block quote
-    bool continued = false;     // it goes on from the block before
-    bool header = false;        // Row: the first row of its table
-    std::uint32_t group = 0;    // Code: which code. Row: which table
-    std::string text;           // what is shown (Code: its lines; Row: the cells one after another)
-    std::vector<MarkdownSpan> spans;    // in order, apart
-    std::vector<std::uint32_t> cells;   // Row: where each cell starts in `text`
-    std::string marker;                 // Item: "\xE2\x80\xA2" or "3."
-    std::string language;               // Code: what the fence says
+    std::uint8_t level = 0;            // Heading: 1 to 6. Item and what goes on in one: how deep the list is
+    bool quote = false;                // a block quote
+    bool continued = false;            // it goes on from the block before
+    bool header = false;               // Row: the first row of its table
+    std::uint32_t group = 0;           // Code: which code. Row: which table
+    std::string text;                  // what is shown (Code: its lines; Row: the cells one after another)
+    std::vector<MarkdownSpan> spans;   // in order, apart
+    std::vector<std::uint32_t> cells;  // Row: where each cell starts in `text`
+    std::string marker;                // Item: "\xE2\x80\xA2" or "3."
+    std::string language;              // Code: what the fence says
 };
 
 struct MarkdownTable {
@@ -81,7 +81,7 @@ public:
     std::optional<std::uint32_t> anchor(std::string_view slug) const;
     // Where `query` is, not told apart by the case of ASCII letters; at most `most`.
     std::vector<MarkdownMatch> find(std::string_view query, std::size_t most = 1000) const;
-    bool cut() const { return cut_; }  // the source went past a limit
+    bool cut() const { return cut_; }         // the source went past a limit
     std::uint64_t id() const { return id_; }  // another for every parse
 
 private:

@@ -264,12 +264,10 @@ void Editor::at_section_E2(AtScript& at) {
         wait_until([this] { return at_enabled("fb:send") && at_visible("fb:table"); });
         step(2, [this] {
             at_check(
-                at_visible("fb:add") && at_visible("fb:row:FB-0001") &&
-                    at_visible("fb:row:FB-0002") && at_visible("fb:row:FB-0003") &&
-                    at_visible("fb:share:FB-0003"),
+                at_visible("fb:add") && at_visible("fb:row:FB-0001") && at_visible("fb:row:FB-0002") &&
+                    at_visible("fb:row:FB-0003") && at_visible("fb:share:FB-0003"),
                 "the panel has Add feedback and Send feedback, and its table shows every entry with its share column");
-            at_check(!at_visible("fb:share:suggest") && !at_visible("fb:settings") &&
-                         !at_visible("fb:archive"),
+            at_check(!at_visible("fb:share:suggest") && !at_visible("fb:settings") && !at_visible("fb:archive"),
                      "...and no share editor, Sharing... or Archive closed button");
         });
         click("fb:send");
@@ -364,8 +362,8 @@ void Editor::at_section_E2(AtScript& at) {
         step(3, [this] {
             at_check(share_.sendOpen == false && fbAddOpen_ && at_visible("fb:add:category") &&
                          at_visible("fb:add:severity") && at_visible("fb:add:title") && at_visible("fb:add:missing") &&
-                         at_visible("fb:add:workaround") && at_visible("fb:add:suggestion") && at_visible("fb:add:ok") &&
-                         at_visible("fb:add:cancel"),
+                         at_visible("fb:add:workaround") && at_visible("fb:add:suggestion") &&
+                         at_visible("fb:add:ok") && at_visible("fb:add:cancel"),
                      "Add feedback opens a window with category, severity, title, what is missing, workaround, "
                      "suggestion, Add and Cancel");
             at_check(!at_visible("fb:add:share") && !at_visible("fb:add:share:title"), "...and no share boxes");
@@ -871,8 +869,7 @@ void Editor::at_section_E4(AtScript& at) {
                      "an open entry that says Collider2D has no one-way option is rejected by the engine, with the "
                      "reason (" +
                          e.value("statusReason", std::string()) + ")");
-            at_check(any_entry("FB-0004").value("status", std::string()) == "open" &&
-                         !at_visible("fb:row:FB-0001"),
+            at_check(any_entry("FB-0004").value("status", std::string()) == "open" && !at_visible("fb:row:FB-0001"),
                      "...the others stay open, and the closed one is not in the table");
         });
         // ---- "closed" lists the archive; a row with a reason is marked
@@ -909,8 +906,7 @@ void Editor::at_section_E4(AtScript& at) {
         click("fb:status:item:rejected");
         wait_until([this] { return at_visible("fb:reason:ok"); });
         step(3, [this] {
-            at_check(fbAsk_.open && fbAsk_.id == "FB-0004" && at_visible("fb:reason") &&
-                         !at_enabled("fb:reason:ok"),
+            at_check(fbAsk_.open && fbAsk_.id == "FB-0004" && at_visible("fb:reason") && !at_enabled("fb:reason:ok"),
                      "choosing rejected asks for the reason, and OK waits for one");
             fbAsk_.reason = "The engine has Tilemap and a Collider2D already; floating needs no new feature.";
         });

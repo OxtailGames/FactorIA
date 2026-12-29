@@ -80,8 +80,8 @@ TEST_CASE("editor: help links go to a page, a heading or the web, and nowhere el
     CHECK(up.target == "docs/EDITOR.md");
     CHECK(help_link("docs/EDITOR.md", "#run").kind == HelpLink::Kind::Anchor);
     CHECK(help_link("docs/EDITOR.md", "HTTPS://example.com/a").kind == HelpLink::Kind::Web);
-    for (const char* bad : {"", "file:///etc/passwd", "javascript:alert(1)", "mailto:a@b.c", "/etc/passwd",
-                            "C:\\x.txt", "..\\x.md", "../../../secret.md"}) {
+    for (const char* bad : {"", "file:///etc/passwd", "javascript:alert(1)", "mailto:a@b.c", "/etc/passwd", "C:\\x.txt",
+                            "..\\x.md", "../../../secret.md"}) {
         CAPTURE(bad);
         CHECK(help_link("docs/EDITOR.md", bad).kind == HelpLink::Kind::Other);
     }

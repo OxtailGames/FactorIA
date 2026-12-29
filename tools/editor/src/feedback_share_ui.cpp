@@ -66,9 +66,8 @@ void Editor::share_choose_mode(ShareMode mode) {
                 0);
             break;
         case ShareMode::Ask:
-            notify(
-                "Feedback sharing: you are asked before anything is sent (Send feedback in Help > Engine Feedback).",
-                0);
+            notify("Feedback sharing: you are asked before anything is sent (Send feedback in Help > Engine Feedback).",
+                   0);
             break;
         case ShareMode::Never:
             // A batch whose request is already on its way cannot be called back; the next one is not made.

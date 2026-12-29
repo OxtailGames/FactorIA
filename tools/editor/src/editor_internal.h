@@ -821,12 +821,12 @@ public:
     void declare_help_panel();
     void update_help_panel();  // after the frame: its widgets by name
     std::shared_ptr<HelpDocs> help_;
-    std::string helpTab_ = "docs";                               // "docs" | "feedback"
+    std::string helpTab_ = "docs";                                // "docs" | "feedback"
     std::vector<std::pair<std::string, std::string>> helpNodes_;  // name, node of what the last build declared
-    bool welcomeHelp_ = false;                                   // Help is up over the start screen
+    bool welcomeHelp_ = false;                                    // Help is up over the start screen
     void show_help_window();
-    void declare_feedback_tab();                                 // feedback_panel.cpp
-    void declare_feedback_dialogs();                             // its three questions, declared last
+    void declare_feedback_tab();      // feedback_panel.cpp
+    void declare_feedback_dialogs();  // its three questions, declared last
     // Feedback sharing (feedback_share_ui.cpp; docs/EDITOR.md, "Sharing feedback"). share_choose_mode is the only place that sets the
     // sharing mode, reached by a click in the consent dialog or Feedback Settings and by nothing else: no command, MCP tool or script.
     void feedback_share_tick();  // once per frame: the threads' results, then (each second) consent, queue, ask, flush
@@ -2714,7 +2714,7 @@ public:
     void declare_feedback_detail(const Json& entry, const std::string& path);   // fields + share + actions of one entry
     void declare_feedback_actions(const Json& entry, const std::string& path);  // status, Copy, Delete
     std::shared_ptr<struct FeedbackView> fbView_;                               // what the tab keeps between builds
-    void feedback_reload_soon();                          // read both files again, and run the share tick, next frame
+    void feedback_reload_soon();  // read both files again, and run the share tick, next frame
     const Json* feedback_entry(const std::string& id) const;  // an entry of the file or of the archive (nullptr: none)
     bool fbAddOpen_ = false;                                  // the Add feedback dialog is open
     int fbNewCategory_ = 0, fbNewSeverity_ = 1;
