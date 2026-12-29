@@ -27,6 +27,7 @@ NodeDesc wrapping_row() {
     row.layout.wrap = true;
     row.layout.align = toolui::Align::Center;
     row.layout.gap = Space::X8;
+    row.layout.shrink = 0.0f;  // squeezed, its lines would overlap
     return row;
 }
 
@@ -51,7 +52,7 @@ void AiComposer::declare(toolui::Ui& ui, std::string_view key, const AiComposerS
     root.layout.gap = Space::X8;
     root.layout.paddingX = root.layout.paddingY = Space::X8;
     // In a short window only the plan below gives way: every other child is as small as what it holds.
-    root.layout.shrink = 1.0f;
+    root.layout.shrink = state.plan.empty() ? 0.0f : 1.0f;
     const std::string rootId = ui.child_id(key);
     ui.open(key, root);
     const std::string view = ui.child_id("message") + "/view";

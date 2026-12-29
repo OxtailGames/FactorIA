@@ -23,10 +23,12 @@ using toolui::Text;
 
 namespace {
 
-constexpr float kNames = 200.0f;      // the column of track names, logical units
-constexpr float kSideWidth = 320.0f;  // the inspector beside the tracks, in a wide panel
-constexpr float kStacked = 620.0f;    // narrower than this the inspector goes under the tracks
-constexpr float kLabel = 92.0f;       // the column of labels of the inspector and of the forms
+constexpr float kNames = 200.0f;         // the column of track names, logical units
+constexpr float kSideWidth = 320.0f;     // the inspector beside the tracks, in a wide panel
+constexpr float kStacked = 620.0f;       // narrower than this the inspector goes under the tracks
+constexpr float kStackedLeast = 200.0f;  // the two, one over the other, at least; a shorter panel scrolls
+constexpr float kStackedSide = 100.0f;   // what the tracks leave the inspector when the two are short
+constexpr float kLabel = 92.0f;          // the column of labels of the inspector and of the forms
 
 const char* const kKinds[] = {"property", "animation", "card", "fade", "sound", "music", "event", "command"};
 
@@ -391,6 +393,11 @@ void TimelinePanel::declare(toolui::Ui& ui, const CutsceneHost& host) {
         ui.close();
         return;
     }
+    // A short panel scrolls as a whole: a toolbar that wraps onto more lines never takes what is below it.
+    toolui::ScrollAreaProps page;
+    page.name = "editor.panel.timeline"_k;
+    page.layout = filling();
+    toolui::scroll_area_begin(ui, "page", page);
     declare_toolbar(ui, host);
     declare_form(ui, host);
     if (!host.canEdit) note(ui, "running", "editor.timeline.gameRuns"_k);
@@ -401,13 +408,16 @@ void TimelinePanel::declare(toolui::Ui& ui, const CutsceneHost& host) {
         const float width = last.w > 0.0f ? last.w / ui.scale() : 1000.0f;
         const float height = last.h > 0.0f ? last.h / ui.scale() : 320.0f;
         const bool stacked = width < kStacked;
+        const Rect before = ui.last_rect(ui.child_id("stack"));
+        const float room = before.h > 0.0f ? before.h / ui.scale() : height;  // of the two panes, one over the other
         toolui::SplitterProps split;
         split.name = "editor.timeline.split"_k;
         split.direction = stacked ? toolui::Direction::Column : toolui::Direction::Row;
-        split.size = stacked ? std::max(96.0f, height * 0.45f) : width - kSideWidth;
+        split.size = stacked ? std::max(96.0f, std::min(height * 0.45f, room - kStackedSide)) : width - kSideWidth;
         split.min = stacked ? 64.0f : 260.0f;
         split.minOther = stacked ? 64.0f : 220.0f;
         split.layout = filling();
+        if (stacked) split.layout.height = split.layout.minHeight = kStackedLeast;
         toolui::splitter(
             ui, stacked ? "stack" : "split", split, [&] { declare_tracks(ui, host); }, [&] { declare_side(ui, host); });
     } else if (!m->path.empty()) {
@@ -422,6 +432,7 @@ void TimelinePanel::declare(toolui::Ui& ui, const CutsceneHost& host) {
     } else {
         note(ui, "help", "editor.timeline.help"_k);
     }
+    toolui::scroll_area_end(ui);
     if (later_) {
         later_();
         later_ = nullptr;

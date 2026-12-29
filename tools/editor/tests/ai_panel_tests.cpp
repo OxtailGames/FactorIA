@@ -268,6 +268,27 @@ TEST_CASE("the AI panel: in a short window the plan gives way, and Stop stays in
         CHECK(n->rect.h > 0.0f);
         CHECK(n->rect.y + n->rect.h <= window.panelHeight);
     }
+    // A wrapped row is not squeezed to make room: its buttons never cover each other.
+    std::vector<fa::Rect> seen;
+    for (const toolui::Node& n : window.shell.ui().nodes()) {
+        if (n.role != toolui::Role::Button) continue;
+        CAPTURE(n.name);
+        for (const fa::Rect& other : seen)
+            CHECK_FALSE((n.rect.x < other.x + other.w && other.x < n.rect.x + n.rect.w &&
+                         n.rect.y < other.y + other.h && other.y < n.rect.y + n.rect.h));
+        seen.push_back(n.rect);
+    }
+    // At the height the panel has in a 1024x642 window, the attach buttons that wrap below Stop are in sight too.
+    window.panelHeight = 560.0f;
+    window.settle();
+    int buttons = 0;
+    for (const toolui::Node& n : window.shell.ui().nodes()) {
+        if (n.role != toolui::Role::Button) continue;
+        ++buttons;
+        CAPTURE(n.name);
+        CHECK(n.rect.y + n.rect.h <= window.panelHeight);
+    }
+    CHECK(buttons >= 4);  // Run, Stop and the two that attach
 }
 
 TEST_CASE("the AI panel: a run that looks stuck offers to stop it or to look at it") {

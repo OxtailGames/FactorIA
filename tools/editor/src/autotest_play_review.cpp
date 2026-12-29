@@ -717,8 +717,12 @@ void Editor::at_section_S3(AtScript& at) {
             [this, as] { return reports_panel().report() != nullptr && reports_panel().report()->name == as->bot; });
         step(3, [this, as] {
             at_check(reports_panel().picked() == as->bot, "a click on a row picks it");
-            at_check(at_shown("rep:ended") && at_shown("rep:attach"),
-                     "...its report shows how the bot's run ended, and the Attach button");
+            at_check(at_shown("rep:attach"), "...its report has the Attach button");
+        });
+        // A small window in a long language has it below the fold, in a band a full wheel step jumps over.
+        scroll_to("rep:ended", "Reports", -2);
+        step(3, [this, as] {
+            at_check(at_shown("rep:ended"), "...and shows how the bot's run ended");
             const SessionReport* r = reports_panel().report();
             at_check(r && r->endedWhy == "fake bot stuck", "...read from its session.json");
         });
@@ -792,6 +796,7 @@ void Editor::at_section_S3(AtScript& at) {
             return !as->exe || !autoPlayLast_ || !autoPlayLast_->ok ||
                    (row_of(autoPlayLast_->session) != nullptr && reports_panel().report() != nullptr);
         });
+        scroll_to("rep:ended", "Reports", 2);  // the detail keeps how far down the report before it was read
         step(4, [this, as, row_of] {
             at_check(as->sawRunning, "Let the AI play starts the run at once (the button does not wait for the bot)");
             at_check(autoPlayLast_.has_value(), "the run ended");
