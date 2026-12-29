@@ -324,8 +324,9 @@ void Editor::declare_examples_tab() {
         make.name = "editor.app.createProject"_k;
         make.enabled = !creating && problem.empty();
         make.reason = creating ? busy : words(problem);
-        make.tooltip = toolui::Text("editor.app.examples.createTip"_k,
-                                    Json::object({{"title", picked->title}, {"size", example_size_text(picked->size)}}));
+        make.tooltip =
+            toolui::Text("editor.app.examples.createTip"_k,
+                         Json::object({{"title", picked->title}, {"size", example_size_text(picked->size)}}));
         make.layout.alignSelf = toolui::Align::Start;
         const toolui::WidgetResult r = toolui::button(ui, "example-create", make);
         name_node("examples:create", r.node);
@@ -375,8 +376,7 @@ void Editor::declare_examples_tab() {
         }
     }
     if (!dlgExampleError_.empty()) {
-        name_node("examples:create-error",
-                  dialog_line(ui, "create-error", words(dlgExampleError_), ColorRole::Danger));
+        name_node("examples:create-error", dialog_line(ui, "create-error", words(dlgExampleError_), ColorRole::Danger));
     }
 }
 
@@ -588,9 +588,8 @@ void Editor::declare_delete_project_ask() {
     toolui::Ui& ui = shell_->ui();
     toolui::DialogProps ask;
     ask.title = "editor.app.deleteTitle"_k;
-    ask.message = toolui::Text(
-        "editor.app.deleteAsk"_k,
-        Json::object({{"name", fs::path_to_utf8(fs::path_from_utf8(dlgDelete_).filename())}}));
+    ask.message = toolui::Text("editor.app.deleteAsk"_k,
+                               Json::object({{"name", fs::path_to_utf8(fs::path_from_utf8(dlgDelete_).filename())}}));
     ask.buttons = {{.key = "cancel", .name = "editor.app.cancel"_k, .cancel = true},
                    {.key = "delete", .name = "editor.app.deleteButton"_k, .danger = true}};
     ask.layout.width = 460.0f;
@@ -676,8 +675,7 @@ void Editor::declare_project_dialog() {
     bar.value = dlgTab_;
     const toolui::TabsResult tabs = toolui::tabs(ui, "tabs", bar);
     if (at_recording())
-        for (const toolui::TabPlace& place : tabs.places)
-            appNodes_.emplace_back("project:tab-" + place.key, place.id);
+        for (const toolui::TabPlace& place : tabs.places) appNodes_.emplace_back("project:tab-" + place.key, place.id);
     if (tabs.changed) {
         dlgTab_ = tabs.value;
         ui.invalidate();
@@ -739,9 +737,8 @@ bool Editor::declare_update_dialog() {
                                  Json::object({{"latest", update_.latest}, {"current", update_.current}}));
     if (offer || stage == UpdateStage::Failed) {
         if (!installable) props.buttons.push_back({.key = "releases", .name = "editor.app.update.releases"_k});
-        props.buttons.push_back({.key = "notnow",
-                                 .name = offer ? "editor.app.notNow"_k : "editor.app.close"_k,
-                                 .cancel = true});
+        props.buttons.push_back(
+            {.key = "notnow", .name = offer ? "editor.app.notNow"_k : "editor.app.close"_k, .cancel = true});
         if (installable) props.buttons.push_back({.key = "install", .name = "editor.app.update.install"_k});
     }
     props.layout.width = 660.0f;
@@ -933,8 +930,8 @@ void Editor::declare_disk_update_notice() {
     box.role = toolui::Role::Group;
     box.name = "editor.app.update.onDiskName"_k;
     toolui::Overlay where;
-    where.rect = Rect{float(ui.frame_size().width) * 0.5f,
-                              float(ui.frame_size().height) - 34.0f * ui.scale(), 0.0f, 0.0f};
+    where.rect =
+        Rect{float(ui.frame_size().width) * 0.5f, float(ui.frame_size().height) - 34.0f * ui.scale(), 0.0f, 0.0f};
     where.side = toolui::Side::Above;
     where.align = toolui::Align::Center;
     box.overlay = where;
@@ -945,10 +942,11 @@ void Editor::declare_disk_update_notice() {
     box.decor.skin = toolui::Skin::Popup;
     box.input.hover = true;
     ui.open("editor/disk-update", box);
-    name_node("update:disk",
-              dialog_line(ui, "what",
-                          toolui::Text("editor.app.update.onDisk"_k, Json::object({{"old", watch.running().label()},
-                                                                                    {"new", watch.on_disk().label()}}))));
+    name_node(
+        "update:disk",
+        dialog_line(ui, "what",
+                    toolui::Text("editor.app.update.onDisk"_k,
+                                 Json::object({{"old", watch.running().label()}, {"new", watch.on_disk().label()}}))));
     open_row(ui, "buttons", true);
     toolui::ButtonProps restart;
     restart.name = "editor.app.update.restart"_k;

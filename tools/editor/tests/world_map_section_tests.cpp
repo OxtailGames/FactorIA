@@ -16,7 +16,6 @@
 #include <utility>
 #include <vector>
 
-
 #include "editor_internal.h"
 #include "fa/core/fs.h"
 #include "fa/tooling/asset_import.h"

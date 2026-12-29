@@ -445,8 +445,8 @@ void Editor::joints_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) 
     const JointCanvas canvas(r, imgMin, size);
     for (const JointView& v : jointViews_) {
         draw_joint(dl, canvas, v.frame, v.radius);
-        at_track_scene("jointdraw:" + v.id + (v.frame.problem.empty() ? "" : ":problem"), canvas.project(v.frame.anchor),
-                    true);
+        at_track_scene("jointdraw:" + v.id + (v.frame.problem.empty() ? "" : ":problem"),
+                       canvas.project(v.frame.anchor), true);
         if (!handles || !v.handles) continue;
         for (const JointHandlePoint& h : joint_handles(v.frame, v.radius, v.ownConnected, v.ownSwing2)) {
             if (canvas.depth(h.world) <= kNear) continue;

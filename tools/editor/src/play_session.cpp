@@ -144,8 +144,7 @@ bool Editor::declare_mark_ask() {
     toolui::Ui& ui = shell_->ui();
     toolui::DialogProps ask;
     ask.title = "editor.app.mark.title"_k;
-    ask.message =
-        toolui::Text("editor.app.mark.ask"_k, Json::object({{"frame", std::to_string(markPending_.frame)}}));
+    ask.message = toolui::Text("editor.app.mark.ask"_k, Json::object({{"frame", std::to_string(markPending_.frame)}}));
     ask.buttons = {{.key = "cancel", .name = "editor.app.cancel"_k, .cancel = true},
                    {.key = "save", .name = "editor.app.mark.save"_k, .primary = true}};
     ask.layout.width = 520.0f;

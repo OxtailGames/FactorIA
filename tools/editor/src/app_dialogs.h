@@ -12,7 +12,7 @@ namespace fa::editor {
 
 // A wrapped line of a dialog or a notice.
 toolui::NodeIndex dialog_line(toolui::Ui& ui, std::string_view key, const toolui::Text& text,
-                 toolui::ColorRole ink = toolui::ColorRole::Text, bool bold = false);
+                              toolui::ColorRole ink = toolui::ColorRole::Text, bool bold = false);
 // Opens a row whose children stand side by side (`wrap`: on as many lines as they need); close it with ui.close().
 void open_row(toolui::Ui& ui, std::string_view key, bool wrap = false);
 

@@ -22,8 +22,7 @@ struct Window {
         menu::MainMenu m;
         m.items.push_back(menu::submenu("File", {menu::action("Save", [this] { ++saved; })}));
         m.items.back().atName = "menu:file";
-        m.items.push_back(menu::submenu("Edit", {menu::action(
-                                                    "Undo", [this] { ++undone; }, canUndo)}));
+        m.items.push_back(menu::submenu("Edit", {menu::action("Undo", [this] { ++undone; }, canUndo)}));
         m.items.back().atName = "menu:edit";
         m.items.push_back(menu::action("Export Game", [this] { ++exported; }));
         m.items.back().atName = "menu:export";

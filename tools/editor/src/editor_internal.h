@@ -246,7 +246,7 @@ struct Toast {
     int level = 0;  // 0 info, 1 warn, 2 error
     double seconds =
         0;  // how long it stays, counted while it is in sight (the toast widget: a long operation may come first)
-    std::uint64_t id = 0;  // of its widget: kept while the same thing is said again (add_toast)
+    std::uint64_t id = 0;          // of its widget: kept while the same thing is said again (add_toast)
     std::string actionLabel;       // optional button in the toast (empty: none)
     std::function<void()> action;  // what the button does
     std::string actionId;          // autotest widget name of the button
@@ -258,8 +258,7 @@ struct TextureEntry {
     int w = 0, h = 0;
     bool failed = false;
     std::int64_t mtime = 0;  // the file's time when it was read (Editor::texture_for reads it again when it changes)
-    double checkedAt =
-        0;  // time_ of the last look at the file's time (a look costs a stat: at most twice a second)
+    double checkedAt = 0;    // time_ of the last look at the file's time (a look costs a stat: at most twice a second)
 };
 
 // A picture of the review sheets (review_panel.cpp): its texture once the reader decoded it and the UI thread uploaded it.
@@ -423,7 +422,7 @@ public:
     void timebar_step_back();  // F8
     void timebar_keep_moment();
     void timebar_toggle_keep();
-    void timebar_moved();      // after the engine restored: selection, scene path, what to say
+    void timebar_moved();  // after the engine restored: selection, scene path, what to say
     // The bar as a row of the toolbar or of the Play overlay, with its popups.
     // What the bar's list and tooltips say in numbers. While the game runs they change at every step: they are said
     // again ten times a second.
@@ -621,10 +620,10 @@ public:
     // The main menu (main_menu.cpp): build_main_menu makes the tree from the editor's state (`native`: for the system menu bar of
     // macOS: no Quit in File, an Export menu instead of the bar's click item, no version text), draw_main_menu shows it.
     menu::MainMenu build_main_menu(bool native);
-    void draw_main_menu();                    // the macOS system menu bar, kept up to date
-    float menu_bar_height() const;            // logical units of the window's own menu bar, 0 without one
-    void declare_main_menu(toolui::Ui& ui);   // that bar (menu_bar.h), into the shell's row for it
-    void track_main_menu();                   // its names for the autotest and the agents, after the build
+    void draw_main_menu();                   // the macOS system menu bar, kept up to date
+    float menu_bar_height() const;           // logical units of the window's own menu bar, 0 without one
+    void declare_main_menu(toolui::Ui& ui);  // that bar (menu_bar.h), into the shell's row for it
+    void track_main_menu();                  // its names for the autotest and the agents, after the build
     menu::BarState menuBar_;
     std::unique_ptr<NativeMenu> nativeMenu_;  // the macOS system menu bar; null = the window has its own bar
     bool nativeMenuChecked_ = false;          // nativeMenu_ is made on the first frame
@@ -693,7 +692,7 @@ public:
     void validate_now();     // File > Validate Project
     void take_screenshot();  // File > Save Screenshot
     void declare_status_bar();
-    bool route_event(const sapp_event& e);  // true: the running game may get it too
+    bool route_event(const sapp_event& e);                                   // true: the running game may get it too
     void at_track_node(const std::string& name, const std::string& nodeId);  // a node of the toolkit, by a legacy name
     // What a toolkit canvas draws: a rectangle of pixels inside the node `nodeId`.
     void at_track_rect(const std::string& name, const Rect& px, const std::string& nodeId, bool enabled = true);
@@ -851,7 +850,8 @@ public:
     // sharing mode, reached by a click in the consent dialog or Feedback Settings and by nothing else: no command, MCP tool or script.
     void feedback_share_tick();  // once per frame: the threads' results, then (each second) consent, queue, ask, flush
     bool declare_share_consent();  // the dialog that asks while the mode is unset
-    bool declare_send_window();  // the Send feedback dialog: every entry that would be sent, with its text and a checkbox
+    bool
+    declare_send_window();  // the Send feedback dialog: every entry that would be sent, with its text and a checkbox
     void send_window_row(ShareUi::SendRowUi& r, bool choosing);
     void settings_share_page(SettingsForm& form);  // Settings > Feedback
     bool share_refresh_status();                   // what it shows, read again; true when that changed
@@ -1740,7 +1740,7 @@ public:
     int sheetPreviewFrame_ = -1;
     // A file dragged over the view (files_panel.cpp): a prefab or a geometry cache is spawned where it is dropped.
     void viewport_drop(toolui::Ui& ui, const toolui::DropHover& over);
-    void project_files_changed();       // the editor wrote or deleted a file: the Files panel reads again
+    void project_files_changed();  // the editor wrote or deleted a file: the Files panel reads again
     // Hierarchy (hierarchy_panel.cpp) and Inspector (inspector_panel.cpp): hand editing. Every change is a command call
     // (scene.set_component, scene.set_parent, scene.spawn, scene.destroy...) through edit_command(), the Console's path.
     // A command with an inverse builder (undo_inverse.h) becomes one Command undo entry after it succeeded (one per `key`
@@ -1839,9 +1839,10 @@ public:
     void name_node(std::string name, toolui::NodeIndex node);
     void name_buttons(const toolui::DialogResult& dialog,
                       std::initializer_list<std::pair<std::string_view, std::string_view>> names);
-    std::vector<std::pair<std::string, std::string>> appNodes_;  // (name, node id) of what this build's dialogs declared
-    std::string dlgTab_ = "projects";                            // of the project window: games, projects, examples
-    toolui::VectorModel dlgRecentModel_;                         // its recent projects
+    std::vector<std::pair<std::string, std::string>>
+        appNodes_;                        // (name, node id) of what this build's dialogs declared
+    std::string dlgTab_ = "projects";     // of the project window: games, projects, examples
+    toolui::VectorModel dlgRecentModel_;  // its recent projects
     toolui::Selection dlgRecentSel_;
     std::shared_ptr<const toolui::MarkdownDoc> updateDoc_;  // the release notes, parsed once
     std::string updateDocOf_;
@@ -2205,7 +2206,7 @@ public:
     int stepPending_ = 0;
     TimebarModel timebar_;
     TimebarModel::Figures timebarFigures_;
-    double timebarFiguresAt_ = -1.0;  // time_ they were made at
+    double timebarFiguresAt_ = -1.0;             // time_ they were made at
     TimebarPrefs timebarPrefs_;                  // kept in the layout file
     std::vector<std::string> timebarSelected_;   // what was selected when Play started
     std::string timebarRename_, timebarForget_;  // the moment being renamed, or waiting for the second click
@@ -2693,7 +2694,7 @@ public:
         bool dirty = false;  // the text differs from the value: the user is editing it (or it did not parse)
     };
     std::map<std::string, JsonBox> inspJson_;  // Json fields, by field key
-    std::string inspEntity_;         // entity the inspector showed last frame (state resets when it changes)
+    std::string inspEntity_;                   // entity the inspector showed last frame (state resets when it changes)
     // Prefab instances (inspector_panel.cpp): `prefab.overrides` of the selected entity, asked again every second and
     // after every edit the Inspector makes. `inspOvRoot_` is the instance's root ("" = not part of an instance).
     Json inspOv_;
@@ -3014,10 +3015,8 @@ public:
     // at_track_node() and at_track_rect() after a build, only when the autotest runs.
     std::map<std::string, Vec2> atWidgets_;
     std::map<std::string, std::uint64_t> atWidgetFrame_;  // uiFrame_ when the widget was last recorded
-    std::map<std::string, bool>
-        atWidgetEnabled_;  // false when the widget was off
-    std::map<std::string, bool>
-        atWidgetShown_;  // false when the widget is scrolled out of what shows it
+    std::map<std::string, bool> atWidgetEnabled_;         // false when the widget was off
+    std::map<std::string, bool> atWidgetShown_;           // false when the widget is scrolled out of what shows it
     // Starts a measure of a still window (sections AU and FR): after half a second to settle, `seconds` pass on a clock;
     // the script goes on once no work on another thread is left, and atFramesDrawn_ - still->frames are the frames of
     // those seconds.

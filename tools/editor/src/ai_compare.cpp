@@ -163,8 +163,8 @@ void Editor::draw_ai_compare(Vec2 min, Vec2 size, bool hovered, bool focused) {
     const auto label = [&](std::string_view text, float left) {
         const Vec2 s = overlay_.text_size(text);
         const Vec2 at{left, min.y + unit * 0.5f};
-        overlay_.rect_filled({at.x - unit * 0.3f, at.y - unit * 0.15f}, {at.x + s.x + unit * 0.3f, at.y + s.y + unit * 0.15f},
-                             back, unit * 0.25f);
+        overlay_.rect_filled({at.x - unit * 0.3f, at.y - unit * 0.15f},
+                             {at.x + s.x + unit * 0.3f, at.y + s.y + unit * 0.15f}, back, unit * 0.25f);
         overlay_.text(at, ink, text);
     };
     label(ui.strings().resolve("editor.ai.changes.before"_k), min.x + unit * 0.8f);

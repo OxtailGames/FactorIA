@@ -821,7 +821,8 @@ bool Editor::declare_send_window() {
             if (r.review == ShareUi::SendReview::Queued) checking = true;
         }
     }
-    if (!s.sendMessage.empty()) name_node("send:message", dialog_line(ui, "message", toolui::literal_text(s.sendMessage)));
+    if (!s.sendMessage.empty())
+        name_node("send:message", dialog_line(ui, "message", toolui::literal_text(s.sendMessage)));
     if (s.sendPhase == ShareUi::SendPhase::Sending)
         dialog_line(ui, "sending", "editor.app.send.sending"_k, toolui::ColorRole::TextDim);
     const bool canSend = checkedCount > 0 && !checking;
@@ -892,10 +893,10 @@ void Editor::send_window_row(ShareUi::SendRowUi& r, bool choosing) {
         field("suggestion", "editor.app.send.suggestion"_k, r.row.fields.suggestion);
         field("workaround", "editor.app.send.workaround"_k, r.row.fields.workaround);
         if (!r.row.removed.empty())
-            dialog_line(ui, "removed",
-                        toolui::Text("editor.app.send.removed"_k,
-                                     Json::object({{"what", removals_text(r.row.removed)}})),
-                        toolui::ColorRole::TextDim);
+            dialog_line(
+                ui, "removed",
+                toolui::Text("editor.app.send.removed"_k, Json::object({{"what", removals_text(r.row.removed)}})),
+                toolui::ColorRole::TextDim);
     }
     if (!r.row.note.empty()) dialog_line(ui, "note", toolui::literal_text(r.row.note), toolui::ColorRole::TextDim);
     if (r.review == ShareUi::SendReview::Queued) {
@@ -908,10 +909,11 @@ void Editor::send_window_row(ShareUi::SendRowUi& r, bool choosing) {
         name_node("send:review:" + id, dialog_line(ui, "review", toolui::literal_text(r.reviewNote), ink));
     }
     if (!r.result.empty()) {
-        const toolui::ColorRole ink = r.resultKind == "sent" ? toolui::ColorRole::Ok
-                                      : r.resultKind == "queued" || r.resultKind == "waiting" || r.resultKind == "skipped"
-                                          ? toolui::ColorRole::Text
-                                          : toolui::ColorRole::Danger;
+        const toolui::ColorRole ink =
+            r.resultKind == "sent" ? toolui::ColorRole::Ok
+            : r.resultKind == "queued" || r.resultKind == "waiting" || r.resultKind == "skipped"
+                ? toolui::ColorRole::Text
+                : toolui::ColorRole::Danger;
         name_node("send:result:" + id, dialog_line(ui, "result", toolui::literal_text(r.result), ink));
     }
     ui.close();  // the entry

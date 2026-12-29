@@ -24,7 +24,6 @@
 #include "voxel_panel.h"
 #include "world_map_ui.h"
 
-
 #include <algorithm>
 #include <utility>
 
@@ -294,8 +293,7 @@ void Shell::sync(std::span<bool* const> flags) {
     }
 }
 
-void Shell::begin(int width, int height, float scale, float top,
-                  const std::function<void(toolui::Ui&)>& declareBar) {
+void Shell::begin(int width, int height, float scale, float top, const std::function<void(toolui::Ui&)>& declareBar) {
     frame_ = toolui::DrawSize{width, height, scale > 0.0f ? scale : 1.0f};
     stage_ = false;
     alone_ = kShellPanels;

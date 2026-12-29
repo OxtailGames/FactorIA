@@ -154,7 +154,8 @@ AgentAccess as_it_stands(AgentAccess access, const AgentHost& host, std::string_
 
 AgentAccess node_access(const AgentHost& host, const toolui::Node& node, std::string_view alias) {
     return as_it_stands(
-        agent_node_access(node.id, alias, pressable(node.role), node.decor.skin == toolui::Skin::Danger), host, node.id);
+        agent_node_access(node.id, alias, pressable(node.role), node.decor.skin == toolui::Skin::Danger), host,
+        node.id);
 }
 
 // A node, or an item a node shows, by its id.

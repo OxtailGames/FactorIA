@@ -335,8 +335,8 @@ void Editor::declare_timebar_mark_row(toolui::Ui& ui, const TimebarMark& m, std:
         const bool ok = press("ok", "editor.app.time.ok"_k, tag + "rename-ok");
         if (press("cancel", "editor.app.cancel"_k, tag + "rename-cancel")) timebarRename_.clear(), ui.invalidate();
         if ((typed.submitted || ok) && !timebarRename_.empty()) {
-            const CommandResult r = engine_->commands().call(
-                "play.rename", Json::object({{"name", m.name}, {"to", timebarRenameText_}}));
+            const CommandResult r =
+                engine_->commands().call("play.rename", Json::object({{"name", m.name}, {"to", timebarRenameText_}}));
             if (r.ok)
                 timebarRename_.clear();
             else
@@ -474,8 +474,8 @@ void Editor::declare_timebar_popup(toolui::Ui& ui, const std::string& anchor, bo
                 ui.invalidate();
             }
         };
-        number("seconds", "editor.app.time.seconds"_k, timebarPrefs_.seconds, kTimebarMinSeconds,
-               kTimebarMaxSeconds, "timebar:seconds");
+        number("seconds", "editor.app.time.seconds"_k, timebarPrefs_.seconds, kTimebarMinSeconds, kTimebarMaxSeconds,
+               "timebar:seconds");
         number("memory", "editor.app.time.memory"_k, timebarPrefs_.memoryMB, kTimebarMinMB, kTimebarMaxMB,
                "timebar:memory");
         const ProjectSettings::RewindSettings& own = engine_->project().rewind;
@@ -504,7 +504,8 @@ void Editor::declare_timebar(toolui::Ui& ui) {
     const bool compact = room > 0.0f && room < kCompactBelow;
     if (room <= 0.0f) ui.invalidate();  // the next build knows the room
     std::string anchor;
-    const auto opener = [&](std::string_view key, const toolui::Text& name, const toolui::Text& tip, const char* track) {
+    const auto opener = [&](std::string_view key, const toolui::Text& name, const toolui::Text& tip,
+                            const char* track) {
         toolui::ButtonProps props;
         props.name = name;
         props.tooltip = tip;
@@ -533,15 +534,14 @@ void Editor::declare_timebar(toolui::Ui& ui) {
         when.layout.width = kWhenWidth;
         when.layout.shrink = 0.0f;
         toolui::label(ui, "when", when);
-        opener("moments", "editor.app.time.moments"_k, "editor.app.time.momentsTip"_k,
-               "toolbar:timebar-moments");
+        opener("moments", "editor.app.time.moments"_k, "editor.app.time.momentsTip"_k, "toolbar:timebar-moments");
     }
     // While the toolbar has its own bar, the popup does not repeat it.
     if (timebarPopup_) declare_timebar_popup(ui, anchor, compact);
     if (!timebarMenu_.empty()) {
         const std::vector<TimebarMark>& marks = timebar_.marks();
-        const auto it = std::find_if(marks.begin(), marks.end(),
-                                     [this](const TimebarMark& m) { return m.name == timebarMenu_; });
+        const auto it =
+            std::find_if(marks.begin(), marks.end(), [this](const TimebarMark& m) { return m.name == timebarMenu_; });
         if (it == marks.end() && timebarRename_.empty()) {
             timebarMenu_.clear();
         } else if (it != marks.end()) {

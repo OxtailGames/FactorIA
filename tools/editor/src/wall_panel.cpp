@@ -181,8 +181,8 @@ void Editor::declare_wall_tab() {
             picture->images.push_back(image);
         } else {
             generated = generated_tile(e.name);
-            picture->under.push_back({Rect{0.0f, 0.0f, w, h}, Color::rgba8(generated.r, generated.g, generated.b),
-                                      3.0f * scale});
+            picture->under.push_back(
+                {Rect{0.0f, 0.0f, w, h}, Color::rgba8(generated.r, generated.g, generated.b), 3.0f * scale});
         }
         if (pressed.hovered)
             for (const Rect& edge : {Rect{0.0f, 0.0f, w, scale}, Rect{0.0f, h - scale, w, scale},
@@ -217,8 +217,8 @@ void Editor::declare_wall_tab() {
         toolui::label(ui, "name", name);
         open_row(ui, "foot");
         toolui::LabelProps age;
-        age.text = isOpen ? toolui::Text("editor.app.wall.openNow"_k)
-                          : toolui::literal_text(wall_age_text(now, e.lastOpened));
+        age.text =
+            isOpen ? toolui::Text("editor.app.wall.openNow"_k) : toolui::literal_text(wall_age_text(now, e.lastOpened));
         age.dim = true;
         age.layout.grow = 1.0f;
         toolui::label(ui, "age", age);

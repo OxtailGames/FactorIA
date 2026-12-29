@@ -49,7 +49,7 @@ struct TimebarRequest {
 class TimebarModel {
 public:
     struct Figures {
-        std::string reach;                                          // reach_text()
+        std::string reach;                                         // reach_text()
         std::vector<std::pair<std::string, std::string>> moments;  // name and when() of each mark
     };
     // A new play session: nothing asked, nothing edited.

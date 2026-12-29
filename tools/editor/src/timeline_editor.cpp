@@ -454,7 +454,8 @@ void Editor::track_timeline() {
         atWidgetFrame_[name] = uiFrame_;
         atWidgetEnabled_[name] = tracks->enabled;
         atWidgetShown_[name] = shown;
-        agent_record(name, Vec2{at.x - 4, at.y - 4}, Vec2{at.x + 4, at.y + 4}, tracks->enabled, shown, panel.tracks_id());
+        agent_record(name, Vec2{at.x - 4, at.y - 4}, Vec2{at.x + 4, at.y + 4}, tracks->enabled, shown,
+                     panel.tracks_id());
         ++recorded;
     };
     if (const auto ruler = panel.time_px(ui, 0.0, -1)) put("tl:ruler", Vec2{(left + area.x + area.w) * 0.5f, ruler->y});

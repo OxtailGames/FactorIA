@@ -1813,7 +1813,8 @@ void Editor::on_frame(double dt) {
         if (play_ == PlayState::Edit) {
             cells_.refresh(world());
             cells_.update(world(),
-                          sceneInput_.down[0] || (shell_ && shell_->ui().pointer_down()));  // a drag is checked when the button is up
+                          sceneInput_.down[0] ||
+                              (shell_ && shell_->ui().pointer_down()));  // a drag is checked when the button is up
         }
         ai_drain_events();
         console_poll_device();
@@ -2391,9 +2392,7 @@ bool Editor::ai_blocks_play() {
     return true;
 }
 
-bool Editor::typing() const {
-    return shell_ && shell_->ui().text_input().wanted;
-}
+bool Editor::typing() const { return shell_ && shell_->ui().text_input().wanted; }
 
 void Editor::play() {
     if (!engine_ || play_ == PlayState::Playing) return;
@@ -2957,7 +2956,7 @@ void Editor::build_ui(int width, int height) {
             declare_inspector_dialogs();
         }
         declare_project_dialog();  // nothing while it is closed; also over the game
-        declare_recipe_notice();  // over the game too: a saved source is noticed while playing full-window
+        declare_recipe_notice();   // over the game too: a saved source is noticed while playing full-window
         declare_ai_revert_dialog();
         declare_review_pick_dialog();
         declare_settings_dialogs();

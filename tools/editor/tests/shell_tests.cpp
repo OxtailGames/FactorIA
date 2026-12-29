@@ -469,7 +469,8 @@ TEST_CASE("the editor's panels: closing a dialog leaves the tab it opened over t
             shell.declare_dock();
             if (std::exchange(open, false)) {
                 ask = true;
-                shell.show_window("Help");  // as the editor does it: the question opens in the frame that asks for the tab
+                shell.show_window(
+                    "Help");  // as the editor does it: the question opens in the frame that asks for the tab
             }
             if (ask) {
                 toolui::NodeDesc dialog;

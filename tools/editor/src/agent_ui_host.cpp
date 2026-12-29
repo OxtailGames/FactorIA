@@ -143,7 +143,8 @@ bool Editor::agent_wants_scroll(const std::string& name) const { return agent_ &
 
 void Editor::agent_replaces(const std::string& alias, bool replaces) {
     if (!replaces || !agent_listening()) return;
-    if (const auto it = agent_->aliases.find(alias); it != agent_->aliases.end()) agent_->replacing[it->second] = uiFrame_;
+    if (const auto it = agent_->aliases.find(alias); it != agent_->aliases.end())
+        agent_->replacing[it->second] = uiFrame_;
 }
 
 void Editor::agent_record(const std::string& name, Vec2 min, Vec2 max, bool enabled, bool shown,

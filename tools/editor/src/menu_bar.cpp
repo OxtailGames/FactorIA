@@ -70,7 +70,8 @@ void declare_menu_bar(toolui::Ui& ui, MainMenu& menu, BarState& state) {
             bool wants = response.clicked();
             bool keyboard = wants && ui.focus_visible();
             for (const toolui::FieldInput& input : response.input)
-                if (input.kind == toolui::FieldInput::Kind::Key && input.key == toolui::UiKey::Down && input.modifiers == 0)
+                if (input.kind == toolui::FieldInput::Kind::Key && input.key == toolui::UiKey::Down &&
+                    input.modifiers == 0)
                     wants = keyboard = true;
             if (wants && enabled && state.open != key) {
                 // Opened from the keyboard it goes back to the button, opened with the pointer to where it was.
