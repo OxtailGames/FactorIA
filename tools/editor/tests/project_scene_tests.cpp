@@ -757,6 +757,63 @@ TEST_CASE("project scene: the cost of the scene view with no project file") {
     CHECK(median_of(turning) < 200.0);  // far above what it takes: a safety net, not the budget
 }
 
+TEST_CASE("project scene: the cost of 1,000 shapes, of a drag of a handle and of rest") {
+    const char* kMany = R"js(export default {
+  for: "Light",
+  draw(ctx) {
+    const out = [{ kind: "handle", id: "range", at: [ctx.values.range, 0, 0], axis: "x", on: "move" }];
+    for (let i = 0; i < 900; i++) out.push({ kind: "line", from: [i % 30 / 10, 0, i / 300], to: [i % 30 / 10, 1, i / 300] });
+    for (let i = 0; i < 100; i++) out.push({ kind: "circle", at: [0, i / 50, 0], radius: 2 });
+    return out;
+  },
+  on: { move(drag, ctx) { ctx.set("range", Math.abs(drag.local[0]), { id: drag.of }); } },
+};
+)js";
+    SceneRig rig(200, {{"tools/scene/many.js", kMany}}, true, kLamp);
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    REQUIRE(rig.scene().drawing("scene/many"));
+    CHECK(rig.scene().drawing("scene/many")->shapes == 1001);
+
+    const int asked = rig.scene().resolves(), painted = rig.scene().pictures();
+    std::vector<double> turning, still, dragging;
+    for (int i = 0; i < 120; ++i) {
+        rig.orbit(1.0f);
+        turning.push_back(rig.frame());
+    }
+    CHECK(rig.scene().resolves() == asked);  // a camera that moves reads no list again
+    CHECK(rig.scene().pictures() >= painted + 120);
+    rig.look_at_lamp();
+    for (int i = 0; i < 120; ++i) still.push_back(rig.frame());
+    const char* owner = rig.ed->wakes_.next().second;
+    CHECK_MESSAGE((!owner || std::string(owner) == "files"), "frame asked for at rest by: " << owner);
+
+    const Vec2 at = rig.middle("/handle:many:range@lamp");
+    rig.press(at);
+    REQUIRE(rig.scene().holding());
+    // A move of the pointer: all the main thread does until the value is written and drawn again.
+    for (int i = 1; i <= 40; ++i) {
+        rig.send(InputEvent::move(at.x + float(i), at.y));
+        double spent = rig.frame();
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (!rig.ed->projectWindows_->idle() && std::chrono::steady_clock::now() < end) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            spent += rig.frame();
+        }
+        spent += rig.frame();
+        dragging.push_back(spent);
+    }
+    CHECK(rig.range() > 3.0f);
+    CHECK(rig.scene().resolves() > asked);
+    rig.release(at);
+    MESSAGE("1,000 shapes: a frame while orbiting " << median_of(turning) << " ms, a still one " << median_of(still)
+                                                     << " ms, a move of a dragged handle in all its frames "
+                                                     << median_of(dragging) << " ms");
+    CHECK(median_of(turning) < 200.0);  // safety nets
+    CHECK(median_of(dragging) < 200.0);
+}
+
 TEST_CASE("project scene: the examples of docs/EXTENDING_EDITOR.md do what they say") {
     std::ifstream in(fs::path_from_utf8(FA_REPO_ROOT "/docs/EXTENDING_EDITOR.md"), std::ios::binary);
     std::string doc{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
