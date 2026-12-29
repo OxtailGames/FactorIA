@@ -432,10 +432,10 @@ struct InspectorPanel final : InspectorViewHost, ControlSurface {
             }
             if (batch) {
                 if (params) {  // the whole value each entity ends with, so later writes of the drag replace it
-                    Json whole = values_of(id, component, field);
-                    if (!whole.is_object()) whole = Json::object();
-                    whole.merge_patch(value);
-                    next = std::move(whole);
+                    Json full = values_of(id, component, field);
+                    if (!full.is_object()) full = Json::object();
+                    full.merge_patch(value);
+                    next = std::move(full);
                 }
                 list.push_back(Json::object({{"id", id}, {"fields", Json::object({{field, std::move(next)}})}}));
                 continue;
@@ -514,11 +514,11 @@ struct InspectorPanel final : InspectorViewHost, ControlSurface {
         end_gesture();
     }
 
-    std::string control_write_to(const std::vector<std::string>& ids, const std::string& key,
+    std::string control_write_to(const std::vector<std::string>& entities, const std::string& key,
                                  const std::string& component, const std::string& field, const std::string& prop,
                                  const Json& value) override {
         std::string err;
-        for (const std::string& id : ids) {
+        for (const std::string& id : entities) {
             const Json now = values_of(id, component, field);
             if (now.is_null()) continue;  // the entity, or its component, is gone
             Json next = value;
