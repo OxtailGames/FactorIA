@@ -1884,6 +1884,7 @@ render::PvCounters RendererTestAccess::probe_volume_counters(const Renderer& r) 
 render::AssetVirtual* RendererTestAccess::virtual_textures(Renderer& r) {
     return r.impl_ && r.impl_->assets ? &r.impl_->assets->virtual_textures() : nullptr;
 }
+render::Assets* RendererTestAccess::assets(Renderer& r) { return r.impl_ ? r.impl_->assets.get() : nullptr; }
 bool RendererTestAccess::eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward) {
     if (!r.impl_ || !r.impl_->stereoFrame || eye < 0 || eye > 1) return false;
     const CameraInfo& c = r.impl_->stereoFrame->eyes[std::size_t(eye)];
@@ -3070,8 +3071,6 @@ void Renderer::Impl::render(World& world, float dt) {
             off = "stereo";
         else if (debugView != DebugView::None && !is_cluster_view(debugView))
             off = "render debug view";
-        else if (world.settings().shadowMethod == ShadowMethod::Virtual)
-            off = "virtual shadow maps";
         else if (masked)
             off = "a camera with a tag mask or a studio camera";
         if (gpuDriven && !off && !gpuScene.prepare(gpu)) off = "the culling shader or a buffer could not be made";

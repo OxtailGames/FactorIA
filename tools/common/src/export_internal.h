@@ -649,8 +649,8 @@ Result<void> convert_shaders(ExportAssets& ea);
 Result<void> convert_textures(ExportAssets& ea);
 // Quantisation and meshopt compression of the glTF models by export.meshes and their import settings (export_meshes.cpp).
 Result<void> convert_meshes(ExportAssets& ea);
-// With render.meshClusters, on desktop: the .fclu of every shipped model that can have one, packed as <model>.fclu
-// (export_clusters.cpp).
+// The .fclu of the shipped models, packed as <model>.fclu: on desktop with render.meshClusters every model that can have
+// one, else those a collider cuts its mesh from (export_clusters.cpp).
 Result<void> convert_clusters(ExportAssets& ea);
 // Audio conversion and loudness by the import settings (export_audio.cpp).
 Result<void> convert_audio(ExportAssets& ea);

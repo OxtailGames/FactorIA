@@ -19,7 +19,7 @@ namespace {
 
 constexpr std::uint32_t kCtrlWords = 4 + kClusterMaxParts;  // runs, clusters tested, triangles, unused, one a part
 // All the lists of chosen clusters of one camera together; past it every list gets less room.
-constexpr std::uint64_t kListEntries = 4u << 20, kRunEntries = 4u << 20;
+constexpr std::uint64_t kRunEntries = 4u << 20;
 
 }  // namespace
 
@@ -145,7 +145,7 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
             {std::min<std::uint64_t>(cut.listMost, listCap_), std::uint32_t(cut.model->parts.size()), !cut.shadow});
         runWants.push_back({std::min<std::uint64_t>(cut.runsMost, listCap_), 1, !cut.shadow});
     }
-    const std::vector<std::uint32_t> listShare = share_lists(listWants, kListEntries);
+    const std::vector<std::uint32_t> listShare = share_lists(listWants, kClusterListEntries);
     const std::vector<std::uint32_t> runShare = share_lists(runWants, kRunEntries);
     std::uint32_t lists = 0, runs = 0, draws = 0, index = 0;
     for (ClusterCut& cut : cuts) {
@@ -162,6 +162,8 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
         ++index;
     }
     // The wants of each model, after the counters: one word a page of its file, whatever view writes it.
+    const std::vector<Wants> before = std::move(wants_);
+    const std::uint32_t ctrlBefore = ctrl_.buffer.id;
     wants_.clear();
     std::uint32_t words = index * kCtrlWords;
     for (ClusterCut& cut : cuts) {
@@ -206,8 +208,14 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
     layout.push_back(ctrl_.buffer.id);
     laidOut_ = std::move(layout);
     zero_.assign(ctrlWords_, 0);
-    const ClusterSegment whole{0, 0, ctrlBytes};
-    return zero_.empty() || copy(zero_.data(), ctrlBytes, ctrl_.buffer, std::span<const ClusterSegment>(&whole, 1));
+    // Wants that nothing has read yet stay: only the counters in front of them start again.
+    const bool keep = gathered_ && ctrl_.buffer.id == ctrlBefore && before.size() == wants_.size() &&
+                      std::equal(before.begin(), before.end(), wants_.begin(), [](const Wants& a, const Wants& b) {
+                          return a.serial == b.serial && a.base == b.base && a.pages == b.pages;
+                      });
+    gathered_ = later_ && !wants_.empty();
+    const ClusterSegment whole{0, 0, keep ? std::size_t(index) * kCtrlWords * 4 : ctrlBytes};
+    return zero_.empty() || copy(zero_.data(), whole.size, ctrl_.buffer, std::span<const ClusterSegment>(&whole, 1));
 }
 
 void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vector<ClusterCut>& cuts, std::size_t first,
@@ -327,6 +335,27 @@ bool ClusterPasses::unread() const {
     return takenStamp_ != stamp_ || (rescaled_ && rescales_ <= kReadPatience);
 }
 
+void ClusterPasses::later_wants(Gpu& gpu, const WantSink& wants, bool canRead) {
+    gpu::Device& device = gpu.device();
+    std::vector<std::uint8_t> bytes;
+    if (reading_ && device.poll_buffer_read(ticket_, bytes, false)) {
+        device.release_buffer_read(ticket_);
+        reading_ = false;
+        give(readWants_, bytes, wants);
+    }
+    if (!gathered_ || reading_) return;
+    if (!canRead) {
+        gathered_ = false;
+        return;
+    }
+    auto ticket = device.request_buffer_read(ctrl_.buffer, 0, ctrlWords_ * 4);
+    if (!ticket) return;
+    ticket_ = ticket.value();
+    reading_ = true;
+    gathered_ = false;
+    readWants_ = wants_;
+}
+
 void ClusterPasses::read_wants_now(Gpu& gpu, const WantSink& wants) const {
     if (wants_.empty()) return;
     std::vector<std::uint8_t> bytes;
@@ -413,7 +442,7 @@ void ClusterPasses::destroy(Gpu& gpu) {
     if (reading_) device.release_buffer_read(ticket_);
     laidOut_.clear();
     readAt_.clear();
-    reading_ = false;
+    reading_ = gathered_ = false;
     stamp_ = askedStamp_ = takenStamp_ = 0;
     rested_ = false;
     for (Store* s : {&ctrl_, &runs_, &list_, &draws_, &dispatch_}) {

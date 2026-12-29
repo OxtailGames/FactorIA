@@ -428,6 +428,10 @@ public:
         importLimits_ = limits;
         ++importLimitsGeneration_;
     }
+    // True in an exported game (the player), set by the runtime: its files are the ones the export packed, so nothing is
+    // made from a source file there (Collider3D.meshError reads the packed cluster file).
+    bool exported_game() const { return exportedGame_; }
+    void set_exported_game(bool exported) { exportedGame_ = exported; }
     // Render interpolation (interpolation.h): the project default, the records of the interpolated entities and the poses
     // drawn_matrix blends this frame. clear() forgets the records and keeps the settings.
     InterpState& interp() { return interp_; }
@@ -632,6 +636,7 @@ private:
     std::vector<Entity> boneTargets_;
     ImportLimits importLimits_;
     std::uint64_t importLimitsGeneration_ = 0;
+    bool exportedGame_ = false;
     EdgeInsets safeInsets_;
     float uiScale_ = 1.0f;
     UiTooltipSettings tooltipSettings_;

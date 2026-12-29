@@ -95,12 +95,7 @@ float ray_cut_error(const clusters::FileInfo& info, std::uint64_t budget, float 
 }
 
 std::vector<std::uint32_t> ray_cut(const clusters::FileInfo& info, float error) {
-    std::vector<std::uint32_t> out;
-    for (std::size_t i = 0; i < info.clusters.size(); ++i) {
-        const auto [own, replaced] = cut_range(info, info.clusters[i]);
-        if (own <= error && replaced > error) out.push_back(std::uint32_t(i));
-    }
-    return out;
+    return clusters::cut_at(info, error);
 }
 
 RayProxies::RayProxies() = default;

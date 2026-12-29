@@ -149,22 +149,24 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
         gather_glows(*assets, opaque, fr.cam.position, fr.linear, in.glows);
         gather_glows(*assets, blended, fr.cam.position, fr.linear, in.glows);
         // The records of the GPU scene that glow, as the items they would have been.
-        std::vector<MeshItem> glowing;
-        // Asked of the groups first: a scene where nothing glows has no record to read.
-        bool some = false;
-        if (rayRecords)
+        if (rayRecords && rayRecords->version != glowRecordsVersion) {
+            glowRecordsVersion = rayRecords->version;
+            glowRecords.clear();
+            // Asked of the groups first: a scene where nothing glows has no record to read.
+            bool some = false;
             for (const std::uint32_t g : rayRecords->used)
                 some = some || rayRecords->groups[g].mr->emissiveStrength > 0.0f;
-        if (some)
-            for (const render::GpuRayRecord& r : rayRecords->records) {
-                const MeshItem& group = rayRecords->groups[r.group];
-                if (!(group.mr->emissiveStrength > 0.0f)) continue;
-                MeshItem& mi = glowing.emplace_back(group);
-                mi.model = *r.model;
-                mi.mr = r.mr;
-                mi.entity = r.entity;
-            }
-        gather_glows(*assets, glowing, fr.cam.position, fr.linear, in.glows);
+            if (some)
+                for (const render::GpuRayRecord& r : rayRecords->records) {
+                    const MeshItem& group = rayRecords->groups[r.group];
+                    if (!(group.mr->emissiveStrength > 0.0f)) continue;
+                    MeshItem& mi = glowRecords.emplace_back(group);
+                    mi.model = *r.model;
+                    mi.mr = r.mr;
+                    mi.entity = r.entity;
+                }
+        }
+        if (rayRecords) gather_glows(*assets, glowRecords, fr.cam.position, fr.linear, in.glows);
     }
     gridOrigin = world.origin();
     gridCamera = fr.cam.position;

@@ -411,6 +411,17 @@ Result<std::vector<std::uint8_t>> write_cluster_file(const Built& b, const Key& 
     return std::move(out.bytes);
 }
 
+std::vector<std::uint32_t> cut_at(const FileInfo& info, float error) {
+    std::vector<std::uint32_t> out;
+    for (std::size_t i = 0; i < info.clusters.size(); ++i) {
+        const Cluster& c = info.clusters[i];
+        const float own = c.group >= 0 ? info.groups[std::size_t(c.group)].error : 0.0f;
+        if (own <= error && (c.parent < 0 || info.groups[std::size_t(c.parent)].error > error))
+            out.push_back(std::uint32_t(i));
+    }
+    return out;
+}
+
 Result<FileInfo> read_cluster_info(const Reader& read, std::uint64_t fileBytes, std::string_view name) {
     if (fileBytes < kHeaderBytes) return damaged(name, std::format("{} bytes are less than a header", fileBytes));
     auto head = read(0, kHeaderBytes);

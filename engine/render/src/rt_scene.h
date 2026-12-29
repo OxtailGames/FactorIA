@@ -161,7 +161,9 @@ public:
     // `gpu`: the meshes the GPU scene holds instead of a list, opaque all of them; the instances of a group are made once
     // and copied for each of its records. A frame whose records and items say what the last one's did reads no record:
     // its instances and its TLAS stay (not while something is skinned, a custom material is traced, or over the cap,
-    // which the camera decides).
+    // which the camera decides). When only the lists change (a skinned character among still meshes) the records' items
+    // and their instances are kept too, and the lists' alone are made again, unless a record is skinned or has a custom
+    // material, or the whole does not fit the cap.
     void collect(const std::vector<MeshItem>& opaque, const std::vector<MeshItem>& blended, const Vec3& camera,
                  bool linear, const GpuRayScene* gpu = nullptr);
     std::uint64_t records_walked() const { return walked_; }  // by every collect() so far (tests)
@@ -178,7 +180,9 @@ public:
     // The items of the last collect() that can be in the TLAS (the kinds the scene leaves out, a mesh with no triangle and the ones over the cap are
     // not counted). Known at plan time, while the TLAS is built later in the graph: 0 means this frame's TLAS will have no instance.
     // A job planned before the main camera's collect() of this frame gets the last collect()'s count (the scene of the frame before), never 0.
-    std::uint32_t traceable_items() const { return collected_ ? std::uint32_t(items_.size()) : lastTraceable_; }
+    std::uint32_t traceable_items() const {
+        return collected_ ? std::uint32_t(items_.size() + recordItems_.size()) : lastTraceable_;
+    }
     // The frame graph pass: records on `list` (outside any pass). Does nothing without instances.
     void record(gpu::CommandList& list);
     void forget(const MeshAsset* mesh);
@@ -215,7 +219,7 @@ public:
     // M125: what hits can read (rt_surfaces.h): the surface records and the geometry buffer beside the records above, for a
     // kernel that shades with the surface's own data. Off by default; while off there is no buffer and no copy.
     void set_surfaces(bool on) {
-        if (on != wantSurfaces_) settled_ = false;
+        if (on != wantSurfaces_) settled_ = false, front_ = 0;
         wantSurfaces_ = on;
         surfaces_.configure(device_, on);
     }
@@ -231,6 +235,7 @@ public:
     void set_surface_budget_for_test(std::uint64_t bytes) {
         surfaces_.set_budget_for_test(bytes);
         settled_ = false;
+        front_ = 0;
     }
     std::uint64_t content_hash() const { return contentHash_; }
 
@@ -381,7 +386,10 @@ private:
     };
 
     void plan_custom();
-    void write_custom_rows(gpu::CommandList& list, const std::vector<const Item*>& kept);
+    void write_custom_rows(gpu::CommandList& list, const std::vector<const Item*>& kept, std::uint32_t first);
+    void resolve_blas(std::vector<Item>& items);
+    static void proxy_stats(const std::vector<Item>& items, std::uint32_t& instances, float& error);
+    void invalidate_records();
     void release_custom_rows();
     std::uint32_t blas_for(const MeshAsset& mesh, std::size_t part, const std::string& key, bool& failed);
     // The skinned instances (rt_scene_skin.cpp).
@@ -488,6 +496,17 @@ private:
     std::vector<Reading> reading_;  // the BLASes the ticket (or the next synchronous read) answers
     // The frame.
     std::vector<Item> items_;
+    // The items of the GPU scene's records while they are kept apart (collect): items_ then holds the lists' alone.
+    // record_frame() keeps their instances at the front of the TLAS and of the record buffers, whatever the lists do.
+    std::vector<Item> recordItems_;
+    struct RecordStats {  // what reading them added to the counts of the frame
+        std::uint32_t candidates = 0, untracedCasters = 0, skippedUntraceable = 0, proxyInstances = 0;
+        float proxyError = 0.0f;
+    } recordStats_;
+    std::uint64_t recordsKey_ = 0, recordsGlowKey_ = 0, frontHash_ = 0;
+    std::size_t front_ = 0;  // recordItems_.size() when the last record_frame() left every one of them written, else 0
+    std::vector<std::uint32_t> frontBlas_;  // their BLAS ids, sorted and unique
+    std::vector<gpu::AccelInstance> instances_;
     struct VolumeBox {
         Mat4 toLocal;
         Vec3 lo, hi;  // the mesh's box, in its own space

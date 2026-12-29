@@ -167,6 +167,8 @@ void RtScene::free_blas(std::uint32_t id) {
         blas_.erase(it);
         return;
     }
+    front_ = 0;  // the instances kept may name it
+    recordsKey_ = 0;
     if (b.slot >= 0 && b.state == State::Queried)
         freeSlots_.push_back(b.slot);  // a Reading one frees its slot when the answer comes
     retire_blas(b.structure);
@@ -229,6 +231,7 @@ void RtScene::set_ray_detail(float share, bool wholeNow, const ImportLimits& lim
 
 void RtScene::forget(const MeshAsset* mesh) {
     settled_ = still_ = false;
+    invalidate_records();  // they point at meshes
     if (!device_) return;
     drop_proxy(mesh);
     std::vector<std::uint32_t>
@@ -284,6 +287,8 @@ void RtScene::release() {
     freeSlots_.clear();
     reading_.clear();
     items_.clear();
+    invalidate_records();
+    instances_.clear();
     lastTraceable_ = 0;
     frame_.clear();
     previous_.clear();
@@ -311,6 +316,7 @@ void RtScene::release() {
 
 void RtScene::shift(const Vec3& offset) {
     settled_ = still_ = false;
+    invalidate_records();
     // The records of the frame before are world positions (the temporal effects of later packages reproject from them): the entity moved
     // with the world, so each is `offset` closer to the origin.
     for (RtInstanceRecord& r : previous_) {
@@ -442,6 +448,7 @@ void RtScene::begin_frame(bool headless, const std::function<void()>& commit) {
         Blas& b = it->second;
         retire_blas(b.structure);
         b.structure = b.compact;
+        front_ = 0;  // the instances kept name the one retired
         b.compact = {};
         b.size = b.compactedSize;
         b.state = State::Built;
@@ -508,6 +515,97 @@ bool RtScene::inside_volume(const Vec3& p) const {
             return true;
     }
     return false;
+}
+
+// The BLASes of the instances that stay (an item the cap left out makes none): made on first sight, made again when the
+// geometry of the asset changed (the old ones are retired, not destroyed: a TLAS of a frame in flight names them).
+void RtScene::resolve_blas(std::vector<Item>& items) {
+    std::size_t out = 0;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        Item& it = items[i];
+        const MeshAsset& mesh = *it.mesh;
+        MeshEntry& e = meshes_[it.mesh];
+        if (e.checkedFrame != frameCounter_ || e.blas.size() != mesh.parts.size()) {
+            e.checkedFrame = frameCounter_;
+            const std::uint64_t sig = mesh_signature(mesh);
+            if (e.blas.size() != mesh.parts.size() || e.version != mesh.geometryVersion || e.signature != sig) {
+                free_mesh_entry(e);
+                e.version = mesh.geometryVersion;
+                e.signature = sig;
+                e.blas.assign(mesh.parts.size(), 0);
+                e.untraceable.assign(mesh.parts.size(), 0);
+            }
+        }
+        const SubMesh& part = mesh.parts[it.part];
+        if (it.skinned && !it.joints && it.morph >= 0) {
+            // A morph-only part whose delta buffer cannot be had (the budget, the GPU's storage range, a failed buffer) would be skinned every
+            // frame into a copy of the base shape: it takes the static BLAS instead.
+            // (A part whose source views cannot be made is left to plan_skin, which says so.)
+            if (skin_sources(e, mesh, it.part) && !morph_source(e, mesh, it.part)) {
+                it.skinned = false;
+                it.morph = -1;
+                it.morphGrow = 0.0f;
+                it.record.flags &= ~kRtFlagSkinned;
+            }
+        }
+        if (it.skinned) {  // its BLAS is the instance's own (prepare_skinned); a static one only if an item draws the part unskinned
+            if (out != i) items[out] = std::move(items[i]);
+            ++out;
+            continue;
+        }
+        std::uint32_t& id = e.blas[it.part];
+        if (!id && !e.untraceable[it.part]) {
+            bool bad = false;
+            id = blas_for(mesh, it.part, mesh.key, bad);
+            e.untraceable[it.part] = bad ? 1 : 0;
+        }
+        // The weights went back to 0 and the static BLAS is not built yet: the part keeps its own BLAS (skinned to the base shape) for the
+        // frames until it is, instead of leaving the TLAS.
+        if (id && part.morph && !skinned_.empty() && std::uint32_t(part.vertexCount) <= kRtSkinMaxPartVertices) {
+            const auto own = skinned_.find(SkinKey{it.entity, &mesh, it.part});
+            const auto st = blas_.find(id);
+            if (own != skinned_.end() && st != blas_.end() && st->second.state == State::Pending) {
+                it.skinned = true;
+                it.joints = false;
+                it.morph = -1;
+                it.morphGrow = 0.0f;
+                it.morphMaxDelta = part.morphMaxDelta;
+                it.vertexCount = std::uint32_t(part.vertexCount);
+                it.record.flags |= kRtFlagSkinned;
+                if (out != i) items[out] = std::move(items[i]);
+                ++out;
+                continue;
+            }
+        }
+        if (!id) {
+            ++stats_.skippedUntraceable;
+            if (it.instance.mask & kRtMaskAnyCaster) ++stats_.untracedCasters;
+            continue;
+        }
+        it.blasId = id;
+        it.record.blasId = id;
+        if (out != i) items[out] = std::move(items[i]);
+        ++out;
+    }
+    items.resize(out);
+}
+
+void RtScene::proxy_stats(const std::vector<Item>& items, std::uint32_t& instances, float& error) {
+    for (const Item& it : items) {
+        if (!(it.cutError > 0.0f)) continue;
+        ++instances;
+        const float* t = it.instance.transform;  // row-major 3x4: its columns are the scaled axes
+        float scale = 0.0f;
+        for (int c = 0; c < 3; ++c)
+            scale = std::max(scale, std::sqrt(t[c] * t[c] + t[4 + c] * t[4 + c] + t[8 + c] * t[8 + c]));
+        error = std::max(error, it.cutError * scale);
+    }
+}
+
+void RtScene::invalidate_records() {
+    recordItems_.clear();
+    recordsKey_ = recordsGlowKey_ = 0;
+    front_ = 0;
 }
 
 void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<MeshItem>& blended, const Vec3& camera,
@@ -801,9 +899,9 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
         stats_.untracedCasters = untraced;
         stats_.skippedUntraceable = untraceable;
     };
-    // What the frame is made of, without a record: the items of the lists, what each group is stamped as (the version
-    // of the list speaks for the records) and the settings.
-    std::uint64_t key = 0, counts = 0;
+    // What the frame is made of, without reading a record: the items of the lists, what each group is stamped as (the
+    // version of the list speaks for the records) and the settings.
+    std::uint64_t key = 0, recordsKey = 0, counts = 0;
     const auto mix = [](std::uint64_t& h, const void* data, std::size_t size) {
         const auto* p = static_cast<const unsigned char*>(data);
         for (std::size_t i = 0; i < size; ++i) h = (h ^ p[i]) * 0x100000001B3ull;
@@ -825,10 +923,13 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
         mix_of(h, it.record);
         mix_of(h, it.surface);
     };
-    const std::size_t listed = fresh_.size();  // the items of the lists; the records' go behind them
-    const auto frame_key = [&] {
-        std::uint64_t h = counts;
-        for (std::size_t i = 0; i < listed; ++i) mix_item(h, fresh_[i]);
+    const std::size_t listed = fresh_.size();  // the items of the lists
+    const auto records_key = [&] {
+        std::uint64_t h = 0xCBF29CE484222325ull;
+        mix_of(h, gpu->version);
+        mix_of(h, std::uint32_t(linear) | std::uint32_t(tintShadows_) << 1 | std::uint32_t(surfaces_.enabled()) << 2 |
+                      std::uint32_t(trackChanges_) << 3);
+        mix_of(h, cap_);
         const auto stamped = [&](const Stamp& s) {
             mix_of(h, s.untraced);
             mix_of(h, s.untraceable);
@@ -839,20 +940,24 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
         for (const std::uint32_t g : wholeGroups_) stamped(made[g].whole);
         return h ? h : 1;
     };
+    const auto frame_key = [&] {
+        std::uint64_t h = counts;
+        mix_of(h, recordsKey);
+        for (std::size_t i = 0; i < listed; ++i) mix_item(h, fresh_[i]);
+        return h ? h : 1;
+    };
     if (!records.empty()) {
         for (const std::uint32_t g : gpu->used) stamp(made[g].cut, groups[g], Detail::Cut);
         std::erase_if(wholeGroups_,
                       [&](std::uint32_t g) { return !std::binary_search(gpu->used.begin(), gpu->used.end(), g); });
         for (const std::uint32_t g : wholeGroups_) stamp(made[g].whole, groups[g], Detail::Whole);
         counts = 0xCBF29CE484222325ull;
-        mix_of(counts, gpu->version);
-        mix_of(counts, std::uint32_t(linear) | std::uint32_t(tintShadows_) << 1 |
-                           std::uint32_t(surfaces_.enabled()) << 2 | std::uint32_t(trackChanges_) << 3);
         for (const std::uint32_t v :
-             {cap_, stats_.candidates, stats_.skippedSkinned, stats_.skippedImpostor, stats_.skippedTerrain,
+             {stats_.candidates, stats_.skippedSkinned, stats_.skippedImpostor, stats_.skippedTerrain,
               stats_.skippedFading, stats_.skippedBaked, stats_.skippedGpuDriven, stats_.skippedUntraceable,
               stats_.untracedCasters, stats_.tintCasters, stats_.tintVolumes, stats_.solidGlass})
             mix_of(counts, v);
+        recordsKey = records_key();
         key = frame_key();
         if (settled_ && key == stillKey_) {
             // The frame before's instances, TLAS and counts stay.
@@ -868,45 +973,67 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
         }
     }
     settled_ = false;
-    fresh_.reserve(listed + records.size());
+    // The records' items are kept apart from the lists' while none of them changes by itself, and then they are read
+    // again only when the records say something else.
+    bool apart = !records.empty() && std::none_of(stamps.begin(), stamps.end(),
+                                                  [](const Item& it) { return it.skinned || it.customMaterial; });
+    const bool reuse = apart && recordsKey == recordsKey_ && listed + recordItems_.size() <= cap_;
+    if (!reuse) invalidate_records();
+    RecordStats added;  // what reading the records adds to the counts
     std::vector<std::uint32_t> whole;
-    for (const GpuRayRecord& r : records) {
-        ++walked_;
-        Group& both = made[r.group];
-        const bool fits = cut_fits(*r.model, both.cut.error);
-        if (!fits && !both.whole.made) stamp(both.whole, groups[r.group], Detail::Whole);
-        if (!fits) whole.push_back(r.group);
-        const Stamp& g = fits ? both.cut : both.whole;
-        ++stats_.candidates;
-        stats_.untracedCasters += g.untraced;
-        stats_.skippedUntraceable += g.untraceable;
-        const Mat4& model = *r.model;
-        const float dist = length(model.translation() - camera);
-        const Color tint = to_scene(Color{r.mr->tint.r, r.mr->tint.g, r.mr->tint.b, 1.0f}, linear);
-        for (std::size_t i = g.first; i < g.first + g.count; ++i) {
-            Item& it = fresh_.emplace_back(stamps[i]);
-            it.fromRecord = true;
-            it.entity = r.entity.bits();
-            it.entityId = std::uint32_t(r.entity.bits());
-            it.dist = dist;
-            for (int row = 0; row < 3; ++row)
-                for (int c = 0; c < 4; ++c) it.instance.transform[row * 4 + c] = model.at(c, row);
-            std::memcpy(it.record.objectToWorld, it.instance.transform, sizeof(it.record.objectToWorld));
-            it.record.albedo[0] *= tint.r;
-            it.record.albedo[1] *= tint.g;
-            it.record.albedo[2] *= tint.b;
+    if (!reuse) {
+        std::vector<Item>& out = apart ? recordItems_ : fresh_;
+        out.reserve(out.size() + records.size());
+        const std::uint32_t candidates = stats_.candidates, untraced = stats_.untracedCasters,
+                            untraceable = stats_.skippedUntraceable;
+        for (const GpuRayRecord& r : records) {
+            ++walked_;
+            Group& both = made[r.group];
+            const bool fits = cut_fits(*r.model, both.cut.error);
+            if (!fits && !both.whole.made) stamp(both.whole, groups[r.group], Detail::Whole);
+            if (!fits) whole.push_back(r.group);
+            const Stamp& g = fits ? both.cut : both.whole;
+            ++stats_.candidates;
+            stats_.untracedCasters += g.untraced;
+            stats_.skippedUntraceable += g.untraceable;
+            const Mat4& model = *r.model;
+            const float dist = length(model.translation() - camera);
+            const Color tint = to_scene(Color{r.mr->tint.r, r.mr->tint.g, r.mr->tint.b, 1.0f}, linear);
+            for (std::size_t i = g.first; i < g.first + g.count; ++i) {
+                Item& it = out.emplace_back(stamps[i]);
+                it.fromRecord = true;
+                it.entity = r.entity.bits();
+                it.entityId = std::uint32_t(r.entity.bits());
+                it.dist = dist;
+                for (int row = 0; row < 3; ++row)
+                    for (int c = 0; c < 4; ++c) it.instance.transform[row * 4 + c] = model.at(c, row);
+                std::memcpy(it.record.objectToWorld, it.instance.transform, sizeof(it.record.objectToWorld));
+                it.record.albedo[0] *= tint.r;
+                it.record.albedo[1] *= tint.g;
+                it.record.albedo[2] *= tint.b;
+            }
+        }
+        added.candidates = stats_.candidates - candidates;
+        added.untracedCasters = stats_.untracedCasters - untraced;
+        added.skippedUntraceable = stats_.skippedUntraceable - untraceable;
+        if (!records.empty()) {
+            std::sort(whole.begin(), whole.end());
+            whole.erase(std::unique(whole.begin(), whole.end()), whole.end());
+            // The next frame stamps these as it starts: the keys it compares are made of the same stamps.
+            if (whole != wholeGroups_) {
+                wholeGroups_ = std::move(whole);
+                recordsKey = records_key();
+                key = frame_key();
+            }
+        }
+        // Over the cap, the camera decides which of all of them stay.
+        if (apart && listed + recordItems_.size() > cap_) {
+            fresh_.insert(fresh_.end(), recordItems_.begin(), recordItems_.end());
+            recordItems_.clear();
+            apart = false;
         }
     }
-    if (!records.empty()) {
-        std::sort(whole.begin(), whole.end());
-        whole.erase(std::unique(whole.begin(), whole.end()), whole.end());
-        // The next frame stamps these as it starts: the key it compares is made of the same stamps.
-        if (whole != wholeGroups_) {
-            wholeGroups_ = std::move(whole);
-            key = frame_key();
-        }
-        stillKey_ = key;
-    }
+    if (!records.empty()) stillKey_ = key;
     items_.swap(fresh_);
     // More than the scene may hold: the nearest to the main camera stay (a stable order: ties and NaN go by position in the list).
     if (items_.size() > cap_) {
@@ -947,95 +1074,39 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                             : kRtMaxInstanceIndex + 1));
         }
     }
-    // The BLASes of the instances that stay (an item the cap left out makes none): made on first sight, made again when the geometry of
-    // the asset changed (the old ones are retired, not destroyed: a TLAS of a frame in flight names them).
-    std::size_t out = 0;
-    for (std::size_t i = 0; i < items_.size(); ++i) {
-        Item& it = items_[i];
-        const MeshAsset& mesh = *it.mesh;
-        MeshEntry& e = meshes_[it.mesh];
-        if (e.checkedFrame != frameCounter_ || e.blas.size() != mesh.parts.size()) {
-            e.checkedFrame = frameCounter_;
-            const std::uint64_t sig = mesh_signature(mesh);
-            if (e.blas.size() != mesh.parts.size() || e.version != mesh.geometryVersion || e.signature != sig) {
-                free_mesh_entry(e);
-                e.version = mesh.geometryVersion;
-                e.signature = sig;
-                e.blas.assign(mesh.parts.size(), 0);
-                e.untraceable.assign(mesh.parts.size(), 0);
-            }
+    resolve_blas(items_);
+    if (!reuse && apart) {
+        const std::size_t read = recordItems_.size();
+        const std::uint32_t untraced = stats_.untracedCasters, untraceable = stats_.skippedUntraceable;
+        resolve_blas(recordItems_);
+        added.untracedCasters += stats_.untracedCasters - untraced;
+        added.skippedUntraceable += stats_.skippedUntraceable - untraceable;
+        if (std::any_of(recordItems_.begin(), recordItems_.end(), [](const Item& it) { return it.skinned; })) {
+            items_.insert(items_.end(), recordItems_.begin(), recordItems_.end());
+            recordItems_.clear();
+            apart = false;
+        } else {
+            proxy_stats(recordItems_, added.proxyInstances, added.proxyError);
+            recordStats_ = added;
+            recordsKey_ = recordItems_.size() == read ? recordsKey : 0;  // one left out is asked for again
         }
-        const SubMesh& part = mesh.parts[it.part];
-        if (it.skinned && !it.joints && it.morph >= 0) {
-            // A morph-only part whose delta buffer cannot be had (the budget, the GPU's storage range, a failed buffer) would be skinned every
-            // frame into a copy of the base shape: it takes the static BLAS instead.
-            // (A part whose source views cannot be made is left to plan_skin, which says so.)
-            if (skin_sources(e, mesh, it.part) && !morph_source(e, mesh, it.part)) {
-                it.skinned = false;
-                it.morph = -1;
-                it.morphGrow = 0.0f;
-                it.record.flags &= ~kRtFlagSkinned;
-            }
-        }
-        if (it.skinned) {  // its BLAS is the instance's own (prepare_skinned); a static one only if an item draws the part unskinned
-            if (out != i) items_[out] = std::move(items_[i]);
-            ++out;
-            continue;
-        }
-        std::uint32_t& id = e.blas[it.part];
-        if (!id && !e.untraceable[it.part]) {
-            bool bad = false;
-            id = blas_for(mesh, it.part, mesh.key, bad);
-            e.untraceable[it.part] = bad ? 1 : 0;
-        }
-        // The weights went back to 0 and the static BLAS is not built yet: the part keeps its own BLAS (skinned to the base shape) for the
-        // frames until it is, instead of leaving the TLAS.
-        if (id && part.morph && !skinned_.empty() && std::uint32_t(part.vertexCount) <= kRtSkinMaxPartVertices) {
-            const auto own = skinned_.find(SkinKey{it.entity, &mesh, it.part});
-            const auto st = blas_.find(id);
-            if (own != skinned_.end() && st != blas_.end() && st->second.state == State::Pending) {
-                it.skinned = true;
-                it.joints = false;
-                it.morph = -1;
-                it.morphGrow = 0.0f;
-                it.morphMaxDelta = part.morphMaxDelta;
-                it.vertexCount = std::uint32_t(part.vertexCount);
-                it.record.flags |= kRtFlagSkinned;
-                if (out != i) items_[out] = std::move(items_[i]);
-                ++out;
-                continue;
-            }
-        }
-        if (!id) {
-            ++stats_.skippedUntraceable;
-            if (it.instance.mask & kRtMaskAnyCaster) ++stats_.untracedCasters;
-            continue;
-        }
-        it.blasId = id;
-        it.record.blasId = id;
-        if (out != i) items_[out] = std::move(items_[i]);
-        ++out;
     }
-    items_.resize(out);
+    if (reuse) {
+        stats_.candidates += recordStats_.candidates;
+        stats_.untracedCasters += recordStats_.untracedCasters;
+        stats_.skippedUntraceable += recordStats_.skippedUntraceable;
+    }
     // How far the coarse geometry may be from what the raster draws: the rays start that much off the surface.
-    stats_.proxyInstances = 0;
-    stats_.proxyError = 0.0f;
-    for (const Item& it : items_) {
-        if (!(it.cutError > 0.0f)) continue;
-        ++stats_.proxyInstances;
-        const float* t = it.instance.transform;  // row-major 3x4: its columns are the scaled axes
-        float scale = 0.0f;
-        for (int c = 0; c < 3; ++c)
-            scale = std::max(scale, std::sqrt(t[c] * t[c] + t[4 + c] * t[4 + c] + t[8 + c] * t[8 + c]));
-        stats_.proxyError = std::max(stats_.proxyError, it.cutError * scale);
-    }
+    stats_.proxyInstances = apart ? recordStats_.proxyInstances : 0;
+    stats_.proxyError = apart ? recordStats_.proxyError : 0.0f;
+    proxy_stats(items_, stats_.proxyInstances, stats_.proxyError);
     stats_.proxyTriangles = stats_.proxySourceTriangles = 0;
     if (!wholeNow_) proxies_.totals(stats_.proxyTriangles, stats_.proxySourceTriangles);
     prepare_skinned(camera);
     release_idle_morph();
     plan_custom();
-    lastTraceable_ = std::uint32_t(items_.size());  // items_ is final for the frame (the skin trim ran)
-    untracedCollected_ = stats_.untracedCasters;    // record_frame adds the instances whose BLAS is not ready
+    lastTraceable_ = std::uint32_t(items_.size() + recordItems_.size());  // final for the frame (the skin trim ran)
+    untracedCollected_ = stats_.untracedCasters;  // record_frame adds the instances whose BLAS is not ready
     stats_.blasLive = std::uint32_t(blas_.size());
 }
 
@@ -1079,13 +1150,14 @@ void RtScene::plan_custom() {
 }
 
 // One header row per instance record {x: its pass + 1 (0: none), y: the first row of its values}, then the values.
-void RtScene::write_custom_rows(gpu::CommandList& list, const std::vector<const Item*>& kept) {
+void RtScene::write_custom_rows(gpu::CommandList& list, const std::vector<const Item*>& kept, std::uint32_t first) {
     if (customPasses_ <= 0) return;
-    const std::uint32_t count = std::uint32_t(kept.size());
+    // `first`: the instances before `kept`, none of them with a custom material.
+    const std::uint32_t count = first + std::uint32_t(kept.size());
     const std::uint32_t total = count + std::uint32_t(customValues_.size() / 4);
     std::vector<float> rows(std::size_t(count) * 4, 0.0f);
-    for (std::uint32_t i = 0; i < count; ++i) {
-        const Item& it = *kept[i];
+    for (std::uint32_t i = first; i < count; ++i) {
+        const Item& it = *kept[i - first];
         if (it.customSlot < 0) continue;
         rows[i * 4 + 0] = float(it.customSlot + 1);
         rows[i * 4 + 1] = float(count + it.customRow);
@@ -1202,23 +1274,42 @@ void RtScene::record(gpu::CommandList& list) {
     if (!still_) stillStats_ = stats_;
 }
 
-void RtScene::unmark_grid_emitters() {
-    for (Item& it : items_) {
-        it.record.flags &= ~kRtFlagGridEmitter;
-        it.record.emissive[3] = 0.0f;
-        it.record.attenuation[3] = 0.0f;
+static void unmark(std::vector<RtInstanceRecord*>& records) {
+    for (RtInstanceRecord* r : records) {
+        r->flags &= ~kRtFlagGridEmitter;
+        r->emissive[3] = 0.0f;
+        r->attenuation[3] = 0.0f;
     }
-    glowKey_ = 0;
+}
+
+void RtScene::unmark_grid_emitters() {
+    std::vector<RtInstanceRecord*> all;
+    for (std::vector<Item>* items : {&items_, &recordItems_})
+        for (Item& it : *items) all.push_back(&it.record);
+    unmark(all);
+    glowKey_ = recordsGlowKey_ = 0;
+    front_ = 0;
     still_ = settled_ = false;  // the records of the TLAS are written again
 }
 
 void RtScene::mark_grid_emitters(const std::vector<render::GridGlow>& glows) {
     glowsSeen_ = true;
-    std::uint64_t glowKey = glows.empty() ? 0 : 0xCBF29CE484222325ull;
+    std::vector<std::uint64_t> listedEntities;  // whose glows say nothing about the records kept apart
+    if (!recordItems_.empty()) {
+        for (const Item& it : items_) listedEntities.push_back(it.entity);
+        std::sort(listedEntities.begin(), listedEntities.end());
+    }
+    std::uint64_t glowKey = glows.empty() ? 0 : 0xCBF29CE484222325ull, recordKey = 0;
     for (const render::GridGlow& g : glows) {
-        const auto mix = [&glowKey](const auto& value) {
+        const bool ofRecords =
+            !recordItems_.empty() && !std::binary_search(listedEntities.begin(), listedEntities.end(), g.entity);
+        if (ofRecords && !recordKey) recordKey = 0xCBF29CE484222325ull;
+        const auto mix = [&](const auto& value) {
             const auto* p = reinterpret_cast<const unsigned char*>(&value);
-            for (std::size_t i = 0; i < sizeof value; ++i) glowKey = (glowKey ^ p[i]) * 0x100000001B3ull;
+            for (std::size_t i = 0; i < sizeof value; ++i) {
+                glowKey = (glowKey ^ p[i]) * 0x100000001B3ull;
+                if (ofRecords) recordKey = (recordKey ^ p[i]) * 0x100000001B3ull;
+            }
         };
         mix(g.entity);
         mix(g.part);
@@ -1234,7 +1325,16 @@ void RtScene::mark_grid_emitters(const std::vector<render::GridGlow>& glows) {
         unmark_grid_emitters();
     }
     glowKey_ = glowKey;
-    if (glows.empty() || items_.empty()) return;
+    // The records kept apart carry the marks of the frame that made them: written again only when their glows change.
+    const bool markRecords = !recordItems_.empty() && recordKey != recordsGlowKey_;
+    if (markRecords) {
+        std::vector<RtInstanceRecord*> held;
+        for (Item& it : recordItems_) held.push_back(&it.record);
+        unmark(held);
+        recordsGlowKey_ = recordKey;
+        front_ = 0;
+    }
+    if (glows.empty() || (items_.empty() && !markRecords)) return;
     // The glows by the instance they are of: what a ray that hits it can be told by.
     using Key = std::tuple<std::uint64_t, std::uint32_t, const void*, std::array<std::uint32_t, 12>>;
     struct Glow {
@@ -1258,9 +1358,9 @@ void RtScene::mark_grid_emitters(const std::vector<render::GridGlow>& glows) {
     }
     std::sort(marks.begin(), marks.end(),
               [](const Glow& a, const Glow& b) { return a.key < b.key || (a.key == b.key && a.light < b.light); });
-    for (Item& it : items_) {
+    const auto apply = [&](Item& it) {
         // Deformed instances are not the shape the grid holds, and a ray adds nothing at a surface it bends through.
-        if (it.skinned || (it.record.flags & kRtFlagRefractive) != 0u) continue;
+        if (it.skinned || (it.record.flags & kRtFlagRefractive) != 0u) return;
         const Key key = key_of(it.entity, it.part, it.mesh, it.instance.transform);
         const auto from =
             std::lower_bound(marks.begin(), marks.end(), key, [](const Glow& g, const Key& k) { return g.key < k; });
@@ -1272,17 +1372,30 @@ void RtScene::mark_grid_emitters(const std::vector<render::GridGlow>& glows) {
             whole = whole && to->light >= 0 && to->light == from->light + std::int32_t(to - from);
             for (auto other = from; other != to; ++other) whole = whole && other->serial != to->serial;
         }
-        if (to == from || std::uint32_t(to - from) != from->made || !whole) continue;
+        if (to == from || std::uint32_t(to - from) != from->made || !whole) return;
         it.record.flags |= kRtFlagGridEmitter;
         it.record.emissive[3] = float(from->light + 1);
         it.record.attenuation[3] = float(to - from);
-    }
+    };
+    for (Item& it : items_) apply(it);
+    if (markRecords)
+        for (Item& it : recordItems_) apply(it);
 }
 
 void RtScene::record_frame(gpu::CommandList& list) {
     // Nothing gathered the glows of a still frame whose records are marked: the marks of the last one go.
     if (still_ && !glowsSeen_ && glowKey_ != 0) unmark_grid_emitters();
+    if (!glowsSeen_ && recordsGlowKey_ != 0) {
+        std::vector<RtInstanceRecord*> held;
+        for (Item& it : recordItems_) held.push_back(&it.record);
+        unmark(held);
+        recordsGlowKey_ = 0;
+        front_ = 0;
+    }
     if (still_ && collected_) return;  // the TLAS, the buffers and the counts of the frame before
+    // The records' instances the last frame left at the front of the buffers stay when the lists' still fit behind them.
+    std::size_t front = std::exchange(front_, 0);
+    std::vector<FrameInstance> before = std::move(frame_);
     tlasBuilt_ = false;
     tlasInstances_ = 0;
     frame_.clear();
@@ -1291,6 +1404,9 @@ void RtScene::record_frame(gpu::CommandList& list) {
     stats_.instances = stats_.blasBuilt = stats_.blasCompacted = 0;
     stats_.surfaceInstances = 0;
     if (!device_ || !collected_) return;
+    if (front != recordItems_.size() || before.size() < front || front + items_.size() > recordsCapacity_ ||
+        !recordsBuffer_.id || device_->state(recordsBuffer_) != gpu::ResourceState::Valid)
+        front = 0;
     // The builds of the frame: the first kMaxBuildsPerFrame BLASes waiting (creation order). An instance of one that waits joins the TLAS
     // when it is built, a frame or more later.
     std::vector<std::uint32_t> building;
@@ -1309,37 +1425,38 @@ void RtScene::record_frame(gpu::CommandList& list) {
                                          [](const SkinWork& w, std::uint32_t v) { return w.id < v; });
         return at != skinWork.end() && at->id == id;
     };
-    std::vector<const Item*> kept;
-    kept.reserve(items_.size());
+    std::vector<const Item*> kept;  // the instances written this frame, behind the `front` ones that stay
+    kept.reserve((front ? 0 : recordItems_.size()) + items_.size());
     std::uint32_t waiting = 0, waitingCasters = 0;
     stats_.skinnedInstances = 0;
-    for (const Item& it : items_) {
-        if (it.skinned) {
-            if (skin_ready(it.blasId)) {
-                kept.push_back(&it);
-                ++stats_.skinnedInstances;
-            } else {
+    const auto take = [&](const std::vector<Item>& from) {
+        for (const Item& it : from) {
+            if (it.skinned) {
+                if (skin_ready(it.blasId)) {
+                    kept.push_back(&it);
+                    ++stats_.skinnedInstances;
+                } else {
+                    ++waiting;
+                    waitingCasters += (it.instance.mask & kRtMaskAnyCaster) ? 1 : 0;
+                }
+                continue;
+            }
+            auto b = blas_.find(it.blasId);
+            if (b == blas_.end() || b->second.state == State::Failed ||
+                (b->second.state == State::Pending && !is_building(it.blasId))) {
                 ++waiting;
                 waitingCasters += (it.instance.mask & kRtMaskAnyCaster) ? 1 : 0;
+                continue;
             }
-            continue;
+            kept.push_back(&it);
         }
-        auto b = blas_.find(it.blasId);
-        if (b == blas_.end() || b->second.state == State::Failed) {
-            ++waiting;
-            waitingCasters += (it.instance.mask & kRtMaskAnyCaster) ? 1 : 0;
-            continue;
-        }
-        if (b->second.state == State::Pending && !is_building(it.blasId)) {
-            ++waiting;
-            waitingCasters += (it.instance.mask & kRtMaskAnyCaster) ? 1 : 0;
-            continue;
-        }
-        kept.push_back(&it);
-    }
+    };
+    if (!front) take(recordItems_);
+    bool recordsWhole = front || kept.size() == recordItems_.size();
+    take(items_);
     stats_.skippedNoBlas = waiting;
     stats_.untracedCasters = untracedCollected_ + waitingCasters;
-    const std::uint32_t n = std::uint32_t(kept.size());
+    const std::uint32_t n = std::uint32_t(front + kept.size());
     // Memory first (it may make buffers), then the work.
     std::uint64_t scratchNeed = skinScratch;
     for (std::uint32_t id : building) scratchNeed = std::max(scratchNeed, blas_.at(id).buildScratch);
@@ -1431,6 +1548,7 @@ void RtScene::record_frame(gpu::CommandList& list) {
                               [&](const Item* it) {
                                   const auto b = blas_.find(it->blasId);
                                   const bool failed = b == blas_.end() || b->second.state == State::Failed;
+                                  recordsWhole = recordsWhole && !failed;
                                   waiting += failed ? 1 : 0;
                                   waitingCasters += (failed && (it->instance.mask & kRtMaskAnyCaster)) ? 1 : 0;
                                   return failed;
@@ -1440,57 +1558,72 @@ void RtScene::record_frame(gpu::CommandList& list) {
     stats_.untracedCasters = untracedCollected_ + waitingCasters;
     stats_.skinnedInstances =
         std::uint32_t(std::count_if(kept.begin(), kept.end(), [](const Item* it) { return it->skinned; }));
-    const std::uint32_t count = std::uint32_t(kept.size());
+    const std::uint32_t first = std::uint32_t(front);
+    const std::uint32_t count = first + std::uint32_t(kept.size());
     if (count == 0) {
         surfaces_.record(list, {});
         previous_.clear();
         return;
     }
-    std::vector<gpu::AccelInstance> instances(count);
-    std::vector<RtInstanceRecord> records(count);
-    frame_.reserve(count);
-    for (std::uint32_t i = 0; i < count; ++i) {
-        const Item& it = *kept[i];
-        instances[i] = it.instance;
-        instances[i].customIndex = i;
-        instances[i].blas = blas_.at(it.blasId).structure;
-        records[i] = it.record;
+    instances_.resize(count);
+    previous_.resize(count);
+    if (first) frame_ = std::move(before);
+    frame_.resize(count);
+    for (std::uint32_t i = first; i < count; ++i) {
+        const Item& it = *kept[i - first];
+        instances_[i] = it.instance;
+        instances_[i].customIndex = i;
+        instances_[i].blas = blas_.at(it.blasId).structure;
+        previous_[i] = it.record;
         FrameInstance f;
-        f.instance = instances[i];
-        f.record = records[i];
+        f.instance = instances_[i];
+        f.record = previous_[i];
         f.blasId = it.blasId;
         f.entityId = it.entityId;
-        frame_.push_back(f);
+        frame_[i] = f;
     }
-    write_custom_rows(list, kept);
-    gpu::BufferWrite w;
-    w.data = gpu::Range{records.data(), std::size_t(count) * sizeof(RtInstanceRecord)};
-    w.buffer = recordsStaging_;
-    w.dstOffset = 0;
-    w.size = std::size_t(count) * sizeof(RtInstanceRecord);
-    list.write_buffer(w);
-    gpu::BufferCopy written;
-    written.src = recordsStaging_;
-    written.dst = recordsBuffer_;
-    written.size = w.size;
-    list.copy_buffer_to_buffer(written);
+    write_custom_rows(list, kept, first);
+    if (count > first) {
+        gpu::BufferWrite w;
+        w.data = gpu::Range{previous_.data() + first, std::size_t(count - first) * sizeof(RtInstanceRecord)};
+        w.buffer = recordsStaging_;
+        w.dstOffset = 0;
+        w.size = std::size_t(count - first) * sizeof(RtInstanceRecord);
+        list.write_buffer(w);
+        gpu::BufferCopy written;
+        written.src = recordsStaging_;
+        written.dst = recordsBuffer_;
+        written.dstOffset = std::size_t(first) * sizeof(RtInstanceRecord);
+        written.size = w.size;
+        list.copy_buffer_to_buffer(written);
+    }
+    bool surfacesKept = first > 0;  // the surface records of the ones that stay
     if (surfaces_.enabled()) {
-        std::vector<RtSurfaceRecord> surfaces(count);
-        std::vector<RtSurfaces::Source> sources(count);
-        for (std::uint32_t i = 0; i < count; ++i) {
-            const Item& it = *kept[i];
-            const Blas& b = blas_.at(it.blasId);
-            surfaces[i] = it.surface;
-            sources[i] = {it.blasId, &it.mesh->parts[it.part], b.skinned ? b.positions : gpu::Buffer{}, b.outStride,
-                          &surfaces[i]};
+        std::vector<RtSurfaceRecord> surfaces;
+        std::vector<RtSurfaces::Source> sources;
+        const auto gather = [&](std::uint32_t from) {
+            surfaces.assign(count - from, {});
+            sources.assign(count - from, {});
+            for (std::uint32_t i = from; i < count; ++i) {
+                const Item& it = i < first ? recordItems_[i] : *kept[i - first];
+                const Blas& b = blas_.at(it.blasId);
+                surfaces[i - from] = it.surface;
+                sources[i - from] = {it.blasId, &it.mesh->parts[it.part], b.skinned ? b.positions : gpu::Buffer{},
+                                     b.outStride, &surfaces[i - from]};
+            }
+        };
+        gather(first);
+        if (!first || !surfaces_.record_behind(list, first, frontBlas_, sources)) {
+            surfacesKept = false;
+            if (first) gather(0);
+            surfaces_.record(list, sources);
         }
-        surfaces_.record(list, sources);
-        for (std::uint32_t i = 0; i < count; ++i) frame_[i].surface = surfaces[i];
+        for (std::size_t i = 0; i < surfaces.size(); ++i) frame_[count - surfaces.size() + i].surface = surfaces[i];
         stats_.surfaceInstances = count;
     }
     gpu::TlasBuild tb;
     tb.dst = tlas_;
-    tb.instances = std::span<const gpu::AccelInstance>(instances.data(), instances.size());
+    tb.instances = std::span<const gpu::AccelInstance>(instances_.data(), instances_.size());
     tb.flags = tlas_flags();
     tb.scratch = scratch_;
     tb.scratchOffset = 0;
@@ -1502,27 +1635,40 @@ void RtScene::record_frame(gpu::CommandList& list) {
     tlasBuilt_ = true;
     tlasInstances_ = count;
     stats_.instances = count;
+    const std::size_t head = recordsWhole ? recordItems_.size() : 0;
     if (trackChanges_) {
-        std::uint64_t h = 0xCBF29CE484222325ull;  // FNV-1a over the bytes the rays see
-        auto mix = [&h](const void* data, std::size_t size) {
+        auto mix = [](std::uint64_t& h, const void* data, std::size_t size) {
             const auto* p = static_cast<const unsigned char*>(data);
             for (std::size_t i = 0; i < size; ++i) h = (h ^ p[i]) * 0x100000001B3ull;
         };
-        for (const FrameInstance& f : frame_) {
-            mix(f.instance.transform, sizeof f.instance.transform);
-            mix(&f.instance.mask, sizeof f.instance.mask);
-            mix(&f.blasId, sizeof f.blasId);
-            mix(&f.record, sizeof f.record);
-            if (surfaces_.enabled()) mix(&f.surface, sizeof f.surface);
-        }
-        mix(&count, sizeof count);
+        const auto mix_instances = [&](std::uint64_t h, std::size_t from, std::size_t to) {
+            for (std::size_t i = from; i < to; ++i) {
+                const FrameInstance& f = frame_[i];
+                mix(h, f.instance.transform, sizeof f.instance.transform);
+                mix(h, &f.instance.mask, sizeof f.instance.mask);
+                mix(h, &f.blasId, sizeof f.blasId);
+                mix(h, &f.record, sizeof f.record);
+                if (surfaces_.enabled()) mix(h, &f.surface, sizeof f.surface);
+            }
+            return h;
+        };
+        // FNV-1a over the bytes the rays see; the part of the ones that stay is kept, not walked again.
+        if (!surfacesKept) frontHash_ = mix_instances(0xCBF29CE484222325ull, 0, head);
+        std::uint64_t h = mix_instances(frontHash_, head, count);
+        mix(h, &count, sizeof count);
         if (stats_.skinnedInstances > 0) {
             ++skinSerial_;  // a skinned mesh moves its vertices: the frame is never the one before
-            mix(&skinSerial_, sizeof skinSerial_);
+            mix(h, &skinSerial_, sizeof skinSerial_);
         }
         contentHash_ = h ? h : 1;
     }
-    previous_ = std::move(records);
+    if (head && !first) {
+        frontBlas_.clear();
+        for (const Item& it : recordItems_) frontBlas_.push_back(it.blasId);
+        std::sort(frontBlas_.begin(), frontBlas_.end());
+        frontBlas_.erase(std::unique(frontBlas_.begin(), frontBlas_.end()), frontBlas_.end());
+    }
+    front_ = head;
     // Nothing is left that changes by itself: the next frame may keep all this.
     settled_ =
         pending_.empty() && queried_.empty() && copyPending_.empty() && swap_.empty() && skinWork.empty() &&

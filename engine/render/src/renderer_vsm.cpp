@@ -657,7 +657,7 @@ void vsm_receivers(VsmState& s, VsmJob& job, const CameraInfo& camera, std::span
 }
 
 void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::vector<MeshItem>& blended, bool wind,
-                 bool alphaToCoverage, std::uint64_t frame) {
+                 bool alphaToCoverage, const std::vector<Vec3>& gpuBoxes, bool gpuAll, std::uint64_t frame) {
     VsmView& view = s.views[std::size_t(job.view)];
     const std::size_t total = opaque.size() + blended.size();
     job.boxes.resize(total);
@@ -694,6 +694,10 @@ void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::v
     // Without a sun nothing of its pages is compared: the ones it left are drawn anew if it comes back.
     if (!job.sun && view.sunCasters) s.pool.dirty_light(0, view.id, true);
     view.sunCasters = job.sun;
+    if (gpuAll) {
+        if (job.sun) s.pool.dirty_light(0, view.id, false);
+        for (const VsmViewLight& l : view.lights) s.pool.dirty_light(l.number, view.id, false);
+    }
     // One list of what casts, in absolute boxes (a floating-origin shift changes nothing), for the sun and the lights.
     const bool track = job.sun || !view.lights.empty();
     if (track)
@@ -719,12 +723,13 @@ void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::v
     job.localBoxes.resize(packed);
     s.changed.clear();
     if (track) view.casters.end(s.changed);
-    if (!s.changed.empty()) {
-        s.changedLocal.clear();
-        for (const LightBox& b : s.changed) {
-            s.changedLocal.push_back({float(b.x0 - origin.x), float(b.y0 - origin.y), float(b.z0 - origin.z)});
-            s.changedLocal.push_back({float(b.x1 - origin.x), float(b.y1 - origin.y), float(b.z1 - origin.z)});
-        }
+    s.changedLocal.clear();
+    for (const LightBox& b : s.changed) {
+        s.changedLocal.push_back({float(b.x0 - origin.x), float(b.y0 - origin.y), float(b.z0 - origin.z)});
+        s.changedLocal.push_back({float(b.x1 - origin.x), float(b.y1 - origin.y), float(b.z1 - origin.z)});
+    }
+    s.changedLocal.insert(s.changedLocal.end(), gpuBoxes.begin(), gpuBoxes.end());
+    if (!s.changedLocal.empty()) {
         if (job.sun) {
             s.changedSun.clear();
             LightBox turned;

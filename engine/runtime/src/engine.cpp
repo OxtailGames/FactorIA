@@ -370,6 +370,7 @@ void Engine::Impl::apply_project_settings() {
     if (world.import_limits() != project.importLimits)
         invalidate_sprite_outlines();               // outlines traced under other limits
     world.set_import_limits(project.importLimits);  // the terrain readers refuse a picture over the project's limits
+    world.set_exported_game(cfg.exportedPlayer);
     if (renderer) renderer->set_import_limits(project.importLimits);
     if (renderer) renderer->set_texture_streaming(project.textureStreaming, project.uploadBudgetMB);
     if (renderer) {

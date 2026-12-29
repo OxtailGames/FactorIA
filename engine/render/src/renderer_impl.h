@@ -911,6 +911,10 @@ struct Renderer::Impl {
     // The records of the GPU scene of this frame, for the structures rays walk (empty on the CPU path, whose lists hold
     // every mesh, and while nothing traces).
     const render::GpuRayScene* rayRecords = nullptr;  // of this frame, when rays are given the GPU scene
+    // The records that glow as items (collect_light_grid), kept while the list's version is the same: only they are
+    // walked again, not every record.
+    std::vector<MeshItem> glowRecords;
+    std::uint64_t glowRecordsVersion = 0;
     // A light of the grid with a cookie or an IES profile: the tiles collect_lights asks the light atlas for.
     struct GridAtlasUse {
         std::size_t light = 0;  // of lightGrid.input.lights
@@ -1110,7 +1114,8 @@ struct Renderer::Impl {
     void draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mesh_fa_mesh_vs_params_t& u,
                          const std::vector<MeshItem>& items, const render::MeshBatch& batch, std::uint32_t first,
                          std::uint32_t count, std::uint32_t extra, gpu::Buffer inst, gpu::Buffer extraBuf,
-                         std::uint32_t glass = 0, std::uint64_t glassParts = 0);
+                         std::uint32_t glass = 0, std::uint64_t glassParts = 0,
+                         const render::GpuScene::Job* gpuJob = nullptr);  // of a GPU scene's batch; null: ctx.gpuJob
     // render.gpuDriven (renderer_gpu_scene.h): whether meshes of the job's scene are drawn from records on the GPU, which
     // are in none of its lists until cull_and_batch adds their buckets; and the draw of one of those buckets.
     bool gpu_meshes() const { return renderScene.gpu_scene() && !renderScene.gpu_scene()->empty(); }

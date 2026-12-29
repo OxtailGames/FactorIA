@@ -6,12 +6,14 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <memory>
 #include <string_view>
 #include <vector>
 
 #include "fa/core/import_limits.h"
 #include "fa/core/json.h"
 #include "fa/scene/mesh_cluster_file.h"
+#include "fa/scene/mesh_geometry.h"
 
 namespace fa::clusters {
 
@@ -52,5 +54,13 @@ enum class Make { Reasons, Numbers, File, Cached };
 // fa::fs; the build runs on the job workers and the calling thread, so it is not for the main thread of a running game.
 Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const ImportLimits& limits,
                                     const BuildOptions& options = {}, Make make = Make::File);
+
+// The cut of `model`'s clusters within `maxError` metres of it (cut_at) as collision geometry, with the vertices that
+// clusters share made one: the same bytes on every platform. In a project the file is the cache's, made here first when
+// the cache does not hold the model as it is (on the calling thread and the job workers, whatever the import setting,
+// with a log line). In an exported game it is <model>.fclu beside the model and nothing is made. Fails, saying why, when
+// the cut cannot be made: a model that cannot have clusters, a package without the file, a damaged file.
+Result<std::shared_ptr<const MeshGeometry>> cluster_geometry(const std::string& model, float maxError,
+                                                             const ImportLimits& limits, bool exportedGame);
 
 }  // namespace fa::clusters

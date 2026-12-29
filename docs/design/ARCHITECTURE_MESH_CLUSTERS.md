@@ -193,8 +193,7 @@ wants have not been read back, slots that frames in flight still hold, and, for 
 change, pages left out for the budget (older wants lower or run out). It turns false at the fixed point. The editor asks
 for frames while it is true.
 
-**Devices.** A device that cannot read a buffer back without waiting wants every page. A scene with virtual shadow maps
-keeps the CPU path and draws nothing as clusters, so no cached shadow page holds them.
+**Devices.** A device that cannot read a buffer back without waiting wants every page.
 
 **What can draw them.** `cluster_storage_bindings` (`render_features.h`) is the storage buffers a shader stage must bind:
 8, and on OpenGL the highest slot the programs name plus one (11), because sokol checks the slot there. The same function
@@ -231,10 +230,13 @@ fragment stage of the mesh program (or of the clip programs), so the plain meshe
 draw per part and pass: depth prepass, G-buffer, main and each shadow map. Motion vectors come from the previous matrix
 of the GPU scene's records.
 
-**Cached shadow pages.** Virtual shadow maps keep a scene on the CPU path, so no cached page holds clusters today. When
-they do, a page's key will need what picks the cut: the model's cluster buffer (a reload changes it), the pixel error,
-the texels per unit of the page's level, and the camera distance bound (the cut of a caster changes when the camera
-moves closer), rounded to steps so that a still camera keeps its pages.
+**Cached shadow pages.** Virtual shadow maps draw clusters into the pages with the camera's cut. A page's key does not
+hold what picks the cut; pages are made old instead: those a model's instances touch when its file is read again or pages
+of it arrive, those of an instance the camera comes to see about twice as near or as far, and all of them when the pixel
+error changes ([ARCHITECTURE_SHADOWS_DECALS.md](ARCHITECTURE_SHADOWS_DECALS.md), "The records of the GPU scene"). A still
+camera keeps its pages. Inside the box of a large model the distance is zero and a move makes no page old: what the move
+brings near asks for finer levels, which are drawn anew. The page views ask for the pages of the file their cuts want, as
+the camera's lists do.
 
 ## The visibility buffer
 

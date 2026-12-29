@@ -7,8 +7,10 @@
 #include <cstring>
 #include <filesystem>
 
+#include "fa/core/fs.h"
 #include "fa/core/json.h"
 #include "fa/scene/gltf_mesh.h"
+#include "fa/scene/mesh_cluster_model.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/scaffold.h"
 #include "test_helpers.h"
@@ -439,4 +441,60 @@ TEST_CASE("export clusters: render.meshClusters packs the .fclu of a model, on a
     const auto phone = f.export_to("android");
     CHECK(phone->meshClusters.empty());
     CHECK_FALSE(stdfs::exists(f.game("android") / "assets/models/grid.glb.fclu"));
+}
+
+TEST_CASE("export clusters: a collider's meshError packs the .fclu of its model on every platform") {
+    MeshFixture f;
+    f.manifest(
+        R"({"format": "factoria.assets/1", "assets": {"assets/models/grid.glb": {"import": {"clusters": "off"}}}})");
+    testing::write_all(stdfs::path(f.proj) / "assets/prefabs/rock.json",
+                       R"({"components": {"Collider3D": {"mesh": "assets/models/grid.glb", "meshError": 0.05}}})");
+    const auto cut = [](const stdfs::path& root, bool exportedGame) {
+        const stdfs::path saved = fs::project_root();
+        fs::set_project_root(root);
+        auto r = clusters::cluster_geometry("assets/models/grid.glb", 0.05f, ImportLimits{}, exportedGame);
+        fs::set_project_root(saved);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        return *r;
+    };
+    // The setting is "off" and nothing is in the cache: the project makes the file itself.
+    CHECK_FALSE(stdfs::exists(stdfs::path(f.proj) / ".factoria/cache/clusters"));
+    const auto own = cut(f.proj, false);
+    CHECK(stdfs::exists(stdfs::path(f.proj) / ".factoria/cache/clusters"));
+    CHECK(own->indices.size() / 3 < std::size_t(kGrid - 1) * (kGrid - 1) * 2);
+    std::error_code ec;
+    stdfs::remove_all(stdfs::path(f.proj) / ".factoria/cache", ec);  // the export makes its own, as on a fresh clone
+    for (const char* platform : {"linux", "android"}) {
+        CAPTURE(platform);
+        const auto r = f.export_to(platform);
+        REQUIRE(r->meshClusters.size() == 1);
+        CHECK(r->meshClusters[0].file == "assets/models/grid.glb");
+        CHECK(stdfs::exists(f.game(platform) / "assets/models/grid.glb.fclu"));
+        const auto packed = cut(f.game(platform), true);
+        CHECK(packed->indices == own->indices);
+        REQUIRE(packed->positions.size() == own->positions.size());
+        CHECK(std::memcmp(packed->positions.data(), own->positions.data(), own->positions.size() * sizeof(Vec3)) == 0);
+    }
+}
+
+TEST_CASE("export clusters: a prefab override with meshError packs the model its collider ends up with, no other") {
+    MeshFixture f;
+    for (const char* name : {"named.glb", "other.glb"})
+        testing::write_all(stdfs::path(f.proj) / "assets/models" / name, f.source);
+    // One prefab names the model and its instance gives the error; the other way round for the second.
+    testing::write_all(stdfs::path(f.proj) / "assets/prefabs/rock.json",
+                       R"({"entity": {"components": {"Collider3D": {"mesh": "assets/models/grid.glb"}}}})");
+    testing::write_all(stdfs::path(f.proj) / "assets/prefabs/coarse.json",
+                       R"({"entity": {"components": {"Collider3D": {"meshError": 0.05}}}})");
+    const stdfs::path scene = stdfs::path(f.proj) / "scenes/main.scene.json";
+    Json doc = Json::parse(testing::read_all(scene));
+    doc["entities"].push_back(Json::parse(
+        R"({"id": "r1", "prefab": "assets/prefabs/rock.json", "components": {"Collider3D": {"meshError": 0.05}}})"));
+    doc["entities"].push_back(Json::parse(R"({"id": "r2", "prefab": "assets/prefabs/coarse.json",
+        "components": {"Collider3D": {"mesh": "assets/models/named.glb"}}})"));
+    testing::write_all(scene, doc.dump());
+    const auto r = f.export_to("android");
+    std::vector<std::string> packed;
+    for (const auto& m : r->meshClusters) packed.push_back(m.file);
+    CHECK(packed == std::vector<std::string>{"assets/models/grid.glb", "assets/models/named.glb"});
 }

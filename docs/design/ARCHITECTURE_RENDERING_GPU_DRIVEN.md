@@ -122,7 +122,9 @@ They still record more draws than the CPU path, which skips a mesh a view does n
 
 **Shadows.** Each map of the sun's cascades and of the local lights is one more list of the same dispatch, with the
 casters outside the camera's view that the map needs; the level of a caster is the one the camera picked. These maps are
-drawn every frame, so nothing cached can go stale. Virtual shadow maps are not served by this path (below).
+drawn every frame, so nothing cached can go stale. Virtual shadow maps keep their pages between frames, and the records
+are drawn into them too ([ARCHITECTURE_SHADOWS_DECALS.md](ARCHITECTURE_SHADOWS_DECALS.md), "The records of the GPU
+scene"); `render.stats.shadowCasters` then counts the CPU path's casters only.
 
 **The CPU path keeps**, in the same frame and in its usual order:
 
@@ -140,8 +142,8 @@ drawn every frame, so nothing cached can go stale. Virtual shadow maps are not s
 | what a `showTags`/`hideTags` of a `ReflectionProbe`, `RealtimeGI` or `ProbeVolume` leaves out | a capture must leave it out |
 | highlighted or flashing, `Shells`, `Crowd` | drawn apart |
 
-**The whole scene** keeps the CPU path while the open GPU lacks compute or indirect draws, with a headset, with virtual
-shadow maps, in a render debug view, or when a camera (a render target's
+**The whole scene** keeps the CPU path while the open GPU lacks compute or indirect draws, with a headset, in a render
+debug view, or when a camera (a render target's
 and a `CameraView`'s included) has a tag mask or is a studio camera. Records end at 262,144, variants at 512 and rows of one view at
 524,288: what does not fit is drawn by the CPU. If a buffer of the path cannot be made, a warning says so once and the
 CPU draws the static meshes from the next frame until the renderer starts again.
@@ -152,8 +154,8 @@ each variant, as for one mesh of its biggest record's scale spread over all of t
 them needs); the shadow cascades are fitted to the boxes of all casters and receivers. Each camera of a frame, a
 `CameraView`'s included, culls into lists of its own. Screen-space effects and captures read the prepass and the picture,
 which hold the GPU's meshes. Picking reads the scene, not the culled lists, and a highlighted entity is drawn by the CPU
-path. Virtual texture requests read the CPU path's meshes, which every mesh with a virtual texture is. Virtual shadow
-pages and headsets use the CPU path: they keep the whole scene there (above).
+path. Virtual texture requests read the CPU path's meshes, which every mesh with a virtual texture is. Headsets use the
+CPU path: they keep the whole scene there (above).
 
 **Rays** (ray tracing and `softwareRays`) see the records without the CPU drawing them. `GpuScene::ray_records` hands
 them the records with, for each distinct mesh and material, one level-0 item: the TLAS instances, the distance fields of
@@ -161,9 +163,11 @@ the software rays and the glows of the light grid are made from those and each r
 tracing is on the meshes keep their own buffers (above), so the passes bind them per variant instead of the pool's. The
 list is kept, and remade only when a record comes or goes (with `lods`, also when a record or the camera's view of them
 changes). A frame in which nothing the rays read has changed reuses the instances, TLAS, instance records and field
-instances of the one before without walking the records. A frame with a change walks them all, and so does every frame
-of a scene with a skinned instance, a traced custom material, more instances than the cap or structures still to
-build.
+instances of the one before without walking the records. When only the CPU path's lists change (a skinned character
+among still meshes, a moving transmissive one), the records' instances are kept apart at the front of the TLAS and of
+the record buffers, and the lists' alone are made and written again; the TLAS itself is built again over all of them. A
+frame whose records changed walks them all, and so does every frame of a scene where a record traces a custom material
+or there are more instances than the cap (the camera picks which stay).
 
 **What it costs** (a Release build on an Apple M-series laptop, Metal, 1920x1080, 8 job threads, cubes of 8 colours under
 a sun with shadows; the CPU time of one frame of the renderer, median; numbers of one machine, to compare with each

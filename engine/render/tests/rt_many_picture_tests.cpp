@@ -217,7 +217,9 @@ void add_camera(World& w, const char* name, float x, Rect viewport) {
 }  // namespace
 
 TEST_CASE("rt many picture: a light switched off is gone within a few frames") {
-    Gfx& g = gfx();
+    // Its own renderer: the noise is seeded by the frames it has drawn, so the shared one would make what lingers here
+    // depend on the tests that ran before.
+    Gfx g;
     REQUIRE(g.ok);
     const Settings restore{g};
     if (!runs_many(g)) return;

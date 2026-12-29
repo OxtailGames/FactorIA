@@ -71,6 +71,7 @@ struct ClusterModel {
     std::vector<ClusterPart> parts;
     std::uint64_t serial = 0;  // of this placement in the pool: what the wants read back are matched with
     std::uint32_t pages = 0;   // of its cluster file: the words the kernels write its wants to
+    std::uint64_t loads = 0;   // the pages that arrived since: each makes the cuts of the model finer
 };
 
 // The streaming of the pages, for game.render_stats and the tests.

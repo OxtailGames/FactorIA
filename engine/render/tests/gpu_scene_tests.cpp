@@ -6,13 +6,18 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "fa/core/image.h"
 #include "fa/core/jobs.h"
 #include "fa/core/log.h"
 #include "fa/core/reflect.h"
+#include "fa/scene/animation.h"
 #include "fa/scene/components.h"
 #include "fa/scene/light_probes.h"
 #include "fa/scene/lightmap_manifest.h"
@@ -966,6 +971,67 @@ TEST_CASE("gpu scene: a realtime probe reflects a moving object as on the CPU pa
     }
 }
 
+TEST_CASE("gpu scene: render.gpuDriven toggled in a running game, the realtime probe is right within one round") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w) || !g.renderer.supports("floatTargets")) return;
+    }
+    for (const ProbeUpdate update : {ProbeUpdate::EveryFrame, ProbeUpdate::TimeSliced}) {
+        CAPTURE(int(update));
+        World w;
+        add_view(w);
+        const Entity probe = make(w, "probe", {0, 0, 0});
+        auto& rp = w.add<ReflectionProbe>(probe);
+        rp.mode = ProbeMode::Realtime;
+        rp.update = update;
+        rp.boxSize = {6, 6, 6};
+        rp.blendDistance = 2.0f;
+        rp.clear = ProbeClear::Color;
+        rp.clearColor = Color{0.8f, 0.1f, 0.6f, 1};
+        const Entity mover = add_mesh(w, "sphere", {1.5f, 0, 0}, Color::white(), 1.4f);
+        w.get<MeshRenderer>(mover)->metallic = 1.0f;
+        const auto atlas = [&](Renderer& r) {
+            render::ProbeTile tile;
+            REQUIRE(render::renderer_probe_tile(r, probe.bits(), tile));
+            std::vector<float> texels;
+            std::string error;
+            REQUIRE(
+                render::renderer_read_probe_atlas(r, tile.x, tile.y, tile.resolution, tile.resolution, texels, &error));
+            return texels;
+        };
+        // A frame draws at most the face budget (2 here, probe_report "faceBudget") and a tile is filtered when its sixth
+        // face is in: a change made in the middle of a round is in the tile when the next round ends.
+        const int round = update == ProbeUpdate::TimeSliced ? 11 : 5;
+        Own toggled(g);
+        REQUIRE(toggled.ok);
+        toggled.frames(w, 20);
+        std::vector<float> before = atlas(toggled.r);
+        int step = 0;
+        for (const bool driven : {true, false, true}) {
+            CAPTURE(driven);
+            ++step;
+            w.get<Transform>(mover)->position = {1.5f + 0.4f * float(step), 0.3f * float(step), 0};
+            toggled.frames(w, 2);  // in the middle of a round
+            toggled.r.set_gpu_driven(driven);
+            toggled.frames(w, round);
+            const std::vector<float> got = atlas(toggled.r);
+            CHECK((toggled.r.stats().gpuInstances > 0) == driven);
+            Own plain(g);  // one that drew this world on this path from its first frame
+            REQUIRE(plain.ok);
+            plain.r.set_gpu_driven(driven);
+            plain.frames(w, 20);
+            CHECK(got == atlas(plain.r));
+            CHECK(got != before);  // the capture does follow the object
+            before = got;
+        }
+    }
+}
+
 TEST_CASE("gpu scene: the capture lists of a frame share a staging buffer, however many faces it draws") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
@@ -1402,7 +1468,7 @@ TEST_CASE("gpu scene: ray tracing sees the records as it sees the CPU path's mes
     rt.reflections = true;
     Image pictures[2], none;
     std::uint32_t instances[2]{}, candidates[2]{};
-    std::size_t glows[2]{};
+    std::size_t glows[2]{}, glowsLeft[2]{};
     for (const bool driven : {false, true}) {
         CAPTURE(driven);
         Gfx g;
@@ -1423,6 +1489,10 @@ TEST_CASE("gpu scene: ray tracing sees the records as it sees the CPU path's mes
         g.renderer.set_path_tracer(pt);
         frames(g, w);
         glows[driven] = RendererTestAccess::light_grid(g.renderer)->input.glows.size();
+        // Kept from frame to frame, and made again when the records change.
+        w.destroy(s.cubes[s.cubes.size() - 2]);  // one that glows
+        frames(g, w);
+        glowsLeft[driven] = RendererTestAccess::light_grid(g.renderer)->input.glows.size();
         if (driven) {
             g.renderer.set_path_tracer({});
             g.renderer.set_ray_tracing({});
@@ -1434,8 +1504,83 @@ TEST_CASE("gpu scene: ray tracing sees the records as it sees the CPU path's mes
     CHECK(candidates[1] == candidates[0]);
     CHECK(glows[0] >= 4);
     CHECK(glows[1] == glows[0]);
+    CHECK(glowsLeft[0] < glows[0]);
+    CHECK(glowsLeft[1] == glowsLeft[0]);
     check_same(pictures[0], pictures[1]);
     CHECK(diff_images(none, pictures[1], 0.0f).maxError > 0.05);  // the rays do change this picture
+}
+
+// A character moving among still meshes: the records are not read again, their instances stay at the front of the TLAS
+// and only the lists' are made again.
+TEST_CASE("gpu scene: rays with a skinned mesh among the records read them once, and see what the CPU path sees") {
+    if (!RendererTestAccess::device(gfx().renderer)->features().rayQuery) {
+        MESSAGE("skipped: no ray queries here");
+        return;
+    }
+    std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/tests/data/skinned_two_bone.gltf", std::ios::binary);
+    const std::string rigText((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    REQUIRE(!rigText.empty());
+    render::RayTracingSettings rt;
+    rt.enabled = true;
+    rt.shadows = render::RtShadows::Hard;
+    rt.reflections = true;
+    Image moving[2], changed[2], traced[2];
+    std::uint32_t instances[2]{};
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        Gfx g;
+        REQUIRE_MESSAGE(g.ok, g.error);
+        REQUIRE(fs::write_text("assets/rig.gltf", rigText).ok());
+        g.renderer.set_ray_tracing(rt);
+        World w;
+        const Scene s = build_ray_scene(w);
+        const auto add_rig = [&](Vec3 at) {
+            const Entity rig = make(w, "rig", at);
+            w.add<MeshRenderer>(rig).mesh = "assets/rig.gltf";
+            w.add<Animator>(rig).clip = "Bend";
+        };
+        add_rig({0, 0.2f, 5.0f});
+        if (!supported(g, w)) return;  // in both runs: they draw the same frames
+        const auto step = [&](int n) {
+            Image img;
+            for (int i = 0; i < n; ++i) {
+                update_animators(w, 1.0f / 30.0f);
+                img = g.render(w);
+            }
+            return img;
+        };
+        g.renderer.set_gpu_driven(driven);
+        step(8);
+        const render::RtScene& scene = *RendererTestAccess::rt_scene(g.renderer);
+        CHECK(scene.stats().skinnedInstances == 1);
+        const std::uint64_t walked = scene.records_walked();
+        moving[driven] = step(6);
+        CHECK((g.renderer.stats().gpuInstances > 0) == driven);
+        CHECK(scene.records_walked() == walked);
+        // Records that change are read again, and more of the lists' go behind them.
+        change_ray_scene(w, s);
+        add_rig({1.5f, 0.2f, 5.0f});
+        changed[driven] = step(8);
+        CHECK((scene.records_walked() > walked) == driven);
+        instances[driven] = scene.stats().instances;
+        CHECK(scene.stats().skinnedInstances == 2);
+        CHECK(scene.stats().surfaceInstances == instances[driven]);
+        // The records' marks of the grid of lights, which only the path tracer asks for here.
+        render::PathTracerSettings pt;
+        pt.enabled = true;
+        g.renderer.set_path_tracer(pt);
+        step(4);
+        const std::uint64_t whole = scene.records_walked();
+        traced[driven] = step(3);
+        CHECK(scene.records_walked() == whole);
+        g.renderer.set_path_tracer({});
+        g.renderer.set_ray_tracing({});
+    }
+    CHECK(instances[0] > 400);
+    CHECK(instances[1] == instances[0]);
+    check_same(moving[0], moving[1]);
+    check_same(changed[0], changed[1]);
+    check_same(traced[0], traced[1]);
 }
 
 TEST_CASE("gpu scene: the software rays' world holds the records as it holds the CPU path's meshes") {
@@ -1600,9 +1745,12 @@ TEST_CASE("gpu scene: a still frame reads no record for the rays, and a change i
             mr.emissiveStrength = 4.0f;
             moves(true);
             still();
-            // A mesh of the CPU path's lists moves: the ray tracing scene holds it, the software world does not.
+            // A mesh of the CPU path's lists moves: the ray tracing scene holds it, the software world does not, and no
+            // record is read for it.
+            const auto before = walks();
             w.get<Transform>(glass)->position.x -= 3.0f;
-            moves(traced);
+            moves(false);
+            CHECK(walks()[walker] == before[walker]);
             still();
         }
         REQUIRE(pictures[0].size() == pictures[1].size());
@@ -1612,4 +1760,161 @@ TEST_CASE("gpu scene: a still frame reads no record for the rays, and a change i
         }
         CHECK(diff_images(pictures[1].front(), pictures[1].back(), 0.0f).maxError > 0.05);
     }
+}
+
+namespace {
+
+// Draws until every shadow page the camera asks for is drawn.
+Image paged(Gfx& g, World& w, bool driven) {
+    g.renderer.set_gpu_driven(driven);
+    frames(g, w);
+    for (int round = 0; round < 4 && g.renderer.complete_shadow_pages() > 0; ++round) g.draw(w);
+    return g.draw(w);
+}
+
+}  // namespace
+
+TEST_CASE("gpu scene: virtual shadow maps draw the records, and redraw only the pages of what changed") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    write_sheet();
+    World w;
+    const Entity cam = make(w, "cam", {0, 6, 12});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    w.get<Transform>(cam)->rotation = {-28, 0, 0};
+    w.settings().ambientLight = Color{0.15f, 0.15f, 0.18f, 1};
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 40;
+    const Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-45, -35, 0};
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.castShadows = true;
+    const Entity lamp = make(w, "lamp", {-3, 2.5f, 1});
+    auto& point = w.add<Light>(lamp);
+    point.type = LightType::Point;
+    point.range = 7;
+    point.intensity = 2;
+    point.castShadows = true;
+    add_mesh(w, "plane", {0, -0.5f, 0}, Color::hex(0xb0b0b0), 40.0f);
+    std::vector<Entity> cubes;
+    for (int i = 0; i < 15; ++i)
+        cubes.push_back(add_mesh(w, i % 4 ? "cube" : "capsule",
+                                 {float(i % 5) * 3.0f - 6.0f, 0.3f, -float(i / 5) * 3.5f}, Color::hex(0xd0a060), 0.9f));
+    add_mesh(w, kSheet, {1.5f, 0.8f, 2.0f}, Color::white(), 1.4f);
+    w.get<Transform>(cubes[1])->scale.x = -0.9f;  // mirrored
+    if (!supported(g, w) || !g.renderer.supports("virtualShadows")) return;
+    const DrivenOff off;
+
+    const Image cpu = paged(g, w, false);
+    const Image driven = paged(g, w, true);
+    REQUIRE(g.renderer.stats().gpuInstances > 0);
+    REQUIRE(g.renderer.stats().shadowPagesResident > 0);
+    {
+        INFO("first");
+        check_same(cpu, driven);
+    }
+
+    // A still camera and still casters draw no page.
+    for (int i = 0; i < 3; ++i) {
+        g.render(w);
+        CHECK(g.renderer.stats().shadowPagesDrawn == 0);
+    }
+
+    // The pages kept are those of the scene as it is: the same picture as with every page drawn anew.
+    Image before = driven;
+    const auto changed = [&](const char* what, const std::function<void()>& change, bool some = true) {
+        CAPTURE(what);
+        change();
+        g.render(w);
+        const int drawn = g.renderer.stats().shadowPagesDrawn;
+        CHECK(drawn > 0);
+        if (some) CHECK(drawn < g.renderer.stats().shadowPagesResident);
+        const Image kept = paged(g, w, true);
+        CHECK(diff_images(before, kept, 0.0f).maxError > 0.0);
+        w.bump_scene_generation();
+        before = paged(g, w, true);
+        check_same(before, kept);
+    };
+    changed("moved", [&] { w.get<Transform>(cubes[7])->position.x += 1.3f; });
+    changed("hidden", [&] { w.set_active(cubes[12], false); });
+    changed("shown", [&] { w.set_active(cubes[12], true); });
+    changed("another mesh", [&] { w.get<MeshRenderer>(cubes[6])->mesh = "sphere"; });
+    changed("casts no more", [&] { w.get<MeshRenderer>(cubes[2])->castShadows = false; });
+    changed("casts again", [&] { w.get<MeshRenderer>(cubes[2])->castShadows = true; });
+    changed("destroyed", [&] { w.destroy(cubes[11]); });
+    changed("a level of detail",
+            [&] { w.get<MeshRenderer>(cubes[3])->lods = Json::parse(R"([{"mesh":"sphere","distance":1}])"); });
+    changed("the sun turns", [&] { w.get<Transform>(sun)->rotation = {-55, 40, 0}; }, false);
+    {
+        INFO("after all the changes");
+        check_same(paged(g, w, false), paged(g, w, true));
+    }
+
+    // The camera moving away changes the level a record is drawn at, and its pages follow: what is kept through the move
+    // is what the CPU path keeps through the same one.
+    w.get<MeshRenderer>(cubes[3])->lods = Json::parse(R"([{"mesh":"sphere","distance":14.5}])");
+    std::vector<Image> away;
+    for (const bool driven2 : {false, true}) {
+        w.get<Transform>(cam)->position.z = 12.0f;
+        w.bump_scene_generation();
+        paged(g, w, driven2);
+        w.get<Transform>(cam)->position.z = 16.0f;
+        away.push_back(paged(g, w, driven2));
+    }
+    check_same(away[0], away[1]);
+}
+
+TEST_CASE("gpu scene: a texture swapped in place redraws the shadow pages of the records that wear it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    // What streaming does with a finer mip level: the same TextureAsset, another view with another alpha.
+    Image image;
+    image.width = image.height = 64;
+    image.rgba.assign(64 * 64 * 4, 255);
+    REQUIRE(save_png(image, "assets/swap_full.png").ok());
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x)
+            if ((x / 16 + y / 16) % 2) image.set_pixel(x, y, Color{1, 1, 1, 0});
+    REQUIRE(save_png(image, "assets/swap_holes.png").ok());
+    World w;
+    const Entity cam = make(w, "cam", {0, 6, 12});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    w.get<Transform>(cam)->rotation = {-28, 0, 0};
+    w.settings().ambientLight = Color{0.15f, 0.15f, 0.18f, 1};
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 40;
+    const Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-60, -35, 0};
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.castShadows = true;
+    add_mesh(w, "plane", {0, -0.5f, 0}, Color::hex(0xb0b0b0), 40.0f);
+    const Entity card = add_mesh(w, "cube", {0, 2.0f, 0}, Color::white(), 3.0f);
+    w.get<Transform>(card)->scale.y = 0.05f;
+    w.get<MeshRenderer>(card)->texture = "assets/swap_holes.png";
+    w.get<MeshRenderer>(card)->cutoutShadow = CutoutShadow::Hard;
+    if (!supported(g, w) || !g.renderer.supports("virtualShadows")) return;
+    const DrivenOff off;
+
+    const Image before = paged(g, w, true);
+    REQUIRE(g.renderer.stats().gpuInstances > 0);
+    render::Assets* assets = RendererTestAccess::assets(g.renderer);
+    render::TextureAsset* worn = assets->streamed_texture("assets/swap_holes.png");
+    render::TextureAsset* other = assets->texture("assets/swap_full.png");
+    const auto swap = [&] {
+        std::swap(worn->image, other->image);
+        std::swap(worn->view, other->view);
+    };
+    swap();
+    g.render(w);
+    CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+    const Image kept = paged(g, w, true);
+    CHECK(diff_images(before, kept, 0.0f).maxError > 0.0);
+    w.bump_scene_generation();
+    check_same(paged(g, w, true), kept);
+    swap();
+    g.renderer.clear_asset_cache();
 }

@@ -2494,3 +2494,146 @@ TEST_CASE("mesh cluster streaming: a budget too small for the roots refuses the 
     CHECK(stats.clusterRefusedPages > 0);
     CHECK(stats.clusterResidentBytes <= static_cast<long long>(size.roots));
 }
+
+TEST_CASE("mesh clusters: virtual shadow pages are drawn from the cut, left alone when still, and old when finer "
+          "clusters arrive") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g) || !g.renderer.supports("virtualShadows")) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    Shape shape;
+    shape.rings = 192;
+    shape.sectors = 384;
+    const std::string mesh = write_model("mc_pages", shape);
+    World w;
+    const Entity cam = add_camera(w, {0, 3, 40});
+    w.get<Transform>(cam)->rotation = {-4, 0, 0};
+    add_sun(w, {-50, 30, 0});
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 80;
+    add_mesh(w, "plane", {0, -1.2f, 0}, 40.0f);
+    const Entity first = add_mesh(w, mesh, {-1.5f, 0, 0});
+    add_mesh(w, mesh, {1.5f, 0, 0});
+    // Draws until ten frames in a row read no cluster and draw no shadow page.
+    const auto quiet = [&] {
+        int still = 0;
+        for (int i = 0; i < 3000 && still < 10; ++i) {
+            g.render(w);
+            const bool busy = g.renderer.clusters_loading() || g.renderer.complete_shadow_pages() > 0 ||
+                              g.renderer.stats().shadowPagesDrawn > 0;
+            still = busy ? 0 : still + 1;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        REQUIRE(still == 10);
+        return g.draw(w);
+    };
+
+    g.renderer.set_gpu_driven(true);
+    g.renderer.set_mesh_clusters(false, 1.0f);
+    const Image drawnWhole = quiet();
+    clustered(g, w);
+    const Image kept = quiet();
+    REQUIRE(g.renderer.stats().clusterInstances > 0);
+    CHECK(g.renderer.stats().shadowPagesResident > 0);
+    CHECK(off_pixels(drawnWhole, kept, 24) < kept.width * kept.height / 200);
+
+    w.get<Transform>(first)->position.y += 0.4f;
+    g.render(w);
+    CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+    const Image moved = quiet();
+    w.bump_scene_generation();
+    clustered(g, w);
+    CHECK(off_pixels(quiet(), moved, 8) < moved.width * moved.height / 500);
+
+    // What makes pages old when clusters arrive: the records of their model, once.
+    render::GpuScene* records = RendererTestAccess::gpu_scene(g.renderer);
+    const render::GpuRayLens lens{{0, 3, 40}, 1.0f, {}};
+    render::GpuPageSync sync;
+    std::vector<Vec3> boxes;
+    CHECK(records->page_changes(sync, lens, 540, false, boxes));
+    CHECK(records->page_changes(sync, lens, 540, false, boxes));
+    CHECK(boxes.empty());
+    {
+        // A camera that trembles where the shadow's cut changes fineness redraws the pages once, not in every frame.
+        render::GpuPageSync trembling = sync;
+        render::GpuRayLens at = lens;
+        for (int i = 0; i < 4000 && boxes.empty(); ++i) {
+            at.position.z += 0.05f;
+            records->page_changes(trembling, at, 540, false, boxes);
+        }
+        REQUIRE_FALSE(boxes.empty());
+        const float there = at.position.z;
+        for (int i = 0; i < 12; ++i) {
+            if (i == 4) boxes.clear();  // the other instance has crossed too by now
+            at.position.z = there - (i % 2 ? 0.0f : 0.05f);
+            records->page_changes(trembling, at, 540, false, boxes);
+        }
+        CHECK(boxes.empty());
+    }
+    const int resident = g.renderer.stats().clusterResidentPages;
+    w.get<Transform>(cam)->position = {-1.5f, 0.4f, 2.4f};
+    served(g, w);
+    frames(g, w, 6);
+    REQUIRE(g.renderer.stats().clusterResidentPages > resident);
+    CHECK(records->page_changes(sync, lens, 540, false, boxes));
+    CHECK(boxes.size() == 4);  // the two instances: a pair of corners each
+    boxes.clear();
+    CHECK(records->page_changes(sync, lens, 540, false, boxes));
+    CHECK(boxes.empty());
+    // Seen from much nearer the clusters are cut finer, with no page of the file arriving.
+    render::GpuRayLens nearer = lens;
+    nearer.position = {-1.5f, 0.4f, 2.4f};
+    CHECK(records->page_changes(sync, nearer, 540, false, boxes));
+    CHECK(boxes.size() == 4);
+    boxes.clear();
+    CHECK(records->page_changes(sync, nearer, 540, false, boxes));
+    CHECK(boxes.empty());
+}
+
+TEST_CASE("mesh clusters: a camera that stops drawing after its shadow pages asks for no more frames") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g) || !g.renderer.supports("virtualShadows")) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    const std::string mesh = write_model("mc_left", Shape{});
+    World w;
+    add_camera(w, {0, 1, 6});
+    add_sun(w, {-50, 30, 0});
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 40;
+    add_mesh(w, "plane", {0, -1.2f, 0}, 40.0f);
+    const Entity model = add_mesh(w, mesh, {0, 0, 0});
+    const Entity other = make(w, "other", {8, 1, 6});
+    auto& second = w.add<Camera>(other);
+    second.projection = Projection::Perspective;
+    second.primary = false;
+    const Entity shown = make(w, "view", {170, 10, 0});
+    auto& view = w.add<CameraView>(shown);
+    view.camera = "other";
+    view.size = {140, 90};
+    view.pivot = {0, 1};
+    g.renderer.set_gpu_driven(true);
+    g.renderer.set_mesh_clusters(true, 1.0f);
+    // True once a loop that draws on demand would stop.
+    const auto rests = [&] {
+        for (int i = 0; i < 600; ++i) {
+            g.render(w);
+            if (!g.renderer.clusters_loading() && !g.renderer.cluster_streaming_pending()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return false;
+    };
+    settle(g, w);
+    REQUIRE(rests());
+    REQUIRE(g.renderer.stats().clusterInstances > 0);
+
+    // Both cameras draw pages of the model that moved, and then only one goes on.
+    w.get<Transform>(model)->position.y += 0.4f;
+    g.render(w);
+    CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+    w.destroy(shown);
+    w.flush();
+    CHECK(rests());
+}

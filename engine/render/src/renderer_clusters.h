@@ -25,6 +25,8 @@ struct GpuClusterDraw;
 // Entries of one list of chosen clusters (one part of one mesh in one view), and of one list of work. A view that chooses
 // more draws every instance of that mesh with its coarsest clusters, and asks for a coarser error from then on.
 inline constexpr std::uint32_t kClusterListCap = 1u << 18;
+// And of all the lists of one set of cuts together: what they take beyond it is shared out (share_lists).
+inline constexpr std::uint64_t kClusterListEntries = 4u << 20;
 // What one list of a frame would hold if nothing capped it (already within the cap of a list), and how many of them it
 // makes (one a part).
 struct ListWant {
@@ -113,6 +115,12 @@ public:
     // A loop that draws on demand was told that no frame would move anything on: the next one is drawn for a reason of
     // its own, and what it changes starts a new streak.
     void rest() { rested_ = true; }
+    // For cuts laid out anew at every run (rectangles of shadow pages): the wants of every lay_out add up in ctrl_ until
+    // later_wants(), called in a frame before its runs, asks for them; it takes what an earlier read brought. Nothing
+    // else is read back then, and the error the lists need stays. read_back() is not called.
+    void set_wants_later() { later_ = true; }
+    void later_wants(Gpu& gpu, const WantSink& wants, bool canRead);
+    bool wants_due() const { return gathered_ || (later_ && reading_); }
     // The wants of the last run, waiting for the GPU (a capture).
     void read_wants_now(Gpu& gpu, const WantSink& wants) const;
     void destroy(Gpu& gpu);
@@ -170,6 +178,7 @@ private:
     std::uint64_t stamp_ = 0, askedStamp_ = 0, takenStamp_ = 0;
     std::uint32_t changes_ = 0, waits_ = 0, rescales_ = 0;
     bool settles_ = false, rescaled_ = false, canRead_ = false, rested_ = false;
+    bool later_ = false, gathered_ = false;  // set_wants_later(); wants in ctrl_ that no read has been asked for
 };
 
 // The bindings of a draw of mesh clusters: no vertex buffers, the shared indices and the buffers of the cut. `prevs`: its
