@@ -476,3 +476,25 @@ TEST_CASE("export clusters: a collider's meshError packs the .fclu of its model 
         CHECK(std::memcmp(packed->positions.data(), own->positions.data(), own->positions.size() * sizeof(Vec3)) == 0);
     }
 }
+
+TEST_CASE("export clusters: a prefab override with meshError packs the model its collider ends up with, no other") {
+    MeshFixture f;
+    for (const char* name : {"named.glb", "other.glb"})
+        testing::write_all(stdfs::path(f.proj) / "assets/models" / name, f.source);
+    // One prefab names the model and its instance gives the error; the other way round for the second.
+    testing::write_all(stdfs::path(f.proj) / "assets/prefabs/rock.json",
+                       R"({"entity": {"components": {"Collider3D": {"mesh": "assets/models/grid.glb"}}}})");
+    testing::write_all(stdfs::path(f.proj) / "assets/prefabs/coarse.json",
+                       R"({"entity": {"components": {"Collider3D": {"meshError": 0.05}}}})");
+    const stdfs::path scene = stdfs::path(f.proj) / "scenes/main.scene.json";
+    Json doc = Json::parse(testing::read_all(scene));
+    doc["entities"].push_back(Json::parse(
+        R"({"id": "r1", "prefab": "assets/prefabs/rock.json", "components": {"Collider3D": {"meshError": 0.05}}})"));
+    doc["entities"].push_back(Json::parse(R"({"id": "r2", "prefab": "assets/prefabs/coarse.json",
+        "components": {"Collider3D": {"mesh": "assets/models/named.glb"}}})"));
+    testing::write_all(scene, doc.dump());
+    const auto r = f.export_to("android");
+    std::vector<std::string> packed;
+    for (const auto& m : r->meshClusters) packed.push_back(m.file);
+    CHECK(packed == std::vector<std::string>{"assets/models/grid.glb", "assets/models/named.glb"});
+}
