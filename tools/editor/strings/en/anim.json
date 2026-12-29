@@ -40,7 +40,10 @@
       "ik": "IK on the legs",
       "jumps": "Last jumps",
       "keyMenu": "Keys",
-      "keys": "{count} key(s)",
+      "keys": {
+        "one": "{count} key",
+        "other": "{count} keys"
+      },
       "kind": "Kind",
       "linear": "Linear",
       "loop": "Loop",
@@ -112,7 +115,10 @@
       "template": "Template",
       "templateAuto": "auto",
       "templateTip": "auto: the template the part names fit best. Or pick one of rig2d.templates.",
-      "written": "Recording: {count} key(s) written"
+      "written": {
+        "one": "Recording: {count} key written",
+        "other": "Recording: {count} keys written"
+      }
     }
   }
 }

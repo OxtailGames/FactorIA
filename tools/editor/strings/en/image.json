@@ -104,7 +104,10 @@
         "editVector": "Edit in Vector panel",
         "editVectorTip": "Open this layer's SVG in the Vector panel: pen, nodes, shapes, booleans and layers. Every edit is written to the layer; Save in either panel bakes the PNG.",
         "inlineSvg": "inline svg",
-        "masks": "{n} mask(s) (edit them with image.layer.set)",
+        "masks": {
+          "one": "{count} mask (edit them with image.layer.set)",
+          "other": "{count} masks (edit them with image.layer.set)"
+        },
         "none": "Select a layer to edit it.",
         "stops": "{n} stops (edit them with image.layer.set)",
         "text": "Text",

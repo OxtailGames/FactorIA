@@ -894,7 +894,7 @@ void ImagePanel::inspector(Ui& ui, const ImageHost& host) {
     }
     if (!layer.masks.empty())
         words(ui, "masks",
-              Text("editor.image.insp.masks"_k, Json::object({{"n", static_cast<int>(layer.masks.size())}})), true,
+              Text("editor.image.insp.masks"_k, Json::object({{"count", static_cast<int>(layer.masks.size())}})), true,
               true);
     operations(ui, host, false);
     operations(ui, host, true);

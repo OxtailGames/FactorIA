@@ -33,7 +33,10 @@
       "lmOnGpu": "Baked on the GPU{name}{process}",
       "lmPage": "Page size",
       "lmPageTip": "The longest side of a page in texels. More meshes than fit make more pages.",
-      "lmProbeCount": "{count} light probe(s), {invalid} inside geometry (ignored)",
+      "lmProbeCount": {
+        "one": "{count} light probe, {invalid} inside geometry (ignored)",
+        "other": "{count} light probes, {invalid} inside geometry (ignored)"
+      },
       "lmProbes": "Show probes",
       "lmProbesTip": "Draw the probes of every LightProbeGroup in the 3D viewport: a sphere coloured by the light it baked, grey before the first bake or after the group was edited, a red cross for a probe inside geometry. LightProbeGroup.showGizmo hides one group; View button > Show light probes is the same switch.",
       "lmProgress": "Baking",

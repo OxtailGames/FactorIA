@@ -70,7 +70,10 @@
       "interp": "Interpolation",
       "interpTip": "How the picked keys ease into the next one: linear, step (holds), bezier or one of the M42 easings.",
       "key": "Key",
-      "keyCount": "{count} key(s) in this clip",
+      "keyCount": {
+        "one": "{count} key in this clip",
+        "other": "{count} keys in this clip"
+      },
       "keyExact": "any value",
       "keyPosition": "Key position",
       "keyPositionTip": "Keys the picked bone's position at the playhead as the clip gives it now (a key that pins the value).",
@@ -124,7 +127,10 @@
       "noKey": "No key picked.",
       "noKeys": "Pick a key first.",
       "noMarkers": "None. Detect them, or Add.",
-      "noMeshNode": "no mesh node known, {count} key(s)",
+      "noMeshNode": {
+        "one": "no mesh node known, {count} key",
+        "other": "no mesh node known, {count} keys"
+      },
       "noRigs": "No baked rig (*.rig.glb): rig.create then rig.bake make one.",
       "noShape": "No shape picked. Click one under Shapes in the list.",
       "noSpringBones": "Select an entity that has a SpringBones (or whose parent has) to tune its values here. Without one the view uses the defaults.",
@@ -145,7 +151,10 @@
       "paramsTip": "e.g. {\"duration\":1}",
       "pause": "Pause",
       "pickBone": "Pick a bone of a rigged model first.",
-      "picked": "{count} key(s) picked",
+      "picked": {
+        "one": "{count} key picked",
+        "other": "{count} keys picked"
+      },
       "play": "Play",
       "positionValue": "position {value}",
       "removeEvent": "Remove event",
@@ -174,7 +183,10 @@
       "shape": "Shape",
       "shapeAt": "{name}  {value} at {time} s",
       "shapeDriven": "{value}  (the clip drives it)",
-      "shapeKeys": "{node}, {count} key(s)",
+      "shapeKeys": {
+        "one": "{node}, {count} key",
+        "other": "{node}, {count} keys"
+      },
       "shapeWeight": "Weight of this shape",
       "shapeWeightTip": "Weight of this shape, 0 to 1. Type a value to go beyond. It sets the weight on the picked entity (an undoable scene edit; the scene view shows it, this picture does not draw morphs). Key shape puts it in the clip.",
       "shapes": "Shapes  {node}",

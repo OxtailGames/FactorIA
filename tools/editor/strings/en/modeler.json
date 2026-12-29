@@ -117,7 +117,10 @@
       "knob_switch": "switch (true or false)",
       "knob_text": "text",
       "knob_tip_unused": "{doc}\nNothing refers to it yet: bind a parameter to it (the \"bind\" button next to a parameter).\nDrag: the view follows. Letting go writes the knob's default in the document (one undo step). The value of one asset is what model.bake {{knobs}} records.",
-      "knob_tip_used": "{doc}\nUsed by {n} reference(s): {first}\nDrag: the view follows. Letting go writes the knob's default in the document (one undo step). The value of one asset is what model.bake {{knobs}} records.",
+      "knob_tip_used": {
+        "one": "{doc}\nUsed by {count} reference: {first}\nDrag: the view follows. Letting go writes the knob's default in the document (one undo step). The value of one asset is what model.bake {{knobs}} records.",
+        "other": "{doc}\nUsed by {count} references: {first}\nDrag: the view follows. Letting go writes the knob's default in the document (one undo step). The value of one asset is what model.bake {{knobs}} records."
+      },
       "knob_type": "Type",
       "knobs": "Knobs ({n})",
       "knobs_tip": "Named values the nodes can use (docs/MODELING.md, \"Knobs\"): one document, a whole family of models.",

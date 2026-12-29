@@ -92,11 +92,13 @@ bool knob_fits(const std::string& fieldType, const std::string& knobType) {
     return false;
 }
 
-Text knob_tip(const ModelKnob& k) {
-    if (k.uses.empty()) return Text("editor.model.knob_tip_unused"_k, Json{{"doc", k.doc}});
-    return Text(
-        "editor.model.knob_tip_used"_k,
-        Json{{"doc", k.doc}, {"n", k.uses.size()}, {"first", k.uses.front() + (k.uses.size() > 1 ? ", ..." : "")}});
+Text knob_tip(const toolui::Strings& words, const ModelKnob& k) {
+    const std::string doc = words.resolve(described(words, "modelKnob", k.name, k.doc));
+    if (k.uses.empty()) return Text("editor.model.knob_tip_unused"_k, Json{{"doc", doc}});
+    return Text("editor.model.knob_tip_used"_k,
+                Json{{"doc", doc},
+                     {"count", k.uses.size()},
+                     {"first", k.uses.front() + (k.uses.size() > 1 ? ", ..." : "")}});
 }
 
 bool is_number_list(const Json& v, std::size_t n) {
@@ -606,7 +608,7 @@ void ModelPanel::knobs_section(Ui& ui, const ModelPanelHost& host) {
             ui.row("head", grown_row());
             toolui::LabelProps name;
             name.text = literal_text(k.name);
-            name.tooltip = knob_tip(k);
+            name.tooltip = knob_tip(ui.strings(), k);
             name.layout = filling();
             toolui::label(ui, "name", name);
             toolui::ButtonProps remove =
@@ -636,7 +638,7 @@ void ModelPanel::knob_value(Ui& ui, const ModelPanelHost& host, const ModelKnob&
     const std::string path = "/knobs/" + k.name;
     const std::string id = "mod:knob:" + k.name;
     const bool canEdit = can_edit(host);
-    const Text tip = knob_tip(k);
+    const Text tip = knob_tip(ui.strings(), k);
     const auto commit = [&](const Json& v) {
         if (liveKnob_ == k.name) liveKnob_.clear();
         host.edited(m.set_knob(k.name, Json::object({{"default", v}}), "Set knob " + k.name));
