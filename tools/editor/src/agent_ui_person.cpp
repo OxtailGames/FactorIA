@@ -347,10 +347,10 @@ constexpr Rule kRules[] = {
     {"mus:sec_remove:*", nullptr},
     {"mus:send:*", nullptr},  // a bus's send level
     {"mus:track_remove:*", nullptr},
+    {"perf:*", nullptr},
     {"play:*", nullptr},
     {"postfx:*", nullptr},
     {"postfx:custom:remove:*", nullptr},
-    {"profiler:*", nullptr},
     {"pt:*", nullptr},
     {"pt:*:remove", nullptr},
     {"pt:part_remove", nullptr},

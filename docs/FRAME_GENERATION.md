@@ -113,7 +113,7 @@ resized window swapchain and the end of a pause.
 | `renderedFrames`, `generatedFrames` | since the controller started or was reset |
 | `reason` | why nothing runs, or why generation is paused; empty while active |
 
-The editor's Profiler window shows the same line. In a run with no window (a headless `perf.profile`, an automatic run) the block says
+The editor's Performance panel shows the same line. In a run with no window (a headless `perf.profile`, an automatic run) the block says
 `state: "off"` or `"refused"` and why, with zero frames; nothing is invented.
 
 `render.supports` has the rows `dlssFrameGen`, `fsrFrameGen` and `xessFrameGen` with their Direct3D 12 and Vulkan keys (XeSS: Direct3D 12

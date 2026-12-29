@@ -734,9 +734,9 @@ like the server's.
 
 ## Finding out what goes wrong
 
-**While it runs.** The editor's Profiler has a **Network** tab: bytes per second in and out, round trip and loss for each
+**While it runs.** The editor's Performance panel has a **Network** part: bytes per second in and out, round trip and loss for each
 peer, corrections and rollbacks per second, and what each entity and field costs
-([editor/EDITOR_REVIEW.md](editor/EDITOR_REVIEW.md#panels--profiler)). The numbers are the ones of `net.info` and
+([editor/EDITOR_REVIEW.md](editor/EDITOR_REVIEW.md#panels--performance)). The numbers are the ones of `net.info` and
 `net.stats`, which also run on a device linked with `project.live`, so an agent reads the same ones.
 
 **Before it ships.** `net.check` reads the project's scenes, prefabs and scripts, and with `session` the traffic a

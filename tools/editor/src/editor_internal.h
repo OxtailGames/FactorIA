@@ -98,9 +98,9 @@
 #include "dialogue_ui.h"
 #include "viewport_view.h"
 #include "editor_tools.h"
+#include "perf_model.h"
 #include "device_call.h"
 #include "devices_model.h"
-#include "network_model.h"
 #include "export_job.h"
 #include "fa/tooling/live_host.h"
 #include "phone_model.h"
@@ -676,6 +676,12 @@ public:
     void draw_viewport();
     // The Log (log_editor.cpp, log_panel.cpp).
     class LogPanel& log_panel();
+    // The Performance panel (perf_editor.cpp).
+    class PerfPanel& perf_panel();
+    struct PerfHost perf_host();
+    void declare_perf_panel();
+    void update_perf_panel();
+    void track_perf();
     struct LogHost log_host();
     void keep_log_history();
     void declare_log_panel();
@@ -1719,7 +1725,6 @@ public:
                            const FieldMix* mix = nullptr, std::vector<bool>* forced = nullptr);
     void draw_material_params(Entity e, const Json& current, const std::string& component,
                               const std::string& paramsField);
-    void draw_profiler_panel();
     // The Inspector's Vehicle section and the vehicle overlay of the viewport (vehicle_tool.cpp, vehicle_section.cpp).
     void declare_vehicle_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
     Entity vehicle_of(Entity e);  // the Vehicle of a vehicle or of a wheel of it; else null
@@ -2644,17 +2649,15 @@ public:
     // Profiler panel (Panels > Profiler) and the `profile` section of play sessions (fa/core/profiler.h). The profiler runs only while
     // a play session records or the panel is open; profile_tick() runs once per UI frame after the engine frame.
     ProfilerView profView_;
-    void sample_post_passes();      // ProfilerView::post from the renderer's last frame (profiler_panel.cpp)
-    int profMemoryIn_ = 0;          // frames until the next memory sample
-    bool profShowThreads_ = false;  // select the Profiler's Threads tab on its next draw (autotest)
-    // The Profiler's Network tab (network_panel.cpp).
-    void draw_profiler_network(ImGuiTableFlags flags);
-    NetworkModel netModel_;
-    NetworkFeed netFeed_;
-    int netSource_ = -1;  // the linked device measured, -1 this editor's game
-    NetSort netSort_ = NetSort::Rate;
-    bool netShowFields_ = false;
-    bool profShowNetwork_ = false;  // select the Profiler's Network tab on its next draw (autotest)
+    std::shared_ptr<class PerfPanel> perf_;  // what the Performance panel remembers (perf_panel.cpp)
+    void sample_post_passes();               // ProfilerView::post from the renderer's last frame (perf_editor.cpp)
+    void profile_interface(double ms);       // what the editor's interface took in this turn
+    int profMemoryIn_ = 0;                   // frames until the next memory sample
+    std::uint64_t perfSteps_ = 0;            // the fixed steps run at the last profile_tick
+    double perfStatusAt_ = -1.0, perfPanelMs_ = 0.0;
+    bool perfSampled_ = false;  // this turn added a frame to the history
+    std::vector<double> perfGpu_;
+    std::string perfGpuWhy_;
     void profile_tick(std::uint64_t frameBefore);
 
     // toasts

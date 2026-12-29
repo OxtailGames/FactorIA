@@ -1,27 +1,48 @@
-Part of [EDITOR.md](../EDITOR.md): The profiler view, the level generator, the review sheets and play sessions.
+Part of [EDITOR.md](../EDITOR.md): The Performance panel, the level generator, the review sheets and play sessions.
 
 # Editor: review
 
-## Panels > Profiler
-While the game plays (Play), the Profiler panel shows a graph of the last frames, the milliseconds each engine system takes
-(physics, scriptsUpdate, render...), a table of script behaviour classes sorted by milliseconds per frame (with the script
-path and calls per frame), the GPU time, and memory (process, JavaScript heap, textures, audio, entities). An orange line
-"Scripts over budget in N frame(s), worst X ms" appears once a frame's script time went over `runtime.scriptFrameBudgetMs`
-(PERFORMANCE.md, "Script budgets"); the Console has the warning (category `script.budget`, so a filter on `script` does not show it) that names the slowest callbacks. Numbers are smoothed
-over a few frames. The GPU shows `n/a` with the reason where the graphics backend has no timer queries (PERFORMANCE.md,
-"Finding what is slow"). The **Threads** tab has one row per thread of the job pool (main, worker 1.., and `other` when a
-thread outside the pool ran jobs): the milliseconds it spent in jobs per frame, how many jobs, its share of the frame and
-its slowest jobs by name (hover them for the whole list). The **Post-processing** tab lists the passes of the screen effects of the last
-frame (bloom, exposure, `post`...) with their GPU and CPU milliseconds and their total; a GPU column reads `unavailable` where the
-backend has no timer, and the effects folded into the `post` pass are not timed one by one. How many workers there are is `runtime.jobThreads` in
-factoria.json (PERFORMANCE.md, "Job threads"). The profiler only runs while the panel is open or a play session records, so a closed panel costs
-nothing. Edit mode shows nothing: nothing runs.
+## Panels > Performance
+The **Performance** panel (**Panels > Performance**, or the quick open) shows where the time of a frame goes. It measures
+the frames the game runs: a play session, and a single **Step**. Nothing is measured while you edit, and nothing is
+measured while the panel is hidden or closed, unless **Record out of sight** is on or a play session records (that one
+keeps its own numbers). While the game plays the panel takes the numbers ten times a second; stopped, it asks for no
+frame.
 
-The **Network** tab shows the multiplayer session of the game that plays (or, chosen above it, of a device linked with
-`project.live`): bytes per second in and out, a row for each peer (round trip, loss, what its values cost, its path), the
-prediction corrections or rollbacks per second, and a sortable table of what each entity, or on the server each field,
-costs. A click on an entity selects it in the Hierarchy. Rates are the average of the last two seconds, read twice a
-second from `net.info` and `net.stats`. Without a session it says so ([../MULTIPLAYER.md](../MULTIPLAYER.md#finding-out-what-goes-wrong)).
+The top of the panel is the last 600 frames as a graph, with two lines: the time of the engine's frame and, apart, what
+the editor's own interface cost in the same turn of its loop (the text under the title says it too, and how much of that
+is this panel). The editor's cost is not part of the game's figures. Where a headset is measured, a line marks its budget
+(docs/XR.md). To look at a spike:
+
+- The graph holds still while the pointer is on it. **Hold still** keeps it that way; press it again to follow the game.
+- Click a frame, or drag over several (the arrow keys move from there, Shift widens the range). **Slowest frame** chooses
+  the worst one. A table then puts the chosen frames beside the average of the whole graph: the frame, the editor's
+  interface, each engine system and each script class, with the difference.
+- **Compare with this** keeps what is chosen, so that the next choice is shown beside it instead of the average;
+  **Stop comparing** lets it go.
+
+Under it are the numbers of now: a line "Scripts over budget in N frames, worst X ms" once a frame's script time went
+over `runtime.scriptFrameBudgetMs` (PERFORMANCE.md, "Script budgets"; the Console has the warning, category
+`script.budget`, so a filter on `script` does not show it, that names the slowest callbacks), the GPU time (`n/a` with the
+reason where the graphics backend has no timer queries, PERFORMANCE.md, "Finding what is slow"), input to present
+(LATENCY.md), frame generation (FRAME_GENERATION.md) and memory (process, JavaScript heap, textures, audio, entities,
+geometry caches). Numbers are smoothed over a few frames. Then one part at a time:
+
+- **Systems and scripts**: the milliseconds of each engine system (physics, scriptsUpdate, render...) and a table of
+  script behaviour classes sorted by milliseconds per frame, with the script path and calls per frame.
+- **Threads**: a row per thread of the job pool (main, worker 1.., and `other` when a thread outside the pool ran jobs),
+  with the milliseconds it spent in jobs per frame, how many jobs, its share of the frame and its slowest jobs by name
+  (hover the row for the whole list). How many workers there are is `runtime.jobThreads` in factoria.json
+  (PERFORMANCE.md, "Job threads").
+- **Post-processing**: the passes of the screen effects of the last sampled frame (bloom, exposure, `post`...) with their
+  GPU and CPU milliseconds and their total; a GPU column reads `unavailable` where the backend has no timer, and the
+  effects folded into the `post` pass are not timed one by one.
+- **Network**: there only while there is a multiplayer session, one just ended, or a device is linked with
+  `project.live` (chosen under **Measure**). Bytes per second in and out, a row for each peer (round trip, loss, what its
+  values cost, its path), the prediction corrections or rollbacks per second, and a table of what each entity, or on the
+  server each field, costs. A click on an entity selects it in the Hierarchy. Rates are the average of the last two
+  seconds, read twice a second from `net.info` and `net.stats`
+  ([../MULTIPLAYER.md](../MULTIPLAYER.md#finding-out-what-goes-wrong)).
 
 ## Level generator
 The Inspector's **Level generator** section makes a new level from a small one you drew (the command `tilemap.generate`,

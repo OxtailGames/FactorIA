@@ -100,6 +100,7 @@ void Editor::build_shell() {
     shell_->set_panel_body("project", [this] { declare_files_panel(); });
     shell_->set_panel_body("inspector", [this] { declare_inspector_panel(); });
     shell_->set_panel_body("console", [this] { declare_log_panel(); });
+    shell_->set_panel_body("profiler", [this] { declare_perf_panel(); }, true);
     shell_->set_panel_body("timeline", [this] { declare_timeline_panel(); });
     shell_->set_panel_body("table", [this] { declare_table_panel(); });
     shell_->set_panel_body("particle", [this] { declare_particle_panel(); });

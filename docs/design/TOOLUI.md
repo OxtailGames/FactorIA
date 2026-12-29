@@ -476,7 +476,7 @@ panel that is ported, comes or goes changes both.
 | Project | toolkit panel | always at hand |
 | AI Assistant | toolkit panel | always at hand |
 | Engine Feedback | ImGui panel | Help |
-| Profiler | ImGui panel | try and publish |
+| Performance | toolkit panel | try and publish |
 | Animation | toolkit panel | opens with its file or the selection |
 | Image | toolkit panel | opens with its file or the selection |
 | Vector | toolkit panel | opens with its file or the selection |
@@ -526,4 +526,4 @@ panel that is ported, comes or goes changes both.
 | Model paint | toolkit view | right panel, with the selection |
 | World Map | toolkit view | right panel, with the selection |
 
-25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 44 of the 55.
+25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 45 of the 55.

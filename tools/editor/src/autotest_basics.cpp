@@ -16,6 +16,7 @@
 #include "auto_play_job.h"
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "perf_panel.h"
 #include "settings_dock.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
@@ -151,8 +152,8 @@ void Editor::at_section_A(AtScript& at) {
 
 void Editor::at_section_A2(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // ----------------------------------------------------------------------------------- A2. Profiler panel (Panels button)
-    // A behaviour on the player, then Panels > Profiler while the game plays: its class must show up as a row with time and calls.
+    // ----------------------------------------------------------------------------------- A2. Performance panel (Panels button)
+    // A behaviour on the player, then Panels > Performance while the game plays: its class must show up as a row with time and calls.
     step(2, [this, project_file] {
         write_file(project_file("scripts/autotest_spinner.js"),
                    "import { Behaviour } from \"factoria\";\n"
@@ -163,15 +164,15 @@ void Editor::at_section_A2(AtScript& at) {
             "scene.set_component "
             "{\"id\":\"player\",\"component\":\"Script\",\"fields\":{\"path\":\"scripts/autotest_spinner.js\"}}");
     });
-    open_panel_by_name("Profiler");
+    open_panel_by_name("Performance");
     step(4, [this] {
-        at_check(showProfiler_, "Panels > Profiler shows the Profiler panel");
-        pendingFocus_ = "Profiler";
+        at_check(showProfiler_, "Panels > Performance shows the Performance panel");
+        pendingFocus_ = "Performance";
         play();
     });
     step(40, [] {});
     step(4, [this] {
-        at_check(profView_.frames > 10, "the Profiler panel measured the frames of the running game");
+        at_check(profView_.frames > 10, "the Performance panel measured the frames of the running game");
         const auto row = std::find_if(profView_.rows.begin(), profView_.rows.end(),
                                       [](const ProfilerView::Row& r) { return r.className == "AutotestSpinner"; });
         at_check(row != profView_.rows.end(), "a row for the behaviour class AutotestSpinner appears");
@@ -180,7 +181,7 @@ void Editor::at_section_A2(AtScript& at) {
             at_check(row->path == "scripts/autotest_spinner.js", "...and its script path");
         }
         at_check(profView_.systemMs[std::size_t(ProfSystem::ScriptsUpdate)] > 0.0, "the scriptsUpdate system has time");
-        pendingFocus_ = "Profiler";
+        pendingFocus_ = "Performance";
     });
     snap("editor_profiler.png");
     // Threads tab: jobs that run while the game plays show up on the thread that ran them, one row per thread of the pool.
@@ -203,16 +204,23 @@ void Editor::at_section_A2(AtScript& at) {
         for (const ProfilerView::LaneRow& l : lanes)
             for (const ProfilerView::JobRow& j : l.top) seen = seen || (j.name == "autotest.spin" && j.ms > 0.0);
         at_check(seen, "...and the autotest.spin job with its time on a thread that ran it");
-        profShowThreads_ = true;
-        pendingFocus_ = "Profiler";
+        pendingFocus_ = "Performance";
     });
+    click("perf:tab:threads");
+    step(3, [this] { at_check(perf_panel().tab() == "threads", "a click on the Threads tab shows it"); });
     snap("editor_profiler_threads.png");
+    click("perf:graph");
     step(3, [this] {
-        profShowNetwork_ = true;
-        pendingFocus_ = "Profiler";
+        at_check(perf_panel().frozen() && perf_panel().cut().frames == 1,
+                 "a click in the graph holds it still with that frame chosen");
     });
-    step(2, [this] { at_check(netModel_.role() == "off", "the Network tab reads net.info (no session here)"); });
-    snap("editor_profiler_network.png");
+    snap("editor_profiler_chosen.png");
+    click("perf:freeze");
+    step(3, [this] {
+        at_check(!perf_panel().frozen() && perf_panel().cut().frames == 0, "Hold still again follows the game");
+        at_check(perf_panel().network().role() == "off" && !perf_panel().network_offered(),
+                 "with no session there is no Network tab");
+    });
 }
 
 void Editor::at_section_B(AtScript& at) {
