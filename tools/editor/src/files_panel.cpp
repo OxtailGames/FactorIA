@@ -55,8 +55,10 @@ std::uint64_t file_stamp(const BrowserFile& f) {
     return (std::uint64_t(f.modified) * 1099511628211ull) ^ std::uint64_t(f.size);
 }
 
-menus::Item files_item(const char* at, std::string label, std::function<void()> run) {
-    menus::Item item = menus::action(std::move(label), std::move(run));
+menus::Item files_item(const toolui::Strings& words, const char* at, const toolui::Text& label,
+                       std::function<void()> run) {
+    menus::Item item = menus::action(words.resolve(label), std::move(run));
+    if (words.language() != "en") item.searchAlso = words.resolve_english(label);
     item.key = item.atName = at;
     return item;
 }
@@ -239,6 +241,7 @@ void Editor::poll_files() {
         pb.project = projectDir_;
         panel.project = projectDir_;
         panel.browser = panel.rows.browser = panel.hits.browser = panel.folders.browser = &pb;
+        panel.rows.words = panel.folders.words = &menu_words();
         panel.thumbs.clear();
         panel.rows.forget();
         panel.view = {};
@@ -823,12 +826,14 @@ std::vector<menus::Item> Editor::new_file_items(const std::string& folder) {
     if (!projectWindows_) return out;
     const std::string into = folder == kRootFolder ? std::string() : folder;
     for (const auto& [editor, kind] : projectWindows_->new_files()) {
-        menus::Item item = files_item("", "New " + kind, [this, name = editor, into] {
-            if (!projectWindows_) return;
-            if (const std::string refused = projectWindows_->create_file(name, into); !refused.empty())
-                notify(toolui::literal_text(refused), 2);
-            shell_->ui().invalidate();
-        });
+        menus::Item item =
+            files_item(menu_words(), "", toolui::Text("editor.files_panel.say.new"_k, Json{{"kind", kind}}),
+                       [this, name = editor, into] {
+                           if (!projectWindows_) return;
+                           if (const std::string refused = projectWindows_->create_file(name, into); !refused.empty())
+                               notify(toolui::literal_text(refused), 2);
+                           shell_->ui().invalidate();
+                       });
         item.key = item.atName = "proj:new:" + editor;
         out.push_back(std::move(item));
     }
@@ -836,12 +841,13 @@ std::vector<menus::Item> Editor::new_file_items(const std::string& folder) {
 }
 
 menus::Item Editor::rename_menu_item(const std::string& key, bool folder) {
-    menus::Item item = files_item("proj:ctx:rename", "Rename", [this, key, folder] {
-        FilesPanel& panel = files_panel(files_);
-        panel.renameAsk = key;
-        panel.renameFolder = folder;
-        shell_->ui().invalidate();
-    });
+    menus::Item item = files_item(menu_words(), "proj:ctx:rename", toolui::Text("editor.files_panel.say.rename"_k),
+                                  [this, key, folder] {
+                                      FilesPanel& panel = files_panel(files_);
+                                      panel.renameAsk = key;
+                                      panel.renameFolder = folder;
+                                      shell_->ui().invalidate();
+                                  });
     item.shortcut = "F2";
     return item;
 }
@@ -851,39 +857,46 @@ std::vector<menus::Item> Editor::file_menu_items(const std::string& path) {
     ProjectBrowser& pb = projBrowser_;
     const BrowserFile* f = find_file(pb.listing, path);  // null: a search result the listing does not have
     const std::string type = f ? f->type : file_type_of(*file_kinds(), path);
-    out.push_back(files_item("proj:ctx:reveal", std::string("Show in ") + file_manager_name(), [this, path] {
-        const std::string err = reveal_in_file_manager(projectDir_ + "/" + path);
-        if (!err.empty()) notify(toolui::literal_text(err), 1);
-    }));
-    out.push_back(files_item("proj:ctx:copy", "Copy path", [path] { clipboard_set_text(path.c_str()); }));
+    out.push_back(files_item(menu_words(), "proj:ctx:reveal",
+                             toolui::Text("editor.files_panel.say.showIn"_k, Json{{"app", file_manager_name()}}),
+                             [this, path] {
+                                 const std::string err = reveal_in_file_manager(projectDir_ + "/" + path);
+                                 if (!err.empty()) notify(toolui::literal_text(err), 1);
+                             }));
+    out.push_back(files_item(menu_words(), "proj:ctx:copy", toolui::Text("editor.files_panel.say.copyPath"_k),
+                             [path] { clipboard_set_text(path.c_str()); }));
     if (f && !(pb.byMeaning && !trim(pb.query.search).empty())) out.push_back(rename_menu_item(path, false));
     if (const AssetRecipeStatus* recipe = recipe_of_file(pb.listing, path)) {
-        menus::Item again = files_item("proj:ctx:regenerate", "Regenerate",
-                                       [this, path] { regenerate_assets(Json::object({{"path", path}})); });
+        menus::Item again =
+            files_item(menu_words(), "proj:ctx:regenerate", toolui::Text("editor.files_panel.say.regenerate"_k),
+                       [this, path] { regenerate_assets(Json::object({{"path", path}})); });
         again.enabled = recipe->missing.empty();
         if (!again.enabled)
-            again.reason = "Input '" + recipe->missing.front() + "' no longer exists: restore it, or run " +
-                           recipe->command + " again with the new path.";
+            again.reason = menu_words().resolve(
+                toolui::Text("editor.files_panel.say.inputNoLongerExists"_k,
+                             Json{{"front", recipe->missing.front()}, {"command", recipe->command}}));
         out.push_back(std::move(again));
     }
     // The art actions of this file type (files_actions.cpp): each opens a dialog with the command's options.
     for (const BrowserAction act : browser_actions(path)) {
-        menus::Item item = files_item("", browser_action_label(act), [this, act, path] {
+        menus::Item item = files_item(menu_words(), "", browser_action_label(act), [this, act, path] {
             open_browser_action(act, path);
             shell_->ui().invalidate();
         });
         item.key = item.atName = std::string("proj:ctx:") + browser_action_track(act);
         item.enabled = !browserAct_.running;
-        item.reason = "Another art action is still running.";
+        item.reason = menu_words().resolve("editor.files_panel.say.anotherArtActionIsStillRunning"_k);
         out.push_back(std::move(item));
     }
     if (type == "texture")
-        out.push_back(files_item("proj:ctx:checkart", "Check art", [this, path] { open_art_check(path); }));
+        out.push_back(files_item(menu_words(), "proj:ctx:checkart", toolui::Text("editor.files_panel.say.checkArt"_k),
+                                 [this, path] { open_art_check(path); }));
     out.push_back(menus::separator());
-    out.push_back(files_item("proj:ctx:delete", "Delete...", [this, path] {
-        projBrowser_.deleteAsk = path;
-        shell_->ui().invalidate();
-    }));
+    out.push_back(
+        files_item(menu_words(), "proj:ctx:delete", toolui::Text("editor.files_panel.say.delete"_k), [this, path] {
+            projBrowser_.deleteAsk = path;
+            shell_->ui().invalidate();
+        }));
     out.back().shortcut = "Delete";
     return out;
 }

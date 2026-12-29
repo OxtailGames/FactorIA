@@ -66,8 +66,8 @@ void MaterialGraphPanel::reset_document_state() {
     selection_.clear();
     seenSelected_.clear();
     selectedLink_.reset();
-    refused_.clear();
-    view_.openError.clear();
+    refused_ = {};
+    view_.openError = {};
     view_.pendingOpen.clear();
     view_.fitNext = true;
     menu_.kind = Popup::None;
@@ -86,7 +86,7 @@ void MaterialGraphPanel::reset_document_state() {
     previewSeen_ = {};
     entry_ = {};
     renaming_ = {};
-    message_.clear();
+    message_ = {};
 }
 
 void MaterialGraphPanel::forget_project() {
@@ -189,7 +189,7 @@ void MaterialGraphPanel::create(const MaterialGraphHost& host, const std::string
     }
     const GraphEditOutcome made = m.create(rel, kind);
     if (!made.ok) {
-        if (host.notify) host.notify(toolui::literal_text(made.error), 1);
+        if (host.notify) host.notify(made.error, 1);
         return;
     }
     reset_document_state();
@@ -526,7 +526,7 @@ void MaterialGraphPanel::banners(Ui& ui, const MaterialGraphHost& host) {
     if (view_.openError.empty()) return;
     ui.row("failed", bar());
     track("gr:error", ui.child_id("text"));
-    note(ui, "text", literal_text(view_.openError), true);
+    note(ui, "text", view_.openError, true);
     toolui::ButtonProps start = button_of("editor.graph.start"_k);
     start.tooltip = "editor.graph.start_tip"_k;
     track("gr:start", ui.child_id("start"));
@@ -537,7 +537,7 @@ void MaterialGraphPanel::banners(Ui& ui, const MaterialGraphHost& host) {
     }
     track("gr:dismiss", ui.child_id("dismiss"));
     if (toolui::button(ui, "dismiss", button_of("editor.graph.dismiss"_k)).clicked) {
-        view_.openError.clear();
+        view_.openError = {};
         view_.pendingOpen.clear();
         ui.invalidate();
     }
@@ -563,10 +563,10 @@ void MaterialGraphPanel::status(Ui& ui, const MaterialGraphHost& host) {
                                                                : Text{};
     track("gr:snippet", ui.child_id("snippet"));
     toolui::label(ui, "snippet", p);
-    const std::string& said = !refused_.empty() ? refused_ : m.status();
+    const toolui::Text& said = !refused_.empty() ? refused_ : m.status();
     if (!said.empty()) {
         track("gr:message", ui.child_id("message"));
-        note(ui, "message", literal_text(said));
+        note(ui, "message", said);
     } else if (m.node_count() <= 1) {
         note(ui, "help", "editor.graph.help"_k);
     }

@@ -1,0 +1,21 @@
+{
+    "editor": {
+        "files_rows": {
+            "say": {
+                "doubleClickToOpen": "Double-click to open",
+                "dragOntoTheViewport": "Drag onto the Viewport to spawn it",
+                "madeByInputMissing": "Made by {command}: input '{missing}' is missing, so it cannot be made again",
+                "madeByOutOfDate": "Made by {command}: out of date ('{changed}' changed). Right-click > Regenerate",
+                "madeByUpToDate": "Made by {command}: up to date",
+                "unsaved": "unsaved",
+                "stale": "stale",
+                "noSource": "no source",
+                "projectAllFiles": "Project (all files)",
+                "inItAndBelow": {
+                    "one": "{count} file in it and below",
+                    "other": "{count} files in it and below"
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,15 @@
+{
+    "editor": {
+        "material_graph_canvas": {
+            "say": {
+                "editPort": "Edit {port}",
+                "moveNode": "Move node",
+                "moveNodes": "Move nodes",
+                "moveLink": "Move link",
+                "cutLinks": "Cut links",
+                "alignNodes": "Align nodes",
+                "addNode": "Add {type}"
+            }
+        }
+    }
+}

@@ -420,7 +420,7 @@ void Editor::at_section_G3(AtScript& at) {
             // the model
             const GraphEditOutcome bad = m.connect("dissolve.emission", "noise_fbm.scale");
             at_check(!bad.ok && !bad.error.empty(),
-                     "a link of the wrong type is refused with the checker's sentence: " + bad.error);
+                     "a link of the wrong type is refused with the checker's sentence: " + english(bad.error));
             at_check(m.link_count() == 4 && !m.has_errors(), "...and the graph stays as it was");
         });
         link("dissolve", "emission", "noise_fbm", "scale");  // the same by hand
@@ -657,14 +657,14 @@ void Editor::at_section_G3(AtScript& at) {
             }
             at_check(has2d && !has3d, "the palette lists sprite.color and not fresnel or normal.world");
             const GraphEditOutcome refused = m.add_node("fresnel", Vec2{0.0f, 0.0f});
-            at_check(!refused.ok && refused.error.find("sprite") != std::string::npos && m.node_count() == 1,
-                     "a 3D node cannot be added to a sprite graph: " + refused.error);
+            at_check(!refused.ok && english(refused.error).find("sprite") != std::string::npos && m.node_count() == 1,
+                     "a 3D node cannot be added to a sprite graph: " + english(refused.error));
             const GraphEditOutcome added = m.add_node("noise.fbm", Vec2{0.0f, 0.0f});
             graph_edited(added);
             const GraphEditOutcome linked = added.ok ? m.connect(added.id + ".value", "out.alpha") : added;
             graph_edited(linked);
             at_check(added.ok && linked.ok && !m.has_errors() && m.link_count() == 1,
-                     "a noise node is added and linked into the alpha of the output: " + linked.error);
+                     "a noise node is added and linked into the alpha of the output: " + english(linked.error));
             gs->compiles = graph_preview() ? graph_preview()->compiles() : 0;
         });
         wait_until(
@@ -741,8 +741,8 @@ void Editor::at_section_G3(AtScript& at) {
             }
             at_check(hasPost && !has3d, "the palette lists post.history and not fresnel, normal.world or sprite.color");
             const GraphEditOutcome refused = m.add_node("sprite.color", Vec2{0.0f, 0.0f});
-            at_check(!refused.ok && refused.error.find("post") != std::string::npos && m.node_count() == 2,
-                     "a sprite node cannot be added to a post graph: " + refused.error);
+            at_check(!refused.ok && english(refused.error).find("post") != std::string::npos && m.node_count() == 2,
+                     "a sprite node cannot be added to a post graph: " + english(refused.error));
         });
         // The preview draws the default graph (the picture unchanged) over its small scene; then a noise node replaces
         // the colour and the picture must move. The waits are on the preview's state, never on a time.
@@ -800,7 +800,7 @@ void Editor::at_section_G3(AtScript& at) {
             const GraphEditOutcome linked = added.ok ? m.connect(added.id + ".value", "out.rgb") : added;
             graph_edited(linked);
             at_check(added.ok && linked.ok && !m.has_errors() && m.node_count() == 3,
-                     "a noise node is added and linked into the rgb of the output: " + linked.error);
+                     "a noise node is added and linked into the rgb of the output: " + english(linked.error));
         });
         wait_until([this, previewOn, pv_settled] { return !*previewOn || (pv_settled() && graph_->node_count() == 3); },
                    "the preview to draw the post graph with the noise node");

@@ -1,0 +1,10 @@
+{
+    "editor": {
+        "editor_app": {
+            "say": {
+                "cannotOpenProject": "Cannot open project '{dir}': {error}",
+                "engineFailedToStartFor": "Engine failed to start for '{dir}': {err}"
+            }
+        }
+    }
+}

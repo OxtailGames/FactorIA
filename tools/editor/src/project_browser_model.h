@@ -14,6 +14,7 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/tooling/asset_recipes.h"
+#include "fa/toolui/text.h"
 #include "background_job.h"
 #include "file_kinds.h"
 
@@ -132,7 +133,7 @@ enum class BrowserAction { SheetFromVideo, FixSheet, TraceToVector, Retopologise
 // pictures vector.trace reads (.jpg, .jpeg, .bmp, .tga) -> TraceToVector; .glb, .gltf and .model.json -> Retopologise. Empty
 // for every other file.
 std::vector<BrowserAction> browser_actions(std::string_view path);
-const char* browser_action_label(BrowserAction a);    // "Make sprite sheet...", "Fix sheet...", "Trace to vector..."
+toolui::Text browser_action_label(BrowserAction a);   // "Make sprite sheet...", "Fix sheet...", "Trace to vector..."
 const char* browser_action_command(BrowserAction a);  // "image.sheet_from_video", "image.sheet_fix", "vector.trace"
 const char* browser_action_track(BrowserAction a);    // the autotest name after "proj:ctx:"
 
@@ -180,16 +181,16 @@ Json retopo_args(std::string_view path, const RetopoForm& f);  // model.retopo h
 bool browser_same_file(std::string_view a, std::string_view b);
 // What is wrong with a form before the command runs (empty when nothing is): a contradiction the command would refuse after reading
 // the file, or one that would replace a file the user did not ask to replace.
-std::string video_sheet_problem(std::string_view path, const VideoSheetForm& f);
-std::string sheet_fix_problem(std::string_view path, const SheetFixForm& f);
-std::string trace_problem(std::string_view path, const TraceForm& f);
-std::string retopo_problem(std::string_view path, const RetopoForm& f);
+toolui::Text video_sheet_problem(std::string_view path, const VideoSheetForm& f);
+toolui::Text sheet_fix_problem(std::string_view path, const SheetFixForm& f);
+toolui::Text trace_problem(std::string_view path, const TraceForm& f);
+toolui::Text retopo_problem(std::string_view path, const RetopoForm& f);
 
 // The lines a command's result shows in the popup (Preview) and the one-line summary after a real run. Read without trusting the
 // shape: a missing or mistyped key is skipped.
-std::vector<std::string> browser_action_preview(BrowserAction a, const Json& result, const Json& args = Json());
+std::vector<toolui::Text> browser_action_preview(BrowserAction a, const Json& result, const Json& args = Json());
 // What a real run wrote: "Wrote assets/walk_sheet.png (8 frames, 64 x 64 each)." The file written is `file` ("" when nothing was).
-std::string browser_action_done(BrowserAction a, const Json& result, std::string& file);
+toolui::Text browser_action_done(BrowserAction a, const Json& result, std::string& file);
 // The first of the result's nextSteps ("" when it has none).
 std::string browser_action_next_step(const Json& result);
 
@@ -210,10 +211,10 @@ struct BrowserActionUi {
     std::string runPath, runProject, runCommand;
     Json runArgs;
     // The last Preview: its lines and the arguments it was made for (the lines are marked out of date when the form changed).
-    std::vector<std::string> previewLines;
+    std::vector<toolui::Text> previewLines;
     std::string previewKey;
     bool previewBad = false;
-    std::string message;  // what the last run said when it failed or was cancelled
+    toolui::Text message;  // what the last run said when it failed or was cancelled
     bool messageBad = false;
     int shownSecond = -1;  // of the running command, as the dialog shows it
 };

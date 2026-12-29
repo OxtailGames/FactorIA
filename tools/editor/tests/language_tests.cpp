@@ -316,6 +316,7 @@ TEST_CASE("no fixed text: what is shown as it is holds no words") {
         {"sound_panel.cpp", "100 Hz"},
         {"sound_panel.cpp", "1 kHz"},
         {"sound_panel.cpp", "10 kHz"},
+        {"files_actions.cpp", "UVs"},  // the term of 3D work, the same in every language
     };
     std::set<std::pair<std::string, std::string>> used;
     for (const auto& [file, text] : sources()) {

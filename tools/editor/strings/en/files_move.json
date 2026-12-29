@@ -1,11 +1,21 @@
 {
-  "editor": {
-    "files_move": {
-      "say": {
-        "couldNotTheMove": "Could not {forward} the move: {error}",
-        "notMoved": "Not moved: {e}",
-        "notMoved2": "Not moved: {error}"
-      }
+    "editor": {
+        "files_move": {
+            "say": {
+                "couldNotTheMove": "Could not {forward} the move: {error}",
+                "notMoved": "Not moved: {e}",
+                "notMoved2": "Not moved: {error}",
+                "movedTo": "Moved {to}",
+                "movedItems": {
+                    "one": "Moved {count} item",
+                    "other": "Moved {count} items"
+                },
+                "notRewritten": {
+                    "one": "{done}. {count} mention was not rewritten: see the Console",
+                    "other": "{done}. {count} mentions were not rewritten: see the Console"
+                },
+                "notEveryMention": "{done}. Not every mention was looked for: see the Console"
+            }
+        }
     }
-  }
 }

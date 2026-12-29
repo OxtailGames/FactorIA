@@ -181,32 +181,73 @@ Result<void> Strings::set_language(std::string_view code) {
     return {};
 }
 
-std::string Strings::resolve(const Text& text) const {
-    const bool pseudo = language_ == "pseudo";
-    std::string out;
+void to_json(Json& out, const Text& text) {
     switch (text.kind()) {
-        case Text::Kind::None: return out;
+        case Text::Kind::None: out = ""; break;
+        case Text::Kind::Literal: out = text.value(); break;
+        case Text::Kind::Localized: out = Json{{"$texts", text.extra()}}; break;
+        case Text::Kind::Key: out = Json{{"$text", text.value()}, {"args", text.extra()}}; break;
+    }
+}
+
+Text Text::of_arg(const Json& arg) {
+    if (const auto it = arg.find("$texts"); it != arg.end()) return localized(*it);
+    Text out;
+    out.kind_ = Kind::Key;
+    out.value_ = arg.value("$text", std::string());
+    if (const auto it = arg.find("args"); it != arg.end() && !it->is_null())
+        out.extra_ = std::make_shared<const Json>(*it);
+    return out;
+}
+
+namespace {
+
+bool is_text_arg(const Json& v) { return v.is_object() && (v.contains("$text") || v.contains("$texts")); }
+
+// `args` with every Text among them as `say` gives it; `args` itself when there is none.
+template <class Say>
+const Json& said_args(const Json& args, Json& copy, const Say& say) {
+    if (!args.is_object() || std::none_of(args.begin(), args.end(), is_text_arg)) return args;
+    copy = args;
+    for (Json& v : copy)
+        if (is_text_arg(v)) v = say(v);
+    return copy;
+}
+
+}  // namespace
+
+std::string Strings::said(const Text& text) const {
+    const bool pseudo = language_ == "pseudo";
+    switch (text.kind()) {
+        case Text::Kind::None: break;
         case Text::Kind::Literal: return valid_utf8(text.value());
         case Text::Kind::Localized: {
             const Json& texts = text.extra();
-            if (!texts.is_object()) return out;
+            if (!texts.is_object()) break;
             auto it = texts.find(pseudo ? std::string("en") : language_);
             if (it == texts.end()) it = texts.find("en");
-            if (it == texts.end() || !it->is_string()) return out;
-            out = valid_utf8(it->get<std::string>());
-            break;
+            if (it == texts.end() || !it->is_string()) break;
+            return valid_utf8(it->get<std::string>());
         }
         case Text::Kind::Key: {
-            const std::optional<std::string> found = i18n_.translate(text.value(), text.extra());
+            Json copy;
+            const Json& args = said_args(text.extra(), copy, [this](const Json& v) { return said(Text::of_arg(v)); });
+            const std::optional<std::string> found = i18n_.translate(text.value(), args);
             if (!found) {
                 unknown_.insert(text.value());
                 return markMissing_ ? "?" + text.value() + "?" : text.value();
             }
-            out = valid_utf8(*found);
-            break;
+            return valid_utf8(*found);
         }
     }
-    return pseudo ? pseudo_localize(out) : out;
+    return {};
+}
+
+std::string Strings::resolve(const Text& text) const {
+    std::string out = said(text);
+    const bool mark = language_ == "pseudo" && text.kind() != Text::Kind::Literal && !out.empty() &&
+                      !(text.kind() == Text::Kind::Key && unknown_.count(text.value()) != 0);
+    return mark ? pseudo_localize(out) : out;
 }
 
 void Strings::resolve_into(const Text& text, std::string& out) const {
@@ -224,7 +265,10 @@ std::string Strings::resolve_english(const Text& text) const {
         if (!en) return text.value();
         const auto it = en->entries.find(text.value());
         if (it == en->entries.end()) return text.value();
-        return valid_utf8(format_message(it->second.fallback_text(), text.extra(), nullptr, "en"));
+        Json copy;
+        const Json& args =
+            said_args(text.extra(), copy, [this](const Json& v) { return resolve_english(Text::of_arg(v)); });
+        return valid_utf8(format_message(it->second.fallback_text(), args, nullptr, "en"));
     }
     if (text.kind() == Text::Kind::Localized) {
         const Json& texts = text.extra();

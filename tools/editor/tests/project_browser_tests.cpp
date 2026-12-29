@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "doctest.h"
+#include "editor_rig.h"
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/core/image.h"
@@ -23,8 +24,15 @@
 
 using namespace fa;
 using namespace fa::editor;
+using fa::editor::testing::en;
 
 namespace {
+
+std::vector<std::string> en(const std::vector<toolui::Text>& lines) {
+    std::vector<std::string> out;
+    for (const toolui::Text& line : lines) out.push_back(fa::editor::testing::en(line));
+    return out;
+}
 
 ProjectListing sample() {
     ProjectListing l;
@@ -396,11 +404,11 @@ TEST_CASE("project browser: a file gets the art actions of its type") {
     CHECK(browser_actions("assets/models/hero.model.json") == std::vector<A>{A::Retopologise});
     CHECK(browser_actions("assets/models/hero.json").empty());
     CHECK(std::string(browser_action_command(A::Retopologise)) == "model.retopo");
-    CHECK(std::string(browser_action_label(A::Retopologise)) == "Retopologise...");
+    CHECK(en(browser_action_label(A::Retopologise)) == "Retopologise...");
     CHECK(std::string(browser_action_command(A::SheetFromVideo)) == "image.sheet_from_video");
     CHECK(std::string(browser_action_command(A::FixSheet)) == "image.sheet_fix");
     CHECK(std::string(browser_action_command(A::TraceToVector)) == "vector.trace");
-    CHECK(std::string(browser_action_label(A::FixSheet)) == "Fix sheet...");
+    CHECK(en(browser_action_label(A::FixSheet)) == "Fix sheet...");
 }
 
 TEST_CASE("project browser: the video popup builds image.sheet_from_video arguments") {
@@ -431,10 +439,10 @@ TEST_CASE("project browser: the video popup builds image.sheet_from_video argume
     CHECK(a["fps"] == 60.0);
     CHECK(video_sheet_problem("v.mpg", f).empty());
     f.colour = "green";
-    CHECK(video_sheet_problem("v.mpg", f).find("/background") == 0);
+    CHECK(en(video_sheet_problem("v.mpg", f)).find("/background") == 0);
     f.background = "none";
     f.out = "walk.gif";
-    CHECK(video_sheet_problem("v.mpg", f).find("/out") == 0);
+    CHECK(en(video_sheet_problem("v.mpg", f)).find("/out") == 0);
 }
 
 TEST_CASE("project browser: the sheet popup builds image.sheet_fix arguments and refuses to replace the picture by "
@@ -467,14 +475,15 @@ TEST_CASE("project browser: the sheet popup builds image.sheet_fix arguments and
     SheetFixForm g;
     CHECK(sheet_fix_problem("assets/hero.png", g).empty());
     g.out = "assets/hero.png";
-    CHECK(sheet_fix_problem("assets/hero.png", g).find("/out") == 0);  // the picture itself
-    g.out = "Assets\\HERO.PNG";                                        // the same file on Windows and macOS
+    CHECK(en(sheet_fix_problem("assets/hero.png", g)).find("/out") == 0);  // the picture itself
+    g.out = "Assets\\HERO.PNG";                                            // the same file on Windows and macOS
     CHECK(!sheet_fix_problem("assets/hero.png", g).empty());
     // other spellings of the same file are caught too: an empty segment, ".", "..", a backslash
     for (const char* same : {"assets//hero.png", "assets/./hero.png", "assets/x/../hero.png", "./assets/hero.png",
                              "assets\\sub\\..\\Hero.png"}) {
         g.out = same;
-        CHECK_MESSAGE(sheet_fix_problem("assets/hero.png", g).find("/out") == 0, same);  // Preview and Apply stay off
+        CHECK_MESSAGE(en(sheet_fix_problem("assets/hero.png", g)).find("/out") == 0,
+                      same);  // Preview and Apply stay off
         CHECK_MESSAGE(browser_same_file(same, "assets/hero.png"), same);
     }
     CHECK_FALSE(browser_same_file("assets/sub/hero.png", "assets/hero.png"));
@@ -488,7 +497,7 @@ TEST_CASE("project browser: the sheet popup builds image.sheet_fix arguments and
     CHECK(!sheet_fix_problem("assets/hero.png", g).empty());
     g.out.clear();
     g.columns = 4;  // rows missing
-    CHECK(sheet_fix_problem("assets/hero.png", g).find("/columns") == 0);
+    CHECK(en(sheet_fix_problem("assets/hero.png", g)).find("/columns") == 0);
     CHECK(!sheet_fix_args("assets/hero.png", g, false).contains("columns"));
 }
 
@@ -514,7 +523,7 @@ TEST_CASE("project browser: the trace popup builds vector.trace arguments") {
     CHECK(a["dryRun"] == true);
     CHECK(trace_problem("a.png", f).empty());
     f.out = "hero.png";
-    CHECK(trace_problem("a.png", f).find("/out") == 0);
+    CHECK(en(trace_problem("a.png", f)).find("/out") == 0);
 }
 
 TEST_CASE("project browser: results of the art commands become popup lines and a toast") {
@@ -523,7 +532,7 @@ TEST_CASE("project browser: results of the art commands become popup lines and a
         "cell":[20,24],"sourceCell":[16,16],"mirrored":[3],
         "frames":[{"index":0,"offset":[1,-2]},{"index":3,"offset":[0,0],"mirrored":true}],
         "warnings":["a warning"],"nextSteps":["Nothing was written (dryRun)."]})");
-    const std::vector<std::string> lines = browser_action_preview(BrowserAction::FixSheet, fix);
+    const std::vector<std::string> lines = en(browser_action_preview(BrowserAction::FixSheet, fix));
     REQUIRE(lines.size() >= 5);
     CHECK(lines[0] == "Would write assets/hero_fixed.png (pivot feet).");
     CHECK(lines[1] == "New cell 20 x 24 px (was 16 x 16).");
@@ -533,9 +542,11 @@ TEST_CASE("project browser: results of the art commands become popup lines and a
     CHECK(lines.back() == "Next: Nothing was written (dryRun).");
 
     const Json clean = Json::parse(R"({"path":"a.png","changed":false,"pivot":"feet","mirrored":[]})");
-    CHECK(browser_action_preview(BrowserAction::FixSheet, clean).front().find("needs no change") != std::string::npos);
+    CHECK(en(browser_action_preview(BrowserAction::FixSheet, clean)).front().find("needs no change") !=
+          std::string::npos);
     // a new speed alone still rewrites the sheet entry: the preview does not say "nothing would be written"
-    const std::vector<std::string> speed = browser_action_preview(BrowserAction::FixSheet, clean, Json{{"fps", 12.0}});
+    const std::vector<std::string> speed =
+        en(browser_action_preview(BrowserAction::FixSheet, clean, Json{{"fps", 12.0}}));
     REQUIRE(!speed.empty());
     CHECK(speed.front().find("sheet entry") != std::string::npos);
     CHECK(speed.front().find("nothing would be written") == std::string::npos);
@@ -544,7 +555,7 @@ TEST_CASE("project browser: results of the art commands become popup lines and a
         Json::parse(R"({"wouldWrite":"assets/walk_sheet.png","sampled":{"fps":12,"kept":20,"duplicatesDropped":2},
         "loop":{"enabled":true,"start":3,"end":10,"frames":8,"startTime":0.25,"endTime":0.833,"seamError":0.0123},
         "frameSize":[32,48],"imageSize":[128,96],"background":{"colour":"#00ff00"}})");
-    const std::vector<std::string> v = browser_action_preview(BrowserAction::SheetFromVideo, video);
+    const std::vector<std::string> v = en(browser_action_preview(BrowserAction::SheetFromVideo, video));
     REQUIRE(v.size() == 5);
     CHECK(v[0] == "Would write assets/walk_sheet.png and its sheet entry.");
     CHECK(v[1] == "Sampled at 12.00 fps: 20 frames kept, 2 repeated ones dropped.");
@@ -553,8 +564,8 @@ TEST_CASE("project browser: results of the art commands become popup lines and a
 
     const Json trace =
         Json::parse(R"({"width":16,"height":16,"colours":3,"paths":5,"nodes":40,"colourMatch":0.987,"path":"a.svg"})");
-    const std::vector<std::string> t = browser_action_preview(BrowserAction::TraceToVector, trace);
-    CHECK(t[1] == "3 colours, 5 paths, 40 nodes.");
+    const std::vector<std::string> t = en(browser_action_preview(BrowserAction::TraceToVector, trace));
+    CHECK(t[1] == "Colours: 3. Paths: 5. Nodes: 40.");
     CHECK(t[2] == "Colour match 98.7% of the pixels.");
 
     // A result of the wrong shape never throws and says nothing.
@@ -563,19 +574,20 @@ TEST_CASE("project browser: results of the art commands become popup lines and a
           2);
 
     std::string file;
-    CHECK(browser_action_done(BrowserAction::TraceToVector, Json::parse(R"({"written":"a.svg","paths":5,"nodes":40})"),
-                              file) == "Wrote a.svg (5 paths, 40 nodes).");
+    CHECK(en(browser_action_done(BrowserAction::TraceToVector,
+                                 Json::parse(R"({"written":"a.svg","paths":5,"nodes":40})"), file)) ==
+          "Wrote a.svg. Paths: 5. Nodes: 40.");
     CHECK(file == "a.svg");
-    CHECK(browser_action_done(BrowserAction::FixSheet,
-                              Json::parse(R"({"path":"b.png","written":true,"mirrored":[1,2]})"),
-                              file) == "Wrote b.png (2 frames mirrored).");
+    CHECK(en(browser_action_done(BrowserAction::FixSheet,
+                                 Json::parse(R"({"path":"b.png","written":true,"mirrored":[1,2]})"), file)) ==
+          "Wrote b.png (2 frames mirrored).");
     CHECK(file == "b.png");
     browser_action_done(BrowserAction::FixSheet, Json::parse(R"({"path":"b.png","written":false,"changed":false})"),
                         file);
     CHECK(file.empty());
-    CHECK(browser_action_done(BrowserAction::SheetFromVideo,
-                              Json::parse(R"({"out":"w.png","loop":{"frames":8},"frameSize":[4,5]})"),
-                              file) == "Wrote w.png (8 frames, 4 x 5 px each).");
+    CHECK(en(browser_action_done(BrowserAction::SheetFromVideo,
+                                 Json::parse(R"({"out":"w.png","loop":{"frames":8},"frameSize":[4,5]})"), file)) ==
+          "Wrote w.png (8 frames, 4 x 5 px each).");
     CHECK(browser_action_next_step(Json::parse(R"({"nextSteps":[1,"Look at it."]})")) == "Look at it.");
     CHECK(browser_action_next_step(Json::array()).empty());
 }
@@ -601,9 +613,9 @@ TEST_CASE("project browser: the retopology popup builds model.retopo arguments a
     CHECK(a["overwrite"] == true);
     CHECK(retopo_problem(path, f).empty());
     f.out = "scenes/hero.model.json";
-    CHECK(retopo_problem(path, f).find("/out:") == 0);
+    CHECK(en(retopo_problem(path, f)).find("/out:") == 0);
     f.out = "assets/models/hero.glb";
-    CHECK(retopo_problem(path, f).find("/out:") == 0);
+    CHECK(en(retopo_problem(path, f)).find("/out:") == 0);
 
     const Json result = Json::parse(R"({
         "path":"assets/models/hero_retopo.model.json","summary":"Retopologised.",
@@ -611,7 +623,7 @@ TEST_CASE("project browser: the retopology popup builds model.retopo arguments a
         "report":{"meanDistance":0.0012,"maxDistance":0.01,"uv":{"charts":6,"seamInSight":{"share":0.25}},
                   "warnings":["a warning"]},
         "nextSteps":["Open it."]})");
-    const std::vector<std::string> lines = browser_action_preview(BrowserAction::Retopologise, result);
+    const std::vector<std::string> lines = en(browser_action_preview(BrowserAction::Retopologise, result));
     REQUIRE(lines.size() == 7);
     CHECK(lines[0] == "Retopologised.");
     CHECK(lines[1] == "Wrote assets/models/hero_retopo.model.json.");
@@ -621,10 +633,10 @@ TEST_CASE("project browser: the retopology popup builds model.retopo arguments a
     CHECK(lines[5] == "Warning: a warning");
     CHECK(lines[6] == "Next: Open it.");
     std::string file;
-    CHECK(browser_action_done(BrowserAction::Retopologise, result, file) ==
+    CHECK(en(browser_action_done(BrowserAction::Retopologise, result, file)) ==
           "Wrote assets/models/hero_retopo.model.json. Retopologised.");
     CHECK(file == "assets/models/hero_retopo.model.json");
-    CHECK(browser_action_done(BrowserAction::Retopologise, Json::object(), file) == "Nothing was written.");
+    CHECK(en(browser_action_done(BrowserAction::Retopologise, Json::object(), file)) == "Nothing was written.");
     CHECK(file.empty());
 }
 

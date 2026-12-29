@@ -2276,7 +2276,7 @@ public:
     std::string scenePath_;
     std::string pendingOpen_;
     bool pendingWelcome_ = false;  // close_project(): back to the welcome screen on the next frame
-    std::string bootError_;
+    toolui::Text bootError_;
     bool gfxUp_ = false;
     bool uiUp_ = false;
     bool dirty_ = false;

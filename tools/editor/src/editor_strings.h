@@ -17,4 +17,12 @@ void add_editor_strings(toolui::Strings& strings);
 toolui::Text described(const toolui::Strings& strings, std::string_view kind, std::string_view name,
                        std::string_view english);
 
+// Two whole sentences, one after the other; an empty one is left out.
+inline toolui::Text two_sentences(const toolui::Text& first, const toolui::Text& second) {
+    using toolui::operator""_k;
+    if (second.empty()) return first;
+    if (first.empty()) return second;
+    return toolui::Text("editor.common.twoSentences"_k, Json{{"first", first}, {"second", second}});
+}
+
 }  // namespace fa::editor

@@ -11,10 +11,21 @@
 #include <string>
 
 #include "editor_internal.h"
+#include "editor_strings.h"
 #include "fa/runtime/engine.h"
 #include "shell.h"
 
 namespace fa::editor::testing {
+
+// What a text of the editor says in English: the messages of models and jobs are Text, not strings.
+inline std::string en(const toolui::Text& text) {
+    static const std::unique_ptr<toolui::Strings> strings = [] {
+        auto s = std::make_unique<toolui::Strings>();
+        add_editor_strings(*s);
+        return s;
+    }();
+    return strings->resolve_english(text);
+}
 
 namespace stdfs = std::filesystem;
 

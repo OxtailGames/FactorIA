@@ -181,7 +181,7 @@ void Editor::graph_save() {
 // ---------------------------------------------------------------------------------------------------------------- undo
 void Editor::graph_edited(const GraphEditOutcome& out) {
     if (!out.ok) {
-        notify(toolui::literal_text(out.error), 1);
+        notify(out.error, 1);
         return;
     }
     if (out.step <= 0 || !graph_) return;

@@ -42,6 +42,24 @@ TEST_CASE("toolui texts: keys, arguments, plurals and a language switch") {
     CHECK(strings.language() == "es");
 }
 
+TEST_CASE("toolui texts: a text given as an argument is said in the language of the sentence") {
+    Strings strings;
+    REQUIRE(strings.add("en", Json{{"test", {{"frame", "Not saved: {why}"}, {"why", "{name} is open"}}}}, "en"));
+    REQUIRE(strings.add("es", Json{{"test", {{"frame", "No se ha guardado: {why}"}, {"why", "{name} está abierto"}}}},
+                        "es"));
+    const Text why("test.why"_k, {{"name", "a.json"}});
+    const Text framed("test.frame"_k, {{"why", why}});
+    const Text deeper("test.frame"_k, {{"why", framed}});
+    CHECK(strings.resolve(framed) == "Not saved: a.json is open");
+    REQUIRE(strings.set_language("es"));
+    CHECK(strings.resolve(framed) == "No se ha guardado: a.json está abierto");
+    CHECK(strings.resolve(deeper) == "No se ha guardado: No se ha guardado: a.json está abierto");
+    CHECK(strings.resolve_english(deeper) == "Not saved: Not saved: a.json is open");
+    CHECK(strings.resolve(Text("test.frame"_k, {{"why", literal_text("x")}})) == "No se ha guardado: x");
+    REQUIRE(strings.set_language("pseudo"));
+    CHECK(strings.resolve(framed) == Strings::pseudo_localize("Not saved: a.json is open"));  // marked once
+}
+
 TEST_CASE("toolui texts: data is shown as it is, a project's texts follow the language") {
     Strings strings;
     REQUIRE(strings.set_language("es"));

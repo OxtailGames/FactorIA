@@ -1,5 +1,7 @@
 #include "project_browser_model.h"
 
+#include "editor_strings.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -17,9 +19,11 @@
 #include "fa/tooling/assets_search.h"
 #include "fa/tooling/project_graph.h"
 #include "inspector_model.h"
+#include "fa/toolui/text.h"
 
 namespace fa::editor {
 
+using toolui::operator""_k;
 void DeleteScanHandle::start(const std::string& projectDir, const std::string& path) {
     cancel();
     state_ = std::make_shared<DeleteScan>();
@@ -549,14 +553,14 @@ std::vector<BrowserAction> browser_actions(std::string_view path) {
     return {};
 }
 
-const char* browser_action_label(BrowserAction a) {
+toolui::Text browser_action_label(BrowserAction a) {
     switch (a) {
-        case BrowserAction::SheetFromVideo: return "Make sprite sheet...";
-        case BrowserAction::FixSheet: return "Fix sheet...";
-        case BrowserAction::TraceToVector: return "Trace to vector...";
-        case BrowserAction::Retopologise: return "Retopologise...";
+        case BrowserAction::SheetFromVideo: return toolui::Text("editor.project_browser_model.say.makeSpriteSheet"_k);
+        case BrowserAction::FixSheet: return toolui::Text("editor.project_browser_model.say.fixSheet"_k);
+        case BrowserAction::TraceToVector: return toolui::Text("editor.project_browser_model.say.traceToVector"_k);
+        case BrowserAction::Retopologise: return toolui::Text("editor.project_browser_model.say.retopologise"_k);
     }
-    return "";
+    return {};
 }
 const char* browser_action_command(BrowserAction a) {
     switch (a) {
@@ -636,49 +640,44 @@ Json retopo_args(std::string_view path, const RetopoForm& f) {
     return a;
 }
 
-std::string retopo_problem(std::string_view, const RetopoForm& f) {
+toolui::Text retopo_problem(std::string_view, const RetopoForm& f) {
     const std::string out = trim_text(f.out);
     if (!out.empty() && !(starts_with(out, "assets/") && ends_with(to_lower(out), ".model.json")))
-        return "/out: '" + out +
-               "' is not a .model.json file under assets/. Example: assets/models/hero_low.model.json.";
+        return toolui::Text("editor.project_browser_model.say.outIsNotAModelJson"_k, Json{{"out", out}});
     return {};
 }
 
-std::string video_sheet_problem(std::string_view, const VideoSheetForm& f) {
+toolui::Text video_sheet_problem(std::string_view, const VideoSheetForm& f) {
     const std::string out = trim_text(f.out);
     if (!out.empty() && ext_of(out) != ".png")
-        return "/out: '" + out + "' is not a .png file. Example: assets/video/walk_sheet.png.";
+        return toolui::Text("editor.project_browser_model.say.outIsNotAPngFile"_k, Json{{"out", out}});
     if (f.background == "colour") {
         const std::string c = trim_text(f.colour);
         bool hex = c.size() == 7 && c[0] == '#';
         for (std::size_t i = 1; hex && i < c.size(); ++i) hex = std::isxdigit(static_cast<unsigned char>(c[i])) != 0;
-        if (!hex)
-            return "/background: '" + c +
-                   "' is not a colour like #00ff00. Pick Auto to measure it from the video's borders.";
+        if (!hex) return toolui::Text("editor.project_browser_model.say.backgroundIsNotAColourLike"_k, Json{{"c", c}});
     }
     return {};
 }
 
-std::string sheet_fix_problem(std::string_view path, const SheetFixForm& f) {
+toolui::Text sheet_fix_problem(std::string_view path, const SheetFixForm& f) {
     const std::string out = trim_text(f.out);
     if ((f.columns > 0) != (f.rows > 0))
-        return "/columns and /rows go together: fill in both for a picture with no sheet entry, or leave both at 0.";
+        return toolui::Text("editor.project_browser_model.say.columnsAndRowsGoTogetherFill"_k);
     if (out.empty()) return {};
     if (ext_of(out) != ".png")
-        return "/out: '" + out + "' is not a .png file. Example: " + stem_path(path) + "_fixed.png.";
+        return toolui::Text("editor.project_browser_model.say.outIsNotAPngFile2"_k,
+                            Json{{"out", out}, {"path", stem_path(path)}});
     if (browser_same_file(out, path) && !f.replaceSource)
-        return "/out: '" + out +
-               "' is the picture itself, so applying would replace it. Tick \"Replace the original\" to do that, or "
-               "leave "
-               "Save as empty to write " +
-               stem_path(path) + "_fixed.png and keep the original.";
+        return toolui::Text("editor.project_browser_model.say.outIsThePictureItselfSo"_k,
+                            Json{{"out", out}, {"path", stem_path(path)}});
     return {};
 }
 
-std::string trace_problem(std::string_view, const TraceForm& f) {
+toolui::Text trace_problem(std::string_view, const TraceForm& f) {
     const std::string out = trim_text(f.out);
     if (!out.empty() && ext_of(out) != ".svg")
-        return "/out: '" + out + "' is not an .svg file. Example: assets/art/hero.svg.";
+        return toolui::Text("editor.project_browser_model.say.outIsNotAnSvgFile"_k, Json{{"out", out}});
     return {};
 }
 
@@ -691,21 +690,23 @@ std::string browser_action_next_step(const Json& result) {
     return {};
 }
 
-std::vector<std::string> browser_action_preview(BrowserAction a, const Json& r, const Json& args) {
-    std::vector<std::string> lines;
+std::vector<toolui::Text> browser_action_preview(BrowserAction a, const Json& r, const Json& args) {
+    std::vector<toolui::Text> lines;
     if (!r.is_object()) return lines;
     long long w = 0, h = 0;
     std::string text;
     if (a == BrowserAction::SheetFromVideo) {
-        if (json_string(r, "wouldWrite", text)) lines.push_back("Would write " + text + " and its sheet entry.");
+        if (json_string(r, "wouldWrite", text))
+            lines.push_back(
+                toolui::Text("editor.project_browser_model.say.wouldWriteAndItsSheetEntry"_k, Json{{"text", text}}));
         if (const auto s = r.find("sampled"); s != r.end() && s->is_object()) {
             long long kept = 0, dup = 0;
             double fps = 0;
             json_int(*s, "kept", kept);
             json_int(*s, "duplicatesDropped", dup);
             json_double(*s, "fps", fps);
-            lines.push_back("Sampled at " + num_text(fps, 2) + " fps: " + std::to_string(kept) + " frames kept, " +
-                            std::to_string(dup) + " repeated ones dropped.");
+            lines.push_back(toolui::Text("editor.project_browser_model.say.sampledAtFpsFramesKeptRepeated"_k,
+                                         Json{{"fps", num_text(fps, 2)}, {"kept", kept}, {"dup", dup}}));
         }
         if (const auto l = r.find("loop"); l != r.end() && l->is_object()) {
             long long frames = 0, start = 0, end = 0;
@@ -717,19 +718,25 @@ std::vector<std::string> browser_action_preview(BrowserAction a, const Json& r, 
             json_double(*l, "endTime", t1);
             json_double(*l, "seamError", seam);
             const bool enabled = l->value("enabled", true);
-            lines.push_back(enabled ? "Loop found: " + std::to_string(frames) + " frames (" + std::to_string(start) +
-                                          " to " + std::to_string(end) + ", " + num_text(t0, 2) + " s to " +
-                                          num_text(t1, 2) + " s), seam error " + num_text(seam, 3) + " (0 is perfect)."
-                                    : "No loop search: every frame is kept (" + std::to_string(frames) + " frames).");
+            lines.push_back(enabled ? toolui::Text("editor.project_browser_model.say.loopFoundFramesToSTo"_k,
+                                                   Json{{"frames", frames},
+                                                        {"start", start},
+                                                        {"end", end},
+                                                        {"t0", num_text(t0, 2)},
+                                                        {"t1", num_text(t1, 2)},
+                                                        {"seam", num_text(seam, 3)}})
+                                    : toolui::Text("editor.project_browser_model.say.noLoopSearchEveryFrameIs"_k,
+                                                   Json{{"frames", frames}}));
         }
         if (json_pair(r, "frameSize", w, h)) {
             long long iw = 0, ih = 0;
             json_pair(r, "imageSize", iw, ih);
-            lines.push_back("Each frame is " + std::to_string(w) + " x " + std::to_string(h) + " px; the sheet is " +
-                            std::to_string(iw) + " x " + std::to_string(ih) + " px.");
+            lines.push_back(toolui::Text("editor.project_browser_model.say.eachFrameIsXPxThe"_k,
+                                         Json{{"w", w}, {"h", h}, {"iw", iw}, {"ih", ih}}));
         }
         if (const auto b = r.find("background"); b != r.end() && b->is_object() && json_string(*b, "colour", text))
-            lines.push_back("Background keyed out: " + text + ".");
+            lines.push_back(
+                toolui::Text("editor.project_browser_model.say.backgroundKeyedOut"_k, Json{{"text", text}}));
     } else if (a == BrowserAction::FixSheet) {
         const bool changed = r.value("changed", false);
         std::string pivot;
@@ -739,22 +746,29 @@ std::vector<std::string> browser_action_preview(BrowserAction a, const Json& r, 
         const bool haveOld = json_pair(r, "sourceCell", sw, sh);
         const bool speedGiven = args.is_object() && args.contains("fps");  // a new speed alone rewrites the sheet entry
         if (!changed && speedGiven)
-            lines.push_back("The picture needs no change (pivot " + pivot +
-                            "): it is not rewritten, and the new speed is saved in the sheet entry of " +
-                            (json_string(r, "path", text) ? text : std::string("the sheet")) + ".");
+            lines.push_back(json_string(r, "path", text)
+                                ? toolui::Text("editor.project_browser_model.say.thePictureNeedsNoChangePivot"_k,
+                                               Json{{"pivot", pivot}, {"text", text}})
+                                : toolui::Text("editor.project_browser_model.say.thePictureNeedsNoChangeSheet"_k,
+                                               Json{{"pivot", pivot}}));
         else if (!changed)
-            lines.push_back("The sheet needs no change (pivot " + pivot + "): nothing would be written.");
-        else if (json_string(r, "path", text))
-            lines.push_back("Would write " + text + " (pivot " + pivot + ").");
-        if (haveCell)
             lines.push_back(
-                "New cell " + std::to_string(w) + " x " + std::to_string(h) + " px" +
-                (haveOld ? " (was " + std::to_string(sw) + " x " + std::to_string(sh) + ")" : std::string()) + ".");
+                toolui::Text("editor.project_browser_model.say.theSheetNeedsNoChangePivot"_k, Json{{"pivot", pivot}}));
+        else if (json_string(r, "path", text))
+            lines.push_back(toolui::Text("editor.project_browser_model.say.wouldWritePivot"_k,
+                                         Json{{"text", text}, {"pivot", pivot}}));
+        if (haveCell)
+            lines.push_back(haveOld
+                                ? toolui::Text("editor.project_browser_model.say.newCellWas"_k,
+                                               Json{{"w", w}, {"h", h}, {"sw", sw}, {"sh", sh}})
+                                : toolui::Text("editor.project_browser_model.say.newCell"_k, Json{{"w", w}, {"h", h}}));
         if (const auto m = r.find("mirrored"); m != r.end() && m->is_array()) {
             std::string list;
             for (const Json& i : *m)
                 if (i.is_number()) list += (list.empty() ? "" : ", ") + std::to_string(i.get<long long>());
-            lines.push_back(list.empty() ? "No frame is mirrored." : "Mirrored frames: " + list + ".");
+            lines.push_back(
+                list.empty() ? toolui::Text("editor.project_browser_model.say.noFrameIsMirrored"_k)
+                             : toolui::Text("editor.project_browser_model.say.mirroredFrames"_k, Json{{"list", list}}));
         }
         if (const auto f = r.find("frames"); f != r.end() && f->is_array()) {
             std::string offsets;
@@ -764,107 +778,121 @@ std::vector<std::string> browser_action_preview(BrowserAction a, const Json& r, 
                 offsets += (offsets.empty() ? "" : "; ") + std::to_string(idx) + ": " + std::to_string(dx) + "," +
                            std::to_string(dy);
             }
-            if (!offsets.empty()) lines.push_back("Frame offsets (frame: dx,dy): " + offsets + ".");
+            if (!offsets.empty())
+                lines.push_back(toolui::Text("editor.project_browser_model.say.frameOffsetsFrameDxDy"_k,
+                                             Json{{"offsets", offsets}}));
         }
     } else if (a == BrowserAction::Retopologise) {
         // model.retopo has no dry run: these are the lines of its result, kept on screen after the run
-        if (json_string(r, "summary", text)) lines.push_back(text);
-        if (json_string(r, "path", text)) lines.push_back("Wrote " + text + ".");
+        if (json_string(r, "summary", text)) lines.push_back(toolui::literal_text(text));
+        if (json_string(r, "path", text))
+            lines.push_back(toolui::Text("editor.project_browser_model.say.wrote"_k, Json{{"path", text}}));
         if (const auto rep = r.find("report"); rep != r.end() && rep->is_object()) {
             double mean = 0, largest = 0;
             if (json_double(*rep, "meanDistance", mean) && json_double(*rep, "maxDistance", largest))
-                lines.push_back("Distance to the original: " + num_text(mean, 4) + " on average, " +
-                                num_text(largest, 4) + " at most.");
+                lines.push_back(toolui::Text("editor.project_browser_model.say.distanceToTheOriginalOnAverage"_k,
+                                             Json{{"mean", num_text(mean, 4)}, {"largest", num_text(largest, 4)}}));
             if (const auto uv = rep->find("uv"); uv != rep->end() && uv->is_object()) {
                 long long charts = 0;
                 json_int(*uv, "charts", charts);
-                std::string line = "UVs: " + std::to_string(charts) + (charts == 1 ? " chart" : " charts");
                 double share = 0;
                 if (const auto s = uv->find("seamInSight");
                     s != uv->end() && s->is_object() && json_double(*s, "share", share))
-                    line += ", " + num_text(share * 100.0, 0) + "% of the seam length in sight";
-                lines.push_back(line + ".");
+                    lines.push_back(toolui::Text("editor.project_browser_model.say.uvChartsSeam"_k,
+                                                 Json{{"count", charts}, {"share", num_text(share * 100.0, 0)}}));
+                else
+                    lines.push_back(
+                        toolui::Text("editor.project_browser_model.say.uvCharts"_k, Json{{"count", charts}}));
             }
         }
         if (const auto m = r.find("maps"); m != r.end() && m->is_object()) {
             std::string list;
             for (auto it = m->begin(); it != m->end(); ++it) list += (list.empty() ? "" : ", ") + it.key();
-            lines.push_back("Maps baked: " + list + ".");
+            lines.push_back(toolui::Text("editor.project_browser_model.say.mapsBaked"_k, Json{{"list", list}}));
         }
         if (const auto rep = r.find("report"); rep != r.end() && rep->is_object())
             if (const auto wr = rep->find("warnings"); wr != rep->end() && wr->is_array())
                 for (const Json& x : *wr)
-                    if (x.is_string()) lines.push_back("Warning: " + x.get<std::string>());
+                    if (x.is_string())
+                        lines.push_back(toolui::Text("editor.project_browser_model.say.warning"_k,
+                                                     Json{{"why", x.get<std::string>()}}));
     } else {
         if (json_int(r, "width", w) && json_int(r, "height", h))
-            lines.push_back("Picture " + std::to_string(w) + " x " + std::to_string(h) + " px.");
+            lines.push_back(toolui::Text("editor.project_browser_model.say.pictureSize"_k, Json{{"w", w}, {"h", h}}));
         long long layers = 0, paths = 0, nodes = 0;
         json_int(r, "colours", layers);
         json_int(r, "paths", paths);
         json_int(r, "nodes", nodes);
-        lines.push_back(std::to_string(layers) + " colours, " + std::to_string(paths) + " paths, " +
-                        std::to_string(nodes) + " nodes.");
+        lines.push_back(toolui::Text("editor.project_browser_model.say.coloursPathsNodes"_k,
+                                     Json{{"colours", layers}, {"paths", paths}, {"nodes", nodes}}));
         double match = 0;
         if (json_double(r, "colourMatch", match))
-            lines.push_back("Colour match " + num_text(match * 100.0, 1) + "% of the pixels.");
-        if (json_string(r, "path", text)) lines.push_back("Would write " + text + ".");
+            lines.push_back(toolui::Text("editor.project_browser_model.say.colourMatchOfThePixels"_k,
+                                         Json{{"match", num_text(match * 100.0, 1)}}));
+        if (json_string(r, "path", text))
+            lines.push_back(toolui::Text("editor.project_browser_model.say.wouldWrite"_k, Json{{"text", text}}));
     }
     if (const auto wr = r.find("warnings"); wr != r.end() && wr->is_array())
         for (const Json& x : *wr)
-            if (x.is_string()) lines.push_back("Warning: " + x.get<std::string>());
+            if (x.is_string())
+                lines.push_back(
+                    toolui::Text("editor.project_browser_model.say.warning"_k, Json{{"why", x.get<std::string>()}}));
     if (const std::string next = browser_action_next_step(r); !next.empty() && a != BrowserAction::TraceToVector)
-        lines.push_back("Next: " + next);
+        lines.push_back(toolui::Text("editor.project_browser_model.say.next"_k, Json{{"next", next}}));
     return lines;
 }
 
-std::string browser_action_done(BrowserAction a, const Json& r, std::string& file) {
+toolui::Text browser_action_done(BrowserAction a, const Json& r, std::string& file) {
     file.clear();
-    if (!r.is_object()) return "Done.";
+    if (!r.is_object()) return toolui::Text("editor.project_browser_model.say.done"_k);
     std::string text;
     long long w = 0, h = 0;
     switch (a) {
         case BrowserAction::SheetFromVideo: {
             if (json_string(r, "out", file)) {
-                std::string size;
-                if (json_pair(r, "frameSize", w, h))
-                    size = ", " + std::to_string(w) + " x " + std::to_string(h) + " px each";
                 long long frames = 0;
                 if (const auto l = r.find("loop"); l != r.end()) json_int(*l, "frames", frames);
-                return "Wrote " + file + " (" + std::to_string(frames) + " frames" + size + ").";
+                if (json_pair(r, "frameSize", w, h))
+                    return toolui::Text("editor.project_browser_model.say.wroteSheetSized"_k,
+                                        Json{{"path", file}, {"count", frames}, {"w", w}, {"h", h}});
+                return toolui::Text("editor.project_browser_model.say.wroteSheet"_k,
+                                    Json{{"path", file}, {"count", frames}});
             }
-            return "Nothing was written.";
+            return toolui::Text("editor.project_browser_model.say.nothingWasWritten"_k);
         }
         case BrowserAction::FixSheet: {
             const bool wrote = r.value("written", false);
             if (wrote && json_string(r, "path", file)) {
                 const auto m = r.find("mirrored");
                 const std::size_t flipped = m != r.end() && m->is_array() ? m->size() : 0;
-                return "Wrote " + file +
-                       (flipped ? " (" + std::to_string(flipped) + (flipped == 1 ? " frame" : " frames") + " mirrored)."
-                                : std::string("."));
+                if (flipped)
+                    return toolui::Text("editor.project_browser_model.say.wroteMirrored"_k,
+                                        Json{{"path", file}, {"count", flipped}});
+                return toolui::Text("editor.project_browser_model.say.wrote"_k, Json{{"path", file}});
             }
-            return "The picture needed no change, so no new file was written (a new speed alone is saved in the sheet "
-                   "entry).";
+            return toolui::Text("editor.project_browser_model.say.thePictureNeededNoChangeSo"_k);
         }
         case BrowserAction::TraceToVector: {
             if (json_string(r, "written", file)) {
                 long long paths = 0, nodes = 0;
                 json_int(r, "paths", paths);
                 json_int(r, "nodes", nodes);
-                return "Wrote " + file + " (" + std::to_string(paths) + " paths, " + std::to_string(nodes) + " nodes).";
+                return toolui::Text("editor.project_browser_model.say.wroteTrace"_k,
+                                    Json{{"path", file}, {"paths", paths}, {"nodes", nodes}});
             }
-            return "Nothing was written.";
+            return toolui::Text("editor.project_browser_model.say.nothingWasWritten"_k);
         }
         case BrowserAction::Retopologise: {
             if (json_string(r, "path", file)) {
                 std::string summary;
                 json_string(r, "summary", summary);
-                return "Wrote " + file + (summary.empty() ? std::string(".") : ". " + summary);
+                return two_sentences(toolui::Text("editor.project_browser_model.say.wrote"_k, Json{{"path", file}}),
+                                     toolui::literal_text(summary));
             }
-            return "Nothing was written.";
+            return toolui::Text("editor.project_browser_model.say.nothingWasWritten"_k);
         }
     }
-    return "Done.";
+    return toolui::Text("editor.project_browser_model.say.done"_k);
 }
 
 std::string prefab_path_in(const std::string& folder, const std::string& entityId) {

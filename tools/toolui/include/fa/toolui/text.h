@@ -58,6 +58,11 @@ public:
     // {"en": "...", "es": "..."}: the text of a project's window in each language; "en" stands in for a missing one.
     static Text localized(Json byLanguage);
 
+    // A Text as an argument of another one: Json{{"why", why}} holds it, and it is resolved in the language of the
+    // whole sentence, so a reason made far from the screen follows a change of language with the message that frames it.
+    // A friend of the class only, so that it hides no other to_json.
+    friend void to_json(Json& out, const Text& text);
+
     bool empty() const { return kind_ == Kind::None; }
     Kind kind() const { return kind_; }
     const std::string& value() const { return kept_ ? *kept_ : value_; }  // the key or the literal
@@ -72,6 +77,8 @@ private:
     Kind kind_ = Kind::None;
     std::string value_;
     static const Json& no_extra();
+    static Text of_arg(const Json& arg);  // what to_json made of a Text
+    friend class Strings;
     std::shared_ptr<const std::string> kept_;  // instead of value_ (kept)
     std::shared_ptr<const Json> extra_;
 };
@@ -105,7 +112,7 @@ public:
     // Grows with every change that needs a redraw.
     std::uint64_t generation() const { return generation_; }
 
-    // The text to show: valid UTF-8. A key no table has comes out as ?key? (marked, in a debug build) or as the key.
+    // The text to show: valid UTF-8. An argument of a key that is itself a Text (to_json) is resolved too. A key no table has comes out as ?key? (marked, in a debug build) or as the key.
     std::string resolve(const Text& text) const;
     // The same into `out`, which keeps its buffer when the text is a literal or empty.
     void resolve_into(const Text& text, std::string& out) const;
@@ -130,6 +137,7 @@ private:
         std::string_view data;
         std::string file;
     };
+    std::string said(const Text& text) const;  // resolve() before the pseudo-language marks it
     void know(std::string_view code);
     Result<void> read(std::string_view code);  // the tables of the language that wait
 

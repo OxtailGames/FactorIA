@@ -56,7 +56,8 @@ struct MaterialGraphViewState {
     PreviewShape shape = PreviewShape::Sphere;
     std::string model;  // of the Model shape
     std::string newKind = "mesh";
-    std::string openError, pendingOpen;  // the last open that failed, and of which file
+    toolui::Text openError;
+    std::string pendingOpen;  // the last open that failed, and of which file
 };
 
 // The question the panel is waiting for an answer to.
@@ -143,7 +144,8 @@ private:
         int type = 0;
         double lo = 0.0, hi = 1.0;
         std::array<double, 4> value{};
-        std::string name, doc, error;
+        std::string name, doc;
+        toolui::Text error;
     };
     struct Renaming {
         bool open = false, texture = false, focus = false;
@@ -243,7 +245,7 @@ private:
     // a value being dragged or typed: "node.port", one gesture of the model
     std::string editing_;
     bool editingSeen_ = false;
-    std::string refused_;       // why the last link was not made
+    toolui::Text refused_;      // why the last link was not made
     std::uint64_t serial_ = 1;  // another for every document: what a widget holds for one is not put into the next
     std::string shownPath_;     // the document the state above belongs to
     std::vector<std::string> documents_;
@@ -266,7 +268,7 @@ private:
     std::uint64_t modelsSeen_ = 0;
     Entry entry_;
     Renaming renaming_;
-    std::string message_;  // what the last rename or delete of a param or texture said
+    toolui::Text message_;  // what the last rename or delete of a param or texture said
     bool messageTexture_ = false;
     std::unique_ptr<toolui::TextEditor> code_;
     std::string codeShown_;

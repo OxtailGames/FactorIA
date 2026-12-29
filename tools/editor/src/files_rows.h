@@ -26,6 +26,8 @@ const BrowserFile* find_file(const ProjectListing& listing, std::string_view pat
 // there is none, and the whole name is selected.
 std::size_t stem_bytes(const std::string& name);
 
+// What the lists say is said by `words` (the frame's; null: English).
+
 // Why `value` is not a new name for the file or folder `path` (an empty text: it is). The command checks again; this
 // says it under the field while the name is typed.
 toolui::Text rename_problem(const ProjectBrowser& browser, const std::string& path, bool folder,
@@ -47,6 +49,7 @@ public:
     std::vector<std::uint32_t> row;    // of each file of the listing, or kNone
     std::uint64_t changes = 0;
     std::set<std::string, std::less<>> unsaved;  // files with changes open in a project's editors
+    const toolui::Strings* words = nullptr;
 
     static constexpr std::uint32_t kNone = ~std::uint32_t(0);
 
@@ -92,6 +95,7 @@ public:
 class FolderRows : public toolui::TreeModel {
 public:
     const ProjectBrowser* browser = nullptr;
+    const toolui::Strings* words = nullptr;
 
     const FolderNode* node(std::string_view key) const;
     std::size_t child_count(std::string_view key) const override;

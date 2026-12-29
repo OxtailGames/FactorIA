@@ -371,13 +371,15 @@ void Editor::end_files_move(const CommandResult& r) {
         FA_WARN("assets", "assets.move did not rewrite {}:{}: {}", mention.value("file", ""), mention.value("line", 0),
                 mention.value("why", ""));
     if (result.contains("note")) FA_WARN("assets", "assets.move: {}", result.value("note", ""));
-    std::string text = "Moved " + (moved == 1 ? result["moved"][0].value("to", "") : std::to_string(moved) + " items");
+    const Json movedOne = Json{{"to", moved == 1 ? result["moved"][0].value("to", "") : std::string()}};
+    const toolui::Text what = moved == 1 ? toolui::Text("editor.files_move.say.movedTo"_k, movedOne)
+                                         : toolui::Text("editor.files_move.say.movedItems"_k, Json{{"count", moved}});
+    toolui::Text text = what;
     if (left)
-        text += ". " + std::to_string(left) + (left == 1 ? " mention was" : " mentions were") +
-                " not rewritten: see the Console";
+        text = toolui::Text("editor.files_move.say.notRewritten"_k, Json{{"done", what}, {"count", left}});
     else if (result.contains("note"))
-        text += ". Not every mention was looked for: see the Console";
-    notify(toolui::literal_text(text), left || result.contains("note") ? 1 : 0);
+        text = toolui::Text("editor.files_move.say.notEveryMention"_k, Json{{"done", what}});
+    notify(text, left || result.contains("note") ? 1 : 0);
 }
 
 // The project is closing: a write under way ends first; nothing that had not started is written.

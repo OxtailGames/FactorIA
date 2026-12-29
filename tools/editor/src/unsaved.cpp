@@ -82,9 +82,9 @@ bool Editor::save_unsaved_graph() {
         notify(toolui::Text("editor.unsaved.say.saved"_k, Json{{"path", path}}));
         return true;
     }
-    const std::string why = out.externalChange ? "the file changed on disk"
-                            : out.needsForce   ? "its shader snippet was edited by hand"
-                                               : out.error;
+    const toolui::Text why = out.externalChange ? toolui::Text("editor.unsaved.say.theFileChangedOnDisk"_k)
+                             : out.needsForce   ? toolui::Text("editor.unsaved.say.itsShaderSnippetWasEditedBy"_k)
+                                                : out.error;
     notify(toolui::Text("editor.unsaved.say.cannotSaveTheGraphCancel"_k, Json{{"path", path}, {"why", why}}), 2);
     return false;
 }

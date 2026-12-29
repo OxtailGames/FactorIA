@@ -28,6 +28,7 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/tooling/material_graph.h"
+#include "fa/toolui/text.h"
 
 namespace fa::editor {
 
@@ -39,7 +40,7 @@ using GraphCommandFn = std::function<CommandResult(const std::string& name, cons
 struct GraphStep {
     int id = 0;
     std::string rel;  // the material the edit was made on
-    std::string label;
+    toolui::Text label;
     Json before, after;  // the "graph" object
     // A step that set the default of a param ("Set as default"): the param and its default before and after. It touches
     // the file, not the graph (before and after are null).
@@ -60,14 +61,14 @@ struct GraphStep {
 
 struct GraphEditOutcome {
     bool ok = true;
-    std::string error;               // what is wrong, with the checker's hint
+    toolui::Text error;              // what is wrong, with the checker's hint
     int step = 0;                    // the undo step recorded (0 = nothing changed, or a gesture is open)
     std::string id;                  // add_node / paste: the id of the (first) node made
     std::vector<std::string> nodes;  // delete_entry refused because nodes read it: their ids
     // A param or texture command that went through but left something the user has to know (the snippet it had to write
     // again was not written, or still names the old identifier): the sentences of the command, also in status(). Empty
     // when all is well.
-    std::string note;
+    toolui::Text note;
 };
 
 struct GraphSaveOutcome {
@@ -78,7 +79,7 @@ struct GraphSaveOutcome {
     bool externalChange = false;
     bool written = false;  // the snippet or the material file changed on disk
     std::string state;     // the snippet's state before the save ("missing", "graph_changed", "hand_edited"...)
-    std::string error;
+    toolui::Text error;
 };
 
 // What the checker said about one node or link (or the graph as a whole).
@@ -132,9 +133,9 @@ public:
     bool is_open() const { return !rel_.empty(); }
     const std::string& path() const { return rel_; }
     std::string title() const;
-    const std::string& error() const { return error_; }
-    const std::string& status() const { return status_; }
-    void set_status(const std::string& s) { status_ = s; }
+    const toolui::Text& error() const { return error_; }
+    const toolui::Text& status() const { return status_; }
+    void set_status(const toolui::Text& s) { status_ = s; }
     const std::string& project_dir() const { return projectDir_; }
 
     // ---- the graph and what the checker says ---------------------------------------------------------------------
@@ -224,7 +225,7 @@ public:
     // things are is nothing to it.
     GraphEditOutcome set_layout(const std::map<std::string, Vec2>& positions,
                                 const std::map<std::string, std::array<double, 4>>& groupRects,
-                                const std::string& label);
+                                const toolui::Text& label);
     // A new group over a rectangle of the canvas; GraphEditOutcome::id is its id.
     GraphEditOutcome add_group(const std::string& title, const std::array<double, 4>& rect);
     GraphEditOutcome rename_group(const std::string& id, const std::string& title);
@@ -258,7 +259,7 @@ public:
 
     // A drag: live edits made between begin and end make one step labelled `label` (none when nothing changed).
     void begin_gesture();
-    GraphEditOutcome end_gesture(const std::string& label);
+    GraphEditOutcome end_gesture(const toolui::Text& label);
     bool gesture_open() const { return gesture_; }
     void cancel_gesture();  // back to the graph at begin_gesture
 
@@ -321,8 +322,8 @@ private:
     }
     // Replaces the graph with `next`: strict = refuse when the check finds an error the graph had not; records the
     // step.
-    GraphEditOutcome commit(Json next, const std::string& label, bool strict);
-    GraphEditOutcome fail(const std::string& message) const;
+    GraphEditOutcome commit(Json next, const toolui::Text& label, bool strict);
+    GraphEditOutcome fail(const toolui::Text& message) const;
     void touch();
     static bool same_graph(const Json& a, const Json& b);
     // The groups of the graph as a list to change, made when there is none.
@@ -334,23 +335,24 @@ private:
     Json current_param_default(const std::string& name) const;
     // Calls material.param.set_default and takes the new default into doc_ (the file's stamp too). Returns "" or what
     // went wrong.
-    std::string write_param_default(const std::string& name, const Json& value, Json* previous, bool* written);
+    toolui::Text write_param_default(const std::string& name, const Json& value, Json* previous, bool* written);
     // One of the six param/texture commands with the graph held here; on success takes the file's params, textures and
     // hash (and the graph the command changed) into the document. Returns "" or what went wrong (readers: the nodes
     // that kept it from being deleted). lastNote_ gets what the command said that the user must know (snippet.error,
     // warnings); the callers copy it to the outcome and to status().
-    std::string run_entry_command(const std::string& op, bool texture, const Json& args, Json* result,
-                                  std::vector<std::string>* readers);
+    toolui::Text run_entry_command(const std::string& op, bool texture, const Json& args, Json* result,
+                                   std::vector<std::string>* readers);
     // `externalPending`: the file already differed from stamp_ before our write (an outside change not polled yet):
     // stamp_ stays, so the next poll finds it. Otherwise stamp_ takes the stamp of the file as read here, when no one
     // wrote it between the two stats around the read.
     void take_entries_from_file(const Json* newGraph, bool externalPending);
     bool external_pending() const { return is_open() && stamp() != stamp_; }
-    std::string apply_entry_step(const GraphStep& s, bool forward);
+    toolui::Text apply_entry_step(const GraphStep& s, bool forward);
 
     std::string projectDir_;
     GraphCommandFn call_;
-    std::string rel_, error_, status_;
+    std::string rel_;
+    toolui::Text error_, status_;
     std::vector<std::string>
         strayTmp_;  // temporary files of create() that could not be removed (a virus scanner holds them): tried again
     Json doc_;      // the file, with doc_["graph"] == graph_ (kept in step)
@@ -364,7 +366,7 @@ private:
     std::uint64_t contentRevision_ = 1;
     std::uint64_t savedRevision_ = 1;
     Stamp stamp_;
-    std::string lastNote_;
+    toolui::Text lastNote_;
     bool conflict_ = false;
     bool gesture_ = false;
     Json gestureBefore_;

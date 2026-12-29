@@ -629,7 +629,7 @@ void Editor::on_init() {
     });
     boot(dir);
     if (!bootError_.empty()) {
-        notify(toolui::literal_text(bootError_), 2);
+        notify(bootError_, 2);
         showProjectDialog_ = true;
     } else if (!engine_) {
         showProjectDialog_ = true;
@@ -755,7 +755,7 @@ void Editor::forget_project() {
     if (perf_) perf_->forget_project();
     reset_audio_log(audioLog_);  // a new engine has a new play log that starts at seq 1
     level_gen_reset();
-    bootError_.clear();
+    bootError_ = {};
     projectDir_.clear();
     projectName_.clear();
     scenePath_.clear();
@@ -831,7 +831,8 @@ bool Editor::boot(const std::string& dirIn) {
     if (!dir.empty()) {
         auto ps = load_project(dir);
         if (!ps) {
-            bootError_ = "Cannot open project '" + dir + "': " + ps.error().to_string();
+            bootError_ = toolui::Text("editor.editor_app.say.cannotOpenProject"_k,
+                                      Json{{"dir", dir}, {"error", ps.error().to_string()}});
             dir.clear();
         }
     }
@@ -891,7 +892,8 @@ bool Editor::boot(const std::string& dirIn) {
         GfxEnvironment env = app_gfx_environment();
         std::string err;
         if (!engine_->init(cfg, &env, &err)) {
-            bootError_ = "Engine failed to start for '" + dir + "': " + err;
+            bootError_ =
+                toolui::Text("editor.editor_app.say.engineFailedToStartFor"_k, Json{{"dir", dir}, {"err", err}});
             engine_->shutdown();
             engine_.reset();
             dir.clear();
@@ -1824,7 +1826,7 @@ void Editor::on_frame(double dt) {
         pendingWelcome_ = false;
         boot(dir);
         if (!bootError_.empty()) {
-            dlgError_ = toolui::literal_text(bootError_);
+            dlgError_ = bootError_;
             showProjectDialog_ = true;
         } else {
             showProjectDialog_ = !engine_;
