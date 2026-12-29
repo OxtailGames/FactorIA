@@ -366,10 +366,7 @@ void Shell::declare_dock() {
         // A tab picked in the dock takes the keyboard to its panel. The view's own header (the buttons over the scene)
         // keeps it.
         const std::size_t i = shell_panel_index(dockFocus_);
-        if (runTimeBodies_.contains(dockFocus_)) {
-            if (ImGui::GetCurrentContext() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
-                ImGui::SetWindowFocus(nullptr);
-        } else if (i < kShellPanels && toolkitBodies_[i]) {
+        if (i < kShellPanels && toolkitBodies_[i]) {
             keysFor_ = i;
             ui_.invalidate();
         } else if (i == 0 && !ui_.focus().starts_with(bodyIds_[0] + "/")) {
