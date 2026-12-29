@@ -23,10 +23,10 @@ struct ControlTarget {
 
 // An action's `when`: every part that is given must hold.
 struct ActionWhen {
-    std::vector<std::string> all, any;  // components every selected entity has
-    std::string script;                 // every selected entity runs it
-    std::vector<std::string> fileKinds;  // every selected file is one of them (asset_type_of)
-    std::string path;                    // glob every selected file matches
+    std::vector<std::string> all, any;      // components every selected entity has
+    std::string script;                     // every selected entity runs it
+    std::vector<std::string> fileKinds;     // every selected file is one of them (asset_type_of)
+    std::string path;                       // glob every selected file matches
     std::optional<int> countMin, countMax;  // of what is selected
     std::optional<bool> playing;
     bool of_files() const { return !fileKinds.empty() || !path.empty(); }

@@ -9,7 +9,9 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
+#include <span>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -22,6 +24,7 @@
 #include "fa/core/capability.h"
 #include "fa/core/command.h"
 #include "fa/core/js_capability_scan.h"
+#include "project_extensions.h"
 #include "project_windows_runtime.h"
 
 namespace fa::editor {
@@ -29,6 +32,25 @@ namespace fa::editor {
 class Editor;
 class MainThreadQueue;
 class AiRun;
+class InspectorModel;
+struct InspectorRow;
+struct InspectorBlock;
+
+// The Inspector as the project's controls use it (tools/inspector/<name>.js, docs/EXTENDING_EDITOR.md).
+class ControlSurface {
+public:
+    virtual ~ControlSurface() = default;
+    virtual InspectorModel& control_model() = 0;
+    // The Inspector's own edit of a field of the selection; all the writes of one `key` are one step of Undo. `prop`:
+    // one property of a map (a script's), "": the field whole. Returns why it was refused, "": done.
+    virtual std::string control_write(const std::string& key, const std::string& component, const std::string& field,
+                                      const std::string& prop, const Json& value) = 0;
+    virtual std::string control_gesture() const = 0;  // the key of the edit under way, "": none
+    // The gesture of `key` is over; `cancel`: what it wrote goes back to what it was.
+    virtual void control_done(const std::string& key, bool cancel) = 0;
+    // A part of a control the autotest and the agents find by `name`: the node `node`.
+    virtual void control_named(const std::string& name, const std::string& node) = 0;
+};
 
 // What the person let run of each window of a project that asks for more than an agent gets: the key of its text (and of
 // what it imports) as the editor first saw it, or as Allow was pressed on it. The editor keeps it, so opening the project
@@ -65,6 +87,18 @@ public:
     Admitted admit(const std::string& tag);
     CommandResult run_command(const std::string& tag, const std::string& name, const Json& args);
 
+    // ---- the Inspector's controls (project_controls.cpp)
+    // Draws a row by the default drawers; `keys` set: of a map, only the keys it accepts.
+    using DrawRow = std::function<void(InspectorRow&, const std::function<bool(std::string_view)>& keys)>;
+    // Declares the rows of a component when the project has a control for it: the control and, under it, what it does
+    // not draw. False: it has none, and the caller draws the rows.
+    bool inspector_rows(ControlSurface& surface, InspectorBlock& block, std::span<InspectorRow* const> rows,
+                        const DrawRow& draw);
+    // What the menu of a component offers: "plain" (show the plain fields), "project" (show the control), "": neither.
+    std::string control_menu(ControlSurface& surface, InspectorBlock& block) const;
+    // Kept for the person, in the editor's settings, not in the project.
+    void show_plain(const std::string& component, bool plain);
+
     // Tests: whether no file is being looked at and no window has a message to run; and a window's runtime (or null).
     bool idle() const;
     const WindowRuntime* runtime(std::string_view id) const;
@@ -85,6 +119,34 @@ private:
         DeclaredCapabilities declared;
         std::string key;                         // of the text and of everything it imports
         std::shared_ptr<const Modules> modules;  // what it imports
+        SourceKind kind = SourceKind::Window;
+        std::shared_ptr<const ExtensionHead> head2;  // of a control or an action
+    };
+    // What one look at the project's files found.
+    struct Found {
+        std::vector<File> windows, extensions;      // the ids of the latter are "inspector/<name>", "actions/<name>"
+        std::map<std::string, std::string> chosen;  // factoria.json editor.inspectorControls: target -> file name
+    };
+    // One control as it is shown: a file for one component (or a field of it). It keeps its runtime while the selection
+    // moves between entities that have the component.
+    struct ControlState {
+        std::string component, target;        // the block, and the text of `for` it answers
+        bool script = false;                  // `target` is a script's: ctx.values are its properties
+        std::string field;                    // the one field or property it is for, "": all
+        std::string previewKey;               // of the edit ctx.preview keeps open, "": none
+        std::string wroteKey;                 // of its last write
+        std::shared_ptr<const Json> context;  // the last one sent
+        std::shared_ptr<const Json> schema;
+        std::string of;               // InspectorModel::target() the context is of
+        std::uint64_t sent = 0;       // "seq" of `context`
+        std::uint64_t since = 0;      // of the first context of this selection: an older tree or write is of another
+        std::uint64_t signature = 0;  // of what `context` was built from
+        bool resend = false;          // the next build sends the context even if nothing moved
+        double pendingSince = -1.0;   // since no tree answers this selection
+        double usedAt = 0.0;          // Editor::time_ when the Inspector last declared it
+        std::shared_ptr<const Json> shown;  // the last tree made for a selection of this component
+        std::uint64_t shownRevision = 0, shownContext = 0;
+        std::uint64_t cancelled = 0;  // a step the person cancelled: what it still asks to write is not written
     };
     // Who pressed, when it was an agent.
     struct Actor {
@@ -99,8 +161,12 @@ private:
         std::string key;
         bool let = false;  // it was not waiting for Allow when it was loaded (its imports were then pinned)
     };
+    // A panel of a window, or one running control or action (kind).
     struct Window {
         std::string id, panel, path;
+        SourceKind kind = SourceKind::Window;
+        std::string file;  // the File::id its allowance is kept by
+        std::unique_ptr<ControlState> control;
         std::shared_ptr<const std::string> text;  // null: the file is not there
         std::string problem;
         WindowHead head;
@@ -139,7 +205,29 @@ private:
     };
 
     void scan();
-    void take(std::vector<File> files);
+    void take(Found found);
+    // Gives `w` what the file holds now; true: its text or what it imports is another.
+    bool apply(Window& w, File& f);
+    void take_extensions(std::vector<File> files);
+    void reload(Window& w, const std::optional<Actor>& by);    // its runtime, with what it has now
+    std::shared_ptr<const Cause> load_cause(const Window& w);  // what a load is run with
+    // project_controls.cpp
+    // The control files that answer a component of the selection, by the text of `for`, each list sorted by name.
+    using Candidates = std::map<std::string, std::vector<const File*>>;
+    using DrawField = std::function<void(std::string_view name)>;  // the default drawer of a field or a property
+    Candidates controls_of(ControlSurface& surface, InspectorBlock& block) const;
+    bool plain(const std::string& component) const;
+    void controls_frame();
+    CommandResult control_command(Window& w, std::uint64_t step, std::size_t actor, const Json& args);
+    // What the person did in the tree of a control; false: it is not for the code.
+    bool control_event(Window& w, const std::string& path, const std::string& event);
+    // True: its tree stands in the place of what it covers.
+    bool control_declare(ControlSurface& surface, InspectorBlock& block, Window& w, const DrawField& field);
+    void control_context(ControlSurface& surface, InspectorBlock& block, Window& w);
+    Window& control_for(const std::string& component, const std::string& target, bool script,
+                        const std::vector<const File*>& files);
+    void declare_choice(const std::string& target, const std::vector<const File*>& files);  // two files for one
+    void choose_control(const std::string& target, const std::string& name);
     void add_missing_from_layout();
     Window& window(const std::string& id);
     void show(Window& w);  // its panel is registered, or says what it says now
@@ -150,7 +238,7 @@ private:
     bool verified() const;           // the project is known to be trusted
     std::uint64_t revision() const;  // another one when a file of the project may have changed; never 0
     // Its file changed, and it asks for more than an agent gets.
-    bool needs_allow(const Window& w) const { return needs_allow(w.id, w.asks, w.key); }
+    bool needs_allow(const Window& w) const { return needs_allow(w.file, w.asks, w.key); }
     bool needs_allow(const std::string& id, const CapabilitySet& asks, const std::string& key) const;
     void allow(Window& w);  // the person's press on the bar
     void declare_allow(Window& w);
@@ -160,7 +248,7 @@ private:
 
     Editor& editor_;
     std::shared_ptr<Gate> gate_;
-    BackgroundJob<std::vector<File>> job_;
+    BackgroundJob<Found> job_;
     bool scanning_ = false;
     std::uint64_t seen_ = kNever;  // revision() at the last scan
     double lookedAt_ = 0.0;
@@ -168,8 +256,11 @@ private:
     std::string verifiedFor_;      // trustVerifiedDir_ as it was last looked at
     std::vector<Actor> actors_;    // the runs that pressed
     std::map<std::string, Window, std::less<>> windows_;
-    std::uint64_t steps_ = 0;  // the last Undo step given
-    std::uint64_t loads_ = 0;  // the last WindowSource::load given
+    std::map<std::string, File, std::less<>> extensions_;  // by File::id
+    std::map<std::string, std::string> chosen_;            // editor.inspectorControls
+    std::uint64_t contexts_ = 0;                           // the last "seq" given
+    std::uint64_t steps_ = 0;                              // the last Undo step given
+    std::uint64_t loads_ = 0;                              // the last WindowSource::load given
 };
 
 }  // namespace fa::editor

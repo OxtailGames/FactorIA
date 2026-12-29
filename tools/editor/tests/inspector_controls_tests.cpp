@@ -44,7 +44,8 @@ struct Rig {
         std::string scene = R"({"format":"factoria.scene/1","entities":[)";
         for (int i = 0; i < count; ++i)
             scene += std::string(i ? "," : "") + R"({"id":"e)" + std::to_string(i) +
-                     R"(","components":{"Transform":{"position":[)" + std::to_string(i) + R"(,0,0]},"MeshRenderer":{}}})";
+                     R"(","components":{"Transform":{"position":[)" + std::to_string(i) +
+                     R"(,0,0]},"MeshRenderer":{}}})";
         put(dir / "scenes/main.scene.json", scene + "]}");
         ed = std::make_unique<Editor>(EditorOptions{});
         ed->autotest_ = true;  // the layout file stays inside the project

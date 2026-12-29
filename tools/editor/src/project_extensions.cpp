@@ -12,7 +12,7 @@ namespace fa::editor {
 
 namespace {
 
-constexpr int kMaxDepth = 6;          // of a literal
+constexpr int kMaxDepth = 6;           // of a literal
 constexpr std::size_t kMaxItems = 64;  // of a list or an object of one
 
 void skip_space(const std::string& s, std::size_t& at) {
@@ -96,9 +96,9 @@ std::optional<Json> literal_value(const std::string& code, std::size_t& at, int 
         }
         return std::nullopt;
     }
-    for (const auto& [word, value] : {std::pair<std::string_view, Json>{"true", true},
-                                      std::pair<std::string_view, Json>{"false", false},
-                                      std::pair<std::string_view, Json>{"null", nullptr}}) {
+    for (const auto& [word, value] :
+         {std::pair<std::string_view, Json>{"true", true}, std::pair<std::string_view, Json>{"false", false},
+          std::pair<std::string_view, Json>{"null", nullptr}}) {
         if (code.compare(at, word.size(), word) == 0 &&
             (at + word.size() >= code.size() || !word_char(code[at + word.size()]))) {
             at += word.size();
@@ -249,9 +249,9 @@ void read_when(const Json& when, ExtensionHead& head) {
     }
     static const std::vector<std::string> kKeys{"all", "any", "script", "fileKinds", "path", "count", "playing"};
     static const std::vector<std::string> kKinds{
-        "scene",   "prefab", "material", "vfx",    "timeline", "daycycle", "weather",       "visemes", "moods",
-        "animgraph", "worldmap", "biomes", "table", "dialogue", "texture",  "audio",         "video",   "hdri",
-        "geometryCache", "font", "mesh", "script", "other"};
+        "scene", "prefab",    "material",      "vfx",    "timeline", "daycycle", "weather", "visemes",
+        "moods", "animgraph", "worldmap",      "biomes", "table",    "dialogue", "texture", "audio",
+        "video", "hdri",      "geometryCache", "font",   "mesh",     "script",   "other"};
     ActionWhen& out = head.when;
     for (const auto& item : when.items()) {
         const std::string& key = item.key();
@@ -357,8 +357,9 @@ ExtensionHead scan_extension_head(const std::string& source, bool control) {
     const std::span<const std::string_view> wanted =
         control ? std::span<const std::string_view>(kControl) : std::span<const std::string_view>(kAction);
     if (!literal_properties(source, wanted, properties, computed)) {
-        head.problem = control ? "write it as `export default { for: \"Health\", view(ctx) { … } }`"
-                               : "write it as `export default { title: \"…\", where: [\"hierarchy\"], run(ctx) { … } }`";
+        head.problem = control
+                           ? "write it as `export default { for: \"Health\", view(ctx) { … } }`"
+                           : "write it as `export default { title: \"…\", where: [\"hierarchy\"], run(ctx) { … } }`";
     } else if (!computed.empty()) {
         head.problem = computed + " must be written as a literal value: the editor reads it without running the file";
     } else if (control) {
