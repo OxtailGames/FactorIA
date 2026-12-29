@@ -59,12 +59,13 @@ void Editor::poll_auto_play() {
     if (playSessionsOutside_.exchange(false) && reports_) reports_->sessions_changed();
     std::optional<AutoPlayOutcome> done = autoPlay_.take_result();
     if (!done) return;
-    notify(toolui::literal_text(auto_play_summary(*done)), done->ok ? (done->problems > 0 ? 1 : 0) : (done->cancelled ? 0 : 2));
+    notify(toolui::literal_text(auto_play_summary(*done)),
+           done->ok ? (done->problems > 0 ? 1 : 0) : (done->cancelled ? 0 : 2));
     if (done->ok) {
         const std::string name = done->session;
         notify_action(
-            "editor.reports.say.reportOfTheAiS"_k, "editor.reports.button.openReport"_k, [this, name] { open_reports("sessions", name); },
-            "autoplay:report");
+            "editor.reports.say.reportOfTheAiS"_k, "editor.reports.button.openReport"_k,
+            [this, name] { open_reports("sessions", name); }, "autoplay:report");
         open_reports("sessions", name);
     } else if (reports_) {
         reports_->sessions_changed();
@@ -173,8 +174,7 @@ void Editor::update_reports_panel() {
             // The button means the session the person played. Only when there is none is the newest automatic one
             // attached, and the message says whose play it was, so the AI does not take the bot's session for the
             // person's.
-            if (latest->fellBack)
-                notify("editor.reports.say.youHaveNoPlaySession"_k, 1);
+            if (latest->fellBack) notify("editor.reports.say.youHaveNoPlaySession"_k, 1);
             ai_attach_session(*latest->report,
                               latest->fellBack ? "(This is a session the AI's bot played with play.auto, not one the "
                                                  "user played.) "

@@ -389,8 +389,9 @@ void Editor::ai_paste_image() {
     const std::vector<std::uint8_t> png = clipboard_image_png();
     if (png.empty()) return;  // no picture on the clipboard: nothing to attach
     if (chat_.current().pending.size() >= kMaxPendingImages) {
-        notify(toolui::Text("editor.ai.say.atMostPicturesPerMessage2"_k, Json{{"kMaxPendingImages", kMaxPendingImages}}),
-               1);
+        notify(
+            toolui::Text("editor.ai.say.atMostPicturesPerMessage2"_k, Json{{"kMaxPendingImages", kMaxPendingImages}}),
+            1);
         return;
     }
     ai_add_pending(attach_bytes(projectDir_, "paste.png", png));
@@ -408,8 +409,7 @@ void Editor::ai_on_files_dropped() {
 // every slot of limits.maxConcurrentRuns is taken or the endpoint cannot start. Reviews (ai_review.cpp) start their runs the same way.
 std::unique_ptr<AiRun> Editor::ai_new_run(const AiChat& chat) {
     if (ai_run_count() >= ai_max_runs()) {
-        notify(toolui::Text("editor.ai.say.chatsAreAlreadyRunningThe"_k, Json{{"aiRunCount", ai_run_count()}}),
-               1);
+        notify(toolui::Text("editor.ai.say.chatsAreAlreadyRunningThe"_k, Json{{"aiRunCount", ai_run_count()}}), 1);
         return nullptr;
     }
     auto owned = std::make_unique<AiRun>(chat.id);
@@ -600,8 +600,9 @@ void Editor::ai_end_run(AiRun& run, AiChat* c) {
         chat_.save(*c);  // saved after every run (no timer): the chat survives a crash or a closed editor
         chat_.save_open_list();
         if (c->id != chat_.current().id)  // the run was in a tab that is not in front: say it is over
-            notify(c->title.empty() ? toolui::Text("editor.ai.say.finishedInNewChat"_k)
-                                    : toolui::Text("editor.ai.say.finishedInChat"_k, Json{{"chat", short_line(c->title, 40)}}),
+            notify(c->title.empty()
+                       ? toolui::Text("editor.ai.say.finishedInNewChat"_k)
+                       : toolui::Text("editor.ai.say.finishedInChat"_k, Json{{"chat", short_line(c->title, 40)}}),
                    0);
     } else {
         run.checkpointId.clear();
@@ -941,10 +942,10 @@ toolui::Text Editor::ai_editing_note() {
     for (const auto& r : aiRuns_) {
         if (!r->active()) continue;
         const AiChat* c = chat_.find(r->chatId);
-        names.push_back("\"" +
-                        (!c || c->title.empty() ? menu_words().resolve("editor.ai.note.newChat"_k)
-                                                : short_line(c->title, 30)) +
-                        "\"");
+        names.push_back(
+            "\"" +
+            (!c || c->title.empty() ? menu_words().resolve("editor.ai.note.newChat"_k) : short_line(c->title, 30)) +
+            "\"");
     }
     if (names.empty()) return "editor.ai.note.changing"_k;
     std::string who = names[0];

@@ -101,7 +101,8 @@ struct Pass {
             ui.text("count", literal_text(multi_selection_title(model.ids().size())),
                     toolui::TextLook{.font = toolui::FontStep::Strong, .bold = true});
             host.named("insp:title", ui.child_id("count"), true);
-            ui.text("primary", toolui::Text("editor.inspector.say.primary"_k, Json{{"id", tree_label(h.name, h.id)}}), kNote);
+            ui.text("primary", toolui::Text("editor.inspector.say.primary"_k, Json{{"id", tree_label(h.name, h.id)}}),
+                    kNote);
         }
         const auto edit = [&](const char* field, Json value, bool done) {
             InspectorChange change;
@@ -300,15 +301,15 @@ struct Pass {
             tip = words.resolve(described(words, "field", type + "." + row.field->name, row.field->doc));
             if (field_has_range(*row.field)) {
                 const auto number = [](float v) { return std::round(double(v) * 10000.0) / 10000.0; };
-                tip += "\n" + words.resolve(toolui::Text("editor.inspector.rangeTip"_k,
-                                                         Json{{"min", number(row.field->minValue)},
-                                                              {"max", number(row.field->maxValue)}}));
+                tip += "\n" + words.resolve(toolui::Text(
+                                  "editor.inspector.rangeTip"_k,
+                                  Json{{"min", number(row.field->minValue)}, {"max", number(row.field->maxValue)}}));
             }
         }
         if (!row.readOnly.empty()) tip += "\n" + row.readOnly;
         if (row.overridden)
-            tip += "\n" + words.resolve(
-                              toolui::Text("editor.inspector.overriddenTip"_k, Json{{"value", row.prefabValue}}));
+            tip += "\n" +
+                   words.resolve(toolui::Text("editor.inspector.overriddenTip"_k, Json{{"value", row.prefabValue}}));
         host.named("insp:label:" + row.path, rowId + "/name", true);
         toolui::FormRowProps props;
         props.name = literal_text(info.name);
@@ -499,10 +500,10 @@ struct Pass {
         ui.text("title", "editor.inspector.partial"_k, kNote);
         for (const auto& [type, count] : model.partial()) {
             toolui::LabelProps p;
-            p.text = toolui::Text("editor.inspector.say.of"_k, Json{{"name", type->name}, {"number", count}, {"ids", model.ids().size()}});
+            p.text = toolui::Text("editor.inspector.say.of"_k,
+                                  Json{{"name", type->name}, {"number", count}, {"ids", model.ids().size()}});
             p.dim = true;
-            p.tooltip =
-                toolui::Text("editor.inspector.say.onlySomeOfTheSelected"_k, Json{{"doc", type->doc}});
+            p.tooltip = toolui::Text("editor.inspector.say.onlySomeOfTheSelected"_k, Json{{"doc", type->doc}});
             toolui::label(ui, type->name, p);
         }
         ui.close();

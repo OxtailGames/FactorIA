@@ -77,9 +77,7 @@ void Editor::at_section_EN(AtScript& at) {
         *left = fs::path_to_utf8(projectDir_);
         close_project();
     });
-    step(8, [this, says] {
-        at_check(!engine_ && says("Bienvenido a FactorIA"), "the start screen is in Spanish");
-    });
+    step(8, [this, says] { at_check(!engine_ && says("Bienvenido a FactorIA"), "the start screen is in Spanish"); });
     snap("editor_language_start.png");
     click("project:settings");
     step(4, [] {});

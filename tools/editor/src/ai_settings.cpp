@@ -437,7 +437,8 @@ bool Editor::ai_settings_save_assets(bool asDefaults, bool over) {
     }
     // Also forgets the typed keys; what the other pages had not saved stays.
     ai_settings_load(ai_user_config(), AiDraftKeep::OtherPages);
-    notify(toolui::Text(project && !asDefaults ? toolui::TextKey("editor.ai.say.settingsSavedProject"_k) : toolui::TextKey("editor.ai.say.settingsSaved"_k)));
+    notify(toolui::Text(project && !asDefaults ? toolui::TextKey("editor.ai.say.settingsSavedProject"_k)
+                                               : toolui::TextKey("editor.ai.say.settingsSaved"_k)));
     if (!aiDetecting_.load()) ai_refresh_providers();  // the Roles page and the panel see the new providers too
     return true;
 }

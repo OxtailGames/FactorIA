@@ -164,7 +164,8 @@ bool Editor::open_image_document(const std::string& rel) {
     showImage_ = true;
     focus_window("Image");
     wake_in(0.0, "image");
-    if (!ok) notify(toolui::Text("editor.image.say.cannotOpenInTheImage"_k, Json{{"rel", rel}, {"error", m.error()}}), 2);
+    if (!ok)
+        notify(toolui::Text("editor.image.say.cannotOpenInTheImage"_k, Json{{"rel", rel}, {"error", m.error()}}), 2);
     return ok;
 }
 
@@ -216,7 +217,9 @@ void Editor::image_apply_undo(const Json& entry, bool forward) {
     const std::string doc = image_->step_document(id);
     if (!doc.empty() && doc != image_->path()) open_image_document(doc);
     if (!image_->apply_step(id, forward)) {
-        notify(toolui::Text("editor.image.say.couldNotTheImageEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", image_->error()}}), 2);
+        notify(toolui::Text("editor.image.say.couldNotTheImageEdit"_k,
+                            Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", image_->error()}}),
+               2);
         return;
     }
     (forward ? undo_ : redo_).push_back(entry);

@@ -708,7 +708,9 @@ void MusicPanel::declare_master(toolui::Ui& ui, const MusicHost& host) {
     toolui::ButtonProps measure = plain("editor.music.measure"_k, true, "editor.music.measureTip"_k);
     if (button(ui, "run", "mus:measure", measure)) {
         measured_ = m.measure();
-        if (measured_.is_null() && host.notify) host.notify(toolui::Text("editor.music_mixer.say.theLoudnessCouldNotBe"_k, Json{{"status", m.status()}}), 1);
+        if (measured_.is_null() && host.notify)
+            host.notify(toolui::Text("editor.music_mixer.say.theLoudnessCouldNotBe"_k, Json{{"status", m.status()}}),
+                        1);
     }
     if (measured_.is_object() && measured_.contains("master") && measured_["master"].is_object()) {
         const Json& mm = measured_["master"];

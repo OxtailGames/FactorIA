@@ -280,7 +280,8 @@ bool Editor::open_model_document(const std::string& rel) {
     if (modelerDock_) modelerDock_->panel->document_changed(modeler_host());
     showModeler_ = true;
     focus_window("Model");
-    if (!ok) notify(toolui::Text("editor.modeler.say.cannotOpenInTheModel"_k, Json{{"rel", rel}, {"error", m.error()}}), 2);
+    if (!ok)
+        notify(toolui::Text("editor.modeler.say.cannotOpenInTheModel"_k, Json{{"rel", rel}, {"error", m.error()}}), 2);
     return ok;
 }
 
@@ -352,7 +353,10 @@ void Editor::modeler_poll_command() {
             else if (m->doc_revision() != d.commandRev)
                 notify("editor.modeler.say.theModelChangedWhileIt"_k, 1);
         } else if (!done->result.ok) {
-            notify(toolui::Text("editor.modeler.say.saveOfFailed"_k, Json{{"commandDoc", d.commandDoc}, {"value", done->result.error.value("message", std::string())}}), 2);
+            notify(toolui::Text("editor.modeler.say.saveOfFailed"_k,
+                                Json{{"commandDoc", d.commandDoc},
+                                     {"value", done->result.error.value("message", std::string())}}),
+                   2);
         }
     }
     if (shell_) shell_->ui().invalidate();
@@ -420,7 +424,9 @@ void Editor::modeler_apply_undo(const Json& entry, bool forward) {
     const std::string doc = u.model->step_document(id);
     if (!doc.empty() && doc != u.model->path()) open_model_document(doc);
     if (!u.model->apply_step(id, forward)) {
-        notify(toolui::Text("editor.modeler.say.couldNotTheModelEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", u.model->status()}}), 2);
+        notify(toolui::Text("editor.modeler.say.couldNotTheModelEdit"_k,
+                            Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", u.model->status()}}),
+               2);
         return;
     }
     // The node picked may not exist any more.

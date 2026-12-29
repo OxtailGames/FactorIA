@@ -165,7 +165,9 @@ void Editor::bone_finish_chain() {
         }
         if (bone_.bindRoot.empty()) bone_.bindRoot = r.result["bones"][0].value("id", std::string());
     }
-    notify(toolui::Text("editor.bone_tools.say.madeBoneUnder"_k, Json{{"chain", bone_.chain.size() - 1}, {"chain2", bone_.chain.size() == 2 ? "" : "s"}, {"name", w.info(parent).name}}),
+    notify(toolui::Text("editor.bone_tools.say.madeBoneUnder"_k, Json{{"chain", bone_.chain.size() - 1},
+                                                                      {"chain2", bone_.chain.size() == 2 ? "" : "s"},
+                                                                      {"name", w.info(parent).name}}),
            0);
     bone_cancel_chain();
 }
@@ -199,7 +201,8 @@ bool Editor::bone_bind(std::string* error) {
     bone_.error.clear();
     bone_.skinId = w.id_of(sprite);
     bone_.boneIndex = 0;
-    if (r.result.contains("note") && r.result["note"].is_string()) notify(toolui::literal_text(r.result["note"].get<std::string>()), 1);
+    if (r.result.contains("note") && r.result["note"].is_string())
+        notify(toolui::literal_text(r.result["note"].get<std::string>()), 1);
     return true;
 }
 

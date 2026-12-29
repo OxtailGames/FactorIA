@@ -438,7 +438,9 @@ void Editor::step_asset_move(UndoEntry entry, bool forward) {
             }
             const std::string code = r.error.value("code", "");
             if (code != "not_found") (forward ? redo_ : undo_).push_back(std::move(*held));
-            notify(toolui::Text("editor.files_move.say.couldNotTheMove"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
+            notify(toolui::Text("editor.files_move.say.couldNotTheMove"_k,
+                                Json{{"forward", std::string(forward ? "redo" : "undo")},
+                                     {"error", command_error_text(r.error)}}),
                    2);
         },
         {}, nullptr, false);

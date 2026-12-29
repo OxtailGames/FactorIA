@@ -30,7 +30,7 @@ std::vector<menus::Item> Editor::quick_actions() {
     const bool aiEditing = editing && ai_running();
     const std::string notRunning = say("editor.ask.notRunning"_k);
     const auto add = [&bar, &say, &words](const toolui::Text& label, const char* shortcut, std::function<void()> run,
-                                  bool enabled, const std::string& reason) {
+                                          bool enabled, const std::string& reason) {
         menus::Item item = menus::action(say(label), std::move(run), enabled);
         item.searchAlso = words.resolve_english(label);
         item.shortcut = shortcut;
@@ -79,9 +79,7 @@ std::vector<menus::Item> Editor::quick_actions() {
             };
             own.push_back(std::move(brush));
         }
-        if (!own.empty())
-            out.push_back(menus::submenu(say("editor.shell.quick.projectMenu"_k),
-                                         std::move(own)));
+        if (!own.empty()) out.push_back(menus::submenu(say("editor.shell.quick.projectMenu"_k), std::move(own)));
     }
     return out;
 }
@@ -184,7 +182,8 @@ void Editor::quick_pick(const QuickPick& pick) {
             for (const menus::ActionRef& action : menus::actions(tree)) {
                 if (action.key != pick.value) continue;
                 if (!action.enabled)
-                    notify(toolui::literal_text(action.item->label + ": " +
+                    notify(toolui::literal_text(
+                               action.item->label + ": " +
                                (action.reason.empty() ? words.resolve("editor.ask.off"_k) : action.reason)),
                            1);
                 else if (action.item->action)

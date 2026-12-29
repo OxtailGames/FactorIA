@@ -49,12 +49,14 @@ TEST_CASE("language drawing: with the pseudo-language every text of every panel 
             if (!node.shown || node.rect.w <= 0 || node.rect.h <= 0) continue;
             // The engine's documentation and its log are data: both are written in English.
             const std::string_view id = node.id;
-            if (id.find("/help/docs/") != std::string_view::npos || id.starts_with("editor/dock/panel/console/area/lines/"))
+            if (id.find("/help/docs/") != std::string_view::npos ||
+                id.starts_with("editor/dock/panel/console/area/lines/"))
                 continue;
             for (const std::string* said : {&node.name, &node.text, &node.tooltip, &node.reason}) {
                 if (said->find('[') != std::string::npos || kData.contains(*said) || !std::regex_search(*said, kWords))
                     continue;
-                unmarked.insert(std::string(panel.id) + ": " + said->substr(0, 90) + "  (" + std::string(node.id) + ")");
+                unmarked.insert(std::string(panel.id) + ": " + said->substr(0, 90) + "  (" + std::string(node.id) +
+                                ")");
             }
         }
     }
@@ -94,7 +96,8 @@ bool scrolls_sideways(const toolui::Ui& ui, const toolui::Node& node) {
 
 Rect common(const Rect& a, const Rect& b) {
     const float x = std::max(a.x, b.x), y = std::max(a.y, b.y);
-    return {x, y, std::max(0.0f, std::min(a.x + a.w, b.x + b.w) - x), std::max(0.0f, std::min(a.y + a.h, b.y + b.h) - y)};
+    return {x, y, std::max(0.0f, std::min(a.x + a.w, b.x + b.w) - x),
+            std::max(0.0f, std::min(a.y + a.h, b.y + b.h) - y)};
 }
 
 struct Drawn {

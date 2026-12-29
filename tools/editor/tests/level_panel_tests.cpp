@@ -306,15 +306,15 @@ TEST_CASE("the Blockout panel: a press on a button leaves the keys on the brush 
 TEST_CASE("the Blockout panel: the mode texts are the ones of the model") {
     using toolui::operator""_k;
     const std::array<toolui::TextKey, fa::editor::kLevelToolModeCount> names{
-        "editor.level.mode.off"_k, "editor.level.mode.select"_k, "editor.level.mode.box"_k,
-        "editor.level.mode.polygon"_k, "editor.level.mode.face"_k, "editor.level.mode.edge"_k,
-        "editor.level.mode.vertex"_k, "editor.level.mode.move"_k, "editor.level.mode.rotate"_k,
-        "editor.level.mode.clip"_k, "editor.level.mode.hollow"_k};
+        "editor.level.mode.off"_k,     "editor.level.mode.select"_k, "editor.level.mode.box"_k,
+        "editor.level.mode.polygon"_k, "editor.level.mode.face"_k,   "editor.level.mode.edge"_k,
+        "editor.level.mode.vertex"_k,  "editor.level.mode.move"_k,   "editor.level.mode.rotate"_k,
+        "editor.level.mode.clip"_k,    "editor.level.mode.hollow"_k};
     const std::array<toolui::TextKey, fa::editor::kLevelToolModeCount> hints{
-        "editor.level.hint.off"_k, "editor.level.hint.select"_k, "editor.level.hint.box"_k,
-        "editor.level.hint.polygon"_k, "editor.level.hint.face"_k, "editor.level.hint.edge"_k,
-        "editor.level.hint.vertex"_k, "editor.level.hint.move"_k, "editor.level.hint.rotate"_k,
-        "editor.level.hint.clip"_k, "editor.level.hint.hollow"_k};
+        "editor.level.hint.off"_k,     "editor.level.hint.select"_k, "editor.level.hint.box"_k,
+        "editor.level.hint.polygon"_k, "editor.level.hint.face"_k,   "editor.level.hint.edge"_k,
+        "editor.level.hint.vertex"_k,  "editor.level.hint.move"_k,   "editor.level.hint.rotate"_k,
+        "editor.level.hint.clip"_k,    "editor.level.hint.hollow"_k};
     toolui::Strings strings;
     fa::editor::add_editor_strings(strings);
     for (int i = 0; i < fa::editor::kLevelToolModeCount; ++i) {

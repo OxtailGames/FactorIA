@@ -204,8 +204,7 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
                         note_scene_edit();
                         redo_.clear();  // the edit happened: a redo list from before it no longer applies
                         lastEditKey_.clear();
-                        notify(toolui::Text("editor.hierarchy.say.thisEditCannotBeUndone"_k, Json{{"name", name}}),
-                               1);
+                        notify(toolui::Text("editor.hierarchy.say.thisEditCannotBeUndone"_k, Json{{"name", name}}), 1);
                     }
                 }
             } else if (error) {
@@ -381,7 +380,8 @@ void Editor::hierarchy_destroy_selection() {
         CommandResult r = edit_command(key, "scene.destroy", Json::object({{"id", id}}), &err, snapshot);
         if (!r.ok && failure.empty()) failure = err;
     }
-    if (!failure.empty()) notify(toolui::Text("editor.hierarchy.say.couldNotDeleteTheEntity"_k, Json{{"failure", failure}}), 2);
+    if (!failure.empty())
+        notify(toolui::Text("editor.hierarchy.say.couldNotDeleteTheEntity"_k, Json{{"failure", failure}}), 2);
     selection();  // the selected entities that were destroyed leave the set
 }
 
@@ -408,8 +408,8 @@ void Editor::hierarchy_reparent(const std::string& dragged, const std::string& p
     }
     if (!failure.empty())
         notify(toolui::Text(parentId.empty() ? toolui::TextKey("editor.hierarchy.say.couldNotMoveTop"_k)
-                                      : toolui::TextKey("editor.hierarchy.say.couldNotMoveUnder"_k),
-                    Json{{"id", failedId}, {"parent", parentId}, {"error", failure}}),
+                                             : toolui::TextKey("editor.hierarchy.say.couldNotMoveUnder"_k),
+                            Json{{"id", failedId}, {"parent", parentId}, {"error", failure}}),
                2);
     if (moved) hierRevealId_ = dragged;
 }

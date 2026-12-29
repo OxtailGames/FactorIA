@@ -58,7 +58,8 @@ private:
 
     Made title_, scene_;
     toolui::Text fps_, entities_, errors_, view_, note_;
-    toolui::Text playing_ = "editor.bar.playing"_k, paused_ = "editor.bar.paused"_k, reportHint_ = "editor.bar.reportHint"_k;
+    toolui::Text playing_ = "editor.bar.playing"_k, paused_ = "editor.bar.paused"_k,
+                 reportHint_ = "editor.bar.reportHint"_k;
     int errorCount_ = -1;
     std::size_t entityCount_ = static_cast<std::size_t>(-1);
     std::size_t noteSignature_ = 0;

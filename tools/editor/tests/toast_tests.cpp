@@ -111,7 +111,9 @@ TEST_CASE("editor: a toast without a button lets a click through to what is unde
 
     t.ed->toasts_.clear();
     int done = 0;
-    t.ed->notify_action(toolui::literal_text("A screenshot was taken and saved in the project"), toolui::literal_text("Open"), [&] { ++done; }, "toast:test");
+    t.ed->notify_action(
+        toolui::literal_text("A screenshot was taken and saved in the project"), toolui::literal_text("Open"),
+        [&] { ++done; }, "toast:test");
     t.frames();
     REQUIRE(t.toasts().size() == 1);
     const Rect r = t.toasts()[0]->rect;

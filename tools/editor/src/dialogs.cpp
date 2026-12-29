@@ -65,8 +65,7 @@ static toolui::Text delete_project_folder(const std::string& dir) {
         ec.clear();
         fs::remove_tree(fs::path_from_utf8(dir), ec);
     }
-    if (ec)
-        return toolui::Text("editor.dialogs.error.notAllDeleted"_k, Json{{"dir", dir}, {"why", ec.message()}});
+    if (ec) return toolui::Text("editor.dialogs.error.notAllDeleted"_k, Json{{"dir", dir}, {"why", ec.message()}});
     return {};
 }
 
@@ -605,7 +604,8 @@ void Editor::declare_delete_project_ask() {
         std::erase(detectedProjects_, dlgDelete_);
         wallStale_ = true;
         if (dlgOpenPath_ == dlgDelete_) dlgOpenPath_.clear();
-        if (dlgError_.empty()) notify(toolui::Text("editor.dialogs.say.deletedProject"_k, Json{{"dlgDelete", dlgDelete_}}), 0);
+        if (dlgError_.empty())
+            notify(toolui::Text("editor.dialogs.say.deletedProject"_k, Json{{"dlgDelete", dlgDelete_}}), 0);
     }
     dlgDelete_.clear();
     ui.invalidate();
@@ -663,8 +663,7 @@ void Editor::declare_project_dialog() {
         }
     }
     if (!dlgError_.empty()) {
-        name_node("project:error",
-                  dialog_line(ui, "error", dlgError_, toolui::ColorRole::Danger));
+        name_node("project:error", dialog_line(ui, "error", dlgError_, toolui::ColorRole::Danger));
     }
     const toolui::TabItem items[] = {{.key = "games", .name = "editor.app.tabGames"_k},
                                      {.key = "projects", .name = "editor.app.tabProjects"_k},
@@ -708,7 +707,8 @@ void Editor::start_update_check(bool manual) {
             if (!r) {
                 FA_WARN("editor", "update check: {}", r.error().to_string());
                 if (manual) {
-                    updateNote_ = toolui::Text("editor.dialogs.update.checkFailed"_k, Json{{"error", r.error().to_string()}});
+                    updateNote_ =
+                        toolui::Text("editor.dialogs.update.checkFailed"_k, Json{{"error", r.error().to_string()}});
                     updateNoteLevel_ = 1;
                 }
             } else if (r->available()) {
@@ -902,8 +902,7 @@ bool Editor::disk_update_due() {
 
 toolui::Text Editor::disk_restart_blocker() {
     // Nothing is stopped silently: what cannot be picked up again on the other side keeps the button off, with the reason.
-    if (ai_busy() || ai_running())
-        return "editor.dialogs.blocker.ai"_k;
+    if (ai_busy() || ai_running()) return "editor.dialogs.blocker.ai"_k;
     if (play_ != PlayState::Edit) return "editor.dialogs.blocker.play"_k;
     if (export_.job.running()) return "editor.dialogs.blocker.export"_k;
     if (setupJob_.running()) return "editor.dialogs.blocker.setup"_k;

@@ -126,8 +126,7 @@ void Editor::tell_waiting_vehicle_changes() {
         names += (names.empty() ? "'" : ", '") + w.info(car).name + "'";
     }
     if (names.empty()) return;
-    notify(toolui::Text("editor.vehicle.say.valuesOfChangedDuringPlay"_k, Json{{"names", names}}),
-           1);
+    notify(toolui::Text("editor.vehicle.say.valuesOfChangedDuringPlay"_k, Json{{"names", names}}), 1);
 }
 
 // Writes what was changed during Play in the open scene, as one undo step.
@@ -254,7 +253,9 @@ void Editor::vehicle_report_poll() {
     if (!engine_) return;
     if (shell_) shell_->ui().invalidate();
     if (report.contains("error")) {
-        notify(toolui::Text("editor.vehicle.say.couldNotCheckTheVehicle2"_k, Json{{"get", report["error"].get<std::string>()}}), 2);
+        notify(toolui::Text("editor.vehicle.say.couldNotCheckTheVehicle2"_k,
+                            Json{{"get", report["error"].get<std::string>()}}),
+               2);
         return;
     }
     World& w = world();

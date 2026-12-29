@@ -15,9 +15,8 @@ void declare_interface_page(SettingsForm& form, InterfacePage& page) {
     {
         std::vector<DropOption> options;
         options.reserve(page.languages.size() + 2);
-        options.push_back(
-            {.key = "system",
-             .name = Text("editor.settings.languageSystem"_k, Json{{"language", page.systemLanguage}})});
+        options.push_back({.key = "system",
+                           .name = Text("editor.settings.languageSystem"_k, Json{{"language", page.systemLanguage}})});
         for (const auto& [code, name] : page.languages) options.push_back({.key = code, .name = literal_text(name)});
         if (page.pseudo) options.push_back({.key = "pseudo", .name = "editor.settings.languagePseudo"_k});
         std::string value = s.language.empty() ? std::string("system") : s.language;

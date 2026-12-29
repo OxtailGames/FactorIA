@@ -227,7 +227,9 @@ bool ImageProvider::poll(ImageModel& m, bool editable) {
     }
     if (!m.is_open() || m.path() != own->doc) {
         const Json args{{"what", what}, {"doc", own->doc}, {"open", m.is_open() ? m.path() : std::string()}};
-        hooks_.notify(toolui::Text(m.is_open() ? toolui::TextKey("editor.image.say.arrivedOther"_k) : toolui::TextKey("editor.image.say.arrivedNone"_k), args),
+        hooks_.notify(toolui::Text(m.is_open() ? toolui::TextKey("editor.image.say.arrivedOther"_k)
+                                               : toolui::TextKey("editor.image.say.arrivedNone"_k),
+                                   args),
                       1);
         return true;
     }

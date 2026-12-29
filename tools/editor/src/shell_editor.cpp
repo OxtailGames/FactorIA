@@ -295,9 +295,11 @@ void Editor::take_screenshot() {
     }
     const std::string full = projectDir_ + "/" + path;
     notify_action(
-        toolui::Text("editor.shell.say.screenshotSaved"_k, Json{{"path", path}}), toolui::Text("editor.shell.button.showIn"_k, Json{{"manager", file_manager_name()}}),
+        toolui::Text("editor.shell.say.screenshotSaved"_k, Json{{"path", path}}),
+        toolui::Text("editor.shell.button.showIn"_k, Json{{"manager", file_manager_name()}}),
         [this, full] {
-            if (const std::string why = reveal_in_file_manager(full); !why.empty()) notify(toolui::literal_text(why), 1);
+            if (const std::string why = reveal_in_file_manager(full); !why.empty())
+                notify(toolui::literal_text(why), 1);
         },
         "toast:screenshot-reveal");
 }

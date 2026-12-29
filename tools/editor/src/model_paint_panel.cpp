@@ -150,7 +150,9 @@ void Editor::model_paint_apply_undo(const Json& entry, bool forward) {
     if (!fromScene && !doc.empty() && (!u.model || doc != u.model->path())) open_model_document(doc);
     const ModelPaintOutcome out = u.paint->apply_step(id, forward);
     if (!out.ok) {
-        notify(toolui::Text("editor.model_paint.say.couldNotThePaintEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", out.error}}), 2);
+        notify(toolui::Text("editor.model_paint.say.couldNotThePaintEdit"_k,
+                            Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", out.error}}),
+               2);
         return;
     }
     for (const std::string& w : out.warnings) notify(toolui::literal_text(w), 1);

@@ -115,8 +115,7 @@ void Editor::review_end_pick_for_shutdown(bool editorStays) {
             "review.info {} tells where it stands. Arguments: {}",
             command, sheet, kReviewPickShutdownSeconds, sheet, args);
     if (editorStays)
-        notify(toolui::Text("editor.review.say.thePickOfDidNot"_k, Json{{"sheet", sheet}, {"sheet2", sheet}}),
-               2);
+        notify(toolui::Text("editor.review.say.thePickOfDidNot"_k, Json{{"sheet", sheet}, {"sheet2", sheet}}), 2);
 }
 
 void Editor::reset_review_state() {
@@ -171,7 +170,9 @@ void Editor::review_announce_sheet(const std::string& sheet, const std::string& 
                                            : who + " made the review sheet " + sheet +
                                                  (label.empty() ? std::string() : " (\"" + label + "\")") +
                                                  ": look at it and pick a number.";
-    notify_action(toolui::literal_text(text), "editor.review.button.openInReview"_k, [this, sheet] { open_review(sheet); }, "review:open-announced");
+    notify_action(
+        toolui::literal_text(text), "editor.review.button.openInReview"_k, [this, sheet] { open_review(sheet); },
+        "review:open-announced");
 }
 
 // ------------------------------------------------------------------------------------------------------------ every frame --

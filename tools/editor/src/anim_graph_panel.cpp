@@ -196,7 +196,8 @@ bool AnimGraphPanel::commit(const AnimGraphEdit& edit) {
         for (std::size_t i = 0; i < edit.warnings.size() && i < 5; ++i)
             status_ += (i ? "\nWarning: " : "Warning: ") + edit.warnings[i];
         const std::size_t more = edit.warnings.size() - 1;
-        ed_.notify(more ? toolui::Text("editor.animGraph.say.warningAndMore"_k, Json{{"warning", edit.warnings.front()}, {"number", more}})
+        ed_.notify(more ? toolui::Text("editor.animGraph.say.warningAndMore"_k,
+                                       Json{{"warning", edit.warnings.front()}, {"number", more}})
                         : toolui::literal_text(edit.warnings.front()),
                    1);
     }

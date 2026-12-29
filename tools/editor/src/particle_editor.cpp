@@ -46,7 +46,9 @@ bool Editor::open_particle_document(const std::string& rel) {
     showParticle_ = true;
     open_panel("particle");
     wake_in(0.0, "particle");
-    if (!ok) notify(toolui::Text("editor.particle.say.cannotOpenInTheParticles"_k, Json{{"rel", rel}, {"error", m.error()}}), 2);
+    if (!ok)
+        notify(toolui::Text("editor.particle.say.cannotOpenInTheParticles"_k, Json{{"rel", rel}, {"error", m.error()}}),
+               2);
     return ok;
 }
 
@@ -115,7 +117,9 @@ void Editor::particle_apply_undo(const Json& entry, bool forward) {
         // A refusal because the file changed outside the editor leaves the step where it was (the Reload button of the
         // panel decides).
         if (u.model->conflict()) (forward ? redo_ : undo_).push_back(entry);
-        notify(toolui::Text("editor.particle.say.couldNotTheEffectEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", u.model->status()}}), 2);
+        notify(toolui::Text("editor.particle.say.couldNotTheEffectEdit"_k,
+                            Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", u.model->status()}}),
+               2);
         return;
     }
     (forward ? undo_ : redo_).push_back(entry);

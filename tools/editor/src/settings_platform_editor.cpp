@@ -94,7 +94,9 @@ void Editor::settings_panel_closed() {
 
 void Editor::set_windows_format(const std::string& format) {
     if (auto r = save_windows_format(projectDir_, format); !r.ok()) {
-        notify(toolui::Text("editor.settings_platform.say.cannotChangeTheWindowsFormat"_k, Json{{"error", r.error().message}, {"error2", r.error().hint}}), 2);
+        notify(toolui::Text("editor.settings_platform.say.cannotChangeTheWindowsFormat"_k,
+                            Json{{"error", r.error().message}, {"error2", r.error().hint}}),
+               2);
         return;
     }
     platformSettings_.note_saved_windows_format(format);
@@ -103,7 +105,9 @@ void Editor::set_windows_format(const std::string& format) {
 
 void Editor::set_android_format(const std::string& format) {
     if (auto r = save_android_format(projectDir_, format); !r.ok()) {
-        notify(toolui::Text("editor.settings_platform.say.cannotChangeTheAndroidFormat"_k, Json{{"error", r.error().message}, {"error2", r.error().hint}}), 2);
+        notify(toolui::Text("editor.settings_platform.say.cannotChangeTheAndroidFormat"_k,
+                            Json{{"error", r.error().message}, {"error2", r.error().hint}}),
+               2);
         return;
     }
     platformSettings_.note_saved_android_format(format);

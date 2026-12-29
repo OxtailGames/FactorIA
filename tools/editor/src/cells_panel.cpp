@@ -171,7 +171,8 @@ bool Editor::cells_save(bool only, std::int32_t i, std::int32_t j) {
         return false;
     }
     if (rep.moved > 0)
-        notify(toolui::Text("editor.cells.say.entitMovedToTheCell"_k, Json{{"moved", rep.moved}, {"moved2", (rep.moved == 1 ? "y" : "ies")}}));
+        notify(toolui::Text("editor.cells.say.entitMovedToTheCell"_k,
+                            Json{{"moved", rep.moved}, {"moved2", (rep.moved == 1 ? "y" : "ies")}}));
     for (const std::string& note : rep.notes)
         notify(toolui::literal_text(note), 1);  // e.g. the index on disk was unreadable and was overwritten
     if (!rep.written.empty()) {

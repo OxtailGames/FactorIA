@@ -262,10 +262,7 @@ bool Editor::gizmo_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     bool mixedSpace = false;
     if (editing && gizmoMode_ != GizmoMode::Select && tr && !groupOff && selection_peek().size() > 1)
         mixedSpace = gizmo_mixed_space(sel);
-    if (mixedSpace && !gizmoMixedSpace_)
-        notify(
-            "editor.viewport_gizmo.say.theSelectionMixesScreenSpace"_k,
-            1);
+    if (mixedSpace && !gizmoMixedSpace_) notify("editor.viewport_gizmo.say.theSelectionMixesScreenSpace"_k, 1);
     gizmoMixedSpace_ = mixedSpace;
     if (!editing || gizmoMode_ == GizmoMode::Select || !tr || groupOff || mixedSpace || r.target_width() <= 0) {
         gizmo_end_drag(false);
@@ -416,7 +413,9 @@ bool Editor::gizmo_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
                     res = write_group_drag(value, groupWorld, groupTurn, &err);
                 }
                 if (!res.ok) {
-                    notify(toolui::Text("editor.viewport_gizmo.say.couldNotChange"_k, Json{{"field", std::string(field)}, {"err", err}}), 2);
+                    notify(toolui::Text("editor.viewport_gizmo.say.couldNotChange"_k,
+                                        Json{{"field", std::string(field)}, {"err", err}}),
+                           2);
                     d.active = false;
                 } else {
                     d.last = value;

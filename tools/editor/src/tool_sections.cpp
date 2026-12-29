@@ -452,8 +452,7 @@ bool Editor::open_tool_section(std::string_view id) {
     World& w = world();
     if (kind == ToolKind::Bone) {  // any entity: bones hang from whatever is selected
         if (selection_peek().size() != 1 || selected().is_null()) {
-            notify("editor.tool_sections.say.selectTheEntityTheBones"_k,
-                   1);
+            notify("editor.tool_sections.say.selectTheEntityTheBones"_k, 1);
             return true;
         }
         bone_.openedFor = selection_peek().primary();
@@ -499,7 +498,9 @@ bool Editor::open_tool_section(std::string_view id) {
             if (kind == ToolKind::ScenePaint)
                 what = "a MeshRenderer whose .glb was baked from a model document (model.create, then model.bake). The "
                        "brush works in the viewport on the selected model.";
-            notify(toolui::Text("editor.tool_sections.say.selectWith"_k, Json{{"empty", with.empty() ? "an entity" : "ONE of the entities"}, {"what", what}}), 1);
+            notify(toolui::Text("editor.tool_sections.say.selectWith"_k,
+                                Json{{"empty", with.empty() ? "an entity" : "ONE of the entities"}, {"what", what}}),
+                   1);
             return true;
         }
         select(with.front());

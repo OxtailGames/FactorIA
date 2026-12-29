@@ -334,7 +334,10 @@ void Editor::kit_apply_undo(const Json& entry, bool forward) {
     const Json args = step.contains("args") ? step["args"] : Json::object();
     const CommandResult r = engine_->commands().call(command, args);
     if (!r.ok) {
-        notify(toolui::Text("editor.dressup_edit.say.couldNotTheBake"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}), 2);
+        notify(toolui::Text(
+                   "editor.dressup_edit.say.couldNotTheBake"_k,
+                   Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
+               2);
         return;
     }
     after_command(command, args, r);

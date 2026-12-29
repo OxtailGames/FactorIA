@@ -31,8 +31,8 @@ const toolui::Text& BarText::scene(std::string_view shown, std::string_view edit
         if (shown == edited)
             scene_.text = toolui::Text::kept(scene_.a + mark);
         else
-            scene_.text = toolui::Text("editor.bar.sceneWhileEditing"_k,
-                                       Json{{"shown", scene_.a}, {"edited", scene_.b + mark}});
+            scene_.text =
+                toolui::Text("editor.bar.sceneWhileEditing"_k, Json{{"shown", scene_.a}, {"edited", scene_.b + mark}});
     }
     return scene_.text;
 }

@@ -61,7 +61,10 @@ void Editor::rig2d_apply_undo(const Json& entry, bool forward) {
     const Json& args = entry["$rig2d"];
     const CommandResult r = engine_->commands().call("rig2d.restore", args);
     if (!r.ok) {
-        notify(toolui::Text("editor.bone_autorig.say.couldNotTheRig"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}), 2);
+        notify(toolui::Text(
+                   "editor.bone_autorig.say.couldNotTheRig"_k,
+                   Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
+               2);
         return;
     }
     after_command("rig2d.restore", args, r);

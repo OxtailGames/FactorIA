@@ -117,12 +117,16 @@ void Editor::poll_devices() {
     }
     if (const std::optional<DeviceShot> shot = devices_.take_shot()) {
         if (!shot->error.empty()) {
-            notify(toolui::Text("editor.devices.say.noPictureOf"_k, Json{{"device", shot->device}, {"error", shot->error}, {"shot", (shot->hint.empty() ? "" : " " + shot->hint)}}),
+            notify(toolui::Text("editor.devices.say.noPictureOf"_k,
+                                Json{{"device", shot->device},
+                                     {"error", shot->error},
+                                     {"shot", (shot->hint.empty() ? "" : " " + shot->hint)}}),
                    2);
         } else {
             const std::string why =
                 devices_.show_picture ? devices_.show_picture(shot->path) : open_picture(shot->path);
-            notify(why.empty() ? toolui::Text("editor.devices.say.pictureSaved"_k, Json{{"device", shot->device}, {"path", shot->path}})
+            notify(why.empty() ? toolui::Text("editor.devices.say.pictureSaved"_k,
+                                              Json{{"device", shot->device}, {"path", shot->path}})
                                : toolui::literal_text(why),
                    why.empty() ? 0 : 1);
         }

@@ -288,7 +288,9 @@ void Editor::voxel_apply_undo(const Json& entry, bool forward) {
     }
     const CommandResult r = engine_->commands().call(command, args);
     if (!r.ok) {
-        notify(toolui::Text("editor.voxel.say.couldNotTheVoxelEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
+        notify(toolui::Text(
+                   "editor.voxel.say.couldNotTheVoxelEdit"_k,
+                   Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
                2);
         return;
     }
@@ -296,7 +298,9 @@ void Editor::voxel_apply_undo(const Json& entry, bool forward) {
     if (auto back = voxel_undo_entry(r.result))
         (forward ? undo_ : redo_).push_back(*back);
     else
-        notify(toolui::Text("editor.voxel.say.thisStepCannotBeAgain"_k, Json{{"forward", (forward ? "undone" : "redone")}}), 1);
+        notify(toolui::Text("editor.voxel.say.thisStepCannotBeAgain"_k,
+                            Json{{"forward", (forward ? "undone" : "redone")}}),
+               1);
     const std::string doc = args.value("path", std::string());
     if (!doc.empty() && doc != u.openPath) {
         u.openPath = doc;

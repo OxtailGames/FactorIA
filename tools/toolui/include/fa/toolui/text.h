@@ -63,7 +63,7 @@ public:
     const std::string& value() const { return kept_ ? *kept_ : value_; }  // the key or the literal
     // The arguments of a key, or the texts by language; null when there are none. Copies of a Text share it.
     const Json& extra() const { return extra_ ? *extra_ : no_extra(); }
-    std::size_t source_bytes() const;             // what it holds: the text limit counts it
+    std::size_t source_bytes() const;  // what it holds: the text limit counts it
     bool operator==(const Text& other) const {
         return kind_ == other.kind_ && value() == other.value() && extra() == other.extra();
     }
@@ -114,7 +114,7 @@ public:
     // The text of `key` in the language in use, and `english` when the language has none (or is English, or pseudo,
     // which marks `english` like any other text). For explanations whose English is in the code (doc strings).
     std::string translation_or(std::string_view key, std::string_view english) const;
-    bool has(std::string_view key) const;  // the English table has it
+    bool has(std::string_view key) const;                  // the English table has it
     std::vector<std::string> keys(std::string_view code);  // sorted; reads the language's tables
     // The English keys the language `code` has no text for.
     std::vector<std::string> missing_keys(std::string_view code);

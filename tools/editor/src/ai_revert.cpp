@@ -47,7 +47,8 @@ void Editor::ai_run_checkpoint_begin(AiRun& run, const std::string& task) {
     const std::string label = chat_title_from(task, 60);
     auto cp = checkpoint_create(projectDir_, label.empty() ? "AI run" : label);
     if (!cp.ok()) {
-        notify(toolui::Text("editor.ai_revert.say.theAiRunStartsWithout"_k, Json{{"error", cp.error().to_string()}}), 1);
+        notify(toolui::Text("editor.ai_revert.say.theAiRunStartsWithout"_k, Json{{"error", cp.error().to_string()}}),
+               1);
         return;
     }
     run.checkpointId = cp.value().info.id;
@@ -362,7 +363,8 @@ void Editor::ai_revert_request(const std::string& chatId, int item) {
     }
     auto diff = checkpoint_diff(projectDir_, req.target);
     if (!diff.ok()) {
-        notify(toolui::Text("editor.ai_revert.say.cannotRevertTheEditorKeeps"_k, Json{{"error", diff.error().message}, {"kCheckpointLimit", kCheckpointLimit}}),
+        notify(toolui::Text("editor.ai_revert.say.cannotRevertTheEditorKeeps"_k,
+                            Json{{"error", diff.error().message}, {"kCheckpointLimit", kCheckpointLimit}}),
                2);
         return;
     }
@@ -508,7 +510,8 @@ void Editor::ai_revert_apply(bool includeShared) {
     chat->updated = static_cast<i64>(std::time(nullptr));
     chat_.save(*chat);
     chat_.save_open_list();
-    notify(toolui::Text(req.undo ? toolui::TextKey("editor.ai.say.revertUndone"_k) : toolui::TextKey("editor.ai.say.runReverted"_k)));
+    notify(toolui::Text(req.undo ? toolui::TextKey("editor.ai.say.revertUndone"_k)
+                                 : toolui::TextKey("editor.ai.say.runReverted"_k)));
 }
 
 }  // namespace fa::editor

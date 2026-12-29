@@ -509,7 +509,8 @@ void Editor::ai_change_finish(const std::string& chatId, std::size_t item, std::
         scene.clear();
     }
 
-    if (!read.moved.empty()) return notify(toolui::Text("editor.ai_changes.say.changedWhileTheUndoWas"_k, Json{{"moved", read.moved}}), 1);
+    if (!read.moved.empty())
+        return notify(toolui::Text("editor.ai_changes.say.changedWhileTheUndoWas"_k, Json{{"moved", read.moved}}), 1);
 
     std::vector<std::string> refused = read.refused;
     for (const auto& [i, rel] : files)

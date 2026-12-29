@@ -113,7 +113,8 @@ bool Editor::open_music_document(const std::string& rel) {
     showMusic_ = true;
     open_panel("music");
     music_.panel->focus();
-    if (!ok) notify(toolui::Text("editor.music.say.cannotOpenInTheMusic"_k, Json{{"rel", rel}, {"error", m.error()}}), 2);
+    if (!ok)
+        notify(toolui::Text("editor.music.say.cannotOpenInTheMusic"_k, Json{{"rel", rel}, {"error", m.error()}}), 2);
     wake_in(0.0, "music");
     return ok;
 }
@@ -188,7 +189,10 @@ void Editor::music_apply_undo(const Json& entry, bool forward) {
     const std::string doc = music_.model->step_document(id);
     if (!doc.empty() && doc != music_.model->path()) open_music_document(doc);
     if (!music_.model->apply_step(id, forward)) {
-        notify(toolui::Text("editor.music.say.couldNotTheMusicEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", music_.model->status()}}), 2);
+        notify(
+            toolui::Text("editor.music.say.couldNotTheMusicEdit"_k,
+                         Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", music_.model->status()}}),
+            2);
         return;
     }
     (forward ? undo_ : redo_).push_back(entry);

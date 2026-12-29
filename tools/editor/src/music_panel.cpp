@@ -81,7 +81,9 @@ double MusicPanel::idle(const MusicHost& host, double now) {
             pendingSection_ = -2;
             if (host.notify)
                 host.notify(
-                    toolui::Text("editor.music.say.theSongCouldNotBe"_k, Json{{"renderError", (m.render_error().empty() ? m.error() : m.render_error())}}), 1);
+                    toolui::Text("editor.music.say.theSongCouldNotBe"_k,
+                                 Json{{"renderError", (m.render_error().empty() ? m.error() : m.render_error())}}),
+                    1);
         }
     }
     if (player.playing()) player.set_loop_section(loop_ ? player.loop_section() : -1);
@@ -102,7 +104,9 @@ void MusicPanel::play(const MusicHost& host, int section, bool loop) {
     }
     if (section >= static_cast<int>(source->map.sections.size())) section = -1;
     if (!host.preview->play(m->source(), section, static_cast<float>(intensity_))) {
-        if (host.notify) host.notify(toolui::Text("editor.music.say.theSongCouldNotBe2"_k, Json{{"error", host.preview->error()}}), 1);
+        if (host.notify)
+            host.notify(toolui::Text("editor.music.say.theSongCouldNotBe2"_k, Json{{"error", host.preview->error()}}),
+                        1);
         return;
     }
     host.preview->set_loop_section(loop && section >= 0 ? section : -1);

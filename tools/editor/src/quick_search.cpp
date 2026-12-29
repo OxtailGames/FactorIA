@@ -67,7 +67,8 @@ void QuickSearch::set_fixed(std::vector<QuickFixed> items) {
     fixedFolded_.clear();
     fixedFolded_.reserve(fixed_.size());
     for (const QuickFixed& item : fixed_)
-        fixedFolded_.emplace_back(toolui::fold_for_search(item.name), toolui::fold_for_search(item.detail + "\n" + item.also));
+        fixedFolded_.emplace_back(toolui::fold_for_search(item.name),
+                                  toolui::fold_for_search(item.detail + "\n" + item.also));
     restart(true);
 }
 

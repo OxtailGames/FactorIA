@@ -262,7 +262,8 @@ void Editor::ai_project_accept() {
     aiProj_.ignoredHash.clear();
     // The window shows the values the file now sets; a row the person had changed before accepting stays as they typed it.
     const bool kept = ai_settings_reload_keeping_edits(false);
-    notify(kept ? toolui::Text("editor.ai.say.settingsAcceptedKept"_k) : toolui::Text("editor.ai.say.settingsAccepted"_k));
+    notify(kept ? toolui::Text("editor.ai.say.settingsAcceptedKept"_k)
+                : toolui::Text("editor.ai.say.settingsAccepted"_k));
 }
 
 }  // namespace fa::editor

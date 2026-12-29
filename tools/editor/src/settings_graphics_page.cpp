@@ -253,7 +253,8 @@ void Rows::frame_generation() {
     page.lines.frameGenHint = frame_gen_latency_hint(g);
     if (!page.lines.frameGenHint.empty()) form.warning("frameGenHint", literal_text(page.lines.frameGenHint));
     page.lines.frameGenState = frame_gen_state_line(page.frameGenReadout, g.frameGenMinBaseFps);
-    form.note("frameGenState", toolui::Text("editor.settings_graphics.say.nowInTheEditor"_k, Json{{"frameGenState", page.lines.frameGenState}}));
+    form.note("frameGenState", toolui::Text("editor.settings_graphics.say.nowInTheEditor"_k,
+                                            Json{{"frameGenState", page.lines.frameGenState}}));
     form.note("frameGenNow", "editor.settings.graphics.nowNote"_k);
 }
 
@@ -426,7 +427,10 @@ void declare_graphics_page(SettingsForm& form, GraphicsPage& page) {
         return;
     }
     if (page.playing) form.warning("playing", "editor.settings.graphics.playing"_k);
-    if (!page.loadError.empty()) form.note("loadError", toolui::Text("editor.settings_graphics.say.factoriaJson"_k, Json{{"loadError", page.loadError}}), true);
+    if (!page.loadError.empty())
+        form.note("loadError",
+                  toolui::Text("editor.settings_graphics.say.factoriaJson"_k, Json{{"loadError", page.loadError}}),
+                  true);
     form.note("intro", "editor.settings.graphics.intro"_k);
     Rows rows{form, page, check_graphics_settings(page.work)};
     rows.upscaler();

@@ -27,13 +27,13 @@ namespace fa::editor {
 struct SoundHost {
     SoundModel* model = nullptr;  // null until a sound was opened
     SoundPlayer* player = nullptr;
-    bool canEdit = true;                                  // false while the game runs
-    const std::vector<std::string>* files = nullptr;      // the sounds of the project, sorted
-    std::uint64_t filesRevision = 0;                      // changes when `files` does
-    std::function<void(const std::string&)> open;         // opens a file in the panel
+    bool canEdit = true;                                   // false while the game runs
+    const std::vector<std::string>* files = nullptr;       // the sounds of the project, sorted
+    std::uint64_t filesRevision = 0;                       // changes when `files` does
+    std::function<void(const std::string&)> open;          // opens a file in the panel
     std::function<void(const toolui::Text&, int)> notify;  // a toast: text, level (0 info, 1 warning, 2 error)
-    std::function<void()> save;                           // bakes the sound
-    std::function<void(const SoundEditOutcome&)> edited;  // every edit: its undo step, its error
+    std::function<void()> save;                            // bakes the sound
+    std::function<void(const SoundEditOutcome&)> edited;   // every edit: its undo step, its error
     // A picture for the spectrogram (RGBA, `width` x `height`): its view id, 0 when none can be made.
     std::function<std::uint32_t(int width, int height, const std::uint8_t* rgba)> picture;
     std::function<void(std::uint32_t)> dropPicture;

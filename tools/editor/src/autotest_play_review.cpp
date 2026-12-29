@@ -751,7 +751,8 @@ void Editor::at_section_S3(AtScript& at) {
             at_check(in.find("played with play.auto, not one the user played") != std::string::npos,
                      "with none of your own, the bot's session is attached and the text says whose play it was");
             at_check(in.find("fake bot problem") != std::string::npos, "...with its problems");
-            at_check(!toasts_.empty() && english(toasts_.back().text).find("no play session of your own") != std::string::npos,
+            at_check(!toasts_.empty() &&
+                         english(toasts_.back().text).find("no play session of your own") != std::string::npos,
                      "...and a toast says so");
             chat_.current().input.clear();
             std::error_code ec;

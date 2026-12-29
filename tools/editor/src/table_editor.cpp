@@ -268,7 +268,9 @@ void Editor::table_take(TableRead read) {
         }
     }
     if (u.notifyUnread && !u.loadError.empty())
-        notify(toolui::Text("editor.table.say.cannotOpenInTheTable2"_k, Json{{"path", u.path}, {"loadError", u.loadError}}), 2);
+        notify(toolui::Text("editor.table.say.cannotOpenInTheTable2"_k,
+                            Json{{"path", u.path}, {"loadError", u.loadError}}),
+               2);
     u.notifyUnread = false;
     wake_in(0.0, "table");
 }
@@ -470,13 +472,16 @@ bool Editor::stop_used_by_scan() {
 void Editor::table_apply_undo(const Json& entry, bool forward) {
     const Json& args = entry["$table"];
     if (!stop_used_by_scan()) {
-        notify(toolui::Text("editor.table.say.couldNotTheTableEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}}),
+        notify(toolui::Text("editor.table.say.couldNotTheTableEdit"_k,
+                            Json{{"forward", std::string(forward ? "redo" : "undo")}}),
                2);
         return;
     }
     const CommandResult r = engine_->commands().call("data.restore", args);
     if (!r.ok) {
-        notify(toolui::Text("editor.table.say.couldNotTheTableEdit2"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
+        notify(toolui::Text(
+                   "editor.table.say.couldNotTheTableEdit2"_k,
+                   Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
                2);
         return;
     }

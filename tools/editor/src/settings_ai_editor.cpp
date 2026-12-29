@@ -13,7 +13,8 @@ using toolui::operator""_k;
 void Editor::ai_config_saved(const std::string& notice) {
     const Result<void> loaded = ai_user_config_reload();
     if (!loaded) {
-        notify(toolui::Text("editor.settings_ai.say.savedButAiJsonNo"_k, Json{{"error", loaded.error().to_string()}}), 2);
+        notify(toolui::Text("editor.settings_ai.say.savedButAiJsonNo"_k, Json{{"error", loaded.error().to_string()}}),
+               2);
         return;
     }
     // The window that still holds the other tabs keeps what was typed in them.

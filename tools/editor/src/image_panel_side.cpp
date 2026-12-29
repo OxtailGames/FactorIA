@@ -939,7 +939,8 @@ void ImagePanel::operations(Ui& ui, const ImageHost& host, bool effect) {
             const toolui::PopoverResult r = toolui::popover(ui, "add-menu", p, [&] {
                 for (const ImageOpInfo& t : effect ? image_effect_types() : image_adjustment_types()) {
                     if (push(ui, nodes_, t.name, "img:" + area + ":add:" + t.name,
-                             button_of(literal_text(t.name), described(ui.strings(), "imageOp", t.name, t.description)))) {
+                             button_of(literal_text(t.name),
+                                       described(ui.strings(), "imageOp", t.name, t.description)))) {
                         host.edited(m.add_operation(path, effect, t.name));
                         view_.selectedOp = static_cast<int>(list.size());
                         view_.selectedOpEffect = effect;

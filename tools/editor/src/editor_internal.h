@@ -251,11 +251,11 @@ private:
 // ------------------------------------------------------------------------------------------
 struct Toast {
     toolui::Text text;  // a key, so that it follows the language; literal for what the engine says
-    int level = 0;  // 0 info, 1 warn, 2 error
+    int level = 0;      // 0 info, 1 warn, 2 error
     double seconds =
         0;  // how long it stays, counted while it is in sight (the toast widget: a long operation may come first)
     std::uint64_t id = 0;          // of its widget: kept while the same thing is said again (add_toast)
-    toolui::Text actionLabel;       // optional button in the toast (empty: none)
+    toolui::Text actionLabel;      // optional button in the toast (empty: none)
     std::function<void()> action;  // what the button does
     std::string actionId;          // autotest widget name of the button
     int count = 1;                 // how many times in a row it was said
@@ -642,9 +642,9 @@ public:
     void declare_main_menu(toolui::Ui& ui);  // that bar (menu_bar.h), into the shell's row for it
     void track_main_menu();                  // its names for the autotest and the agents, after the build
     menu::BarState menuBar_;
-    std::unique_ptr<NativeMenu> nativeMenu_;  // the macOS system menu bar; null = the window has its own bar
-    bool nativeMenuChecked_ = false;          // nativeMenu_ is made on the first frame
-    std::string nativeMenuLanguage_;          // the language nativeMenu_ was built in
+    std::unique_ptr<NativeMenu> nativeMenu_;    // the macOS system menu bar; null = the window has its own bar
+    bool nativeMenuChecked_ = false;            // nativeMenu_ is made on the first frame
+    std::string nativeMenuLanguage_;            // the language nativeMenu_ was built in
     const toolui::Strings& menu_words() const;  // the menu's: the frame's, or English before there is one
     // The frame (shell.h, shell_editor.cpp): the toolbar, the dock with the panels and the status line. Made with the
     // first frame of an open project, dropped when it closes.
@@ -2578,9 +2578,9 @@ public:
     bool diskSettling_ = false;  // the file changed and was not seen twice alike yet: look again in a second
     FileStamp diskDismissed_;    // the file Not now was said to: the notice stays quiet until the file changes again
     bool diskDismissedSet_ = false;
-    bool diskRestartRequested_ = false;  // the autotest: Restart was accepted (it must not really reopen the editor)
-    void poll_disk_update();             // every frame (dialogs.cpp)
-    bool disk_update_due();              // the notice is showing
+    bool diskRestartRequested_ = false;   // the autotest: Restart was accepted (it must not really reopen the editor)
+    void poll_disk_update();              // every frame (dialogs.cpp)
+    bool disk_update_due();               // the notice is showing
     toolui::Text disk_restart_blocker();  // why Restart is not possible now; "" = it is
     void request_disk_restart();  // quits (the unsaved-changes dialog still asks) and reopens on the same project
     void declare_disk_update_notice();
@@ -2755,7 +2755,7 @@ public:
     std::string dlgExampleName_;     // the new project's folder name (Folder is dlgNewParent_, shared with New project)
     std::string dlgExampleNameKey_;  // what the proposed name was made for: example | folder; changes -> propose again
     bool dlgExampleNameEdited_ = false;  // the user typed a name: no more proposals
-    toolui::Text dlgExampleError_;        // the last create's message and hint
+    toolui::Text dlgExampleError_;       // the last create's message and hint
     SetupContext
     make_examples_context();  // fa::examples_context(): the installed version, curl, ~/.factoria (tests inject)
     void declare_examples_tab();

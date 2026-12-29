@@ -391,7 +391,8 @@ InspectorChange draw_json_field(InspectorField& f) {
     const std::string id = f.ui.child_id("v");
     if (f.mix.mixed) {  // one box cannot show several values
         f.host.named("insp:" + f.path, id, f.enabled);
-        f.ui.text("v", toolui::Text("editor.inspector_complex.say.differsSelectOneEntityTo"_k, Json{{"kDash", kDash}}), kNote);
+        f.ui.text("v", toolui::Text("editor.inspector_complex.say.differsSelectOneEntityTo"_k, Json{{"kDash", kDash}}),
+                  kNote);
         return out;
     }
     // A very long list as one text would be read and written whole each time it moves: its rows edit it.
@@ -678,9 +679,10 @@ InspectorChange draw_curve_field(InspectorField& f) {
         ++c.changes;
         changed = out.done = true;
     }
-    static const std::vector<toolui::DropOption> kInterp{{.key = "linear", .name = toolui::Text("editor.inspector_complex.say.linear"_k)},
-                                                         {.key = "smooth", .name = toolui::Text("editor.inspector_complex.say.smooth"_k)},
-                                                         {.key = "step", .name = toolui::Text("editor.inspector_complex.say.step"_k)}};
+    static const std::vector<toolui::DropOption> kInterp{
+        {.key = "linear", .name = toolui::Text("editor.inspector_complex.say.linear"_k)},
+        {.key = "smooth", .name = toolui::Text("editor.inspector_complex.say.smooth"_k)},
+        {.key = "step", .name = toolui::Text("editor.inspector_complex.say.step"_k)}};
     toolui::DropDownProps interp;
     interp.name = "editor.inspector.interpolation"_k;
     interp.options = kInterp;
@@ -721,7 +723,10 @@ InspectorChange draw_material_params_field(InspectorField& f) {
     Result<std::vector<MaterialParamSpec>> specs =
         info ? material_params_from_info(*info) : Result<std::vector<MaterialParamSpec>>(info.error());
     if (!specs) {
-        f.ui.text("note", toolui::Text("editor.inspector_complex.say.cannotReadTheMaterialS"_k, Json{{"error", specs.error().message}}), kNote);
+        f.ui.text("note",
+                  toolui::Text("editor.inspector_complex.say.cannotReadTheMaterialS"_k,
+                               Json{{"error", specs.error().message}}),
+                  kNote);
         out = draw_json_field(f);
         f.ui.close();
         return out;
@@ -787,7 +792,8 @@ InspectorChange draw_material_params_field(InspectorField& f) {
                 }
                 e = draw_vector(f.ui, "v", s.name, list, s.min, s.max, f.enabled, f.reason);
             } else {
-                f.ui.text("v", toolui::Text("editor.inspector_complex.say.notEditableHere"_k, Json{{"type", s.type}}), kNote);
+                f.ui.text("v", toolui::Text("editor.inspector_complex.say.notEditableHere"_k, Json{{"type", s.type}}),
+                          kNote);
             }
             if (e.value || e.done) {
                 if (e.value) out.value = Json::object({{s.name, std::move(*e.value)}});
@@ -812,7 +818,10 @@ InspectorChange draw_material_params_field(InspectorField& f) {
                 std::find(textures.begin(), textures.end(), k) == textures.end())
                 unknown += (unknown.empty() ? "" : ", ") + k;
         if (!unknown.empty())
-            f.ui.text("unknown", toolui::Text("editor.inspector_complex.say.overridesThisMaterialDoesNot"_k, Json{{"unknown", unknown}}), kNote);
+            f.ui.text(
+                "unknown",
+                toolui::Text("editor.inspector_complex.say.overridesThisMaterialDoesNot"_k, Json{{"unknown", unknown}}),
+                kNote);
     }
     f.ui.close();
     return out;

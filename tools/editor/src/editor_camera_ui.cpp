@@ -204,8 +204,7 @@ bool Editor::view_camera_place_game() {
             if (game.is_null() && c.renderTarget.empty()) game = e;
         });
     if (game.is_null()) {
-        notify("editor.editor_camera.say.theSceneHasNoCamera"_k,
-               1);
+        notify("editor.editor_camera.say.theSceneHasNoCamera"_k, 1);
         return false;
     }
     const Camera camera = *w.get<Camera>(game);
@@ -350,7 +349,8 @@ void Editor::view_camera_set_trackpad(bool on) {
     std::error_code ec;
     std::filesystem::create_directories(fs::path_from_utf8(file).parent_path(), ec);
     if (const Result<void> wrote = fs::write_text(file, Json::object({{"trackpad", on}}).dump(2) + "\n"); !wrote.ok())
-        notify(toolui::Text("editor.editor_camera.say.cannotSaveThisSetting"_k, Json{{"error", wrote.error().message}}), 1);
+        notify(toolui::Text("editor.editor_camera.say.cannotSaveThisSetting"_k, Json{{"error", wrote.error().message}}),
+               1);
 }
 
 // The mouse and the keys of the viewport that move the camera. True while the camera owns the mouse: no tool, gizmo or

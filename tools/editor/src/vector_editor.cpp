@@ -131,7 +131,9 @@ bool Editor::show_vector_document(bool ok, const std::string& what) {
     vector_dock().panel->opened(m, ok);
     showVector_ = true;
     focus_window("Vector");
-    if (!ok) notify(toolui::Text("editor.vector.say.cannotOpenInTheVector"_k, Json{{"what", what}, {"error", m.error()}}), 2);
+    if (!ok)
+        notify(toolui::Text("editor.vector.say.cannotOpenInTheVector"_k, Json{{"what", what}, {"error", m.error()}}),
+               2);
     return ok;
 }
 
@@ -223,7 +225,9 @@ void Editor::vector_apply_undo(const Json& entry, bool forward) {
             open_vector_layer(doc, layer);
     }
     if (!vector_->apply_step(id, forward)) {
-        notify(toolui::Text("editor.vector.say.couldNotTheVectorEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", vector_->status()}}), 2);
+        notify(toolui::Text("editor.vector.say.couldNotTheVectorEdit"_k,
+                            Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", vector_->status()}}),
+               2);
         return;
     }
     (forward ? undo_ : redo_).push_back(entry);

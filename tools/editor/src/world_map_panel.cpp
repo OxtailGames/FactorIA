@@ -459,14 +459,17 @@ void Editor::worldmap_apply_undo(const Json& entry, bool forward) {
     std::vector<std::uint64_t>& from = forward ? W.redoSerials : W.undoSerials;
     std::vector<std::uint64_t>& to = forward ? W.undoSerials : W.redoSerials;
     if (!W.model || W.openPath != path || from.empty() || from.back() != serial) {
-        notify(toolui::Text("editor.world_map.say.thatWorldMapStrokeCannot"_k, Json{{"forward", std::string(forward ? "redone" : "undone")}}),
+        notify(toolui::Text("editor.world_map.say.thatWorldMapStrokeCannot"_k,
+                            Json{{"forward", std::string(forward ? "redone" : "undone")}}),
                1);
         return;
     }
     const std::optional<MapChange> change = forward ? W.model->redo() : W.model->undo();
     from.pop_back();
     if (!change) {
-        notify(toolui::Text("editor.world_map.say.theWorldMapHasNo"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}}), 1);
+        notify(toolui::Text("editor.world_map.say.theWorldMapHasNo"_k,
+                            Json{{"forward", std::string(forward ? "redo" : "undo")}}),
+               1);
         return;
     }
     to.push_back(serial);

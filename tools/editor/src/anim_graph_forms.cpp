@@ -1835,7 +1835,8 @@ void AnimGraphPanel::declare_bones(Form& f, const Json& mask, const std::string&
         if (include) {
             if (next.contains("without")) next["without"] = without_names(next["without"]);
             if (weight_of(next) <= 0) add(next, "bones");
-            if (weight_of(next) <= 0) ed_.notify(toolui::Text("editor.anim_graph_forms.say.isStillLeftOutBy"_k, Json{{"bone", bone}}), 1);
+            if (weight_of(next) <= 0)
+                ed_.notify(toolui::Text("editor.anim_graph_forms.say.isStillLeftOutBy"_k, Json{{"bone", bone}}), 1);
         } else {
             if (next.contains("bones")) {
                 const Json left = without_names(next["bones"]);
@@ -2027,8 +2028,14 @@ void AnimGraphPanel::declare_live(Form& f) {
             for (std::size_t i = 0; i < log.size() && i < 12; ++i) {
                 const Json& t = log[log.size() - 1 - i];
                 const std::string layer = text(t, "layer");
-                f.note("log" + std::to_string(i),
-                       toolui::Text("editor.anim_graph_forms.say.step"_k, Json{{"t", static_cast<long long>(std::clamp(number(t, "step", 0.0f), 0.0f, 1.0e9f))}, {"layer", layer.empty() ? "" : " " + layer}, {"t2", text(t, "from")}, {"t3", text(t, "to")}, {"t4", text(t, "reason")}}));
+                f.note(
+                    "log" + std::to_string(i),
+                    toolui::Text("editor.anim_graph_forms.say.step"_k,
+                                 Json{{"t", static_cast<long long>(std::clamp(number(t, "step", 0.0f), 0.0f, 1.0e9f))},
+                                      {"layer", layer.empty() ? "" : " " + layer},
+                                      {"t2", text(t, "from")},
+                                      {"t3", text(t, "to")},
+                                      {"t4", text(t, "reason")}}));
             }
         }
     }

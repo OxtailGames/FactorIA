@@ -45,7 +45,9 @@ bool Editor::open_timeline_document(const std::string& rel) {
     open_panel("timeline");
     const bool reading = timeline_.loading.running() || timeline_.loading.ready();
     if (!timeline_.model.doc() && !reading)
-        notify(toolui::Text("editor.timeline.say.cannotOpenInTheTimeline"_k, Json{{"rel", rel}, {"error", timeline_.model.error}}), 2);
+        notify(toolui::Text("editor.timeline.say.cannotOpenInTheTimeline"_k,
+                            Json{{"rel", rel}, {"error", timeline_.model.error}}),
+               2);
     return timeline_.model.doc() != nullptr || reading;
 }
 
@@ -187,7 +189,9 @@ void Editor::timeline_apply_undo(const Json& entry, bool forward) {
     const Json& args = entry["$timeline"];
     const CommandResult r = engine_->commands().call("timeline.restore", args);
     if (!r.ok) {
-        notify(toolui::Text("editor.timeline.say.couldNotTheTimelineEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
+        notify(toolui::Text(
+                   "editor.timeline.say.couldNotTheTimelineEdit"_k,
+                   Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
                2);
         return;
     }

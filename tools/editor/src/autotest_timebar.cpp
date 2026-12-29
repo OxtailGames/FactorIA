@@ -129,7 +129,9 @@ void Editor::at_section_TB(AtScript& at) {
         at_check(selected().is_null() && !selection_.contains("tb_spawned"),
                  "an entity that did not exist yet is deselected");
         at_check(std::any_of(toasts_.begin(), toasts_.end(),
-                             [this](const Toast& t) { return english(t.text).find("not in this picture") != std::string::npos; }),
+                             [this](const Toast& t) {
+                                 return english(t.text).find("not in this picture") != std::string::npos;
+                             }),
                  "the edit made later is said to be out of this picture");
     });
     snap("editor_timebar_back.png");

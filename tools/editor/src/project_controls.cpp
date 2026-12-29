@@ -186,7 +186,8 @@ void ProjectWindows::declare_choice(const std::string& target, const std::vector
     std::string names;
     for (const File* f : files) names += (names.empty() ? "" : ", ") + stem_of(f->id) + ".js";
     toolui::LabelProps says;
-    says.text = toolui::Text("editor.project_controls.say.twoControlsForTheFirst"_k, Json{{"target", target}, {"names", names}});
+    says.text = toolui::Text("editor.project_controls.say.twoControlsForTheFirst"_k,
+                             Json{{"target", target}, {"names", names}});
     says.wrap = true;
     says.dim = true;
     toolui::label(ui, "says", says);
@@ -212,7 +213,9 @@ void ProjectWindows::choose_control(const std::string& target, const std::string
         return;
     }
     const std::string path = fs::path_to_utf8(fs::path_from_utf8(editor_.projectDir_) / "factoria.json");
-    const auto failed = [&](const std::string& why) { editor_.notify(toolui::Text("editor.project_controls.say.theChoiceWasNotSaved"_k, Json{{"why", why}}), 2); };
+    const auto failed = [&](const std::string& why) {
+        editor_.notify(toolui::Text("editor.project_controls.say.theChoiceWasNotSaved"_k, Json{{"why", why}}), 2);
+    };
     const auto bytes = fs::read_bytes(path);
     if (!bytes.ok()) return failed(bytes.error().message);
     const std::string raw(bytes->begin(), bytes->end());

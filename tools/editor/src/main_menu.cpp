@@ -109,47 +109,38 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         },
         have));
     file.push_back(menu::separator());
-    file.push_back(with(
-        action(
-            "editor.menu.item.saveScreenshot"_k, [this] { take_screenshot(); }, have),
-        "menu:screenshot",
-        "editor.menu.tip.saveTheGameViewAs"_k));
+    file.push_back(with(action(
+                            "editor.menu.item.saveScreenshot"_k, [this] { take_screenshot(); }, have),
+                        "menu:screenshot", "editor.menu.tip.saveTheGameViewAs"_k));
     file.push_back(action("editor.menu.item.openScreenshotsFolder"_k, [this] { open_screenshots_folder(); }, have));
     file.push_back(with(action(
                             "editor.menu.item.exportGame"_k, [this] { open_export_window(); }, have),
                         "", "editor.menu.tip.packageTheGameForWindows"_k));
     file.push_back(with(action(
                             "editor.menu.item.playOnPhone"_k, [this] { open_phone_window(); }, have),
-                        "menu:play-phone",
-                        "editor.menu.tip.playTheWebBuildOn"_k));
+                        "menu:play-phone", "editor.menu.tip.playTheWebBuildOn"_k));
     file.push_back(with(action(
                             "editor.menu.item.platformSettings"_k, [this] { open_platform_settings(); }, have),
-                        "menu:platform-settings",
-                        "editor.menu.tip.theGameIconAndWhat"_k));
+                        "menu:platform-settings", "editor.menu.tip.theGameIconAndWhat"_k));
     file.push_back(with(action(
                             "editor.menu.item.graphicsSettings"_k, [this] { open_settings("graphics"); }, have),
-                        "menu:graphics",
-                        "editor.menu.tip.theProjectSGraphicsQuality"_k));
+                        "menu:graphics", "editor.menu.tip.theProjectSGraphicsQuality"_k));
     file.push_back(with(action("editor.menu.item.feedbackSettings"_k, [this] { open_share_settings(); }),
-                        "menu:feedback-settings",
-                        "editor.menu.tip.shareWhatTheEngineLacked"_k));
-    file.push_back(
-        with(action(
-                 "editor.menu.item.projectTrust"_k,
-                 [this] {
-                     open_settings("trust");  // the page says "checking" until the check is done
-                     trust_check_start(TrustCheck::Menu);
-                 },
-                 have),
-             "menu:project-trust",
-             "editor.menu.tip.whetherThisProjectMayRun"_k));
-    file.push_back(
-        with(action("editor.menu.item.setUpThisComputer"_k, [this] { open_setup_window(); }), "menu:setup",
-             "editor.menu.tip.installWhatAnExportNeeds"_k));
+                        "menu:feedback-settings", "editor.menu.tip.shareWhatTheEngineLacked"_k));
+    file.push_back(with(action(
+                            "editor.menu.item.projectTrust"_k,
+                            [this] {
+                                open_settings("trust");  // the page says "checking" until the check is done
+                                trust_check_start(TrustCheck::Menu);
+                            },
+                            have),
+                        "menu:project-trust", "editor.menu.tip.whetherThisProjectMayRun"_k));
+    file.push_back(with(action("editor.menu.item.setUpThisComputer"_k, [this] { open_setup_window(); }), "menu:setup",
+                        "editor.menu.tip.installWhatAnExportNeeds"_k));
     Item interfaceItem = action("editor.menu.item.interfaceSettings"_k, [this] { open_interface_settings(); });
     if (!native) interfaceItem.shortcut = "Ctrl+,";  // on macOS the app menu's Settings... has Cmd+,
-    file.push_back(with(std::move(interfaceItem), "menu:interface-settings",
-                        "editor.menu.tip.theEditorItselfDarkOr"_k));
+    file.push_back(
+        with(std::move(interfaceItem), "menu:interface-settings", "editor.menu.tip.theEditorItselfDarkOr"_k));
     if (!native) {  // on macOS Quit is in the app menu
         file.push_back(menu::separator());
         file.push_back(action("editor.menu.item.quit"_k, [] { sapp_request_quit(); }));
@@ -160,11 +151,13 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     // A tab of a project's file editor that has the keyboard answers for its own document.
     const std::optional<bool> fileUndo = projectWindows_ ? projectWindows_->focused_can_undo(false) : std::nullopt;
     const std::optional<bool> fileRedo = projectWindows_ ? projectWindows_->focused_can_undo(true) : std::nullopt;
-    Item undoItem = action("editor.menu.item.undo"_k, [this] { undo(); }, fileUndo ? *fileUndo : editing && !undo_.empty());
+    Item undoItem =
+        action("editor.menu.item.undo"_k, [this] { undo(); }, fileUndo ? *fileUndo : editing && !undo_.empty());
     undoItem.shortcut = "Ctrl+Z";
     undoItem.yieldsToText = true;
     edit.push_back(with(std::move(undoItem), "menu:undo"));
-    Item redoItem = action("editor.menu.item.redo"_k, [this] { redo(); }, fileRedo ? *fileRedo : editing && !redo_.empty());
+    Item redoItem =
+        action("editor.menu.item.redo"_k, [this] { redo(); }, fileRedo ? *fileRedo : editing && !redo_.empty());
     redoItem.shortcut = "Ctrl+Y";
     redoItem.macShortcut = "Ctrl+Shift+Z";  // the Mac's redo
     redoItem.yieldsToText = true;
@@ -173,69 +166,58 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     // Copy, Cut, Paste and Duplicate of entities. The native macOS menu shows no key for the first three (it would take Cmd+C
     // from the other panels); the keys work in the Hierarchy and the Viewport.
     const bool haveSelection = editing && !selection_peek().empty();
-    const std::string clipTip =
-        native ? words("editor.menu.tip.nativeClipboardShortcuts"_k)
-               : std::string();
+    const std::string clipTip = native ? words("editor.menu.tip.nativeClipboardShortcuts"_k) : std::string();
     Item copyItem = action("editor.menu.item.copy"_k, [this] { entity_copy(); }, haveSelection);
     if (!native) copyItem.shortcut = "Ctrl+C";
     edit.push_back(with(std::move(copyItem), "menu:copy",
                         toolui::Text("editor.menu.tip.putsTheSelectedEntitiesWith"_k, Json{{"clipTip", clipTip}})));
     Item cutItem = action("editor.menu.item.cut"_k, [this] { entity_cut(); }, haveSelection);
     if (!native) cutItem.shortcut = "Ctrl+X";
-    edit.push_back(
-        with(std::move(cutItem), "menu:cut", "editor.menu.tip.copyThenDeleteTheSelected"_k));
+    edit.push_back(with(std::move(cutItem), "menu:cut", "editor.menu.tip.copyThenDeleteTheSelected"_k));
     Item pasteItem = action("editor.menu.item.paste"_k, [this] { entity_paste(); }, editing && clipboard_has_text());
     if (!native) pasteItem.shortcut = "Ctrl+V";
-    edit.push_back(
-        with(std::move(pasteItem), "menu:paste",
-             "editor.menu.tip.createsTheEntitiesOnThe"_k));
+    edit.push_back(with(std::move(pasteItem), "menu:paste", "editor.menu.tip.createsTheEntitiesOnThe"_k));
     edit.push_back(with(action(
                             "editor.menu.item.duplicate"_k, [this] { hierarchy_duplicate_selection(); }, haveSelection),
                         "menu:duplicate", "editor.menu.tip.aCopyOfEverySelected"_k));
     edit.push_back(menu::separator());
     const int lastRun = ai_last_revertable_run();
-    edit.push_back(
-        with(action(
-                 "editor.menu.item.revertLastAiRun"_k, [this] { ai_revert_request(chat_.current().id, ai_last_revertable_run()); },
-                 editing && !ai_chat_busy(chat_.current().id) && lastRun >= 0),
-             "menu:revert-ai",
-             "editor.menu.tip.putsTheProjectSFiles"_k));
+    edit.push_back(with(action(
+                            "editor.menu.item.revertLastAiRun"_k,
+                            [this] { ai_revert_request(chat_.current().id, ai_last_revertable_run()); },
+                            editing && !ai_chat_busy(chat_.current().id) && lastRun >= 0),
+                        "menu:revert-ai", "editor.menu.tip.putsTheProjectSFiles"_k));
 
     // ---- Play
     std::vector<Item> playMenu;
-    playMenu.push_back(with(
-        action(
-            "editor.menu.item.playFromHereShiftF5"_k, [this] { play_from_viewport_centre(); }, editing && have),
-        "menu:play-from-here",
-        "editor.menu.tip.playWithThePlayerS"_k));
     playMenu.push_back(
         with(action(
-                 "editor.menu.item.stepOneFrameF10"_k, [this] { step_once(); }, have && !(play_ == PlayState::Edit && ai_running())),
-             "menu:play-step", "editor.menu.tip.advanceExactlyOneFixedFrame"_k));
+                 "editor.menu.item.playFromHereShiftF5"_k, [this] { play_from_viewport_centre(); }, editing && have),
+             "menu:play-from-here", "editor.menu.tip.playWithThePlayerS"_k));
+    playMenu.push_back(with(action(
+                                "editor.menu.item.stepOneFrameF10"_k, [this] { step_once(); },
+                                have && !(play_ == PlayState::Edit && ai_running())),
+                            "menu:play-step", "editor.menu.tip.advanceExactlyOneFixedFrame"_k));
     playMenu.push_back(
         with(action(
                  "editor.menu.item.stepBackF8"_k, [this] { timebar_step_back(); }, have && play_ != PlayState::Edit),
-             "menu:play-step-back",
-             "editor.menu.tip.pausesTheGameAndShows"_k));
-    menu::Item fullPlay = with(
-        action("editor.menu.item.playTakesTheWholeWindow"_k, [this] { playFullWindow_ = !playFullWindow_; }), "menu:play-full",
-        "editor.menu.tip.onWhileTheGamePlays"_k);
+             "menu:play-step-back", "editor.menu.tip.pausesTheGameAndShows"_k));
+    menu::Item fullPlay =
+        with(action("editor.menu.item.playTakesTheWholeWindow"_k, [this] { playFullWindow_ = !playFullWindow_; }),
+             "menu:play-full", "editor.menu.tip.onWhileTheGamePlays"_k);
     fullPlay.checked = playFullWindow_;
     playMenu.push_back(std::move(fullPlay));
-    menu::Item keepPast =
-        with(action("editor.menu.item.keepThePastWhilePlaying"_k, [this] { timebar_toggle_keep(); }), "menu:play-keep-past",
-             "editor.menu.tip.whileTheGamePlaysHere"_k);
+    menu::Item keepPast = with(action("editor.menu.item.keepThePastWhilePlaying"_k, [this] { timebar_toggle_keep(); }),
+                               "menu:play-keep-past", "editor.menu.tip.whileTheGamePlaysHere"_k);
     keepPast.checked = timebarPrefs_.keep;
     playMenu.push_back(std::move(keepPast));
-    playMenu.push_back(with(action(
-                                "editor.menu.item.letTheAiPlay"_k, [this] { start_auto_play(); }, editing && !autoPlay_.running()),
-                            "menu:play-auto",
-                            "editor.menu.tip.aBotPlaysTheProject"_k));
     playMenu.push_back(
         with(action(
-                 "editor.menu.item.playSessions"_k, [this] { open_reports("sessions"); }, have),
-             "menu:play-sessions",
-             "editor.menu.tip.theSessionsYouRecordedWith"_k));
+                 "editor.menu.item.letTheAiPlay"_k, [this] { start_auto_play(); }, editing && !autoPlay_.running()),
+             "menu:play-auto", "editor.menu.tip.aBotPlaysTheProject"_k));
+    playMenu.push_back(with(action(
+                                "editor.menu.item.playSessions"_k, [this] { open_reports("sessions"); }, have),
+                            "menu:play-sessions", "editor.menu.tip.theSessionsYouRecordedWith"_k));
 
     // ---- AI
     std::vector<Item> ai;
@@ -243,10 +225,12 @@ menu::MainMenu Editor::build_main_menu(bool native) {
                       "editor.menu.tip.theRolesWhichProviderAnd"_k));
     const bool detected = aiDetected_.load();
     // The providers are looked for when a project opens; on the start screen the page does it.
-    Item roles = with(action("editor.menu.item.roles"_k, [this] { open_settings("roles"); }, !have || detected), "menu:ai-roles");
+    Item roles = with(
+        action("editor.menu.item.roles"_k, [this] { open_settings("roles"); }, !have || detected), "menu:ai-roles");
     roles.tooltipFn = [this, detected, have] {
         if (!detected && have) return menu_words().resolve("editor.menu.tip.readingAiSettings"_k);
-        return menu_words().resolve(toolui::Text("editor.menu.tip.rolesTooltip"_k, Json{{"roles", ai_roles_summary()}}));
+        return menu_words().resolve(
+            toolui::Text("editor.menu.tip.rolesTooltip"_k, Json{{"roles", ai_roles_summary()}}));
     };
     ai.push_back(std::move(roles));
     // The sheets are a view of the assistant's panel: chosen again while in front, the conversation comes back.
@@ -258,12 +242,10 @@ menu::MainMenu Editor::build_main_menu(bool native) {
             open_review();
     });
     review.checked = sheets;
-    ai.push_back(with(std::move(review), "menu:review",
-                      "editor.menu.tip.theReviewSheetsNCandidates"_k));
+    ai.push_back(with(std::move(review), "menu:review", "editor.menu.tip.theReviewSheetsNCandidates"_k));
     ai.push_back(with(action(
                           "editor.menu.item.memory"_k, [this] { open_ai_memory(); }, !projectDir_.empty()),
-                      "menu:ai-memory",
-                      "editor.menu.tip.whatTheAssistantRemembersAbout"_k));
+                      "menu:ai-memory", "editor.menu.tip.whatTheAssistantRemembersAbout"_k));
 
     // ---- Help
     std::vector<Item> help;
@@ -277,9 +259,8 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     help.push_back(doc_item("editor.menu.item.scriptingGuide"_k, "scripting"));
     help.push_back(doc_item("editor.menu.item.engineFeedbackGuide"_k, "engine-feedback"));
     if (!update_repo().empty()) {  // a downloaded package; builds from source and the AppImage do not update themselves
-        Item check =
-            with(action("editor.menu.item.checkForUpdates"_k, [this] { start_update_check(true); }), "menu:check-updates",
-                 "editor.menu.tip.askGithubNowWhetherA"_k);
+        Item check = with(action("editor.menu.item.checkForUpdates"_k, [this] { start_update_check(true); }),
+                          "menu:check-updates", "editor.menu.tip.askGithubNowWhetherA"_k);
         // Asked each time the menu is shown (and when the native macOS menu opens), not only when the frame built it:
         // the check ends on its own thread, and an idle editor draws no frame in between.
         check.enabledFn = [this] { return updateStage_ == UpdateStage::Idle && !updateChecking_; };
@@ -288,7 +269,8 @@ menu::MainMenu Editor::build_main_menu(bool native) {
             updateCheckAtStart_ = !updateCheckAtStart_;
             if (autotest_) return;  // the autotest never touches the user's files
             if (auto r = set_update_check_enabled(update_settings_file(), updateCheckAtStart_); !r)
-                notify(toolui::Text("editor.menu.say.cannotSaveThisSetting"_k, Json{{"error", r.error().to_string()}}), 1);
+                notify(toolui::Text("editor.menu.say.cannotSaveThisSetting"_k, Json{{"error", r.error().to_string()}}),
+                       1);
         });
         atStart.checked = updateCheckAtStart_;
         atStart.atName = "menu:update-check-at-start";
@@ -315,14 +297,13 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     m.items.push_back(submenu("editor.menu.item.help"_k, std::move(help)));
     if (!native) {
         // Not a menu: a click on the bar itself, always in reach.
-        m.items.push_back(
-            with(action(
-                     "editor.menu.item.exportGame2"_k, [this] { open_export_window(); }, have),
-                 "menu:export",
-                 "editor.menu.tip.packageTheGameForWindows2"_k));
+        m.items.push_back(with(action(
+                                   "editor.menu.item.exportGame2"_k, [this] { open_export_window(); }, have),
+                               "menu:export", "editor.menu.tip.packageTheGameForWindows2"_k));
         // The engine version at the right end of the bar, so it is always clear which FactorIA is running.
         m.trailing = std::string("FactorIA ") + FA_ENGINE_VERSION;
-        m.trailingTooltip = words(toolui::Text("editor.menu.tip.versionAndBuild"_k, Json{{"version", FA_ENGINE_VERSION}, {"build", build_fingerprint()}}));
+        m.trailingTooltip = words(toolui::Text("editor.menu.tip.versionAndBuild"_k,
+                                               Json{{"version", FA_ENGINE_VERSION}, {"build", build_fingerprint()}}));
         m.trailingAtName = "menu:version";
     }
     return m;

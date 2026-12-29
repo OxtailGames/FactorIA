@@ -167,8 +167,8 @@ void Editor::settings_interface_page(SettingsForm& form) {
     const toolui::Strings& strings = shell_->strings();
     for (const std::string& code : strings.languages())
         if (code != "pseudo") page.languages.emplace_back(code, strings.language_name(code));
-    page.systemLanguage = strings.language_name(
-        autotestLanguage_.empty() ? strings.best_language(systemLanguages_) : autotestLanguage_);
+    page.systemLanguage =
+        strings.language_name(autotestLanguage_.empty() ? strings.best_language(systemLanguages_) : autotestLanguage_);
 #ifdef NDEBUG
     page.pseudo = strings.language() == "pseudo";
 #else

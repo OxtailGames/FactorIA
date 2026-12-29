@@ -44,13 +44,17 @@ bool Editor::entity_copy() {
     if (!selection_.primary().empty()) args["primary"] = selection_.primary();
     const CommandResult r = engine_->commands().call("scene.copy_entities", args);
     if (!r.ok) {
-        notify(toolui::Text("editor.entity_clipboard.say.couldNotCopy"_k, Json{{"error", command_error_text(r.error)}}), 2);
+        notify(toolui::Text("editor.entity_clipboard.say.couldNotCopy"_k, Json{{"error", command_error_text(r.error)}}),
+               2);
         return false;
     }
     const std::string text = r.result.value("text", std::string());
     if (text.size() + 1 >=
         kClipboardBytes) {  // sokol_app would cut the text, and a Cut would delete what no paste can bring back
-        notify(toolui::Text("editor.entity_clipboard.say.couldNotCopyTheCopy"_k, Json{{"sizeT", count_text(r.result.value("count", std::size_t(0)))}, {"text", text.size() / 1024}, {"kClipboardBytes", kClipboardBytes / 1024 - 1}}),
+        notify(toolui::Text("editor.entity_clipboard.say.couldNotCopyTheCopy"_k,
+                            Json{{"sizeT", count_text(r.result.value("count", std::size_t(0)))},
+                                 {"text", text.size() / 1024},
+                                 {"kClipboardBytes", kClipboardBytes / 1024 - 1}}),
                2);
         return false;
     }
@@ -94,7 +98,9 @@ void Editor::entity_paste() {
     for (const Json& id : r.result["ids"])
         if (id.is_string()) ids.push_back(id.get<std::string>());
     select_ids(ids, r.result.value("primary", std::string()));
-    notify(toolui::Text("editor.entity_clipboard.say.pasted"_k, Json{{"sizeT", count_text(r.result.value("count", std::size_t(0)))}, {"result", cleared_note(r.result["cleared"])}}));
+    notify(toolui::Text("editor.entity_clipboard.say.pasted"_k,
+                        Json{{"sizeT", count_text(r.result.value("count", std::size_t(0)))},
+                             {"result", cleared_note(r.result["cleared"])}}));
 }
 
 void Editor::hierarchy_duplicate_selection() {
@@ -106,7 +112,9 @@ void Editor::hierarchy_duplicate_selection() {
     if (!selection_.primary().empty()) copyArgs["primary"] = selection_.primary();
     const CommandResult copied = engine_->commands().call("scene.copy_entities", copyArgs);
     if (!copied.ok) {
-        notify(toolui::Text("editor.entity_clipboard.say.couldNotDuplicateTheEntity"_k, Json{{"error", command_error_text(copied.error)}}), 2);
+        notify(toolui::Text("editor.entity_clipboard.say.couldNotDuplicateTheEntity"_k,
+                            Json{{"error", command_error_text(copied.error)}}),
+               2);
         return;
     }
     // Each copy goes next to its original, named "<name> copy"; an Entity field inside the set names the copy.

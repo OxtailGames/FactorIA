@@ -212,7 +212,9 @@ void Editor::graph_apply_undo(const Json& entry, bool forward) {
     MaterialGraphPanel& panel = *graph_dock().panel;
     panel.idle(graph_host());  // a gesture half way is given up before the document changes under it
     if (!graph_->apply_step(id, forward)) {
-        notify(toolui::Text("editor.material_graph.say.couldNotTheGraphEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", graph_->status()}}), 2);
+        notify(toolui::Text("editor.material_graph.say.couldNotTheGraphEdit"_k,
+                            Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", graph_->status()}}),
+               2);
         return;
     }
     (forward ? undo_ : redo_).push_back(entry);
@@ -234,7 +236,9 @@ bool Editor::graph_try_on_camera(const std::string& material) {
     if (own && own->customPasses.is_array()) list = own->customPasses;
     for (const Json& e : list)
         if (e.is_object() && e.value("material", std::string()) == material) {
-            notify(toolui::Text("editor.material_graph.say.theCameraAlreadyRuns"_k, Json{{"camera", w.id_of(camera)}, {"material", material}}), 0);
+            notify(toolui::Text("editor.material_graph.say.theCameraAlreadyRuns"_k,
+                                Json{{"camera", w.id_of(camera)}, {"material", material}}),
+                   0);
             return false;
         }
     std::string err;
@@ -244,7 +248,9 @@ bool Editor::graph_try_on_camera(const std::string& material) {
                                    {"fields", Json::object({{"customPasses", custom_pass_add(list, material)}})}}),
                      &err);
     if (!r.ok) {
-        notify(toolui::Text("editor.material_graph.say.cannotAddToTheCamera"_k, Json{{"material", material}, {"err", err}}), 1);
+        notify(toolui::Text("editor.material_graph.say.cannotAddToTheCamera"_k,
+                            Json{{"material", material}, {"err", err}}),
+               1);
         return false;
     }
     std::string msg =

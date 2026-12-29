@@ -100,9 +100,7 @@ bool Editor::play_from(Vec3 point, float yaw) {
     }
     const Entity character = play_character();
     if (character.is_null()) {
-        notify(
-            "editor.play_from_here.say.playFromHereNeedsA"_k,
-            1);
+        notify("editor.play_from_here.say.playFromHereNeedsA"_k, 1);
         return false;
     }
     const std::string id = world().id_of(character);
@@ -116,8 +114,7 @@ bool Editor::play_from(Vec3 point, float yaw) {
     if (play_ != PlayState::Playing) return false;  // the assistant is editing: play() said so
     const Entity e = world().find_by_id(id);
     if (e.is_null()) {
-        notify("editor.play_from_here.say.playFromHereThePlayer"_k,
-               1);
+        notify("editor.play_from_here.say.playFromHereThePlayer"_k, 1);
         return true;
     }
     world().set_world_position(e, point + Vec3{0, lift + kFeetClearance, 0});
@@ -146,13 +143,10 @@ bool Editor::play_from_viewport_centre() {
     const Vec2 centre{vpImageMin_.x + vpImageSize_.x * 0.5f, vpImageMin_.y + vpImageSize_.y * 0.5f};
     const auto s = surface_under(world(), *r, vpImageMin_, vpImageSize_, centre);
     if (!s) {
-        notify("editor.play_from_here.say.playFromHereThereIs"_k,
-               1);
+        notify("editor.play_from_here.say.playFromHereThereIs"_k, 1);
         return false;
     }
-    if (s->partial)
-        notify("editor.play_from_here.say.playFromHereTheScene"_k,
-               1);
+    if (s->partial) notify("editor.play_from_here.say.playFromHereTheScene"_k, 1);
     return play_from(s->point, s->yaw);
 }
 
@@ -179,8 +173,7 @@ void Editor::viewport_context_menu(Renderer& r, Vec2 imgMin, Vec2 size, bool hov
     if (s) {
         here.point = s->point;
         here.yaw = s->yaw;
-        if (s->partial)
-            notify("editor.play_from_here.say.theSceneHasMoreMeshes"_k, 1);
+        if (s->partial) notify("editor.play_from_here.say.theSceneHasMoreMeshes"_k, 1);
     }
     if (shell_) shell_->ui().invalidate();
     wake_in(0.0, "scene menu");

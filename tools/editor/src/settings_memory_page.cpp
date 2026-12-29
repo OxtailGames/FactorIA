@@ -378,7 +378,8 @@ void declare_tidy(SettingsForm& form, AiMemoryModel& model, MemoryPageState& sta
             form.mark("mem:tidy:lines", "tidyLines");
         }
         const std::string modelNote = rep.result.value("modelNote", std::string());
-        if (!modelNote.empty()) form.note("modelNote", toolui::Text("editor.settings_memory.say.model"_k, Json{{"modelNote", modelNote}}));
+        if (!modelNote.empty())
+            form.note("modelNote", toolui::Text("editor.settings_memory.say.model"_k, Json{{"modelNote", modelNote}}));
         if (rep.dryRun && model.tidy_preview_stale()) {
             form.note("tidyStale", "editor.settings.memory.stale"_k, true);
             form.mark("mem:tidy:stale", "tidyStale");

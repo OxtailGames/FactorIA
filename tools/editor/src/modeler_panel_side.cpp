@@ -95,10 +95,9 @@ bool knob_fits(const std::string& fieldType, const std::string& knobType) {
 Text knob_tip(const toolui::Strings& words, const ModelKnob& k) {
     const std::string doc = words.resolve(described(words, "modelKnob", k.name, k.doc));
     if (k.uses.empty()) return Text("editor.model.knob_tip_unused"_k, Json{{"doc", doc}});
-    return Text("editor.model.knob_tip_used"_k,
-                Json{{"doc", doc},
-                     {"count", k.uses.size()},
-                     {"first", k.uses.front() + (k.uses.size() > 1 ? ", ..." : "")}});
+    return Text(
+        "editor.model.knob_tip_used"_k,
+        Json{{"doc", doc}, {"count", k.uses.size()}, {"first", k.uses.front() + (k.uses.size() > 1 ? ", ..." : "")}});
 }
 
 bool is_number_list(const Json& v, std::size_t n) {
@@ -514,7 +513,9 @@ void ModelPanel::bind_form(Ui& ui, const ModelPanelHost& host, const Json& field
     for (const ModelKnob& k : list) {
         if (!knob_fits(type, k.type)) continue;
         track("mod:bind:knob:" + k.name, ui.child_id(k.name));
-        if (toolui::button(ui, k.name, button_of(literal_text(k.name), true, described(ui.strings(), "modelKnob", k.name, k.doc))).clicked) {
+        if (toolui::button(ui, k.name,
+                           button_of(literal_text(k.name), true, described(ui.strings(), "modelKnob", k.name, k.doc)))
+                .clicked) {
             std::optional<double> scale, offset;
             if (k.type == "number") {
                 if (u_.bindScale != 1.0) scale = u_.bindScale;

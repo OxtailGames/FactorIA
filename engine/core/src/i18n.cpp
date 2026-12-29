@@ -579,7 +579,8 @@ Result<void> I18n::merge_table(StringTable table) {
     if (had != tables_.end())
         for (const auto& [key, entry] : table.entries)
             if (had->second.entries.count(key) != 0)
-                return make_error(table.file + ": the key '" + key + "' is already in the " + table.language + " table.",
+                return make_error(table.file + ": the key '" + key + "' is already in the " + table.language +
+                                      " table.",
                                   "Give the entry a key of its own.");
     if (std::find(languages_.begin(), languages_.end(), table.language) == languages_.end())
         languages_.push_back(table.language);

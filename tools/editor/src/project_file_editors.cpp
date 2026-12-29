@@ -691,7 +691,8 @@ bool ProjectWindows::open_file(const std::string& name, const std::string& path)
         const auto open =
             std::count_if(windows_.begin(), windows_.end(), [](const auto& w) { return w.second.tab != nullptr; });
         if (std::size_t(open) >= kMaxDocumentTabs) {
-            editor_.notify(toolui::Text("editor.project_file_editors.say.filesAreOpenInThe"_k, Json{{"open", open}}), 1);
+            editor_.notify(toolui::Text("editor.project_file_editors.say.filesAreOpenInThe"_k, Json{{"open", open}}),
+                           1);
             return true;
         }
         tab_window(name, path);
@@ -864,11 +865,14 @@ void ProjectWindows::finish_save(Window& w, DocumentSaved done) {
             tab.outside = FileTab::Outside::Changed;
             tab.theirs = std::move(done.theirs);
             tab.differences = std::move(done.differences);
-            editor_.notify(toolui::Text("editor.project_file_editors.say.wasChangedOutsideChooseKeep"_k, Json{{"file", tab.file}}), 1);
+            editor_.notify(
+                toolui::Text("editor.project_file_editors.say.wasChangedOutsideChooseKeep"_k, Json{{"file", tab.file}}),
+                1);
             break;
         case DocumentSaved::What::Gone:
             tab.outside = FileTab::Outside::Gone;
-            editor_.notify(toolui::Text("editor.project_file_editors.say.isNoLongerThereNothing"_k, Json{{"file", tab.file}}), 1);
+            editor_.notify(
+                toolui::Text("editor.project_file_editors.say.isNoLongerThereNothing"_k, Json{{"file", tab.file}}), 1);
             break;
         case DocumentSaved::What::Failed: editor_.notify(toolui::literal_text(done.error + ". " + done.hint), 2); break;
     }
@@ -885,12 +889,14 @@ bool ProjectWindows::save(Window& w, bool force, bool wait) {
     }
     if (!tab.loaded) return false;
     if (!tab.problem.empty() && !(force && tab.outside == FileTab::Outside::Gone)) {
-        editor_.notify(toolui::Text("editor.project_file_editors.say.cannotBeSaved"_k, Json{{"file", tab.file}, {"problem", tab.problem}}), 2);
+        editor_.notify(toolui::Text("editor.project_file_editors.say.cannotBeSaved"_k,
+                                    Json{{"file", tab.file}, {"problem", tab.problem}}),
+                       2);
         return false;
     }
     if (!force && tab.outside != FileTab::Outside::None) {
         editor_.notify(toolui::Text(tab.outside == FileTab::Outside::Gone ? "editor.files.say.savedTabGone"_k
-                                                                   : "editor.files.say.savedTabChangedOutside"_k,
+                                                                          : "editor.files.say.savedTabChangedOutside"_k,
                                     Json{{"file", tab.file}}),
                        1);
         return false;
@@ -1019,9 +1025,10 @@ bool ProjectWindows::declare_close_ask() {
     toolui::DialogProps ask;
     ask.title = toolui::Text("editor.project_file_editors.say.unsavedChanges"_k);
     ask.message = toolui::Text("editor.project_file_editors.say.hasChangesThatAreNot"_k, Json{{"file", file}});
-    ask.buttons = {{.key = "cancel", .name = toolui::Text("editor.project_file_editors.say.cancel"_k), .cancel = true},
-                   {.key = "discard", .name = toolui::Text("editor.project_file_editors.say.donTSave"_k), .danger = true},
-                   {.key = "save", .name = toolui::Text("editor.project_file_editors.say.save"_k), .primary = true}};
+    ask.buttons = {
+        {.key = "cancel", .name = toolui::Text("editor.project_file_editors.say.cancel"_k), .cancel = true},
+        {.key = "discard", .name = toolui::Text("editor.project_file_editors.say.donTSave"_k), .danger = true},
+        {.key = "save", .name = toolui::Text("editor.project_file_editors.say.save"_k), .primary = true}};
     ask.layout.width = 460.0f;
     toolui::DialogResult answer = toolui::dialog_begin(ui, "editor/file-close", ask);
     toolui::dialog_end(ui, ask, answer);
@@ -1238,8 +1245,7 @@ void ProjectWindows::declare_file(const std::string& name, const std::string& fi
         const auto open =
             std::count_if(windows_.begin(), windows_.end(), [](const auto& o) { return o.second.tab != nullptr; });
         if (std::size_t(open) >= kMaxDocumentTabs) {
-            sentence(ui, "many",
-                     toolui::Text("editor.project_file_editors.say.tooManyFilesAreOpen"_k));
+            sentence(ui, "many", toolui::Text("editor.project_file_editors.say.tooManyFilesAreOpen"_k));
             return;
         }
         w = &tab_window(name, file);
@@ -1337,11 +1343,11 @@ void ProjectWindows::declare_strips(Window& w) {
         saving.enabled = editable && tab.document.dirty();
         saving.reason = toolui::Text("editor.project_file_editors.say.nothingToSave"_k);
         if (toolui::button(ui, "save", saving).clicked && saving.enabled) save(w, false, false);
-        if (press(ui, "undo", toolui::Text("editor.project_file_editors.say.undo"_k), toolui::Icon::Undo, tab.document.can_undo(),
-                  toolui::Text("editor.project_file_editors.say.nothingToUndoInThis"_k)))
+        if (press(ui, "undo", toolui::Text("editor.project_file_editors.say.undo"_k), toolui::Icon::Undo,
+                  tab.document.can_undo(), toolui::Text("editor.project_file_editors.say.nothingToUndoInThis"_k)))
             undo_tab(w, false);
-        if (press(ui, "redo", toolui::Text("editor.project_file_editors.say.redo"_k), toolui::Icon::Redo, tab.document.can_redo(),
-                  toolui::Text("editor.project_file_editors.say.nothingToRedoInThis"_k)))
+        if (press(ui, "redo", toolui::Text("editor.project_file_editors.say.redo"_k), toolui::Icon::Redo,
+                  tab.document.can_redo(), toolui::Text("editor.project_file_editors.say.nothingToRedoInThis"_k)))
             undo_tab(w, true);
         if (w.state.tree && !w.state.fault) {
             toolui::ChoiceProps view;
@@ -1361,9 +1367,7 @@ void ProjectWindows::declare_strips(Window& w) {
 
     if (!tab.problem.empty()) sentence(ui, "problem", toolui::Text::literal(tab.problem));
     if (w.text && needs_allow(w) && verified() && editor_.declare_file_allow_bar(ui, w.path, w.asks)) allow(w);
-    if (tab.readOnly)
-        sentence(ui, "readonly",
-                 toolui::Text("editor.project_file_editors.say.thisFileIsReadOnly"_k));
+    if (tab.readOnly) sentence(ui, "readonly", toolui::Text("editor.project_file_editors.say.thisFileIsReadOnly"_k));
     if (tab.outside == FileTab::Outside::Changed && tab.theirs) {
         sentence(ui, "changed",
                  toolui::Text("editor.project_file_editors.say.wasChangedOutsideAndYou"_k, Json{{"file", tab.file}}));
@@ -1382,7 +1386,8 @@ void ProjectWindows::declare_strips(Window& w) {
                 sentence(ui, "difference" + std::to_string(i), toolui::Text::literal(tab.differences[i]));
             if (tab.differences.size() > kShownDifferences)
                 sentence(ui, "differences",
-                         toolui::Text("editor.project_file_editors.say.andMore"_k, Json{{"number", tab.differences.size() - kShownDifferences}}));
+                         toolui::Text("editor.project_file_editors.say.andMore"_k,
+                                      Json{{"number", tab.differences.size() - kShownDifferences}}));
         }
         if (mine) {  // the next save writes over what is there, knowingly
             tab.diskHash = tab.theirs->hash;
@@ -1411,9 +1416,11 @@ void ProjectWindows::declare_strips(Window& w) {
         sentence(ui, "gone",
                  toolui::Text("editor.project_file_editors.say.isNoLongerThereDeleted"_k, Json{{"file", tab.file}}));
         open_row(ui, "lost");
-        const bool back = press(ui, "back", toolui::Text("editor.project_file_editors.say.writeItBack"_k), toolui::Icon::Save,
-                                tab.document.seq() > 0, toolui::Text("editor.project_file_editors.say.itWasNeverRead"_k));
-        const bool shut = press(ui, "close", toolui::Text("editor.project_file_editors.say.close"_k), toolui::Icon::Close);
+        const bool back =
+            press(ui, "back", toolui::Text("editor.project_file_editors.say.writeItBack"_k), toolui::Icon::Save,
+                  tab.document.seq() > 0, toolui::Text("editor.project_file_editors.say.itWasNeverRead"_k));
+        const bool shut =
+            press(ui, "close", toolui::Text("editor.project_file_editors.say.close"_k), toolui::Icon::Close);
         ui.close();
         if (back) save(w, true, false);
         if (shut) {
@@ -1434,7 +1441,8 @@ void ProjectWindows::declare_strips(Window& w) {
     if (w.busySince >= 0.0 && editor_.time_ - w.busySince >= kBusyNotice && w.runtime) {
         open_row(ui, "busy");
         sentence(ui, "working", toolui::Text("editor.project_file_editors.say.stillWorking"_k));
-        if (press(ui, "stop", toolui::Text("editor.project_file_editors.say.stop"_k), toolui::Icon::Stop)) w.runtime->stop();
+        if (press(ui, "stop", toolui::Text("editor.project_file_editors.say.stop"_k), toolui::Icon::Stop))
+            w.runtime->stop();
         ui.close();
     }
     if (w.state.fault && w.runtime) {
@@ -1446,7 +1454,8 @@ void ProjectWindows::declare_strips(Window& w) {
     if (!tab.errors.empty()) {
         const std::string count = std::to_string(tab.errors.size());
         sentence(ui, "errors",
-                 toolui::Text("editor.project_file_editors.say.placesDoNotFitIt"_k, Json{{"number", count}, {"schemaPath", tab.schemaPath}}));
+                 toolui::Text("editor.project_file_editors.say.placesDoNotFitIt"_k,
+                              Json{{"number", count}, {"schemaPath", tab.schemaPath}}));
         for (std::size_t i = 0; i < std::min(tab.errors.size(), kShownErrors); ++i) {
             const Json& e = tab.errors[i];
             const std::string pointer = e.value("pointer", std::string());
@@ -1472,8 +1481,7 @@ void ProjectWindows::declare_fields(Window& w) {
 
     if (tab.text) {
         if (!doc.is_string() || doc.get_ref<const std::string&>().size() > kMaxTypedTextBytes) {
-            sentence(ui, "large",
-                     toolui::Text("editor.project_file_editors.say.tooLargeToTypeHere"_k));
+            sentence(ui, "large", toolui::Text("editor.project_file_editors.say.tooLargeToTypeHere"_k));
             return;
         }
         toolui::TextAreaProps area;
@@ -1505,7 +1513,9 @@ void ProjectWindows::declare_fields(Window& w) {
         form.layout.gap = toolui::Space::X4;
         form.layout.shrink = 0.0f;
         ui.open("form:" + sha256_hex(pointer).substr(0, 12), form);
-        sentence(ui, "at", pointer.empty() ? toolui::Text("editor.project_file_editors.say.wholeDocument"_k) : toolui::Text::literal(pointer));
+        sentence(ui, "at",
+                 pointer.empty() ? toolui::Text("editor.project_file_editors.say.wholeDocument"_k)
+                                 : toolui::Text::literal(pointer));
         const auto set = [&change, &pointer](Json to) {
             change = Json{{"op", "replace"}, {"path", pointer}};
             change["value"] = std::move(to);
@@ -1599,7 +1609,8 @@ void ProjectWindows::declare_fields(Window& w) {
                 moves = true;
             }
         }
-        if (!pointer.empty() && press(ui, "remove", toolui::Text("editor.project_file_editors.say.remove"_k), toolui::Icon::Delete)) {
+        if (!pointer.empty() &&
+            press(ui, "remove", toolui::Text("editor.project_file_editors.say.remove"_k), toolui::Icon::Delete)) {
             change = Json{{"op", "remove"}, {"path", pointer}};
             next.clear();
             moves = true;

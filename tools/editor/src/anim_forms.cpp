@@ -162,8 +162,8 @@ void AnimClipsPanel::declare_generate(toolui::Ui& ui) {
                 for (const Json& p : (*kind)["params"]) {
                     const std::string name = p.value("name", std::string());
                     const std::string type = p.value("type", std::string());
-                    const toolui::Text tip =
-                        described(ui.strings(), "animationParam", u.genKind + "." + name, p.value("doc", std::string()));
+                    const toolui::Text tip = described(ui.strings(), "animationParam", u.genKind + "." + name,
+                                                       p.value("doc", std::string()));
                     const std::string key = "param:" + menus::escaped_key(name);
                     const std::string at = "anim:gen:param:" + name;
                     const bool set = u.genParams.contains(name);

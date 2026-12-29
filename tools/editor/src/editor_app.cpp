@@ -1103,7 +1103,9 @@ void Editor::install_command_overrides() {
             const bool accepted = dropAccepted_ && fs::normalize(dropAccepted_->first) == fs::normalize(path) &&
                                   (simulating_ ? simulatingAccepted_ : snapshot_state() == dropAccepted_->second);
             if (accepted || !scene_drop_loses_work()) return true;
-            notify(toolui::Text("editor.app.say.didNotLoadHasUnsaved"_k, Json{{"path", path}, {"scenePath", scenePath_}}), 1);
+            notify(
+                toolui::Text("editor.app.say.didNotLoadHasUnsaved"_k, Json{{"path", path}, {"scenePath", scenePath_}}),
+                1);
             FA_WARN("editor", "scene change to '{}' dropped: '{}' has unsaved changes (scene.save first)", path,
                     scenePath_);
             return false;
@@ -2408,8 +2410,10 @@ bool Editor::save_scene_now() {
         std::string ids;
         for (std::size_t i = 0; i < expanded.size() && i < 3; ++i) ids += (i ? ", " : "") + expanded[i].id;
         if (expanded.size() > 3) ids += ", ...";
-        notify(toolui::Text("editor.app.say.prefabsSavedInline"_k,
-                    Json{{"count", expanded.size()}, {"ids", ids}, {"id", expanded.front().id}, {"reason", expanded.front().reason}}),
+        notify(toolui::Text("editor.app.say.prefabsSavedInline"_k, Json{{"count", expanded.size()},
+                                                                        {"ids", ids},
+                                                                        {"id", expanded.front().id},
+                                                                        {"reason", expanded.front().reason}}),
                1);
     }
     coverPending_ =
@@ -2686,7 +2690,10 @@ void Editor::drop_terrain_entries_past_history(const std::string& id) {
     if (!h || h->history_lost() == 0) return;
     const TerrainDrop dropped = drop_terrain_steps(undo_, id, h->history_lost());
     if (dropped.steps > 0)
-        notify(toolui::Text("editor.app.say.theTerrainKeepsItsLast"_k, Json{{"kTerrainHistorySteps", kTerrainHistorySteps}, {"kTerrainHistoryBytes", kTerrainHistoryBytes >> 20}, {"count", dropped.steps}}),
+        notify(toolui::Text("editor.app.say.theTerrainKeepsItsLast"_k,
+                            Json{{"kTerrainHistorySteps", kTerrainHistorySteps},
+                                 {"kTerrainHistoryBytes", kTerrainHistoryBytes >> 20},
+                                 {"count", dropped.steps}}),
                1);
 }
 
@@ -2734,8 +2741,7 @@ void Editor::note_foliage_result(const Json& args, const CommandResult& r) {
     if (!res.is_object()) return;
     if (res.contains("historiesEvicted") && res["historiesEvicted"].is_array())
         for (const Json& other : res["historiesEvicted"])
-            if (other.is_string())
-                drop_foliage_rows(other.get<std::string>(), true, 0, 0, FoliageWhy::Evicted);
+            if (other.is_string()) drop_foliage_rows(other.get<std::string>(), true, 0, 0, FoliageWhy::Evicted);
     const auto number = [&](const char* key) -> std::uint64_t {
         return res.contains(key) && res[key].is_number_unsigned() ? res[key].get<std::uint64_t>() : 0;
     };
@@ -2764,9 +2770,10 @@ bool Editor::run_undo_commands(const UndoCommands& cmds, bool forward) {
         after_command(c.cmd, c.args, r);
         if (r.ok) continue;
         if (!before.is_null()) restore_scene(before);
-        const toolui::TextKey asIs = forward ? toolui::TextKey("editor.app.say.couldNotRedoEdit"_k) : toolui::TextKey("editor.app.say.couldNotUndoEdit"_k);
-        const toolui::TextKey putBack =
-            forward ? toolui::TextKey("editor.app.say.couldNotRedoEditPutBack"_k) : toolui::TextKey("editor.app.say.couldNotUndoEditPutBack"_k);
+        const toolui::TextKey asIs = forward ? toolui::TextKey("editor.app.say.couldNotRedoEdit"_k)
+                                             : toolui::TextKey("editor.app.say.couldNotUndoEdit"_k);
+        const toolui::TextKey putBack = forward ? toolui::TextKey("editor.app.say.couldNotRedoEditPutBack"_k)
+                                                : toolui::TextKey("editor.app.say.couldNotUndoEditPutBack"_k);
         notify(toolui::Text(before.is_null() ? asIs : putBack,
                             Json{{"command", c.cmd}, {"error", command_error_text(r.error)}}),
                2);
@@ -2921,9 +2928,7 @@ void Editor::set_window_title(const std::string& title) {
     app_set_title(title);
 }
 
-std::string Editor::english(const toolui::Text& text) const {
-    return menu_words().resolve_english(text);
-}
+std::string Editor::english(const toolui::Text& text) const { return menu_words().resolve_english(text); }
 
 void Editor::notify(const toolui::Text& text, int level) {
     const double seconds = level >= 2 ? 6.0 : 3.5;

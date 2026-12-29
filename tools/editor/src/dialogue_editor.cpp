@@ -66,7 +66,9 @@ void Editor::dialogue_request_open(const std::string& rel) {
         u.askReload = false;
         return;
     }
-    if (!dialogue_load(path)) notify(toolui::Text("editor.dialogue.say.cannotOpenInTheDialogue"_k, Json{{"path", path}, {"error", u.error}}), 2);
+    if (!dialogue_load(path))
+        notify(toolui::Text("editor.dialogue.say.cannotOpenInTheDialogue"_k, Json{{"path", path}, {"error", u.error}}),
+               2);
 }
 
 bool Editor::dialogue_load(const std::string& rel) {
@@ -149,7 +151,8 @@ void Editor::dialogue_answer(const std::string& answer) {
         return;
     }
     const std::string next = u.pendingPath;
-    if (!dialogue_load(next)) notify(toolui::Text("editor.dialogue.say.cannotOpen"_k, Json{{"next", next}, {"error", u.error}}), 2);
+    if (!dialogue_load(next))
+        notify(toolui::Text("editor.dialogue.say.cannotOpen"_k, Json{{"next", next}, {"error", u.error}}), 2);
 }
 
 // ----------------------------------------------------------------------------------------------------------- edits --
@@ -292,7 +295,9 @@ void Editor::dialogue_apply_undo(const Json& entry, bool forward) {
     const Json& args = entry["$dialogue"];
     const CommandResult r = engine_->commands().call("dialogue.restore", args);
     if (!r.ok) {
-        notify(toolui::Text("editor.dialogue.say.couldNotTheDialogueEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
+        notify(toolui::Text(
+                   "editor.dialogue.say.couldNotTheDialogueEdit"_k,
+                   Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
                2);
         return;
     }
@@ -313,7 +318,9 @@ void Editor::dialogue_apply_undo(const Json& entry, bool forward) {
         if (!u.model.is_open() || !u.model.dirty())
             dialogue_load(path);
         else
-            notify(toolui::Text(forward ? toolui::TextKey("editor.dialogue.say.redidChange"_k) : toolui::TextKey("editor.dialogue.say.undidChange"_k), Json{{"path", path}}));
+            notify(toolui::Text(forward ? toolui::TextKey("editor.dialogue.say.redidChange"_k)
+                                        : toolui::TextKey("editor.dialogue.say.undidChange"_k),
+                                Json{{"path", path}}));
     }
     wake_in(0.0, "dialogue");
     project_files_changed();
@@ -331,7 +338,8 @@ void Editor::dialogue_play_voice(const std::string& path) {
     if (!engine_) return;
     if (u.voice != 0) engine_->audio().stop(u.voice);
     u.voice = path.empty() ? 0 : engine_->audio().play(path);
-    if (!path.empty() && u.voice == 0) notify(toolui::Text("editor.dialogue.say.couldNotPlay"_k, Json{{"path", path}}), 1);
+    if (!path.empty() && u.voice == 0)
+        notify(toolui::Text("editor.dialogue.say.couldNotPlay"_k, Json{{"path", path}}), 1);
 }
 
 DialoguePanelHost Editor::dialogue_host() {

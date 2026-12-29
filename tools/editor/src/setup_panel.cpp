@@ -199,7 +199,8 @@ void Editor::settings_setup_page(SettingsForm& form) {
             own.direction = Direction::Row;
             ui.row("do", own);
             if (form.button("show", "setup:show-folder", show))
-                if (std::string why = open_in_file_manager(status.home); !why.empty()) notify(toolui::literal_text(why), 1);
+                if (std::string why = open_in_file_manager(status.home); !why.empty())
+                    notify(toolui::literal_text(why), 1);
             ui.close();
         }
         ui.close();

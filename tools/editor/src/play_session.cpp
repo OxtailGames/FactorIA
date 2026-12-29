@@ -86,7 +86,8 @@ void Editor::session_end() {
     s.dialogueSeen = engine_->dialogue_seen(true);
     auto w = write_play_session(std::string(kPlaySessionsDir) + "/" + s.name, s);
     if (!w.ok()) {
-        notify(toolui::Text("editor.play_session.say.couldNotSaveThePlay"_k, Json{{"error", w.error().to_string()}}), 2);
+        notify(toolui::Text("editor.play_session.say.couldNotSaveThePlay"_k, Json{{"error", w.error().to_string()}}),
+               2);
         return;
     }
     if (!s.marks.empty() || !s.logs.empty()) {
@@ -124,7 +125,9 @@ void Editor::mark_finish(bool save) {
         run_.session.marks.push_back(markPending_);
         const bool lost =
             run_.session.inputEnds >= 0 && markPending_.frame > static_cast<std::uint64_t>(run_.session.inputEnds);
-        notify(toolui::Text(lost ? toolui::TextKey("editor.playSession.say.markedLost"_k) : toolui::TextKey("editor.playSession.say.marked"_k), Json{{"frame", markPending_.frame}, {"note", markPending_.note}}));
+        notify(toolui::Text(lost ? toolui::TextKey("editor.playSession.say.markedLost"_k)
+                                 : toolui::TextKey("editor.playSession.say.marked"_k),
+                            Json{{"frame", markPending_.frame}, {"note", markPending_.note}}));
     } else if (!markPending_.screenshot.empty()) {
         std::error_code ec;
         std::filesystem::remove(

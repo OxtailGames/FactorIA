@@ -82,7 +82,8 @@ std::vector<std::pair<std::string, std::string>> sources() {
 // Every match of `pattern`'s first group in `text`.
 std::vector<std::string> matches(const std::string& text, const std::regex& pattern) {
     std::vector<std::string> out;
-    for (std::sregex_iterator it(text.begin(), text.end(), pattern), end; it != end; ++it) out.push_back((*it)[1].str());
+    for (std::sregex_iterator it(text.begin(), text.end(), pattern), end; it != end; ++it)
+        out.push_back((*it)[1].str());
     return out;
 }
 
@@ -130,10 +131,10 @@ TEST_CASE("language: every key of the sources has English, and every English key
     for (const std::string& name : named)
         if (name.ends_with('.') && name != "editor.ui.") prefixes.push_back(name);
     for (const auto& [key, entry] : tables_of("en").entries)
-        CHECK_MESSAGE((named.count(key) != 0 ||
-                       std::any_of(prefixes.begin(), prefixes.end(),
-                                   [&](const std::string& prefix) { return key.starts_with(prefix); })),
-                      "no source uses " << key);
+        CHECK_MESSAGE(
+            (named.count(key) != 0 || std::any_of(prefixes.begin(), prefixes.end(),
+                                                  [&](const std::string& prefix) { return key.starts_with(prefix); })),
+            "no source uses " << key);
 }
 
 TEST_CASE("language: what Spanish has no text for is listed, and nothing else") {
@@ -153,8 +154,10 @@ TEST_CASE("language: what Spanish has no text for is listed, and nothing else") 
     add_editor_strings(strings);
     const std::vector<std::string> gone = strings.missing_keys("es");
     const std::set<std::string> missing(gone.begin(), gone.end());
-    for (const std::string& key : missing) CHECK_MESSAGE(list.count(key) != 0, "neither translated nor listed: " << key);
-    for (const std::string& key : list) CHECK_MESSAGE(missing.count(key) != 0, "listed but translated or unknown: " << key);
+    for (const std::string& key : missing)
+        CHECK_MESSAGE(list.count(key) != 0, "neither translated nor listed: " << key);
+    for (const std::string& key : list)
+        CHECK_MESSAGE(missing.count(key) != 0, "listed but translated or unknown: " << key);
 }
 
 TEST_CASE("language: a translation takes the arguments and the plural forms of its English") {
@@ -318,8 +321,8 @@ TEST_CASE("no fixed text: what is shown as it is holds no words") {
     for (const auto& [file, text] : sources()) {
         if (file.starts_with("autotest")) continue;
         for (const std::string& said : fixed_words(text)) {
-            CHECK_MESSAGE(allowed.contains({file, said}), file << ": \"" << said
-                                                               << "\" needs a key (or a reason in this list)");
+            CHECK_MESSAGE(allowed.contains({file, said}),
+                          file << ": \"" << said << "\" needs a key (or a reason in this list)");
             used.insert({file, said});
         }
     }

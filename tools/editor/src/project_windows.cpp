@@ -38,7 +38,6 @@ constexpr double kStillWorking = 0.5;    // seconds before the window says so
 constexpr std::string_view kPanelPrefix = "window.";
 constexpr const char* kFilesKey = "$windowFiles";
 
-
 }  // namespace
 
 // The bytes of a file; nothing: it is not there. `tooBig` is set for one larger than `most`.
@@ -833,8 +832,7 @@ void ProjectWindows::declare(const std::string& id) {
     if (!w.problem.empty()) {
         sentence("problem", toolui::Text::literal(w.path + ": " + w.problem));
     } else if (!w.text) {
-        sentence("missing",
-                 toolui::Text("editor.project_windows.say.notThere"_k, Json{{"path", w.path}}));
+        sentence("missing", toolui::Text("editor.project_windows.say.notThere"_k, Json{{"path", w.path}}));
     } else {
         if (!w.runtime) start(w);
         if (w.busySince >= 0.0 && editor_.time_ - w.busySince >= kStillWorking) {

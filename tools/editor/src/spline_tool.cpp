@@ -144,7 +144,9 @@ bool Editor::spline_write(const std::string& id, const std::string& key, const J
          {"entities", Json::array({Json::object({{"id", id}, {"fields", Json::object({{"points", points}})}})})}});
     const CommandResult res = edit_command(key, "scene.set_components", args, err);
     if (!res.ok)
-        notify(err && !err->empty() ? toolui::Text("editor.spline.say.couldNotChange"_k, Json{{"error", *err}}) : toolui::Text("editor.spline.say.couldNotChangeFailed"_k), 2);
+        notify(err && !err->empty() ? toolui::Text("editor.spline.say.couldNotChange"_k, Json{{"error", *err}})
+                                    : toolui::Text("editor.spline.say.couldNotChangeFailed"_k),
+               2);
     return res.ok;
 }
 
@@ -355,9 +357,7 @@ bool Editor::spline_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered
             }
             const std::optional<Vec3> at = view.on_plane(mouse, pivot);
             if (!at) {
-                notify(
-                    "editor.spline.say.theClickDoesNotReach"_k,
-                    1);
+                notify("editor.spline.say.theClickDoesNotReach"_k, 1);
             } else if (n >= std::size_t(kSplineMaxPoints)) {
                 notify("editor.spline.say.theSplineHasTheMost"_k, 1);
             } else {

@@ -63,20 +63,12 @@ void Editor::share_choose_mode(ShareMode mode) {
     share_.flushAt = -100;  // ...and sends it at once
     share_.settingsPolled = -10;
     switch (mode) {
-        case ShareMode::Always:
-            notify(
-                "editor.feedback_share.say.feedbackSharingAlwaysEntriesWith"_k,
-                0);
-            break;
-        case ShareMode::Ask:
-            notify("editor.feedback_share.say.feedbackSharingYouAreAsked"_k,
-                   0);
-            break;
+        case ShareMode::Always: notify("editor.feedback_share.say.feedbackSharingAlwaysEntriesWith"_k, 0); break;
+        case ShareMode::Ask: notify("editor.feedback_share.say.feedbackSharingYouAreAsked"_k, 0); break;
         case ShareMode::Never:
             // A batch whose request is already on its way cannot be called back; the next one is not made.
-            notify(share_.flushRunning
-                       ? toolui::Text("editor.feedbackShare.say.offUploading"_k)
-                       : toolui::Text("editor.feedbackShare.say.off"_k),
+            notify(share_.flushRunning ? toolui::Text("editor.feedbackShare.say.offUploading"_k)
+                                       : toolui::Text("editor.feedbackShare.say.off"_k),
                    0);
             break;
         default: break;
@@ -113,7 +105,8 @@ void Editor::share_choose_project_mode(std::optional<ShareMode> mode) {
             text += " Nothing more leaves this computer." + running;
         notify(toolui::literal_text(text), 0);
     } else if (*mode == ShareMode::Never)
-        notify(toolui::Text("editor.feedback_share.say.feedbackSharingIsOffFor"_k, Json{{"name", name}, {"running", running}}),
+        notify(toolui::Text("editor.feedback_share.say.feedbackSharingIsOffFor"_k,
+                            Json{{"name", name}, {"running", running}}),
                0);
     else if (*mode == ShareMode::Ask)
         notify(toolui::Text("editor.feedback_share.say.feedbackSharingForYouAre"_k, Json{{"name", name}}), 0);
@@ -434,7 +427,9 @@ void Editor::feedback_share_tick() {
                             doc = *again;
                         std::string ids;
                         for (const std::string& id : *rejected) ids += (ids.empty() ? "" : ", ") + id;
-                        notify(toolui::Text("editor.feedbackShare.say.rejectedExisting"_k, Json{{"count", rejected->size()}, {"ids", ids}}), 1);
+                        notify(toolui::Text("editor.feedbackShare.say.rejectedExisting"_k,
+                                            Json{{"count", rejected->size()}, {"ids", ids}}),
+                               1);
                         feedbackMtime_ = INT64_MIN;
                         feedbackPolled_ = -10;
                     }
@@ -492,7 +487,8 @@ void Editor::feedback_share_tick() {
                 s.queueError.clear();
                 s.queueRetryAt = 0;
                 if (q->rejected > 0)
-                    notify(toolui::Text("editor.feedbackShare.say.textsNotAccepted"_k, Json{{"count", q->rejected}}), 1);
+                    notify(toolui::Text("editor.feedbackShare.say.textsNotAccepted"_k, Json{{"count", q->rejected}}),
+                           1);
                 feedbackMtime_ = INT64_MIN;
                 feedbackPolled_ = -10;
             } else {
@@ -503,7 +499,9 @@ void Editor::feedback_share_tick() {
                 if (s.queueError != q.error().message || time_ - s.queueErrorAt > 120.0) {
                     s.queueError = q.error().message;
                     s.queueErrorAt = time_;
-                    notify(toolui::Text("editor.feedback_share.say.feedbackEntriesCouldNotBe"_k, Json{{"error", q.error().to_string()}}), 1);
+                    notify(toolui::Text("editor.feedback_share.say.feedbackEntriesCouldNotBe"_k,
+                                        Json{{"error", q.error().to_string()}}),
+                           1);
                 }
             }
         }
@@ -517,8 +515,9 @@ void Editor::feedback_share_tick() {
         for (const OutboxItem& it : s.waiting)
             if (s.notified.insert(it.key).second) ++fresh;
         if (fresh > 0 && !s.sendOpen) {
-            notify_action(toolui::Text("editor.feedbackShare.say.waiting"_k, Json{{"count", s.waiting.size()}}),
-                          "editor.feedbackShare.button.review"_k, [this] { open_send_window(); }, "share:notify");
+            notify_action(
+                toolui::Text("editor.feedbackShare.say.waiting"_k, Json{{"count", s.waiting.size()}}),
+                "editor.feedbackShare.button.review"_k, [this] { open_send_window(); }, "share:notify");
         }
     } else {
         s.waiting.clear();

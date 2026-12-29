@@ -1218,7 +1218,8 @@ void ImagePanel::status(Ui& ui, const ImageHost& host) {
             part("selection", Text("editor.image.status.selection"_k, Json{{"w", w}, {"h", h}, {"x", x}, {"y", y}}));
     }
     part("zoom", literal_text(std::format("{}%", std::lround(view_.zoom * 100.0f))));
-    part("time", toolui::Text("editor.image.say.ms"_k, Json{{"lastCompositeMs", std::format("{:.1f}", feed_.last_composite_ms())}}));
+    part("time", toolui::Text("editor.image.say.ms"_k,
+                              Json{{"lastCompositeMs", std::format("{:.1f}", feed_.last_composite_ms())}}));
     ui.close();
 }
 

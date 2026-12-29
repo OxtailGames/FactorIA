@@ -1100,7 +1100,8 @@ void Editor::declare_files_dialogs() {
         std::string err;
         const CommandResult r = edit_command("proj:delete", "fs.delete", Json::object({{"path", pb.deleteAsk}}), &err);
         if (!r.ok)
-            notify(toolui::Text("editor.files.say.couldNotDelete"_k, Json{{"deleteAsk", pb.deleteAsk}, {"err", err}}), 2);
+            notify(toolui::Text("editor.files.say.couldNotDelete"_k, Json{{"deleteAsk", pb.deleteAsk}, {"err", err}}),
+                   2);
         else
             notify(toolui::Text("editor.files.say.deleted"_k, Json{{"deleteAsk", pb.deleteAsk}}));
         if (pb.selected == pb.deleteAsk) pb.selected.clear();
@@ -1257,7 +1258,9 @@ void Editor::regenerate_assets(const Json& args) {
                                       ? v["failed"][0]["error"].value("message", "")
                                       : "";
         pb.regenerateError = first;
-        notify(toolui::Text("editor.files.say.regeneratedFailed"_k, Json{{"done", done}, {"failed", failed}, {"first", first}}), 2);
+        notify(toolui::Text("editor.files.say.regeneratedFailed"_k,
+                            Json{{"done", done}, {"failed", failed}, {"first", first}}),
+               2);
     } else {
         notify(done == 0 ? toolui::Text("editor.files.say.nothingToRegenerate"_k)
                          : toolui::Text("editor.files.say.regenerated"_k, Json{{"count", done}}));

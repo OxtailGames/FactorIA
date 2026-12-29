@@ -665,14 +665,19 @@ std::string ProjectScene::hint() const {
         if (!w || !live.alive) continue;
         const std::string name = "tools/" + id + ".js";
         if (w->state.fault)
-            say(editor_.menu_words().resolve(toolui::Text("editor.project_windows.drawing.stopped"_k, Json{{"file", name}, {"why", w->state.fault->message}})));
+            say(editor_.menu_words().resolve(toolui::Text("editor.project_windows.drawing.stopped"_k,
+                                                          Json{{"file", name}, {"why", w->state.fault->message}})));
         else if (!live.problem.empty())
             say(name + ": " + live.problem);
         else if (w->busySince >= 0.0 && editor_.time_ - w->busySince >= 1.0)
-            say(editor_.menu_words().resolve(toolui::Text("editor.project_windows.drawing.still"_k, Json{{"file", name}})));
+            say(editor_.menu_words().resolve(
+                toolui::Text("editor.project_windows.drawing.still"_k, Json{{"file", name}})));
         else if (live.drawing.leftOut > 0)
-            say(editor_.menu_words().resolve(toolui::Text("editor.project_windows.drawing.leftOut"_k, Json{{"file", name}, {"number", live.drawing.leftOut}})));
-        if (host_.needs_allow(*w)) say(editor_.menu_words().resolve(toolui::Text("editor.project_windows.drawing.asks"_k, Json{{"file", name}})));
+            say(editor_.menu_words().resolve(toolui::Text("editor.project_windows.drawing.leftOut"_k,
+                                                          Json{{"file", name}, {"number", live.drawing.leftOut}})));
+        if (host_.needs_allow(*w))
+            say(editor_.menu_words().resolve(
+                toolui::Text("editor.project_windows.drawing.asks"_k, Json{{"file", name}})));
     }
     return out;
 }

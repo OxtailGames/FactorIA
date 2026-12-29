@@ -753,8 +753,9 @@ void ToolForms::declare_field(Tool& t, const Field& field, const std::string& po
                 if (picked.changed && !picked.value.empty()) write(t, pointer, Json(picked.value));
                 if (!now.empty()) {
                     t.nodes[pointer + ":show"] = ui.child_id("show");
-                    if (toolui::button(ui, "show",
-                                       icon_button(toolui::Text("editor.tool_forms.say.showTheFile"_k), toolui::Icon::Search))
+                    if (toolui::button(
+                            ui, "show",
+                            icon_button(toolui::Text("editor.tool_forms.say.showTheFile"_k), toolui::Icon::Search))
                             .clicked)
                         editor_.show_in_files(now);
                 }
@@ -1102,13 +1103,14 @@ void ToolForms::declare_list(Tool& t, const Field& field, const std::string& poi
                               free ? toolui::Text("editor.tool_forms.say.itIsTheFirstOne"_k) : why),
                   RowChange::Op::Up);
             offer("down", ":down",
-                  icon_button(toolui::Text("editor.tool_forms.say.moveDown"_k), toolui::Icon::ChevronDown, free && i + 1 < count,
+                  icon_button(toolui::Text("editor.tool_forms.say.moveDown"_k), toolui::Icon::ChevronDown,
+                              free && i + 1 < count,
                               free ? toolui::Text("editor.tool_forms.say.itIsTheLastOne"_k) : why),
                   RowChange::Op::Down);
             offer("remove", ":remove",
-                  icon_button(toolui::Text("editor.tool_forms.say.remove"_k), toolui::Icon::Remove, free && count > field.minItems,
-                              free ? toolui::Text("editor.tool_forms.say.theListNeedsAsMany"_k)
-                                   : why),
+                  icon_button(toolui::Text("editor.tool_forms.say.remove"_k), toolui::Icon::Remove,
+                              free && count > field.minItems,
+                              free ? toolui::Text("editor.tool_forms.say.theListNeedsAsMany"_k) : why),
                   RowChange::Op::Remove);
             ui.close();
             ui.close();
@@ -1251,11 +1253,8 @@ void ToolForms::declare_result(Tool& t) {
     }
     if (out.shown.more > 0)
         sentence(ui, "more",
-                 toolui::Text("editor.tool_forms.say.moreValuesCopyHasThem"_k, Json{{"more", out.shown.more}}),
-                 true);
-    if (out.shown.cut)
-        sentence(ui, "cut",
-                 toolui::Text("editor.tool_forms.say.theResultIsLargerThan"_k));
+                 toolui::Text("editor.tool_forms.say.moreValuesCopyHasThem"_k, Json{{"more", out.shown.more}}), true);
+    if (out.shown.cut) sentence(ui, "cut", toolui::Text("editor.tool_forms.say.theResultIsLargerThan"_k));
     if (!out.shown.copy.empty()) {
         toolui::ButtonProps copy;
         copy.name = toolui::Text("editor.tool_forms.say.copyTheResult"_k);
@@ -1284,8 +1283,8 @@ void ToolForms::declare_runs(Tool& t) {
             says.layout = grow();
             t.nodes["run:" + number + ":says"] = ui.child_id("says");
             toolui::label(ui, "says", says);
-            toolui::ButtonProps again = icon_button(toolui::Text("editor.tool_forms.say.fillTheFormWithIt"_k),
-                                                    toolui::Icon::Undo, !busy(t));
+            toolui::ButtonProps again =
+                icon_button(toolui::Text("editor.tool_forms.say.fillTheFormWithIt"_k), toolui::Icon::Undo, !busy(t));
             t.nodes["run:" + number] = ui.child_id("again");
             if (toolui::button(ui, "again", again).clicked && may_change(t, std::string())) {
                 s.values = toolform::pruned(t.form, run->values).value_or(Json::object());

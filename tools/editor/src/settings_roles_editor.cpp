@@ -267,8 +267,7 @@ bool Editor::save_ai_roles(bool asDefaults, bool over) {
         return false;
     }
     if (!over && aiRolesOutside_) {
-        notify("editor.settings_roles.say.theRolesWereNotSaved3"_k,
-               2);
+        notify("editor.settings_roles.say.theRolesWereNotSaved3"_k, 2);
         return false;
     }
     // The project's file is compared before anything is written (Save as my defaults writes ai.json first).
@@ -277,8 +276,7 @@ bool Editor::save_ai_roles(bool asDefaults, bool over) {
         (void)ai_settings_reload_keeping_edits(false);  // the rows not changed show the file, the changed ones stay
         restart_ai_roles(ai_window_config());
         aiRolesOutside_ = true;
-        notify("editor.settings_roles.say.theRolesWereNotSaved4"_k,
-               2);
+        notify("editor.settings_roles.say.theRolesWereNotSaved4"_k, 2);
         return false;
     }
     if (project && over) ai_project_invalidate();  // written over the file as it is now
@@ -321,14 +319,18 @@ bool Editor::save_ai_roles(bool asDefaults, bool over) {
             return false;
         }
         if (auto loaded = ai_user_config_reload(); !loaded) {
-            notify(toolui::Text("editor.settings_roles.say.savedButAiJsonNo"_k, Json{{"error", loaded.error().to_string()}}), 2);
+            notify(toolui::Text("editor.settings_roles.say.savedButAiJsonNo"_k,
+                                Json{{"error", loaded.error().to_string()}}),
+                   2);
             return false;
         }
         if (auto kept = ai_project_after_defaults(wanted); !kept) {
-            notify(toolui::Text("editor.settings_roles.say.yourDefaultsWereSavedIn"_k, Json{{"path", path}, {"error", kept.error().to_string()}}),
+            notify(toolui::Text("editor.settings_roles.say.yourDefaultsWereSavedIn"_k,
+                                Json{{"path", path}, {"error", kept.error().to_string()}}),
                    2);
         } else {
-            notify(toolui::Text(project ? toolui::TextKey("editor.settings.say.rolesDefaults"_k) : toolui::TextKey("editor.settings.say.rolesSaved"_k)));
+            notify(toolui::Text(project ? toolui::TextKey("editor.settings.say.rolesDefaults"_k)
+                                        : toolui::TextKey("editor.settings.say.rolesSaved"_k)));
         }
     }
     aiRolesOpen_ = true;  // the rows start again from the files

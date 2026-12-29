@@ -237,8 +237,7 @@ void SoundPanel::play_slot(const SoundHost& host, int which) {
     const SoundSlot& other = which == 1 ? slotB_ : slotA_;
     const SoundRenderPtr clip = m.slot(mine);
     if (!clip) {
-        host.notify(toolui::Text("editor.sound.say.thatSoundIsNotReady"_k, Json{{"mine", sound_slot_label(mine)}}),
-                    0);
+        host.notify(toolui::Text("editor.sound.say.thatSoundIsNotReady"_k, Json{{"mine", sound_slot_label(mine)}}), 0);
         return;
     }
     double gain = 0.0;
@@ -934,7 +933,8 @@ void SoundPanel::declare_number(toolui::Ui& ui, const SoundHost& host, const Sou
     node("snd:field:" + f.pointer, ui.child_id("value"));
     const toolui::NumberFieldResult r =
         number_control(ui, literal_text(f.key), value, f.min, f.max, integer,
-                       range_text(ui.strings(), described(ui.strings(), "soundField", f.key, f.doc), f.min, f.max, def), host.canEdit, "editor.sound.stopFirst"_k);
+                       range_text(ui.strings(), described(ui.strings(), "soundField", f.key, f.doc), f.min, f.max, def),
+                       host.canEdit, "editor.sound.stopFirst"_k);
     const auto preview = [&] {
         if (integer)
             m.preview_field(f.pointer, Json(whole(r.value)));
@@ -1172,8 +1172,9 @@ void SoundPanel::declare_step(toolui::Ui& ui, const SoundHost& host, const Sound
         const std::string tag = base + field.key;
         const std::string label = "Set " + step.type + " " + field.key;
         const std::string def = field.def ? Json(*field.def).dump() : std::string();
-        const Text tip = range_text(ui.strings(), described(ui.strings(), "audioStep", step.type + "." + field.key, field.doc),
-                                  field.min, field.max, def);
+        const Text tip =
+            range_text(ui.strings(), described(ui.strings(), "audioStep", step.type + "." + field.key, field.doc),
+                       field.min, field.max, def);
         toolui::FormRowProps row;
         row.name = literal_text(field.key);
         row.tooltip = described(ui.strings(), "audioStep", step.type + "." + field.key, field.doc);
@@ -1635,7 +1636,8 @@ void SoundPanel::declare_presets(toolui::Ui& ui, const SoundHost& host) {
     if (make) {
         const SoundEditOutcome out = m.make_family("ui");
         host.edited(out);
-        if (out.ok) host.notify(toolui::Text("editor.sound.say.aFamilyOfSoundsIs"_k, Json{{"familyDir", m.family_dir()}}), 0);
+        if (out.ok)
+            host.notify(toolui::Text("editor.sound.say.aFamilyOfSoundsIs"_k, Json{{"familyDir", m.family_dir()}}), 0);
         ui.invalidate();
     }
 }
@@ -1732,7 +1734,9 @@ void SoundPanel::declare(toolui::Ui& ui, const SoundHost& host) {
                     host.edited(out);
                     if (out.ok) {
                         fit_ = true;
-                        host.notify(toolui::Text("editor.sound.say.createdItBakesTo"_k, Json{{"path", m->path()}, {"bakedPath", m->baked_path()}}), 0);
+                        host.notify(toolui::Text("editor.sound.say.createdItBakesTo"_k,
+                                                 Json{{"path", m->path()}, {"bakedPath", m->baked_path()}}),
+                                    0);
                     }
                     ui.invalidate();
                 }

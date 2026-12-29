@@ -216,8 +216,8 @@ void Editor::declare_feedback_tab() {
                        : share_.mode == ShareMode::Never ? "never"
                                                          : "not chosen yet";
     mark("fb:sharing", "sharing");
-    panel_note(ui, "sharing", toolui::Text("editor.feedback.say.sharingFileFeedbackSettings"_k, Json{{"mode", mode}}), false,
-               true);
+    panel_note(ui, "sharing", toolui::Text("editor.feedback.say.sharingFileFeedbackSettings"_k, Json{{"mode", mode}}),
+               false, true);
     ui.close();
     if (!feedbackError_.empty()) panel_note(ui, "error", literal_text(feedbackError_), true);
 
@@ -314,7 +314,8 @@ void Editor::declare_feedback_tab() {
         if (toolui::button(ui, "create", create).clicked) {
             const ShareWaitCap shortWait(
                 ui_lock_wait_sec());  // the UI thread never waits seconds for another program's lock
-            if (auto r = create_feedback_file(path, projectName_); !r) notify(toolui::literal_text(feedback_busy_text(r.error())), 2);
+            if (auto r = create_feedback_file(path, projectName_); !r)
+                notify(toolui::literal_text(feedback_busy_text(r.error())), 2);
             feedbackMtime_ = INT64_MIN;
             feedbackPolled_ = -10;
             wake_in(0.0, "panels");
@@ -631,8 +632,11 @@ void Editor::declare_feedback_actions(const Json& en, const std::string& path) {
             if (auto r = update_feedback_file(path, id, chosen.value, ""); !r) {
                 notify(toolui::literal_text(feedback_busy_text(r.error())), 2);
             } else if (chosen.value != "open") {
-                notify(toolui::Text("editor.feedback.say.isItMovesToThe"_k, Json{{"id", id}, {"value", chosen.value}, {"feedbackFile", engine_->project().feedbackFile}}),
-                       0);
+                notify(
+                    toolui::Text(
+                        "editor.feedback.say.isItMovesToThe"_k,
+                        Json{{"id", id}, {"value", chosen.value}, {"feedbackFile", engine_->project().feedbackFile}}),
+                    0);
             }
             feedback_reload_soon();
         }
@@ -812,7 +816,8 @@ void Editor::declare_feedback_dialogs() {
             wake_in(0.0, "panels");  // the count and the button follow
         }
         panel_note(ui, "count",
-                   toolui::Text("editor.feedback.say.characters"_k, Json{{"chars", chars}, {"kFeedbackReasonMax", kFeedbackReasonMax}}),
+                   toolui::Text("editor.feedback.say.characters"_k,
+                                Json{{"chars", chars}, {"kFeedbackReasonMax", kFeedbackReasonMax}}),
                    chars > kFeedbackReasonMax, false);
         if (!fbAsk_.error.empty()) panel_note(ui, "error", literal_text(fbAsk_.error), true);
         mark("fb:reason:ok", dialog + "/buttons/ok");
@@ -825,7 +830,8 @@ void Editor::declare_feedback_dialogs() {
                 fbAsk_.error = feedback_busy_text(r.error());
             } else {
                 fbAsk_.open = false;
-                notify(toolui::Text("editor.feedback.say.isRejectedItMovesTo"_k, Json{{"id", id}, {"feedbackFile", engine_->project().feedbackFile}}),
+                notify(toolui::Text("editor.feedback.say.isRejectedItMovesTo"_k,
+                                    Json{{"id", id}, {"feedbackFile", engine_->project().feedbackFile}}),
                        0);
                 feedback_reload_soon();
             }
@@ -841,7 +847,11 @@ void Editor::declare_feedback_dialogs() {
         const Json* en = feedback_entry(id);
         toolui::DialogProps props;
         props.title = "editor.fb.deleteTitle"_k;
-        props.message = toolui::Text("editor.feedback.say.deleteForGoodItIs"_k, Json{{"id", id}, {"kShownTitle", shown_text(en ? en->value("title", std::string()) : std::string(), kShownTitle)}, {"feedbackFile", engine_->project().feedbackFile}});
+        props.message = toolui::Text(
+            "editor.feedback.say.deleteForGoodItIs"_k,
+            Json{{"id", id},
+                 {"kShownTitle", shown_text(en ? en->value("title", std::string()) : std::string(), kShownTitle)},
+                 {"feedbackFile", engine_->project().feedbackFile}});
         toolui::DialogButton ok{"ok", "editor.fb.delete"_k};
         ok.danger = true;
         props.buttons = {ok, {"cancel", "editor.fb.cancel"_k, false, true}};

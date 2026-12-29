@@ -56,7 +56,9 @@ bool Editor::anim_generate_clip(std::string* error) {
     anim_select_clip(key);
     u.genError.clear();
     ++u.generated;
-    notify(toolui::Text("editor.anim_generate.say.madeAndOpenedIt"_k, Json{{"genOut", u.genOut}, {"genKind", u.genKind}}), 0);
+    notify(
+        toolui::Text("editor.anim_generate.say.madeAndOpenedIt"_k, Json{{"genOut", u.genOut}, {"genKind", u.genKind}}),
+        0);
     return true;
 }
 

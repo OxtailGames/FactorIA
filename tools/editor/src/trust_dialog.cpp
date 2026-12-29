@@ -113,8 +113,7 @@ void Editor::trust_check_poll() {
             trustReopenedDir_ != projectDir_) {
             trustPluginsHeldBack_ = false;
             if (has_unsaved_work() || play_ != PlayState::Edit || ai_busy())
-                notify("editor.trust_dialog.say.thisProjectIsTrustedWhen"_k,
-                       1);
+                notify("editor.trust_dialog.say.thisProjectIsTrustedWhen"_k, 1);
             else {
                 ++trustAutoReopens_;
                 trustReopenedDir_ = projectDir_;
@@ -125,8 +124,7 @@ void Editor::trust_check_poll() {
                    trustReopenedDir_ == projectDir_) {
             // The second start of this folder holds its plugins back again: no third start by itself, a person decides.
             trustPluginsHeldBack_ = false;
-            notify("editor.trust_dialog.say.thisProjectIsTrustedBut"_k,
-                   1);
+            notify("editor.trust_dialog.say.thisProjectIsTrustedBut"_k, 1);
         }
         // No plugin was held back (or the reopen waits for saved work): the tools and tests of an engine that started
         // before the project was known trusted ask again now, with no reopen (only a plugin needs one).
@@ -202,9 +200,12 @@ void Editor::trust_grant(TrustMode mode) {
             engine_->scripts().project_trust_changed();  // the project's tools load now, not at the next reopening
         trustToolsAskedEarly_ = false;
         trust_check_start(TrustCheck::Quiet);
-        if (!busy) notify(toolui::Text(mode == TrustMode::Folder ? toolui::TextKey("editor.trust.say.folderTrusted"_k) : toolui::TextKey("editor.trust.say.versionTrusted"_k)));
+        if (!busy)
+            notify(toolui::Text(mode == TrustMode::Folder ? toolui::TextKey("editor.trust.say.folderTrusted"_k)
+                                                          : toolui::TextKey("editor.trust.say.versionTrusted"_k)));
     } else {
-        notify(toolui::Text(mode == TrustMode::Folder ? toolui::TextKey("editor.trust.say.folderTrustedReopen"_k) : toolui::TextKey("editor.trust.say.versionTrustedReopen"_k)));
+        notify(toolui::Text(mode == TrustMode::Folder ? toolui::TextKey("editor.trust.say.folderTrustedReopen"_k)
+                                                      : toolui::TextKey("editor.trust.say.versionTrustedReopen"_k)));
         pendingOpen_ = projectDir_;
     }
 }

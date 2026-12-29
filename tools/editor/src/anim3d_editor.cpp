@@ -72,7 +72,9 @@ bool Editor::open_anim3d_clip(const std::string& rel, const std::string& rig) {
     showAnimation_ = true;
     u.floatNext = true;
     focus_window("Animation");
-    if (!ok) notify(toolui::Text("editor.anim3d.say.cannotOpenInTheAnimation"_k, Json{{"rel", rel}, {"error", m.error()}}), 2);
+    if (!ok)
+        notify(toolui::Text("editor.anim3d.say.cannotOpenInTheAnimation"_k, Json{{"rel", rel}, {"error", m.error()}}),
+               2);
     return ok;
 }
 
@@ -98,7 +100,9 @@ void Editor::anim3d_apply_undo(const Json& entry, bool forward) {
     const Json& args = entry["$clip3d"];
     const CommandResult r = engine_->commands().call("anim3d.restore", args);
     if (!r.ok) {
-        notify(toolui::Text("editor.anim3d.say.couldNotTheClipEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
+        notify(toolui::Text(
+                   "editor.anim3d.say.couldNotTheClipEdit"_k,
+                   Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
                2);
         return;
     }

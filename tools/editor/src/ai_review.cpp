@@ -43,8 +43,7 @@ void Editor::ai_review_request(const std::string& kind, int count, const std::st
     ai_sync_chats();
     ai_drain_events();
     if (ai_run_count() >= ai_max_runs()) {
-        notify(toolui::Text("editor.ai_review.say.theAssistantIsBusyChats"_k, Json{{"aiRunCount", ai_run_count()}}),
-               1);
+        notify(toolui::Text("editor.ai_review.say.theAssistantIsBusyChats"_k, Json{{"aiRunCount", ai_run_count()}}), 1);
         return;
     }
     ai::AiConfig cfg;
@@ -172,7 +171,8 @@ void Editor::ai_review_tick() {
         review = *saved;
         aiReview_.savedIds.push_back(review.id);
     } else {
-        notify(toolui::Text("editor.ai_review.say.theReviewCouldNotBe"_k, Json{{"error", saved.error().to_string()}}), 2);
+        notify(toolui::Text("editor.ai_review.say.theReviewCouldNotBe"_k, Json{{"error", saved.error().to_string()}}),
+               2);
     }
     reports_panel().reviews_changed(saved ? review.id : std::string());
     ChatItem done;
@@ -191,8 +191,10 @@ void Editor::ai_review_tick() {
     const bool writing = !chat_.current().input.empty();
     if (!writing) open_reports("reviews");
     const bool art = aiReview_.kind == "art";
-    notify(writing ? toolui::Text(art ? toolui::TextKey("editor.ai.say.artReadyRead"_k) : toolui::TextKey("editor.ai.say.gameReadyRead"_k))
-                   : toolui::Text(art ? toolui::TextKey("editor.ai.say.artReady"_k) : toolui::TextKey("editor.ai.say.gameReady"_k)),
+    notify(writing ? toolui::Text(art ? toolui::TextKey("editor.ai.say.artReadyRead"_k)
+                                      : toolui::TextKey("editor.ai.say.gameReadyRead"_k))
+                   : toolui::Text(art ? toolui::TextKey("editor.ai.say.artReady"_k)
+                                      : toolui::TextKey("editor.ai.say.gameReady"_k)),
            0);
 }
 

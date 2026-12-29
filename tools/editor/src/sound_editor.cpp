@@ -128,7 +128,8 @@ bool Editor::open_sound_document(const std::string& rel) {
     showSound_ = true;
     open_panel("sound");
     sound_.panel->focus_wave();
-    if (!ok) notify(toolui::Text("editor.sound.say.cannotOpenInTheSound"_k, Json{{"rel", rel}, {"error", m.error()}}), 2);
+    if (!ok)
+        notify(toolui::Text("editor.sound.say.cannotOpenInTheSound"_k, Json{{"rel", rel}, {"error", m.error()}}), 2);
     wake_in(0.0, "sound");
     return ok;
 }
@@ -201,7 +202,10 @@ void Editor::sound_apply_undo(const Json& entry, bool forward) {
     const std::string doc = sound_.model->step_document(id);
     if (!doc.empty() && doc != sound_.model->path()) open_sound_document(doc);
     if (!sound_.model->apply_step(id, forward)) {
-        notify(toolui::Text("editor.sound.say.couldNotTheSoundEdit"_k, Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", sound_.model->status()}}), 2);
+        notify(
+            toolui::Text("editor.sound.say.couldNotTheSoundEdit"_k,
+                         Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", sound_.model->status()}}),
+            2);
         return;
     }
     (forward ? undo_ : redo_).push_back(entry);
