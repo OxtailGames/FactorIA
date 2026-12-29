@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -318,6 +319,22 @@ TEST_CASE("file watcher: a folder named by every notice of a batch is listed onc
     box->give({{"assets/many", false}, {"", true}, {"assets", true}, {"assets/many/1.txt", false}});
     check_seen(*w, {{"assets/many/other.txt", true}});
     CHECK(watch::folder_scans(*w) == again + 3);  // "", assets, assets/many
+}
+
+TEST_CASE("file watcher: a change between an early flush() and the start of the notifications is told") {
+    Tree t;
+    t.write("a.txt", "1");
+    std::promise<void> gate;
+    WatchOptions o;
+    o.root = t.dir;
+    o.pollSeconds = 0.05;  // where there are no notifications, the next walk finds it
+    auto w = watch::start_with(o, nullptr, [ready = gate.get_future().share()] { ready.wait(); });
+    w->flush();                // the first look, while the thread has not begun
+    t.write("late.txt", "1");  // seen by no scan and told by no notification
+    // macOS also tells what happened just before the notifications start: far enough back that it does not.
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    gate.set_value();
+    check_seen(*w, {{"late.txt", true}});
 }
 
 TEST_CASE("file watcher: a root deleted and made again is watched again") {

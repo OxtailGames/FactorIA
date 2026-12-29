@@ -109,7 +109,9 @@ struct Snapshot {
 
 class Watcher final : public FileWatcher {
 public:
-    explicit Watcher(WatchOptions options, std::unique_ptr<watch::Notifier> given = nullptr) : o_(std::move(options)) {
+    explicit Watcher(WatchOptions options, std::unique_ptr<watch::Notifier> given = nullptr,
+                     std::function<void()> begin = {})
+        : o_(std::move(options)), begin_(std::move(begin)) {
         if (o_.baseline) snapshot_.files = *o_.baseline;
         if (given) set_notifier(std::move(given));
     }
@@ -415,12 +417,20 @@ private:
             return false;
         };
         // The notifier starts before the first scan: a change in between is told, not lost.
-        if (mayNotify && !notifier_) try_notifier();
+        if (begin_) begin_();
+        const bool opened = mayNotify && !notifier_ && try_notifier();
         double interval = o_.pollSeconds;
         {
             std::lock_guard<std::mutex> lock(scanMutex_);
             const Clock::time_point began = Clock::now();
+            const bool flushed = started_;
             start_scan_locked();
+            if (flushed && opened) {
+                // A flush() did the first scan before there were notifications: a change in between is told by neither.
+                std::map<std::string, std::int64_t> found;
+                scan_all(found);
+                publish(found);
+            }
             interval = watch::poll_interval(o_.pollSeconds, seconds_between(began, Clock::now()));
         }
         std::vector<watch::Dirty> dirty;
@@ -504,6 +514,7 @@ private:
     }
 
     WatchOptions o_;
+    std::function<void()> begin_;  // tests: what the thread does first
     std::thread thread_;
     std::mutex scanMutex_;  // snapshot_, outside_, started_
     Snapshot snapshot_;
@@ -523,8 +534,9 @@ private:
 
 }  // namespace
 
-std::unique_ptr<FileWatcher> watch::start_with(WatchOptions options, std::unique_ptr<Notifier> notifier) {
-    auto watcher = std::make_unique<Watcher>(std::move(options), std::move(notifier));
+std::unique_ptr<FileWatcher> watch::start_with(WatchOptions options, std::unique_ptr<Notifier> notifier,
+                                               std::function<void()> begin) {
+    auto watcher = std::make_unique<Watcher>(std::move(options), std::move(notifier), std::move(begin));
     watcher->run_thread();
     return watcher;
 }
