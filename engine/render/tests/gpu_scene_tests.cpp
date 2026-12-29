@@ -1215,6 +1215,27 @@ TEST_CASE("gpu scene: a mesh keeps its motion vector when its reflection probes 
     }
 }
 
+TEST_CASE("gpu scene: the motion history does not grow while no camera asks for velocity") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    add_view(w);
+    std::vector<Entity> cubes;
+    for (int i = 0; i < 40; ++i)
+        cubes.push_back(add_mesh(w, "cube", {float(i % 8) * 0.5f - 2, float(i / 8) * 0.5f - 1, 0}, Color::white(), 0.3f));
+    if (!supported(g, w)) return;
+    g.renderer.set_gpu_driven(true);
+    frames(g, w, 3);
+    for (const Entity e : cubes) {
+        w.get<MeshRenderer>(e)->transmission = 0.9f;  // off the path: its history is handed to the CPU path's
+        g.render(w);
+        CHECK(RendererTestAccess::motion_histories(g.renderer) <= 2);
+    }
+    CHECK(g.renderer.stats().gpuInstances == 0);
+}
+
 TEST_CASE("gpu scene: a probe that moves judges again only the records whose pick changed") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
@@ -1273,11 +1294,20 @@ TEST_CASE("gpu scene: another lightmap set is another judgement, wherever the se
     }
     // The path stays on across the changes: the record of the mesh the new set covers must be judged again.
     g.renderer.set_gpu_driven(true);
+    std::uint64_t asked = 0;
     for (int i = 0; i < 6; ++i) {
         CAPTURE(i);
         use(i % 2);
         check_same(cpu[std::size_t(i % 2)], frames(g, w));
         CHECK(g.renderer.stats().gpuInstances == 1);
+        // The judgement is keyed by the set's serial, a count of loads. The pictures alone would not notice a key made
+        // of the set's address unless the allocator happened to hand the same one to the next set.
+        render::GpuScene* scene = RendererTestAccess::gpu_scene(g.renderer);
+        REQUIRE(scene);
+        const std::uint64_t now = scene->lightmaps_asked();
+        CHECK(now > asked);
+        if (asked) CHECK(now - asked < 16);
+        asked = now;
     }
 }
 

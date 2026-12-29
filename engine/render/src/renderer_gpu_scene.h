@@ -226,6 +226,8 @@ public:
     void inherit(Entity e, const Mat4& last);
     // Tests: the records the last build judged again through the scene build.
     std::uint32_t rejudged() const { return rejudged_; }
+    // The serial of the lightmap set the last build asked about (0: none).
+    std::uint64_t lightmaps_asked() const { return needs_.lightmaps; }
     // The meshes of the last build left on the CPU path, by why.
     const std::array<int, std::size_t(GpuStay::Count)>& stayed() const { return stayed_; }
     // The reflection probes of an entity's record (none without a record): what a mesh of the CPU path would hold.

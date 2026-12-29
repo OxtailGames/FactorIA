@@ -356,10 +356,13 @@ const CameraInfo& Renderer::Impl::camera_for(Entity camera, const Vec2* screenPo
 // ---------------------------------------------------------------------------
 namespace {
 
-// The records of render.gpuDriven that left it: the CPU path's history holds them as of their last step.
+// The records of render.gpuDriven that left it: the CPU path's history holds them as of their last step. Only a camera
+// that asks for velocity sweeps the history (fill_prev_models), so the entries of older frames go here too.
 template <class Models>
-void keep_histories(Models& models, const std::vector<render::GpuHistory>& from) {
+void keep_histories(Models& models, const std::vector<render::GpuHistory>& from, std::uint64_t postSerial) {
+    if (from.empty()) return;
     for (const render::GpuHistory& h : from) models[h.entity.bits()] = {h.prev, h.cur, h.step};
+    std::erase_if(models, [&](const auto& kv) { return kv.second.frame + 1 < postSerial; });
 }
 
 }  // namespace
@@ -1226,7 +1229,7 @@ void Renderer::set_gpu_driven(bool on) {
         if (im.gpuDrivenPool) im.assets->set_geometry_pool(true);
     } else if (!on) {
         im.reset_render_scene();
-        keep_histories(im.prevModels, im.gpuScene.hand_over());
+        keep_histories(im.prevModels, im.gpuScene.hand_over(), im.postSerial);
         im.gpuScene.reset(im.gpu);
         if (im.gpuDrivenPool) im.assets->set_geometry_pool(false);
         im.gpuDrivenPool = false;
@@ -2075,6 +2078,9 @@ std::string RendererTestAccess::rt_effect_failure(Renderer& r) {
 int RendererTestAccess::hiz_cameras(Renderer& r) { return r.impl_ ? int(r.impl_->hizCams.size()) : 0; }
 render::Ssgi* RendererTestAccess::ssgi(Renderer& r) { return r.impl_ ? &r.impl_->ssgi : nullptr; }
 render::SoftRays* RendererTestAccess::soft_rays(Renderer& r) { return r.impl_ ? &r.impl_->softRays : nullptr; }
+std::size_t RendererTestAccess::motion_histories(Renderer& r) {
+    return r.impl_ ? r.impl_->prevModels.size() : 0;
+}
 std::size_t RendererTestAccess::ray_records(Renderer& r) {
     return r.impl_ ? r.impl_->rayRecords.records.size() : 0;
 }
@@ -3068,7 +3074,7 @@ void Renderer::Impl::render(World& world, float dt) {
         if (gpuDriven && !off && !gpuScene.prepare(gpu)) off = "the culling shader or a buffer could not be made";
         const bool gpuScene3d = gpuDriven && !off;
         if (!gpuScene3d && !gpuScene.empty()) {
-            keep_histories(prevModels, gpuScene.hand_over());
+            keep_histories(prevModels, gpuScene.hand_over(), postSerial);
             gpuScene.reset(gpu);
         }
         if (gpuDriven && off) stats.gpuOff = off;
@@ -3090,7 +3096,7 @@ void Renderer::Impl::render(World& world, float dt) {
         }
         if (gpuScene3d) {
             // A mesh that changed path keeps its motion history: the records that went back first, then the new ones.
-            keep_histories(prevModels, gpuScene.left());
+            keep_histories(prevModels, gpuScene.left(), postSerial);
             for (const Entity e : gpuScene.joined())
                 if (const auto it = prevModels.find(e.bits());
                     it != prevModels.end() && it->second.frame == postSerial)  // drawn in the frame before
