@@ -27,9 +27,6 @@
 
 namespace fa::editor {
 
-// What the panel asks of the editor.
-Json music_panel_strings();  // the texts of the panel (music_strings.cpp)
-
 struct MusicHost {
     MusicModel* model = nullptr;
     MusicPreview* preview = nullptr;

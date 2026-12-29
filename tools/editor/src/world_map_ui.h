@@ -27,9 +27,6 @@ inline constexpr double kWorldMapPaintKept = 3.0;
 // The questions the section asks before it acts.
 enum class WorldMapAsk { None, Build, DiscardOpen, Generate };
 
-// The text keys of the section ("editor.worldmap.*"), English.
-const Json& world_map_strings();
-
 struct WorldMapUi {
     // ---- the map
     std::string path;                      // the project path typed in the Open field

@@ -7,7 +7,7 @@
 #include "fa/scene/follow_camera.h"
 #include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/menus.h"
-#include "frame_strings.h"
+#include "editor_strings.h"
 
 namespace fa::editor {
 
@@ -46,7 +46,7 @@ const std::vector<menus::Item>& Editor::view_items() {
     viewItems_.clear();
 
     toolui::Strings own;  // without a frame (the unit tests): the same words
-    if (!shell_) (void)own.add("en", frame_strings(), "tools/editor/src/frame_strings.cpp");
+    if (!shell_) add_editor_strings(own);
     toolui::Strings& words = shell_ ? shell_->strings() : own;
     const auto say = [&words](toolui::TextKey text) { return std::string(words.resolve(text)); };
     const auto item = [this](const char* id, std::string label, std::function<void()> run, std::string at) {

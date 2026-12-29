@@ -36,9 +36,6 @@ struct LocalizationSettings;
 
 namespace fa::editor {
 
-// The strings of the panel ("editor.dialogue.*"), merged into the English table.
-Json dialogue_panel_strings();
-
 // Which view of the document the panel shows.
 enum class DialogueView { Text, Graph, Split };
 

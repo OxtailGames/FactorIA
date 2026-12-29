@@ -24,9 +24,6 @@
 
 namespace fa::editor {
 
-// The strings of the panel ("editor.table.*"), merged into the English table.
-Json table_panel_strings();
-
 // What one edit answered.
 struct TableEditResult {
     bool ok = false;

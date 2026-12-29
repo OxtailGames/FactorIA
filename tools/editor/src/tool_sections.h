@@ -45,9 +45,6 @@ struct ToolSectionEntry {
     toolui::Icon icon;
 };
 const std::array<ToolSectionEntry, kToolKinds>& tool_section_entries();
-// The strings of the sections.
-const Json& tool_section_strings();
-
 // The tileset image, the layers' albedos and single tiles as they are drawn, read off the main thread.
 class ToolPictures {
 public:

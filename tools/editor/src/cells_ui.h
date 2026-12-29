@@ -58,7 +58,4 @@ struct CellsUi {
     CellsModel model;
 };
 
-// The strings of the section.
-const Json& cells_strings();
-
 }  // namespace fa::editor

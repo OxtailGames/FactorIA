@@ -36,7 +36,4 @@ struct PostFxUi {
     std::size_t noteKey = 0;              // of the passes the renderer's verdict was last looked for
 };
 
-// The strings of the section.
-const Json& postfx_strings();
-
 }  // namespace fa::editor

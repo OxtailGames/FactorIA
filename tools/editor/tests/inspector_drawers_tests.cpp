@@ -8,7 +8,7 @@
 #include "fa/toolui/registry.h"
 #include "fa/toolui/theme.h"
 #include "fa/toolui/tree.h"
-#include "frame_strings.h"
+#include "editor_strings.h"
 #include "inspector_drawers.h"
 
 using namespace fa;
@@ -85,7 +85,7 @@ struct Draw {
     double now = 0.0;
 
     Draw(const char* component, const char* name, Json v) : value(std::move(v)) {
-        REQUIRE(strings.add("en", frame_strings(), "frame_strings.cpp"));
+        fa::editor::add_editor_strings(strings);
         add_builtin_drawers(drawers);
         type = TypeRegistry::global().find(component);
         REQUIRE(type);

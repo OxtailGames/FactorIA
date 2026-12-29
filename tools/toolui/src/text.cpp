@@ -70,51 +70,106 @@ Strings::Strings()
     : markMissing_(true)
 #endif
 {
-    i18n_.configure("en", {"en", "es"});
+    i18n_.configure("en", {"en"});
     for (const auto& file : toolui_strings::files()) {
         const std::string_view path = file.path;  // "en.json"
-        const std::string language(path.substr(0, path.find('.')));
-        const Json table = parse_json_lenient(file.data);
         // The embedded tables are checked by the tests; a broken one leaves its keys unknown.
-        (void)add(language, table, path);
+        (void)add_file(path.substr(0, path.find('.')), file.data, path);
     }
     generation_ = 0;
 }
 
-const std::vector<std::string>& Strings::languages() {
-    static const std::vector<std::string> kLanguages{"en", "es", "pseudo"};
-    return kLanguages;
+void Strings::know(std::string_view code) {
+    if (code == "en" || std::find(languages_.begin(), languages_.end(), code) != languages_.end()) return;
+    // Between "en", which is first, and "pseudo", which is last.
+    const auto at = std::upper_bound(languages_.begin() + 1, languages_.end() - 1, code);
+    languages_.insert(at, std::string(code));
 }
 
 Result<void> Strings::add(std::string_view code, const Json& table, std::string_view file) {
-    if (code != "en" && code != "es")
-        return make_error("No string table for the language '" + std::string(code) + "' (" + std::string(file) + ").",
-                          "The tools' own tables are \"en\" and \"es\".");
+    if (!is_language_tag(code))
+        return make_error("'" + std::string(code) + "' is not a language tag (" + std::string(file) + ").",
+                          "Name the table's language as BCP 47 does: \"en\", \"es\", \"pt-BR\".");
     Result<StringTable> parsed = parse_string_table(table, code, file);
     if (!parsed) return parsed.error();
-    StringTable merged;
-    if (const auto found = tables_.find(code); found != tables_.end()) merged = found->second;
-    merged.language = std::string(code);
-    merged.file = std::string(file);
-    for (auto& [key, entry] : parsed->entries) {
-        if (!merged.entries.emplace(key, std::move(entry)).second)
-            return make_error(std::string(file) + ": the key '" + key + "' is already in the " + std::string(code) +
-                                  " table.",
-                              "Give the entry a key of its own.");
-    }
-    if (const Result<void> added = i18n_.add_table(merged); !added) return added.error();
-    tables_[merged.language] = std::move(merged);
+    if (const Result<void> merged = i18n_.merge_table(std::move(*parsed)); !merged) return merged.error();
+    know(code);
     ++generation_;
     return {};
 }
 
+Result<void> Strings::add_file(std::string_view code, std::string_view data, std::string_view file) {
+    if (!is_language_tag(code))
+        return make_error("'" + std::string(code) + "' is not a language tag (" + std::string(file) + ").",
+                          "Name the table's language as BCP 47 does: \"en\", \"es\", \"pt-BR\".");
+    know(code);
+    if (code != "en" && code != language_) {
+        waiting_[std::string(code)].push_back(File{data, std::string(file)});
+        return {};
+    }
+    return add(code, parse_json_lenient(data), file);
+}
+
+Result<void> Strings::read(std::string_view code) {
+    const auto found = waiting_.find(code);
+    if (found == waiting_.end()) return {};
+    // All of them are read before any is kept: a broken one changes nothing.
+    StringTable all;
+    all.language = std::string(code);
+    for (const File& file : found->second) {
+        Result<StringTable> parsed = parse_string_table(parse_json_lenient(file.data), code, file.file);
+        if (!parsed) return parsed.error();
+        all.file = file.file;
+        if (all.name.empty()) all.name = std::move(parsed->name);
+        for (auto& [key, entry] : parsed->entries)
+            if (!all.entries.emplace(key, std::move(entry)).second)
+                return make_error(file.file + ": the key '" + key + "' is already in the " + std::string(code) +
+                                      " table.",
+                                  "Give the entry a key of its own.");
+    }
+    if (const Result<void> merged = i18n_.merge_table(std::move(all)); !merged) return merged.error();
+    waiting_.erase(found);
+    return {};
+}
+
+std::string Strings::language_name(std::string_view code) const {
+    if (const StringTable* table = i18n_.table(code); table && !table->name.empty()) return table->name;
+    if (const auto found = waiting_.find(code); found != waiting_.end()) {
+        // Only the value of "$name" is parsed, not the table.
+        for (const File& file : found->second) {
+            const std::size_t at = file.data.find("\"$name\"");
+            if (at == std::string_view::npos) continue;
+            const std::size_t from = file.data.find('"', at + 7);
+            if (from == std::string_view::npos) continue;
+            std::size_t to = from + 1;
+            while (to < file.data.size() && file.data[to] != '"') to += file.data[to] == '\\' ? 2 : 1;
+            if (to >= file.data.size()) continue;
+            const Json name = parse_json_lenient(file.data.substr(from, to - from + 1));
+            if (name.is_string()) return valid_utf8(name.get<std::string>());
+        }
+    }
+    return std::string(code);
+}
+
+std::string Strings::best_language(const std::vector<std::string>& systemLanguages) const {
+    std::vector<std::string> real(languages_.begin(), languages_.end() - 1);
+    const std::string best = best_language_match(systemLanguages, real);
+    return best.empty() ? "en" : best;
+}
+
 Result<void> Strings::set_language(std::string_view code) {
-    if (std::find(languages().begin(), languages().end(), code) == languages().end())
-        return make_error("The tools have no language '" + std::string(code) + "'. " + did_you_mean(code, languages()),
-                          "Use \"en\", \"es\" or \"pseudo\".");
+    if (std::find(languages_.begin(), languages_.end(), code) == languages_.end()) {
+        std::string there;
+        for (const std::string& one : languages_) there += (there.empty() ? "\"" : ", \"") + one + "\"";
+        return make_error("The tools have no language '" + std::string(code) + "'. " + did_you_mean(code, languages_),
+                          "Use one of " + there + ".");
+    }
     if (code == language_) return {};
+    if (code != "pseudo")
+        if (const Result<void> read_ = read(code); !read_) return read_.error();
+    if (const Result<std::string> set = i18n_.set_language(code == "pseudo" ? std::string_view("en") : code); !set)
+        return set.error();
     language_ = std::string(code);
-    if (const Result<std::string> set = i18n_.set_language(language_ == "es" ? "es" : "en"); !set) return set.error();
     ++generation_;
     return {};
 }
@@ -156,19 +211,46 @@ void Strings::resolve_into(const Text& text, std::string& out) const {
         out = resolve(text);
 }
 
-bool Strings::has(std::string_view key) const {
-    const auto en = tables_.find("en");
-    return en != tables_.end() && en->second.entries.count(std::string(key)) != 0;
+std::string Strings::resolve_english(const Text& text) const {
+    if (text.kind() == Text::Kind::Key) {
+        const StringTable* en = i18n_.table("en");
+        if (!en) return text.value();
+        const auto it = en->entries.find(text.value());
+        if (it == en->entries.end()) return text.value();
+        return valid_utf8(format_message(it->second.fallback_text(), text.extra(), nullptr, "en"));
+    }
+    if (text.kind() == Text::Kind::Localized) {
+        const Json& texts = text.extra();
+        if (!texts.is_object()) return {};
+        const auto it = texts.find("en");
+        return it != texts.end() && it->is_string() ? valid_utf8(it->get<std::string>()) : std::string();
+    }
+    return text.empty() ? std::string() : valid_utf8(text.value());
 }
 
-std::vector<std::string> Strings::keys(std::string_view code) const {
+std::string Strings::translation_or(std::string_view key, std::string_view english) const {
+    if (language_ == "pseudo") return pseudo_localize(valid_utf8(std::string(english)));
+    if (language_ != "en")
+        if (const StringTable* table = i18n_.table(language_))
+            if (const auto it = table->entries.find(std::string(key)); it != table->entries.end())
+                return valid_utf8(std::string(it->second.fallback_text()));
+    return valid_utf8(std::string(english));
+}
+
+bool Strings::has(std::string_view key) const {
+    const StringTable* en = i18n_.table("en");
+    return en && en->entries.count(std::string(key)) != 0;
+}
+
+std::vector<std::string> Strings::keys(std::string_view code) {
     std::vector<std::string> out;
-    if (const auto table = tables_.find(code); table != tables_.end())
-        for (const auto& entry : table->second.entries) out.push_back(entry.first);
+    (void)read(code);
+    if (const StringTable* table = i18n_.table(code))
+        for (const auto& entry : table->entries) out.push_back(entry.first);
     return out;
 }
 
-std::vector<std::string> Strings::missing_keys(std::string_view code) const {
+std::vector<std::string> Strings::missing_keys(std::string_view code) {
     std::vector<std::string> out;
     const std::vector<std::string> own = keys(code);
     for (const std::string& key : keys("en"))

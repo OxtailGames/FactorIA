@@ -44,8 +44,6 @@ const SettingsPage* settings_page(std::string_view id);
 const SettingsRow* settings_row(std::string_view id);
 // The row whose value decides whether `row` is on its page, "" when it always is.
 std::string_view settings_shown_by(std::string_view row);
-// The words of the pages and their rows ("editor.settings.*").
-Json settings_strings();
 // The rows that have every word of `query` in their name, doc, key, page or old window; those found by name first.
 std::vector<const SettingsRow*> settings_search(const toolui::Strings& strings, std::string_view query);
 

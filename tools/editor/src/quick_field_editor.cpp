@@ -8,7 +8,6 @@
 #include "project_windows.h"
 #include "fa/core/fs.h"
 #include "fa/runtime/project.h"
-#include "frame_strings.h"
 #include "level_sections.h"
 #include "project_windows.h"
 #include "tool_sections.h"

@@ -569,6 +569,31 @@ Result<void> I18n::add_table(StringTable table) {
     return {};
 }
 
+Result<void> I18n::merge_table(StringTable table) {
+    if (std::find(languages_.begin(), languages_.end(), table.language) == languages_.end()) {
+        if (!is_language_tag(table.language))
+            return make_error("Cannot add a table for '" + table.language + "': it is not a language tag.",
+                              "Use a BCP 47 tag such as \"en\", \"es\" or \"pt-BR\".");
+    }
+    const auto had = tables_.find(table.language);
+    if (had != tables_.end())
+        for (const auto& [key, entry] : table.entries)
+            if (had->second.entries.count(key) != 0)
+                return make_error(table.file + ": the key '" + key + "' is already in the " + table.language + " table.",
+                                  "Give the entry a key of its own.");
+    if (std::find(languages_.begin(), languages_.end(), table.language) == languages_.end())
+        languages_.push_back(table.language);
+    if (had == tables_.end()) {
+        const std::string language = table.language;
+        tables_.emplace(language, std::move(table));
+        rebuild_chain();
+    } else {
+        had->second.entries.merge(table.entries);
+        if (had->second.name.empty()) had->second.name = std::move(table.name);
+    }
+    return {};
+}
+
 Result<std::string> I18n::resolve_language(std::string_view requested) const {
     if (!enabled())
         return make_error(

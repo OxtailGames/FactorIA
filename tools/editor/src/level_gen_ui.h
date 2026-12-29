@@ -54,7 +54,4 @@ struct LevelGenUi {
     LevelGenPicture picture;
 };
 
-// The strings of the section.
-const Json& level_gen_strings();
-
 }  // namespace fa::editor

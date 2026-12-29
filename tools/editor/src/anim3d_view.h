@@ -25,8 +25,6 @@ namespace fa::editor {
 
 class Editor;
 
-Json anim3d_panel_strings();  // the texts of the view (anim3d_strings.cpp)
-
 class Anim3DView final : public SheetHost {
 public:
     explicit Anim3DView(Editor& ed);

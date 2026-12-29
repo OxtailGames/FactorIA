@@ -22,8 +22,6 @@
 
 namespace fa::editor {
 
-Json particle_panel_strings();  // the texts of the panel (particle_strings.cpp)
-
 // How the preview plays and is looked at, and which part is edited. The editor keeps it; the panel changes it.
 struct ParticlePlayback {
     bool playing = true;     // the preview advances with the clock

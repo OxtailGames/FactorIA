@@ -43,63 +43,6 @@ Color state_color(const CellRow& r, int alpha) {
 
 }  // namespace
 
-const Json& cells_strings() {
-    static const Json table = Json::parse(R"json({"editor": {"cells": {
-        "about": "Edit a streamed world cell by cell and save each one to its own file. Edit mode only",
-        "playing": "The game is running: it streams the cells by distance. Stop it to edit cells (the ones you had loaded come back).",
-        "indexError": "The streamed world's index cannot be read: {error}",
-        "none": "This scene has no StreamedWorld. Add one (its `world` names a *.world.json) or cut a scene into cells with world.split_cells (docs/BIG_WORLDS_STREAMING.md, \"Editing a streamed world\").",
-        "noneRereadTip": "Look for the scene's StreamedWorld and read its index again.",
-        "header": "{path}: {dimension}, cells of {size} m, {count} in the index.",
-        "dim2": "2D (cells on x and y)",
-        "dim3": "3D (cells on x and z)",
-        "counts": "Nothing streams here: only the cells you load are in the scene. {loaded} loaded, {dirty} with unsaved changes.",
-        "countsTip": "Edit mode never loads a cell by distance. Play streams them as the game does and Stop puts the ones you loaded back.",
-        "radius": "Cells out",
-        "radiusTip": "How far around the camera 'Load around the view' goes, in cells (0 = the cell under the camera). The editor loads at most 64 cells at a time and 256 in all.",
-        "around": "Load around the view",
-        "aroundTip": "Load, as editable entities, the cells whose area is within that many cells of the camera, nearest first.",
-        "follow": "Follow the view",
-        "followTip": "While the free camera is on, load around it each time it stops. Cells stay loaded until you unload them.",
-        "unloadClean": "Unload clean",
-        "unloadCleanTip": "Unload every loaded cell that has no unsaved changes. The ones with changes stay.",
-        "save": "Save cells",
-        "saveTip": "Write each cell with unsaved changes to its own file (and the index when a cell was added or its height bounds grew). An entity whose position is now in another cell moves to that cell's file. Save in the toolbar does this too.",
-        "saveClean": "No cell has unsaved changes.",
-        "grid": "Show the grid",
-        "gridTip": "Draw the cells in the viewport while this section is in sight: green loaded, orange with unsaved changes, grey not loaded.",
-        "reread": "Read the index again",
-        "rereadTip": "Read the index file again (a tool such as world.split_cells changed it). Loaded cells stay loaded.",
-        "indexChanged": "The index has changes that are not written yet.",
-        "list": "Cells",
-        "listTip": "Enter or a double click loads a cell, or selects the root of a loaded one. Delete unloads it.",
-        "empty": "The index lists no cell.",
-        "noView": "There is no camera to take the view from.",
-        "colCell": "Cell",
-        "colState": "State",
-        "colDistance": "Distance",
-        "distance": "{m} m",
-        "unsaved": "unsaved",
-        "unsavedNew": "unsaved (new)",
-        "rootGone": " (root deleted: Save writes it empty)",
-        "loaded": {"one": "loaded, {count} entity", "other": "loaded, {count} entities"},
-        "notLoaded": "not loaded",
-        "load": "Load",
-        "loadTip": "Load this cell as editable entities under its root entity.",
-        "unload": "Unload",
-        "unloadTip": "Remove this cell's entities from the scene. A cell with unsaved changes asks first.",
-        "select": "Select",
-        "selectTip": "Select this cell's root entity: the Hierarchy and the Inspector show it, and the grid marks it.",
-        "selectGone": "The root entity of this cell was deleted, so there is nothing to select. Undo brings it back; Save writes the cell empty.",
-        "askTitle": "Unsaved cell",
-        "askMessage": "Cell {i},{j} has unsaved changes.",
-        "askSave": "Save and unload",
-        "askDiscard": "Discard changes and unload",
-        "askCancel": "Cancel"
-    }}})json");
-    return table;
-}
-
 std::string CellsModel::state_text(const CellRow& r) const {
     if (!strings) return {};
     if (r.dirty) {

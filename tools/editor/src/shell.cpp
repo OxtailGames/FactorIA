@@ -1,5 +1,5 @@
 #include "shell.h"
-#include "app_strings.h"
+#include "editor_strings.h"
 #include "anim3d_view.h"
 #include "anim_clips_panel.h"
 #include "anim_graph_panel.h"
@@ -31,11 +31,6 @@
 #include "fa/render/text_layout.h"
 #include "fa/toolui/paint.h"
 #include "fa/toolui/widgets/dock.h"
-#include "frame_strings.h"
-#include "image_strings.h"
-#include "material_graph_strings.h"
-#include "modeler_strings.h"
-#include "vector_strings.h"
 
 namespace fa::editor {
 
@@ -112,13 +107,6 @@ constexpr PanelAbout kAbout[kShellPanels] = {
 
 }  // namespace
 
-Json frame_panel_strings(bool tips) {
-    Json out = Json::object();
-    for (std::size_t i = 0; i < kShellPanels; ++i)
-        out[shell_panels()[i].id] = tips ? kAbout[i].tip : shell_panels()[i].name;
-    return out;
-}
-
 const std::array<ShellPanel, kShellPanels>& shell_panels() {
     constexpr DockPlace kLeft = DockPlace::Left, kRight = DockPlace::Right, kLower = DockPlace::RightLower,
                         kBottom = DockPlace::Bottom, kBeside = DockPlace::BesideCentre,
@@ -180,64 +168,7 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     toolui::InputSettings input = ui_.input_settings();
     input.pressTakesKeyboard = false;  // a key is the panels' or the game's, however the mouse was used on the frame
     ui_.set_input_settings(input);
-    if (auto r = strings_.add("en", devices_panel_strings(), "tools/editor/src/devices_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", export_panel_strings(), "tools/editor/src/export_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", frame_strings(), "tools/editor/src/frame_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", image_strings(), "tools/editor/src/image_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", material_graph_strings(), "tools/editor/src/material_graph_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", model_panel_strings(), "tools/editor/src/modeler_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", vector_strings(), "tools/editor/src/vector_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", sound_panel_strings(), "tools/editor/src/sound_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", anim_panel_strings(), "tools/editor/src/anim_strings.cpp"); !r)
-        FA_ERROR("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", anim3d_panel_strings(), "tools/editor/src/anim3d_strings.cpp"); !r)
-        FA_ERROR("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", anim_graph_strings(), "tools/editor/src/anim_graph_strings.cpp"); !r)
-        FA_ERROR("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", music_panel_strings(), "tools/editor/src/music_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", voxel_panel_strings(), "tools/editor/src/voxel_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", tool_section_strings(), "tools/editor/src/tool_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", level_section_strings(), "tools/editor/src/level_sections.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", postfx_strings(), "tools/editor/src/postfx_panel.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", level_gen_strings(), "tools/editor/src/level_gen_panel.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", cells_strings(), "tools/editor/src/cells_panel.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", world_map_strings(), "tools/editor/src/world_map_section.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", level_panel_strings(), "tools/editor/src/level_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", particle_panel_strings(), "tools/editor/src/particle_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", table_panel_strings(), "tools/editor/src/table_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", help_panel_strings(), "tools/editor/src/help_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", app_dialog_strings(), "tools/editor/src/app_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", timeline_panel_strings(), "tools/editor/src/timeline_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", dialogue_panel_strings(), "tools/editor/src/dialogue_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", settings_strings(), "tools/editor/src/settings_catalog.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", perf_strings(), "tools/editor/src/perf_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
-    if (auto r = strings_.add("en", reports_strings(), "tools/editor/src/reports_strings.cpp"); !r)
-        FA_WARN("editor", "{}", r.error().to_string());
+    add_editor_strings(strings_);
     const auto& panels = shell_panels();
     for (std::size_t i = 0; i < kShellPanels; ++i) {
         toolui::PanelDef def;

@@ -25,8 +25,6 @@ namespace menus = toolui::menus;
 // What a panel tells the autotest: the name of a control and the node that draws it.
 using AnimNodes = std::vector<std::pair<std::string, std::string>>;
 
-Json anim_panel_strings();  // the texts of the panel (anim_strings.cpp)
-
 class AnimClipsPanel final : public SheetHost {
 public:
     explicit AnimClipsPanel(Editor& ed);

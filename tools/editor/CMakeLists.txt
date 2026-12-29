@@ -19,6 +19,13 @@ if(WIN32)
     target_link_libraries(fa_editor PRIVATE ole32 shell32 uuid)  # folder_picker.cpp: IFileOpenDialog
 endif()
 
+# The editor's texts, one folder per language (docs/design/TOOLUI.md, "Texts"); header "editor_strings_files.h",
+# namespace fa_editor_strings.
+file(GLOB editor_string_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/strings/*/*.json)
+fa_embed_files(fa_editor fa_editor_strings editor_strings_files
+    FILES ${editor_string_files}
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}/strings)
+
 # The editor UI font (DejaVu Sans) is embedded; header "editor_fonts.h", namespace fa_editor_fonts.
 fa_embed_files(fa_editor fa_editor_fonts editor_fonts
     FILES ${FA_ROOT}/engine/render/assets/fonts/DejaVuSans.ttf

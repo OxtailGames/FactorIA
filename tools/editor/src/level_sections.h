@@ -29,8 +29,6 @@ struct LevelSectionEntry {
 };
 
 const std::array<LevelSectionEntry, 6>& level_section_entries();
-const Json& level_section_strings();
-
 // What the two sections keep between builds.
 // The level's own row of the Hierarchy: the scene's name, with " *" while it has unsaved changes. `down`: the Down arrow
 // was pressed with the keyboard on it (the host moves to its first entity).

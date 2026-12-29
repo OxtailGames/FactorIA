@@ -18,8 +18,6 @@
 
 namespace fa::editor {
 
-Json devices_panel_strings();  // the texts of the panel (devices_strings.cpp)
-
 enum class DevicesAct : std::uint8_t {
     None,
     LiveToggle,

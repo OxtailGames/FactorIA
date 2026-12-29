@@ -26,8 +26,6 @@
 
 namespace fa::editor {
 
-const Json& reports_strings();
-
 struct ReportsHost {
     std::filesystem::path sessions;  // <project>/.factoria/sessions; empty: no project is open
     std::string project;             // the project's folder, where the reviews are

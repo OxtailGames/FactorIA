@@ -22,9 +22,6 @@
 
 namespace fa::editor {
 
-// The strings of the panel ("editor.timeline.*"), merged into the English table.
-Json timeline_panel_strings();
-
 // The channels of a property track as curves over time: what the curve view of the panel reads. A gesture edits a copy
 // of the keys (begin, apply) and take() gives them back to be written; the document is not touched before that.
 class CutsceneCurves final : public toolui::CurveModel {

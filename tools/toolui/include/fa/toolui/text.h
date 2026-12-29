@@ -72,18 +72,28 @@ private:
 
 inline Text literal_text(std::string text) { return Text::literal(std::move(text)); }
 
-// The string tables and the language in use. One for the whole tool; windows hold a reference to it.
+// The string tables and the language in use. One for the whole tool; windows hold a reference to it. The languages are
+// those that have a table: the toolkit's own (strings/<language>.json) and what the host adds, so another language is
+// more files and no code. Only English and the language in use are read and parsed.
 class Strings {
 public:
     Strings();  // the toolkit's own tables, language "en"
 
     // Adds the entries of a table (the format of fa::I18n: nested objects become dotted keys) to those of the language
-    // ("en" or "es"). A key that exists already, or an error of the table, changes nothing.
+    // (a BCP 47 tag). A key that exists already, or an error of the table, changes nothing.
     Result<void> add(std::string_view code, const Json& table, std::string_view file);
+    // The same from the text of a table, which is parsed at once for English and the language in use and else when the
+    // language is first chosen. `data` must live as long as this does (an embedded file).
+    Result<void> add_file(std::string_view code, std::string_view data, std::string_view file);
 
-    static const std::vector<std::string>& languages();  // "en", "es", "pseudo"
+    // "en", the other languages that have a table, in order of their codes, and "pseudo".
+    const std::vector<std::string>& languages() const { return languages_; }
+    // The language's own name (the "$name" of one of its tables), else its code. Reads no table.
+    std::string language_name(std::string_view code) const;
+    // The language there is that fits the system's list best ("es" for "es-MX"), else "en". Never "pseudo".
+    std::string best_language(const std::vector<std::string>& systemLanguages) const;
     // "pseudo" shows the English texts half as long again, in [ ]: a layout that breaks with it will break with a
-    // long translation. An unknown language is an error and changes nothing.
+    // long translation. An unknown language, or one whose tables are broken, is an error and changes nothing.
     Result<void> set_language(std::string_view code);
     const std::string& language() const { return language_; }
     // Grows with every change that needs a redraw.
@@ -93,10 +103,15 @@ public:
     std::string resolve(const Text& text) const;
     // The same into `out`, which keeps its buffer when the text is a literal or empty.
     void resolve_into(const Text& text, std::string& out) const;
-    bool has(std::string_view key) const;                        // the English table has it
-    std::vector<std::string> keys(std::string_view code) const;  // sorted
+    // What it says in English, whatever the language in use: a search finds by both.
+    std::string resolve_english(const Text& text) const;
+    // The text of `key` in the language in use, and `english` when the language has none (or is English, or pseudo,
+    // which marks `english` like any other text). For explanations whose English is in the code (doc strings).
+    std::string translation_or(std::string_view key, std::string_view english) const;
+    bool has(std::string_view key) const;  // the English table has it
+    std::vector<std::string> keys(std::string_view code);  // sorted; reads the language's tables
     // The English keys the language `code` has no text for.
-    std::vector<std::string> missing_keys(std::string_view code) const;
+    std::vector<std::string> missing_keys(std::string_view code);
     // Keys that were asked for and that no table has, sorted.
     std::vector<std::string> unknown_keys() const { return {unknown_.begin(), unknown_.end()}; }
     void set_mark_missing(bool on) { markMissing_ = on; }
@@ -105,8 +120,16 @@ public:
     static std::string pseudo_localize(std::string_view text);
 
 private:
+    struct File {
+        std::string_view data;
+        std::string file;
+    };
+    void know(std::string_view code);
+    Result<void> read(std::string_view code);  // the tables of the language that wait
+
     fa::I18n i18n_;
-    std::map<std::string, StringTable, std::less<>> tables_;
+    std::map<std::string, std::vector<File>, std::less<>> waiting_;  // by language: not parsed yet
+    std::vector<std::string> languages_{"en", "pseudo"};
     std::string language_ = "en";
     mutable std::set<std::string> unknown_;
     bool markMissing_;

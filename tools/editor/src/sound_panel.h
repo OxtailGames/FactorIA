@@ -24,9 +24,6 @@
 
 namespace fa::editor {
 
-// The strings of the panel ("editor.sound.*"), merged into the English table.
-Json sound_panel_strings();
-
 struct SoundHost {
     SoundModel* model = nullptr;  // null until a sound was opened
     SoundPlayer* player = nullptr;
