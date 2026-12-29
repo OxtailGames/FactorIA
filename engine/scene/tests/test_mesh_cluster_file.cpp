@@ -123,6 +123,23 @@ void check_round_trip(const Built& b) {
             REQUIRE(got.tangent == want.tangent);
             REQUIRE(got.color == want.color);
             REQUIRE(got.color1 == want.color1);  // the wind moves a border vertex the same from both sides
+            REQUIRE(got.joints == want.joints);  // and so do the joints
+            REQUIRE(got.weights == want.weights);
+            // A cluster's bound in a pose is made of its joints: none may be missing from its list.
+            if ((b.attributes & kHasSkin) == 0) continue;
+            const ClusterBones& bones = info->bones[id];
+            if (bones.count == kWholeMeshBound) continue;
+            const auto listed = [&](std::uint16_t joint) {
+                return std::find(bones.bones.begin(), bones.bones.begin() + bones.count, joint) !=
+                       bones.bones.begin() + bones.count;
+            };
+            bool moved = false;
+            for (std::size_t k = 0; k < 4; ++k)
+                if (want.weights[k] != 0) {
+                    moved = true;
+                    REQUIRE(listed(want.joints[k]));
+                }
+            if (!moved) REQUIRE(listed(kNoJoint));
             for (std::size_t k = 0; k < 2; ++k) {
                 REQUIRE(std::abs(std::int64_t(got.uv0[k]) - want.uv0[k]) <= uvError);
                 if (uvError == 0) REQUIRE(got.uv1[k] == want.uv1[k]);
@@ -183,6 +200,52 @@ TEST_CASE("mesh cluster file: the wind weights go through the pages") {
     const Built b = built_of(s);
     CHECK((b.attributes & kHasColors1) != 0);
     check_round_trip(b);
+}
+
+TEST_CASE("mesh cluster file: the joints and weights of a skin go through the pages") {
+    const Built two = built_of(arm(120, 48));
+    check_round_trip(two);
+    auto info = info_of(file_of(two));
+    REQUIRE(info.ok());
+    CHECK(info->joints == 2);
+    CHECK(info->bones.size() == two.clusters.size());
+
+    // Forty joints in rows along a sheet, and a strip that none of them moves: a cluster of the coarse levels follows more
+    // than a list holds.
+    Source many = sheet(90);
+    many.jointCount = 40;
+    for (const Vec3& p : many.positions) {
+        const auto joint = std::uint16_t(std::min(39.0f, std::floor(p.z * 4.4f)));
+        many.joints.push_back({joint, 0, 0, 0});
+        many.weights.push_back({p.x < 0.5f ? std::uint16_t(0) : std::uint16_t(65535), 0, 0, 0});
+    }
+    const Built b = built_of(many);
+    check_round_trip(b);
+    info = info_of(file_of(b));
+    REQUIRE(info.ok());
+    std::size_t listed = 0, whole = 0, rest = 0;
+    for (const ClusterBones& bones : info->bones) {
+        if (bones.count == kWholeMeshBound) {
+            ++whole;
+            continue;
+        }
+        ++listed;
+        if (std::find(bones.bones.begin(), bones.bones.begin() + bones.count, kNoJoint) !=
+            bones.bones.begin() + bones.count)
+            ++rest;
+    }
+    CHECK(listed > 0);
+    CHECK(whole > 0);
+    CHECK(rest > 0);
+
+    // A list that names a joint past the skin's is refused.
+    Built wrong = two;
+    wrong.joints = 1;
+    const auto refused = info_of(file_of(wrong));
+    REQUIRE_FALSE(refused.ok());
+    CHECK(refused.error().message.find("joints of cluster") != std::string::npos);
+    wrong.joints = 0;
+    CHECK_FALSE(info_of(file_of(wrong)).ok());
 }
 
 TEST_CASE("mesh cluster file: a mesh of many pages keeps its groups whole") {

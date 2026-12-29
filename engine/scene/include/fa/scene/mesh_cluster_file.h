@@ -39,6 +39,18 @@ struct ClusterSlot {
     std::uint16_t index = 0;  // within the page
 };
 
+// The joints a skinned cluster follows, for its bound in a pose: the file lists up to kMaxClusterBones.
+inline constexpr std::uint32_t kMaxClusterBones = 14;
+// As ClusterBones::count: the cluster follows more joints than the list holds, so its bound is the whole mesh's.
+inline constexpr std::uint16_t kWholeMeshBound = 0xFFFF;
+// As an entry of ClusterBones::bones: the cluster has vertices that no joint moves.
+inline constexpr std::uint16_t kNoJoint = 0xFFFF;
+
+struct ClusterBones {
+    std::uint16_t count = 0;                             // of `bones`, or kWholeMeshBound
+    std::array<std::uint16_t, kMaxClusterBones> bones{};  // ascending; 0 past count
+};
+
 // Everything but the clusters' data. clusters[i] has its part, links, bounds and counts; its first* fields are 0.
 struct FileInfo {
     Quantisation grid;
@@ -48,6 +60,8 @@ struct FileInfo {
     std::vector<Group> groups;
     std::vector<Cluster> clusters;
     std::vector<ClusterSlot> slots;  // one per cluster
+    std::uint32_t joints = 0;        // of a skinned mesh (kHasSkin)
+    std::vector<ClusterBones> bones;  // one per cluster of a skinned mesh, else empty
     std::vector<PageInfo> pages;
     std::uint32_t residentPages = 0;  // the first pages, which hold every root
     std::uint32_t levels = 0;
@@ -86,6 +100,7 @@ struct DecodedCluster {
     std::vector<Vec4> tangents;  // empty without kHasTangents, and so on
     std::vector<Vec2> uv0, uv1;
     std::vector<std::uint32_t> colors, colors1;
+    std::vector<std::array<std::uint16_t, 4>> joints, weights;  // as Vertex keeps them (kHasSkin)
     std::vector<std::uint8_t> triangles;
 };
 

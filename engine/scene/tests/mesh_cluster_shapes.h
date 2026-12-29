@@ -115,6 +115,29 @@ inline clusters::Source torus(int around, int across) {
     return s;
 }
 
+// An arm of two joints: a tube of radius 0.3 from y = 0 to 4, open at the ends, with its texture seam down one side. The
+// lower joint is at the origin and the upper one at y = 2; the weights go from one to the other between y = 1.5 and 2.5.
+inline clusters::Source arm(int rings, int sides) {
+    clusters::Source s;
+    for (int y = 0; y <= rings; ++y)
+        for (int x = 0; x <= sides; ++x) {
+            const float v = float(y) / float(rings), u = float(x) / float(sides);
+            const float around = float(x % sides) / float(sides) * kTurn;
+            const Vec3 out{det::cos(around), 0, det::sin(around)};
+            s.positions.push_back(out * 0.3f + Vec3{0, v * 4.0f, 0});
+            s.normals.push_back(out);
+            s.uv0.push_back({u, v});
+            const float up = std::fmin(std::fmax(v * 4.0f - 1.5f, 0.0f), 1.0f);
+            const auto high = std::uint16_t(up * 65535.0f + 0.5f);
+            s.joints.push_back({0, 1, 0, 0});
+            s.weights.push_back({std::uint16_t(65535 - high), high, 0, 0});
+        }
+    grid_indices(s, sides, rings, 0);
+    s.jointCount = 2;
+    s.pivots = {{0, 0, 0}, {0, 2, 0}};
+    return s;
+}
+
 // A rough closed surface like a scan, with fins on some edges (non-manifold), repeated and empty triangles.
 inline clusters::Source scan(int n) {
     clusters::Source s = sphere(n, n);

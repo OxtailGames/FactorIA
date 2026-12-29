@@ -26,6 +26,13 @@ constexpr int kUvExponent = -16;
 constexpr float kNormalWeight = 0.25f, kUvWeight = 0.25f, kColorWeight = 0.1f;
 // A collapse that changes how the wind moves the surface costs more than one that changes its colour.
 constexpr float kWindWeight = 0.5f;
+// The same for the skin: the weights of a group's heaviest joints are attributes of its simplification.
+constexpr float kSkinWeight = 0.5f;
+constexpr std::size_t kSkinAttributes = 8;
+// A skinned vertex is larger, so fewer clusters of it fit in a page: its groups are smaller.
+constexpr std::uint32_t kSkinGroupClusters = 12, kMaxSkinGroupClusters = 16;
+// How far (radians) a joint turns in the reference poses of a skinned mesh.
+constexpr float kPoseAngle = 0.6f;
 
 // ------------------------------------------------------------------------------------------------ closest distances
 
@@ -203,6 +210,7 @@ struct Mesh {
     const std::vector<std::uint32_t>& positionIds;  // of every vertex
     float step = 0;
     float windReach = 0;  // how far the reference sway moves a vertex of weight 1; 0 without the wind stream
+    const std::vector<Vec3>& pivots;  // of every joint of a skinned mesh, from the grid's origin
     // On the grid, from its origin: exact in float (20 bits times a power of two).
     Vec3 local(std::uint32_t v) const {
         const auto& q = vertices[v].position;
@@ -310,11 +318,35 @@ bool keeps_boundary(const LevelContext& ctx, const std::vector<std::uint32_t>& b
     return kept;
 }
 
-// The vertex at rest (pose 0) or in one of two reference poses of the wind (1 and 2): the trunk leans, the branches swing by
-// their phase and the leaves lift, each by its weight, as the three levels of the vertex stage do (fa_wind_offset).
+// A point of a skinned vertex in a reference pose: every joint turns about its own place, neighbours in the list to
+// opposite sides, about Z in pose 1 and about X in pose 2, so that the surface bends between them.
+Vec3 bent(const Mesh& mesh, const Vertex& v, Vec3 p, int pose) {
+    Vec3 out{0, 0, 0};
+    float total = 0;
+    for (std::size_t k = 0; k < 4; ++k) {
+        if (v.weights[k] == 0) continue;
+        const std::uint32_t joint = v.joints[k];
+        const float side = ((pose == 1 ? joint : joint >> 1) & 1u) != 0 ? kPoseAngle : -kPoseAngle;
+        float s = 0.0f, c = 1.0f;
+        det::sin_cos(side, s, c);
+        const Vec3 pivot = mesh.pivots[joint];
+        const Vec3 d = p - pivot;
+        const Vec3 turned = pose == 1 ? Vec3{d.x * c - d.y * s, d.x * s + d.y * c, d.z}
+                                      : Vec3{d.x, d.y * c - d.z * s, d.y * s + d.z * c};
+        const float weight = float(v.weights[k]) / 65535.0f;
+        out += (pivot + turned) * weight;
+        total += weight;
+    }
+    return total > 0 ? out : p;
+}
+
+// The vertex at rest (pose 0) or in one of two reference poses (1 and 2). The wind: the trunk leans, the branches swing by
+// their phase and the leaves lift, each by its weight, as the three levels of the vertex stage do (fa_wind_offset). The
+// skin: bent().
 Vec3 posed(const Mesh& mesh, std::uint32_t v, int pose) {
     Vec3 p = mesh.local(v);
     if (pose == 0) return p;
+    if (!mesh.pivots.empty()) p = bent(mesh, mesh.vertices[v], p, pose);
     const std::uint32_t w = mesh.vertices[v].color1;
     const auto weight = [w](int k) { return float((w >> (8 * k)) & 255u) / 255.0f; };
     const float trunk = weight(0) * mesh.windReach, branch = weight(1) * mesh.windReach * 0.4f,
@@ -376,8 +408,28 @@ GroupResult simplify_group(const LevelContext& ctx, const std::vector<std::uint3
     const std::size_t count = used.size();
     std::vector<Vec3> positions(count);
     const std::uint32_t has = ctx.built.attributes;
-    const std::size_t attributes =
-        3 + ((has & kHasUv0) ? 2u : 0u) + ((has & kHasColors) ? 3u : 0u) + ((has & kHasColors1) ? 4u : 0u);
+    // The joints that move the group the most (the lower index on a tie).
+    std::vector<std::uint32_t> heavy;
+    if (has & kHasSkin) {
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> uses;  // joint, weight
+        for (const std::uint32_t id : used) {
+            const Vertex& v = ctx.mesh.vertices[id];
+            for (std::size_t k = 0; k < 4; ++k)
+                if (v.weights[k] != 0) uses.emplace_back(v.joints[k], v.weights[k]);
+        }
+        std::sort(uses.begin(), uses.end());
+        std::vector<std::pair<std::uint64_t, std::uint32_t>> totals;  // total weight, joint
+        for (const auto& [joint, weight] : uses) {
+            if (totals.empty() || totals.back().second != joint) totals.emplace_back(0, joint);
+            totals.back().first += weight;
+        }
+        std::sort(totals.begin(), totals.end(), [](const auto& l, const auto& r) {
+            return l.first != r.first ? l.first > r.first : l.second < r.second;
+        });
+        for (std::size_t i = 0; i < totals.size() && i < kSkinAttributes; ++i) heavy.push_back(totals[i].second);
+    }
+    const std::size_t attributes = 3 + ((has & kHasUv0) ? 2u : 0u) + ((has & kHasColors) ? 3u : 0u) +
+                                   ((has & kHasColors1) ? 4u : 0u) + heavy.size();
     std::vector<float> values(count * attributes);
     std::vector<float> weights(attributes);
     {
@@ -389,6 +441,7 @@ GroupResult simplify_group(const LevelContext& ctx, const std::vector<std::uint3
             for (int i = 0; i < 3; ++i) weights[k++] = kColorWeight;
         if (has & kHasColors1)
             for (int i = 0; i < 4; ++i) weights[k++] = kWindWeight;
+        for (std::size_t i = 0; i < heavy.size(); ++i) weights[k++] = kSkinWeight;
     }
     std::vector<unsigned char> lock(count, 0);
     for (std::size_t i = 0; i < count; ++i) {
@@ -407,6 +460,12 @@ GroupResult simplify_group(const LevelContext& ctx, const std::vector<std::uint3
             for (int c = 0; c < 3; ++c) *a++ = float((v.color >> (8 * c)) & 255u) / 255.0f;
         if (has & kHasColors1)
             for (int c = 0; c < 4; ++c) *a++ = float((v.color1 >> (8 * c)) & 255u) / 255.0f;
+        for (const std::uint32_t joint : heavy) {
+            float sum = 0;
+            for (std::size_t k = 0; k < 4; ++k)
+                if (v.joints[k] == joint) sum += float(v.weights[k]) / 65535.0f;
+            *a++ = sum;
+        }
         if (ctx.locked[ctx.mesh.positionIds[used[i]]]) lock[i] = meshopt_SimplifyVertex_Lock;
     }
 
@@ -460,7 +519,8 @@ GroupResult simplify_group(const LevelContext& ctx, const std::vector<std::uint3
             bool seam = false;
             for (j = i; j < count && byPosition[j].first == byPosition[i].first; ++j) {
                 const Vertex& w = ctx.mesh.vertices[used[byPosition[j].second]];
-                seam = seam || w.part != v.part || w.uv0 != v.uv0 || w.color1 != v.color1;
+                seam = seam || w.part != v.part || w.uv0 != v.uv0 || w.color1 != v.color1 || w.joints != v.joints ||
+                       w.weights != v.weights;
             }
             if (seam)
                 for (std::size_t k = i; k < j; ++k) lock[byPosition[k].second] |= meshopt_SimplifyVertex_Protect;
@@ -476,8 +536,8 @@ GroupResult simplify_group(const LevelContext& ctx, const std::vector<std::uint3
     result.refused = false;
     result.simplified = true;
     result.error = std::max(quadric, deviation(ctx.mesh, indices, simplified, 0));
-    // A simplified group counts the sway: what is flat at rest may not be in the wind.
-    if (has & kHasColors1)
+    // A simplified group counts the sway and the bend: what is flat at rest may not be in the wind or in a pose.
+    if (has & (kHasColors1 | kHasSkin))
         for (int pose = 1; pose <= 2; ++pose)
             result.error = std::max(result.error, deviation(ctx.mesh, indices, simplified, pose));
 
@@ -541,17 +601,19 @@ Result<void> build_levels(Built& built, const Mesh& mesh, const std::vector<Vec3
             clusterCounts.push_back(c.vertexCount);
         }
         std::vector<unsigned int> group(pool.size());
+        const std::uint32_t aim = (built.attributes & kHasSkin) ? kSkinGroupClusters : kGroupClusters;
+        const std::uint32_t most = (built.attributes & kHasSkin) ? kMaxSkinGroupClusters : kMaxGroupClusters;
         const std::size_t groups = meshopt_partitionClusters(
             group.data(), clusterPositions.data(), clusterPositions.size(), clusterCounts.data(), pool.size(),
-            &positions[0].x, positions.size(), sizeof(Vec3), kGroupClusters);
+            &positions[0].x, positions.size(), sizeof(Vec3), aim);
         std::vector<std::vector<std::uint32_t>> members(groups);
         for (std::size_t i = 0; i < pool.size(); ++i) members[group[i]].push_back(pool[i]);
         // The partitioner promises at most a third more than asked for; a page needs the limit to hold whatever it does.
         const std::size_t made = members.size();
         for (std::size_t g = 0; g < made; ++g)
-            while (members[g].size() > kMaxGroupClusters) {
-                members.emplace_back(members[g].end() - std::ptrdiff_t(kGroupClusters), members[g].end());
-                members[g].resize(members[g].size() - kGroupClusters);
+            while (members[g].size() > most) {
+                members.emplace_back(members[g].end() - std::ptrdiff_t(aim), members[g].end());
+                members[g].resize(members[g].size() - aim);
             }
 
         // A position two groups of this level share must not move: the groups are simplified apart.
@@ -629,6 +691,40 @@ Result<void> build_levels(Built& built, const Mesh& mesh, const std::vector<Vec3
 
 // ------------------------------------------------------------------------------------------------------- the input
 
+Result<void> check_skin(const Source& s) {
+    if (s.joints.empty() && s.weights.empty()) return {};
+    const std::size_t n = s.positions.size();
+    if (s.joints.size() != n || s.weights.size() != n)
+        return Error{std::format("joints and weights have {} and {} entries for {} positions", s.joints.size(),
+                                 s.weights.size(), n),
+                     "A skinned mesh has one of each per position."};
+    if (s.jointCount == 0 || s.jointCount > kMaxMeshJoints)
+        return Error{std::format("a skinned mesh of {} joints", s.jointCount),
+                     std::format("Its skins have from 1 to {} joints together.", kMaxMeshJoints)};
+    if (!s.pivots.empty() && s.pivots.size() != s.jointCount)
+        return Error{std::format("{} pivots for {} joints", s.pivots.size(), s.jointCount),
+                     "Give one per joint, or none."};
+    for (std::size_t i = 0; i < s.pivots.size(); ++i) {
+        const Vec3 p = s.pivots[i];
+        if (!(std::fabs(p.x) <= kMaxCoordinate && std::fabs(p.y) <= kMaxCoordinate && std::fabs(p.z) <= kMaxCoordinate))
+            return Error{std::format("joint {} is not at a finite place in the bind pose", i),
+                         "Fix the model's inverse bind matrices in the tool that made it."};
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        std::uint32_t sum = 0;
+        for (std::size_t k = 0; k < 4; ++k) {
+            sum += s.weights[i][k];
+            if (s.weights[i][k] != 0 && s.joints[i][k] >= s.jointCount)
+                return Error{std::format("joints[{}] names joint {} of {}", i, s.joints[i][k], s.jointCount),
+                             "The model file is damaged: export it again."};
+        }
+        if (sum != 0 && sum != 65535)
+            return Error{std::format("the weights of vertex {} add up to {}, not 65535", i, sum),
+                         "Normalise the weights."};
+    }
+    return {};
+}
+
 Result<void> check(const Source& s) {
     const std::size_t n = s.positions.size();
     auto sized = [&](std::size_t size, const char* what) -> Result<void> {
@@ -678,7 +774,7 @@ Result<void> check(const Source& s) {
     if (!s.parts.empty() && at != s.indices.size())
         return Error{std::format("the parts cover {} of {} indices", at, s.indices.size()),
                      "Parts cover the indices in order."};
-    return {};
+    return check_skin(s);
 }
 
 std::vector<Vec3> smooth_normals(const Source& s) {
@@ -815,7 +911,8 @@ Result<Built> build(const Source& source, const BuildOptions& options) {
     Built built;
     built.attributes = (source.tangents.empty() ? 0u : kHasTangents) | (source.uv0.empty() ? 0u : kHasUv0) |
                        (source.uv1.empty() ? 0u : kHasUv1) | (source.colors.empty() ? 0u : kHasColors) |
-                       (source.colors1.empty() ? 0u : kHasColors1);
+                       (source.colors1.empty() ? 0u : kHasColors1) | (source.joints.empty() ? 0u : kHasSkin);
+    if (built.attributes & kHasSkin) built.joints = source.jointCount;
     built.parts = source.parts;
     if (built.parts.empty()) {
         SourcePart all;
@@ -861,6 +958,12 @@ Result<Built> build(const Source& source, const BuildOptions& options) {
                         out.uv1 = uv_on_grid(source.uv1[v], built.grid.uvStep, built.clampedUvs);
                     if (built.attributes & kHasColors) out.color = source.colors[v];
                     if (built.attributes & kHasColors1) out.color1 = source.colors1[v];
+                    if (built.attributes & kHasSkin)
+                        for (std::size_t k = 0; k < 4; ++k) {
+                            // A weight of 0 names no joint, so that equal vertices are equal as bytes.
+                            out.weights[k] = source.weights[v][k];
+                            out.joints[k] = out.weights[k] != 0 ? source.joints[v][k] : std::uint16_t(0);
+                        }
                     out.part = std::uint32_t(p);
                     records.push_back(out);
                 }
@@ -935,7 +1038,13 @@ Result<Built> build(const Source& source, const BuildOptions& options) {
         const Vec3 size = hi - lo;
         windReach = 0.1f * std::max({size.x, size.y, size.z});
     }
-    const Mesh mesh{built.vertices, positionIds, built.grid.step, windReach};
+    std::vector<Vec3> pivots;  // from the grid's origin, as Mesh::local
+    if (built.attributes & kHasSkin) {
+        const Vec3 middle = (built.boundsMin + built.boundsMax) * 0.5f;
+        for (std::size_t j = 0; j < built.joints; ++j)
+            pivots.push_back((source.pivots.empty() ? middle : source.pivots[j]) - built.grid.origin);
+    }
+    const Mesh mesh{built.vertices, positionIds, built.grid.step, windReach, pivots};
     std::vector<std::vector<Piece>> pieces(built.parts.size());
     if (auto done = jobs::parallel_for("clusters.cut", built.parts.size(), 1,
                                        [&](const jobs::Chunk& chunk) {
