@@ -479,6 +479,88 @@ void DrawList::polyline(std::span<const Vec2> points, Color color, float width, 
     stroke(path_, color.to_rgba8(), width, closed);
 }
 
+void DrawList::segments(std::span<const Vec2> ends, Vec2 offset, Color color, float width) {
+    if (!finite(color) || !in_range(width) || !in_range(offset)) return drop();
+    if (width <= 0) return;
+    std::uint32_t packed = color.to_rgba8();
+    if (width < 1.0f) {
+        packed = with_alpha(packed, width);
+        width = 1.0f;
+    }
+    if (transparent(packed) || at(layer_).clips.empty() || top().empty()) return;
+    const float core = std::max(width * 0.5f - kHalfFringe, 0.0f);
+    const float outer = width * 0.5f + kHalfFringe;
+    const float x0 = float(top().x0) - outer, y0 = float(top().y0) - outer;
+    const float x1 = float(top().x1) + outer, y1 = float(top().y1) + outer;
+    const Vec2 uv(white_.u, white_.v);
+    const std::uint32_t clear = packed & 0x00FFFFFFu;
+    constexpr std::size_t kPerRun = 2000;  // 16,000 vertices: under kMaxCommandVertices
+    std::array<Vec2, 2 * kPerRun> seen;
+    std::size_t count = 0;
+    const std::size_t total = ends.size() / 2;
+    for (std::size_t k = 0; k < total; ++k) {
+        const Vec2 a = ends[2 * k] + offset, b = ends[2 * k + 1] + offset;
+        const bool finiteEnds = in_range(a) && in_range(b);
+        // Out of the clip on one side (or not a place): nothing of it can be seen.
+        const bool out = !finiteEnds || (a.x < x0 && b.x < x0) || (a.x > x1 && b.x > x1) || (a.y < y0 && b.y < y0) ||
+                         (a.y > y1 && b.y > y1) || (a.x == b.x && a.y == b.y);
+        if (!out) {
+            seen[2 * count] = a;
+            seen[2 * count + 1] = b;
+            ++count;
+        }
+        if (count == 0 || (count < kPerRun && k + 1 < total)) continue;
+        Span s;
+        if (!reserve(white_.view, false, count * 8, count * 18, s)) return;
+        for (std::size_t n = 0; n < count; ++n) {
+            const Vec2 p = seen[2 * n], q = seen[2 * n + 1];
+            const Vec2 m = normal_of(p, q);
+            for (std::size_t end = 0; end < 2; ++end) {
+                const Vec2 c = end == 0 ? p : q;
+                put(s, n * 8 + end * 4 + 0, c - m * outer, uv, clear);
+                put(s, n * 8 + end * 4 + 1, c - m * core, uv, packed);
+                put(s, n * 8 + end * 4 + 2, c + m * core, uv, packed);
+                put(s, n * 8 + end * 4 + 3, c + m * outer, uv, clear);
+            }
+            for (std::size_t band = 0; band < 3; ++band) {
+                const std::size_t v = n * 8 + band;
+                quad_indices(s, n * 18 + band * 6, v, v + 1, v + 5, v + 4);
+            }
+        }
+        count = 0;
+    }
+}
+
+void DrawList::triangles(std::span<const Vec2> corners, Vec2 offset, Color color) {
+    if (!finite(color) || !in_range(offset)) return drop();
+    const std::uint32_t packed = color.to_rgba8();
+    if (transparent(packed) || at(layer_).clips.empty() || top().empty()) return;
+    const Vec2 uv(white_.u, white_.v);
+    constexpr std::size_t kPerRun = 1000;  // on the stack, and far under kMaxCommandVertices
+    std::array<Vec2, 3 * kPerRun> seen;
+    std::size_t count = 0;
+    const std::size_t total = corners.size() / 3;
+    for (std::size_t k = 0; k < total; ++k) {
+        const Vec2 a = corners[3 * k] + offset, b = corners[3 * k + 1] + offset, c = corners[3 * k + 2] + offset;
+        if (in_range(a) && in_range(b) && in_range(c) &&
+            overlaps_clip(std::min({a.x, b.x, c.x}), std::min({a.y, b.y, c.y}), std::max({a.x, b.x, c.x}),
+                          std::max({a.y, b.y, c.y}))) {
+            seen[3 * count] = a;
+            seen[3 * count + 1] = b;
+            seen[3 * count + 2] = c;
+            ++count;
+        }
+        if (count == 0 || (count < kPerRun && k + 1 < total)) continue;
+        Span s;
+        if (!reserve(white_.view, false, count * 3, count * 3, s)) return;
+        for (std::size_t n = 0; n < count * 3; ++n) {
+            put(s, n, seen[n], uv, packed);
+            s.i[n] = std::uint16_t(s.base + n);
+        }
+        count = 0;
+    }
+}
+
 void DrawList::cubic(Vec2 p0, Vec2 p1, Vec2 p2, Vec2 p3, Color color, float width) {
     if (!in_range(p0) || !in_range(p1) || !in_range(p2) || !in_range(p3) || !finite(color) || !in_range(width))
         return drop();
@@ -699,6 +781,25 @@ void DrawList::textured(std::uint32_t view, int page, Vec2 min, Vec2 max, Vec2 u
     put(s, 1, {max.x, min.y}, {uv1.x, uv0.y}, color);
     put(s, 2, max, uv1, color);
     put(s, 3, {min.x, max.y}, {uv0.x, uv1.y}, color);
+    quad_indices(s, 0, 0, 1, 2, 3);
+}
+
+void DrawList::image_quad(std::uint32_t view, const std::array<Vec2, 4>& corners, const std::array<Vec2, 4>& uv,
+                          Color tint, bool nearest) {
+    for (std::size_t k = 0; k < 4; ++k)
+        if (!in_range(corners[k]) || !in_range(uv[k])) return drop();
+    if (!finite(tint)) return drop();
+    const std::uint32_t color = tint.to_rgba8();
+    if (view == 0 || transparent(color)) return;
+    Vec2 lo = corners[0], hi = corners[0];
+    for (const Vec2 p : corners) {
+        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)};
+        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
+    }
+    if (!overlaps_clip(lo.x, lo.y, hi.x, hi.y)) return;
+    Span s;
+    if (!reserve(view, nearest, 4, 6, s)) return;
+    for (std::size_t k = 0; k < 4; ++k) put(s, k, corners[k], uv[k], color);
     quad_indices(s, 0, 0, 1, 2, 3);
 }
 

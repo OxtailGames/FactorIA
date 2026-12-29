@@ -325,7 +325,7 @@ void Editor::declare_scene_paint_section(toolui::Ui& ui, InspectorHost& inspecto
     section.declare(ui, h);
 }
 
-bool Editor::scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::scene_paint_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     ScenePaintUi& s = scenePaint_;
     ModelerUi& u = modeler_;
     ModelPaintTool& t = model_paint_tool();
@@ -338,9 +338,8 @@ bool Editor::scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     const ModelPaintSession* session = t.session();
     if (!s.ready || !session || session->path() != s.doc || !w.active_in_hierarchy(e)) return false;
 
-    const ImGuiIO& io = ImGui::GetIO();
     const ViewMap map{&r, imgMin, size};
-    const CameraMask mask = CameraMask::of(w, r.view_camera_at(map.design(io.MousePos)));
+    const CameraMask mask = CameraMask::of(w, r.view_camera_at(map.design(sceneInput_.mouse)));
     if (!mask.draws(w, e)) return false;  // the camera of the viewport does not draw it
     s.place = PaintPlacement::of(w.world_matrix(e), session->origin_offset());
 
@@ -358,7 +357,7 @@ bool Editor::scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     const PaintHitAt hit_at = [&](float x, float y) -> std::optional<PaintHit> {
         behind.clear();
         Vec3 origin, direction;
-        r.view_screen_ray(map.design(ImVec2(x, y)), origin, direction);
+        r.view_screen_ray(map.design(Vec2(x, y)), origin, direction);
         const auto mine = raycast_painted(session->canvas(), session->mesh(), *s.place, origin, direction);
         if (!mine) return std::nullopt;
         const float nearer = mine->t * (1.0f - 1e-4f);
@@ -370,7 +369,7 @@ bool Editor::scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
             if (ground == e || !w.has<Terrain3D>(ground) || !w.active_in_hierarchy(ground) || !mask.draws(w, ground))
                 continue;
             Vec3 point;
-            if (terrain_under_mouse(w, ground, map, ImVec2(x, y), point) &&
+            if (terrain_under_mouse(w, ground, map, Vec2(x, y), point) &&
                 dot(point - origin, direction) / dot(direction, direction) < nearer) {
                 behind = entity_label(w, ground);
                 return std::nullopt;
@@ -379,33 +378,31 @@ bool Editor::scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
         return mine->hit;
     };
 
-    const bool over = hovered && hit_at(io.MousePos.x, io.MousePos.y).has_value();
+    const bool over = hovered && hit_at(sceneInput_.mouse.x, sceneInput_.mouse.y).has_value();
     s.behind = behind;
-    bool pressed = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    bool pressed = hovered && sceneInput_.clicked[0];
     if (pressed && !over) {
         // a press beside the model may be dragged onto it; a press on another entity selects that one
-        const Entity other = pick_at(map.design(io.MousePos));
+        const Entity other = pick_at(map.design(sceneInput_.mouse));
         pressed = other.is_null() || other == e;
     }
     model_paint_stroke_input(hit_at, pressed, hovered || t.stroking());
     return over || t.stroking();
 }
 
-void Editor::scene_paint_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
+void Editor::scene_paint_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
     if (!scene_paint_active() || !scenePaint_.place) return;
     const PaintPlacement place = *scenePaint_.place;
     const ViewMap map{&r, imgMin, size};
     const PaintToScreen project = [&](Vec3 point, float& x, float& y) {
         const Vec3 at = place.to_world(point);
         if (!r.view_in_front(at)) return false;
-        const ImVec2 screen = map.to_screen(at);
+        const Vec2 screen = map.to_screen(at);
         x = screen.x;
         y = screen.y;
         return true;
     };
-    dl->PushClipRect(imgMin, ImVec2(imgMin.x + size.x, imgMin.y + size.y), true);
-    model_paint_draw_brush(project, imgMin.x, imgMin.y);
-    dl->PopClipRect();
+    model_paint_draw_brush(dl, project, imgMin);
 }
 
 }  // namespace fa::editor

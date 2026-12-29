@@ -35,10 +35,10 @@ std::string cell_widget(const char* what, const CellRow& r) {
     return std::string("cells:") + what + ":" + CellsModel::key_of(r);
 }
 
-ImU32 state_color(const CellRow& r, int alpha) {
-    if (r.dirty) return IM_COL32(255, 160, 40, alpha);
-    if (r.loaded) return IM_COL32(80, 220, 120, alpha);
-    return IM_COL32(150, 150, 150, alpha);
+Color state_color(const CellRow& r, int alpha) {
+    if (r.dirty) return Color::rgba8(255, 160, 40, alpha);
+    if (r.loaded) return Color::rgba8(80, 220, 120, alpha);
+    return Color::rgba8(150, 150, 150, alpha);
 }
 
 }  // namespace
@@ -556,7 +556,7 @@ void Editor::update_cells_section() {
 
 // The cells' areas on the world's plane (XZ for 3D, XY for 2D) in the viewport, in the colours of the list. The areas are absolute: each
 // corner goes through World::to_local, so the grid sits on the entities whatever the floating origin is.
-void Editor::draw_cells_overlay(ImDrawList* dl, Renderer& r, const std::function<ImVec2(Vec3)>& project) {
+void Editor::draw_cells_overlay(SceneOverlay& dl, Renderer& r, const std::function<Vec2(Vec3)>& project) {
     if (!cellsUi_.inSight || !cellsUi_.overlay || play_ != PlayState::Edit || !cells_.has_index()) return;
     cells_refresh_rows();
     if (cellsUi_.rows.empty()) return;
@@ -575,7 +575,7 @@ void Editor::draw_cells_overlay(ImDrawList* dl, Renderer& r, const std::function
         if (d3)
             if (const WorldCell* c = idx.find(row.i, row.j)) y = c->boundsMin.y;
         const double ca[4] = {a0, a1, a1, a0}, cb[4] = {b0, b0, b1, b1};
-        ImVec2 p[4];
+        Vec2 p[4];
         bool front[4];
         for (int k = 0; k < 4; ++k) {
             const Vec3 local = world().to_local(d3 ? DVec3{ca[k], y, cb[k]} : DVec3{ca[k], cb[k], 0.0});
@@ -586,15 +586,15 @@ void Editor::draw_cells_overlay(ImDrawList* dl, Renderer& r, const std::function
                            (cellsUi_.hasFocus && row.i == cellsUi_.focusI && row.j == cellsUi_.focusJ);
         const float thick = focus ? 3.0f : (row.loaded ? 2.0f : 1.0f);
         if ((front[0] && front[1] && front[2] && front[3]) && (row.loaded || row.dirty))
-            dl->AddConvexPolyFilled(p, 4, state_color(row, 28));
+            dl.convex_filled(p, state_color(row, 28));
         for (int k = 0; k < 4; ++k)
             if (front[k] && front[(k + 1) % 4])
-                dl->AddLine(p[k], p[(k + 1) % 4], state_color(row, row.loaded ? 230 : 110), thick);
+                dl.line(p[k], p[(k + 1) % 4], state_color(row, row.loaded ? 230 : 110), thick);
         if (front[0] && front[1] && front[2] && front[3] && (row.loaded || focus)) {
-            const ImVec2 c((p[0].x + p[2].x) * 0.5f, (p[0].y + p[2].y) * 0.5f);
+            const Vec2 c((p[0].x + p[2].x) * 0.5f, (p[0].y + p[2].y) * 0.5f);
             char label[48];
             std::snprintf(label, sizeof label, "%d,%d%s", row.i, row.j, row.dirty ? " *" : "");
-            dl->AddText(c, state_color(row, 255), label);
+            dl.text(c, state_color(row, 255), label);
         }
     }
 }

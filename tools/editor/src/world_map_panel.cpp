@@ -661,33 +661,33 @@ bool Editor::worldmap_tool_active() {
     return !worldmap_target().is_null();
 }
 
-bool Editor::worldmap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::worldmap_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     WorldMapUi& W = worldMap_;
     if (!engine_ || !W.model || r.target_width() <= 0) return false;
     const Entity e = worldmap_target();
     if (e.is_null()) return false;
-    ImGuiIO& io = ImGui::GetIO();
     const bool mine = W.stroke.active() && W.strokeFrom3d;
     if (vpHovered_ || vpFocused_) {
         if (!typing()) {
-            auto steps = [&](ImGuiKey k) { return ImGui::IsKeyPressed(k, true) ? 1 : 0; };
-            const int up = steps(ImGuiKey_RightBracket), down = steps(ImGuiKey_LeftBracket);
+            auto steps = [&](toolui::UiKey k) { return sceneInput_.pressed(k, true) ? 1 : 0; };
+            const int up = steps(toolui::UiKey::RightBracket), down = steps(toolui::UiKey::LeftBracket);
             if (up || down) {
-                if (io.KeyShift)
+                if (sceneInput_.shift)
                     brush_step_strength(W.brush, up - down);
                 else
                     brush_step_radius(W.brush, up - down, std::max(kBrushMinRadius, 0.5f * W.model->size()));
             }
-            if (mine && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-                worldmap_stroke_cancel();
-                return true;
-            }
         }
+    }
+    if (mine && (sceneInput_.abandoned ||
+                 ((vpHovered_ || vpFocused_) && !typing() && sceneInput_.pressed(toolui::UiKey::Escape)))) {
+        worldmap_stroke_cancel();
+        return true;
     }
     const ViewMap map{&r, imgMin, size};
     Vec3 hit{};
     const bool over = hovered || mine;
-    const bool has = over && terrain_under_mouse(world(), e, map, io.MousePos, hit);
+    const bool has = over && terrain_under_mouse(world(), e, map, sceneInput_.mouse, hit);
     if (has || W.hover3d) {  // over the canvas the hover is the canvas's
         W.hasHover = has;
         W.hover3d = has;
@@ -697,7 +697,7 @@ bool Editor::worldmap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool h
         W.hover = ground_to_map(world(), e, hit, W.model->size());
     }
     if (mine) {
-        if (!io.MouseDown[0]) {
+        if (!sceneInput_.down[0]) {
             worldmap_stroke_end();
             return true;
         }
@@ -707,7 +707,7 @@ bool Editor::worldmap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool h
         return true;
     }
     if (W.stroke.active()) return false;  // the 2D view has the brush
-    if (hovered && has && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (hovered && has && sceneInput_.clicked[0]) {
         worldmap_stroke_begin(W.hover, true);
         worldmap_stroke_flush();
         return true;
@@ -715,7 +715,7 @@ bool Editor::worldmap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool h
     return false;
 }
 
-void Editor::worldmap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
+void Editor::worldmap_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
     WorldMapUi& W = worldMap_;
     W.ringSegments = 0;
     if (!W.hover3d || !W.hasHover || !worldmap_tool_active()) return;
@@ -727,20 +727,20 @@ void Editor::worldmap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVe
     const ViewMap map{&r, imgMin, size};
     const BrushSettings& b = mine ? W.strokeBrush.brush : W.brush;
     const float radius = b.radius * t->size.x / W.model->size();  // map metres to the terrain's metres
-    ImU32 col = IM_COL32(255, 210, 70, 255);
-    if (W.layer == MapLayer::Rainfall) col = IM_COL32(90, 170, 255, 255);
-    if (W.layer == MapLayer::Sculpt) col = IM_COL32(255, 140, 70, 255);
+    Color col = Color::rgba8(255, 210, 70, 255);
+    if (W.layer == MapLayer::Rainfall) col = Color::rgba8(90, 170, 255, 255);
+    if (W.layer == MapLayer::Sculpt) col = Color::rgba8(255, 140, 70, 255);
     const std::vector<Vec2> pts = brush_ring(Vec2{W.hoverWorld.x, W.hoverWorld.z}, radius, 64);
-    std::vector<ImVec2> screen;
+    std::vector<Vec2> screen;
     screen.reserve(pts.size());
     for (const Vec2& p : pts) {
         float y = W.hoverWorld.y;
         (void)terrain_height_at(world(), e, p.x, p.y, y, true);
         screen.push_back(map.to_screen(Vec3{p.x, y + 0.02f, p.y}));
     }
-    dl->AddPolyline(screen.data(), int(screen.size()), IM_COL32(0, 0, 0, 160), ImDrawFlags_Closed, 3.6f);
-    dl->AddPolyline(screen.data(), int(screen.size()), col, ImDrawFlags_Closed, 1.6f);
-    dl->AddCircleFilled(map.to_screen(Vec3{W.hoverWorld.x, W.hoverWorld.y + 0.02f, W.hoverWorld.z}), 2.5f, col);
+    dl.polyline(screen, Color::rgba8(0, 0, 0, 160), 3.6f, true);
+    dl.polyline(screen, col, 1.6f, true);
+    dl.circle_filled(map.to_screen(Vec3{W.hoverWorld.x, W.hoverWorld.y + 0.02f, W.hoverWorld.z}), 2.5f, col);
     W.ringSegments = int(screen.size());
 }
 

@@ -326,6 +326,7 @@ void Shell::declare_dock() {
             area.kind = "panelArea";
             area.input.foreign = true;
             area.input.focus = true;
+            if (i == 0) area.canvas = sceneCanvas_;
             ui_.open("area", area);
         }
         ui_.close();
@@ -371,8 +372,14 @@ void Shell::declare_stage() {
     area.layout.grow = 1.0f;
     area.input.foreign = true;
     area.input.focus = true;
+    area.canvas = sceneCanvas_;
     ui_.open("stage", area);
     ui_.close();
+}
+
+const toolui::Node* Shell::scene_node() const {
+    const toolui::Node* node = ui_.find(stage_ ? std::string_view(kStage) : std::string_view(areaIds_[0]));
+    return node && node->shown ? node : nullptr;
 }
 
 void Shell::declare_alone(std::string_view id, const std::function<void()>& header) {

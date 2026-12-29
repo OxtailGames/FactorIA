@@ -184,6 +184,7 @@ void Editor::declare_view_header() {
     toolui::menu_button(ui, "view", view);
     viewItems_ = std::move(view.items);
     ui.close();
+    declare_scene_popups();
 }
 
 // The autotest's handles of the row and, while it is open, of the View button's list.
@@ -193,6 +194,7 @@ void Editor::track_view_header() {
     for (std::size_t i = 0; i < 3; ++i)
         if (!viewIds_[i].empty()) at_track_node(names[i], viewIds_[i]);
     at_track_menu(viewItems_);
+    if (playHere_.open) at_track_menu(sceneMenuItems_);
 }
 
 void Editor::at_track_menu(const std::vector<menus::Item>& items) {

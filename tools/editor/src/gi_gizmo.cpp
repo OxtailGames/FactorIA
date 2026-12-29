@@ -15,8 +15,8 @@ namespace {
 constexpr int kMaxDrawnGiProbes = 2048;
 }
 
-void Editor::draw_gi_gizmo(ImDrawList* dl, Renderer& r, Entity grid, Vec3 eye, Vec3 forward,
-                           const std::function<ImVec2(Vec3)>& project_world) {
+void Editor::draw_gi_gizmo(SceneOverlay& dl, Renderer& r, Entity grid, Vec3 eye, Vec3 forward,
+                           const std::function<Vec2(Vec3)>& project_world) {
     World& w = world();
     const RealtimeGI* c = w.get<RealtimeGI>(grid);
     if (!c) return;
@@ -33,19 +33,19 @@ void Editor::draw_gi_gizmo(ImDrawList* dl, Renderer& r, Entity grid, Vec3 eye, V
                                      {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
     for (const auto& ed : edges) {
         if (!in_front(c8[ed[0]]) || !in_front(c8[ed[1]])) continue;
-        dl->AddLine(project_world(c8[ed[0]]), project_world(c8[ed[1]]), IM_COL32(120, 230, 140, 220), 1.5f);
+        dl.line(project_world(c8[ed[0]]), project_world(c8[ed[1]]), Color::rgba8(120, 230, 140, 220), 1.5f);
     }
     const Renderer::GiProgress progress = r.gi_progress(grid);
     const int stride = std::max(1, (l.count + kMaxDrawnGiProbes - 1) / kMaxDrawnGiProbes);
     for (int i = 0; i < l.count; i += stride) {
         const Vec3 pos = render::gi_probe_position(l, i);
         if (!in_front(pos)) continue;
-        const ImVec2 p = project_world(pos);
+        const Vec2 p = project_world(pos);
         if (!progress.known || i >= progress.captured) {
-            dl->AddCircle(p, 3.5f, IM_COL32(170, 170, 170, 230), 10, 1.5f);
+            dl.circle(p, 3.5f, Color::rgba8(170, 170, 170, 230), 1.5f);
         } else {
-            dl->AddCircleFilled(p, 3.5f, IM_COL32(120, 230, 140, 255));
-            dl->AddCircle(p, 3.5f, IM_COL32(0, 0, 0, 200), 10, 1.0f);
+            dl.circle_filled(p, 3.5f, Color::rgba8(120, 230, 140, 255));
+            dl.circle(p, 3.5f, Color::rgba8(0, 0, 0, 200));
         }
     }
 }

@@ -17,24 +17,25 @@ namespace fa::editor {
 namespace {
 
 // The points of a circle of `radius` metres around `centre`, in the plane that faces `normal`, as screen points.
-void draw_ring(const PaintToScreen& project, Vec3 centre, Vec3 normal, float radius, ImU32 colour, float thickness) {
+void draw_ring(SceneOverlay& dl, const PaintToScreen& project, Vec3 centre, Vec3 normal, float radius, Color colour,
+               float thickness) {
     const Vec3 n = normalize(normal);
     const Vec3 ref = std::fabs(n.y) > 0.99f ? Vec3{0, 0, -1} : Vec3{0, 1, 0};
     const Vec3 a = normalize(cross(ref, n)), b = cross(n, a);
     constexpr int kSteps = 48;
-    ImVec2 points[kSteps];
+    Vec2 points[kSteps];
     for (int i = 0; i < kSteps; ++i) {
         const float angle = float(i) / kSteps * 6.2831853f;
         if (!project(centre + a * (std::cos(angle) * radius) + b * (std::sin(angle) * radius), points[i].x,
                      points[i].y))
             return;
     }
-    ImGui::GetWindowDrawList()->AddPolyline(points, kSteps, colour, ImDrawFlags_Closed, thickness);
+    dl.polyline(points, colour, thickness, true);
 }
 
 // The outline of the stencil's rectangle, with the frame model.paint.stroke gives it (a decal's).
-void draw_stencil_outline(const PaintToScreen& project, const ModelPaintSettings& s, Vec3 position, Vec3 normal,
-                          ImU32 colour) {
+void draw_stencil_outline(SceneOverlay& dl, const PaintToScreen& project, const ModelPaintSettings& s, Vec3 position,
+                          Vec3 normal, Color colour) {
     const Vec3 n = normalize(normal);
     const Vec3 ref = std::fabs(n.y) > 0.99f ? Vec3{0, 0, -1} : Vec3{0, 1, 0};
     const Vec3 r = normalize(cross(ref, n)), u = cross(n, r);
@@ -43,12 +44,11 @@ void draw_stencil_outline(const PaintToScreen& project, const ModelPaintSettings
     const float half = s.stencilSize * 0.5f;
     const Vec3 corners[4] = {position - right * half + up * half, position + right * half + up * half,
                              position + right * half - up * half, position - right * half - up * half};
-    ImVec2 points[4];
+    Vec2 points[4];
     for (int i = 0; i < 4; ++i)
         if (!project(corners[i], points[i].x, points[i].y)) return;
-    ImGui::GetWindowDrawList()->AddPolyline(points, 4, colour, ImDrawFlags_Closed, 1.5f);
-    // the picture's top edge
-    ImGui::GetWindowDrawList()->AddLine(points[0], points[1], colour, 3.5f);
+    dl.polyline(points, colour, 1.5f, true);
+    dl.line(points[0] - Vec2{0.5f, 0.5f}, points[1] - Vec2{0.5f, 0.5f}, colour, 3.5f);  // the picture's top edge
 }
 
 }  // namespace
@@ -162,15 +162,14 @@ void Editor::model_paint_apply_undo(const Json& entry, bool forward) {
 void Editor::model_paint_stroke_input(const PaintHitAt& hit_at, bool pressed, bool watching) {
     ModelerUi& u = modeler_;
     ModelPaintTool& t = model_paint_tool();
-    const ImGuiIO& io = ImGui::GetIO();
-    const ImVec2 mouse = io.MousePos;
+    const Vec2 mouse = sceneInput_.mouse;
     u.paintHit.reset();
     if (watching) u.paintHit = hit_at(mouse.x, mouse.y);
     if (play_ != PlayState::Edit) return;
 
     if (pressed) {
         u.paintArmed = false;
-        if (u.paintPicking || io.KeyAlt) {
+        if (u.paintPicking || sceneInput_.alt) {
             if (u.paintHit && t.pick(*u.paintHit)) u.paintPicking = false;
         } else if (u.paintPlacing) {
             if (u.paintHit) {
@@ -183,8 +182,8 @@ void Editor::model_paint_stroke_input(const PaintHitAt& hit_at, bool pressed, bo
             u.paintArmed = true;
         }
     }
-    const bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-    if ((t.stroking() || t.pending() || u.paintArmed) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    const bool down = sceneInput_.down[0];
+    if ((t.stroking() || t.pending() || u.paintArmed) && sceneInput_.cancelled()) {
         t.cancel();
         u.paintArmed = false;
     }
@@ -211,37 +210,34 @@ void Editor::model_paint_stroke_input(const PaintHitAt& hit_at, bool pressed, bo
     if (!down) t.release();
 }
 
-void Editor::model_paint_draw_brush(const PaintToScreen& project, float x0, float y0) {
+void Editor::model_paint_draw_brush(SceneOverlay& dl, const PaintToScreen& project, Vec2 p0) {
     ModelerUi& u = modeler_;
     ModelPaintTool& t = model_paint_tool();
     const ModelPaintSettings& s = t.settings;
-    const ImVec2 p0(x0, y0);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
     if (s.stencil && s.stencilPlaced)
-        draw_stencil_outline(project, s, s.stencilPosition, s.stencilNormal, IM_COL32(120, 200, 255, 220));
+        draw_stencil_outline(dl, project, s, s.stencilPosition, s.stencilNormal, Color::rgba8(120, 200, 255, 220));
     if (u.paintHit) {
         const PaintHit& hit = *u.paintHit;
         if (u.paintPlacing) {
-            draw_stencil_outline(project, s, hit.point, hit.normal, IM_COL32(255, 220, 120, 255));
+            draw_stencil_outline(dl, project, s, hit.point, hit.normal, Color::rgba8(255, 220, 120));
         } else {
-            draw_ring(project, hit.point, hit.normal, s.radius, IM_COL32(0, 0, 0, 200), 3.0f);
-            draw_ring(project, hit.point, hit.normal, s.radius, IM_COL32(255, 255, 255, 255), 1.0f);
+            draw_ring(dl, project, hit.point, hit.normal, s.radius, Color::rgba8(0, 0, 0, 200), 3.0f);
+            draw_ring(dl, project, hit.point, hit.normal, s.radius, Color::rgba8(255, 255, 255), 1.0f);
             for (int mirror = 1; mirror < 8; ++mirror) {
                 const bool mx = mirror & 1, my = mirror & 2, mz = mirror & 4;
                 if ((mx && !s.mirrorX) || (my && !s.mirrorY) || (mz && !s.mirrorZ)) continue;
                 const Vec3 flip{mx ? -1.0f : 1.0f, my ? -1.0f : 1.0f, mz ? -1.0f : 1.0f};
-                draw_ring(project, {hit.point.x * flip.x, hit.point.y * flip.y, hit.point.z * flip.z},
+                draw_ring(dl, project, {hit.point.x * flip.x, hit.point.y * flip.y, hit.point.z * flip.z},
                           {hit.normal.x * flip.x, hit.normal.y * flip.y, hit.normal.z * flip.z}, s.radius,
-                          IM_COL32(255, 255, 255, 110), 1.0f);
+                          Color::rgba8(255, 255, 255, 110), 1.0f);
             }
         }
     }
     const char* busy = t.pending() ? "Painting..." : (!t.session() && t.error().empty()) ? "Preparing..." : nullptr;
     if (busy) {
-        const ImVec2 size = ImGui::CalcTextSize(busy);
-        dl->AddRectFilled(ImVec2(p0.x + 6, p0.y + 6), ImVec2(p0.x + 18 + size.x, p0.y + 14 + size.y),
-                          IM_COL32(0, 0, 0, 180), 4.0f);
-        dl->AddText(ImVec2(p0.x + 12, p0.y + 10), IM_COL32(255, 210, 120, 255), busy);
+        const Vec2 size = dl.text_size(busy);
+        dl.rect_filled(p0 + Vec2{6, 6}, p0 + Vec2{18 + size.x, 14 + size.y}, Color::rgba8(0, 0, 0, 180), 4.0f);
+        dl.text(p0 + Vec2{12, 10}, Color::rgba8(255, 210, 120), busy);
     }
 }
 

@@ -32,7 +32,7 @@ constexpr int kMaxDrawn = 128;  // splines drawn per frame (the selected ones fi
 // The viewport's mapping between the world, the design pixels and the panel.
 struct View {
     Renderer* r = nullptr;
-    ImVec2 imgMin{0, 0}, size{1, 1};
+    Vec2 imgMin{0, 0}, size{1, 1};
     float tw = 1, th = 1;
     bool threeD = false;  // 3D spline seen by a perspective camera: drag on the plane facing the camera
     bool perspective =
@@ -59,7 +59,7 @@ struct View {
     }
 };
 
-View make_view(Renderer& r, ImVec2 imgMin, ImVec2 size, bool threeD, bool perspective) {
+View make_view(Renderer& r, Vec2 imgMin, Vec2 size, bool threeD, bool perspective) {
     View v;
     v.r = &r;
     v.imgMin = imgMin;
@@ -71,25 +71,25 @@ View make_view(Renderer& r, ImVec2 imgMin, ImVec2 size, bool threeD, bool perspe
     return v;
 }
 
-ImVec2 im(Vec2 p) { return ImVec2(p.x, p.y); }
+Vec2 im(Vec2 p) { return Vec2(p.x, p.y); }
 
 // A point's marker: a circle for smooth, a diamond for bezier, a square for corner.
-void marker(ImDrawList* dl, SplineMode mode, Vec2 c, float half, ImU32 fill, ImU32 outline) {
+void marker(SceneOverlay& dl, SplineMode mode, Vec2 c, float half, Color fill, Color outline) {
     switch (mode) {
         case SplineMode::Corner:
-            dl->AddRectFilled(ImVec2(c.x - half, c.y - half), ImVec2(c.x + half, c.y + half), fill);
-            dl->AddRect(ImVec2(c.x - half, c.y - half), ImVec2(c.x + half, c.y + half), outline, 0, 0, 1.5f);
+            dl.rect_filled(Vec2(c.x - half, c.y - half), Vec2(c.x + half, c.y + half), fill);
+            dl.rect(Vec2(c.x - half, c.y - half), Vec2(c.x + half, c.y + half), outline, 1.5f);
             break;
         case SplineMode::Bezier: {
-            const ImVec2 q[4] = {ImVec2(c.x, c.y - half - 1), ImVec2(c.x + half + 1, c.y), ImVec2(c.x, c.y + half + 1),
-                                 ImVec2(c.x - half - 1, c.y)};
-            dl->AddConvexPolyFilled(q, 4, fill);
-            dl->AddPolyline(q, 4, outline, ImDrawFlags_Closed, 1.5f);
+            const Vec2 q[4] = {Vec2(c.x, c.y - half - 1), Vec2(c.x + half + 1, c.y), Vec2(c.x, c.y + half + 1),
+                               Vec2(c.x - half - 1, c.y)};
+            dl.convex_filled(q, fill);
+            dl.polyline(q, outline, 1.5f, true);
             break;
         }
         default:
-            dl->AddCircleFilled(im(c), half, fill);
-            dl->AddCircle(im(c), half, outline, 0, 1.5f);
+            dl.circle_filled(im(c), half, fill);
+            dl.circle(im(c), half, outline, 1.5f);
             break;
     }
 }
@@ -211,31 +211,29 @@ void Editor::spline_tool_keys() {
     if (!showInspector_ || !engine_ || play_ != PlayState::Edit) return;
     const Entity e = selected();
     if (e.is_null() || !world().has<Spline>(e)) return;
-    ImGuiIO& io = ImGui::GetIO();
-    if (!(vpHovered_ || vpFocused_ || tool_section_has_keys("spline")) || typing() || io.KeyCtrl || io.KeyAlt ||
-        io.KeySuper)
+    if (!(vpHovered_ || vpFocused_ || tool_section_has_keys("spline")) || typing() || sceneInput_.ctrl ||
+        sceneInput_.alt || sceneInput_.super)
         return;
-    if (ImGui::IsKeyPressed(ImGuiKey_P, false)) {
+    if (sceneInput_.pressed(toolui::UiKey::P)) {
         spline_end_drag(true);
         set_spline_editing(!spline_.editing);
         return;
     }
-    if (spline_.editing && (ImGui::IsKeyPressed(ImGuiKey_W, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ||
-                            ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false))) {
+    if (spline_.editing && (sceneInput_.pressed(toolui::UiKey::W) || sceneInput_.pressed(toolui::UiKey::E) ||
+                            sceneInput_.pressed(toolui::UiKey::R) || sceneInput_.pressed(toolui::UiKey::Q))) {
         spline_end_drag(true);
         set_spline_editing(false);
     }
 }
 
 // ----------------------------------------------------------------------------------------------------------- viewport --
-bool Editor::spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::spline_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     SplineUi& u = spline_;
     SplineUi::Drag& d = u.drag;
     u.hover = SplineHit{};
     u.note.clear();
     if (!engine_ || r.target_width() <= 0) return false;
     World& w = world();
-    ImGuiIO& io = ImGui::GetIO();
     const Entity e = selected();
     Spline* sp = e.is_null() ? nullptr : w.get<Spline>(e);
     if (!sp) {
@@ -261,7 +259,7 @@ bool Editor::spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     const ProjectFn project = [&view](Vec3 p) { return view.project(p); };
     const std::function<Vec3(Vec3)> toWorld = [&wm](Vec3 p) { return wm.transform_point(p); };
     const std::function<bool(Vec3)> visible = [&view](Vec3 p) { return view.visible(p); };
-    const Vec2 mouse{io.MousePos.x, io.MousePos.y};
+    const Vec2 mouse{sceneInput_.mouse.x, sceneInput_.mouse.y};
 
     const SplineScreen scr = spline_screen_layout(curve, cached->poly, u.selected, toWorld, project, visible);
     for (std::size_t i = 0; i < scr.points.size() && i < 400; ++i)
@@ -269,16 +267,16 @@ bool Editor::spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     for (const SplineScreen::Tangent& t : scr.tangents)
         at_track_at(std::string("spl:tangent:") + (t.out ? "out:" : "in:") + std::to_string(t.point), t.at, t.ok);
 
-    const bool keys = (vpHovered_ || vpFocused_ || tool_section_has_keys("spline")) && !typing() && !io.KeyCtrl &&
-                      !io.KeyAlt && !io.KeySuper;
+    const bool keys = (vpHovered_ || vpFocused_ || tool_section_has_keys("spline")) && !typing() && !sceneInput_.ctrl &&
+                      !sceneInput_.alt && !sceneInput_.super;
     if (!d.active && hovered) u.hover = spline_hit(scr, mouse, kHitPx);
-    if (d.active && !d.wrote && !io.MouseDown[0]) spline_end_drag(false);
+    if (d.active && !d.wrote && !sceneInput_.down[0]) spline_end_drag(sceneInput_.abandoned);
 
     if (u.selected >= 0 && u.selected < int(n)) u.pickedFrame = uiFrame_;
 
     // ---- keys: Delete removes the picked point, M changes its mode (Esc: update_tool_sections)
     if (keys && !d.active && u.selected >= 0 && u.selected < int(n)) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) {
+        if (sceneInput_.pressed(toolui::UiKey::Delete) || sceneInput_.pressed(toolui::UiKey::Backspace)) {
             if (n <= kSplineToolMinPoints) {
                 notify("A spline keeps at least two points: delete the entity to remove the whole spline.", 1);
             } else {
@@ -291,7 +289,7 @@ bool Editor::spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
             }
             return true;
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_M, false)) {
+        if (sceneInput_.pressed(toolui::UiKey::M)) {
             const SplineMode next = spline_next_mode(curve.points[std::size_t(u.selected)].mode);
             std::string err;
             if (spline_write(id, spline_edit_key(id, "mode"),
@@ -303,7 +301,7 @@ bool Editor::spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
 
     // ---- a press
     bool tookClick = false;
-    if (!d.active && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (!d.active && hovered && sceneInput_.clicked[0]) {
         const SplineHit h = u.hover;
         if (h.kind == SplineHitKind::Point || h.kind == SplineHitKind::TangentIn ||
             h.kind == SplineHitKind::TangentOut) {
@@ -332,7 +330,7 @@ bool Editor::spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
                 local += twoD ? Vec3{d.startHandles.out.x, d.startHandles.out.y, 0} : d.startHandles.out;
             d.startWorld = wm.transform_point(local);
             d.planeStart = view.on_plane(mouse, d.startWorld).value_or(d.startWorld);
-        } else if (h.kind == SplineHitKind::Curve && io.KeyCtrl) {
+        } else if (h.kind == SplineHitKind::Curve && sceneInput_.ctrl) {
             tookClick = true;  // Ctrl+click on the curve: a point there, which keeps the shape
             int idx = -1;
             const Json np = spline_insert_at(sp->points, curve, h.distance, twoD, &idx);
@@ -345,7 +343,7 @@ bool Editor::spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
                     u.selected = idx;
                 }
             }
-        } else if (!h && io.KeyCtrl) {
+        } else if (!h && sceneInput_.ctrl) {
             tookClick =
                 true;  // Ctrl+click elsewhere: a point after the last one, on the plane through it that faces the camera
             Vec3 pivot = w.world_position(e);
@@ -375,15 +373,15 @@ bool Editor::spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     // ---- a drag in progress
     if (d.active && !tookClick) {
         if (lastEditKey_ == d.key) lastEditTime_ = time_;  // one drag, one undo step, however long the mouse rests
-        if (!io.MouseDown[0]) {
-            spline_end_drag(false);
-        } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        if (sceneInput_.cancelled()) {
             spline_end_drag(true);
+        } else if (!sceneInput_.down[0]) {
+            spline_end_drag(false);
         } else {
             Vec3 axisDir{};
             for (int a = 0; a < (twoD ? 2 : 3); ++a) {
-                const ImGuiKey k = a == 0 ? ImGuiKey_X : a == 1 ? ImGuiKey_Y : ImGuiKey_Z;
-                if (!ImGui::IsKeyDown(k)) continue;
+                const toolui::UiKey k = a == 0 ? toolui::UiKey::X : a == 1 ? toolui::UiKey::Y : toolui::UiKey::Z;
+                if (!sceneInput_.key_down(k)) continue;
                 const Vec3 dir = wm.transform_dir(unit_axis(a));
                 if (length(dir) > 1e-6f) axisDir = normalize(dir);
             }
@@ -392,7 +390,7 @@ bool Editor::spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
                 spline_drag_world(project, d.startWorld, d.planeStart, hitNow, axisDir, d.mouseStart, mouse, twoD);
             Vec3 local = inv.transform_point(world);
             if (twoD) local.z = 0.0f;
-            if (io.KeyCtrl) {
+            if (sceneInput_.ctrl) {
                 const Vec3 start = inv.transform_point(d.startWorld);
                 local = snap_move(twoD ? Vec3{start.x, start.y, 0.0f} : start, local, twoD ? 1.0f : 0.25f);
             }
@@ -405,7 +403,7 @@ bool Editor::spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
                 Vec3 base = p.position;
                 if (twoD) base.z = 0.0f;
                 np = spline_set_tangent(d.start, d.startHandles, pi, d.kind == SplineHitKind::TangentOut, local - base,
-                                        io.KeyAlt, twoD);
+                                        sceneInput_.alt, twoD);
             }
             if (np != d.last) {
                 std::string err;
@@ -421,7 +419,7 @@ bool Editor::spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     return tookClick;
 }
 
-void Editor::spline_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
+void Editor::spline_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
     SplineUi& u = spline_;
     u.drawn = 0;
     if (!engine_ || r.target_width() <= 0) return;
@@ -434,7 +432,6 @@ void Editor::spline_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2
     std::unordered_set<std::string> chosen;
     for (const std::string& id : selection_peek().ids()) chosen.insert(id);
     const bool tool = spline_tool_active();
-    ImGuiIO& io = ImGui::GetIO();
 
     std::vector<Entity> order;  // the selected ones last: on top
     std::vector<Entity> rest;
@@ -465,17 +462,17 @@ void Editor::spline_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2
         ++u.drawn;
         const std::size_t vn = scr.curve.size();
         if (vn == 0) continue;
-        const ImU32 col = isPrimary  ? IM_COL32(255, 205, 60, 255)
-                          : isChosen ? IM_COL32(255, 135, 40, 235)
-                                     : IM_COL32(120, 190, 235, 150);
+        const Color col = isPrimary  ? Color::rgba8(255, 205, 60, 255)
+                          : isChosen ? Color::rgba8(255, 135, 40, 235)
+                                     : Color::rgba8(120, 190, 235, 150);
         const float thick = isChosen ? 2.0f : 1.5f;
         const std::size_t pieces = (scr.closed && vn > 1) ? vn : vn - 1;
 
         // the curve, in runs of visible vertices (one polyline each)
-        auto draw_runs = [&](const std::vector<Vec2>& pts, const std::vector<char>& ok, ImU32 colour, float th) {
-            std::vector<ImVec2> run;
+        auto draw_runs = [&](const std::vector<Vec2>& pts, const std::vector<char>& ok, Color colour, float th) {
+            std::vector<Vec2> run;
             auto flush = [&] {
-                if (run.size() >= 2) dl->AddPolyline(run.data(), int(run.size()), colour, 0, th);
+                if (run.size() >= 2) dl.polyline(run, colour, th);
                 run.clear();
             };
             for (std::size_t i = 0; i <= pieces; ++i) {
@@ -488,7 +485,7 @@ void Editor::spline_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2
             }
             flush();
         };
-        if (isChosen) draw_runs(scr.curve, scr.curveOk, IM_COL32(0, 0, 0, 120), thick + 2.0f);
+        if (isChosen) draw_runs(scr.curve, scr.curveOk, Color::rgba8(0, 0, 0, 120), thick + 2.0f);
         draw_runs(scr.curve, scr.curveOk, col, thick);
 
         if (isChosen) {
@@ -504,7 +501,7 @@ void Editor::spline_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2
                 okA[i] = view.visible(wa) ? 1 : 0;
                 okB[i] = view.visible(wb) ? 1 : 0;
             }
-            const ImU32 side = (col & 0x00FFFFFFu) | 0x78000000u;
+            const Color side{col.r, col.g, col.b, 120.0f / 255.0f};
             draw_runs(sideA, okA, side, 1.0f);
             draw_runs(sideB, okB, side, 1.0f);
             // the direction: a small arrowhead in the middle of each span (at most 24)
@@ -520,22 +517,22 @@ void Editor::spline_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2
                 if (length(dir) < 1e-3f) continue;
                 const Vec2 f = normalize(dir), nrm{-f.y, f.x};
                 const Vec2 mid = (scr.curve[a] + scr.curve[b]) * 0.5f;
-                dl->AddTriangleFilled(im(mid + f * 6.0f), im(mid - f * 4.0f + nrm * 4.5f),
-                                      im(mid - f * 4.0f - nrm * 4.5f), col);
+                dl.triangle_filled(im(mid + f * 6.0f), im(mid - f * 4.0f + nrm * 4.5f), im(mid - f * 4.0f - nrm * 4.5f),
+                                   col);
             }
             // the start (green); the end (red) of an open curve; the seam of a closed one (a magenta tick across the curve)
             if (scr.curveOk[0]) {
                 if (scr.closed && vn > 1 && scr.curveOk[1]) {
                     const Vec2 f = normalize(scr.curve[1] - scr.curve[0]);
                     const Vec2 nrm{-f.y, f.x};
-                    dl->AddLine(im(scr.curve[0] - nrm * 8.0f), im(scr.curve[0] + nrm * 8.0f),
-                                IM_COL32(255, 90, 210, 255), 2.5f);
+                    dl.line(im(scr.curve[0] - nrm * 8.0f), im(scr.curve[0] + nrm * 8.0f),
+                            Color::rgba8(255, 90, 210, 255), 2.5f);
                 } else {
-                    dl->AddCircleFilled(im(scr.curve[0]), 3.5f, IM_COL32(90, 230, 120, 255));
+                    dl.circle_filled(im(scr.curve[0]), 3.5f, Color::rgba8(90, 230, 120, 255));
                 }
             }
             if (!scr.closed && vn > 1 && scr.curveOk[vn - 1])
-                dl->AddCircleFilled(im(scr.curve[vn - 1]), 3.5f, IM_COL32(255, 90, 80, 255));
+                dl.circle_filled(im(scr.curve[vn - 1]), 3.5f, Color::rgba8(255, 90, 80, 255));
         }
 
         if (!handles) continue;
@@ -545,34 +542,34 @@ void Editor::spline_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2
             if (!t.ok || !scr.pointOk[std::size_t(t.point)]) continue;
             const bool lit =
                 hot.index == t.point && hot.kind == (t.out ? SplineHitKind::TangentOut : SplineHitKind::TangentIn);
-            dl->AddLine(im(scr.points[std::size_t(t.point)]), im(t.at), IM_COL32(200, 200, 200, 170), 1.0f);
-            const ImU32 fill = lit     ? IM_COL32(255, 255, 255, 255)
-                               : t.out ? IM_COL32(255, 160, 90, 255)
-                                       : IM_COL32(110, 190, 255, 255);
-            dl->AddCircleFilled(im(t.at), lit ? 5.5f : 4.5f, fill);
-            dl->AddCircle(im(t.at), lit ? 5.5f : 4.5f, IM_COL32(0, 0, 0, 220), 0, 1.5f);
+            dl.line(im(scr.points[std::size_t(t.point)]), im(t.at), Color::rgba8(200, 200, 200, 170));
+            const Color fill = lit     ? Color::rgba8(255, 255, 255, 255)
+                               : t.out ? Color::rgba8(255, 160, 90, 255)
+                                       : Color::rgba8(110, 190, 255, 255);
+            dl.circle_filled(im(t.at), lit ? 5.5f : 4.5f, fill);
+            dl.circle(im(t.at), lit ? 5.5f : 4.5f, Color::rgba8(0, 0, 0, 220), 1.5f);
         }
         for (int pass = 0; pass < 2; ++pass) {
             for (std::size_t i = 0; i < scr.points.size(); ++i) {
                 const bool sel = int(i) == u.selected;
                 if (sel != (pass == 1) || !scr.pointOk[i]) continue;
                 const bool lit = hot.index == int(i) && hot.kind == SplineHitKind::Point;
-                const ImU32 fill = sel   ? IM_COL32(255, 205, 60, 255)
-                                   : lit ? IM_COL32(255, 255, 255, 255)
-                                         : IM_COL32(225, 232, 240, 255);
+                const Color fill = sel   ? Color::rgba8(255, 205, 60, 255)
+                                   : lit ? Color::rgba8(255, 255, 255, 255)
+                                         : Color::rgba8(225, 232, 240, 255);
                 marker(dl, c->curve.points[i].mode, scr.points[i],
                        sel   ? 6.5f
                        : lit ? 6.0f
                              : 5.0f,
-                       fill, IM_COL32(0, 0, 0, 230));
+                       fill, Color::rgba8(0, 0, 0, 230));
             }
         }
         // Ctrl over the curve: a plus where the new point would go
-        if (io.KeyCtrl && !u.drag.active && u.hover.kind == SplineHitKind::Curve) {
+        if (sceneInput_.ctrl && !u.drag.active && u.hover.kind == SplineHitKind::Curve) {
             const std::size_t a = std::size_t(u.hover.index), b = (a + 1) % vn;
             const Vec2 at = scr.curve[a] + (scr.curve[b] - scr.curve[a]) * u.hover.t;
-            dl->AddLine(ImVec2(at.x - 7, at.y), ImVec2(at.x + 7, at.y), IM_COL32(90, 230, 120, 255), 2.5f);
-            dl->AddLine(ImVec2(at.x, at.y - 7), ImVec2(at.x, at.y + 7), IM_COL32(90, 230, 120, 255), 2.5f);
+            dl.line(Vec2(at.x - 7, at.y), Vec2(at.x + 7, at.y), Color::rgba8(90, 230, 120, 255), 2.5f);
+            dl.line(Vec2(at.x, at.y - 7), Vec2(at.x, at.y + 7), Color::rgba8(90, 230, 120, 255), 2.5f);
         }
     }
 }
