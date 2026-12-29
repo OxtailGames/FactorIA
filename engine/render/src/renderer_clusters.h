@@ -95,6 +95,7 @@ public:
     // `pyramid` its depth pyramid with the texels of level 0, its levels and the depth image's size.
     struct Input {
         gpu::View rows{}, counts{}, pyramid{};
+        gpu::View palette{};  // of the skinned records (renderer_gpu_skin.h), read by the cuts of skinned models
         int pyramidSize[3]{};
         float depthSize[2]{};
     };
@@ -191,6 +192,7 @@ void apply_cluster(gpu::CommandList& list, const GpuClusterDraw& d, int colours)
 // The kernels' shaders, shared by every camera.
 struct ClusterShaders {
     gpu::Shader expand{}, cull{}, finish{};
+    gpu::Shader expandSkin{}, cullSkin{};  // of skinned models
     bool tried = false;
     void destroy(Gpu& gpu);
 };

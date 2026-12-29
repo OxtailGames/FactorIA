@@ -1299,10 +1299,17 @@ gpu::ShaderDesc with_vertex_stage(gpu::ShaderDesc d, const gpu::ShaderDesc& vert
     return d;
 }
 
-const MaterialProgram* Gpu::cluster_program(ClusterProgram which,
+namespace {
+int cluster_slot(ClusterProgram which, bool skinned) {
+    return int(which) + (skinned ? int(ClusterProgram::Count) : 0);
+}
+}  // namespace
+
+const MaterialProgram* Gpu::cluster_program(ClusterProgram which, bool skinned,
                                             gpu::ShaderDesc (*clipFragment)(const gpu::Device&, ClusterProgram)) {
-    MaterialProgram& out = clusterPrograms_[int(which)];
-    const std::uint32_t bit = 1u << int(which);
+    if (skinned && (which == ClusterProgram::Vis || which == ClusterProgram::Resolve)) return nullptr;
+    MaterialProgram& out = clusterPrograms_[cluster_slot(which, skinned)];
+    const std::uint32_t bit = 1u << cluster_slot(which, skinned);
     if (clusterTried_ & bit) return out.shader.id ? &out : nullptr;
     const bool cuts = which == ClusterProgram::MainClip || which == ClusterProgram::ShadowClip ||
                       which == ClusterProgram::PrepassClip;
@@ -1334,6 +1341,16 @@ const MaterialProgram* Gpu::cluster_program(ClusterProgram which,
             break;
         default: break;
     }
+    if (skinned) {
+        switch (which) {
+            case ClusterProgram::Shadow: vertexOf = mesh_cluster_shadow_skin_shader_desc; break;
+            case ClusterProgram::ShadowClip: vertexOf = mesh_cluster_shadow_clip_skin_shader_desc; break;
+            case ClusterProgram::Debug: vertexOf = mesh_cluster_color_skin_shader_desc; break;
+            case ClusterProgram::Main:
+            case ClusterProgram::MainClip: vertexOf = mesh_cluster_main_skin_shader_desc; break;
+            default: vertexOf = mesh_cluster_prepass_skin_shader_desc; break;  // prepass, gbuffer, counting
+        }
+    }
     const gpu::ShaderDesc vertex = gpu::generated_shader_desc(*device_, vertexOf);
     gpu::ShaderDesc d = vertex;
     if (which != ClusterProgram::Debug && which != ClusterProgram::Vis && which != ClusterProgram::Resolve)
@@ -1359,8 +1376,9 @@ const MaterialProgram* Gpu::cluster_program(ClusterProgram which,
     return &out;
 }
 
-gpu::Pipeline Gpu::cluster_pipeline(const TargetFormat& format, ClusterProgram which, bool doubleSided, bool a2c) {
-    const MaterialProgram& prog = clusterPrograms_[int(which)];
+gpu::Pipeline Gpu::cluster_pipeline(const TargetFormat& format, ClusterProgram which, bool skinned, bool doubleSided,
+                                    bool a2c) {
+    const MaterialProgram& prog = clusterPrograms_[cluster_slot(which, skinned)];
     if (!prog.shader.id) return {};
     const bool shadow = which == ClusterProgram::Shadow || which == ClusterProgram::ShadowClip;
     a2c = a2c && which == ClusterProgram::MainClip && format.samples > 1;
@@ -1383,8 +1401,8 @@ gpu::Pipeline Gpu::cluster_pipeline(const TargetFormat& format, ClusterProgram w
     return find_or_make(key, format, d);
 }
 
-gpu::Pipeline Gpu::cluster_count_pipeline(const TargetFormat& format, bool doubleSided, CountDraw draw) {
-    const MaterialProgram& prog = clusterPrograms_[int(ClusterProgram::Counting)];
+gpu::Pipeline Gpu::cluster_count_pipeline(const TargetFormat& format, bool skinned, bool doubleSided, CountDraw draw) {
+    const MaterialProgram& prog = clusterPrograms_[cluster_slot(ClusterProgram::Counting, skinned)];
     if (!prog.shader.id) return {};
     PipelineKey key{0x2100u | (doubleSided ? 2u : 0u) | (std::uint32_t(draw) << 4), prog.shader.id};
     gpu::PipelineDesc d{};

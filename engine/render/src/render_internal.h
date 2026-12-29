@@ -2379,14 +2379,16 @@ public:
     // matrix mirrors, or a camera that does, not both), so its front faces wind the other way round. The variant is made by
     // the first such draw: a scene without a mirror makes none. Put one around the getter of a mesh draw.
     // nullptr when it could not be made. `clipFragment`: the engine's alphaMode "clip" program of the pass, for the
-    // three programs that cut.
-    const MaterialProgram* cluster_program(ClusterProgram which,
+    // three programs that cut. `skinned`: the vertex stage that blends the palettes of a skinned model's clusters (none
+    // for Vis and Resolve: the visibility buffer leaves those to the forward pass).
+    const MaterialProgram* cluster_program(ClusterProgram which, bool skinned,
                                            gpu::ShaderDesc (*clipFragment)(const gpu::Device&,
                                                                            ClusterProgram) = nullptr);
     // No vertex buffers: cluster_indices() is all the input assembly reads.
-    gpu::Pipeline cluster_pipeline(const TargetFormat& format, ClusterProgram which, bool doubleSided, bool a2c);
+    gpu::Pipeline cluster_pipeline(const TargetFormat& format, ClusterProgram which, bool skinned, bool doubleSided,
+                                   bool a2c);
     // The pipeline of ClusterProgram::Counting (made by cluster_program) for a counting debug view.
-    gpu::Pipeline cluster_count_pipeline(const TargetFormat& format, bool doubleSided, CountDraw draw);
+    gpu::Pipeline cluster_count_pipeline(const TargetFormat& format, bool skinned, bool doubleSided, CountDraw draw);
     gpu::Buffer cluster_indices();
 
     class MirroredDraw {
@@ -3007,8 +3009,8 @@ private:
     std::map<PipelineKey, PipelineEntry> pipelines_;
     bool layoutProbe_ = false;
     bool mirrored_ = false;  // MirroredDraw
-    MaterialProgram clusterPrograms_[int(ClusterProgram::Count)];
-    std::uint32_t clusterTried_ = 0;  // a bit per program
+    MaterialProgram clusterPrograms_[2 * int(ClusterProgram::Count)];  // the static ones, then the skinned ones
+    std::uint32_t clusterTried_ = 0;                                   // a bit per program
     gpu::Buffer clusterIndices_{};
     gpu::VertexLayout probedLayout_{};
     std::unordered_set<std::uint32_t>

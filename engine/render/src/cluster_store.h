@@ -67,6 +67,7 @@ struct ClusterModel {
     gpu::View view{};        // of the pool, one for every model; it changes when the pool grows
     std::uint32_t base = 0;  // the word of the pool the model's tables start at
     std::uint32_t clusters = 0, levels = 0;
+    std::uint32_t joints = 0;  // of a skinned model: its draws blend these many, all its skins one after the other
     std::uint64_t sourceTriangles = 0;
     std::vector<ClusterPart> parts;
     std::uint64_t serial = 0;  // of this placement in the pool: what the wants read back are matched with

@@ -2,7 +2,7 @@
 // Skinned and morphed meshes as records of the GPU scene (M129.4c2): the joint palettes and the morph headers of every
 // record in two images that stay on the GPU, this frame's and the one before, and the box of each record's pose. A
 // record owns a range of texels in both: its palettes, one skin after the other as upload_skin_palettes places them,
-// then for each morphed part the header of its weights now and the header of those of the frame before. The range's
+// then with joints kSkinBoundTexels about its pose (the cuts of skinned clusters read them), then for each morphed part the header of its weights now and the header of those of the frame before. The range's
 // first texel goes in the instance row, where the shaders already look for the palette of a skinned instance.
 // docs/design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md, "Skinned and morphed meshes".
 
@@ -25,6 +25,9 @@ namespace fa::render {
 struct MeshAsset;
 struct SubMesh;
 class Gpu;
+
+// The texels after a record's palettes: the sphere of its pose (centre, radius) and the most a joint stretches.
+inline constexpr std::uint32_t kSkinBoundTexels = 2;
 
 // What the records of one variant share, and what a draw of them needs (MeshItem::gpuSkin).
 struct GpuSkinDraw {

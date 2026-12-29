@@ -1300,7 +1300,7 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
     }
     const std::uint32_t index = free_variant(false);
     if (index == kNone) return kNone;
-    v.clusterCapable = !sm.material && mr.material.empty() && !v.skin;
+    v.clusterCapable = !sm.material && mr.material.empty() && (!v.skin || v.skin->morphs.empty());
     for (std::uint32_t k = 0; k < v.levels; ++k) v.windy = v.windy || v.mesh[k]->hasWind;
     v.live = true;
     v.serial = ++variantSerial_;
@@ -1544,8 +1544,8 @@ bool GpuScene::clusters_able(Gpu& gpu) {
                 bindings, needed);
         return false;
     }
-    if (ClusterPasses::prepare(gpu, buffers_->clusterShaders) && gpu.cluster_program(ClusterProgram::Main) &&
-        gpu.cluster_program(ClusterProgram::Shadow) && gpu.cluster_program(ClusterProgram::Prepass))
+    if (ClusterPasses::prepare(gpu, buffers_->clusterShaders) && gpu.cluster_program(ClusterProgram::Main, false) &&
+        gpu.cluster_program(ClusterProgram::Shadow, false) && gpu.cluster_program(ClusterProgram::Prepass, false))
         return true;
     FA_WARN("render",
             "render.meshClusters: this graphics backend cannot cull or draw clusters (see the log lines above), so "
@@ -1569,6 +1569,16 @@ void GpuScene::refresh_clusters(Gpu& gpu) {
             }
         }
         std::shared_ptr<const ClusterModel> model = on ? g.clusters.find(gpu, *v.mesh[0], limits_) : nullptr;
+        // The clusters of a skinned model are drawn by the records that hold palettes for its joints, and only so.
+        std::size_t joints = 0;
+        if (v.skin)
+            for (const std::vector<Mat4>& skin : v.skin->shape.skinPalettes) joints += skin.size();
+        if (model && model->joints != joints) model = nullptr;
+        // Their programs are made as soon as there is such a model, not at the first frame that moves it.
+        if (model && model->joints != 0 &&
+            !(gpu.cluster_program(ClusterProgram::Main, true) && gpu.cluster_program(ClusterProgram::Shadow, true) &&
+              gpu.cluster_program(ClusterProgram::Prepass, true)))
+            model = nullptr;
         if (model != v.clusters) {
             ++rayStructure_;  // clusters pick no level of `lods`
             v.clusters = model;
@@ -1700,6 +1710,7 @@ void GpuScene::run_cuts(Gpu& gpu, Job& job, std::size_t first, std::size_t end) 
     ClusterPasses::Input in;
     in.rows = job.rows.view;
     in.counts = job.args.view;
+    in.palette = skins_.view();
     in.pyramid = job.pyramid.view;
     in.pyramidSize[0] = (job.depthW + 1) / 2;
     in.pyramidSize[1] = (job.depthH + 1) / 2;
@@ -2761,6 +2772,11 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
         d.rows = job.rows.view;
         d.prevs = job.prevs.view;
         d.instances = cut.instances;
+        d.skinned = cut.model->joints != 0;
+        if (d.skinned) {
+            d.palette = skins_.view();
+            d.prevPalette = skins_.previous_view();
+        }
         d.a[0] = int(cut.listBase + std::uint32_t(of) * cut.listCapacity);
         d.a[1] = int(cut.ctrlBase + 4 + std::uint32_t(of));
         d.a[2] = int(cut.listCapacity);

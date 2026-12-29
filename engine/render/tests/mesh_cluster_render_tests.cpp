@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <map>
 #include <numbers>
@@ -25,6 +26,7 @@
 #include "fa/core/image.h"
 #include "fa/core/log.h"
 #include "fa/core/pack.h"
+#include "fa/scene/animation.h"
 #include "fa/scene/mesh_cluster_file.h"
 #include "fa/scene/mesh_cluster_model.h"
 #include "fa/scene/mesh_clusters.h"
@@ -2904,4 +2906,185 @@ TEST_CASE("mesh clusters: the counting debug views count what the GPU scene and 
     }
     CHECK(dearer == 0);
     CHECK(lost == 0);
+}
+
+// ---- M129.4c2: clusters of a skinned mesh ----
+
+namespace {
+
+// A tube 2 m tall with ripples on the two bones of tests/data/skinned_two_bone.gltf (its clip "Bend" turns the upper
+// half by 90 degrees), the weights blended around the joint, and its cluster file. 38,400 triangles.
+std::string write_arm() {
+    constexpr int kRings = 200, kSectors = 96;
+    std::vector<float> pos, nrm, weights;
+    std::vector<std::uint8_t> joints;
+    std::vector<std::uint32_t> indices;
+    for (int r = 0; r <= kRings; ++r) {
+        const float y = 2.0f * float(r) / float(kRings);
+        for (int s = 0; s <= kSectors; ++s) {
+            const float theta = float(s % kSectors) / float(kSectors) * 2.0f * kHalfTurn;
+            const float radius = 0.25f * (1.0f + 0.05f * std::sin(8.0f * theta) * std::sin(20.0f * y));
+            pos.insert(pos.end(), {radius * std::cos(theta), y, -radius * std::sin(theta)});
+            nrm.insert(nrm.end(), {std::cos(theta), 0.0f, -std::sin(theta)});
+            const float t = std::clamp((y - 0.7f) / 0.6f, 0.0f, 1.0f), upper = t * t * (3.0f - 2.0f * t);
+            joints.insert(joints.end(), {0, 1, 0, 0});
+            weights.insert(weights.end(), {1.0f - upper, upper, 0.0f, 0.0f});
+        }
+    }
+    const std::uint32_t row = kSectors + 1;
+    for (std::uint32_t r = 0; r < kRings; ++r)
+        for (std::uint32_t s = 0; s < kSectors; ++s) {
+            const std::uint32_t a = r * row + s, b = a + row;
+            indices.insert(indices.end(), {a, a + 1, b, a + 1, b + 1, b});
+        }
+
+    std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/tests/data/skinned_two_bone.gltf", std::ios::binary);
+    Json gltf = Json::parse(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+    std::string bin;
+    const std::size_t buffer = gltf["buffers"].size();
+    const auto add = [&](const void* data, std::size_t bytes, int componentType, std::size_t count, const char* type) {
+        gltf["bufferViews"].push_back(Json{{"buffer", buffer}, {"byteOffset", bin.size()}, {"byteLength", bytes}});
+        gltf["accessors"].push_back(Json{{"bufferView", gltf["bufferViews"].size() - 1},
+                                         {"componentType", componentType},
+                                         {"count", count},
+                                         {"type", type}});
+        bin.append(static_cast<const char*>(data), bytes);
+        return int(gltf["accessors"].size()) - 1;
+    };
+    const std::size_t vertices = pos.size() / 3;
+    Json attributes{{"POSITION", add(pos.data(), pos.size() * 4, 5126, vertices, "VEC3")}};
+    gltf["accessors"].back()["min"] = {-0.27, 0.0, -0.27};
+    gltf["accessors"].back()["max"] = {0.27, 2.0, 0.27};
+    attributes["NORMAL"] = add(nrm.data(), nrm.size() * 4, 5126, vertices, "VEC3");
+    attributes["JOINTS_0"] = add(joints.data(), joints.size(), 5121, vertices, "VEC4");
+    attributes["WEIGHTS_0"] = add(weights.data(), weights.size() * 4, 5126, vertices, "VEC4");
+    const int triangles = add(indices.data(), indices.size() * 4, 5125, indices.size(), "SCALAR");
+    gltf["meshes"][0]["primitives"][0] = Json{{"attributes", attributes}, {"indices", triangles}, {"material", 0}};
+    gltf["materials"] = Json::array({Json{{"pbrMetallicRoughness", Json{{"baseColorFactor", {0.3, 0.8, 0.4, 1}}}},
+                                          {"doubleSided", true}}});
+    gltf["buffers"].push_back(Json{{"byteLength", bin.size()}, {"uri", "mc_arm.bin"}});
+    REQUIRE(fs::write_text("assets/mc_arm.bin", bin).ok());
+    REQUIRE(fs::write_text("assets/mc_arm.gltf", gltf.dump()).ok());
+    make_clusters("assets/mc_arm.gltf");
+    return "assets/mc_arm.gltf";
+}
+
+struct Arm {
+    Entity camera, rig;
+};
+
+// The tube on a floor under a sun that casts its shadow, with motion blur and, with `mirror`, a mirror ball under a
+// realtime probe.
+Arm build_arm(World& w, bool virtualShadows, Vec3 eye, bool mirror) {
+    Arm arm;
+    arm.camera = add_camera(w, eye);
+    add_sun(w, {-45, 35, 0});
+    w.settings().shadowDistance = 40;
+    if (virtualShadows) w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().skyColor = w.settings().horizonColor = Color{1, 0, 1, 1};  // where nothing is, holes() sees magenta
+    add_mesh(w, "plane", {0, 0, 0}, 20.0f);
+    arm.rig = make(w, "rig", {0, 0.02f, 0});
+    w.add<MeshRenderer>(arm.rig).mesh = "assets/mc_arm.gltf";
+    w.add<Animator>(arm.rig).clip = "Bend";
+    auto& post = w.add<PostProcess>(make(w, "post"));
+    post.motionBlurEnabled = true;
+    post.motionBlurIntensity = 1.0f;
+    if (!mirror) return arm;
+    auto& probe = w.add<ReflectionProbe>(make(w, "probe", {0, 1, 0}));
+    probe.mode = ProbeMode::Realtime;
+    probe.update = ProbeUpdate::EveryFrame;
+    probe.boxSize = {8, 8, 8};
+    const Entity ball = add_mesh(w, "sphere", {0.9f, 0.5f, 0}, 0.8f);
+    w.get<MeshRenderer>(ball)->metallic = 1.0f;
+    w.get<MeshRenderer>(ball)->roughness = 0.1f;
+    return arm;
+}
+
+void check_alike(const Image& want, const Image& got) {
+    CHECK(holes(want, got) == 0);
+    CHECK(off_pixels(want, got, 12) < want.width * want.height / 200);
+}
+
+}  // namespace
+
+TEST_CASE("mesh clusters: a skinned mesh bends in clusters as whole, still and moving, with its shadow") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const ClustersOff off;
+    if (!able(g)) return;
+    write_arm();
+    for (const bool virtualShadows : {false, true}) {
+        CAPTURE(virtualShadows);
+        if (virtualShadows && !g.renderer.supports("virtualShadows")) continue;
+        std::vector<Image> pictures[2];
+        for (const bool inClusters : {false, true}) {
+            CAPTURE(inClusters);
+            World w;
+            build_arm(w, virtualShadows, {0, 1.4f, 4.5f}, true);
+            update_animators(w, 0.01f);
+            if (inClusters) {
+                clustered(g, w, 0.05f);
+            } else {
+                g.renderer.set_gpu_driven(false);
+                g.renderer.set_mesh_clusters(false, 1.0f);
+            }
+            const auto step = [&](float dt) {
+                update_animators(w, dt);
+                if (virtualShadows) w.bump_scene_generation();
+                return g.render(w, 1.0f / 60.0f);
+            };
+            const auto keep = [&](Image img) {
+                pictures[inClusters].push_back(std::move(img));
+                if (!inClusters) return;
+                const RenderStats& s = g.renderer.stats();
+                CHECK(s.clusterInstances == 1);
+                CHECK(s.clustersDrawn > 100);  // a level near the finest, not the roots
+            };
+            for (int i = 0; i < 6; ++i) step(0.07f);
+            served(g, w);
+            step(0.0f);
+            keep(step(0.0f));  // a pose held: no motion
+            for (int i = 0; i < 3; ++i) keep(step(0.09f));
+            keep(step(0.0f));
+        }
+        REQUIRE(pictures[0].size() == pictures[1].size());
+        CHECK(diff_images(pictures[0][0], pictures[0][3], 0.0f).maxError > 0.0);  // it does move
+        for (std::size_t k = 0; k < pictures[0].size(); ++k) {
+            CAPTURE(k);
+            check_alike(pictures[0][k], pictures[1][k]);
+        }
+    }
+}
+
+TEST_CASE("mesh clusters: a bone carries its clusters out of the rest box, and they are drawn there and from far") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const ClustersOff off;
+    if (!able(g)) return;
+    write_arm();
+    World w;
+    const Arm arm = build_arm(w, false, {-0.85f, 1.0f, 3.0f}, false);
+    w.get<Camera>(arm.camera)->fov = 16;  // sees x from -1.3 to -0.4: the rest pose ends at -0.27
+    update_animators(w, 0.999f);
+    g.renderer.set_gpu_driven(false);
+    g.renderer.set_mesh_clusters(false, 1.0f);
+    w.get<Transform>(arm.rig)->position.x = 30.0f;  // out of the way: what is there without it
+    const Image bare = frames(g, w, 4);
+    w.get<Transform>(arm.rig)->position.x = 0.0f;
+    const Image tip = frames(g, w, 4);
+    CHECK(off_pixels(bare, tip, 12) > tip.width * tip.height / 20);  // the bent half is in front of the camera
+    const Image inClusters = clustered(g, w, 0.05f);
+    CHECK(g.renderer.stats().clustersDrawn > 0);
+    check_alike(tip, inClusters);
+
+    w.get<Camera>(arm.camera)->fov = 50;
+    w.get<Transform>(arm.camera)->position = {0, 1.0f, 12.0f};
+    g.renderer.set_mesh_clusters(false, 1.0f);
+    const Image far3 = frames(g, w, 4);
+    const Image coarse = clustered(g, w, 6.0f);
+    CHECK(g.renderer.stats().clusterTriangles > 0);
+    CHECK(g.renderer.stats().clusterTriangles < 38400 / 2);  // coarser levels, with the weights of their borders
+    CHECK(holes(far3, coarse) == 0);
 }

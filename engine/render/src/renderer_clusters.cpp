@@ -80,7 +80,7 @@ void frustum_planes(const Mat4& m, bool depthZeroToOne, float out[6][4]) {
 }  // namespace
 
 void ClusterShaders::destroy(Gpu& gpu) {
-    for (gpu::Shader* shader : {&expand, &cull, &finish}) {
+    for (gpu::Shader* shader : {&expand, &cull, &finish, &expandSkin, &cullSkin}) {
         if (shader->id) gpu.destroy_shader(*shader);
         *shader = {};
     }
@@ -97,8 +97,13 @@ bool ClusterPasses::prepare(Gpu& gpu, ClusterShaders& shaders) {
                                    "cluster_cull");
         shaders.finish = make_shader(
             device, gpu::generated_shader_desc(device, cluster_cull_cluster_finish_shader_desc), "cluster_finish");
+        shaders.expandSkin = make_shader(
+            device, gpu::generated_shader_desc(device, cluster_cull_cluster_expand_skin_shader_desc),
+            "cluster_expand_skin");
+        shaders.cullSkin = make_shader(
+            device, gpu::generated_shader_desc(device, cluster_cull_cluster_cull_skin_shader_desc), "cluster_cull_skin");
     }
-    for (const gpu::Shader shader : {shaders.expand, shaders.cull, shaders.finish})
+    for (const gpu::Shader shader : {shaders.expand, shaders.cull, shaders.finish, shaders.expandSkin, shaders.cullSkin})
         if (!shader.id || device.state(shader) != gpu::ResourceState::Valid || !gpu.compute_pipeline(shader).id)
             return false;
     return true;
@@ -269,11 +274,24 @@ void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vect
         params[i - first].u.mc_outputs_i[0] = mode;
         cl.set_uniforms(UB_cluster_cull_mc_cut, gpu::Range{&params[i - first].u, sizeof(cluster_cull_mc_cut_t)});
     };
+    // The kernel of a cut: a skinned model's reads the palettes too.
+    std::uint32_t pipeline = 0;
+    const auto pick = [&](const ClusterCut& cut, gpu::Shader plain, gpu::Shader skinned, gpu::Bindings& b) {
+        const bool skin = cut.model->joints != 0;
+        const gpu::Pipeline p = gpu.compute_pipeline(skin ? skinned : plain);
+        if (p.id != pipeline) {
+            cl.set_pipeline(p);
+            pipeline = p.id;
+        }
+        if (!skin) return;
+        b.views[VIEW_cluster_cull_mc_pal_tex] = in.palette;
+        b.samplers[SMP_cluster_cull_mc_pal_smp] = gpu.sampler(SamplerKind::Nearest);
+    };
     // A pass for each step: what one writes, the next reads.
     cl.begin_compute_pass("cluster-expand");
-    cl.set_pipeline(gpu.compute_pipeline(shaders.expand));
     for (std::size_t i = first; i < end; ++i) {
         gpu::Bindings b{};
+        pick(cuts[i], shaders.expand, shaders.expandSkin, b);
         b.views[VIEW_cluster_cull_mc_data_buf] = cuts[i].model->view;
         b.views[VIEW_cluster_cull_mc_rows_buf] = in.rows;
         b.views[VIEW_cluster_cull_mc_counts_buf] = in.counts;
@@ -302,9 +320,10 @@ void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vect
     };
     finish("cluster-dispatch", 0);
     cl.begin_compute_pass("cluster-cull");
-    cl.set_pipeline(gpu.compute_pipeline(shaders.cull));
+    pipeline = 0;
     for (std::size_t i = first; i < end; ++i) {
         gpu::Bindings b{};
+        pick(cuts[i], shaders.cull, shaders.cullSkin, b);
         b.views[VIEW_cluster_cull_mc_data_buf] = cuts[i].model->view;
         b.views[VIEW_cluster_cull_mc_rows_buf] = in.rows;
         b.views[VIEW_cluster_cull_mc_runs_buf] = runs_.view;
@@ -473,6 +492,10 @@ void bind_cluster(Gpu& gpu, gpu::Bindings& b, const GpuClusterDraw& d, bool prev
     b.views[VIEW_mesh_cluster_fa_mc_rows_buf] = d.rows;
     b.views[VIEW_mesh_cluster_fa_mc_ctrl_buf] = d.ctrl;
     if (prevs) b.views[VIEW_mesh_cluster_fa_mc_prev_buf] = d.prevs;
+    if (!d.skinned) return;
+    b.views[VIEW_mesh_cluster_fa_mc_pal_tex] = d.palette;
+    if (prevs) b.views[VIEW_mesh_cluster_fa_mc_prev_pal_tex] = d.prevPalette;
+    b.samplers[SMP_mesh_cluster_fa_mc_pal_smp] = gpu.sampler(SamplerKind::Nearest);
 }
 
 void apply_cluster(gpu::CommandList& list, const GpuClusterDraw& d, int colours) {

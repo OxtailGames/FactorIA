@@ -210,6 +210,9 @@ struct GpuClusterDraw {
     float perPixel = 0;                                 // the camera's pixels per unit over the error allowed
     bool perspective = true;
     std::uint32_t instances = 0;  // the most its bucket holds: an overflowing list draws the roots of each visible one
+    // A skinned model's (cluster_store.h, joints): its programs blend the palettes of the records, now and the frame before.
+    bool skinned = false;
+    gpu::View palette{}, prevPalette{};
 };
 
 // Where one indirect draw of a bucket reads.

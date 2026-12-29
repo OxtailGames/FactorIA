@@ -6788,11 +6788,13 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         if (culled.clustered) {
             const render::ClusterProgram which =
                 pd.clip ? render::ClusterProgram::ShadowClip : render::ClusterProgram::Shadow;
-            const MaterialProgram* of = gpu.cluster_program(which, &render::ClipMaterial::fragment_desc);
+            const MaterialProgram* of =
+                gpu.cluster_program(which, culled.cluster.skinned, &render::ClipMaterial::fragment_desc);
             if (!of || !culled.cluster.data.id) continue;
             u.fa_wind_a[3] =
                 cluster_wind_level(gpu, quality.vegetationQuality, rep, p, pd.mat && !(pd.clip && batch.sways));
-            cl.set_pipeline(gpu.cluster_pipeline(gpu.shadow_target_format(), which, true, false));
+            cl.set_pipeline(
+                gpu.cluster_pipeline(gpu.shadow_target_format(), which, culled.cluster.skinned, true, false));
             gpu::Bindings b;
             if (pd.clip) bind_textures(ctx, b, pd, of, inputs, true);
             render::bind_cluster(gpu, b, culled.cluster, false);
@@ -7359,11 +7361,15 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                 if (culled.clustered) {
                     const render::ClusterProgram which =
                         pd0.clip ? render::ClusterProgram::PrepassClip : render::ClusterProgram::Prepass;
-                    const MaterialProgram* of = gpu.cluster_program(which, &render::ClipMaterial::fragment_desc);
+                    const MaterialProgram* of =
+                        gpu.cluster_program(which, culled.cluster.skinned, &render::ClipMaterial::fragment_desc);
                     if (!of || !culled.cluster.data.id) continue;
+                    // With no frame before to go by, the pose of the frame before is this one (as bind_skin_palette's).
+                    if (!ctx.prevHistory) culled.cluster.prevPalette = culled.cluster.palette;
                     vu.fa_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, mi, part,
                                                          pd0.mat && !(pd0.clip && batch.sways));
-                    cl.set_pipeline(gpu.cluster_pipeline(pd.format, which, doubleSided, false));
+                    cl.set_pipeline(
+                        gpu.cluster_pipeline(pd.format, which, culled.cluster.skinned, doubleSided, false));
                     PartDraw own = pd0;
                     if (!pd0.clip) own.mat = nullptr;
                     gpu::Bindings b;
@@ -7519,11 +7525,13 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
                 culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, ctx.gpuView,
                                                         std::size_t(&part - mi.mesh->parts.data()));
             if (culled.clustered) {
-                const MaterialProgram* of = gpu.cluster_program(render::ClusterProgram::Gbuffer);
+                const MaterialProgram* of =
+                    gpu.cluster_program(render::ClusterProgram::Gbuffer, culled.cluster.skinned);
                 if (!of || !culled.cluster.data.id) continue;
+                if (!ctx.prevHistory) culled.cluster.prevPalette = culled.cluster.palette;
                 vu.fa_wind_a[3] =
                     cluster_wind_level(gpu, quality.vegetationQuality, mi, part, pd0.mat && !(pd0.clip && batch.sways));
-                cl.set_pipeline(gpu.cluster_pipeline(pd.format, render::ClusterProgram::Gbuffer,
+                cl.set_pipeline(gpu.cluster_pipeline(pd.format, render::ClusterProgram::Gbuffer, culled.cluster.skinned,
                                                      part.doubleSided || (pd0.mat && pd0.mat->doubleSided), false));
                 gpu::Bindings b;
                 bind_textures(ctx, b, bind, of, inputs, true);
@@ -7613,7 +7621,10 @@ void Renderer::Impl::plan_debug_view(DrawContext& ctx) {
     if (debugView != DebugView::UvDensity) gpu.debug_quads_ready();
     // Mesh clusters (only the GPU scene draws them).
     const render::GpuScene* records = renderScene.gpu_scene();
-    if (records && !records->empty()) gpu.cluster_program(render::ClusterProgram::Counting);
+    if (records && !records->empty()) {
+        gpu.cluster_program(render::ClusterProgram::Counting, false);
+        gpu.cluster_program(render::ClusterProgram::Counting, true);
+    }
     ctx.doDebugView = true;
 }
 
@@ -7650,10 +7661,11 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
     const auto draw_clusters = [&](const MeshItem& mi, const SubMesh& part, const PartDraw& pd0,
                                    const MeshBufferUse& mbu, const render::GpuDrawSlice& culled, bool doubleSided,
                                    render::CountDraw how, const mesh_fa_debug_params_t& du) {
-        const MaterialProgram* of = gpu.cluster_program(render::ClusterProgram::Counting);
+        const MaterialProgram* of =
+            gpu.cluster_program(render::ClusterProgram::Counting, culled.cluster.skinned);
         if (!of || !culled.cluster.data.id) return;
         const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
-        cl.set_pipeline(gpu.cluster_count_pipeline(pd.format, doubleSided, how));
+        cl.set_pipeline(gpu.cluster_count_pipeline(pd.format, culled.cluster.skinned, doubleSided, how));
         PartDraw bind = pd0;
         bind.mat = nullptr;
         gpu::Bindings b;
@@ -8791,7 +8803,8 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
             if (visDraws.size() >= render::kVisSlots) break;
             const render::GpuDrawSlice slice = renderScene.gpu_scene()->slice(
                 *ctx.gpuJob, batch.gpu, ctx.gpuView, std::size_t(&part - mi.mesh->parts.data()));
-            if (!slice.clustered || !slice.cluster.data.id || part.alphaClip) continue;
+            // A skinned model's clusters are drawn forward: the resolve rebuilds a triangle from its vertices at rest.
+            if (!slice.clustered || !slice.cluster.data.id || slice.cluster.skinned || part.alphaClip) continue;
             // An id has 19 bits for the draw: what the list holds, or every root of every instance when it did not fit
             // (as many instances as the bucket can hold: how many are visible is known on the GPU only). More goes forward.
             const std::uint64_t most = std::max<std::uint64_t>(std::uint64_t(std::max(slice.cluster.a[2], 0)),
@@ -8806,11 +8819,12 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
     }
     if (visDraws.empty()) return;
     bool built =
-        gpu.cluster_program(render::ClusterProgram::Vis) && gpu.cluster_program(render::ClusterProgram::Resolve);
+        gpu.cluster_program(render::ClusterProgram::Vis, false) &&
+        gpu.cluster_program(render::ClusterProgram::Resolve, false);
     // A backend can take a shader and refuse the pipeline made of it (Metal's compiler on the resolve as MoltenVK
     // writes it): the clusters are then drawn forward, not lost. The failure stays cached, so it is tried once.
     built = built && gpu.device().state(gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve,
-                                                             false, false)) == gpu::ResourceState::Valid;
+                                                             false, false, false)) == gpu::ResourceState::Valid;
     // The job's size: a view's image is not the game target's.
     built = built && visibility.prepare(gpu, physW, physH);
     gpu::PassDesc vp;
@@ -8818,8 +8832,8 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
         vp = visibility.pass(mp.depth, mp.format.depth);
         for (const VisDraw& d : visDraws)
             built =
-                built && gpu.device().state(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, d.doubleSided,
-                                                                 false)) == gpu::ResourceState::Valid;
+                built && gpu.device().state(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, false,
+                                                                 d.doubleSided, false)) == gpu::ResourceState::Valid;
     }
     if (!built) {
         if (!clusterVisibilityWarned)
@@ -8840,7 +8854,7 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
         const VisDraw& d = visDraws[slot];
         const MeshItem& mi = ctx.opaque[d.batch->rep];
         const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
-        cl.set_pipeline(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, d.doubleSided, false));
+        cl.set_pipeline(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, false, d.doubleSided, false));
         gpu::Bindings b;
         render::bind_cluster(gpu, b, d.slice.cluster, false);
         cl.set_bindings(b);
@@ -8863,7 +8877,7 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
 }
 
 void Renderer::Impl::resolve_visibility(DrawContext& ctx, const mesh_fa_mesh_vs_params_t& vs) {
-    const MaterialProgram* prog = gpu.cluster_program(render::ClusterProgram::Resolve);
+    const MaterialProgram* prog = gpu.cluster_program(render::ClusterProgram::Resolve, false);
     gpu::CommandList& cl = gpu.commands();
     const float width = float(physW), height = float(physH);
     const bool bottomUp = !gpu.device().features().originTopLeft;  // row 0 of the image is NDC -1 (OpenGL)
@@ -8871,7 +8885,8 @@ void Renderer::Impl::resolve_visibility(DrawContext& ctx, const mesh_fa_mesh_vs_
         const VisDraw& d = visDraws[slot];
         const MeshItem& mi = ctx.opaque[d.batch->rep];
         const PartDraw pd = part_draw(ctx, mi, *d.part);
-        cl.set_pipeline(gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve, false, false));
+        cl.set_pipeline(
+            gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve, false, false, false));
         gpu::Bindings b;
         // The material's textures first: bind_textures drops every slot the fragment program has no texture at.
         bind_textures(ctx, b, pd, prog, MaterialInputs{}, false, true);
@@ -9227,7 +9242,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                     const MaterialProgram* clusterProg = nullptr;
                     if (culled.clustered && !isBlend && resolved(batch, part)) continue;  // drawn by its tiles
                     if (culled.clustered) {
-                        clusterProg = gpu.cluster_program(clusterKind, &render::ClipMaterial::fragment_desc);
+                        clusterProg = gpu.cluster_program(clusterKind, culled.cluster.skinned,
+                                                          &render::ClipMaterial::fragment_desc);
                         if (!clusterProg || !culled.cluster.data.id) continue;
                     }
                     // The wind of a plant with the channel (M111.2b): the part's channel goes where uv1 goes, and the level into the uniforms.
@@ -9252,6 +9268,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                         vu.fa_wind_b[2] = hull ? 1.0f : 0.0f;  // the vertex stage pushes this draw out (FA_OUTLINE)
                         if (clusterProg)
                             cl.set_pipeline(gpu.cluster_pipeline(gpu.scene_target_format(), clusterKind,
+                                                                 culled.cluster.skinned,
                                                                  part.doubleSided || (pd.mat && pd.mat->doubleSided),
                                                                  pd.clip && gpu.scene_a2c(isBlend)));
                         else if (pd.mat && pd.mat->full)

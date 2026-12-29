@@ -31,6 +31,13 @@ void grow_by_joints(const std::vector<Mat4>& palette, const Vec3& bmin, const Ve
     }
 }
 
+// The most `m` stretches a length (never less than that).
+float stretch_of(const Mat4& m) {
+    const Vec3 a{m.m[0], m.m[1], m.m[2]}, b{m.m[4], m.m[5], m.m[6]}, c{m.m[8], m.m[9], m.m[10]};
+    const float ab = std::abs(dot(a, b)), ac = std::abs(dot(a, c)), bc = std::abs(dot(b, c));
+    return std::sqrt(std::max({dot(a, a) + ab + ac, dot(b, b) + ab + bc, dot(c, c) + ac + bc}));
+}
+
 }  // namespace
 
 bool GpuSkinDraw::fits(const Animator* a) const {
@@ -58,6 +65,7 @@ bool gpu_skin_layout(GpuSkinDraw& out, MeshAsset* const* levels, std::uint32_t c
             out.shape.skinPalettes.emplace_back(joints, Mat4::identity());
             out.texels += std::uint32_t(joints) * 3u;
         }
+        out.texels += kSkinBoundTexels;
         out.shape.palette = out.shape.skinPalettes.front();
     }
     for (std::uint32_t k = 0; k < count; ++k)
@@ -154,6 +162,43 @@ void GpuSkins::pack(GpuSkinRecord& r, const GpuSkinDraw& layout, MeshAsset* cons
         morph_pack_header(scratch.active, part.vertexCount, part.morphTexWidth, part.morphFlags,
                           scratch.texels.data() + std::size_t(m.cur) * 4);
     }
+    // The box, as mesh_cull_bounds finds it for a drawn Animator, over every level.
+    Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+    for (std::uint32_t k = 0; k < count; ++k)
+        for (const SubMesh& p : levels[k]->parts) {
+            Vec3 a = p.bmin, b = p.bmax;
+            float sum = 0.0f;
+            if (p.morphView.id && p.morph && p.morphTargets > 0 &&
+                morph_weight_sum(weights, levels[k]->morphNames, *p.morph, p.morphTargets, sum)) {
+                const float grow = std::min(sum * p.morphMaxDelta, 1.0e6f);
+                a = a - Vec3{grow, grow, grow};
+                b = b + Vec3{grow, grow, grow};
+            }
+            if (layout.jointed && animator && p.skinVb.id) {
+                grow_by_joints(palette_of(*animator, p.skin), a, b, lo, hi);
+            } else {
+                lo = min(lo, a);
+                hi = max(hi, b);
+            }
+        }
+    // After the palettes, what the cuts of its clusters read (cluster_cull.glsl): the sphere of the box in model space,
+    // and the most a joint stretches a length (the largest row sum of the Gram matrix of its axes, as mc_scale).
+    if (layout.jointed && animator) {
+        float stretch = 1.0f;
+        std::size_t texels = 0;
+        for (int s = 0; s < int(layout.shape.skinPalettes.size()); ++s) {
+            for (const Mat4& joint : palette_of(*animator, s)) stretch = std::max(stretch, stretch_of(joint));
+            texels += std::size_t(skin_palette_texels(palette_of(*animator, s).size()));
+        }
+        const Vec3 centre = (lo + hi) * 0.5f, half = (hi - lo) * 0.5f;
+        float* at = scratch.texels.data() + texels * 4;
+        at[0] = centre.x;
+        at[1] = centre.y;
+        at[2] = centre.z;
+        at[3] = std::sqrt(half.x * half.x + half.y * half.y + half.z * half.z);
+        at[4] = stretch;
+    }
+
     // The headers of the frame before are upload()'s; what is compared is what this frame says.
     float* held = content_.data() + std::size_t(r.first) * 4;
     bool changed = !r.boxed;
@@ -176,25 +221,6 @@ void GpuSkins::pack(GpuSkinRecord& r, const GpuSkinDraw& layout, MeshAsset* cons
         }
     }
 
-    // The box, as mesh_cull_bounds finds it for a drawn Animator, over every level.
-    Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
-    for (std::uint32_t k = 0; k < count; ++k)
-        for (const SubMesh& p : levels[k]->parts) {
-            Vec3 a = p.bmin, b = p.bmax;
-            float sum = 0.0f;
-            if (p.morphView.id && p.morph && p.morphTargets > 0 &&
-                morph_weight_sum(weights, levels[k]->morphNames, *p.morph, p.morphTargets, sum)) {
-                const float grow = std::min(sum * p.morphMaxDelta, 1.0e6f);
-                a = a - Vec3{grow, grow, grow};
-                b = b + Vec3{grow, grow, grow};
-            }
-            if (layout.jointed && animator && p.skinVb.id) {
-                grow_by_joints(palette_of(*animator, p.skin), a, b, lo, hi);
-            } else {
-                lo = min(lo, a);
-                hi = max(hi, b);
-            }
-        }
     if (!r.boxed || std::memcmp(&lo, &r.lo, sizeof(lo)) != 0 || std::memcmp(&hi, &r.hi, sizeof(hi)) != 0) changed = true;
     r.lo = lo;
     r.hi = hi;
