@@ -32,6 +32,7 @@ layout(binding=0) uniform mc_cut {
     ivec4 pyramid;    // x, y = the texels of level 0, z = levels
     vec4 depth_size;  // xy = the depth image in pixels
     ivec4 mc_model_i;      // x = the word the model's tables start at, in the pool that holds every model's, y = its wants in mc_ctrl
+                           // z = (float bits) how far the wind can move a vertex of weight 1 of this draw, in world units
 };
 // Uniform blocks hold float and int only.
 #define slot uvec4(mc_slot_i)
@@ -216,16 +217,20 @@ void main() {
                                         uintBitsToFloat(mc_data.w[at + 4u].v)));
     float radius = uintBitsToFloat(mc_data.w[at + 5u].v) * scale;
     int parent = int(mc_data.w[at + 1u].v);
+    // The wind moves the cluster's vertices: its sphere grows by the sway of its largest weight, and its cone, which the sway
+    // also turns, culls nothing. The choice of levels reads the groups' spheres, which stay: both sides of a border agree.
+    float sway = uintBitsToFloat(uint(mc_model_i.z)) * float(mc_data.w[at + 10u].v >> 16) / 255.0;
+    radius += sway;
     if (parent >= 0) mc_want(parent, row, scale, centre, radius);
     if (!mc_small(int(mc_data.w[at].v), row, scale)) return;
     if (parent >= 0 && mc_small(parent, row, scale)) return;
 
-    uint part = mc_data.w[at + 10u].v;
+    uint part = mc_data.w[at + 10u].v & 65535u;
     uint cone = mc_data.w[at + 6u].v;
     float cutoff = float(int(cone) >> 24) / 127.0;
     // The normal cone, for the camera: never for two-sided materials, nor where the scale or a shear bends the angles. A mirrored
     // instance needs no rule of its own: the matrix mirrors the axis with the normals, and the draw turns the front face.
-    if (flags.z == 0u && cutoff < 1.0 && (flags.x & (1u << part)) == 0u && !skewed &&
+    if (flags.z == 0u && cutoff < 1.0 && sway <= 0.0 && (flags.x & (1u << part)) == 0u && !skewed &&
         min(min(s.x, s.y), s.z) >= scale * 0.999) {
         vec3 axis = vec3(float(int(cone << 24) >> 24), float(int(cone << 16) >> 24), float(int(cone << 8) >> 24)) / 127.0;
         vec3 to_world = row.c0.xyz * axis.x + row.c1.xyz * axis.y + row.c2.xyz * axis.z;

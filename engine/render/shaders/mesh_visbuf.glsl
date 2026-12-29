@@ -19,16 +19,27 @@ void surface(in SurfaceInput i, inout Surface s) {}
 @include mesh_cluster_data.glsl
 
 @vs vis_vs
-@include_block fa_mc_vs
+#define FA_MC_WIND
 layout(binding=0) uniform fa_vis_camera {
     mat4 fa_vis_view_proj;
+    vec4 fa_vis_time;    // x = seconds of game time
+    vec4 fa_vis_wind_a;  // as fa_wind_a of fa_mesh_vs_params: the wind, and in w what this draw does with it
+    vec4 fa_vis_wind_b;  // as fa_wind_b: the gusts
 };
+#define fa_time fa_vis_time
+#define fa_wind_a fa_vis_wind_a
+#define fa_wind_b fa_vis_wind_b
+@include_block fa_wind_noise
+@include_block fa_wind_globals
+@include_block fa_wind_sway
+@include_block fa_mc_vs
 flat out uint fa_vis_id;
 void main() {
     // fa_mc_b.w carries the slot + 1 here (the debug colour it also picks is not read).
     fa_mc_fetch_at(uint(gl_InstanceIndex), uint(gl_VertexIndex));
     mat4 model = mat4(vec4(fa_inst_m0.xyz, 0.0), vec4(fa_inst_m1.xyz, 0.0), vec4(fa_inst_m2.xyz, 0.0), vec4(fa_inst_m3.xyz, 1.0));
-    gl_Position = fa_vis_view_proj * vec4((model * vec4(fa_mc_position, 1.0)).xyz, 1.0);
+    vec3 world = (model * vec4(fa_mc_position, 1.0)).xyz + fa_wind_offset(model, fa_mc_position);
+    gl_Position = fa_vis_view_proj * vec4(world, 1.0);
     fa_vis_id = (uint(fa_mc_b.w) << 26) | (uint(gl_InstanceIndex) << 7) | (uint(gl_VertexIndex) / 3u);
 }
 @end
@@ -111,6 +122,8 @@ void main() {
 
 @fs resolve_fs
 #define FA_VIS_RESOLVE
+#define FA_WIND_VERTEX
+#define FA_MC_WIND
 #define FA_FRONT_FACING fa_vis_front
 // The buffers of the draw under other names: this stage reads them, the vertex stage of `vis` does too.
 #define fa_mc_data_buf fa_vr_data_buf
@@ -118,12 +131,16 @@ void main() {
 #define fa_mc_rows_buf fa_vr_rows_buf
 #define fa_mc_ctrl_buf fa_vr_ctrl_buf
 #define fa_mc_draw fa_vr_draw
+@include_block fa_wind_globals
 @include_block fa_mc_vs
 layout(binding=3) uniform fa_vr_view {
     mat4 fa_vr_view_proj;
     vec4 fa_vr_size;   // xy = the image in pixels, zw = the batch's uvScale
     ivec4 fa_vr_s;     // x = slot + 1, y = 1 shows the tiles instead, z = 1 the batch's front faces wind the other way,
                        // w = 1 where row 0 of the image is NDC -1 (OpenGL)
+    vec4 fa_vr_wind_a;  // as fa_vis_wind_a and fa_vis_wind_b of the raster: the corners are rebuilt where they were drawn
+    vec4 fa_vr_wind_b;
+    vec4 fa_vr_time;    // x = seconds of game time
 };
 @image_sample_type fa_vr_ids uint
 layout(binding=15) uniform utexture2D fa_vr_ids;
@@ -139,6 +156,11 @@ bool fa_vis_front = true;
 #define main fa_vis_main
 @include_block fa_fs_main
 #undef main
+#define fa_wind_a fa_vr_wind_a
+#define fa_wind_b fa_vr_wind_b
+#define fa_time fa_vr_time
+@include_block fa_wind_noise
+@include_block fa_wind_sway
 
 vec3 fa_inst_tint = vec3(1.0);
 @include_block fa_tint

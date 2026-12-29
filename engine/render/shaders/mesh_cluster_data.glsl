@@ -61,6 +61,12 @@ void fa_mc_fetch_at(uint draw, uint corner) {
     fa_inst_m1 = row.c1;
     fa_inst_m2 = row.c2;
     fa_inst_m3 = row.c3;
+#ifdef FA_MC_WIND
+    // The instance's wind values (pack_instance_wind), and the vertex channel below (mesh_common.glsl, fa_wind_sway).
+    fa_wind_inst_a = row.c0.w;
+    fa_wind_inst_b = row.c1.w;
+    fa_wind_ch = vec2(0.0);
+#endif
 
     // The model's header (cluster_pages.h, ClusterTables) and the cluster's record.
     uint model = uint(fa_mc_mi.x);
@@ -96,7 +102,15 @@ void fa_mc_fetch_at(uint draw, uint corner) {
     if ((attributes & 8u) != 0u) {
         uint c = fa_mc_data.w[v].v;
         fa_mc_color = vec4(float(c & 255u), float((c >> 8) & 255u), float((c >> 16) & 255u), float(c >> 24)) / 255.0;
+        v += 1u;
     }
+#ifdef FA_MC_WIND
+    // COLOR_1, the wind weights: r + 256 g and b + 256 a, as the renderer packs them for a mesh drawn whole.
+    if ((attributes & 16u) != 0u) {
+        uint c = fa_mc_data.w[v].v;
+        fa_wind_ch = vec2(float(c & 65535u), float(c >> 16));
+    }
+#endif
     // The debug views: one colour per cluster, or per level.
     if (fa_mc_b.w == 1u) fa_mc_color = vec4(fa_mc_hue(cluster), 1.0);
     if (fa_mc_b.w == 2u) fa_mc_color = vec4(fa_mc_hue(fa_mc_data.w[at + 11u].v), 1.0);

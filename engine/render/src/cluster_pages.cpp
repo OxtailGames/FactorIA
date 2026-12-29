@@ -96,8 +96,9 @@ ClusterTables read_tables(const std::string& model, const ImportLimits& limits, 
 
     ClusterTables out;
     out.attributes = info->attributes;
-    out.stride = 4u + ((out.attributes & clusters::kHasTangents) ? 1u : 0u) +
-                 ((out.attributes & clusters::kHasUv0) ? 2u : 0u) + ((out.attributes & clusters::kHasColors) ? 1u : 0u);
+    out.stride =
+        4u + ((out.attributes & clusters::kHasTangents) ? 1u : 0u) + ((out.attributes & clusters::kHasUv0) ? 2u : 0u) +
+        ((out.attributes & clusters::kHasColors) ? 1u : 0u) + ((out.attributes & clusters::kHasColors1) ? 1u : 0u);
     out.clusters = std::uint32_t(clusterCount);
     out.sourceTriangles = info->sourceTriangles;
     out.boundsMin = info->boundsMin;
@@ -302,7 +303,7 @@ ClusterTables read_tables(const std::string& model, const ImportLimits& limits, 
         put(at + 5, c.bounds.radius);
         w[at + 6] = pack_cone(c.coneAxis, c.coneCutoff);
         w[at + 9] = std::uint32_t(c.vertexCount) | (std::uint32_t(c.triangleCount) << 16);
-        w[at + 10] = c.part;
+        w[at + 10] = c.part | (std::uint32_t(c.wind) << 16);  // cluster_cull.glsl grows its sphere by the sway
         w[at + 11] = level[order[n]];
     }
     return out;
@@ -354,6 +355,7 @@ std::vector<std::vector<std::uint32_t>> load_cluster_page(const ClusterTables& t
                 put(decoded->uv0[v].y);
             }
             if (tables.attributes & clusters::kHasColors) w[at++] = decoded->colors[v];
+            if (tables.attributes & clusters::kHasColors1) w[at++] = decoded->colors1[v];
         }
         at = place.triangleAt;
         for (std::size_t t = 0; t < c.triangleCount; ++t) {

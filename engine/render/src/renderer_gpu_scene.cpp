@@ -1206,9 +1206,7 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
     for (std::uint32_t k = 0; k < v.levels; ++k) v.version[k] = v.mesh[k]->geometryVersion;
     const std::uint32_t index = free_variant(false);
     if (index == kNone) return kNone;
-    v.clusterCapable = !sm.material && mr.material.empty() &&
-                       std::none_of(sm.mesh->parts.begin(), sm.mesh->parts.end(),
-                                    [](const SubMesh& part) { return part.windVb.id != 0; });
+    v.clusterCapable = !sm.material && mr.material.empty();
     for (std::uint32_t k = 0; k < v.levels; ++k) v.windy = v.windy || v.mesh[k]->hasWind;
     v.live = true;
     v.serial = ++variantSerial_;
@@ -1520,6 +1518,7 @@ bool GpuScene::plan_cuts(Gpu& gpu, Job& job, const std::vector<GpuCullView>& vie
             c.prevBase = (late ? rows_ : 0u) + b.firstRow;
             c.countWord = (view * argRows_ + b.firstArg) * 5 + 1;
             c.twoSided = v.twoSided;
+            c.sway = v.sway;
             c.viewProj = of.viewProj;
             c.shadow = shadow;
             c.occlude = job.occlusion && !shadow && view != 0;
@@ -1578,6 +1577,7 @@ void GpuScene::read_cuts(Gpu& gpu, Job& job, std::uint32_t mainView) {
         mix(cut.eye);
         mix(cut.sphere);
         mix(cut.pixelsPerUnit);
+        mix(cut.sway);
         mix(cut.occlude);
     }
     if (stamp != job.passes.stamp() && !job.passes.restless()) buffers_->clusters.stir();

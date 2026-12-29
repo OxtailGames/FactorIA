@@ -5743,6 +5743,22 @@ static int wind_level(render::VegetationQuality vq, const MeshItem& mi, const Su
     return 2;
 }
 
+// The level of a part drawn as mesh clusters, by the same rules. Their programs always have the wind (M129.4c1c), so no variant
+// has to be ready; where a wind variant of the other programs did not build, the clusters stand still as the plain mesh does.
+static float cluster_wind_level(const render::Gpu& gpu, render::VegetationQuality vq, const MeshItem& mi,
+                                const SubMesh& part, bool hasMaterial) {
+    if (gpu.wind_failed()) return 0.0f;
+    // Clusters have one part a material: it sways if any primitive of that material has the channel (those without stand
+    // still, their weights are 0).
+    const SubMesh* with = &part;
+    for (const SubMesh& other : mi.mesh->parts)
+        if (other.gltfMaterial == part.gltfMaterial && other.windVb.id) {
+            with = &other;
+            break;
+        }
+    return float(wind_level(vq, mi, *with, hasMaterial, false, false));
+}
+
 // The material layers of one part (fa_layers_a..d): the glTF material's factors, replaced field by field by the MeshRenderer's
 // when that is not at its default (a MeshRenderer field at its default leaves the model's value). Colours: the glTF ones are
 // linear values, the MeshRenderer's go through to_scene like its other colours. A MeshRenderer value outside its range is
@@ -6715,7 +6731,7 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
                 pd.clip ? render::ClusterProgram::ShadowClip : render::ClusterProgram::Shadow;
             const MaterialProgram* of = gpu.cluster_program(which, &render::ClipMaterial::fragment_desc);
             if (!of || !culled.cluster.data.id) continue;
-            u.fa_wind_a[3] = 0.0f;
+            u.fa_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, rep, p, pd.mat != nullptr);
             cl.set_pipeline(gpu.cluster_pipeline(gpu.shadow_target_format(), which, true, false));
             gpu::Bindings b;
             if (pd.clip) bind_textures(ctx, b, pd, of, inputs, true);
@@ -7280,7 +7296,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                         pd0.clip ? render::ClusterProgram::PrepassClip : render::ClusterProgram::Prepass;
                     const MaterialProgram* of = gpu.cluster_program(which, &render::ClipMaterial::fragment_desc);
                     if (!of || !culled.cluster.data.id) continue;
-                    vu.fa_wind_a[3] = 0.0f;
+                    vu.fa_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, mi, part, pd0.mat != nullptr);
                     cl.set_pipeline(gpu.cluster_pipeline(pd.format, which, doubleSided, false));
                     PartDraw own = pd0;
                     if (!pd0.clip) own.mat = nullptr;
@@ -7433,7 +7449,7 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             if (culled.clustered) {
                 const MaterialProgram* of = gpu.cluster_program(render::ClusterProgram::Gbuffer);
                 if (!of || !culled.cluster.data.id) continue;
-                vu.fa_wind_a[3] = 0.0f;
+                vu.fa_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, mi, part, pd0.mat != nullptr);
                 cl.set_pipeline(gpu.cluster_pipeline(pd.format, render::ClusterProgram::Gbuffer,
                                                      part.doubleSided || (pd0.mat && pd0.mat->doubleSided), false));
                 gpu::Bindings b;
@@ -8678,6 +8694,9 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
     gpu::CommandList& cl = gpu.commands();
     mesh_visbuf_fa_vis_camera_t camera{};
     std::memcpy(camera.fa_vis_view_proj, vs.fa_view_proj, sizeof camera.fa_vis_view_proj);
+    camera.fa_vis_time[0] = vs.fa_time[0];
+    std::memcpy(camera.fa_vis_wind_a, vs.fa_wind_a, sizeof camera.fa_vis_wind_a);
+    std::memcpy(camera.fa_vis_wind_b, vs.fa_wind_b, sizeof camera.fa_vis_wind_b);
     cl.begin_pass(vp);
     for (std::size_t slot = 0; slot < visDraws.size(); ++slot) {
         const VisDraw& d = visDraws[slot];
@@ -8688,6 +8707,8 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
         render::bind_cluster(gpu, b, d.slice.cluster, false);
         cl.set_bindings(b);
         render::apply_cluster(cl, d.slice.cluster, int(slot) + 1);
+        camera.fa_vis_wind_a[3] =
+            cluster_wind_level(gpu, quality.vegetationQuality, mi, *d.part, part_draw(ctx, mi, *d.part).mat != nullptr);
         apply_uniforms(cl, UB_mesh_visbuf_fa_vis_camera, camera);
         draw_culled(cl, d.slice);
         ++stats.drawCalls;
@@ -8731,6 +8752,11 @@ void Renderer::Impl::resolve_visibility(DrawContext& ctx, const mesh_fa_mesh_vs_
         view.fa_vr_s[1] = debugView == DebugView::ClusterTiles ? 1 : 0;
         view.fa_vr_s[2] = render::winds_backwards(mi, ctx.fr.cam.view) ? 1 : 0;
         view.fa_vr_s[3] = bottomUp ? 1 : 0;
+        // The sway the ids were rasterized with (the engine's fragment uniforms carry no time).
+        std::memcpy(view.fa_vr_wind_a, vs.fa_wind_a, sizeof view.fa_vr_wind_a);
+        std::memcpy(view.fa_vr_wind_b, vs.fa_wind_b, sizeof view.fa_vr_wind_b);
+        view.fa_vr_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, mi, *d.part, pd.mat != nullptr);
+        view.fa_vr_time[0] = vs.fa_time[0];
         apply_uniforms(cl, UB_mesh_visbuf_fa_vr_view, view);
         mesh_visbuf_fa_vr_grid_t grid{};
         grid.fa_vr_t[0] = int(std::uint32_t(slot) * visibility.capacity());
@@ -9073,6 +9099,10 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                         clusterProg = gpu.cluster_program(clusterKind, &render::ClipMaterial::fragment_desc);
                         if (!clusterProg || !culled.cluster.data.id) continue;
                     }
+                    if (culled
+                            .clustered)  // by the material's parts together (a cut-out has a material: it never sways)
+                        vu.fa_wind_a[3] =
+                            cluster_wind_level(gpu, quality.vegetationQuality, mi, part, pd.mat != nullptr);
                     for (int pass = 0; pass < passCount; ++pass) {
                         const bool hull = outlined && pass == 1;
                         const MaterialProgram* prog =

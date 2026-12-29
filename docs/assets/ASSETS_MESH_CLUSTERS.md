@@ -51,13 +51,16 @@ change:
 |---|---|
 | Too few triangles | Set `clusters` to `"on"` (more than 128 triangles), or leave it. |
 | Skinned, morph targets, an animation moves it | These shapes change, so they are drawn as ordinary meshes. |
-| Wind weights (a second colour set, `COLOR_1`) | Export without that colour set if it should not move. |
 | A blended material | Make the material opaque or masked, or move the see-through surfaces to a model of their own. |
 | `EXT_mesh_gpu_instancing` | Export each copy as its own node, or place the copies as entities. |
 | More than 8,000,000 triangles | Split it into several models. |
 | Not a glTF model | Meshes made at run time are not clustered. |
 
 One file holds the whole model: every node's mesh, placed as the nodes place it, split by material.
+
+A plant with wind weights (a second colour set, `COLOR_1`, [OUTDOORS.md](../OUTDOORS.md), "Three levels of wind for
+plants") can have clusters too: it sways as it does when drawn whole. Its file holds the weights, so a model that uses
+`COLOR_1` for something else is better exported without that set.
 
 ## Seeing what a model gets
 
@@ -139,6 +142,7 @@ model has a cluster file that is on the GPU. Everything else is drawn as before,
 
 | Drawn whole | Why |
 |---|---|
+| The plants of a `Foliage` component | Each field's lists are its own, which the cluster pass does not read. |
 | Blended, `transmission` or `subsurface` materials | Drawn in order, or in a pass of their own. |
 | A custom material of any kind (`MeshRenderer.material`, or `materials` per slot), with or without a `vertex()` | A custom material has no cluster variant of its programs. A glTF material's own alpha mask is drawn as clusters. |
 | One node of a file (`model.glb#node`), or `instances` | The cluster file is of the whole model, placed once per entity. Use the whole file, or export the node as a model of its own. |
@@ -164,7 +168,8 @@ the model's materials. Rays start as far off the drawn surface as the cut may li
 most), so a contact shadow thinner than that is lost; set 1 to trace the whole mesh where that shows. The path tracer
 (`render.pathTracer`) and lightmapped entities always trace the whole mesh, as does an entity scaled so much that the
 cut could be more than 10 cm off. It does not need `gpuDriven`. The coarse cut is made in the background: a model
-traced for the first time shows in ray-traced effects a few frames after it is drawn.
+traced for the first time shows in ray-traced effects a few frames after it is drawn. A plant with wind weights is
+traced at rest: its ray-traced shadow and reflection do not sway.
 
 **`lods` and clusters.** The clusters are the levels of detail: on an entity drawn as clusters, its `lods` are not used.
 

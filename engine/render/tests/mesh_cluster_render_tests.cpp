@@ -52,6 +52,7 @@ struct Shape {
     bool doubleSided = false;
     bool twoParts = false;    // the lower half has a material of its own: a clip mask, both faces
     bool attributes = false;  // tangents, vertex colours and a normal map on the upper half
+    bool wind = false;        // wind weights (COLOR_1): the higher a vertex, the more it follows the trunk's sway
 };
 
 void write_textures() {
@@ -76,7 +77,7 @@ void write_textures() {
 
 // Writes assets/<name>.gltf and its cluster file in the project's cache; returns the asset's path.
 std::string write_model(const std::string& name, const Shape& shape, bool clusters = true) {
-    std::vector<float> pos, nrm, uv, tan, col;
+    std::vector<float> pos, nrm, uv, tan, col, sway;
     std::vector<std::uint32_t> upper, lower;
     for (int r = 0; r <= shape.rings; ++r) {
         const float v = float(r) / float(shape.rings), phi = v * kHalfTurn;
@@ -92,6 +93,8 @@ std::string write_model(const std::string& name, const Shape& shape, bool cluste
             uv.insert(uv.end(), {u * 4.0f, v * 2.0f});
             tan.insert(tan.end(), {-std::sin(theta), 0.0f, -std::cos(theta), 1.0f});
             col.insert(col.end(), {0.5f + 0.5f * u, 0.7f, 1.0f - 0.5f * v, 1.0f});
+            const float height = 0.5f + 0.5f * n.y;
+            sway.insert(sway.end(), {height, 0.6f * height, 0.5f, float(s % shape.sectors) / float(shape.sectors)});
         }
     }
     const std::uint32_t row = std::uint32_t(shape.sectors) + 1;
@@ -122,6 +125,10 @@ std::string write_model(const std::string& name, const Shape& shape, bool cluste
     if (shape.attributes) {
         attributes["TANGENT"] = add(tan.data(), tan.size() * 4, 5126, vertices, "VEC4");
         attributes["COLOR_0"] = add(col.data(), col.size() * 4, 5126, vertices, "VEC4");
+    }
+    if (shape.wind) {
+        if (!shape.attributes) attributes["COLOR_0"] = add(col.data(), col.size() * 4, 5126, vertices, "VEC4");
+        attributes["COLOR_1"] = add(sway.data(), sway.size() * 4, 5126, vertices, "VEC4");
     }
     Json first{{"pbrMetallicRoughness",
                 Json{{"baseColorFactor", {0.3, 0.8, 0.4, 1}}, {"metallicFactor", 0.1}, {"roughnessFactor", 0.6}}},
@@ -2636,4 +2643,68 @@ TEST_CASE("mesh clusters: a camera that stops drawing after its shadow pages ask
     w.destroy(shown);
     w.flush();
     CHECK(rests());
+}
+
+// ---------------------------------------------------------------- wind (COLOR_1 weights in the cluster pages)
+
+namespace {
+
+// Trees of one model in a wind, on a floor that takes their shadows.
+struct WindScene {
+    World w;
+    Entity cam{};
+    explicit WindScene(const std::string& name, const Shape& shape) {
+        const std::string mesh = write_model(name, shape);
+        cam = add_camera(w, {0, 1.2f, 7.0f});
+        w.get<Transform>(cam)->rotation = {-10, 0, 0};
+        add_sun(w, {-35, 40, 0});
+        w.settings().wind = {15.0f, 0.0f, 0.0f};
+        add_mesh(w, mesh, {-2.2f, 0, 0});
+        const Entity mirrored = add_mesh(w, mesh, {2.2f, 0, 0});
+        w.get<Transform>(mirrored)->scale = {-1.0f, 1.0f, 1.0f};
+        add_mesh(w, mesh, {0, 0.6f, -4.0f}, 1.8f);
+        add_mesh(w, mesh, {0.2f, -0.6f, 1.5f}, 0.5f);
+        const Entity floor = add_mesh(w, "cube", {0, -2.4f, -1});
+        w.get<Transform>(floor)->scale = {14, 0.3f, 10};
+    }
+};
+
+}  // namespace
+
+TEST_CASE("mesh clusters: a model with wind weights sways in its clusters as the whole mesh does") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    const VisibilityBack back;
+    Shape swaying;
+    swaying.wind = true;
+    WindScene s("wind_ball", swaying);
+    g.renderer.set_cluster_visibility("off");
+    for (const float z :
+         {7.0f, 14.0f, 40.0f}) {  // near, mixed levels and coarse ones: the borders between them move alike
+        s.w.get<Transform>(s.cam)->position = {0, 1.2f, z};
+        const Image want = whole(g, s.w);
+        const Image got = clustered(g, s.w);
+        CHECK(g.renderer.stats().clusterInstances == 4);
+        CHECK(g.renderer.stats().clusterTriangles > 0);
+        INFO("camera at " << z);
+        CHECK(holes(want, got) == 0);
+        CHECK(off_pixels(want, got, 24) <= covered(want) / 100);
+        if (z == 7.0f) {
+            s.w.settings().wind = {0.0f, 0.0f, 0.0f};
+            const Image calm = clustered(g, s.w);
+            CHECK(differing(calm, got, 16) > covered(want) / 20);  // it did move
+            s.w.settings().wind = {15.0f, 0.0f, 0.0f};
+        }
+    }
+    s.w.get<Transform>(s.cam)->position = {0, 1.2f, 7.0f};
+    if (!resolves(g)) return;
+    g.renderer.set_cluster_visibility("off");
+    const Image forward = clustered(g, s.w);
+    g.renderer.set_cluster_visibility("on");
+    const Image resolved = frames(g, s.w, 4);
+    CHECK(g.renderer.stats().clusterMaterialsResolved >= 1);
+    CHECK(holes(forward, resolved) == 0);
+    CHECK(differing(forward, resolved, 16) <= covered(forward) / 500);
 }
