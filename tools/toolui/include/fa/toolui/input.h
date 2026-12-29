@@ -336,8 +336,8 @@ struct Edit {
 // What a node of a tree that came from data did (docs/design/TOOLUI.md, "A tree from data").
 struct UiEvent {
     std::string id;
-    // "press", "doubleClick", "middle", "context", "dismiss", "set", "submit", "choose", "begin", "change", "commit" or
-    // "cancel"
+    // "press", "doubleClick", "middle", "context", "dismiss", "set", "submit", "choose", "begin", "change", "commit",
+    // "cancel" or "range" (a list of a tree from data that was given its "count" needs the rows {"first", "count"})
     std::string event;
     Json value;            // of "set", "submit", "choose" and the steps of an edit, else null
     bool secret = false;   // of a password: `value` is for the host and is never to be written out

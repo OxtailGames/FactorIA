@@ -79,7 +79,12 @@ public:
     // Refuses an empty or too long id, one with a control character or with '/', '%' or '@', one that is not UTF-8, and
     // an id that is already there.
     Result<void> add(PanelDef def);
-    const PanelDef* find(std::string_view id) const;  // valid until the next add
+    // add(), or what the panel of that id says now in place of what it said (a title that changed): its place in the list
+    // and in every layout stays.
+    Result<void> set(PanelDef def);
+    // Takes it out of the list. A layout that has it keeps its tab, hidden, as that of any panel nobody registered.
+    void remove(std::string_view id);
+    const PanelDef* find(std::string_view id) const;  // valid until the next add or set
     const std::vector<PanelDef>& all() const { return defs_; }
     std::uint64_t serial() const { return serial_.value(); }
 

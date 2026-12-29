@@ -20,6 +20,9 @@ Every capability is registered once as a command. The same registry feeds MCP, t
 
 ## A. Project tools (`tools/*.js`)
 
+The files under `tools/windows/` are not command tools: each one is a window of the editor made by the project
+([Windows of the project](PROJECT_WINDOWS.md), `factoria docs project-windows`).
+
 A project tool is a JavaScript module in the game's `tools/` folder. The file name is the tool name, so `tools/spawn_wave.js` becomes `project.spawn_wave` (CLI and `fa.call`) and MCP tool `project_spawn_wave`. This is the contract in `docs/SCRIPTING.md`.
 
 ```js

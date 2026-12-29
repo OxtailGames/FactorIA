@@ -517,6 +517,8 @@ public:
     void set_secret(std::string_view id, bool secret) { touch(id).secret = secret; }
     // Something was chosen in a list or a menu that a node from data opened: its event "choose".
     void note_choice(std::string_view id, const Json& value);
+    // A list of a tree from data that holds only some of its rows needs these: its event "range".
+    void note_range(std::string_view id, std::size_t first, std::size_t count);
     std::vector<Edit> take_edits();
     // What the nodes of a tree from data did, in the order it happened.
     std::vector<UiEvent> take_events();

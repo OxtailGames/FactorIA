@@ -268,6 +268,9 @@ and `moved` with `movedTo` the tab to put somewhere else: its index once taken o
 `fa/toolui/widgets/lists.h`: `list`, `tree`, `table` and `grid` (of pictures, such as files). None copies its rows: it
 shows a **model** and asks only for the rows it declares, those on screen and one to each side. A tree from data
 can declare a `list` of texts; `tree`, `table` and `grid` need a model and are declared from code.
+A data list given its `count` holds only some rows: when others come into sight its host gets the event `range`
+(`{"first", "count"}`, at most 1,000 rows) and answers with those `items` and their `first`. Such a list selects one row
+and has no typing to find one.
 
 - **Models.** `ListModel` gives the count, the key and the text of a row and the row of a key; `VectorModel` is one over
   a vector (call `changed()` after changing it). `TableModel` adds the text of a cell and the order of two rows by a
@@ -690,6 +693,8 @@ A list of rows of text, called by its "name".
 |---|---|---|---|
 | `items` | rows | none | The rows, 5,000 at most: ids, or {"id", "name", "icon"}. |
 | `value` | string | none | The id of the selected row. |
+| `count` | integer | none | How many rows there are when "items" holds only some: a row's id is then its number, from 0, and the event "range" asks for the rows that are needed. |
+| `first` | integer | `0` | With "count": the number of the first row of items. |
 | `multiple` | bool | `false` | Shift and Cmd/Ctrl select more than one. |
 | `placeholder` | text | none | Shown while there are no rows. |
 

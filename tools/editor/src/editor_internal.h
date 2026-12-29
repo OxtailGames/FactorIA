@@ -40,6 +40,7 @@
 #include "fa/ai/skills.h"
 #include "fa/ai/session.h"
 #include "project_wall.h"
+#include "project_windows.h"
 #include "scene_overlay.h"
 #include "scene_input.h"
 #include "scene_world_layer.h"
@@ -525,6 +526,9 @@ public:
 
 private:
     void step_history(bool forward);
+    void step_group(bool forward);
+    // The entries of `group` left on top, up to one that goes on over later frames (a move of files).
+    void step_rest_of_group(std::uint64_t group, bool forward);
     // One undo (forward false) or redo step of a Command entry: all of its commands or none (a failure puts the scene back).
     bool run_undo_commands(const UndoCommands& cmds, bool forward);
 
@@ -1085,7 +1089,8 @@ public:
     bool open_image_document(const std::string& rel);  // opens (or switches to) it; false and a toast on failure
     void image_edited(const ImageEditOutcome& out);    // the undo entry, the Project panel, a toast for an error
     void image_apply_undo(const Json& entry, bool forward);
-    void image_collect_steps();  // drops the undo steps no stack entry points to
+    void window_files_apply_undo(const Json& entry, bool forward);  // project_windows.cpp
+    void image_collect_steps();                                     // drops the undo steps no stack entry points to
     void image_release_textures();
     // The eyedropper of every colour picker (eyedropper.cpp): the image canvas, else the scene's picture.
     toolui::ColorAt color_dropper();
@@ -1717,11 +1722,12 @@ public:
     std::size_t files_move_question() const;  // > 0: it waits for an answer; how many other files it rewrites
     void answer_files_move(bool move);
     std::shared_ptr<struct FilesMove> filesMove_;
-    bool deferMove_ = false;         // the assets.move being called only starts its job
-    bool replayingHistory_ = false;  // undo or redo is running commands
-    void declare_files_panel();      // the toolkit's panel, in its room in the dock
-    void declare_files_dialogs();    // "Delete file?" and an art action: over the whole window, after the dock
-    void track_files();              // the autotest's and the agents' handles on it, once the frame is built
+    std::uint64_t waitingGroup_ = 0;  // the group of the move being undone or redone: the rest follows it
+    bool deferMove_ = false;          // the assets.move being called only starts its job
+    bool replayingHistory_ = false;   // undo or redo is running commands
+    void declare_files_panel();       // the toolkit's panel, in its room in the dock
+    void declare_files_dialogs();     // "Delete file?" and an art action: over the whole window, after the dock
+    void track_files();               // the autotest's and the agents' handles on it, once the frame is built
     std::vector<toolui::menus::Item> file_menu_items(const std::string& path);  // the right-click menu of a file
     toolui::menus::Item rename_menu_item(const std::string& key, bool folder);
     toolui::DropVerdict move_verdict(const toolui::DragData& data, const std::string& folder) const;
@@ -2795,6 +2801,12 @@ public:
     FrameRecord frameRecord_;
     std::unique_ptr<FrameProbe> probe_;  // FA_EDITOR_PROBE (scripts/editor-baseline)
     MainThreadQueue queue_;
+    // The windows the project makes (project_windows.h); made with the frame, gone before the queue they call.
+    std::unique_ptr<ProjectWindows> projectWindows_;
+    friend class ProjectWindows;
+    // What the person let run of each project's windows, by project folder (project_windows.h): kept when a project is
+    // opened again, forgotten when the person trusts it again.
+    std::map<std::string, WindowAllowances> windowAllowances_;
     std::mutex aiMu_;
     ai::AiConfig aiConfig_;
     std::mutex aiProjMu_;           // the cache of ai_with_project_config(); never held while aiMu_ is taken
@@ -3067,6 +3079,7 @@ public:
     void at_section_DR(AtScript& at);  // autotest_draw_on_demand.cpp: drawing only when needed
     void at_section_FR(AtScript& at);  // autotest_frame.cpp: Panels, View, the field at the bottom, the settings
     void at_section_AU(AtScript& at);  // autotest_agent.cpp: an agent through editor.ui.* alone
+    void at_section_PW(AtScript& at);  // autotest_project_windows.cpp
     void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_TB(AtScript& at);  // autotest_timebar.cpp: the time bar
     void at_section_I(AtScript& at);
@@ -3169,7 +3182,9 @@ public:
     // What is being done was asked by an agent's press: what only the person may save is refused.
     bool pressed_by_agent() const { return agentPressInTest_ || agent_acting().has_value(); }
     bool agentPressInTest_ = false;
-    void agent_build_ui();  // build_ui() as that caller: held to its set, noted as its run's
+    std::optional<CapabilitySet> heldCaps_;  // inside agent_held: that caller's set...
+    std::string heldRun_;                    // ...and the chat of its run ("" = none)
+    void agent_build_ui();                   // build_ui() as that caller: held to its set, noted as its run's
     // `work` as a press of the agent with `caps`, of the chat `run` ("" or a chat with no run: nothing is noted).
     void agent_held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work);
     void agent_reap();  // answers the calls given up
