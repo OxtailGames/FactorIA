@@ -138,6 +138,8 @@ void Editor::update_settings_panel() {
 }
 
 void Editor::release_painter_pictures() {
+    *sceneCanvas_ = toolui::Canvas{};  // what is over the scene names textures and fonts of the painter
+    worldLayer_.clear();               // and the closed project's colliders
     if (settings_) settings_->icons.clear();
     worldMap_ = WorldMapUi{};  // the tiles of its map; its jobs join their threads
     files_.reset();

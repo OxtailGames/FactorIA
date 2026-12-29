@@ -98,6 +98,12 @@ public:
     // Centred on the points. On whole pixels, a 1 px line is crisp when its coordinates end in .5 (the middle of a row).
     void line(Vec2 a, Vec2 b, Color color, float width = 1.0f);
     void polyline(std::span<const Vec2> points, Color color, float width = 1.0f, bool closed = false);
+    // Many lines of one colour and width at once: every two points are one, `offset` added to each. No fringe at
+    // their ends; thousands cost a fraction of as many line() calls.
+    void segments(std::span<const Vec2> ends, Vec2 offset, Color color, float width = 1.0f);
+    // Many triangles of one colour, every three points one, `offset` added to each. No antialiasing: triangles that
+    // share a side show no seam.
+    void triangles(std::span<const Vec2> corners, Vec2 offset, Color color);
     void cubic(Vec2 p0, Vec2 p1, Vec2 p2, Vec2 p3, Color color, float width = 1.0f);
     // Radians, 0 to the right, growing clockwise on screen (y is down). A sweep of 2 pi or more is the whole circle.
     void arc(Vec2 center, float radius, float from, float to, Color color, float width = 1.0f);
@@ -136,6 +142,9 @@ public:
         for (LayerData& l : layers_)
             for (const PagedCommand& p : l.paged) l.commands[p.command].view = view_of(p.page);
     }
+    // A picture on the quad `corners` (in order around), with the texture coordinate of each: a sprite turned or skewed.
+    void image_quad(std::uint32_t view, const std::array<Vec2, 4>& corners, const std::array<Vec2, 4>& uv,
+                    Color tint = Color::white(), bool nearest = false);
     // One textured quad from `min` to `max` with a packed colour (as render::UiVertex::color): the glyphs' and icons'.
     void quad(std::uint32_t view, Vec2 min, Vec2 max, Vec2 uv0, Vec2 uv1, std::uint32_t color, bool nearest = false);
 

@@ -53,6 +53,7 @@ struct L5State {
     std::size_t undo0 = 0;
     int finding = -1;          // the leak the section focuses
     std::uint64_t fixed0 = 0;  // the fixed step the game was at when Play from here started
+    int reads = 0, pictures = 0;
 };
 
 bool near_f(float a, float b, float tol = 0.01f) { return std::fabs(a - b) <= tol; }
@@ -755,6 +756,60 @@ void Editor::at_section_L5(AtScript& at) {
     });
     wait_until([this] { return level_.doc && level_.doc->guides && level_.doc->guides->reach > 4.5f; });
     step(1, [this] { at_check(level_check_stale(), "a changed document marks the result out of date"); });
+
+    // ---- The menu of the right button and the hint over the scene are the toolkit's
+    step(2, [this] {
+        atMouse_ = Vec2{vpImageMin_.x + vpImageSize_.x * 0.5f, vpImageMin_.y + vpImageSize_.y * 0.5f};
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, atMouse_);
+    });
+    // Shown, and in the toolkit's tree (the frame after).
+    wait_until([this] { return sceneTip_.shown && !shell_->ui().find(toolui::Role::Tooltip, "").empty(); });
+    step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, atMouse_, 1); });
+    step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, atMouse_, 1); });
+    wait_until([this] { return at_visible("menu:play-from-here"); });
+    step(1, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ESCAPE); });
+    step(1, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE); });
+    wait_until([this] { return !playHere_.open; });
+    // A still scene keeps the outlines it has: nothing is read from the world or worked out again.
+    step(3, [this, m] {
+        at_check(showColliders_, "the outlines of the colliders are on");
+        m->reads = worldLayer_.reads();
+        m->pictures = worldLayer_.pictures();
+    });
+    step(20, [this, m] {
+        at_check(
+            worldLayer_.reads() == m->reads && worldLayer_.pictures() == m->pictures,
+            "a still scene is neither read nor worked out again: " + std::to_string(worldLayer_.reads() - m->reads) +
+                " reads, " + std::to_string(worldLayer_.pictures() - m->pictures) + " pictures in 20 frames");
+    });
+    // An orbit around a selection moves the camera only: the outlines are put on the screen again, never read again.
+    step(2, [this] {
+        select_ids({kHeroEntity5}, kHeroEntity5);
+        atMods_ = SAPP_MODIFIER_ALT;
+        atMouse_ = Vec2{vpImageMin_.x + vpImageSize_.x * 0.3f, vpImageMin_.y + vpImageSize_.y * 0.3f};
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_LEFT_ALT);
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, atMouse_);
+    });
+    step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, atMouse_); });
+    step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, atMouse_ + Vec2{30, 6}); });
+    step(3, [this, m] {
+        m->reads = worldLayer_.reads();
+        m->pictures = worldLayer_.pictures();
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, atMouse_ + Vec2{60, 12});
+    });
+    step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, atMouse_ + Vec2{90, 18}); });
+    step(3, [this, m] {
+        at_check(worldLayer_.pictures() > m->pictures && worldLayer_.reads() == m->reads,
+                 "an orbit reads nothing again: " + std::to_string(worldLayer_.reads() - m->reads) + " reads, " +
+                     std::to_string(worldLayer_.pictures() - m->pictures) + " pictures");
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, atMouse_ + Vec2{90, 18});
+    });
+    step(3, [this] {
+        atMods_ = 0;
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_ALT);
+        view_camera_set_free(false);
+        select_ids({}, "");
+    });
 
     // ---- Play from here: the character is set down where asked, Stop gives the edit scene back
     step(1, [this, m] {

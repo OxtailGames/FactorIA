@@ -486,13 +486,13 @@ void Editor::anim_update_onion(Renderer& r) {
     anim_pose();  // back to the playhead
 }
 
-void Editor::anim_draw_onion(ImDrawList* dl, Renderer& r) {
+void Editor::anim_draw_onion(SceneOverlay& dl, Renderer& r) {
     anim_.onionDrawn = 0;
     if (!anim_.onion || anim_.ghosts.empty()) return;
     const float tw = float(r.target_width()), th = float(r.target_height());
     auto to_vp = [&](Vec2 world) {
         const Vec2 d = r.view_world_to_screen(Vec3{world.x, world.y, 0});
-        return ImVec2(vpImageMin_.x + d.x / tw * vpImageSize_.x, vpImageMin_.y + d.y / th * vpImageSize_.y);
+        return Vec2(vpImageMin_.x + d.x / tw * vpImageSize_.x, vpImageMin_.y + d.y / th * vpImageSize_.y);
     };
     const int maxSide = std::max(1, std::max(anim_.onionBefore, anim_.onionAfter));
     for (const OnionPose& pose : anim_.ghosts) {
@@ -502,40 +502,38 @@ void Editor::anim_draw_onion(ImDrawList* dl, Renderer& r) {
                                              double(std::max(1, anim_.onionFrames)))) -
                              1;
         const float fade = 1.0f - 0.65f * float(std::min(distance, maxSide) - 1) / float(std::max(1, maxSide));
-        const ImU32 tint =
-            pose.side < 0 ? IM_COL32(255, 120, 110, int(110 * fade)) : IM_COL32(110, 255, 140, int(110 * fade));
-        const ImU32 edge =
-            pose.side < 0 ? IM_COL32(255, 120, 110, int(190 * fade)) : IM_COL32(110, 255, 140, int(190 * fade));
+        const Color tint =
+            pose.side < 0 ? Color::rgba8(255, 120, 110, int(110 * fade)) : Color::rgba8(110, 255, 140, int(110 * fade));
+        const Color edge =
+            pose.side < 0 ? Color::rgba8(255, 120, 110, int(190 * fade)) : Color::rgba8(110, 255, 140, int(190 * fade));
         for (const OnionQuad& q : pose.quads) {
-            ImVec2 p[4];
+            Vec2 p[4];
             for (int k = 0; k < 4; ++k) p[k] = to_vp(q.corner[k]);
             if (!q.texture.empty()) {
                 if (const TextureEntry* tex = texture_for(q.texture)) {
-                    dl->AddImageQuad(ImTextureRef(ImTextureID(ui::texture_from_view(tex->view, true))), p[0], p[1],
-                                     p[2], p[3], ImVec2(q.uv[0].x, q.uv[0].y), ImVec2(q.uv[1].x, q.uv[1].y),
-                                     ImVec2(q.uv[2].x, q.uv[2].y), ImVec2(q.uv[3].x, q.uv[3].y), tint);
+                    dl.image_quad(tex->view, {p[0], p[1], p[2], p[3]}, {q.uv[0], q.uv[1], q.uv[2], q.uv[3]}, tint);
                     ++anim_.onionDrawn;
                     continue;
                 }
             }
-            dl->AddConvexPolyFilled(p, 4, tint);
-            dl->AddPolyline(p, 4, edge, ImDrawFlags_Closed, 1.0f);
+            dl.convex_filled(p, tint);
+            dl.polyline(p, edge, 1.0f, true);
             ++anim_.onionDrawn;
         }
     }
 }
 
-void Editor::anim_draw_record_frame(ImDrawList* dl, ImVec2 imgMin, ImVec2 size) {
+void Editor::anim_draw_record_frame(SceneOverlay& dl, Vec2 imgMin, Vec2 size) {
     if (!anim_recording()) return;
-    const ImVec2 imgMax(imgMin.x + size.x, imgMin.y + size.y);
-    dl->AddRectFilled(imgMin, imgMax, IM_COL32(255, 40, 40, 14));
-    dl->AddRect(imgMin, imgMax, IM_COL32(255, 60, 50, 255), 0, 0, 4.0f);
+    const Vec2 imgMax(imgMin.x + size.x, imgMin.y + size.y);
+    dl.rect_filled(imgMin, imgMax, Color::rgba8(255, 40, 40, 14));
+    dl.rect(imgMin, imgMax, Color::rgba8(255, 60, 50, 255), 4.0f);
     const std::string label = std::format("REC  {}  {:.2f}s", anim_.clipName, anim_.playhead);
-    const ImVec2 ts = ImGui::CalcTextSize(label.c_str());
-    const ImVec2 a(imgMin.x + 10, imgMin.y + 10);
-    dl->AddRectFilled(a, ImVec2(a.x + ts.x + 26, a.y + ts.y + 8), IM_COL32(150, 20, 20, 230), 4.0f);
-    dl->AddCircleFilled(ImVec2(a.x + 11, a.y + 4 + ts.y * 0.5f), 5.0f, IM_COL32(255, 90, 80, 255));
-    dl->AddText(ImVec2(a.x + 21, a.y + 4), IM_COL32(255, 255, 255, 255), label.c_str());
+    const Vec2 ts = dl.text_size(label);
+    const Vec2 a(imgMin.x + 10, imgMin.y + 10);
+    dl.rect_filled(a, Vec2(a.x + ts.x + 26, a.y + ts.y + 8), Color::rgba8(150, 20, 20, 230), 4.0f);
+    dl.circle_filled(Vec2(a.x + 11, a.y + 4 + ts.y * 0.5f), 5.0f, Color::rgba8(255, 90, 80, 255));
+    dl.text(Vec2(a.x + 21, a.y + 4), Color::rgba8(255, 255, 255, 255), label);
 }
 
 }  // namespace fa::editor

@@ -389,12 +389,17 @@ struct Painter {
         if (!node.canvas) return;
         const Vec2 at{node.rect.x, node.rect.y};
         list.push_clip(node.rect);
+        const Rect& clip = node.canvas->clip;
+        const bool cut = clip.w > 0.0f;
+        if (cut) list.push_clip({at.x + clip.x, at.y + clip.y, clip.w, clip.h});
         if (node.canvas->below) picture_of(*node.canvas->below, at, own);
         picture_of(*node.canvas, at, own);
+        if (cut) list.pop_clip();
         list.pop_clip();
     }
 
-    void picture_of(const Canvas& c, Vec2 at, const Node& own) {
+    // `depth`: of a picture kept in a picture, which keeps none of its own.
+    void picture_of(const Canvas& c, Vec2 at, const Node& own, int depth = 0) {
         const auto box = [&](const CanvasBox& b) {
             const Rect r{at.x + b.rect.x, at.y + b.rect.y, b.rect.w, b.rect.h};
             if (b.radius > 0.0f)
@@ -429,14 +434,39 @@ struct Painter {
                     list.cubic(moved(op.p[0]), moved(op.p[1]), moved(op.p[2]), moved(op.p[3]), op.color, op.width);
                     break;
                 case CanvasOp::Kind::Dot: list.circle(moved(op.p[0]), op.radius, op.color); break;
-                case CanvasOp::Kind::Path: {
+                case CanvasOp::Kind::Path:
+                case CanvasOp::Kind::Loop:
+                case CanvasOp::Kind::Fill: {
                     if (std::size_t(op.run) + op.count > c.points.size()) break;
-                    thread_local std::vector<Vec2> path;  // kept: no allocation in a frame like the one before
-                    path.clear();
-                    for (std::uint32_t k = 0; k < op.count; ++k) path.push_back(moved(c.points[op.run + k]));
-                    list.polyline(path, op.color, op.width);
+                    points.clear();  // kept: no allocation in a frame like the one before
+                    for (std::uint32_t k = 0; k < op.count; ++k) points.push_back(moved(c.points[op.run + k]));
+                    if (op.kind == CanvasOp::Kind::Fill)
+                        list.fill_convex(points, op.color);
+                    else
+                        list.polyline(points, op.color, op.width, op.kind == CanvasOp::Kind::Loop);
                     break;
                 }
+                case CanvasOp::Kind::Segments:
+                    if (std::size_t(op.run) + op.count > c.points.size()) break;
+                    list.segments({c.points.data() + op.run, op.count}, at, op.color, op.width);
+                    break;
+                case CanvasOp::Kind::Triangles:
+                    if (std::size_t(op.run) + op.count > c.points.size()) break;
+                    list.triangles({c.points.data() + op.run, op.count}, at, op.color);
+                    break;
+                case CanvasOp::Kind::Ring:
+                    list.arc(moved(op.p[0]), op.radius, 0.0f, 6.2831855f, op.color, op.width);
+                    break;
+                case CanvasOp::Kind::ImageQuad: {
+                    if (op.run >= c.imageQuads.size()) break;
+                    const CanvasImageQuad& q = c.imageQuads[op.run];
+                    list.image_quad(q.view, {moved(q.at[0]), moved(q.at[1]), moved(q.at[2]), moved(q.at[3])}, q.uv,
+                                    op.color);
+                    break;
+                }
+                case CanvasOp::Kind::Kept:
+                    if (depth == 0 && op.run < c.kept.size() && c.kept[op.run]) picture_of(*c.kept[op.run], at, own, 1);
+                    break;
                 case CanvasOp::Kind::Run:
                     if (op.run < c.runs.size()) run(c.runs[op.run]);
                     break;

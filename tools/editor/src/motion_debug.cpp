@@ -13,8 +13,8 @@ namespace fa::editor {
 
 namespace {
 
-constexpr ImU32 kDesiredColor = IM_COL32(90, 220, 120, 255);
-constexpr ImU32 kMatchedColor = IM_COL32(255, 160, 40, 255);
+constexpr Color kDesiredColor = Color::rgba8(90, 220, 120, 255);
+constexpr Color kMatchedColor = Color::rgba8(255, 160, 40, 255);
 
 }  // namespace
 
@@ -29,13 +29,13 @@ bool Editor::refresh_motion_debug(Entity sel) {
     return true;
 }
 
-void Editor::draw_motion_debug_overlay(ImDrawList* dl, Vec3 eye, Vec3 forward,
-                                       const std::function<ImVec2(Vec3)>& project_world) {
+void Editor::draw_motion_debug_overlay(SceneOverlay& dl, Vec3 eye, Vec3 forward,
+                                       const std::function<Vec2(Vec3)>& project_world) {
     if (!showMotionDebug_ || play_ == PlayState::Edit) return;
     if (!refresh_motion_debug(selected())) return;
-    auto draw = [&](const MotionDebugPath& path, ImU32 col) {
+    auto draw = [&](const MotionDebugPath& path, Color col) {
         if (path.points.size() < 2) return;
-        ImVec2 prev{};
+        Vec2 prev{};
         bool havePrev = false;
         for (std::size_t i = 0; i < path.points.size(); ++i) {
             const Vec3 p = path.points[i];
@@ -45,16 +45,16 @@ void Editor::draw_motion_debug_overlay(ImDrawList* dl, Vec3 eye, Vec3 forward,
                 havePrev = false;
                 continue;
             }
-            const ImVec2 s = project_world(p);
-            if (havePrev) dl->AddLine(prev, s, col, 2.5f);
-            dl->AddCircleFilled(s, i == 0 ? 3.0f : 5.0f, col);
+            const Vec2 s = project_world(p);
+            if (havePrev) dl.line(prev, s, col, 2.5f);
+            dl.circle_filled(s, i == 0 ? 3.0f : 5.0f, col);
             if (i >
                 0) {  // the facing at this sample: a short tick along the heading (0 deg is +z, as the entity's yaw)
                 const float rad = path.facing[i] * 0.01745329252f;
                 const Vec3 tip = p + Vec3{std::sin(rad), 0.0f, std::cos(rad)} * 0.25f;
                 const Vec3 td = tip - eye;
                 if (td.x * forward.x + td.y * forward.y + td.z * forward.z > 0.0f)
-                    dl->AddLine(s, project_world(tip), col, 1.5f);
+                    dl.line(s, project_world(tip), col, 1.5f);
             }
             prev = s;
             havePrev = true;

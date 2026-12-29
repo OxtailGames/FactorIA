@@ -40,6 +40,10 @@
 #include "fa/ai/skills.h"
 #include "fa/ai/session.h"
 #include "project_wall.h"
+#include "project_windows.h"
+#include "scene_overlay.h"
+#include "scene_input.h"
+#include "scene_world_layer.h"
 #include "shell.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/tooling/assets_move.h"
@@ -149,6 +153,9 @@ struct sapp_event;
 
 namespace fa::editor {
 
+// A place of ImGui's as the scene's code takes it.
+inline Vec2 vec2(ImVec2 v) { return Vec2{v.x, v.y}; }
+
 struct AtScript;         // the autotest's script under construction (autotest_common.h)
 struct AiCompareButton;  // ai_panel_view.h
 struct ImageDock;        // image_editor.cpp
@@ -185,7 +192,7 @@ class InspectorHost;
 struct InspectorSelection;
 
 // The line over the viewport that says which tool takes the mouse (tool_sections.cpp).
-void draw_tool_status(ImDrawList* dl, ImVec2 imgMin, ImVec2 size, const std::string& text);
+void draw_tool_status(SceneOverlay& dl, Vec2 imgMin, Vec2 size, const std::string& text);
 
 enum class PlayState { Edit, Playing, Paused };
 
@@ -520,6 +527,9 @@ public:
 
 private:
     void step_history(bool forward);
+    void step_group(bool forward);
+    // The entries of `group` left on top, up to one that goes on over later frames (a move of files).
+    void step_rest_of_group(std::uint64_t group, bool forward);
     // One undo (forward false) or redo step of a Command entry: all of its commands or none (a failure puts the scene back).
     bool run_undo_commands(const UndoCommands& cmds, bool forward);
 
@@ -583,8 +593,8 @@ public:
     // layout, hover, starting / updating / ending a drag. It returns true when the click was taken by a handle (so it must not
     // select). gizmo_draw paints the handles with the draw list. Every change is a scene.set_component call on Transform through
     // edit_command, so undo, the scene file and "lost on Stop" come with it.
-    bool gizmo_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);
-    void gizmo_draw(ImDrawList* dl);
+    bool gizmo_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);
+    void gizmo_draw(SceneOverlay& dl);
     // One step of a drag of several entities (viewport_gizmo.cpp): writes the move, the turn or the scale to every member.
     CommandResult write_group_drag(Vec3 primaryValue, Vec3 groupWorld, float turn, std::string* err);
     void gizmo_end_drag(bool cancel);
@@ -599,14 +609,14 @@ public:
         bool handles = false;  // the primary selection is the joint's entity or the body it connects
         bool ownConnected = false, ownSwing2 = false;
     };
-    std::vector<JointView> joint_views(Renderer& r, ImVec2 imgMin, ImVec2 size);
-    bool joints_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);
-    void joints_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    std::vector<JointView> joint_views(Renderer& r, Vec2 imgMin, Vec2 size);
+    bool joints_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);
+    void joints_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size);
     void joint_end_drag(bool cancel);
     // The selected WorldCanvas (viewport_canvas.cpp), called like the joints' pair: canvas_frame handles the two size
     // handles and says when the pointer is on one; canvas_draw paints the outline, and the handles only in that frame.
-    bool canvas_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);
-    void canvas_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    bool canvas_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);
+    void canvas_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size);
     void canvas_end_drag(bool cancel);
     Vec2 image_size_of(const std::string& path);
 
@@ -925,8 +935,8 @@ public:
     bool anim_record_edit(const std::string& key, const Json& args, CommandResult& out, std::string* error);
     void anim_cancel_step();  // Esc during a recorded gizmo drag: the key it wrote goes away
     void anim_update_onion(Renderer& r);
-    void anim_draw_onion(ImDrawList* dl, Renderer& r);
-    void anim_draw_record_frame(ImDrawList* dl, ImVec2 imgMin, ImVec2 size);
+    void anim_draw_onion(SceneOverlay& dl, Renderer& r);
+    void anim_draw_record_frame(SceneOverlay& dl, Vec2 imgMin, Vec2 size);
     bool anim_recording() const { return anim_.recording && showAnimation_; }
     AnimUi anim_;
     // Timeline panel (timeline_editor.cpp; Panels > Timeline): the *.timeline.json of the selected entity's Timeline
@@ -958,8 +968,8 @@ public:
     void timeline_close();                                   // the panel was closed: no preview, no pose, no sound
     void timeline_run_check();
     void timeline_select_issue(const CutsceneIssue& issue);
-    void timeline_draw_overlay(ImDrawList* dl, ImVec2 imgMin,
-                               ImVec2 size);  // cards and fades of the preview over the viewport
+    void timeline_draw_overlay(SceneOverlay& dl, Vec2 imgMin,
+                               Vec2 size);  // cards and fades of the preview over the viewport
     TimelineUi timeline_;
 
     // Inspector previews (fx_preview.cpp, fx_preview.h; docs/editor/EDITOR_ANIMATION.md, "Previews in the Inspector (UiMotion, Text reveal, SpriteFx)"): a UiMotion transition
@@ -1053,8 +1063,8 @@ public:
     // call an AI would make, and its undo is an entry of the editor's stack (`{"$clip3d": {path, clip}}`: the arguments of anim3d.restore).
     // The two paths of the viewport (motion_debug.cpp) and what the "Motion matching" section of the Animation panel
     // lists (anim_forms.cpp): what anim3d.motion_debug says about the selected entity's MotionMatcher, once per frame.
-    void draw_motion_debug_overlay(ImDrawList* dl, Vec3 eye, Vec3 forward,
-                                   const std::function<ImVec2(Vec3)>& project_world);
+    void draw_motion_debug_overlay(SceneOverlay& dl, Vec3 eye, Vec3 forward,
+                                   const std::function<Vec2(Vec3)>& project_world);
     bool refresh_motion_debug(
         Entity sel);               // false when `sel` has no MotionMatcher; else motionDebug_ is this frame's answer
     bool showMotionDebug_ = true;  // the viewport paths (the checkbox of the section)
@@ -1112,7 +1122,8 @@ public:
     bool open_image_document(const std::string& rel);  // opens (or switches to) it; false and a toast on failure
     void image_edited(const ImageEditOutcome& out);    // the undo entry, the Project panel, a toast for an error
     void image_apply_undo(const Json& entry, bool forward);
-    void image_collect_steps();  // drops the undo steps no stack entry points to
+    void window_files_apply_undo(const Json& entry, bool forward);  // project_windows.cpp
+    void image_collect_steps();                                     // drops the undo steps no stack entry points to
     void image_release_textures();
     // The eyedropper of every colour picker (eyedropper.cpp): the image canvas, else the scene's picture.
     toolui::ColorAt color_dropper();
@@ -1338,7 +1349,7 @@ public:
     void declare_cells_section(toolui::Ui& ui, InspectorHost& host, const std::string& entity);
     void update_cells_section();  // every frame: whether it is in sight; built again on changes
     bool cells_fits(Entity e);    // a StreamedWorld, a cell's root or anything in a loaded cell: the section is shown
-    void draw_cells_overlay(ImDrawList* dl, Renderer& r, const std::function<ImVec2(Vec3)>& project);
+    void draw_cells_overlay(SceneOverlay& dl, Renderer& r, const std::function<Vec2(Vec3)>& project);
     void
     cells_refresh_rows();  // cellsUi_.rows: the loaded cells and the nearest ones of the index, when the view or the state changed
     bool cells_view_point(double& a, double& b);  // the camera's position on the world's plane (absolute metres)
@@ -1415,8 +1426,9 @@ public:
     // The button, the drag and Esc over a picture of the model: `pressed` = the left button went down on it this frame,
     // `watching` = the cursor is over it (or a drag that began there goes on).
     void model_paint_stroke_input(const PaintHitAt& hitAt, bool pressed, bool watching);
-    void model_paint_draw_brush(const PaintToScreen& project, float x0, float y0);  // ring, stencil; the note at x0, y0
-    void model_paint_reload(const std::vector<std::string>& files);                 // what the renderer reads again
+    void model_paint_draw_brush(SceneOverlay& dl, const PaintToScreen& project,
+                                Vec2 p0);                            // ring, stencil; the note at p0
+    void model_paint_reload(const std::vector<std::string>& files);  // what the renderer reads again
     // Painting in the scene viewport (scene_paint_tool.cpp; Panels > Model paint): the same brush on the selected entity,
     // armed in its Model paint section.
     void scene_paint_tick();  // every frame: the target, the brush's owner, the tool
@@ -1427,8 +1439,8 @@ public:
     void declare_scene_paint_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing);
     void declare_scene_brush(toolui::Ui& ui, const std::string& document, InspectorHost& inspector);
     bool scene_paint_active();  // the brush is armed and the selected entity can be painted (edit mode)
-    bool scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
-    void scene_paint_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    bool scene_paint_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);  // true when the click was taken
+    void scene_paint_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size);
     void model_paint_outcome(const ModelPaintOutcome& out);  // the undo entry, the toasts
     void model_paint_apply_undo(const Json& entry, bool forward);
     void model_paint_collect_steps();
@@ -1450,8 +1462,8 @@ public:
     // Ends a gesture; `cancel` takes back its undo step, if it made one and it is still the last.
     void end_edit_gesture(EditGesture& gesture, bool cancel);
     bool bone_tools_active() const { return showInspector_ && bone_.tool != BoneTool::Off; }
-    bool bone_tools_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
-    void bone_tools_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    bool bone_tools_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);  // true when the click was taken
+    void bone_tools_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size);
     void bone_finish_chain();
     void bone_cancel_chain();
     bool bone_bind(std::string* error = nullptr);
@@ -1464,8 +1476,8 @@ public:
     // Terrain tool (terrain_tool.cpp; a section of the Inspector, terrain_section.cpp): sculpt, paint and cut holes in the selected Terrain with a brush in the
     // viewport. A stroke is applied live and is ONE undo step ([terrain.redo] / [terrain.undo] command entry) pushed at the release.
     bool terrain_tool_active();  // a mode is picked and the selected entity has a Terrain3D (edit mode)
-    bool terrain_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
-    void terrain_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    bool terrain_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);  // true when the click was taken
+    void terrain_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size);
     bool terrain_stroke_active() const;
     void terrain_stroke_begin(Entity e, Vec2 at);
     bool terrain_stroke_flush();
@@ -1499,8 +1511,8 @@ public:
     void worldmap_follow_terrain();  // the finished tiles of the terrain job go into the heights
     void worldmap_update();          // every frame: the overlays and the terrain tiles the workers finished
     bool worldmap_tool_active();     // "Paint in the viewport" is on, the Inspector is open, a map is open and built
-    bool worldmap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
-    void worldmap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    bool worldmap_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);  // true when the click was taken
+    void worldmap_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size);
     void worldmap_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a stroke
     bool has_unsaved_world_map();
     bool worldmap_open(std::string path);  // by value: a caller passes W.openPath, which closing the old map clears
@@ -1543,8 +1555,8 @@ public:
     void
     voxel_tool_keys();  // 1 to 5 pick the mode and [ ] the palette entry, also while the mode is Off (viewport.cpp, every frame)
     bool voxel_tool_active();  // the Voxel panel is open with a document, a mode is picked and the game is not running
-    bool voxel_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
-    void voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    bool voxel_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);  // true when the click was taken
+    void voxel_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size);
     void voxel_tool_refresh();  // builds the preview mesh again when the document or the frame changed
     // The entry points the frame function calls with the mouse's world ray; the autotest calls them with rays of its own.
     VoxelPick voxel_tool_pick(Vec3 origin, Vec3 dir);
@@ -1592,8 +1604,8 @@ public:
     bool
     level_tool_active();     // the Blockout panel is open with a document, a mode is picked and the game is not running
     void level_tool_keys();  // 1 to 9 and 0 pick the mode, W E R Q give the viewport back (viewport.cpp, every frame)
-    bool level_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
-    void level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    bool level_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);  // true when the click was taken
+    void level_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size);
     std::optional<LevelPick> level_tool_pick(Vec3 origin, Vec3 dir, LevelToolMode mode);
     bool level_tool_press(Vec3 origin,
                           Vec3 dir);  // a click: false when it did nothing (the reason is in level_.toolStatus)
@@ -1613,7 +1625,7 @@ public:
     // shown. Editing a number is one level.restore (one Undo step), like the grid size.
     Entity level_geometry_entity();  // the LevelGeometry entity that shows the open document (null when none)
     LevelBody level_body();          // the numbers the guides and Check use now, with where each came from
-    void level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size,
+    void level_guides_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size,
                            bool hovered);  // the viewport overlay
     void level_check_start();              // no-op while a check runs or no document is open
     bool level_check_running() const;
@@ -1626,20 +1638,24 @@ public:
     bool play_from(Vec3 worldPoint,
                    float yawDegrees);  // false (and a toast) when there is no character or Play cannot start
     bool play_from_viewport_centre();  // the surface at the middle of the viewport
-    void viewport_context_menu(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);
+    // A right click (no drag), Shift+F10 or the menu key over the scene: opens the menu of the surface there.
+    void viewport_context_menu(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);
     struct PlayHere {
-        bool popup = false;  // a right click asked for the menu: open it on the next frame
+        bool open = false;  // the menu is shown
+        bool keyboard = false;
         bool hasSurface = false;
         Vec3 point{0, 0, 0};
         float yaw = 0.0f;
+        std::uint64_t scene = 0;  // World::scene_generation the surface was found in
+        Rect at{};                // where the menu opens, in pixels of the framebuffer
     } playHere_;
     LevelUi level_;
     // Foliage tool (foliage_tool.cpp; a section of the Inspector, foliage_section.cpp): add or erase the instances of the selected Foliage with the same brush. A
     // stroke is sent as a few foliage.paint pieces (rate-limited: each rewrites the whole instances file) and is ONE undo step
     // ([foliage.redo] / [foliage.undo]) pushed at the release.
     bool foliage_tool_active();  // a mode is picked and the selected Foliage has a terrain (edit mode)
-    bool foliage_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
-    void foliage_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    bool foliage_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);  // true when the click was taken
+    void foliage_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size);
     bool foliage_stroke_active() const;
     void foliage_stroke_begin(Entity e, Vec2 at);
     bool foliage_stroke_flush(bool final);
@@ -1650,8 +1666,8 @@ public:
     // a map). A stroke is collected (and drawn as ghost tiles) and becomes ONE command on the release, so it is one undo step; after
     // every tilemap.* command in edit mode after_command runs the rule layers once (Engine::update_tile_rules).
     bool tilemap_tool_active();  // a mode is picked, the camera is 2D and the selected entity has a Tilemap
-    bool tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
-    void tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    bool tilemap_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);  // true when the click was taken
+    void tilemap_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size);
     bool tilemap_stroke_active() const;
     void tilemap_palette_use_brush();
     void tilemap_stroke_begin(Entity e, CellPos at);
@@ -1689,10 +1705,10 @@ public:
     void spline_end_gesture(SplineUi::Drag& drag, bool cancel);
     bool
     spline_tool_active();  // "Edit points" is on, the Inspector shown, play stopped and the selected entity has a Spline
-    bool spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
-    void spline_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin,
-                          ImVec2 size);  // every spline's curve; the handles of the selected
-    void spline_tool_keys();             // P toggles the tool, W / E / R / Q hand the viewport back to the gizmos
+    bool spline_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);  // true when the click was taken
+    void spline_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin,
+                          Vec2 size);  // every spline's curve; the handles of the selected
+    void spline_tool_keys();           // P toggles the tool, W / E / R / Q hand the viewport back to the gizmos
     void spline_end_drag(bool cancel);
     SplineUi::Cached* spline_cached(Entity e);  // the built curve of a Spline entity (rebuilt when its data changed)
     Entity spline_pick(Renderer& r, Vec2 design, bool threeD,
@@ -1706,8 +1722,8 @@ public:
     void set_soft_editing(bool on);
     void soft_tool_from_sprite(const std::string& id);
     bool soft_tool_active();  // the tool is on, play is stopped and the selection has a SoftBody2D
-    bool soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
-    void soft_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    bool soft_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered);  // true when the click was taken
+    void soft_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size);
     void soft_tool_keys();  // P toggles the tool, W / E / R / Q hand the viewport back to the gizmos
     void soft_tool_end_drag(bool cancel);
     SoftToolStart soft_tool_state(Entity e);
@@ -1753,11 +1769,12 @@ public:
     std::size_t files_move_question() const;  // > 0: it waits for an answer; how many other files it rewrites
     void answer_files_move(bool move);
     std::shared_ptr<struct FilesMove> filesMove_;
-    bool deferMove_ = false;         // the assets.move being called only starts its job
-    bool replayingHistory_ = false;  // undo or redo is running commands
-    void declare_files_panel();      // the toolkit's panel, in its room in the dock
-    void declare_files_dialogs();    // "Delete file?" and an art action: over the whole window, after the dock
-    void track_files();              // the autotest's and the agents' handles on it, once the frame is built
+    std::uint64_t waitingGroup_ = 0;  // the group of the move being undone or redone: the rest follows it
+    bool deferMove_ = false;          // the assets.move being called only starts its job
+    bool replayingHistory_ = false;   // undo or redo is running commands
+    void declare_files_panel();       // the toolkit's panel, in its room in the dock
+    void declare_files_dialogs();     // "Delete file?" and an art action: over the whole window, after the dock
+    void track_files();               // the autotest's and the agents' handles on it, once the frame is built
     std::vector<toolui::menus::Item> file_menu_items(const std::string& path);  // the right-click menu of a file
     toolui::menus::Item rename_menu_item(const std::string& key, bool folder);
     toolui::DropVerdict move_verdict(const toolui::DragData& data, const std::string& folder) const;
@@ -1846,7 +1863,7 @@ public:
                       float value);
     void vehicle_tune_end(bool cancel);
     bool apply_vehicle_edits();  // false: not all of them (a toast says why)
-    void draw_vehicle_debug(ImDrawList* dl, Renderer& renderer, ImVec2 imgMin, ImVec2 size);
+    void draw_vehicle_debug(SceneOverlay& dl, Renderer& renderer, Vec2 imgMin, Vec2 size);
     // The Level generator section of the Inspector (level_gen_panel.cpp; the model is level_gen_model.h).
     bool level_gen_fits(Entity e);  // it has a Tilemap
     void declare_level_gen_section(toolui::Ui& ui, InspectorHost& host);
@@ -2162,6 +2179,25 @@ public:
     std::uint32_t aiCompareImage_ = 0, aiCompareView_ = 0;  // the texture of the picture of before
     std::string aiCompareProject_;
     std::uint64_t vpDrawnFrame_ = 0;  // the uiFrame_ the viewport last showed the scene
+    // What the scene's node shows (the shell holds it too), and what writes it each frame.
+    std::shared_ptr<toolui::Canvas> sceneCanvas_ = std::make_shared<toolui::Canvas>();
+    SceneOverlay overlay_;
+    SceneWorldLayer worldLayer_;       // the outlines of the whole world's colliders, kept between frames
+    std::vector<Entity> dragScratch_;  // what the gizmo drag moves, of this frame
+    SceneInput sceneInput_;            // what the tools of the scene read of the pointer and the keyboard
+    void give_up_scene_drags();        // Play: the drags of objects over the scene are undone before its snapshot
+    // The hint of what is under the pointer on the scene (scene_hints.cpp): a tool says its own in `sceneTipSays_`.
+    struct SceneTip {
+        std::string text;
+        Vec2 at{};
+        double since = 0.0;
+        bool shown = false;
+    } sceneTip_;
+    std::string sceneTipSays_;
+    std::vector<toolui::menus::Item> sceneMenuItems_;  // of the scene's menu as last declared
+    void update_scene_tooltip();
+    void declare_scene_popups();  // the hint and the scene's menu, declared with the toolbar over the scene
+    bool sceneDialog_ = false, scenePlaying_ = false;  // as of the last frame: opening either gives a drag up
     void ai_change_marks_follow(const struct ChangeMarkStep& step, bool forward);
     bool ai_has_unsaved_file(const std::string& rel);  // the editor holds unsaved changes of that project file
     void ai_sync_chats();        // the chat tabs belong to the open project: switch when it changed
@@ -2258,7 +2294,7 @@ public:
     const char* pendingFocus_ = nullptr;
 
     // viewport (ImGui logical coordinates; sokol event coordinates / dpi match them)
-    ImVec2 vpImageMin_{0, 0}, vpImageSize_{1, 1};
+    Vec2 vpImageMin_{0, 0}, vpImageSize_{1, 1};
     bool vpHovered_ = false, vpFocused_ = false;
     float vpScale_ = 1.0f;               // the zoom the game view is shown at in the Scene panel
     std::uint64_t filesFocusFrame_ = 0;  // the uiFrame_ the Files panel last had the keyboard
@@ -2343,11 +2379,11 @@ public:
     const ProbeSet* baked_probes_ = nullptr;
     // Updates probeGizmo_ for this frame (a group is rebuilt only when it changed) and the two counters above; once per frame.
     void refresh_probe_cache(Renderer& r);
-    void draw_probe_gizmos(ImDrawList* dl, Renderer& r, Vec3 eye, Vec3 forward,
-                           const std::function<ImVec2(Vec3)>& project_world);
+    void draw_probe_gizmos(SceneOverlay& dl, Renderer& r, Vec3 eye, Vec3 forward,
+                           const std::function<Vec2(Vec3)>& project_world);
     // The selected RealtimeGI's grid box and probe points (gi_gizmo.cpp), perspective views only; `project_world` maps a world point to the screen.
-    void draw_gi_gizmo(ImDrawList* dl, Renderer& r, Entity grid, Vec3 eye, Vec3 forward,
-                       const std::function<ImVec2(Vec3)>& project_world);
+    void draw_gi_gizmo(SceneOverlay& dl, Renderer& r, Entity grid, Vec3 eye, Vec3 forward,
+                       const std::function<Vec2(Vec3)>& project_world);
     std::vector<NavLinkDraw> navLinks_;  // last links drawn (same rule as navCells_)
     std::vector<NavCell>
         navCells_;  // last cells drawn; kept while the mouse is down so a drag does not rebake each frame
@@ -2686,7 +2722,7 @@ public:
     // far enough, in panel pixels.
     struct Marquee {
         bool pending = false, active = false;
-        ImVec2 start{0, 0}, now{0, 0};
+        Vec2 start{0, 0}, now{0, 0};
         SelectMods mods;
     } marquee_;
     // The entities whose outline the rectangle (design pixels) covers, in scene order (viewport.cpp).
@@ -2812,6 +2848,12 @@ public:
     FrameRecord frameRecord_;
     std::unique_ptr<FrameProbe> probe_;  // FA_EDITOR_PROBE (scripts/editor-baseline)
     MainThreadQueue queue_;
+    // The windows the project makes (project_windows.h); made with the frame, gone before the queue they call.
+    std::unique_ptr<ProjectWindows> projectWindows_;
+    friend class ProjectWindows;
+    // What the person let run of each project's windows, by project folder (project_windows.h): kept when a project is
+    // opened again, forgotten when the person trusts it again.
+    std::map<std::string, WindowAllowances> windowAllowances_;
     std::mutex aiMu_;
     ai::AiConfig aiConfig_;
     std::mutex aiProjMu_;           // the cache of ai_with_project_config(); never held while aiMu_ is taken
@@ -3089,6 +3131,7 @@ public:
     void at_section_DR(AtScript& at);  // autotest_draw_on_demand.cpp: drawing only when needed
     void at_section_FR(AtScript& at);  // autotest_frame.cpp: Panels, View, the field at the bottom, the settings
     void at_section_AU(AtScript& at);  // autotest_agent.cpp: an agent through editor.ui.* alone
+    void at_section_PW(AtScript& at);  // autotest_project_windows.cpp
     void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_TB(AtScript& at);  // autotest_timebar.cpp: the time bar
     void at_section_I(AtScript& at);
@@ -3191,7 +3234,9 @@ public:
     // What is being done was asked by an agent's press: what only the person may save is refused.
     bool pressed_by_agent() const { return agentPressInTest_ || agent_acting().has_value(); }
     bool agentPressInTest_ = false;
-    void agent_build_ui();  // build_ui() as that caller: held to its set, noted as its run's
+    std::optional<CapabilitySet> heldCaps_;  // inside agent_held: that caller's set...
+    std::string heldRun_;                    // ...and the chat of its run ("" = none)
+    void agent_build_ui();                   // build_ui() as that caller: held to its set, noted as its run's
     // `work` as a press of the agent with `caps`, of the chat `run` ("" or a chat with no run: nothing is noted).
     void agent_held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work);
     void agent_reap();  // answers the calls given up
@@ -3293,6 +3338,10 @@ void draw_play_banner(const Editor& ed);
 std::string lower_str(std::string s);
 std::string home_dir();           // HOME, else USERPROFILE (Windows sets no HOME), else ""
 Key engine_key(int sappKeycode);  // the engine's key of a sokol one; Key::Unknown: none
+// shell_editor.cpp: the window's event as the toolkit's; none for one the toolkit does not take.
+std::optional<toolui::InputEvent> to_toolkit(const sapp_event& e, double time);
+// The same for the tools of the scene, which also hear a modifier key pressed or released on its own.
+std::optional<toolui::InputEvent> to_scene_tools(const sapp_event& e, double time);
 bool contains_ci(const std::string& hay, const std::string& needle);
 
 // folder_picker.cpp: the system's folder dialog, opened at `start` (blocks until it closes). "" when cancelled, or

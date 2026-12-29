@@ -5,6 +5,7 @@
 #include <sokol_app.h>
 
 #include <chrono>
+#include <utility>
 
 #include "editor_internal.h"
 #include "fa/editor/agent_ui.h"
@@ -139,6 +140,7 @@ struct Editor::AgentSide final : AgentHost {
         if (type == AgentPointer::Cancel) {
             // ImGui first: what is pressed is let go of before anything can read a release over it. Then the toolkit.
             agent_cancel_imgui_press(secondary);
+            ed.sceneInput_.abandon();
             ed.inject_mouse(SAPP_EVENTTYPE_TOUCHES_CANCELLED, Vec2{at.x / ed.dpi_, at.y / ed.dpi_}, 0);
             return;
         }
@@ -166,7 +168,9 @@ struct Editor::AgentSide final : AgentHost {
         ed.atMods_ = held;
     }
     void character(char32_t c) override { ed.inject_char(unsigned(c)); }
-    bool input_drained() const override { return ImGui::GetCurrentContext()->InputEventsQueue.Size == 0; }
+    bool input_drained() const override {
+        return ImGui::GetCurrentContext()->InputEventsQueue.Size == 0 && !ed.sceneInput_.pending();
+    }
 
     std::optional<Rect> panel_rect(const std::string& panel) const override {
         if (!ed.shell_) return std::nullopt;
@@ -183,6 +187,9 @@ struct Editor::AgentSide final : AgentHost {
         std::vector<std::string> out;
         for (const ShellPanel& p : shell_panels())
             if (ed.shell_ && ed.shell_->shown(p.id)) out.emplace_back(p.id);
+        if (ed.shell_)
+            for (const toolui::PanelDef& def : ed.shell_->panels().all())  // those a project makes
+                if (def.id.starts_with("window.") && ed.shell_->shown(def.id)) out.push_back(def.id);
         return out;
     }
     float scale() const override { return ed.dpi_; }
@@ -266,6 +273,16 @@ void Editor::agent_build_ui() {
 void Editor::agent_held(const CapabilitySet& caps, const std::string& run, const std::function<void()>& work) {
     const CommandCapabilityScope held(caps);
     const FileCommandsHere here;  // on a thread of its own a command would be held by none of this
+    // Who is acting, for what is run later for this press (a window of the project).
+    struct Acting {
+        Editor& editor;
+        std::optional<CapabilitySet> caps;
+        std::string run;
+        ~Acting() {
+            editor.heldCaps_ = caps;
+            editor.heldRun_ = std::move(run);
+        }
+    } before{*this, std::exchange(heldCaps_, caps), std::exchange(heldRun_, run)};
     if (!ai_run_of(run)) {
         work();
         return;

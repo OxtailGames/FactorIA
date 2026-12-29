@@ -115,12 +115,10 @@ bool Editor::foliage_stroke_active() const { return foliage_.stroke.active(); }
 
 void Editor::foliage_stroke_begin(Entity e, Vec2 at) {
     FoliageUi& t = foliage_;
-    const ImGuiIO& io = ImGui::GetIO();
     t.strokeEntity = world().id_of(e);
     t.strokeBrush = t.brush;
     t.strokeMode = t.mode;
-    t.strokeInvert =
-        io.KeyCtrl;  // Dear ImGui swaps Cmd and Ctrl on a Mac: Cmd there, so no Ctrl+click (a right click on a Mac)
+    t.strokeInvert = sceneInput_.ctrl;  // Cmd on a Mac, where Ctrl+click is a right click
     // A stamp of this radius must fit the command's work budget: the slider's density is held under it (the panel shows the limit).
     t.strokeDensity = float(std::min(double(t.density), foliage_max_density(t.strokeBrush.radius)));
     t.strokeRuleDensity = t.ruleDensity;
@@ -248,11 +246,10 @@ void Editor::foliage_stroke_cancel() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------- viewport --
-bool Editor::foliage_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::foliage_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     FoliageUi& t = foliage_;
     if (!engine_ || r.target_width() <= 0) return false;
     World& w = world();
-    ImGuiIO& io = ImGui::GetIO();
     const Entity e = selected();
     if (t.stroke.active() && (e.is_null() || w.id_of(e) != t.strokeEntity || play_ != PlayState::Edit))
         foliage_stroke_end();
@@ -268,23 +265,23 @@ bool Editor::foliage_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
     if (keys) {
         const Terrain3D* tc = w.get<Terrain3D>(ground);
         const float maxR = foliage_max_brush(*tc);
-        const int up = ImGui::IsKeyPressed(ImGuiKey_RightBracket, true) ? 1 : 0;
-        const int down = ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true) ? 1 : 0;
+        const int up = sceneInput_.pressed(toolui::UiKey::RightBracket, true) ? 1 : 0;
+        const int down = sceneInput_.pressed(toolui::UiKey::LeftBracket, true) ? 1 : 0;
         if (up || down) brush_step_radius(t.brush, up - down, maxR);
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && t.stroke.active()) {
-            foliage_stroke_cancel();
-            return true;
-        }
+    }
+    if (t.stroke.active() && (sceneInput_.abandoned || (keys && sceneInput_.pressed(toolui::UiKey::Escape)))) {
+        foliage_stroke_cancel();
+        return true;
     }
 
     // The ground under the mouse (while the mouse is down the stroke follows it even outside the image).
     Vec3 hit{};
     const bool over = hovered || t.stroke.active();
-    t.hasHit = over && terrain_under_mouse(w, ground, map, io.MousePos, hit);
+    t.hasHit = over && terrain_under_mouse(w, ground, map, sceneInput_.mouse, hit);
     if (t.hasHit) t.hit = hit;
 
     if (t.stroke.active()) {
-        if (!io.MouseDown[0]) {
+        if (!sceneInput_.down[0]) {
             foliage_stroke_end();
             return true;
         }
@@ -295,7 +292,7 @@ bool Editor::foliage_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
             foliage_stroke_end();
         return true;
     }
-    if (hovered && t.hasHit && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (hovered && t.hasHit && sceneInput_.clicked[0]) {
         foliage_stroke_begin(e, Vec2{hit.x, hit.z});
         if (!foliage_stroke_flush(false)) foliage_stroke_end();
         return true;
@@ -303,7 +300,7 @@ bool Editor::foliage_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
     return false;
 }
 
-void Editor::foliage_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
+void Editor::foliage_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
     FoliageUi& t = foliage_;
     t.ringSegments = 0;
     if (!engine_ || r.target_width() <= 0 || !foliage_tool_active()) return;
@@ -318,9 +315,9 @@ void Editor::foliage_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
     const BrushSettings& b = t.stroke.active() ? t.strokeBrush : t.brush;
     const bool adding =
         t.stroke.active() ? ((t.strokeMode == FoliageMode::Add) != t.strokeInvert) : (t.mode == FoliageMode::Add);
-    const ImU32 col = adding ? IM_COL32(120, 230, 110, 255) : IM_COL32(255, 110, 100, 255);
+    const Color col = adding ? Color::rgba8(120, 230, 110, 255) : Color::rgba8(255, 110, 100, 255);
     const std::vector<Vec2> pts = brush_ring(Vec2{t.hit.x, t.hit.z}, b.radius, 64);
-    std::vector<ImVec2> screen;
+    std::vector<Vec2> screen;
     screen.reserve(pts.size());
     for (const Vec2& p : pts) {
         float y = t.hit.y;
@@ -328,10 +325,10 @@ void Editor::foliage_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
                                 true);  // outside the grid the ring stays at the height of the hit
         screen.push_back(map.to_screen(Vec3{p.x, y + 0.02f, p.y}));
     }
-    dl->AddPolyline(screen.data(), int(screen.size()), IM_COL32(0, 0, 0, 160), ImDrawFlags_Closed, 3.6f);
-    dl->AddPolyline(screen.data(), int(screen.size()), col, ImDrawFlags_Closed, 1.6f);
+    dl.polyline(screen, Color::rgba8(0, 0, 0, 160), 3.6f, true);
+    dl.polyline(screen, col, 1.6f, true);
     t.ringSegments = int(screen.size());
-    dl->AddCircleFilled(map.to_screen(Vec3{t.hit.x, t.hit.y + 0.02f, t.hit.z}), 2.5f, col);
+    dl.circle_filled(map.to_screen(Vec3{t.hit.x, t.hit.y + 0.02f, t.hit.z}), 2.5f, col);
 }
 
 }  // namespace fa::editor

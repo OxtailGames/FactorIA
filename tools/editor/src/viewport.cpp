@@ -111,11 +111,11 @@ bool ray_box(Vec3 o, Vec3 d, Vec3 lo, Vec3 hi, float& tOut) {
 // A collider of a SpringBones as wires: three circles around each end and, for a capsule, four lines along it. Segments that
 // reach behind the camera are left out.
 template <class Project>
-void draw_wire_collider(ImDrawList* dl, const SpringColliderShape& c, Vec3 eye, Vec3 forward, ImU32 col,
+void draw_wire_collider(SceneOverlay& dl, const SpringColliderShape& c, Vec3 eye, Vec3 forward, Color col,
                         const Project& project) {
     auto line = [&](Vec3 a, Vec3 b) {
         if (dot(a - eye, forward) <= 0.01f || dot(b - eye, forward) <= 0.01f) return;
-        dl->AddLine(project(a), project(b), col, 1.0f);
+        dl.line(project(a), project(b), col);
     };
     Vec3 axis{0, 1, 0};
     if (c.tail) {
@@ -348,16 +348,41 @@ std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
     return out;
 }
 
+void Editor::give_up_scene_drags() {
+    gizmo_end_drag(true);
+    joint_end_drag(true);
+    canvas_end_drag(true);
+    spline_end_drag(true);
+    soft_tool_end_drag(true);
+    if (bone_.gesture.active) bone_end_gesture(true);
+    // The strokes of the terrain, foliage, tilemap and world map brushes are not here: Play ends them and keeps what
+    // they painted, as one undo step (their tools see play_ change).
+    voxel_tool_cancel();
+    if (level_.gesture.holdsButton) level_tool_cancel();
+    model_paint_tool().cancel();
+    modeler_.paintArmed = false;
+    marquee_ = {};
+}
+
 void Editor::draw_viewport() {
+    sceneTipSays_.clear();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     if (vpFocusNext_) ImGui::SetNextWindowFocus();
     vpFocusNext_ = false;
     // Play in the whole window: the game on black, with nothing of the editor's on it.
     const bool stage = shell_ && shell_->stage();
-    if (stage) ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32_BLACK);
+    // The picture and what is drawn over it go to the scene's node of the toolkit, which lies under this window.
+    const toolui::Node* node = shell_ ? shell_->scene_node() : nullptr;
+    const Rect room = node ? node->rect : Rect{};
+    const float dpi = dpi_ > 0 ? dpi_ : 1.0f;
+    overlay_.begin(*sceneCanvas_, node ? &shell_->ui() : nullptr, Vec2{room.x / dpi, room.y / dpi},
+                   Vec2{room.w, room.h}, dpi);
+    if (stage)
+        overlay_.rect_filled({room.x / dpi, room.y / dpi}, {(room.x + room.w) / dpi, (room.y + room.h) / dpi},
+                             Color::rgba8(0, 0, 0));
     const bool open =
-        begin_panel("viewport", "###Viewport", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    if (stage) ImGui::PopStyleColor();
+        begin_panel("viewport", "###Viewport",
+                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
     ImGui::PopStyleVar();
     if (!open) {
         vpHovered_ = vpFocused_ = false;
@@ -379,20 +404,23 @@ void Editor::draw_viewport() {
     const ImVec2 sz(std::floor(tw * scale), std::floor(th * scale));
     const ImVec2 start = ImGui::GetCursorScreenPos();
     const ImVec2 imgMin(std::floor(start.x + (avail.x - sz.x) * 0.5f), std::floor(start.y + (avail.y - sz.y) * 0.5f));
-    ImGui::SetCursorScreenPos(imgMin);
+    const Vec2 vpMin{imgMin.x, imgMin.y}, vpSize{sz.x, sz.y};
     // The renderer's offscreen target is stored bottom-up on GL backends; flip so the image is upright.
 #if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
-    ImGui::Image(ImTextureRef(ImTextureID(ui::texture_from_view(r->game_target_texture().view, true))), sz,
-                 ImVec2(0, 1), ImVec2(1, 0));
+    const float uvTop = 1.0f, uvBottom = 0.0f;
 #else
-    ImGui::Image(ImTextureRef(ImTextureID(ui::texture_from_view(r->game_target_texture().view, true))), sz);
+    const float uvTop = 0.0f, uvBottom = 1.0f;
 #endif
+    overlay_.image_quad(r->game_target_texture().view,
+                        {vpMin, Vec2{vpMin.x + vpSize.x, vpMin.y}, vpMin + vpSize, Vec2{vpMin.x, vpMin.y + vpSize.y}},
+                        {Vec2{0, uvTop}, Vec2{1, uvTop}, Vec2{1, uvBottom}, Vec2{0, uvBottom}}, Color::white());
+    if (!stage) overlay_.clip(vpMin, vpMin + vpSize);
     ImGui::SetCursorScreenPos(imgMin);
     ImGui::InvisibleButton("##viewport_hit", sz,
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
                                ImGuiButtonFlags_MouseButtonMiddle);
-    vpImageMin_ = imgMin;
-    vpImageSize_ = sz;
+    vpImageMin_ = vpMin;
+    vpImageSize_ = vpSize;
     if (!stage) vpDrawnFrame_ = uiFrame_;
     if (!stage && !aiCompare_.shown().empty()) {
         vpHovered_ = false;  // the pointer and the tool keys are the comparison's
@@ -412,27 +440,44 @@ void Editor::draw_viewport() {
     const bool cameraOwns = view_camera_input(*r, imgMin, sz, hovered,
                                               ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem));
     const bool toolHover = hovered && !cameraOwns;
-    viewport_context_menu(*r, imgMin, sz, hovered && !viewCam_.usedRight);
+    viewport_context_menu(*r, vpMin, vpSize, hovered && !viewCam_.usedRight);
     // While the right button looks around, W A S D Q E fly: they are not the tools' keys.
     if (viewCam_.drag == ViewportCameraUi::Drag::Look) vpHovered_ = vpFocused_ = false;
     {
-        const ImVec2 m = ImGui::GetIO().MousePos;
+        const Vec2 m = sceneInput_.mouse;
         viewport_accept_drop(*r, Vec2{(m.x - imgMin.x) / sz.x * tw, (m.y - imgMin.y) / sz.y * th});
     }
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImGuiIO& io = ImGui::GetIO();
+    SceneOverlay& dl = overlay_;
 
-    auto design_of = [&](ImVec2 m) { return Vec2{(m.x - imgMin.x) / sz.x * tw, (m.y - imgMin.y) / sz.y * th}; };
-    auto to_vp = [&](Vec2 d) { return ImVec2(imgMin.x + d.x / tw * sz.x, imgMin.y + d.y / th * sz.y); };
+    auto design_of = [&](Vec2 m) { return Vec2{(m.x - imgMin.x) / sz.x * tw, (m.y - imgMin.y) / sz.y * th}; };
+    auto to_vp = [&](Vec2 d) { return Vec2{imgMin.x + d.x / tw * sz.x, imgMin.y + d.y / th * sz.y}; };
     World& w = world();
-    auto project = [&](Entity e, Vec3 local, bool screenSpace) {
-        (void)screenSpace;  // only used for colliders, which are world-space
-        Vec3 wp = w.world_matrix(e).transform_point(local);
-        return to_vp(r->view_world_to_screen(wp));
-    };
+    // The camera of the picture, as what puts a world point on the editor's screen: read once for all that is drawn.
+    // Clip space lands on the editor's screen by a scale and an offset (a low resolution picture sits inside the design
+    // image), taken here from where the renderer puts two points of the world.
+    SceneProjector camera;
+    {
+        const CameraGeometry shown = r->view_geometry();
+        struct Landing {
+            Vec2 clip, at;
+        };
+        auto landing = [&](Vec2 design) {
+            Vec3 eye, ahead;
+            r->view_screen_ray(design, eye, ahead, shown.entity);
+            const Vec3 p = eye + ahead * 10.0f;
+            const Vec4 c = shown.queryViewProj * Vec4{p, 1.0f};
+            return Landing{{c.x / c.w, c.y / c.w}, to_vp(r->view_world_to_screen(p, shown.entity))};
+        };
+        const Landing a = landing({0, 0}), b = landing({tw, th});
+        camera.viewProj = shown.queryViewProj;
+        camera.half = {(b.at.x - a.at.x) / (b.clip.x - a.clip.x), (a.at.y - b.at.y) / (b.clip.y - a.clip.y)};
+        camera.center = {a.at.x - a.clip.x * camera.half.x, a.at.y + a.clip.y * camera.half.y};
+    }
+    auto on_screen = [&](Vec3 p) { return camera.at(p); };
+    auto project = [&](Entity e, Vec3 local) { return on_screen(w.world_matrix(e).transform_point(local)); };
     // A point from pick_outlines(): world xy (at the entity's depth) or a design pixel.
     auto outline_pt = [&](Vec2 p, bool screenSpace, float z) {
-        return screenSpace ? to_vp(p) : to_vp(r->view_world_to_screen(Vec3{p.x, p.y, z}));
+        return screenSpace ? to_vp(p) : on_screen(Vec3{p.x, p.y, z});
     };
 
     // ---- interaction (edit / paused only; while playing, events go to the game). A click on a gizmo handle starts a drag (see
@@ -463,7 +508,7 @@ void Editor::draw_viewport() {
             canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = bone_tools_frame(*r, imgMin, sz, toolHover);
+            onHandle = bone_tools_frame(*r, vpMin, vpSize, toolHover);
         } else if (
             voxel_tool_active()) {  // the voxel tool: the click adds, removes or paints cells of the open document
             gizmo_end_drag(false);
@@ -471,7 +516,7 @@ void Editor::draw_viewport() {
             canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = voxel_tool_frame(*r, imgMin, sz, toolHover);
+            onHandle = voxel_tool_frame(*r, vpMin, vpSize, toolHover);
         } else if (
             level_tool_active()) {  // the Level tool: the click picks, draws or drags the brushes of the open document
             gizmo_end_drag(false);
@@ -479,14 +524,14 @@ void Editor::draw_viewport() {
             canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = level_tool_frame(*r, imgMin, sz, toolHover);
+            onHandle = level_tool_frame(*r, vpMin, vpSize, toolHover);
         } else if (worldmap_tool_active()) {  // the World Map brush paints the painted map, and the terrain with it
             gizmo_end_drag(false);
             joint_end_drag(false);
             canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = worldmap_tool_frame(*r, imgMin, sz, toolHover);
+            onHandle = worldmap_tool_frame(*r, vpMin, vpSize, toolHover);
         } else if (
             terrain_tool_active()) {  // so does a terrain brush: the click paints, it does not drag a handle or select
             gizmo_end_drag(false);
@@ -494,28 +539,28 @@ void Editor::draw_viewport() {
             canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = terrain_tool_frame(*r, imgMin, sz, toolHover);
+            onHandle = terrain_tool_frame(*r, vpMin, vpSize, toolHover);
         } else if (scene_paint_active()) {  // the model brush takes the clicks on its model
             gizmo_end_drag(false);
             joint_end_drag(false);
             canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = scene_paint_frame(*r, imgMin, sz, toolHover);
+            onHandle = scene_paint_frame(*r, vpMin, vpSize, toolHover);
         } else if (foliage_tool_active()) {  // and the foliage brush: the click paints instances
             gizmo_end_drag(false);
             joint_end_drag(false);
             canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = foliage_tool_frame(*r, imgMin, sz, toolHover);
+            onHandle = foliage_tool_frame(*r, vpMin, vpSize, toolHover);
         } else if (tilemap_tool_active()) {  // and the tilemap tool: the click paints cells
             gizmo_end_drag(false);
             joint_end_drag(false);
             canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = tilemap_tool_frame(*r, imgMin, sz, toolHover);
+            onHandle = tilemap_tool_frame(*r, vpMin, vpSize, toolHover);
         } else if (
             spline_tool_active()) {  // and the spline tool: the click drags a point or a handle, Ctrl+click inserts
             gizmo_end_drag(false);
@@ -523,25 +568,25 @@ void Editor::draw_viewport() {
             canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = spline_tool_frame(*r, imgMin, sz, toolHover);
+            onHandle = spline_tool_frame(*r, vpMin, vpSize, toolHover);
         } else if (soft_tool_active()) {  // and the soft body tool: the click drags a point, Ctrl+click adds one
             gizmo_end_drag(false);
             joint_end_drag(false);
             canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = soft_tool_frame(*r, imgMin, sz, toolHover);
+            onHandle = soft_tool_frame(*r, vpMin, vpSize, toolHover);
         } else {
             // A joint's handle wins over the gizmo's, but an anchor on the gizmo's centre square leaves it the click.
-            const bool onCanvas = canvas_frame(*r, imgMin, sz, toolHover);  // a canvas' size handle wins over both
-            const bool onJoint = joints_frame(*r, imgMin, sz, toolHover && !onCanvas);
-            onHandle = gizmo_frame(*r, imgMin, sz, toolHover && !onJoint && !onCanvas) || onJoint || onCanvas;
+            const bool onCanvas = canvas_frame(*r, vpMin, vpSize, toolHover);  // a canvas' size handle wins over both
+            const bool onJoint = joints_frame(*r, vpMin, vpSize, toolHover && !onCanvas);
+            onHandle = gizmo_frame(*r, vpMin, vpSize, toolHover && !onJoint && !onCanvas) || onJoint || onCanvas;
         }
         // A click on an entity selects it (Ctrl/Cmd toggles it, Shift adds it); a press on empty space starts a marquee, which a
         // release without a drag turns into the old "click on nothing" (clears the selection unless Ctrl or Shift is held).
-        const SelectMods mods{io.KeyCtrl, io.KeyShift};
-        if (toolHover && !onHandle && !gizmoDrag_.active && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            const Entity hit = pick_at(design_of(io.MousePos));
+        const SelectMods mods{sceneInput_.ctrl, sceneInput_.shift};
+        if (toolHover && !onHandle && !gizmoDrag_.active && sceneInput_.clicked[0]) {
+            const Entity hit = pick_at(design_of(sceneInput_.mouse));
             if (!hit.is_null()) {
                 click_in_space(selection_, w.id_of(hit), mods);
             } else if (terrain_tool_active() || foliage_tool_active() || tilemap_tool_active() ||
@@ -551,18 +596,18 @@ void Editor::draw_viewport() {
             } else {
                 marquee_.pending = true;
                 marquee_.active = false;
-                marquee_.start = marquee_.now = io.MousePos;
+                marquee_.start = marquee_.now = sceneInput_.mouse;
                 marquee_.mods = mods;
             }
         }
         if (marquee_.pending) {
-            marquee_.now = io.MousePos;
+            marquee_.now = sceneInput_.mouse;
             const float dx = marquee_.now.x - marquee_.start.x, dy = marquee_.now.y - marquee_.start.y;
             if (!marquee_.active && dx * dx + dy * dy > 16.0f)
                 marquee_.active = true;  // 4 px: a click is not a marquee
-            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || gizmoDrag_.active) {
+            if (sceneInput_.cancelled() || gizmoDrag_.active) {
                 marquee_ = Marquee{};
-            } else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            } else if (sceneInput_.released[0]) {
                 std::vector<std::string> hits;
                 if (marquee_.active) hits = marquee_hits(design_of(marquee_.start), design_of(marquee_.now));
                 apply_marquee(selection_, hits, marquee_.mods);
@@ -570,96 +615,79 @@ void Editor::draw_viewport() {
             }
         }
         if (toolHover && gizmoHover_)
-            ImGui::SetItemTooltip("Drag to %s (hold Ctrl to snap, Esc cancels)", gizmo_mode_name(gizmoMode_));
+            sceneTipSays_ = std::string("Drag to ") + gizmo_mode_name(gizmoMode_) + " (hold Ctrl to snap, Esc cancels)";
         else if (toolHover && !marquee_.active && jointHover_.empty() && !canvasHover_ &&
                  !(onHandle && scene_paint_active()))  // (never over the brush)
-            ImGui::SetItemTooltip(
+            sceneTipSays_ =
                 "Click: select (point at something for the AI)\nCtrl+click: add or remove one, Shift+click: "
                 "add one\nDrag on empty space: select what the rectangle covers\nQ / W / E / R: select "
                 "only, move, rotate, scale the selection\n"
-                "Right drag: look (WASD flies), middle drag: pan, Alt+drag: orbit, wheel: zoom, F: frame");
+                "Right drag: look (WASD flies), middle drag: pan, Alt+drag: orbit, wheel: zoom, F: frame";
     } else {
         marquee_ = Marquee{};
         gizmo_end_drag(false);
         joint_end_drag(false);
         canvas_end_drag(false);
         gizmoShapes_.clear();
-        if (vpFocused_)
-            dl->AddRect(imgMin, ImVec2(imgMin.x + sz.x, imgMin.y + sz.y), IM_COL32(80, 220, 255, 255), 0, 0, 2.0f);
+        if (vpFocused_) dl.rect(vpMin, vpMin + vpSize, Color::rgba8(80, 220, 255), 2.0f);
     }
 
     // ---- overlays
-    dl->PushClipRect(imgMin, ImVec2(imgMin.x + sz.x, imgMin.y + sz.y), true);
     anim_update_onion(*r);
     anim_draw_onion(dl, *r);
     if (showColliders_) {
-        w.each<Collider2D>([&](Entity e, Collider2D& c) {
-            if (!w.active_in_hierarchy(e)) return;
-            const ImU32 col = c.isTrigger ? IM_COL32(255, 200, 60, 150) : IM_COL32(80, 255, 120, 150);
-            if (c.shape == ColliderShape::Circle) {
-                ImVec2 a = project(e, Vec3{c.offset.x, c.offset.y, 0}, false);
-                ImVec2 b = project(e, Vec3{c.offset.x + c.radius, c.offset.y, 0}, false);
-                dl->AddCircle(a, std::max(2.0f, std::hypot(b.x - a.x, b.y - a.y)), col, 28, 1.0f);
-            } else {
-                const Vec2 h = c.size * 0.5f;
-                ImVec2 p[4] = {project(e, Vec3{c.offset.x - h.x, c.offset.y - h.y, 0}, false),
-                               project(e, Vec3{c.offset.x + h.x, c.offset.y - h.y, 0}, false),
-                               project(e, Vec3{c.offset.x + h.x, c.offset.y + h.y, 0}, false),
-                               project(e, Vec3{c.offset.x - h.x, c.offset.y + h.y, 0}, false)};
-                dl->AddPolyline(p, 4, col, ImDrawFlags_Closed, 1.0f);
-            }
-        });
-        // Soft bodies: the outline, as physics reports it while the game runs (DebugShape::Polyline) and from the
-        // component's fields in edit mode.
-        const ImU32 softCol = IM_COL32(80, 255, 120, 150);
-        std::vector<ImVec2> line;
-        auto polyline = [&](auto&& points, float z) {
-            line.clear();
-            for (const auto& p : points) line.push_back(outline_pt(Vec2{p.x, p.y}, false, z));
-            dl->AddPolyline(line.data(), int(line.size()), softCol, ImDrawFlags_Closed, 1.0f);
-        };
-        if (play_ != PlayState::Edit) {
-            for (const Physics::DebugShape& s : engine_->physics().debug_shapes(w))
-                if (s.kind == Physics::DebugShape::Polyline) polyline(s.points, s.center.z);
-        } else {
-            w.each<SoftBody2D>([&](Entity e, SoftBody2D&) {
-                if (w.active_in_hierarchy(e)) polyline(soft_body_world_outline(w, e), w.world_position(e).z);
-            });
+        // What a gizmo drag moves is read again alone, so that a drag costs no more in a large world.
+        dragScratch_.clear();
+        if (gizmoDrag_.active) {
+            dragScratch_.push_back(w.find_by_id(gizmoDrag_.id));
+            for (const GizmoDrag::Member& m : gizmoDrag_.members) dragScratch_.push_back(w.find_by_id(m.id));
         }
+        const bool running = play_ != PlayState::Edit;
+        worldLayer_.update(w, running ? &engine_->physics() : nullptr, dragScratch_);
+        const Vec2 drawnMin = stage ? dl.origin() : vpMin;
+        const Vec2 drawnMax = stage ? dl.origin() + dl.size() : vpMin + vpSize;
+        dl.kept(worldLayer_.picture(camera, dl.origin(), dl.scale(), drawnMin, drawnMax));
+        if (worldLayer_.left_out()) {
+            const Vec2 at{vpMin.x + 8.0f, vpMin.y + vpSize.y - 8.0f - dl.text_height()};
+            constexpr const char* kNote = "Colliders: too many in view to draw them all. Zoom in to see the rest.";
+            dl.rect_filled(at - Vec2{4, 2}, at + dl.text_size(kNote) + Vec2{4, 2}, Color::rgba8(20, 20, 22, 220), 3.0f);
+            dl.text(at, Color::rgba8(255, 200, 60), kNote);
+        }
+    } else {
+        worldLayer_.clear();
     }
     if (showNav_) {
         // Walkable cells of the NavMesh3D (docs/NAVIGATION.md). While the user drags something the previous cells are kept:
         // the mesh rebakes by itself when the colliders move and that is not wanted on every mouse move.
-        if (!(io.MouseDown[0] && play_ != PlayState::Playing)) {
+        if (!(sceneInput_.down[0] && play_ != PlayState::Playing)) {
             if (play_ != PlayState::Playing) engine_->physics().sync(w);
             navCells_ = engine_->physics().nav_cells(w, 20000);
             navLinks_ = engine_->physics().nav_links(w);
         }
         for (const NavCell& c : navCells_) {
             const float h = c.size * 0.5f;
-            const ImVec2 q[4] = {to_vp(r->view_world_to_screen(Vec3{c.center.x - h, c.center.y, c.center.z - h})),
-                                 to_vp(r->view_world_to_screen(Vec3{c.center.x + h, c.center.y, c.center.z - h})),
-                                 to_vp(r->view_world_to_screen(Vec3{c.center.x + h, c.center.y, c.center.z + h})),
-                                 to_vp(r->view_world_to_screen(Vec3{c.center.x - h, c.center.y, c.center.z + h}))};
-            dl->AddConvexPolyFilled(q, 4,
-                                    c.blocked  ? IM_COL32(255, 70, 60, 90)
-                                    : c.moving ? IM_COL32(70, 170, 255, 110)
-                                               : IM_COL32(60, 220, 120, 70));
+            dl.quad_filled(on_screen(Vec3{c.center.x - h, c.center.y, c.center.z - h}),
+                           on_screen(Vec3{c.center.x + h, c.center.y, c.center.z - h}),
+                           on_screen(Vec3{c.center.x + h, c.center.y, c.center.z + h}),
+                           on_screen(Vec3{c.center.x - h, c.center.y, c.center.z + h}),
+                           c.blocked  ? Color::rgba8(255, 70, 60, 90)
+                           : c.moving ? Color::rgba8(70, 170, 255, 110)
+                                      : Color::rgba8(60, 220, 120, 70));
         }
         // Off-mesh links (NavLink3D): a line from the start to the end, with an arrowhead at the end of a one-way one;
         // grey when an end is not on walkable ground.
         {
             for (const NavLinkDraw& l : navLinks_) {
-                const ImVec2 a = to_vp(r->view_world_to_screen(l.from)), b = to_vp(r->view_world_to_screen(l.to));
-                const ImU32 col = l.connected ? IM_COL32(255, 220, 70, 230) : IM_COL32(150, 150, 150, 200);
-                dl->AddLine(a, b, col, 2.0f);
-                dl->AddCircleFilled(a, 4.0f, col);
-                dl->AddCircleFilled(b, 4.0f, col);
+                const Vec2 a = on_screen(l.from), b = on_screen(l.to);
+                const Color col = l.connected ? Color::rgba8(255, 220, 70, 230) : Color::rgba8(150, 150, 150, 200);
+                dl.line(a, b, col, 2.0f);
+                dl.circle_filled(a, 4.0f, col);
+                dl.circle_filled(b, 4.0f, col);
                 if (!l.bidirectional) {
                     const float dx = b.x - a.x, dy = b.y - a.y, len = std::max(std::hypot(dx, dy), 1.0f);
                     const float ux = dx / len, uy = dy / len;
-                    dl->AddTriangleFilled(b, ImVec2(b.x - 10 * ux + 5 * uy, b.y - 10 * uy - 5 * ux),
-                                          ImVec2(b.x - 10 * ux - 5 * uy, b.y - 10 * uy + 5 * ux), col);
+                    dl.triangle_filled(b, Vec2{b.x - 10 * ux + 5 * uy, b.y - 10 * uy - 5 * ux},
+                                       Vec2{b.x - 10 * ux - 5 * uy, b.y - 10 * uy + 5 * ux}, col);
                 }
             }
         }
@@ -668,15 +696,15 @@ void Editor::draw_viewport() {
         Vec3 eye,
             forward;  // the camera's position and forward axis: a probe behind it projects mirrored, so it is not drawn
         r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
-        draw_probe_gizmos(dl, *r, eye, forward, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
+        draw_probe_gizmos(dl, *r, eye, forward, on_screen);
     }
     {
         Vec3 eye, forward;
         r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
-        draw_motion_debug_overlay(dl, eye, forward, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
+        draw_motion_debug_overlay(dl, eye, forward, on_screen);
     }
-    if (showColliders_) draw_vehicle_debug(dl, *r, imgMin, sz);
-    draw_cells_overlay(dl, *r, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
+    if (showColliders_) draw_vehicle_debug(dl, *r, vpMin, vpSize);
+    draw_cells_overlay(dl, *r, on_screen);
     // Every selected entity is outlined: the primary (what the Inspector and the gizmo follow) in yellow, the others in orange.
     // selection_peek(): the set is read every frame, so it is not pruned here; an id that is gone is skipped.
     // The camera that draws the viewport centre: the one a billboard is turned toward and projected by.
@@ -685,38 +713,35 @@ void Editor::draw_viewport() {
     const Vec3 bbEye = bbShown.position, bbForward = bbShown.forward;
     viewCam_.boxesOutlined = 0;
     auto draw_outline = [&](Entity sel, bool isPrimary) {
-        const ImU32 col = isPrimary ? IM_COL32(255, 205, 60, 255) : IM_COL32(255, 135, 40, 235);
+        const Color col = isPrimary ? Color::rgba8(255, 205, 60) : Color::rgba8(255, 135, 40, 235);
         if (const ReflectionProbe* rp = w.get<ReflectionProbe>(sel); rp) {
             // The region a reflection probe lights (boxOffset +- boxSize / 2 in the entity's axes, scale included, as the renderer
             // reads it): a thin cyan box, so the user sees which meshes the probe reaches.
             const Vec3 half{rp->boxSize.x * 0.5f, rp->boxSize.y * 0.5f, rp->boxSize.z * 0.5f};
-            ImVec2 c8[8];
+            Vec2 c8[8];
             for (int i = 0; i < 8; ++i)
-                c8[i] = project(sel,
-                                Vec3{rp->boxOffset.x + ((i & 1) ? half.x : -half.x),
-                                     rp->boxOffset.y + ((i & 2) ? half.y : -half.y),
-                                     rp->boxOffset.z + ((i & 4) ? half.z : -half.z)},
-                                false);
+                c8[i] = project(sel, Vec3{rp->boxOffset.x + ((i & 1) ? half.x : -half.x),
+                                          rp->boxOffset.y + ((i & 2) ? half.y : -half.y),
+                                          rp->boxOffset.z + ((i & 4) ? half.z : -half.z)});
             static const int boxEdges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3},
                                                 {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
-            for (auto& ed : boxEdges) dl->AddLine(c8[ed[0]], c8[ed[1]], IM_COL32(80, 200, 255, 220), 1.5f);
+            for (auto& ed : boxEdges) dl.line(c8[ed[0]], c8[ed[1]], Color::rgba8(80, 200, 255, 220), 1.5f);
         }
         if (view_is_perspective()) {
             Vec3 eye, forward;
             r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
-            draw_xr_gizmo(dl, w, sel, eye, forward, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
+            draw_xr_gizmo(dl, w, sel, eye, forward, on_screen);
         }
         if (w.has<RealtimeGI>(sel)) {
             Vec3 eye, forward;
             r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
-            draw_gi_gizmo(dl, *r, sel, eye, forward, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
+            draw_gi_gizmo(dl, *r, sel, eye, forward, on_screen);
         }
         if (showColliders_ && w.has<SpringBones>(sel)) {
             Vec3 eye, forward;
             r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
             for (const SpringColliderShape& c : spring_bones_world_colliders(w, sel))
-                draw_wire_collider(dl, c, eye, forward, IM_COL32(190, 120, 255, 230),
-                                   [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
+                draw_wire_collider(dl, c, eye, forward, Color::rgba8(190, 120, 255, 230), on_screen);
         }
         // What a click tests, outlined the same way: the mesh's box and the billboard quad (an entity with both gets both). The
         // camera is the one that draws the viewport centre, and a quad with a corner at or behind it has no outline (as in the marquee).
@@ -724,14 +749,14 @@ void Editor::draw_viewport() {
         if (w.has<MeshRenderer>(sel) || w.has<GeometryCache>(sel)) {
             outlined = true;
             ++viewCam_.boxesOutlined;
-            ImVec2 c8[8];
+            Vec2 c8[8];
             Vec3 lo, hi;
             mesh_local_box(sel, lo, hi);
             for (int i = 0; i < 8; ++i)
-                c8[i] = project(sel, Vec3{(i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z}, false);
+                c8[i] = project(sel, Vec3{(i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z});
             static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3},
                                              {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
-            for (auto& ed : edges) dl->AddLine(c8[ed[0]], c8[ed[1]], col, 2.0f);
+            for (auto& ed : edges) dl.line(c8[ed[0]], c8[ed[1]], col, 2.0f);
         }
         if (std::array<Vec3, 4> bbQuad;
             w.has<Billboard>(sel) && billboard_quad(w, sel, visual_measure(), billboard_view(bbShown), bbQuad)) {
@@ -739,13 +764,13 @@ void Editor::draw_viewport() {
             ++viewCam_.boxesOutlined;
             // A billboard sprite is outlined by the quad the renderer draws for the camera, and its origin by a dot.
             if (!bbShown.perspective || quad_in_front(bbQuad, bbEye, bbForward)) {
-                ImVec2 p[4];
+                Vec2 p[4];
                 for (size_t i = 0; i < 4; ++i) p[i] = to_vp(r->view_world_to_screen(bbQuad[i], bbCam));
-                dl->AddPolyline(p, 4, col, ImDrawFlags_Closed, 2.0f);
-                for (auto& q : p) dl->AddRectFilled(ImVec2(q.x - 3, q.y - 3), ImVec2(q.x + 3, q.y + 3), col);
-                const ImVec2 o = to_vp(r->view_world_to_screen(w.world_position(sel), bbCam));
-                dl->AddCircleFilled(o, 4.0f, IM_COL32(255, 80, 60, 255));
-                dl->AddCircle(o, 4.5f, IM_COL32(0, 0, 0, 200));
+                dl.polyline(p, col, 2.0f, true);
+                for (auto& q : p) dl.rect_filled(q - Vec2{3, 3}, q + Vec2{3, 3}, col);
+                const Vec2 o = to_vp(r->view_world_to_screen(w.world_position(sel), bbCam));
+                dl.circle_filled(o, 4.0f, Color::rgba8(255, 80, 60));
+                dl.circle(o, 4.5f, Color::rgba8(0, 0, 0, 200));
             }
         }
         // A view head on to the XY plane also draws what is flat in an entity with a 3D side.
@@ -759,19 +784,19 @@ void Editor::draw_viewport() {
             const Vec2 designSize{tw, th};
             const float z = w.world_position(sel).z;
             for (const PickOutline& o : pick_outlines(w, sel, b, designSize)) {
-                ImVec2 p[4], h[4];
+                Vec2 p[4], h[4];
                 for (int i = 0; i < 4; ++i) {
                     p[i] = outline_pt(o.box[size_t(i)], o.screenSpace, z);
                     h[i] = outline_pt(o.hull[size_t(i)], o.screenSpace, z);
                 }
-                dl->AddPolyline(p, 4, col, ImDrawFlags_Closed, 2.0f);
-                if (o.hasHull) dl->AddPolyline(h, 4, (col & 0x00FFFFFFu) | 0x96000000u, ImDrawFlags_Closed, 1.0f);
-                for (auto& q : p) dl->AddRectFilled(ImVec2(q.x - 3, q.y - 3), ImVec2(q.x + 3, q.y + 3), col);
+                dl.polyline(p, col, 2.0f, true);
+                if (o.hasHull) dl.polyline(h, Color{col.r, col.g, col.b, 150.0f / 255.0f}, 1.0f, true);
+                for (auto& q : p) dl.rect_filled(q - Vec2{3, 3}, q + Vec2{3, 3}, col);
             }
             const Vec2 org = pick_origin(w, sel, b, designSize);
-            ImVec2 o = outline_pt(org, b.screenSpace, z);
-            dl->AddCircleFilled(o, 4.0f, IM_COL32(255, 80, 60, 255));
-            dl->AddCircle(o, 4.5f, IM_COL32(0, 0, 0, 200));
+            const Vec2 o = outline_pt(org, b.screenSpace, z);
+            dl.circle_filled(o, 4.0f, Color::rgba8(255, 80, 60));
+            dl.circle(o, 4.5f, Color::rgba8(0, 0, 0, 200));
         }
     };
     Entity sel = selected();  // the primary (bones below are the primary's)
@@ -799,47 +824,49 @@ void Editor::draw_viewport() {
                 if (!b.is_null() && std::find(bones.begin(), bones.end(), b) == bones.end()) bones.push_back(b);
         const float z = w.world_position(sel).z;
         for (Entity b : bones) {
-            const ImU32 col = b == sel ? IM_COL32(255, 205, 60, 255) : IM_COL32(60, 220, 255, 220);
+            const Color col = b == sel ? Color::rgba8(255, 205, 60) : Color::rgba8(60, 220, 255, 220);
             const std::array<Vec2, 4> kite = bone_kite(bone_world_segment(w, b));
-            ImVec2 p[4];
+            Vec2 p[4];
             for (int i = 0; i < 4; ++i) p[i] = outline_pt(kite[size_t(i)], false, z);
-            dl->AddPolyline(p, 4, col, ImDrawFlags_Closed, 1.5f);
-            dl->AddCircleFilled(p[0], 3.5f, col);
+            dl.polyline(p, col, 1.5f, true);
+            dl.circle_filled(p[0], 3.5f, col);
             ++bone_.bonesDrawn;
         }
     }
-    bone_tools_draw(dl, *r, imgMin, sz);
-    terrain_tool_draw(dl, *r, imgMin, sz);
-    scene_paint_draw(dl, *r, imgMin, sz);
-    worldmap_tool_draw(dl, *r, imgMin, sz);
-    foliage_tool_draw(dl, *r, imgMin, sz);
-    voxel_tool_draw(dl, *r, imgMin, sz);
-    level_tool_draw(dl, *r, imgMin, sz);
-    level_guides_draw(dl, *r, imgMin, sz, hovered);
-    tilemap_tool_draw(dl, *r, imgMin, sz);
-    spline_tool_draw(dl, *r, imgMin, sz);
-    soft_tool_draw(dl, *r, imgMin, sz);
+    bone_tools_draw(dl, *r, vpMin, vpSize);
+    terrain_tool_draw(dl, *r, vpMin, vpSize);
+    scene_paint_draw(dl, *r, vpMin, vpSize);
+    worldmap_tool_draw(dl, *r, vpMin, vpSize);
+    foliage_tool_draw(dl, *r, vpMin, vpSize);
+    voxel_tool_draw(dl, *r, vpMin, vpSize);
+    level_tool_draw(dl, *r, vpMin, vpSize);
+    level_guides_draw(dl, *r, vpMin, vpSize, hovered);
+    tilemap_tool_draw(dl, *r, vpMin, vpSize);
+    spline_tool_draw(dl, *r, vpMin, vpSize);
+    soft_tool_draw(dl, *r, vpMin, vpSize);
     gizmo_draw(dl);
-    canvas_draw(dl, *r, imgMin, sz);
-    joints_draw(dl, *r, imgMin, sz);  // over the gizmo: where the two overlap, the joint's handle is the one that takes
+    canvas_draw(dl, *r, vpMin, vpSize);
+    joints_draw(dl, *r, vpMin,
+                vpSize);  // over the gizmo: where the two overlap, the joint's handle is the one that takes
     if (marquee_.active) {
-        dl->AddRectFilled(marquee_.start, marquee_.now, IM_COL32(80, 160, 255, 40));
-        dl->AddRect(marquee_.start, marquee_.now, IM_COL32(120, 190, 255, 230), 0.0f, 0, 1.0f);
+        const Vec2 a{marquee_.start.x, marquee_.start.y}, b{marquee_.now.x, marquee_.now.y};
+        dl.rect_filled(a, b, Color::rgba8(80, 160, 255, 40));
+        dl.rect(a, b, Color::rgba8(120, 190, 255, 230));
     }
-    anim_draw_record_frame(dl, imgMin, sz);
-    timeline_draw_overlay(dl, imgMin, sz);
+    anim_draw_record_frame(dl, vpMin, vpSize);
+    timeline_draw_overlay(dl, vpMin, vpSize);
     // The viewport's debug view (View button > Viewport view): its name in the bottom left corner (the counting views paint their own legend in
     // the top left one), with the note of the RGBA8 fallback.
     if (const DebugView shownView = viewport_view_shown(); shownView != DebugView::None) {
         const std::string label = viewport_view_label(shownView, r->debug_view_precision());
-        const ImVec2 ts = ImGui::CalcTextSize(label.c_str());
-        const ImVec2 p0(imgMin.x + 6, imgMin.y + sz.y - ts.y - 12);
-        dl->AddRectFilled(p0, ImVec2(p0.x + ts.x + 10, p0.y + ts.y + 6), IM_COL32(0, 0, 0, 170), 3.0f);
-        dl->AddText(ImVec2(p0.x + 5, p0.y + 3), IM_COL32(255, 255, 255, 235), label.c_str());
+        const Vec2 ts = dl.text_size(label);
+        const Vec2 p0{imgMin.x + 6, imgMin.y + sz.y - ts.y - 12};
+        dl.rect_filled(p0, p0 + Vec2{ts.x + 10, ts.y + 6}, Color::rgba8(0, 0, 0, 170), 3.0f);
+        dl.text(p0 + Vec2{5, 3}, Color::rgba8(255, 255, 255, 235), label);
     }
-    dl->PopClipRect();
 
     ImGui::End();
+    update_scene_tooltip();
 }
 
 }  // namespace fa::editor

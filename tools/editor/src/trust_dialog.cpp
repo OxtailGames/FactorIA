@@ -97,7 +97,12 @@ void Editor::trust_check_poll() {
         trustCheckFailed_ = failed;
         trustId_ = project_trust_id(fs::path_from_utf8(projectDir_));
         trustHasId_ = !trustId_.empty();
-        if (trust_.trusted) trustVerifiedDir_ = projectDir_;
+        // A check that says no takes the rights back at once (a file changed under a version trust, a record forgotten in a
+        // terminal): the windows of the project look at this at every command they run.
+        if (trust_.trusted)
+            trustVerifiedDir_ = projectDir_;
+        else if (trustVerifiedDir_ == projectDir_)
+            trustVerifiedDir_.clear();
         // The engine of this project started before its trust was known and held its plugins back: now they may load.
         // Whichever check found it out (a menu or quiet check may have taken the place of the boot one).
         bool reopening = false;
@@ -181,6 +186,12 @@ void Editor::trust_grant(TrustMode mode) {
     trustAsked_ = false;
     trust_prompt_remember(false);     // it is in the record now: a later "stop trusting" starts from a clean answer
     trustVerifiedDir_ = projectDir_;  // the reopen below starts its engine with the plugins allowed
+    // The person looked at the project as it is now: its windows run as their files say now, and are let before the
+    // next frame loads them again, which does not wait for the files to be looked at.
+    if (projectWindows_)
+        projectWindows_->let_run_what_is_there();
+    else
+        windowAllowances_.erase(projectDir_);
     // The engine left this project's plugins out when it started, before anybody could answer: starting it again is
     // what makes the answer count. Nothing was edited yet when the window came up with the project; a grant from the
     // menu with unsaved work, a running game or an AI run only says so (the check below says it once, when it finds
@@ -326,6 +337,7 @@ void Editor::run_trust_act() {
                 break;
             }
             trustError_.clear();
+            trustVerifiedDir_.clear();    // at once: what an open window of the project runs next gets {read, state}
             trust_prompt_remember(true);  // the person took it back: this is not a question to ask at the next open
             trust_check_start(TrustCheck::Quiet);  // the page shows the new status when it is read
             // Its tools become stubs at once (and run with {read, state} only from now on); plugins already loaded

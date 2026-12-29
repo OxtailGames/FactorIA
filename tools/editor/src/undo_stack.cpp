@@ -91,6 +91,8 @@ size_t estimate_json_bytes(const Json& j) {
     size_t n = kNodeBytes;
     if (j.is_string()) {
         n = add_sat(n, add_sat(j.get_ref<const std::string&>().size(), kStringSlack));
+    } else if (j.is_binary()) {
+        n = add_sat(n, add_sat(j.get_binary().size(), kStringSlack));
     } else if (j.is_array()) {
         for (const Json& c : j) n = add_sat(n, estimate_json_bytes(c));
     } else if (j.is_object()) {

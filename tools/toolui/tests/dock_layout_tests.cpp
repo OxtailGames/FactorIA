@@ -625,3 +625,26 @@ TEST_CASE("dock layout: each window has its own panel alone, and only what happe
     CHECK_FALSE(layout.maximized());
     CHECK_FALSE(layout.maximized(other));
 }
+
+TEST_CASE("dock: a panel registered while the editor runs is renamed in place and taken out again") {
+    PanelRegistry registry = panels();
+    REQUIRE(registry.add(panel("maker", DockPlace::Left)));
+    const std::uint64_t serial = registry.serial();
+    const std::size_t count = registry.all().size();
+    PanelDef again = panel("maker", DockPlace::Right);
+    REQUIRE(registry.set(again));
+    CHECK(registry.all().size() == count);
+    CHECK(registry.serial() != serial);
+    CHECK_FALSE(registry.set(panel("", DockPlace::Left)));
+
+    DockLayout layout = DockLayout::standard(registry);
+    REQUIRE(layout.open(registry, "maker"));
+    registry.remove("maker");
+    CHECK(registry.find("maker") == nullptr);
+    CHECK(registry.all().size() == count - 1);
+    CHECK(layout.group_of("maker") != nullptr);  // its place stays for when it is registered again
+    const DockShown shown = check_invariants(layout, registry, window(1400, 900));
+    CHECK(shown_group(shown, "maker") == nullptr);
+    registry.remove("maker");  // twice is nothing
+    CHECK(registry.all().size() == count - 1);
+}

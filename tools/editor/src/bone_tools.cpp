@@ -22,16 +22,16 @@ constexpr float kHandlePx = 9.0f;
 // The viewport image <-> world mapping of this frame.
 struct VpMap {
     Renderer* r = nullptr;
-    ImVec2 imgMin{}, size{};
-    Vec2 design(ImVec2 m) const {
+    Vec2 imgMin{}, size{};
+    Vec2 design(Vec2 m) const {
         return Vec2{(m.x - imgMin.x) / size.x * float(r->target_width()),
                     (m.y - imgMin.y) / size.y * float(r->target_height())};
     }
-    Vec3 to_world(ImVec2 m, float z) const { return r->view_screen_to_world(design(m), z); }
-    ImVec2 to_screen(Vec3 w) const {
+    Vec3 to_world(Vec2 m, float z) const { return r->view_screen_to_world(design(m), z); }
+    Vec2 to_screen(Vec3 w) const {
         const Vec2 d = r->view_world_to_screen(w);
-        return ImVec2(imgMin.x + d.x / float(r->target_width()) * size.x,
-                      imgMin.y + d.y / float(r->target_height()) * size.y);
+        return Vec2(imgMin.x + d.x / float(r->target_width()) * size.x,
+                    imgMin.y + d.y / float(r->target_height()) * size.y);
     }
 };
 
@@ -79,12 +79,12 @@ std::vector<float> bone_weights(const World& w, Entity e, const SkinBox& box, in
     return out;
 }
 
-ImU32 heat(float weight, int alpha) {
+Color heat(float weight, int alpha) {
     const float t = std::clamp(weight, 0.0f, 1.0f);
     // blue (none) -> green -> red (full)
     const float r = t < 0.5f ? 0.0f : (t - 0.5f) * 2.0f, g = t < 0.5f ? t * 2.0f : 1.0f - (t - 0.5f) * 2.0f,
                 b = t < 0.5f ? 1.0f - t * 2.0f : 0.0f;
-    return IM_COL32(int(40 + 215 * r), int(60 + 195 * g), int(60 + 195 * b), alpha);
+    return Color::rgba8(int(40 + 215 * r), int(60 + 195 * g), int(60 + 195 * b), alpha);
 }
 
 std::vector<Entity> all_bones(const World& w) {
@@ -254,25 +254,23 @@ bool Editor::bone_paint_at(Vec2 localPoint, bool firstOfStroke) {
 }
 
 // ------------------------------------------------------------------------------------------------------------ viewport --
-bool Editor::bone_tools_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::bone_tools_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     if (!bone_tools_active() || !engine_ || r.target_width() <= 0) return false;
     World& w = world();
-    ImGuiIO& io = ImGui::GetIO();
     const VpMap map{&r, imgMin, size};
     bone_.ikHandles = 0;
     if (bone_.gesture.active) {  // Esc takes the whole stroke or drag back; the release ends it
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        if (sceneInput_.cancelled()) {
             bone_end_gesture(true);
             return true;
         }
-        if (!io.MouseDown[0]) bone_end_gesture(false);
+        if (!sceneInput_.down[0]) bone_end_gesture(false);
     }
 
     if (bone_.tool == BoneTool::Chain) {
         const bool keys = (vpHovered_ || vpFocused_) && !typing();
-        if (keys && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)))
-            bone_finish_chain();
-        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (keys && sceneInput_.pressed(toolui::UiKey::Enter)) bone_finish_chain();
+        if (hovered && sceneInput_.clicked[0]) {
             Entity parent = bone_.chainParent.empty() ? selected() : w.find_by_id(bone_.chainParent);
             if (parent.is_null() || !w.alive(parent)) {
                 bone_.error =
@@ -281,7 +279,7 @@ bool Editor::bone_tools_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
                 return true;
             }
             bone_.chainParent = w.id_of(parent);
-            const Vec2 p = local_point(w, parent, map.to_world(io.MousePos, w.world_position(parent).z));
+            const Vec2 p = local_point(w, parent, map.to_world(sceneInput_.mouse, w.world_position(parent).z));
             if (bone_.chain.empty() || std::hypot(p.x - bone_.chain.back().x, p.y - bone_.chain.back().y) > 0.5f)
                 bone_.chain.push_back(p);
             bone_.error.clear();
@@ -293,16 +291,16 @@ bool Editor::bone_tools_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
     if (bone_.tool == BoneTool::Weights) {
         const Entity e = bone_skin_entity();
         if (e.is_null()) return false;
-        if (bone_.painting && !io.MouseDown[0]) bone_end_gesture(false);  // (a stroke that has painted nothing)
-        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (bone_.painting && !sceneInput_.down[0]) bone_end_gesture(false);  // (a stroke that has painted nothing)
+        if (hovered && sceneInput_.clicked[0]) {
             bone_end_gesture(false);
             bone_.painting = true;
-            const Vec2 p = local_point(w, e, map.to_world(io.MousePos, w.world_position(e).z));
+            const Vec2 p = local_point(w, e, map.to_world(sceneInput_.mouse, w.world_position(e).z));
             (void)bone_paint_at(p, true);
             return true;
         }
-        if (bone_.painting && io.MouseDown[0]) {
-            const Vec2 p = local_point(w, e, map.to_world(io.MousePos, w.world_position(e).z));
+        if (bone_.painting && sceneInput_.down[0]) {
+            const Vec2 p = local_point(w, e, map.to_world(sceneInput_.mouse, w.world_position(e).z));
             (void)bone_paint_at(p, false);
             return true;
         }
@@ -313,7 +311,7 @@ bool Editor::bone_tools_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
         // Handles at the targets of the IK2D chains; dragging one moves the target entity and solves the chain.
         struct H {
             Entity ik, target;
-            ImVec2 pos;
+            Vec2 pos;
         };
         std::vector<H> handles;
         for (Entity ik : w.entities_with(TypeRegistry::global().of<IK2D>())) {
@@ -329,7 +327,7 @@ bool Editor::bone_tools_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
                 return false;
             }
             if (lastEditKey_ == bone_.ikKey) lastEditTime_ = time_;
-            const Vec3 world = map.to_world(io.MousePos, w.world_position(target).z);
+            const Vec3 world = map.to_world(sceneInput_.mouse, w.world_position(target).z);
             const Entity parent = w.parent(target);
             Vec3 local = world;
             if (!parent.is_null()) local = w.world_matrix(parent).inverse().transform_point(world);
@@ -359,11 +357,11 @@ bool Editor::bone_tools_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
         for (const H& h : handles) {
             at_track_at("bone:ik:" + w.info(h.target).name, Vec2{h.pos.x, h.pos.y});
         }
-        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (hovered && sceneInput_.clicked[0]) {
             const H* best = nullptr;
             float bd = kHandlePx * 1.6f;
             for (const H& h : handles) {
-                const float d = std::hypot(h.pos.x - io.MousePos.x, h.pos.y - io.MousePos.y);
+                const float d = std::hypot(h.pos.x - sceneInput_.mouse.x, h.pos.y - sceneInput_.mouse.y);
                 if (d < bd) {
                     bd = d;
                     best = &h;
@@ -384,12 +382,12 @@ bool Editor::bone_tools_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
     return false;
 }
 
-void Editor::bone_tools_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
+void Editor::bone_tools_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
     bone_.weightDots = 0;
     if (!bone_tools_active() || !engine_ || r.target_width() <= 0) return;
     World& w = world();
     const VpMap map{&r, imgMin, size};
-    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const Vec2 mouse = sceneInput_.mouse;
     const char* status = "Bones: click to place joints; Enter finishes, Esc cancels";
     if (bone_.tool == BoneTool::Weights) status = "Bones: drag over the sprite to paint weights; Esc leaves";
     if (bone_.tool == BoneTool::Ik) status = "Bones: drag the IK targets; Esc leaves";
@@ -397,17 +395,17 @@ void Editor::bone_tools_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
 
     if (bone_.tool == BoneTool::Chain) {
         const Entity parent = bone_.chainParent.empty() ? kNullEntity : w.find_by_id(bone_.chainParent);
-        std::vector<ImVec2> pts;
+        std::vector<Vec2> pts;
         if (!parent.is_null() && w.alive(parent)) {
             const Mat4 m = w.world_matrix(parent);
             for (const Vec2& p : bone_.chain) pts.push_back(map.to_screen(m.transform_point(Vec3{p.x, p.y, 0})));
         }
         for (std::size_t i = 0; i + 1 < pts.size(); ++i)
-            dl->AddLine(pts[i], pts[i + 1], IM_COL32(255, 205, 60, 255), 2.5f);
-        if (!pts.empty() && vpHovered_) dl->AddLine(pts.back(), mouse, IM_COL32(255, 205, 60, 120), 1.5f);
-        for (const ImVec2& p : pts) {
-            dl->AddCircleFilled(p, 5.0f, IM_COL32(255, 205, 60, 255));
-            dl->AddCircle(p, 5.5f, IM_COL32(0, 0, 0, 200));
+            dl.line(pts[i], pts[i + 1], Color::rgba8(255, 205, 60, 255), 2.5f);
+        if (!pts.empty() && vpHovered_) dl.line(pts.back(), mouse, Color::rgba8(255, 205, 60, 120), 1.5f);
+        for (const Vec2& p : pts) {
+            dl.circle_filled(p, 5.0f, Color::rgba8(255, 205, 60, 255));
+            dl.circle(p, 5.5f, Color::rgba8(0, 0, 0, 200));
         }
         return;
     }
@@ -424,17 +422,16 @@ void Editor::bone_tools_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
         for (int rr = 0; rr <= rows; ++rr)
             for (int c = 0; c <= cols; ++c) {
                 const Vec2 v = vertex_local(box, cols, rows, rr, c);
-                const ImVec2 p = map.to_screen(m.transform_point(Vec3{v.x, v.y, 0}));
+                const Vec2 p = map.to_screen(m.transform_point(Vec3{v.x, v.y, 0}));
                 const float wt = weights[std::size_t(rr) * std::size_t(cols + 1) + std::size_t(c)];
-                dl->AddCircleFilled(p, 3.0f + 3.5f * wt, heat(wt, 215));
-                dl->AddCircle(p, 3.0f + 3.5f * wt, IM_COL32(0, 0, 0, 160));
+                dl.circle_filled(p, 3.0f + 3.5f * wt, heat(wt, 215));
+                dl.circle(p, 3.0f + 3.5f * wt, Color::rgba8(0, 0, 0, 160));
                 ++bone_.weightDots;
             }
         if (vpHovered_) {  // the brush
             const Vec3 c0 = m.transform_point(Vec3{0, 0, 0}), c1 = m.transform_point(Vec3{bone_.radius, 0, 0});
-            const ImVec2 a = map.to_screen(c0), b = map.to_screen(c1);
-            dl->AddCircle(mouse, std::max(3.0f, std::hypot(b.x - a.x, b.y - a.y)), IM_COL32(255, 255, 255, 220), 32,
-                          1.5f);
+            const Vec2 a = map.to_screen(c0), b = map.to_screen(c1);
+            dl.circle(mouse, std::max(3.0f, std::hypot(b.x - a.x, b.y - a.y)), Color::rgba8(255, 255, 255, 220), 1.5f);
         }
         return;
     }
@@ -443,18 +440,18 @@ void Editor::bone_tools_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
         for (Entity ik : w.entities_with(TypeRegistry::global().of<IK2D>())) {
             const IK2D* c = w.get<IK2D>(ik);
             if (!c || c->target.is_null() || !w.alive(c->target)) continue;
-            const ImVec2 p = map.to_screen(w.world_position(c->target));
-            const ImVec2 tip = map.to_screen(
+            const Vec2 p = map.to_screen(w.world_position(c->target));
+            const Vec2 tip = map.to_screen(
                 Vec3{bone_world_segment(w, ik).tip.x, bone_world_segment(w, ik).tip.y, w.world_position(ik).z});
             const bool live = bone_.ikTarget == w.id_of(c->target);
             const bool hot = live || std::hypot(p.x - mouse.x, p.y - mouse.y) < kHandlePx * 1.6f;
-            const ImU32 col = hot ? IM_COL32(255, 235, 120, 255) : IM_COL32(255, 140, 60, 255);
-            if (w.has<Bone2D>(ik)) dl->AddLine(tip, p, IM_COL32(255, 140, 60, 120), 1.5f);
-            dl->AddQuadFilled(ImVec2(p.x, p.y - kHandlePx), ImVec2(p.x + kHandlePx, p.y), ImVec2(p.x, p.y + kHandlePx),
-                              ImVec2(p.x - kHandlePx, p.y), col);
-            dl->AddQuad(ImVec2(p.x, p.y - kHandlePx), ImVec2(p.x + kHandlePx, p.y), ImVec2(p.x, p.y + kHandlePx),
-                        ImVec2(p.x - kHandlePx, p.y), IM_COL32(0, 0, 0, 220), 1.5f);
-            dl->AddText(ImVec2(p.x + kHandlePx + 3, p.y - 7), col, w.info(c->target).name.c_str());
+            const Color col = hot ? Color::rgba8(255, 235, 120, 255) : Color::rgba8(255, 140, 60, 255);
+            if (w.has<Bone2D>(ik)) dl.line(tip, p, Color::rgba8(255, 140, 60, 120), 1.5f);
+            dl.quad_filled(Vec2(p.x, p.y - kHandlePx), Vec2(p.x + kHandlePx, p.y), Vec2(p.x, p.y + kHandlePx),
+                           Vec2(p.x - kHandlePx, p.y), col);
+            dl.quad(Vec2(p.x, p.y - kHandlePx), Vec2(p.x + kHandlePx, p.y), Vec2(p.x, p.y + kHandlePx),
+                    Vec2(p.x - kHandlePx, p.y), Color::rgba8(0, 0, 0, 220), 1.5f);
+            dl.text(Vec2(p.x + kHandlePx + 3, p.y - 7), col, w.info(c->target).name);
         }
     }
 }
