@@ -3181,6 +3181,7 @@ public:
     void at_section_H(AtScript& at);
     void at_section_DV(AtScript& at);  // autotest_devices.cpp: the Devices panel
     void at_section_DR(AtScript& at);  // autotest_draw_on_demand.cpp: drawing only when needed
+    void at_section_EN(AtScript& at);  // autotest_language.cpp: the language chosen in Settings
     void at_section_FR(AtScript& at);  // autotest_frame.cpp: Panels, View, the field at the bottom, the settings
     void at_section_AU(AtScript& at);  // autotest_agent.cpp: an agent through editor.ui.* alone
     void at_section_PW(AtScript& at);  // autotest_project_windows.cpp

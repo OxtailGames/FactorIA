@@ -573,6 +573,8 @@ void Editor::at_build_tools_script() {
     at_section_DR(at);
     section("FR");
     at_section_FR(at);
+    section("EN");
+    at_section_EN(at);
     section("AU");
     at_section_AU(at);
     section("PW");
