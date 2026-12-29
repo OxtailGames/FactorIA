@@ -146,6 +146,25 @@ drawn every frame, so nothing cached can go stale. Virtual shadow maps keep thei
 are drawn into them too ([ARCHITECTURE_SHADOWS_DECALS.md](ARCHITECTURE_SHADOWS_DECALS.md), "The records of the GPU
 scene"); `render.stats.shadowCasters` then counts the CPU path's casters only.
 
+**Foliage.** The instances of a `Foliage` field are records too, made once, when its chunks arrive or something they are
+made from changes (the instances file, the wind mask, a mesh, the entity's transform, its wind or shadow settings); a
+frame in which nothing changes walks no instance. A change of `density`, `lodDistance`, the fade distances or the actors
+that push rewrites only the small tables. The kernel applies the rules of the CPU path to each record, with the same
+numbers: the rank against `density`, the distance to `fadeEnd`, `.lod1` past `lodDistance`, the eight fade steps (each a
+draw of its own behind the solid instances of its bucket), the wind of a mesh with the wind channel, the calm of
+`windMask` and the actors of `pushRadius`. Differences: an `Occluder` does not cull them (the depth pyramid does, with
+`occlusionMode` `gpu` or `auto`); every caster a shadow map needs is in it, not only those within 24 m of the view; and
+there is no limit of 262,144 instances *handed to a camera* by distance, only the limit of records below. A change of
+the instances file (`foliage.paint`, `foliage.erase`, a tool or script that writes it) makes the whole field's records
+anew, one upload, since the rank of an instance is its place in the file, as on the CPU path.
+
+A field stays on the CPU path, whole, when a card of `impostorDistance` exists for one of its meshes; when it has wind
+(its own or the scene's) and a mesh without the wind channel (that sway is a shear made on the CPU); when a mesh or its
+`.lod1` is blended or uses a virtual texture; when more than 4 different groups of pushers are in play; past 128 fields
+or 262,144 instances over all of them, or the variant and row limits below; and while ray tracing or `softwareRays` is on,
+in a capture, or on a device whose indirect draws cannot start at a given row. `renderStats.foliageInstances` comes from
+the GPU's count, a few frames late.
+
 **The CPU path keeps**, in the same frame:
 
 | Left out | Why |
