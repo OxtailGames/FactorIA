@@ -3609,7 +3609,8 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
                                           qualityOn ? std::max(quality.lodDistanceScale, 1.0f) : 1.0f,
                                           {ctx.fr.cam.perspective, ctx.fr.cam.fov, ctx.fr.cam.halfH}};
             gpuAll = !records->page_changes(vsm->views[std::size_t(ctx.vsmJob->view)].gpuSync, lens, ctx.camPx.h,
-                                            gpu.scene_a2c(false), gpuBoxes);
+                                            gpu.scene_a2c(false), gpuBoxes,
+                                            quality.vegetationQuality != VegetationQuality::Off);
         }
         render::vsm_casters(*vsm, *ctx.vsmJob, opaque, blended, quality.vegetationQuality != VegetationQuality::Off,
                             gpu.scene_a2c(false), gpuBoxes, gpuAll, vsmFrame);

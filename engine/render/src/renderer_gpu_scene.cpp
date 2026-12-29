@@ -58,13 +58,13 @@ void rows_of(float* out, const Mat4& m) {
 
 std::size_t mix(std::size_t h, std::size_t v) { return (h ^ v) * std::size_t(0x100000001b3ull); }
 
-// The parts of a mesh the indirect path can draw: in the shared buffers, with no skin, morph or wind. `ownBuffers`: no
-// mesh is in the shared buffers, because ray tracing is on (a build reads a part's own), and a part's own are drawn.
+// The parts of a mesh the indirect path can draw: in the shared buffers, with no skin or morph. `ownBuffers`: no mesh is
+// in the shared buffers, because ray tracing is on (a build reads a part's own), and a part's own are drawn.
 bool mesh_ok(const MeshAsset& mesh, bool ownBuffers) {
-    if (mesh.parts.empty() || mesh.hasWind) return false;
+    if (mesh.parts.empty()) return false;
     for (const SubMesh& p : mesh.parts)
-        if ((p.poolMesh == 0 && !ownBuffers) || p.skinVb.id || p.windVb.id || p.blended || p.morph ||
-            p.morphTargets != 0 || !p.ib.id || p.indexCount <= 0 || p.ibOffset % 4 != 0)
+        if ((p.poolMesh == 0 && !ownBuffers) || p.skinVb.id || p.blended || p.morph || p.morphTargets != 0 ||
+            !p.ib.id || p.indexCount <= 0 || p.ibOffset % 4 != 0)
             return false;
     return true;
 }
@@ -379,6 +379,8 @@ void GpuScene::forget(Gpu& gpu) {
     variantByHash_.clear();
     paged_.clear();
     buckets_ = {};
+    swayPending_ = {};
+    swayCells_.clear();
     live_ = rows_ = argRows_ = 0;
     ++rayStructure_;
     clustered_ = false;
@@ -405,8 +407,64 @@ void GpuScene::log_box(const Vec3& lo, const Vec3& hi) {
     log_.push_back(hi);
 }
 
+void GpuScene::set_sway(Variant& v) const {
+    v.sway = 0.0f;
+    v.swaying = false;
+    if (!v.windy || !v.mr->material.empty()) return;  // a material of its own is still in the wind
+    float f[6];  // what the shader reads: strength, frequency, stiffness, scene, branch, leaf
+    unpack_instance_wind(pack_instance_wind(*v.mr), f);
+    const float lean = f[3] > 0.0f ? std::min(needs_.windSpeed * f[3] * 0.04f, 3.0f) : 0.0f;
+    const float amp = f[0] + lean;
+    if (!(amp > 0.0f) || f[2] >= 1.0f) return;
+    // fa_wind_offset (mesh_common.glsl) with every weight of a vertex at 1 and every swing at its end.
+    const float trunk = f[0] + lean * (4.0f / 3.0f);
+    v.sway = (1.0f - f[2]) * (trunk + amp * 0.4f * f[4] + (0.02f + 0.1f * amp) * 1.6f * f[5]);
+    v.swaying = f[1] > 0.0f || (needs_.gusts && lean > 0.0f);
+}
+
+void GpuScene::queue_sway(std::uint32_t s) {
+    Slot& slot = slots_[s];
+    if (slot.swayQueued) return;
+    slot.swayQueued = true;
+    swayPending_.push_back(s);
+}
+
+void GpuScene::sync_sway() {
+    constexpr float kCell = 8.0f;  // metres
+    for (const std::uint32_t s : swayPending_) {
+        Slot& slot = slots_[s];
+        slot.swayQueued = false;
+        const bool sways = !slot.entity.is_null() && slot.casts && variants_[slot.variant].swaying;
+        std::uint64_t cell = 0;
+        if (sways) {
+            const auto at = [](float x) {
+                return std::uint32_t(std::int32_t(std::floor(std::clamp(x / kCell, -1.0e8f, 1.0e8f))));
+            };
+            cell = (std::uint64_t(at((slot.lo.x + slot.hi.x) * 0.5f)) << 32) | at((slot.lo.z + slot.hi.z) * 0.5f);
+        }
+        if (slot.swayCounted && !(sways && cell == slot.swayCell)) {
+            const auto it = swayCells_.find(slot.swayCell);
+            if (it != swayCells_.end() && --it->second.count == 0) swayCells_.erase(it);
+            slot.swayCounted = false;
+        }
+        if (!sways) continue;
+        SwayCell& c = swayCells_[cell];
+        const Vec3 pad{slot.pad, slot.pad, slot.pad};
+        const Vec3 lo = slot.lo - pad, hi = slot.hi + pad;
+        c.lo = c.count ? min(c.lo, lo) : lo;
+        c.hi = c.count ? max(c.hi, hi) : hi;
+        if (!slot.swayCounted) ++c.count;
+        slot.swayCounted = true;
+        slot.swayCell = cell;
+    }
+    swayPending_.clear();
+}
+
 void GpuScene::touch(std::uint32_t s) {
     ++rayContent_;
+    if (slots_[s].swayCounted ||
+        (!slots_[s].entity.is_null() && variants_[slots_[s].variant].swaying && slots_[s].casts))
+        queue_sway(s);
     if (slots_[s].dirty) return;
     slots_[s].dirty = true;
     dirty_.push_back(s);
@@ -454,7 +512,7 @@ void GpuScene::inherit(Entity e, const Mat4& last) {
 void GpuScene::release(std::uint32_t s) {
     Slot& slot = slots_[s];
     if (slot.entity.is_null()) return;
-    if (slot.casts) log_box(slot.lo, slot.hi);
+    if (slot.casts) log_shadow(slot);
     Variant& v = variants_[slot.variant];
     if (--v.users[slot.mirrored ? 1 : 0] == 0 && v.users[slot.mirrored ? 0 : 1] == 0) drop_variant(slot.variant);
     if (slot.entity.index < slotOf_.size() && slotOf_[slot.entity.index] == s) slotOf_[slot.entity.index] = kNone;
@@ -471,6 +529,7 @@ void GpuScene::release(std::uint32_t s) {
 void GpuScene::shift(const Vec3& offset) {
     const Mat4 back = Mat4::translate(Vec3{-offset.x, -offset.y, -offset.z});
     for (Vec3& v : log_) v -= offset;
+    swayCells_.clear();  // the squares of the ground are of the old origin
     for (std::uint32_t s = 0; s < slots_.size(); ++s) {
         Slot& slot = slots_[s];
         if (slot.entity.is_null()) continue;
@@ -479,6 +538,7 @@ void GpuScene::shift(const Vec3& offset) {
         slot.prev = back * slot.prev;
         slot.lo -= offset;  // the mesh is not read: an asset may have gone since the last build
         slot.hi -= offset;
+        slot.swayCounted = false;
         touch(s);
     }
     boxesDirty_ = true;
@@ -567,6 +627,31 @@ void GpuScene::begin_build(Gpu& gpu, Assets& assets, bool linear, GpuNeeds needs
     needsKey_ = key;
     probesKey_ = probes;
     rejudged_ = 0;
+    std::uint64_t wind = needs_.gusts ? 1 : 0;
+    for (const float x : {needs_.windSpeed, needs_.windDir.x, needs_.windDir.y, needs_.windDir.z})
+        wind = mix(wind, std::bit_cast<std::uint32_t>(x));
+    if (wind != windKey_) {
+        windKey_ = wind;
+        bool swayed = false;
+        for (Variant& v : variants_) {
+            if (!v.live || !v.windy) continue;
+            const bool was = v.sway > 0.0f;
+            set_sway(v);
+            swayed = swayed || was || v.sway > 0.0f;
+        }
+        // Once per change of the wind: every record's box and every cached shadow of one is of another shape.
+        if (swayed) {
+            for (std::uint32_t s = 0; s < slots_.size(); ++s) {
+                Slot& slot = slots_[s];
+                if (slot.entity.is_null() || !variants_[slot.variant].windy) continue;
+                slot.pad = variants_[slot.variant].sway;
+                queue_sway(s);
+            }
+            forget_log();
+            unionsVersion_ = ~0ull;
+            ++layoutVersion_;
+        }
+    }
     buffers_->device = &gpu.device();
     buffers_->owner = &gpu;
     for (Variant& v : variants_) {
@@ -612,6 +697,7 @@ void GpuScene::place(Slot& slot, const Mat4& model) {
         }
     slot.lo = lo;
     slot.hi = hi;
+    slot.pad = variants_[slot.variant].sway;
 }
 
 void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vector<SceneMesh>& meshes) {
@@ -696,9 +782,9 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
                 slot.mirrored = mirrored;
                 layoutDirty_ = true;
             }
-            if (slot.casts) log_box(slot.lo, slot.hi);
+            if (slot.casts) log_shadow(slot);
             place(slot, model);
-            if (slot.casts) log_box(slot.lo, slot.hi);
+            if (slot.casts) log_shadow(slot);
             if (!slot.changed) {
                 slot.changed = true;
                 changed_.push_back(s);
@@ -810,6 +896,7 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
     v.clusterCapable = !sm.material && mr.material.empty() &&
                        std::none_of(sm.mesh->parts.begin(), sm.mesh->parts.end(),
                                     [](const SubMesh& part) { return part.windVb.id != 0; });
+    for (std::uint32_t k = 0; k < v.levels; ++k) v.windy = v.windy || v.mesh[k]->hasWind;
     v.live = true;
     v.serial = ++variantSerial_;
     v.hash = h;
@@ -822,6 +909,7 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
     v.colorsHash = sm.colorsHash;
     v.refl = sm.refl;
     v.probeKey = sm.probeKey;
+    set_sway(v);
     if (index == variants_.size())
         variants_.push_back(std::move(v));
     else
@@ -897,7 +985,12 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
             Slot& slot = slots_[s];
             const bool wasDirty = slot.dirty, wasChanged = slot.changed;
             const std::uint32_t generation = slot.generation + 1;
+            const bool wasCounted = slot.swayCounted, wasQueued = slot.swayQueued;
+            const std::uint64_t cell = slot.swayCell;
             slot = {};
+            slot.swayCounted = wasCounted;
+            slot.swayQueued = wasQueued;
+            slot.swayCell = cell;
             slot.dirty = wasDirty;
             slot.changed = wasChanged;
             slot.generation = generation;
@@ -911,6 +1004,7 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
         }
         Slot& slot = slots_[s];
         const Vec3 lo = slot.lo, hi = slot.hi;
+        const float pad = slot.pad;
         const bool cast = slot.casts, received = slot.receives;
         // Another mesh or material, another place, another winding: its shadow is another one.
         const bool reshaped = !kept || slot.variantSerial != variants_[variant].serial || slot.mirrored != mirrored ||
@@ -931,8 +1025,8 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
             cast != slot.casts || received != slot.receives)
             boxesDirty_ = true;
         if (reshaped || cast != slot.casts) {
-            if (cast) log_box(lo, hi);  // false for a new record
-            if (slot.casts) log_box(slot.lo, slot.hi);
+            if (cast) log_box(lo - Vec3{pad, pad, pad}, hi + Vec3{pad, pad, pad});  // false for a new record
+            if (slot.casts) log_shadow(slot);
         }
         ++variants_[variant].users[mirrored ? 1 : 0];
         touch(s);
@@ -1232,8 +1326,11 @@ bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
         if (slot.entity.is_null()) return r;
         rows_of(r.m, slot.model);
         rows_of(r.p, slot.prev);
-        // As set_instance_extra writes the 4th row of a mesh with no palette.
-        r.extra[0] = r.extra[1] = -1.0f;
+        // As set_instance_extra writes the 4th row of a mesh with no palette, or of a plant in the wind.
+        const Variant& of = variants_[slot.variant];
+        const InstanceWind wind = of.windy ? pack_instance_wind(*of.mr) : InstanceWind{};
+        r.extra[0] = wind.a;
+        r.extra[1] = wind.b;
         r.extra[2] = float(kInstTintWhite - (slot.tint & kInstTintWhite));
         r.extra[3] = 1.0f;
         r.info[0] = slot.variant * 2 + (slot.mirrored ? 1 : 0);
@@ -1292,6 +1389,7 @@ bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
                     const MeshAsset& mesh = *v.mesh[k];
                     std::memcpy(b.a, &mesh.bmin, sizeof(Vec3));
                     std::memcpy(b.b, &mesh.bmax, sizeof(Vec3));
+                    b.a[3] = std::bit_cast<std::uint32_t>(v.sway);
                     b.c[0] = from.firstRow;
                     b.c[1] = from.firstArg;
                     b.c[2] = from.parts;
@@ -1513,8 +1611,8 @@ void GpuScene::update_unions() {
     for (const Slot& s : slots_) {
         if (s.entity.is_null()) continue;
         auto& [lo, hi] = unions_[std::size_t(s.variant) * 2 + (s.mirrored ? 1 : 0)];
-        lo = min(lo, s.lo);
-        hi = max(hi, s.hi);
+        lo = min(lo, s.lo - Vec3{s.pad, s.pad, s.pad});
+        hi = max(hi, s.hi + Vec3{s.pad, s.pad, s.pad});
     }
 }
 
@@ -2111,7 +2209,8 @@ std::uint32_t GpuScene::level_of(const Variant& v, const Mat4& model, const GpuR
 }
 
 bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, int pixelHeight, bool alphaToCoverage,
-                            std::vector<Vec3>& boxes) {
+                            std::vector<Vec3>& boxes, bool sway) {
+    sync_sway();
     logAsked_ = build_;
     const std::uint64_t end = logBase_ + log_.size() / 2;
     const bool all = sync.started && (sync.cursor < logBase_ || sync.cursor > end ||
@@ -2179,9 +2278,19 @@ bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, int pixel
                 was = {slot.generation, std::int16_t(level)};
             }
             if (changed && slot.casts) {
-                boxes.push_back(slot.lo);
-                boxes.push_back(slot.hi);
+                boxes.push_back(slot.lo - Vec3{slot.pad, slot.pad, slot.pad});
+                boxes.push_back(slot.hi + Vec3{slot.pad, slot.pad, slot.pad});
             }
+        }
+    }
+    if (sway) {
+        for (const auto& [key, c] : swayCells_) {
+            const Vec3& p = lens.position;
+            const Vec3 closest{std::clamp(p.x, c.lo.x, c.hi.x), std::clamp(p.y, c.lo.y, c.hi.y),
+                               std::clamp(p.z, c.lo.z, c.hi.z)};
+            if (length(p - closest) > kSwayRedrawDistance) continue;
+            boxes.push_back(c.lo);
+            boxes.push_back(c.hi);
         }
     }
     sync.started = true;

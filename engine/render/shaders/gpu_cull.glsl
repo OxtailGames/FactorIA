@@ -25,7 +25,8 @@ struct gc_instance {
 struct gc_table { uvec4 a; uvec4 b; uvec4 c; };  // a chain of levels or a bucket (GpuTable, renderer_gpu_scene.cpp)
 // A chain: a = the bucket of each level, b = the distance or screen size of each (floats; level 0 has none),
 //          c = x 1 by screen size, y levels (1 to 4).
-// A bucket: a = bmin and b = bmax (floats: the culling box of the level's mesh, in model space),
+// A bucket: a = bmin and b = bmax (floats: the culling box of the level's mesh, in model space), a.w = how far the wind
+//          moves a vertex (a float, metres in the world; the box is grown by it),
 //          c = x first instance row in a view's region, y first argument row, z parts, w rows.
 struct gc_view_item {
     vec4 c0; vec4 c1; vec4 c2; vec4 c3;  // the view projection, by columns
@@ -193,6 +194,19 @@ void main() {
     gc_table b = gc_tables.item[uint(occlusion.w) + ch.a[level]];
     vec3 bmin = uintBitsToFloat(b.a.xyz);
     vec3 bmax = uintBitsToFloat(b.b.xyz);
+    float sway = uintBitsToFloat(b.a.w);  // metres the wind can move a vertex, in the world
+    if (sway > 0.0) {
+        // In model space: the rows of the inverse of the model matrix are these over its determinant.
+        vec3 r0 = cross(model[1].xyz, model[2].xyz);
+        vec3 r1 = cross(model[2].xyz, model[0].xyz);
+        vec3 r2 = cross(model[0].xyz, model[1].xyz);
+        float det = abs(dot(model[0].xyz, r0));
+        if (det > 0.0) {
+            vec3 grow = vec3(length(r0), length(r1), length(r2)) * (sway / det);
+            bmin -= grow;
+            bmax += grow;
+        }
+    }
 
     if (occlusion.x == 2) {
         gc_view_item cam = gc_views.item[0];
