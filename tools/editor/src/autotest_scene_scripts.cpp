@@ -273,7 +273,10 @@ void Editor::at_section_EY(AtScript& at) {
     wait_until([scene_scripts] { return !scene_scripts()->holding() && scene_scripts()->idle(); },
                "the stroke to end");
     step(8, [this, m] { at_check(undo_depth() == m->undo + 1, "a stroke is one Undo step"); });
-    snap("project_scene_brush.png");
+    step(3, [this, in_view] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, in_view(0.3f, 0.7f)); });
+    step(2, [this] {  // not snap(), which takes the pointer away, and the brush's ring with it
+        atPendingShots_.push_back(atOutDir_ + "/project_scene_brush.png");
+    });
     step(2, [this] { undo(); });
     step(4, [this, dabs_in_scene] {
         at_check(dabs_in_scene() == 0, "Undo takes the whole stroke back");
