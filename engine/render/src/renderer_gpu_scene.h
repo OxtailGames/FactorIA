@@ -18,6 +18,7 @@
 #include "fa/scene/world.h"
 #include "gpu/device.h"
 #include "mesh_batch.h"
+#include "renderer_clusters.h"
 
 namespace fa::render {
 
@@ -66,6 +67,9 @@ struct GpuCullCamera {
 struct GpuClusterDraw {
     gpu::View data{}, list{}, rows{}, ctrl{}, prevs{};  // data.id 0: this part draws nothing
     std::int32_t a[4]{}, b[4]{};                        // fa_mc_draw
+    std::uint32_t base = 0;                             // the word of the pool the model's tables start at
+    float perPixel = 0;                                 // the camera's pixels per unit over the error allowed
+    bool perspective = true;
     std::uint32_t instances = 0;  // the most its bucket holds: an overflowing list draws the roots of each visible one
 };
 
@@ -104,13 +108,27 @@ public:
     // Whether models are still on their way to the GPU, and a wait for the jobs that read them (they still have to be
     // uploaded, a piece a frame).
     bool clusters_loading() const;
+    // Cluster streaming has work that a frame would advance: pages being read or waiting to go up, a cut whose wants have
+    // not been read back, pages the views ask for that can still be served. `frameSerial`: the renderer's next frame.
+    bool clusters_pending(std::uint64_t frameSerial) const;
     void wait_clusters_loaded() const;
+    // A capture: between these two the pages of the cluster files do not stream by themselves; complete_clusters() loads
+    // what the last picture asked for, waiting for the GPU and the disk, and returns how many pages that was (the picture
+    // is drawn again while it is not 0). Outside frames.
+    void begin_cluster_capture();
+    std::uint32_t complete_clusters(Gpu& gpu);
+    void end_cluster_capture();
+    ClusterStreamStats cluster_stream_stats() const;
+    std::vector<std::uint8_t> cluster_resident(const std::string& key) const;  // tests (ClusterStore::resident)
     // The models on the GPU. Tests: a smaller budget for them (what happens when it is short).
     std::size_t cluster_model_bytes() const;
     std::uint32_t cluster_models() const;
     void set_cluster_budget(std::size_t bytes);
+    std::uint64_t cluster_budget() const;
     // Tests: a smaller cap of the lists of clusters (what happens when one does not fit).
     void set_cluster_list_cap(std::uint32_t cap) { listCap_ = cap; }
+    // Off: as on a device that cannot read a buffer back without waiting (tests).
+    void set_cluster_read_back(bool on) { clusterReadBack_ = on; }
     // Tests: the (instance row, cluster) pairs the newest cut of a main view listed, one vector for each part of each
     // clustered model, in the order of the clusters on the GPU (by level). Waits for the GPU; false without a cut.
     bool read_cluster_list(Gpu& gpu, std::vector<std::vector<std::array<std::uint32_t, 2>>>& parts) const;
@@ -206,6 +224,8 @@ private:
 
     void release(std::uint32_t s);
     void touch(std::uint32_t s);  // dirty
+    // Asks for what the cuts of `job` wrote and takes what an earlier frame's did.
+    void read_cuts(Gpu& gpu, Job& job, std::uint32_t mainView);
     void place(Slot& slot, const Mat4& model);
     std::uint32_t variant_for(const SceneMesh& sm);
     bool eligible(const SceneMesh& sm) const;
@@ -237,7 +257,11 @@ private:
     std::uint64_t postSerial_ = 0;
     std::uint64_t layoutVersion_ = 1;
     bool clustersOn_ = false, clustersFailed_ = false;
-    bool clustered_ = false;  // some variant is drawn as clusters
+    bool clustered_ = false;          // some variant is drawn as clusters
+    std::uint64_t clusterFrame_ = 0;  // the frame of the last build with clusters: of the staging buffers of a capture
+    std::uint64_t contentVersion_ = 0;  // of the instance records on the GPU: what the cuts are made from
+    bool clusterReadBack_ = true, canReadClusters_ = false;
+    ClusterPasses::WantSink cluster_wants();
     float pixelError_ = 1.0f;
     ImportLimits limits_;
     std::uint32_t live_ = 0;

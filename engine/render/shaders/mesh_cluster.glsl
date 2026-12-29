@@ -96,6 +96,28 @@ out vec4 fa_mc_out;
 void main() {
     fa_mc_fetch_at(uint(gl_InstanceIndex), uint(gl_VertexIndex));
     fa_mc_out = fa_mc_color;
+    // The view "clusterStreaming": red where the finer clusters are not on the GPU and the camera would draw them (the
+    // test of the culling, with the depth along the view for its distance), green where the cluster drawn is enough.
+    if (fa_mc_b.w == 3u) {
+        fa_mc_out = vec4(0.1, 0.7, 0.2, 1.0);
+        uint group = fa_mc_data.w[fa_mc_record].v;
+        if (int(group) >= 0) {
+            uint model = uint(fa_mc_mi.x);
+            uint g = model + fa_mc_data.w[model + 7u].v + group * 7u;
+            vec3 centre = vec3(uintBitsToFloat(fa_mc_data.w[g].v), uintBitsToFloat(fa_mc_data.w[g + 1u].v),
+                               uintBitsToFloat(fa_mc_data.w[g + 2u].v));
+            float scale = max(max(length(FA_INST_MODEL[0].xyz), length(FA_INST_MODEL[1].xyz)),
+                              length(FA_INST_MODEL[2].xyz));
+            float depth = 1.0;
+            if (fa_mc_mi.z != 0) {
+                float middle = (fa_view_proj * (FA_INST_MODEL * vec4(centre, 1.0))).w;
+                depth = max(middle - uintBitsToFloat(fa_mc_data.w[g + 3u].v) * scale, 0.1);
+            }
+            float error = uintBitsToFloat(fa_mc_data.w[g + 5u].v) * scale;
+            if (uintBitsToFloat(fa_mc_data.w[g + 4u].v) == 0.0 && error * intBitsToFloat(fa_mc_mi.y) > depth)
+                fa_mc_out = vec4(0.9, 0.1, 0.1, 1.0);
+        }
+    }
     gl_Position = fa_view_proj * (FA_INST_MODEL * vec4(fa_mc_position, 1.0));
 }
 @end

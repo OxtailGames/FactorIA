@@ -110,7 +110,7 @@ Json ProjectSettings::to_json() const {
         screen != render::ScreenSettings{} || textureStreaming != render::TextureStreamingSettings{} ||
         graphicsPreset != render::GraphicsPreset::Custom || renderBackend != "auto" || !renderAsyncCompute ||
         !renderMultiThreadRecording || renderMeshClusters || renderGpuDriven || renderMeshClusterError != 1.0f ||
-        renderClusterVisibility != "auto") {
+        renderMeshClusterBudget != 0 || renderClusterVisibility != "auto") {
         Json render = j.contains("render") && j["render"].is_object() ? j["render"] : Json::object();
         if (renderInterpolation || renderInterpolationSnapDistance > 0.0f)
             render["interpolation"] = renderInterpolation;
@@ -180,6 +180,10 @@ Json ProjectSettings::to_json() const {
             render["meshClusterError"] = renderMeshClusterError;
         else
             render.erase("meshClusterError");
+        if (renderMeshClusterBudget != 0)
+            render["meshClusterBudget"] = renderMeshClusterBudget;
+        else
+            render.erase("meshClusterBudget");
         if (renderClusterVisibility != "auto")
             render["clusterVisibility"] = renderClusterVisibility;
         else
@@ -207,6 +211,7 @@ Json ProjectSettings::to_json() const {
         j["render"].erase("multiThreadRecording");
         j["render"].erase("meshClusters");
         j["render"].erase("meshClusterError");
+        j["render"].erase("meshClusterBudget");
         j["render"].erase("clusterVisibility");
         j["render"].erase("gpuDriven");
         if (j["render"].empty()) j.erase("render");
@@ -936,6 +941,9 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         double clusterError = s.renderMeshClusterError;
         FA_TRY(read_double(*it, "meshClusterError", "/render", clusterError, 0.0, true));
         s.renderMeshClusterError = float(std::min(clusterError, 64.0));
+        double clusterBudget = 0;
+        FA_TRY(read_double(*it, "meshClusterBudget", "/render", clusterBudget, 0.0, true));
+        if (clusterBudget > 0) s.renderMeshClusterBudget = int(std::clamp(clusterBudget, 16.0, 2047.0));
         if (auto cv = it->find("clusterVisibility"); cv != it->end() && !cv->is_null()) {
             const std::vector<std::string> modes = {"auto", "on", "off"};
             const std::string mode = cv->is_string() ? cv->get<std::string>() : std::string();
@@ -2107,6 +2115,12 @@ constexpr const char* kSchemaText =
           "maximum": 64,
           "default": 1,
           "description": "render.meshClusters: how far the clusters drawn may be from the whole mesh, in pixels of the picture (of the shadow map for shadows). Lower draws more triangles, higher draws fewer."
+        },
+        "meshClusterBudget": {
+          "type": "number",
+          "minimum": 16,
+          "maximum": 2047,
+          "description": "render.meshClusters: the video memory the clusters of every model share, in MB. Each model keeps its coarsest pages; the finer ones come and go as the views need them, and the budget is never passed. Unwritten: 512, and 256 on Android and iOS. A model whose coarsest pages do not fit is drawn as a plain mesh."
         },
         "gpuDriven": {
           "type": "boolean",

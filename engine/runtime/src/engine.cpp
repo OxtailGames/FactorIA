@@ -375,6 +375,7 @@ void Engine::Impl::apply_project_settings() {
     if (renderer) {
         renderer->set_gpu_driven(project.renderGpuDriven);
         renderer->set_mesh_clusters(project.renderMeshClusters, project.renderMeshClusterError);
+        renderer->set_mesh_cluster_budget(project.renderMeshClusterBudget);
         renderer->set_cluster_visibility(project.renderClusterVisibility);
     }
     world.feel().pixelsPerMeter = project.pixelsPerMeter;  // the 2D default speed of entity.knockback (fa/scene/feel.h)
@@ -2089,6 +2090,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             I.renderer->set_path_tracer(I.pathTracer);     // the same
             I.renderer->set_gpu_driven(I.project.renderGpuDriven);  // needs the assets: set after init
             I.renderer->set_mesh_clusters(I.project.renderMeshClusters, I.project.renderMeshClusterError);
+            I.renderer->set_mesh_cluster_budget(I.project.renderMeshClusterBudget);
             I.renderer->set_cluster_visibility(I.project.renderClusterVisibility);
             // A game in a window never waits for a geometry cache's frame; everything else gets the exact one.
             I.renderer->set_geometry_cache_wait(!I.windowed || I.cfg.editorMode);
@@ -2920,6 +2922,16 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
     for (int round = 0; canDraw && round < 200 && I.renderer->clusters_loading(); ++round) {
         I.renderer->wait_clusters_loaded();
         I.draw(0.0);
+    }
+    // Their finer pages: the picture asked for has every page its views use, or as many as the budget holds (the same
+    // ones whatever was resident). A level of the hierarchy a round at most.
+    if (canDraw) {
+        struct Capture {
+            Renderer& r;
+            explicit Capture(Renderer& renderer) : r(renderer) { r.begin_cluster_capture(); }
+            ~Capture() { r.end_cluster_capture(); }
+        } clusters{*I.renderer};
+        for (int round = 0; round < 64 && I.renderer->complete_mesh_clusters() > 0; ++round) I.draw(0.0);
     }
     // Probe volumes: the picture asked for has every chunk of the loaded cells and every block its view reads.
     if (canDraw && I.renderer->complete_probe_volumes() > 0) I.draw(0.0);

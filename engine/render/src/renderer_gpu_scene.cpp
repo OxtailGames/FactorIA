@@ -167,9 +167,7 @@ struct GpuScene::Gpu_ {
     std::vector<GpuInstance> scratch;
 
     // A piece of the staged bytes and where it goes.
-    struct Segment {
-        std::size_t src = 0, dst = 0, size = 0;
-    };
+    using Segment = ClusterSegment;
     std::vector<Segment> segments;
 
     // Copies `bytes` of `data` into `dst` at `offset`, through a staging buffer of this frame. Outside passes.
@@ -223,6 +221,15 @@ struct GpuScene::Gpu_ {
         gpu.note_work();
         return true;
     }
+    // Destroys the staging buffers of `frame` over `most` bytes, their copies recorded: what a capture's large copies
+    // took is not kept.
+    void release_staging(std::uint64_t frame, std::size_t most) {
+        std::erase_if(staging, [&](const Staging& s) {
+            if (s.used != frame || s.bytes <= most) return false;
+            device->destroy_buffer(s.buffer);
+            return true;
+        });
+    }
     void drop(Job& j) {
         if (j.reading) device->release_buffer_read(j.ticket);
         for (Store* s : {&j.rows, &j.prevs, &j.args, &j.state, &j.views, &j.pyramid}) s->destroy(*device);
@@ -251,8 +258,52 @@ GpuScene::GpuScene() : buffers_(std::make_unique<Gpu_>()) {}
 GpuScene::~GpuScene() = default;
 
 bool GpuScene::clusters_loading() const { return buffers_->clusters.loading(); }
+bool GpuScene::clusters_pending(std::uint64_t frameSerial) const {
+    const Gpu_& g = *buffers_;
+    // A renderer that stopped drawing the scene has nothing a frame would move on.
+    if (!clustersOn_ || clustersFailed_ || !g.clusters.drawn() || clusterFrame_ + 4 < frameSerial) return false;
+    if (g.clusters.busy()) return true;
+    if (!clustered_) return false;
+    return std::any_of(g.jobs.begin(), g.jobs.end(), [this](const std::unique_ptr<Job>& j) {
+        return j->used == clusterFrame_ && !j->cuts.empty() && j->passes.unread();
+    });
+}
+void GpuScene::begin_cluster_capture() { buffers_->clusters.begin_capture(); }
+void GpuScene::end_cluster_capture() { buffers_->clusters.end_capture(); }
+ClusterStreamStats GpuScene::cluster_stream_stats() const { return buffers_->clusters.stats(); }
+std::vector<std::uint8_t> GpuScene::cluster_resident(const std::string& key) const {
+    return buffers_->clusters.resident(key);
+}
+
+ClusterPasses::WantSink GpuScene::cluster_wants() {
+    return [this](std::uint64_t serial, std::span<const std::uint32_t> wants) {
+        buffers_->clusters.take_wants(serial, wants, false);
+    };
+}
+
+std::uint32_t GpuScene::complete_clusters(Gpu& gpu) {
+    Gpu_& g = *buffers_;
+    if (!clustered_ || !g.device) return 0;
+    // The views of the newest build, each with what its cuts wrote.
+    std::uint64_t latest = 0;
+    for (const auto& j : g.jobs)
+        if (!j->cuts.empty()) latest = std::max(latest, j->used);
+    g.clusters.clear_wants();
+    for (const auto& j : g.jobs)
+        if (!j->cuts.empty() && j->used == latest)
+            j->passes.read_wants_now(gpu, [&](std::uint64_t serial, std::span<const std::uint32_t> wants) {
+                g.clusters.take_wants(serial, wants, true);
+            });
+    return g.clusters.complete(
+        gpu, [&](const void* data, std::size_t bytes, gpu::Buffer dst, std::span<const ClusterSegment> pieces) {
+            const bool ok = g.copy(gpu, clusterFrame_, data, bytes, dst, pieces);
+            g.release_staging(clusterFrame_, 4 * kClusterUploadBytes);
+            return ok;
+        });
+}
 void GpuScene::wait_clusters_loaded() const { buffers_->clusters.wait_loaded(); }
 void GpuScene::set_cluster_budget(std::size_t bytes) { buffers_->clusters.set_budget(bytes); }
+std::uint64_t GpuScene::cluster_budget() const { return buffers_->clusters.budget(); }
 std::size_t GpuScene::cluster_model_bytes() const { return buffers_->clusters.bytes(); }
 std::uint32_t GpuScene::cluster_models() const { return buffers_->clusters.models(); }
 
@@ -797,10 +848,39 @@ bool GpuScene::lay_out_cuts(Gpu& gpu, Job& job, std::uint64_t frameSerial) {
     Gpu_& g = *buffers_;
     if (job.cuts.empty()) return true;
     if (listCap_) job.passes.set_list_cap(listCap_);
-    const ClusterCopy copy = [&](const void* data, std::size_t bytes, gpu::Buffer dst, std::size_t offset) {
-        return g.copy(gpu, frameSerial, data, bytes, dst, offset);
+    const ClusterCopy copy = [&](const void* data, std::size_t bytes, gpu::Buffer dst,
+                                 std::span<const ClusterSegment> pieces) {
+        return g.copy(gpu, frameSerial, data, bytes, dst, pieces);
     };
     return job.passes.lay_out(gpu, job.cuts, copy);
+}
+
+void GpuScene::read_cuts(Gpu& gpu, Job& job, std::uint32_t mainView) {
+    // FNV-1a of everything the wants depend on: the instances, what is resident, the views and the camera of the cuts.
+    std::uint64_t stamp = 0xcbf29ce484222325ull;
+    const auto mix = [&stamp](const auto& value) {
+        std::array<unsigned char, sizeof(value)> bytes{};
+        std::memcpy(bytes.data(), &value, sizeof(value));
+        for (const unsigned char b : bytes) stamp = (stamp ^ b) * 0x100000001b3ull;
+    };
+    mix(buffers_->clusters.changes());
+    mix(contentVersion_);
+    mix(layoutVersion_);
+    mix(job.cutCamera.pixelError);
+    mix(job.cutCamera.nearDistance);
+    for (const ClusterCut& cut : job.cuts) {
+        mix(cut.model->serial);
+        mix(cut.bucket);
+        mix(cut.view);
+        mix(cut.instances);
+        mix(cut.viewProj);
+        mix(cut.eye);
+        mix(cut.sphere);
+        mix(cut.pixelsPerUnit);
+        mix(cut.occlude);
+    }
+    if (stamp != job.passes.stamp() && !job.passes.restless()) buffers_->clusters.stir();
+    job.passes.read_back(gpu, job.cuts, mainView, cluster_wants(), stamp, canReadClusters_);
 }
 
 void GpuScene::run_cuts(Gpu& gpu, Job& job, std::size_t first, std::size_t end) {
@@ -870,6 +950,7 @@ bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
         return r;
     };
     if (g.all || !dirty_.empty()) {
+        ++contentVersion_;
         const std::uint32_t count = std::uint32_t(slots_.size());
         bool ok = true;
         if (g.all || dirty_.size() * 2 > count) {
@@ -945,10 +1026,14 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     if (gameFrame) step_history(postSerial);
     // Off, nothing of the clusters is looked at; turned off, what they held goes.
     if (clustersOn_) {
-        g.clusters.update(gpu, frameSerial,
-                          [&](const void* data, std::size_t bytes, gpu::Buffer dst, std::size_t offset) {
-                              return g.copy(gpu, frameSerial, data, bytes, dst, offset);
-                          });
+        canReadClusters_ = clusterReadBack_ && device.async_read_supported();
+        g.clusters.set_streaming(canReadClusters_);
+        clusterFrame_ = frameSerial;
+        g.clusters.update(
+            gpu, frameSerial,
+            [&](const void* data, std::size_t bytes, gpu::Buffer dst, std::span<const ClusterSegment> pieces) {
+                return g.copy(gpu, frameSerial, data, bytes, dst, pieces);
+            });
         refresh_clusters(gpu);
     } else if (clustered_ || g.clusters.bytes()) {
         refresh_clusters(gpu);
@@ -1117,7 +1202,7 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     run_cuts(gpu, *job, 0, job->firstCuts);
     if (!job->occlusion) {  // with the pyramid the lists are done after occlude()
         read_counts(*job);
-        job->passes.read_back(gpu, job->cuts, 0);
+        read_cuts(gpu, *job, 0);
     }
     return job;
 }
@@ -1206,7 +1291,7 @@ void GpuScene::occlude(Gpu& gpu, Job& job, gpu::View depth, bool bottomUp) {
     run_kernel(gpu, job);
     read_counts(job);
     run_cuts(gpu, job, job.firstCuts, job.cuts.size());
-    job.passes.read_back(gpu, job.cuts, main_view(job));
+    read_cuts(gpu, job, main_view(job));
 }
 
 bool GpuScene::without_occlusion(Gpu& gpu, Job& job, std::uint64_t frameSerial) {
@@ -1219,7 +1304,7 @@ bool GpuScene::without_occlusion(Gpu& gpu, Job& job, std::uint64_t frameSerial) 
     if (!lay_out_cuts(gpu, job, frameSerial) || !dispatch(gpu, job, frameSerial)) return false;
     run_cuts(gpu, job, 0, job.cuts.size());
     read_counts(job);
-    job.passes.read_back(gpu, job.cuts, 0);
+    read_cuts(gpu, job, 0);
     return true;
 }
 
@@ -1237,7 +1322,7 @@ GpuSceneCounts GpuScene::counts(const Job& job) const {
         c.clusterTriangles = cut.triangles;
         c.clusterFallbacks = cut.fallbacks;
         c.triangles += cut.triangles;
-        c.clusterBytes = buffers_->clusters.bytes() + job.passes.bytes();
+        c.clusterBytes = buffers_->clusters.capacity() + job.passes.bytes();
         for (const Variant& v : variants_)
             if (v.live && v.clusters) c.clusterInstances += v.users[0] + v.users[1];
     }
@@ -1335,6 +1420,9 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
         const ClusterPart& cp = cut.model->parts[std::size_t(of)];
         GpuClusterDraw& d = s.cluster;
         d.data = cut.model->view;
+        d.base = cut.model->base;
+        d.perPixel = job.cutCamera.pixelsPerUnit / std::max(job.cutCamera.pixelError, 1e-3f);
+        d.perspective = job.cutCamera.perspective;
         d.list = job.passes.list();
         d.ctrl = job.passes.ctrl();
         d.rows = job.rows.view;
@@ -1345,7 +1433,7 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
         d.a[2] = int(cut.listCapacity);
         d.a[3] = int(cut.rowBase);
         d.b[0] = int(cut.prevBase);
-        d.b[1] = int(cp.rootsOffset);
+        d.b[1] = int(cut.model->base + cp.rootsOffset);
         d.b[2] = int(cp.rootsCount);
         s.args = job.passes.draws();
         s.argsOffset = (std::size_t(cut.drawsBase) + std::size_t(of) * 5) * 4;

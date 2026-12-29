@@ -120,7 +120,8 @@ enum class DebugView : std::uint8_t {
     SoftwareCache,    // the lit points where those rays land
     Clusters,         // render.meshClusters: each cluster a mesh is drawn with in a colour of its own
     ClusterLevels,    // ... and each level of the hierarchy
-    ClusterTiles      // the tiles each material of the visibility buffer is resolved over (render.clusterVisibility)
+    ClusterTiles,     // the tiles each material of the visibility buffer is resolved over (render.clusterVisibility)
+    ClusterStreaming  // red where a view would draw finer clusters than the pages on the GPU hold, green elsewhere
 };
 
 // The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None
@@ -297,6 +298,12 @@ struct RenderStats {
     // camera's, the GPU memory of the clusters and their lists, and the instances drawn coarsest because a list was full.
     int clusterInstances = 0, clusterFallbacks = 0;
     long long clustersTested = 0, clustersDrawn = 0, clusterTriangles = 0, clusterBytes = 0;
+    // The pages of the cluster files, which stream within render.meshClusterBudget: of the models on the GPU, those
+    // there, those a view asks for past each model's roots and of those the ones not there yet, the ones left out
+    // because they do not fit; and the loads and evictions of the last 60 frames.
+    int clusterPages = 0, clusterResidentPages = 0, clusterWantedPages = 0, clusterMissingPages = 0;
+    int clusterRefusedPages = 0, clusterLoads = 0, clusterEvictions = 0;
+    long long clusterResidentBytes = 0, clusterBudgetBytes = 0;
     // The visibility buffer (render.clusterVisibility): the materials resolved this frame, and of an earlier frame the
     // tiles they were drawn on and the materials whose list did not fit (drawn over the whole picture).
     int clusterMaterialsResolved = 0, clusterTileFallbacks = 0;
@@ -1105,6 +1112,10 @@ public:
     // factoria.json "render.meshClusters" and "render.meshClusterError": under set_gpu_driven, a model with a cluster file
     // is drawn with the clusters the GPU chooses, within `pixelError` pixels of the whole mesh. After set_gpu_driven.
     void set_mesh_clusters(bool on, float pixelError);
+    // factoria.json "render.meshClusterBudget": the GPU memory the clusters of every model share, in MB (16 to 2047;
+    // 0, what init() starts at, is 512, or 256 on Android and iOS). The pages of each cluster file come and go within
+    // it as the views need them. A lower one holds from the next frame drawn.
+    void set_mesh_cluster_budget(int megabytes);
     // factoria.json "render.clusterVisibility" ("auto", "on", "off"): whether a camera draws its clusters through the
     // visibility buffer (materials once a pixel): "on" wherever the backend can (else a warning, once), "auto" where it
     // was measured to be faster (Metal on macOS), "off" never. init() starts at "auto".
@@ -1141,7 +1152,16 @@ public:
     // render.meshClusters: a model's cluster file is read by a job and goes to the GPU a piece a frame, and the model is
     // drawn whole until then. A capture waits for the jobs and draws again until nothing is left.
     bool clusters_loading() const;
+    // Whether another frame would move the streaming of mesh clusters on with nothing else changed. A loop that draws on
+    // demand draws while it is true; it turns false once streaming is at rest.
+    bool cluster_streaming_pending() const;
     void wait_clusters_loaded();
+    // The pages of the cluster files stream as the views ask for them. A capture calls begin_cluster_capture, then draws
+    // while complete_mesh_clusters loads what the last picture asked for (the pages it loaded; 0: the picture is whole),
+    // then end_cluster_capture. Outside frames.
+    void begin_cluster_capture();
+    int complete_mesh_clusters();
+    void end_cluster_capture();
     // The Foliage instances files (M75.6): they are read off the main thread, and a frame draws what is ready. A test or a capture that needs
     // them in the picture waits here, then renders once more (that frame adopts them).
     bool foliage_loading() const;

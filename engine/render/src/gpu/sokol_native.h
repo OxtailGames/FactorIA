@@ -64,6 +64,9 @@ void native_release_adapter(const void* adapter);
 // OpenGL only (gpu_info.cpp): GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS of the sokol context, which a GL 4.3 driver may give
 // as 0; -1 on every other backend.
 int native_gl_fragment_storage_blocks();
+// OpenGL 4.3 and GLES 3.1 only: GL_MAX_SHADER_STORAGE_BLOCK_SIZE of the sokol context (128 MB on many phones); 0 on every
+// other backend and when the driver does not say.
+std::uint64_t native_gl_storage_block_size();
 
 // Direct3D 11 only (readback_d3d11.cpp): an ID3D11Buffer for a BufferDesc with usage.indirect. D3D11 reads arguments only
 // from a buffer made with D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS, which sokol_gfx cannot ask for, so

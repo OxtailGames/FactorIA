@@ -1,20 +1,17 @@
-// Mesh clusters on the GPU (M129.3a; docs/design/ARCHITECTURE_MESH_CLUSTERS.md): the cluster files of the models that are
-// drawn, uploaded as one buffer of words each, and the compute passes that choose the clusters of every instance and write
-// the draws. Used by the GPU-driven path (renderer_gpu_scene.h), and only with render.meshClusters.
+// Mesh clusters on the GPU (M129.3a; docs/design/ARCHITECTURE_MESH_CLUSTERS.md): the compute passes that choose the
+// clusters of every instance and write the draws, over the pool of the models' clusters (cluster_store.h). Used by the
+// GPU-driven path (renderer_gpu_scene.h), and only with render.meshClusters.
 #pragma once
 
+#include "cluster_store.h"
 #include "gpu/types.h"
-#include "fa/core/import_limits.h"
 #include "fa/core/math.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <map>
-#include <memory>
 #include <span>
-#include <string>
 #include <vector>
 
 namespace fa::gpu {
@@ -23,58 +20,11 @@ class CommandList;
 
 namespace fa::render {
 
-class Gpu;
-struct MeshAsset;
 struct GpuClusterDraw;
 
-// All the cluster buffers of a scene together. A model that does not fit is drawn as a plain mesh, and a message says so.
-inline constexpr std::size_t kClusterBudgetBytes = std::size_t(512) << 20;
-// The builds a model nobody draws stays on the GPU: an instance drawn apart for a moment (a flash, a hover) does not read
-// it again. When the budget is short it leaves after the builds whose frames may still be in flight.
-inline constexpr std::uint64_t kClusterKeepBuilds = 120, kClusterInFlightBuilds = 3;
-// What is copied to the GPU in one frame: the main thread's cost of it stays under 2 ms.
-inline constexpr std::size_t kClusterUploadBytes = std::size_t(4) << 20;
-// The parts (materials) of a model, and the levels of its hierarchy, that the culling kernels walk.
-inline constexpr std::uint32_t kClusterMaxParts = 32;
-inline constexpr std::uint32_t kClusterMaxLevels = 32;
 // Entries of one list of chosen clusters (one part of one mesh in one view), and of one list of work. A view that chooses
 // more draws every instance of that mesh with its coarsest clusters, and asks for a coarser error from then on.
 inline constexpr std::uint32_t kClusterListCap = 1u << 18;
-// Copies `bytes` of `data` into `dst` at `offset` through a staging buffer, outside passes. False when that failed.
-using ClusterCopy = std::function<bool(const void* data, std::size_t bytes, gpu::Buffer dst, std::size_t offset)>;
-
-struct ClusterPart {
-    std::int32_t material = -1;  // of the model file, -1 none (SubMesh::gltfMaterial)
-    std::uint32_t rootsOffset = 0, rootsCount = 0, leafClusters = 0, clusters = 0;
-};
-
-// The clusters of one model, on the GPU.
-struct ClusterModel {
-    gpu::Buffer buffer{};
-    gpu::View view{};
-    std::size_t bytes = 0;
-    std::uint32_t clusters = 0, levels = 0;
-    std::uint64_t sourceTriangles = 0;
-    std::vector<ClusterPart> parts;
-};
-
-// The words of a model's buffer before they are uploaded. The layout is mesh_cluster.glsl's and cluster_cull.glsl's:
-// header (16), 4 words a part {first root, roots, clusters of source triangles, clusters}, 4 a level {first cluster, end,
-// largest error of a group that replaces one of them, smallest error of a group that made one}, the root clusters, 12 words
-// a cluster (sorted by level), 5 a group, the vertices and one word a triangle.
-struct ClusterWords {
-    std::vector<std::uint32_t> words;
-    std::vector<ClusterPart> parts;
-    std::uint32_t clusters = 0, levels = 0;
-    std::uint64_t sourceTriangles = 0;
-    Vec3 boundsMin, boundsMax;
-    std::string why, fix;  // why the model has none; both empty when it has
-};
-
-// Reads and decodes the cluster file of `model` (a project path): the package's `<model>.fclu` in an exported game, else
-// the project's cache when it holds the model as it is now. Not for the main thread.
-ClusterWords load_cluster_words(const std::string& model, const ImportLimits& limits);
-
 // What one list of a frame would hold if nothing capped it (already within the cap of a list), and how many of them it
 // makes (one a part).
 struct ListWant {
@@ -95,45 +45,6 @@ struct ListFill {
 // that could overflow is less than a quarter full (a small full list would swing between its roots and its fine clusters).
 float next_error_scale(float scale, std::span<const ListFill> lists);
 
-// The models of a scene. Main thread.
-class ClusterStore {
-public:
-    ClusterStore();
-    ClusterStore(const ClusterStore&) = delete;
-    ClusterStore& operator=(const ClusterStore&) = delete;
-    ~ClusterStore();
-
-    // The clusters of `mesh` when they are on the GPU. nullptr while they load (the first call starts that) and when the
-    // mesh has none; a message says why, once.
-    std::shared_ptr<const ClusterModel> find(Gpu& gpu, const MeshAsset& mesh, const ImportLimits& limits);
-    // Takes what the loads made and uploads the next piece. Once a frame, outside passes.
-    void update(Gpu& gpu, std::uint64_t frameSerial, const ClusterCopy& copy);
-    // Once a build: `used` are the mesh keys an instance of the GPU scene draws. A model nobody has drawn for
-    // kClusterKeepBuilds leaves; one left out for the budget comes back when there is room, and one whose file could not
-    // be used when the file changes.
-    void sweep(Gpu& gpu, const std::vector<std::string_view>& used);
-    // Frees every buffer (the setting turned off, the asset cache cleared).
-    void reset(Gpu* gpu);
-    // Waits for the jobs that read the files; update() still has to upload what they read.
-    void wait_loaded() const;
-    void set_budget(std::size_t bytes) { budget_ = bytes; }  // tests
-
-    std::uint64_t epoch() const { return epoch_; }  // changes when a model becomes ready or leaves
-    std::size_t bytes() const { return bytes_; }
-    std::uint32_t models() const;  // on the GPU
-    bool loading() const;
-
-private:
-    struct Entry;
-    void drop(Gpu* gpu, Entry& e);
-    // Drops models nobody draws until `need` more bytes fit; false when the frames in flight may still read the rest.
-    bool make_room(Gpu& gpu, std::size_t need);
-    std::map<std::string, std::unique_ptr<Entry>> entries_;
-    std::uint64_t epoch_ = 0, frame_ = 0, build_ = 0;
-    std::uint64_t updated_ = 0;  // the last build a camera drew: without one nothing goes up
-    std::size_t bytes_ = 0, budget_ = kClusterBudgetBytes;
-};
-
 // One view of one clustered mesh of a camera's frame.
 struct ClusterCut {
     const ClusterModel* model = nullptr;
@@ -151,7 +62,7 @@ struct ClusterCut {
     bool occlude = false;                      // test the depth pyramid
     // Set by ClusterPasses::lay_out.
     std::uint32_t ctrlBase = 0, runsBase = 0, runsCapacity = 0, listBase = 0, listCapacity = 0, drawsBase = 0,
-                  dispatchAt = 0;
+                  dispatchAt = 0, wantBase = 0;
     std::uint64_t listMost = 0, runsMost = 0;  // what the list and the runs could ever be asked to hold
 };
 
@@ -186,8 +97,20 @@ public:
     };
     void run(Gpu& gpu, const ClusterShaders& shaders, const std::vector<ClusterCut>& cuts, std::size_t first,
              std::size_t end, const ClusterCutCamera& camera, const Input& in);
-    // Asks for the counters of this frame (after the last run) and takes those of an earlier one.
-    void read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std::uint32_t mainView);
+    // What the kernels wrote for one model: a priority a page of its cluster file (ClusterStore::take_wants).
+    using WantSink = std::function<void(std::uint64_t serial, std::span<const std::uint32_t> wants)>;
+    // Asks for the counters and the wants of this frame (after the last run) and takes those of an earlier one. `stamp`
+    // is of everything the cuts are made from; `canRead` false: nothing is read back.
+    void read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std::uint32_t mainView, const WantSink& wants,
+                   std::uint64_t stamp, bool canRead);
+    std::uint64_t stamp() const { return stamp_; }
+    // Whether another frame like the last one would read something new: the wants of the cuts as they are now are not in,
+    // or the last ones changed the error the lists need. Bounded: a cut that changes in every frame, a read that never
+    // ends and a list that keeps overflowing and fitting all stop counting.
+    bool unread() const;
+    bool restless() const { return changes_ > kReadPatience; }  // the stamp has changed in every frame for long
+    // The wants of the last run, waiting for the GPU (a capture).
+    void read_wants_now(Gpu& gpu, const WantSink& wants) const;
     void destroy(Gpu& gpu);
 
     gpu::Buffer draws() const { return draws_.buffer; }
@@ -208,7 +131,20 @@ public:
     };
 
 private:
+    // Where each model's wants are in ctrl_, after the counters.
+    struct Wants {
+        std::uint64_t serial = 0;
+        std::uint32_t base = 0, pages = 0;
+    };
+    static void give(const std::vector<Wants>& layout, const std::vector<std::uint8_t>& bytes, const WantSink& sink);
+
     Store ctrl_, runs_, list_, draws_, dispatch_;
+    std::vector<Wants> wants_, readWants_;  // of the last lay_out, and of the read in flight
+    std::size_t ctrlWords_ = 0;
+    // What the counters are laid out for, at the last lay_out and at the last read_back. A read queued in a frame may
+    // see that frame's counters or the frame before's (or a new buffer's garbage), so it is asked for only when the two
+    // are the same.
+    std::vector<std::uint64_t> laidOut_, readAt_;
     std::vector<std::uint32_t> zero_;
     gpu::ReadTicket ticket_{};
     bool reading_ = false;
@@ -223,6 +159,13 @@ private:
     ClusterCounts counts_;
     float errorScale_ = 1;
     std::uint32_t listCap_ = kClusterListCap;
+    // unread(): the stamp of the last read_back, of the read in flight and of the last one taken that was asked for in a
+    // second frame alike; the frames in a row the stamp changed, or stayed with nothing taken, and the changes of
+    // errorScale_ under one stamp.
+    static constexpr std::uint32_t kReadPatience = 240;
+    std::uint64_t stamp_ = 0, askedStamp_ = 0, takenStamp_ = 0;
+    std::uint32_t changes_ = 0, waits_ = 0, rescales_ = 0;
+    bool settles_ = false, rescaled_ = false, canRead_ = false;
 };
 
 // The bindings of a draw of mesh clusters: no vertex buffers, the shared indices and the buffers of the cut. `prevs`: its

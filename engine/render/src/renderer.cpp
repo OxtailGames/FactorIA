@@ -124,6 +124,18 @@ Json RenderStats::to_json() const {
         out["meshClusters"] = Json{{"instances", clusterInstances},  {"clustersTested", clustersTested},
                                    {"clustersDrawn", clustersDrawn}, {"triangles", clusterTriangles},
                                    {"bytes", clusterBytes},          {"fallbacks", clusterFallbacks}};
+    if (clusterInstances > 0) {
+        Json& m = out["meshClusters"];
+        m["budgetBytes"] = clusterBudgetBytes;
+        m["residentBytes"] = clusterResidentBytes;
+        m["pages"] = clusterPages;
+        m["residentPages"] = clusterResidentPages;
+        m["wantedPages"] = clusterWantedPages;
+        m["missingPages"] = clusterMissingPages;
+        m["refusedPages"] = clusterRefusedPages;
+        m["loads"] = clusterLoads;
+        m["evictions"] = clusterEvictions;
+    }
     if (clusterInstances > 0 && clusterMaterialsResolved > 0)  // drawn through the visibility buffer
         out["meshClusters"]["visibility"] = Json{{"materialsResolved", clusterMaterialsResolved},
                                                  {"tiles", clusterTiles},
@@ -1211,6 +1223,10 @@ void Renderer::set_mesh_clusters(bool on, float pixelError) {
     im.gpuScene.set_clusters(on && able, pixelError);
     if (!(on && able)) im.visibility.destroy(im.gpu);
 }
+void Renderer::set_mesh_cluster_budget(int megabytes) {
+    if (!impl_ || !impl_->assets) return;
+    impl_->gpuScene.set_cluster_budget(render::cluster_budget_bytes(megabytes));
+}
 void Renderer::set_cluster_visibility(std::string_view mode) {
     if (!impl_ || !impl_->assets) return;
     Impl& im = *impl_;
@@ -1264,6 +1280,18 @@ Renderer::TerrainUploads Renderer::terrain_uploads() const {
 }
 
 bool Renderer::clusters_loading() const { return impl_ && impl_->gpuScene.clusters_loading(); }
+bool Renderer::cluster_streaming_pending() const {
+    return impl_ && impl_->gpuScene.clusters_pending(impl_->frameSerial);
+}
+void Renderer::begin_cluster_capture() {
+    if (impl_) impl_->gpuScene.begin_cluster_capture();
+}
+int Renderer::complete_mesh_clusters() {
+    return impl_ && initialized() ? int(impl_->gpuScene.complete_clusters(impl_->gpu)) : 0;
+}
+void Renderer::end_cluster_capture() {
+    if (impl_) impl_->gpuScene.end_cluster_capture();
+}
 void Renderer::wait_clusters_loaded() {
     if (impl_) impl_->gpuScene.wait_clusters_loaded();
 }
@@ -1932,6 +1960,7 @@ constexpr DebugViewInfo kDebugViews[] = {
     {DebugView::Clusters, "clusters", "Mesh clusters"},
     {DebugView::ClusterLevels, "clusterLevels", "Mesh cluster levels"},
     {DebugView::ClusterTiles, "clusterTiles", "Mesh cluster material tiles"},
+    {DebugView::ClusterStreaming, "clusterStreaming", "Mesh cluster streaming"},
 };
 }  // namespace
 

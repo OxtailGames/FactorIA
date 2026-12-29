@@ -6,6 +6,9 @@
 //   cluster_cull    one thread per cluster of each run: the rule of clusters::choose_clusters, then cone, frustum, light
 //                   range and depth pyramid; appends (instance, cluster) to the list of the cluster's part
 //   cluster_finish  (mode 1) writes one indirect draw per part
+// Only some pages of a cluster file are resident (M129.4a; cluster_store.h). A group whose finer clusters are not says an
+// error of 0 in its record, so the rule stops above it; cluster_cull also asks for the pages the view would use: for each
+// cluster of a group whose real error is too large, the page it is in, with how many times too large as its priority.
 // A list that does not hold what was chosen draws every instance with its coarsest clusters instead: no holes.
 // No GLES3 / WebGL2 version (compute shaders).
 @module cluster_cull
@@ -28,12 +31,14 @@ layout(binding=0) uniform mc_cut {
     ivec4 mc_outputs_i;    // x = mode of cluster_finish, y = the draw's dispatch arguments, z = its draw arguments, w = camera near, as float bits
     ivec4 pyramid;    // x, y = the texels of level 0, z = levels
     vec4 depth_size;  // xy = the depth image in pixels
+    ivec4 mc_model_i;      // x = the word the model's tables start at, in the pool that holds every model's, y = its wants in mc_ctrl
 };
 // Uniform blocks hold float and int only.
 #define slot uvec4(mc_slot_i)
 #define lists uvec4(mc_lists_i)
 #define flags uvec4(mc_flags_i)
 #define outputs uvec4(mc_outputs_i)
+#define MODEL uint(mc_model_i.x)
 @end
 
 // The error rule. ppu: pixels per unit of length at distance 1 (at any distance for an orthographic view).
@@ -79,18 +84,19 @@ void main() {
     mc_row row = mc_rows.item[slot.y + i];
     bool skewed;
     float scale = mc_scale(row, skewed);
-    vec3 local_centre = vec3(uintBitsToFloat(mc_data.w[12].v), uintBitsToFloat(mc_data.w[13].v), uintBitsToFloat(mc_data.w[14].v));
+    vec3 local_centre = vec3(uintBitsToFloat(mc_data.w[MODEL + 12u].v), uintBitsToFloat(mc_data.w[MODEL + 13u].v),
+                             uintBitsToFloat(mc_data.w[MODEL + 14u].v));
     vec3 centre = row.c0.xyz * local_centre.x + row.c1.xyz * local_centre.y + row.c2.xyz * local_centre.z + row.c3.xyz;
-    float radius = uintBitsToFloat(mc_data.w[15].v) * scale;
+    float radius = uintBitsToFloat(mc_data.w[MODEL + 15u].v) * scale;
     float cam_near = uintBitsToFloat(outputs.w);
     // The nearest and the farthest any group of the mesh can be from the view and from the camera.
     float nearest = mc_reach(eye, centre, radius, lod.z);
     float farthest = eye.w > 0.5 ? max(length(eye.xyz - centre) + radius, lod.z) : 1.0;
     float cam_nearest = mc_reach(cam_eye, centre, radius, cam_near);
     float cam_farthest = cam_eye.w > 0.5 ? max(length(cam_eye.xyz - centre) + radius, cam_near) : 1.0;
-    uint levels = min(mc_data.w[3].v, 32u);
+    uint levels = min(mc_data.w[MODEL + 3u].v, 32u);
     for (uint l = 0u; l < levels; ++l) {
-        uint at = mc_data.w[8].v + l * 4u;
+        uint at = MODEL + mc_data.w[MODEL + 8u].v + l * 4u;
         uint first = mc_data.w[at].v;
         uint end = mc_data.w[at + 1u].v;
         // Every group that replaces this level is small enough wherever it is: none of the level is taken.
@@ -125,12 +131,33 @@ vec3 mc_to_world(mc_row row, vec3 p) { return row.c0.xyz * p.x + row.c1.xyz * p.
 // Is group `g` small enough? A cluster of source triangles has no group that made it (-1), a root none that replaces it.
 bool mc_small(int g, mc_row row, float scale) {
     if (g < 0) return true;
-    uint at = mc_data.w[7].v + uint(g) * 5u;
+    uint at = MODEL + mc_data.w[MODEL + 7u].v + uint(g) * 7u;
     vec3 centre = mc_to_world(row, vec3(uintBitsToFloat(mc_data.w[at].v), uintBitsToFloat(mc_data.w[at + 1u].v),
                                         uintBitsToFloat(mc_data.w[at + 2u].v)));
     float radius = uintBitsToFloat(mc_data.w[at + 3u].v) * scale;
     return mc_small_at(uintBitsToFloat(mc_data.w[at + 4u].v) * scale, mc_reach(eye, centre, radius, lod.z),
                        mc_reach(cam_eye, centre, radius, uintBitsToFloat(outputs.w)));
+}
+
+// Asks for the page that holds the clusters group `g` replaces, when the real error of `g` is too large on screen and the
+// sphere of the cluster is in view: whether the page is resident or not, so that what is in use is not evicted.
+void mc_want(int g, mc_row row, float scale, vec3 centre, float radius) {
+    uint at = MODEL + mc_data.w[MODEL + 7u].v + uint(g) * 7u;
+    vec3 group = mc_to_world(row, vec3(uintBitsToFloat(mc_data.w[at].v), uintBitsToFloat(mc_data.w[at + 1u].v),
+                                       uintBitsToFloat(mc_data.w[at + 2u].v)));
+    float reach = uintBitsToFloat(mc_data.w[at + 3u].v) * scale;
+    float error = uintBitsToFloat(mc_data.w[at + 5u].v) * scale;
+    float ratio = error * lod.x / (lod.y * mc_reach(eye, group, reach, lod.z));
+    if (flags.z != 0u)
+        ratio = max(ratio, error * lod.w / (lod.y * mc_reach(cam_eye, group, reach, uintBitsToFloat(outputs.w))));
+    if (!(ratio > 1.0)) return;
+    for (int p = 0; p < 6; ++p)
+        if (dot(planes[p].xyz, centre) + planes[p].w < -radius) return;
+    if (sphere.w >= 0.0 && length(centre - sphere.xyz) > sphere.w + radius) return;
+    float priority = clamp(log2(ratio) * 1024.0 + 32768.0, 2049.0, 65535.0);
+    // A shadow map's want counts as a quarter of the camera's.
+    uint value = uint(priority) - (flags.z != 0u ? 2048u : 0u);
+    atomicMax(mc_ctrl.w[uint(mc_model_i.y) + mc_data.w[at + 6u].v].v, value);
 }
 
 // Is the sphere behind what the pyramid holds everywhere its box covers? The test of gpu_cull.glsl.
@@ -180,18 +207,19 @@ void main() {
     uint lane = gl_LocalInvocationID.x;
     if (lane >= (entry.y >> 24)) return;
     uint cluster = (entry.y & 0xffffffu) + lane;
-    uint at = mc_data.w[6].v + cluster * 12u;
+    uint at = MODEL + mc_data.w[MODEL + 6u].v + cluster * 12u;
     mc_row row = mc_rows.item[slot.y + entry.x];
     vec3 s = vec3(length(row.c0.xyz), length(row.c1.xyz), length(row.c2.xyz));
     bool skewed;
     float scale = mc_scale(row, skewed);
-    if (!mc_small(int(mc_data.w[at].v), row, scale)) return;
-    int parent = int(mc_data.w[at + 1u].v);
-    if (parent >= 0 && mc_small(parent, row, scale)) return;
-
     vec3 centre = mc_to_world(row, vec3(uintBitsToFloat(mc_data.w[at + 2u].v), uintBitsToFloat(mc_data.w[at + 3u].v),
                                         uintBitsToFloat(mc_data.w[at + 4u].v)));
     float radius = uintBitsToFloat(mc_data.w[at + 5u].v) * scale;
+    int parent = int(mc_data.w[at + 1u].v);
+    if (parent >= 0) mc_want(parent, row, scale, centre, radius);
+    if (!mc_small(int(mc_data.w[at].v), row, scale)) return;
+    if (parent >= 0 && mc_small(parent, row, scale)) return;
+
     uint part = mc_data.w[at + 10u].v;
     uint cone = mc_data.w[at + 6u].v;
     float cutoff = float(int(cone) >> 24) / 127.0;
@@ -244,7 +272,7 @@ void main() {
     for (uint p = 0u; p < parts; ++p) {
         uint chosen = mc_ctrl.w[lists.x + 4u + p].v;
         bool overflow = chosen > lists.z || runs > slot.w;
-        uint roots = mc_data.w[16u + p * 4u + 1u].v;
+        uint roots = mc_data.w[MODEL + 16u + p * 4u + 1u].v;
         uint at = outputs.z + p * 5u;
         mc_draws.w[at].v = 384u;
         mc_draws.w[at + 1u].v = overflow ? instances * roots : chosen;

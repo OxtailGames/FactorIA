@@ -3641,6 +3641,18 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     stats.clustersDrawn = static_cast<long long>(counted.clustersDrawn);
     stats.clusterTriangles = static_cast<long long>(counted.clusterTriangles);
     stats.clusterBytes = static_cast<long long>(counted.clusterBytes);
+    if (counted.clusterInstances) {
+        const render::ClusterStreamStats streamed = gpuRecords->cluster_stream_stats();
+        stats.clusterPages = int(streamed.pages);
+        stats.clusterResidentPages = int(streamed.residentPages);
+        stats.clusterWantedPages = int(streamed.wantedPages);
+        stats.clusterMissingPages = int(streamed.missingPages);
+        stats.clusterRefusedPages = int(streamed.refusedPages);
+        stats.clusterLoads = int(streamed.loads);
+        stats.clusterEvictions = int(streamed.evictions);
+        stats.clusterResidentBytes = static_cast<long long>(streamed.bytes);
+        stats.clusterBudgetBytes = static_cast<long long>(gpuRecords->cluster_budget());
+    }
     if (assets->texture_streaming())
         gpuRecords->want_textures(*assets, ctx.seenBy ? *ctx.seenBy : ctx.fr.cam, ctx.camPx.h);
 }
@@ -8876,7 +8888,9 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                                                                 std::size_t(&part - drawParts.data()));
                     // Mesh clusters: a program that pulls its vertices, with the engine's fragment stage, the clip one or
                     // the colours of the debug views. Such a part has one pass.
-                    const bool colouredView = debugView == DebugView::Clusters || debugView == DebugView::ClusterLevels;
+                    const bool colouredView = debugView == DebugView::Clusters ||
+                                              debugView == DebugView::ClusterLevels ||
+                                              debugView == DebugView::ClusterStreaming;
                     const render::ClusterProgram clusterKind = colouredView ? render::ClusterProgram::Debug
                                                                : pd.clip    ? render::ClusterProgram::MainClip
                                                                             : render::ClusterProgram::Main;
@@ -8939,9 +8953,10 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                         cl.set_bindings(b);
                         if (clusterProg)
                             render::apply_cluster(cl, culled.cluster,
-                                                  debugView == DebugView::Clusters        ? 1
-                                                  : debugView == DebugView::ClusterLevels ? 2
-                                                                                          : 0);
+                                                  debugView == DebugView::Clusters           ? 1
+                                                  : debugView == DebugView::ClusterLevels    ? 2
+                                                  : debugView == DebugView::ClusterStreaming ? 3
+                                                                                             : 0);
                         if (mbu.active && prog) apply_mesh_base_model(cl, *prog, mi.model);
                         if ((skinned || morphed) && declares(prog, UB_mesh_fa_skin)) {
                             if (!paletteMade) {

@@ -167,7 +167,8 @@ std::vector<FeatureDef> build_table() {
         {"meshClusters", FeatureKind::Capability,
          bit(FeatureBackend::Gl) | bit(FeatureBackend::D3d11) | bit(FeatureBackend::Metal), "", nullptr,
          "factoria.json render.meshClusters (with render.gpuDriven): a model with a cluster file is drawn as small "
-         "clusters chosen by their error on screen. Needs what gpuDriven needs; elsewhere the whole mesh is drawn."});
+         "clusters chosen by their error on screen, and the pages of its file stream within render.meshClusterBudget. "
+         "Needs what gpuDriven needs; elsewhere the whole mesh is drawn."});
     t.push_back(
         {"clusterVisibility", FeatureKind::Capability,
          bit(FeatureBackend::Gl) | bit(FeatureBackend::D3d11) | bit(FeatureBackend::Metal), "", nullptr,
