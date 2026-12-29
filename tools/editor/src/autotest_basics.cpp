@@ -1,4 +1,4 @@
-// Autotest sections T to J: the toolbar, the Audio and Profiler panels, commands that rebuild the scene file, picking and
+// Autotest sections T to J: the toolbar, the Audio and Performance panels, commands that rebuild the scene file, picking and
 // bloom, the AI input text, and the Open project, Export, Platform settings and Set Up windows.
 // Split from autotest_tools.cpp: each section is an Editor::at_section_<id>(AtScript&) that adds its steps to the script,
 // called by at_build_tools_script in the order of the full run (autotest_sections.h).

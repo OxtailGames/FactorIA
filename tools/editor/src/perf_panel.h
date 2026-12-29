@@ -1,4 +1,4 @@
-// The Performance panel (docs/editor/EDITOR_TOOLS.md, "Performance"): what a frame of the game costs, the editor's own
+// The Performance panel (docs/editor/EDITOR_REVIEW.md, "Panels > Performance"): what a frame of the game costs, the editor's own
 // interface apart from it, the last frames as a graph that can be held still, looked at and compared, and the tables of
 // systems, scripts, threads, post-processing and, with a session, the network. It asks its host for everything else and
 // knows no editor: tools/editor/tests/perf_panel_tests.cpp covers it.

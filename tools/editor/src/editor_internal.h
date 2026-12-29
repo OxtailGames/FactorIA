@@ -2647,7 +2647,7 @@ public:
     // The plays of audio.log (the Console's Audio view)
     AudioLogState audioLog_;
 
-    // Profiler panel (Panels > Profiler) and the `profile` section of play sessions (fa/core/profiler.h). The profiler runs only while
+    // Performance panel (Panels > Performance) and the `profile` section of play sessions (fa/core/profiler.h). The profiler runs only while
     // a play session records or the panel is open; profile_tick() runs once per UI frame after the engine frame.
     ProfilerView profView_;
     std::shared_ptr<class PerfPanel> perf_;  // what the Performance panel remembers (perf_panel.cpp)

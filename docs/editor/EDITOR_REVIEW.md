@@ -183,7 +183,7 @@ Every Play .. Stop is recorded, so the AI can see what you saw. Nothing to switc
   characters outside the system's code page (the ANSI code page of the PC's language) cannot be handed to the child process yet, and
   the run fails with an error instead of playing.
 - **The Reports panel** (docked at the bottom; **Play > Play Sessions...**) has two tabs, **Play sessions** and **AI reviews**
-  ([EDITOR_ASSISTANT.md](EDITOR_ASSISTANT.md#the-ai-assistant-panel)). **Play sessions** lists the sessions of `.factoria/sessions/`,
+  ([EDITOR_ASSISTANT.md](EDITOR_ASSISTANT.md#ai-assistant)). **Play sessions** lists the sessions of `.factoria/sessions/`,
   newest first; a session the AI's bot played is marked **AI** and shows how it ended, one you recorded is not. Choose a row for its
   report (how it ended, score, phases, performance, marks and notes, and their pictures). The list and the report are read in the
   background, when the panel comes into sight, when a session is written (Stop, or the end of a run) and with **Refresh**.

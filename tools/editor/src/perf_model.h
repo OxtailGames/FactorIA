@@ -1,4 +1,4 @@
-// What the Performance panel keeps of the frames the game runs (docs/editor/EDITOR_TOOLS.md, "Performance"): the
+// What the Performance panel keeps of the frames the game runs (docs/editor/EDITOR_REVIEW.md, "Panels > Performance"): the
 // averages it shows, the last kPerfHistory frames in a ring of fixed size, and the average of a run of them, to look
 // at a spike and compare it with another. No drawing: tools/editor/tests/perf_panel_tests.cpp covers it.
 #pragma once
