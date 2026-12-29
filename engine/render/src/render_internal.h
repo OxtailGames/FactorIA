@@ -3008,7 +3008,7 @@ private:
     };
     std::map<PipelineKey, PipelineEntry> pipelines_;
     bool layoutProbe_ = false;
-    bool mirrored_ = false;  // MirroredDraw
+    bool mirrored_ = false;                                            // MirroredDraw
     MaterialProgram clusterPrograms_[2 * int(ClusterProgram::Count)];  // the static ones, then the skinned ones
     std::uint32_t clusterTried_ = 0;                                   // a bit per program
     gpu::Buffer clusterIndices_{};

@@ -603,9 +603,9 @@ Result<void> build_levels(Built& built, const Mesh& mesh, const std::vector<Vec3
         std::vector<unsigned int> group(pool.size());
         const std::uint32_t aim = (built.attributes & kHasSkin) ? kSkinGroupClusters : kGroupClusters;
         const std::uint32_t most = (built.attributes & kHasSkin) ? kMaxSkinGroupClusters : kMaxGroupClusters;
-        const std::size_t groups = meshopt_partitionClusters(
-            group.data(), clusterPositions.data(), clusterPositions.size(), clusterCounts.data(), pool.size(),
-            &positions[0].x, positions.size(), sizeof(Vec3), aim);
+        const std::size_t groups = meshopt_partitionClusters(group.data(), clusterPositions.data(),
+                                                             clusterPositions.size(), clusterCounts.data(), pool.size(),
+                                                             &positions[0].x, positions.size(), sizeof(Vec3), aim);
         std::vector<std::vector<std::uint32_t>> members(groups);
         for (std::size_t i = 0; i < pool.size(); ++i) members[group[i]].push_back(pool[i]);
         // The partitioner promises at most a third more than asked for; a page needs the limit to hold whatever it does.

@@ -253,7 +253,7 @@ public:
     // The images the records' palettes and morph headers are in (MeshItem::gpuSkin): this frame's and the one before.
     gpu::View skin_view() const { return skins_.view(); }
     gpu::View skin_previous_view() const { return skins_.previous_view(); }
-    std::uint32_t skinned_records() const { return skins_.live(); }  // tests
+    std::uint32_t skinned_records() const { return skins_.live(); }            // tests
     std::uint64_t skin_rows_written() const { return skins_.rows_written(); }  // tests
     // Whether models are still on their way to the GPU, and a wait for the jobs that read them (they still have to be
     // uploaded, a piece a frame).

@@ -55,7 +55,7 @@ struct ClusterTables {
     std::vector<std::uint32_t> words;
     std::vector<ClusterPart> parts;
     std::uint32_t clusters = 0, levels = 0, stride = 4, attributes = 0;
-    std::uint32_t joints = 0;  // of a skinned model's file, all its skins one after the other (0: not skinned)
+    std::uint32_t joints = 0;         // of a skinned model's file, all its skins one after the other (0: not skinned)
     std::uint32_t residentPages = 0;  // the first pages of the file, which hold every root
     std::uint64_t sourceTriangles = 0;
     Vec3 boundsMin, boundsMax;

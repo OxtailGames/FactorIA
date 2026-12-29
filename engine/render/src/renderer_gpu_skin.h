@@ -54,20 +54,20 @@ struct GpuSkinDraw {
 
 // The layout for the levels of a mesh drawn with `a`'s palettes (null: no joints). False when a record would have
 // nothing to hold.
-bool gpu_skin_layout(GpuSkinDraw& out, MeshAsset* const* levels, std::uint32_t count, const Animator* a,
-                     int maxActive);
+bool gpu_skin_layout(GpuSkinDraw& out, MeshAsset* const* levels, std::uint32_t count, const Animator* a, int maxActive);
 
 // One record.
 struct GpuSkinRecord {
     static constexpr std::uint32_t kNone = ~0u;
     std::uint32_t slot = kNone;  // of GpuScene; kNone: free
     std::uint32_t first = 0, texels = 0;
-    Vec3 lo, hi;           // the box of its pose, in model space
-    bool boxed = false;    // lo and hi hold one
-    bool fresh = true;     // nothing of it is in the images yet
-    bool changed = false;  // pack() found another pose or box
+    Vec3 lo, hi;                      // the box of its pose, in model space
+    bool boxed = false;               // lo and hi hold one
+    bool fresh = true;                // nothing of it is in the images yet
+    bool changed = false;             // pack() found another pose or box
     std::vector<MorphNameMap> names;  // one for each of GpuSkinDraw::morphs
-    std::vector<std::uint32_t> morphCur, morphPrev;  // the same: where its two headers are, from the images' first texel
+    std::vector<std::uint32_t> morphCur,
+        morphPrev;  // the same: where its two headers are, from the images' first texel
 };
 
 // Working memory of one job that packs records.
@@ -124,7 +124,7 @@ private:
     struct Image {
         gpu::Image image{};
         gpu::View view{};
-        std::vector<float> holds;  // what it holds
+        std::vector<float> holds;         // what it holds
         std::vector<std::uint8_t> dirty;  // by row
     };
     bool flush(Gpu& gpu, std::uint64_t frameSerial, Image& image);

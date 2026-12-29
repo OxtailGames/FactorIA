@@ -97,10 +97,10 @@ ClusterTables read_tables(const std::string& model, const ImportLimits& limits, 
     ClusterTables out;
     out.attributes = info->attributes;
     out.joints = (out.attributes & clusters::kHasSkin) ? info->joints : 0u;
-    out.stride =
-        4u + ((out.attributes & clusters::kHasTangents) ? 1u : 0u) + ((out.attributes & clusters::kHasUv0) ? 2u : 0u) +
-        ((out.attributes & clusters::kHasColors) ? 1u : 0u) + ((out.attributes & clusters::kHasColors1) ? 1u : 0u) +
-        (out.joints ? 4u : 0u);
+    out.stride = 4u + ((out.attributes & clusters::kHasTangents) ? 1u : 0u) +
+                 ((out.attributes & clusters::kHasUv0) ? 2u : 0u) +
+                 ((out.attributes & clusters::kHasColors) ? 1u : 0u) +
+                 ((out.attributes & clusters::kHasColors1) ? 1u : 0u) + (out.joints ? 4u : 0u);
     if (out.joints && info->bones.size() != clusterCount) return no_tables("its cluster file is empty", again);
     out.clusters = std::uint32_t(clusterCount);
     out.sourceTriangles = info->sourceTriangles;

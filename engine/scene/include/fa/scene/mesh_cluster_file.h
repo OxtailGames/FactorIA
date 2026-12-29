@@ -47,7 +47,7 @@ inline constexpr std::uint16_t kWholeMeshBound = 0xFFFF;
 inline constexpr std::uint16_t kNoJoint = 0xFFFF;
 
 struct ClusterBones {
-    std::uint16_t count = 0;                             // of `bones`, or kWholeMeshBound
+    std::uint16_t count = 0;                              // of `bones`, or kWholeMeshBound
     std::array<std::uint16_t, kMaxClusterBones> bones{};  // ascending; 0 past count
 };
 
@@ -59,8 +59,8 @@ struct FileInfo {
     std::vector<SourcePart> parts;  // indexCount: 3 * the part's source triangles
     std::vector<Group> groups;
     std::vector<Cluster> clusters;
-    std::vector<ClusterSlot> slots;  // one per cluster
-    std::uint32_t joints = 0;        // of a skinned mesh (kHasSkin)
+    std::vector<ClusterSlot> slots;   // one per cluster
+    std::uint32_t joints = 0;         // of a skinned mesh (kHasSkin)
     std::vector<ClusterBones> bones;  // one per cluster of a skinned mesh, else empty
     std::vector<PageInfo> pages;
     std::uint32_t residentPages = 0;  // the first pages, which hold every root

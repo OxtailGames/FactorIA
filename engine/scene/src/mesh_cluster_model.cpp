@@ -137,8 +137,7 @@ struct Joints {
         }
         weights[heaviest] = std::uint16_t(std::clamp<std::int64_t>(weights[heaviest] + 65535 - sum, 0, 65535));
         for (std::size_t k = 0; k < 4; ++k)
-            if (weights[k] != 0)
-                joints[k] = std::uint16_t(first[std::size_t(from.skin)] + from.joints[v][k]);
+            if (weights[k] != 0) joints[k] = std::uint16_t(first[std::size_t(from.skin)] + from.joints[v][k]);
     }
 };
 

@@ -2960,8 +2960,8 @@ std::string write_arm() {
     attributes["WEIGHTS_0"] = add(weights.data(), weights.size() * 4, 5126, vertices, "VEC4");
     const int triangles = add(indices.data(), indices.size() * 4, 5125, indices.size(), "SCALAR");
     gltf["meshes"][0]["primitives"][0] = Json{{"attributes", attributes}, {"indices", triangles}, {"material", 0}};
-    gltf["materials"] = Json::array({Json{{"pbrMetallicRoughness", Json{{"baseColorFactor", {0.3, 0.8, 0.4, 1}}}},
-                                          {"doubleSided", true}}});
+    gltf["materials"] = Json::array(
+        {Json{{"pbrMetallicRoughness", Json{{"baseColorFactor", {0.3, 0.8, 0.4, 1}}}}, {"doubleSided", true}}});
     gltf["buffers"].push_back(Json{{"byteLength", bin.size()}, {"uri", "mc_arm.bin"}});
     REQUIRE(fs::write_text("assets/mc_arm.bin", bin).ok());
     REQUIRE(fs::write_text("assets/mc_arm.gltf", gltf.dump()).ok());
@@ -3119,8 +3119,8 @@ TEST_CASE("mesh clusters: a skinned mesh in clusters is in the thin G-buffer and
         }
         for (const int which : {0, 1}) {
             std::string error;
-            const bool read = RendererTestAccess::read_gbuffer(g.renderer, which, images[inClusters][which], width,
-                                                               height, &error);
+            const bool read =
+                RendererTestAccess::read_gbuffer(g.renderer, which, images[inClusters][which], width, height, &error);
             REQUIRE_MESSAGE(read, error);
         }
         if (!inClusters) continue;

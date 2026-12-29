@@ -56,7 +56,8 @@ bool gpu_skin_layout(GpuSkinDraw& out, MeshAsset* const* levels, std::uint32_t c
     out.morphs.clear();
     out.texels = 0;
     for (std::uint32_t k = 0; k < count; ++k)
-        for (const SubMesh& p : levels[k]->parts) out.jointed = out.jointed || (p.skinVb.id && a && !a->palette.empty());
+        for (const SubMesh& p : levels[k]->parts)
+            out.jointed = out.jointed || (p.skinVb.id && a && !a->palette.empty());
     out.shape.palette.clear();
     out.shape.skinPalettes.clear();
     if (out.jointed) {
@@ -134,8 +135,8 @@ void GpuSkins::remove(std::uint32_t id) {
 void GpuSkins::reserve() {
     // Past the last range: a joint index past its palette (an animator that lags behind its model) reads zeros.
     const std::size_t texels = std::size_t(high_) + 3u * std::size_t(kMaxSkinJoints);
-    const std::size_t rows = std::min(std::size_t(rowCap_), std::bit_ceil(std::max((texels + kWidth - 1) / kWidth,
-                                                                                    std::size_t(16))));
+    const std::size_t rows =
+        std::min(std::size_t(rowCap_), std::bit_ceil(std::max((texels + kWidth - 1) / kWidth, std::size_t(16))));
     if (content_.size() < rows * kRowFloats) content_.resize(rows * kRowFloats, 0.0f);
 }
 
@@ -221,7 +222,8 @@ void GpuSkins::pack(GpuSkinRecord& r, const GpuSkinDraw& layout, MeshAsset* cons
         }
     }
 
-    if (!r.boxed || std::memcmp(&lo, &r.lo, sizeof(lo)) != 0 || std::memcmp(&hi, &r.hi, sizeof(hi)) != 0) changed = true;
+    if (!r.boxed || std::memcmp(&lo, &r.lo, sizeof(lo)) != 0 || std::memcmp(&hi, &r.hi, sizeof(hi)) != 0)
+        changed = true;
     r.lo = lo;
     r.hi = hi;
     r.boxed = true;

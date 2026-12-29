@@ -97,13 +97,15 @@ bool ClusterPasses::prepare(Gpu& gpu, ClusterShaders& shaders) {
                                    "cluster_cull");
         shaders.finish = make_shader(
             device, gpu::generated_shader_desc(device, cluster_cull_cluster_finish_shader_desc), "cluster_finish");
-        shaders.expandSkin = make_shader(
-            device, gpu::generated_shader_desc(device, cluster_cull_cluster_expand_skin_shader_desc),
-            "cluster_expand_skin");
-        shaders.cullSkin = make_shader(
-            device, gpu::generated_shader_desc(device, cluster_cull_cluster_cull_skin_shader_desc), "cluster_cull_skin");
+        shaders.expandSkin =
+            make_shader(device, gpu::generated_shader_desc(device, cluster_cull_cluster_expand_skin_shader_desc),
+                        "cluster_expand_skin");
+        shaders.cullSkin =
+            make_shader(device, gpu::generated_shader_desc(device, cluster_cull_cluster_cull_skin_shader_desc),
+                        "cluster_cull_skin");
     }
-    for (const gpu::Shader shader : {shaders.expand, shaders.cull, shaders.finish, shaders.expandSkin, shaders.cullSkin})
+    for (const gpu::Shader shader :
+         {shaders.expand, shaders.cull, shaders.finish, shaders.expandSkin, shaders.cullSkin})
         if (!shader.id || device.state(shader) != gpu::ResourceState::Valid || !gpu.compute_pipeline(shader).id)
             return false;
     return true;

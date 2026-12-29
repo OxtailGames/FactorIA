@@ -1300,9 +1300,7 @@ gpu::ShaderDesc with_vertex_stage(gpu::ShaderDesc d, const gpu::ShaderDesc& vert
 }
 
 namespace {
-int cluster_slot(ClusterProgram which, bool skinned) {
-    return int(which) + (skinned ? int(ClusterProgram::Count) : 0);
-}
+int cluster_slot(ClusterProgram which, bool skinned) { return int(which) + (skinned ? int(ClusterProgram::Count) : 0); }
 }  // namespace
 
 const MaterialProgram* Gpu::cluster_program(ClusterProgram which, bool skinned,

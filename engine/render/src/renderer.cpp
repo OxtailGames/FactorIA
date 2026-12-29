@@ -3107,12 +3107,11 @@ void Renderer::Impl::render(World& world, float dt) {
         // Skinned and morphed meshes are records too, but where rays walk the scene: they need the posed triangles,
         // which the CPU path's draws say (rt_skin.h).
         if (gpuScene3d)
-            gpuScene.set_skinning(
-                !noPaletteSampling && !assets->accel_input() && !soft_traces(world) &&
-                    gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample,
-                std::clamp(quality.maxActiveMorphTargets, 1, kMorphMaxActive),
-                std::max(1, std::min({paletteRowCap, render::kPrevPaletteMaxRows,
-                                      gpu.device().limits().maxImageSize2d})));
+            gpuScene.set_skinning(!noPaletteSampling && !assets->accel_input() && !soft_traces(world) &&
+                                      gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample,
+                                  std::clamp(quality.maxActiveMorphTargets, 1, kMorphMaxActive),
+                                  std::max(1, std::min({paletteRowCap, render::kPrevPaletteMaxRows,
+                                                        gpu.device().limits().maxImageSize2d})));
         renderScene.build(world, *assets, kNullEntity, !targetCams.empty(), &probeVolumes,
                           gpuScene3d ? &gpuScene : nullptr, &gpu, gpu.linear());
         // Rays reach the whole scene whoever draws it: they take the records at the levels the culling shader picks.

@@ -7368,8 +7368,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                     if (!ctx.prevHistory) culled.cluster.prevPalette = culled.cluster.palette;
                     vu.fa_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, mi, part,
                                                          pd0.mat && !(pd0.clip && batch.sways));
-                    cl.set_pipeline(
-                        gpu.cluster_pipeline(pd.format, which, culled.cluster.skinned, doubleSided, false));
+                    cl.set_pipeline(gpu.cluster_pipeline(pd.format, which, culled.cluster.skinned, doubleSided, false));
                     PartDraw own = pd0;
                     if (!pd0.clip) own.mat = nullptr;
                     gpu::Bindings b;
@@ -7420,11 +7419,10 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                 bind_textures(ctx, b, bind, prog, inputs, true);
                 // The previous palettes of the skinned programs (vertex stage). The slot is declared by every skinned prepass program, so a
                 // pass without velocity binds the white image (never read: fa_vel_on.x is 0).
-                if (skinned && ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u))
-                {
+                if (skinned && ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u)) {
                     // After a cut a record's pose of the frame before does not count: it reads this frame's.
-                    const gpu::View before = mi.gpuSkin ? (ctx.prevHistory ? ctx.gpuPrevSkinView : ctx.gpuSkinView)
-                                                        : ctx.prevPalView;
+                    const gpu::View before =
+                        mi.gpuSkin ? (ctx.prevHistory ? ctx.gpuPrevSkinView : ctx.gpuSkinView) : ctx.prevPalView;
                     b.views[VIEW_mesh_fa_prev_pal_tex] = vel && before.id ? before : ctx.white->view;
                 }
                 if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog, mi);  // the sampler 11 of every image
@@ -7661,8 +7659,7 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
     const auto draw_clusters = [&](const MeshItem& mi, const SubMesh& part, const PartDraw& pd0,
                                    const MeshBufferUse& mbu, const render::GpuDrawSlice& culled, bool doubleSided,
                                    render::CountDraw how, const mesh_fa_debug_params_t& du) {
-        const MaterialProgram* of =
-            gpu.cluster_program(render::ClusterProgram::Counting, culled.cluster.skinned);
+        const MaterialProgram* of = gpu.cluster_program(render::ClusterProgram::Counting, culled.cluster.skinned);
         if (!of || !culled.cluster.data.id) return;
         const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
         cl.set_pipeline(gpu.cluster_count_pipeline(pd.format, culled.cluster.skinned, doubleSided, how));
@@ -8818,9 +8815,8 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
         }
     }
     if (visDraws.empty()) return;
-    bool built =
-        gpu.cluster_program(render::ClusterProgram::Vis, false) &&
-        gpu.cluster_program(render::ClusterProgram::Resolve, false);
+    bool built = gpu.cluster_program(render::ClusterProgram::Vis, false) &&
+                 gpu.cluster_program(render::ClusterProgram::Resolve, false);
     // A backend can take a shader and refuse the pipeline made of it (Metal's compiler on the resolve as MoltenVK
     // writes it): the clusters are then drawn forward, not lost. The failure stays cached, so it is tried once.
     built = built && gpu.device().state(gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve,

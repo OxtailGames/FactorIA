@@ -868,7 +868,8 @@ void GpuScene::add_plants(std::size_t field, const GpuPlantField& from) {
     for (const GpuPlant& plant : from.plants)
         if (plant.mesh < users.size()) ++users[plant.mesh];
     const auto takes = [&](const MeshRenderer& mr, const MeshAsset* mesh) {
-        if (!mesh || !mesh_ok(*mesh, assets_->accel_input(), false) || mesh_is_blended(mr, *mesh, nullptr)) return false;
+        if (!mesh || !mesh_ok(*mesh, assets_->accel_input(), false) || mesh_is_blended(mr, *mesh, nullptr))
+            return false;
         if (assets_->virtual_textures().any())
             for (const SubMesh& part : mesh->parts)
                 for (const TextureAsset* map :

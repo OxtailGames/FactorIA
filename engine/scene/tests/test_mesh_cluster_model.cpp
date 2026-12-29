@@ -276,7 +276,8 @@ TEST_CASE("mesh cluster model: a skinned model gets clusters of its bind pose") 
             }
             REQUIRE(sum == 65535u);
             // The carried copy is on its own joint, where its node puts it.
-            REQUIRE((decoded->positions[v].x > 5.0f) == (decoded->joints[v][0] == 2 && decoded->weights[v][0] == 65535));
+            REQUIRE((decoded->positions[v].x > 5.0f) ==
+                    (decoded->joints[v][0] == 2 && decoded->weights[v][0] == 65535));
         }
     }
     CHECK(joints == std::set<std::uint16_t>{0, 1, 2});
