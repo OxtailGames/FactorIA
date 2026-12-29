@@ -139,7 +139,9 @@ acceleration structure takes a fraction of the memory and of the build time: at 
 triangles, never under 20,000 and never more than 0.05 of the model's units off (5 cm for a model in metres). Hits keep
 the model's materials. Rays start as far off the drawn surface as the cut may lie from it (2 cm at least, 10 cm at
 most), so a contact shadow thinner than that is lost; set 1 to trace the whole mesh where that shows. The path tracer
-(`render.pathTracer`) and lightmapped entities always trace the whole mesh. It does not need `gpuDriven`.
+(`render.pathTracer`) and lightmapped entities always trace the whole mesh, as does an entity scaled so much that the
+cut could be more than 10 cm off. It does not need `gpuDriven`. The coarse cut is made in the background: a model
+traced for the first time shows in ray-traced effects a few frames after it is drawn.
 
 **`lods` and clusters.** The clusters are the levels of detail: on an entity drawn as clusters, its `lods` are not used.
 

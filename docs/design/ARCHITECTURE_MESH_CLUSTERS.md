@@ -302,8 +302,12 @@ and the tile list).
 
 With `meshClusters` on and ray tracing on, a clustered model is traced as a coarse cut of its own clusters, its *ray
 proxy* (`ray_proxy.{h,cpp}`, held by `RtScene`), with or without `gpuDriven`. The cut is read from the pages of the
-file, never from what the GPU holds, so it does not change while pages stream. It is made the first time the model is
-traced, on the thread that collects the ray scene, and is kept until the model is released or the setting changes.
+file, never from what the GPU holds, so it does not change while pages stream. A job makes it the first time the model
+is traced (it reads the pages, chooses the cut and lays out the vertices); the render thread only uploads it, at most
+8 MiB a frame (`kRayProxyUploadBytes`; one model at least). Until then the model is traced whole if its whole structure
+is already built, and otherwise not at all, like a mesh that still loads; `Renderer::clusters_loading()` says so. The
+proxy is kept until the model is released or `meshClusterRayDetail` changes, also while the path tracer is on. A model
+loaded again meanwhile drops the late result.
 
 **Which cut.** The smallest error whose cut holds at most `render.meshClusterRayDetail` (0.05) of the source's
 triangles, never under 20,000 (`kRayProxyFloorTriangles`) and never past 0.05 of the model's units of error
@@ -315,8 +319,10 @@ colours) and the materials of the model: each material of the file goes to the f
 parts of that material are not traced. A hit is shaded as a hit on the model is.
 
 **The whole mesh** is traced with `meshClusterRayDetail` 1, while `render.pathTracer` is on (the reference), for a
-lightmapped instance (a proxy has no second UVs), for skinned, morphed and wind-swayed meshes, for one node of a file
-and for a model with no cluster file that can be read. The software rays' distance fields do not use proxies.
+lightmapped instance (a proxy has no second UVs), for an instance scaled until its cut could lie more than 10 cm off
+(`kRayProxyMaxWorldError`), for skinned, morphed and wind-swayed meshes, for one node of a file and for a model with no
+cluster file that can be read (looked at again when the file changes). The software rays' distance fields do not use
+proxies.
 
 **The contact.** The drawn surface and the proxy may lie apart by the cut's error. Rays that leave a drawn surface start
 `max(0.02 m, min(error, 0.1 m))` off it along its normal (`Renderer::Impl::ray_offset`), the error being the largest of

@@ -159,7 +159,11 @@ pages and headsets use the CPU path: they keep the whole scene there (above).
 them the records with, for each distinct mesh and material, one level-0 item: the TLAS instances, the distance fields of
 the software rays and the glows of the light grid are made from those and each record's transform and tint. While ray
 tracing is on the meshes keep their own buffers (above), so the passes bind them per variant instead of the pool's. The
-CPU still walks every record once a frame for them.
+list is kept, and remade only when a record comes or goes (with `lods`, also when a record or the camera's view of them
+changes). A frame in which nothing the rays read has changed reuses the instances, TLAS, instance records and field
+instances of the one before without walking the records. A frame with a change walks them all, and so does every frame
+of a scene with a skinned instance, a traced custom material, more instances than the cap or structures still to
+build.
 
 **What it costs** (a Release build on an Apple M-series laptop, Metal, 1920x1080, 8 job threads, cubes of 8 colours under
 a sun with shadows; the CPU time of one frame of the renderer, median; numbers of one machine, to compare with each
