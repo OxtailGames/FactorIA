@@ -1024,14 +1024,17 @@ CommandResult ProjectWindows::run_command(const std::string& tag, const std::str
     for (int i = 0; i < 5; ++i) at = tag.find(':', at) + 1;
     if (const auto found = windows_.find(std::string_view(tag).substr(at));
         found != windows_.end() && found->second.kind == SourceKind::Scene) {
-        // What a cancelled gesture, or one of another scene, still asks for is not run (ctx.set does the same).
-        if (const char* why = scene_->why_dropped(step)) {
-            r.ok = true;
-            r.result = Json{{"dropped", why}};
-            return r;
-        }
+        // What a cancelled gesture, or one of another scene, still asks to change is not run (ctx.set does the same).
+        // Reading is always answered: draw(ctx) and open(ctx) read too, and belong to no gesture.
         const CommandInfo* info = editor_.engine_->commands().info(name);
-        if (info && !info->readOnly) scene_->note_write(step);
+        if (info && !info->readOnly) {
+            if (const char* why = scene_->why_dropped(step)) {
+                r.ok = true;
+                r.result = Json{{"dropped", why}};
+                return r;
+            }
+            scene_->note_write(step);
+        }
     }
     bool wrote = false;
     {

@@ -2388,6 +2388,7 @@ bool Editor::save_scene_now() {
             return false;
         }
         dirty_ = false;
+        ++sceneSaves_;
         notify("Saved " + scenePath_);
     }
     if (cells_.any_dirty() && !cells_save(false, 0, 0)) {
@@ -2424,6 +2425,7 @@ void Editor::reload_scene_from_disk(bool keepUndo, bool keepHistory) {
     redo_.clear();
     if (keepUndo) undo_.push_back(std::move(before));
     dirty_ = false;
+    ++sceneSaves_;
     cells_.reload(
         world());  // the loaded cells are read again from their files too (a dirty scene or cell was asked about first)
     notify("Reloaded " + scenePath_);

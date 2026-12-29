@@ -883,6 +883,7 @@ void ProjectScene::note_write(std::uint64_t step) {
     Gesture& g = at->second;
     g.depth = editor_.undo_.size() + editor_.undo_.lost();
     g.dirty = editor_.dirty_;
+    g.saves = editor_.sceneSaves_;
     g.redo = editor_.redo_;
 }
 
@@ -903,7 +904,8 @@ void ProjectScene::cancel_step(std::uint64_t step) {
     if (editor_.undo_.size() == had) return;  // refused: a move is writing files
     if (editor_.undo_.size() + editor_.undo_.lost() == g.depth) {
         editor_.redo_ = std::move(g.redo);
-        editor_.dirty_ = g.dirty;
+        // Saved in the middle: the file holds what was just taken back.
+        editor_.dirty_ = g.dirty || g.saves != editor_.sceneSaves_;
     } else {  // another's edit lies under what was taken back: the old redo list went with that edit
         editor_.redo_.clear();
     }

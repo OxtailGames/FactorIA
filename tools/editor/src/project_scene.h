@@ -148,6 +148,7 @@ private:
         // The undo list before its writes, noted while the newest entry is not its own.
         std::size_t depth = 0;
         bool dirty = false;
+        std::uint64_t saves = 0;   // Editor::sceneSaves_ then
         UndoStack redo;            // what the first of them threw away
         std::vector<Held> before;  // while the game runs, which keeps no steps
         bool cancelled = false;

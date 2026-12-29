@@ -2537,6 +2537,8 @@ public:
     bool testsRunning_ = false;         // project.test is using the live world: the editor's guards stay out
     bool importReloadPending_ = false;  // a script imported over the open scene
     std::uint64_t sceneSwaps_ = 0;      // scene loads that replaced the world
+    std::uint64_t sceneSaves_ = 0;      // times the scene was written to its file
+
     // Engine update (fa/editor/update.h): checked once when the editor opens. While a newer release is offered the
     // modal popup blocks the editor until Update or Not now; Update installs it, then the editor quits and reopens.
     enum class UpdateStage { Idle, Offer, Installing, Failed, Installed };

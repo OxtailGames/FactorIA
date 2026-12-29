@@ -794,6 +794,45 @@ TEST_CASE("project scene: Esc takes back what ctx.call wrote, and runs nothing t
     CHECK(rig.ed->redo_.size() == redo);
 }
 
+TEST_CASE("project scene: draw(ctx) reads the scene with ctx.call, which belongs to no gesture") {
+    constexpr const char* kReads = R"js(
+export default {
+  title: "Reads",
+  for: "Light",
+  draw(ctx) {
+    const lamp = ctx.call("scene.get_entity", { id: "lamp" });
+    return [{ kind: "text", at: [0, 1, 0], text: lamp.dropped ? "dropped" : String(lamp.id) }];
+  },
+};
+)js";
+    SceneRig rig(3, {{"tools/scene/reads.js", kReads}}, true, kLamp);
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    CHECK(rig.label("scene/reads") == "lamp");
+}
+
+TEST_CASE("project scene: a scene saved in the middle of a stroke is unsaved again after Esc") {
+    SceneRig rig(3, {{"tools/scene/rocks.js", kRocks}}, true, kLamp);
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    REQUIRE(rig.ed->save_scene_now());
+    REQUIRE_FALSE(rig.ed->dirty_);
+    rig.scene().arm("scene/rocks");
+    rig.settle();
+    const Vec2 at = rig.middle("/brush:rocks");
+    rig.press(at);
+    rig.until_queued(at);
+    rig.frame();
+    REQUIRE(rig.named("rock") > 0);
+    REQUIRE(rig.ed->save_scene_now());
+    rig.key(toolui::UiKey::Escape);
+    rig.release(at);
+    CHECK(rig.named("rock") == 0);
+    CHECK(rig.ed->dirty_);  // the file holds the rocks
+}
+
 TEST_CASE("project scene: another's edit in the middle of a stroke stays when Esc comes") {
     SceneRig rig(3, {{"tools/scene/rocks.js", kRocks}}, true, kLamp);
     rig.look_at_lamp();
