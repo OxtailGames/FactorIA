@@ -93,6 +93,7 @@ private:
     void declare_attached(toolui::Ui& ui, const DevicesViewState& view);
     void declare_run(toolui::Ui& ui, const DevicesViewState& view);
     void declare_phone(toolui::Ui& ui, const DevicesViewState& view);
+    void declare_server_button(toolui::Ui& ui, const DevicesViewState& view);
     void declare_serving(toolui::Ui& ui, const DevicesViewState& view);
     void declare_code(toolui::Ui& ui);
     // A button known to tools as `name`, by `key` among its siblings.
@@ -112,7 +113,7 @@ private:
 
     std::string joined_;  // the output's lines as one text, made when they change
     std::uint64_t joinedRevision_ = 0;
-    std::string outputId_, codeId_, bodyId_, phoneId_;
+    std::string outputId_, codeId_, bodyId_, phoneId_, servingId_;
     bool outputAtEnd_ = true, outputMoved_ = false;
     int showPhone_ = 0;  // builds left to scroll to the phone part
 

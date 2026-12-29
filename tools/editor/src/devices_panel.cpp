@@ -139,6 +139,7 @@ void DevicesPanel::declare(toolui::Ui& ui, const DevicesViewState& view) {
     outputId_.clear();
     codeId_.clear();
     phoneId_.clear();
+    servingId_.clear();
     toolui::Layout body = panel_filling();
     body.padding(toolui::Space::X8);
     body.gap = toolui::Space::X6;
@@ -391,21 +392,7 @@ void DevicesPanel::declare_phone(toolui::Ui& ui, const DevicesViewState& view) {
             act(DevicesAct::SaveScene);
         ui.close();
     }
-    ui.row("go", panel_wrapping_row());
-    if (!view.web.running) {
-        if (press(ui, "dev:phone:start", "start", "editor.devicesPanel.start"_k, !view.phoneBusy,
-                  "editor.devicesPanel.working"_k, "editor.devicesPanel.startTip"_k))
-            act(DevicesAct::PhoneStart);
-    } else if (press(ui, "dev:phone:stop", "stop", "editor.devicesPanel.stop"_k, !view.phoneBusy,
-                     "editor.devicesPanel.working"_k, "editor.devicesPanel.stopTip"_k)) {
-        act(DevicesAct::PhoneStop);
-    }
-    if (view.phoneBusy)
-        toolui::busy(ui, "busy",
-                     {.name = view.web.running ? Text("editor.devicesPanel.stopping"_k)
-                                               : Text("editor.devicesPanel.starting"_k),
-                      .showName = true});
-    ui.close();
+    if (!view.web.running) declare_server_button(ui, view);
     if (!view.phoneError.empty()) {
         bad(ui, "error", literal_text(view.phoneError));
         if (!view.phoneHint.empty()) plain(ui, "errorHint", literal_text(view.phoneHint));
@@ -434,6 +421,25 @@ void DevicesPanel::declare_phone(toolui::Ui& ui, const DevicesViewState& view) {
     ui.close();
 }
 
+// Start, or Stop once it serves, and what the server is at.
+void DevicesPanel::declare_server_button(toolui::Ui& ui, const DevicesViewState& view) {
+    ui.row("go", panel_wrapping_row());
+    if (!view.web.running) {
+        if (press(ui, "dev:phone:start", "start", "editor.devicesPanel.start"_k, !view.phoneBusy,
+                  "editor.devicesPanel.working"_k, "editor.devicesPanel.startTip"_k))
+            act(DevicesAct::PhoneStart);
+    } else if (press(ui, "dev:phone:stop", "stop", "editor.devicesPanel.stop"_k, !view.phoneBusy,
+                     "editor.devicesPanel.working"_k, "editor.devicesPanel.stopTip"_k)) {
+        act(DevicesAct::PhoneStop);
+    }
+    if (view.phoneBusy)
+        toolui::busy(ui, "busy",
+                     {.name = view.web.running ? Text("editor.devicesPanel.stopping"_k)
+                                               : Text("editor.devicesPanel.starting"_k),
+                      .showName = true});
+    ui.close();
+}
+
 void DevicesPanel::declare_serving(toolui::Ui& ui, const DevicesViewState& view) {
     const ServeWebStatus& web = view.web;
     const std::size_t index = web.lanUrls.empty() ? 0 : std::min(view.urlIndex, web.lanUrls.size() - 1);
@@ -450,7 +456,7 @@ void DevicesPanel::declare_serving(toolui::Ui& ui, const DevicesViewState& view)
     toolui::Layout around = panel_wrapping_row();
     around.align = toolui::Align::Start;
     around.gap = toolui::Space::X8;
-    ui.row("serving", around);
+    servingId_ = id_of(ui, ui.row("serving", around));
     if (qr_) declare_code(ui);
     toolui::Layout beside = block_layout();
     beside.width = kBesideWidth;
@@ -463,6 +469,7 @@ void DevicesPanel::declare_serving(toolui::Ui& ui, const DevicesViewState& view)
     mark("dev:phone:state", note(ui, "state", literal_text(phone_state_line(web)), ink));
     if (web.state == "failed" && !web.hint.empty()) plain(ui, "failedHint", literal_text(web.hint));
     // A long list of warnings must not push the address and the buttons away: a few lines, the rest folded.
+    declare_server_button(ui, view);  // beside the code, where Stop is at hand with it
     for (std::size_t i = 0; i < web.warnings.size() && i < kShownWarnings; ++i)
         plain(ui, "warning" + std::to_string(i), literal_text(web.warnings[i]));
     if (web.warnings.size() > kShownWarnings) {
@@ -568,6 +575,7 @@ void DevicesPanel::after_layout(toolui::Ui& ui) {
             // It follows the last line, unless the user scrolled up to read.
             if (outputMoved_ && outputAtEnd_) {
                 ui.set_scroll(outputId_, {0.0f, float(1 << 20)});  // the end: kept inside the content
+                ui.invalidate();  // laid out again before the next look at where it is
                 outputMoved_ = false;
             } else {
                 outputAtEnd_ = area->scroll.y + area->rect.h >= area->contentSize.y - 4.0f;
@@ -576,9 +584,13 @@ void DevicesPanel::after_layout(toolui::Ui& ui) {
     }
     if (showPhone_ > 0 && !phoneId_.empty() && !bodyId_.empty()) {
         const toolui::Node* body = ui.find(bodyId_);
-        const toolui::Node* phone = ui.find(phoneId_);
+        // The code and what goes with it once it serves; until then the part's heading.
+        const toolui::Node* phone = ui.find(servingId_.empty() ? phoneId_ : servingId_);
         if (body && phone && body->rect.h > 0.0f) {
-            ui.set_scroll(bodyId_, {body->scroll.x, std::max(0.0f, body->scroll.y + phone->rect.y - body->rect.y)});
+            // Where the node is, is pixels; a scroll offset is logical units.
+            const float down = std::max(0.0f, body->scroll.y + phone->rect.y - body->rect.y);
+            ui.set_scroll(bodyId_, {0.0f, down / ui.scale()});
+            ui.invalidate();
             --showPhone_;
         }
     }
