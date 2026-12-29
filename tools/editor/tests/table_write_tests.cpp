@@ -203,6 +203,14 @@ TEST_CASE("table writes: a command, another edit and closing the editor wait for
         CHECK(r.ed->aside_.empty());
         CHECK(r.cell("r3", "n") == 500);
     }
+    SUBCASE("Step, which starts the game as Play does, reads the cell") {
+        REQUIRE(r.set("r3", 500).ok);
+        REQUIRE(r.ed->aside_.size() == 1);
+        r.ed->step_once();
+        CHECK(r.ed->aside_.empty());
+        CHECK(r.cell("r3", "n") == 500);
+        r.ed->stop();
+    }
     SUBCASE("a command that cannot touch a table does not wait") {
         REQUIRE(r.set("r3", 500).ok);
         r.ed->fx_preview_before_command("entity.set");

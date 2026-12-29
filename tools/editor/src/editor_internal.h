@@ -407,6 +407,8 @@ public:
     void play();
     void pause();
     void step_once();
+    bool game_may_run();
+    void load_game();
     void stop(bool tellWaiting = true);  // false: the caller applies what was changed during Play right after
     void tell_waiting_vehicle_changes();
     void check_vehicle();          // "Check vehicle": the report of the section's vehicle, worked out on a thread
