@@ -9,6 +9,7 @@ The examples use the APIs of this build and were checked against it. The referen
 | You want to add | Put it in | It becomes |
 |---|---|---|
 | A tool for one game | `tools/<name>.js` in the game project | command `project.<name>`, MCP tool `project_<name>` |
+| The editor's own handling of one game (an Inspector control, a menu action) | `tools/inspector/<name>.js`, `tools/actions/<name>.js` ([EXTENDING_EDITOR.md](EXTENDING_EDITOR.md)) | a drawer in the Inspector, a menu entry |
 | Native code for one game (an SDK, a platform service) | a native plugin: `factoria call project.new_plugin` (section G) | `plugins.<name>.<function>()` in scripts, commands `<name>.<verb>` |
 | A command for the running game | C++ `CommandRegistry::add`, in `engine/runtime/src/` | MCP tool, `factoria call`, editor command, `fa.call` |
 | A command for project tooling | C++ `CommandRegistry::add`, in `tools/common/src/` | the same surfaces |
