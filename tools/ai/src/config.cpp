@@ -1200,35 +1200,29 @@ Json savers_to_json(const Savers& savers) {
     return out;
 }
 
-Result<void> save_savers(const Savers& savers, std::string_view path) {
-    util::AiFileLock lock(path);  // the read-modify-write below must not interleave with another process's save
-    if (!lock.held()) return lock.error();
-    Json j = Json::object();
-    std::error_code ec;
-    if (fsys::exists(fsys::path(path), ec)) {
-        auto text = fs::read_text(path);
-        if (!text) return text.error();
-        auto parsed = util::parse_private(*text, path);
-        if (!parsed) return parsed.error();
-        if (!parsed->is_object()) {
-            return make_error("AI config '" + std::string(path) + "' is not a JSON object",
-                              "Fix or delete the file, then save the settings again.");
-        }
-        j = std::move(*parsed);
-    }
-    if (!savers.loopGuardJudge.empty() && !is_known_role(savers.loopGuardJudge)) {
-        const std::vector<std::string> names(std::begin(kAllRoles), std::end(kAllRoles));
-        return make_error("No role named '" + savers.loopGuardJudge + "' for the loop guard's judge",
-                          fa::did_you_mean(savers.loopGuardJudge, names));
-    }
-    if (Json sj = savers_to_json(savers); sj.empty())
-        j.erase("savers");
-    else
-        j["savers"] = std::move(sj);
-    return write_private_file(path, dump_json(j));
+namespace util {
+
+Result<AiConfig> read_to_compare(std::string_view path) {
+    auto now = load_config(path);
+    if (!now) return make_error(now.error().message, "Nothing was written. Fix or delete the file, then save again.");
+    return now;
 }
 
-Result<void> save_asset_limits(const Limits& limits, std::string_view path) {
+Error changed_outside(std::string_view whatIsOther, std::string_view page) {
+    return make_error("ai.json changed outside: its " + std::string(whatIsOther) +
+                          " not the ones this page was read from",
+                      "Nothing was written. In Settings > " + std::string(page) +
+                          ", read the file again to drop your changes, or save anyway to write yours over it.");
+}
+
+}  // namespace util
+
+Result<void> save_savers(const Savers& savers, std::string_view path) {
+    return save_extension_sections({nullptr, &savers}, path);
+}
+
+Result<void> save_asset_limits(const Limits& limits, std::string_view path, const Limits* expected, bool* changed) {
+    if (changed) *changed = false;
     const std::pair<const char*, double> values[] = {{"limits.maxAssetCostUsd.perRun", limits.maxAssetCostPerRunUsd},
                                                      {"limits.maxAssetCostUsd.perDay", limits.maxAssetCostPerDayUsd},
                                                      {"limits.askAboveUsd", limits.askAboveUsd}};
@@ -1252,6 +1246,16 @@ Result<void> save_asset_limits(const Limits& limits, std::string_view path) {
                               "Fix or delete the file, then save the settings again.");
         }
         j = std::move(*parsed);
+    }
+    if (expected) {
+        auto now = util::read_to_compare(path);
+        if (!now) return now.error();
+        if (now->limits.maxAssetCostPerRunUsd != expected->maxAssetCostPerRunUsd ||
+            now->limits.maxAssetCostPerDayUsd != expected->maxAssetCostPerDayUsd ||
+            now->limits.askAboveUsd != expected->askAboveUsd) {
+            if (changed) *changed = true;
+            return util::changed_outside("spending limits are", "Assets");
+        }
     }
     Json lim = j.contains("limits") && j["limits"].is_object() ? j["limits"] : Json::object();
     Json cost = Json::object();
@@ -1376,7 +1380,9 @@ Json config_to_json(const AiConfig& cfg, bool redactKeys) {
     return out;
 }
 
-Result<void> save_roles(const std::map<std::string, RoleConfig>& roles, std::string_view path) {
+Result<void> save_roles(const std::map<std::string, RoleConfig>& roles, std::string_view path,
+                        const std::map<std::string, RoleConfig>* expected, bool* changed) {
+    if (changed) *changed = false;
     util::AiFileLock lock(path);  // the read-modify-write below must not interleave with another process's save
     if (!lock.held()) return lock.error();
     Json j = Json::object();
@@ -1391,6 +1397,22 @@ Result<void> save_roles(const std::map<std::string, RoleConfig>& roles, std::str
                               "Fix or delete the file, then save the roles again.");
         }
         j = std::move(*parsed);
+    }
+    if (expected) {
+        auto now = util::read_to_compare(path);
+        if (!now) return now.error();
+        for (const auto& [name, r] : roles) {
+            const auto was = expected->find(name);
+            if (was == expected->end()) continue;
+            const RoleConfig is = now->role(name);
+            const RoleConfig& read = was->second;
+            if (is.provider != read.provider || is.model != read.model || is.effort != read.effort ||
+                is.maxContextTokens != read.maxContextTokens || is.enabled != read.enabled ||
+                is.toolGroups != read.toolGroups) {
+                if (changed) *changed = true;
+                return util::changed_outside("roles are", "Roles");
+            }
+        }
     }
     Json& out = j["roles"];
     if (!out.is_object()) out = Json::object();
@@ -1474,7 +1496,39 @@ std::string join_args(const std::vector<std::string>& args) {
     return out;
 }
 
-Result<void> save_asset_settings(const AssetSettings& settings, std::string_view path) {
+namespace {
+
+// Whether the file says something else than `read` about what `write` would write over.
+bool assets_differ(const AiConfig& now, const AssetSettings& write, const AssetSettings& read) {
+    if (write.routesAndSources) {
+        for (MediaKind k : kMediaKinds) {
+            const auto a = now.assets.find(media_kind_name(k));
+            const auto b = read.routes.find(media_kind_name(k));
+            const AssetRoute is = a == now.assets.end() ? AssetRoute{} : a->second;
+            const AssetRoute was = b == read.routes.end() ? AssetRoute{} : b->second;
+            if (is.provider != was.provider) return true;
+            if (!is.provider.empty() && (is.model != was.model || is.voice != was.voice)) return true;
+        }
+        if (util::dump(asset_sources_to_json(now.assetSources)) != util::dump(asset_sources_to_json(read.sources)))
+            return true;
+    }
+    for (const auto& [name, edit] : write.providers) {
+        if (!edit.command && !edit.argv) continue;  // a key is written whatever the file has
+        const ProviderConfig* is = now.provider(name);
+        const auto was = read.providers.find(name);
+        const AssetProviderEdit before = was == read.providers.end() ? AssetProviderEdit{} : was->second;
+        if ((is ? is->command : std::string()) != before.command.value_or(std::string())) return true;
+        if ((is ? is->argv : std::vector<std::string>{}) != before.argv.value_or(std::vector<std::string>{}))
+            return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+Result<void> save_asset_settings(const AssetSettings& settings, std::string_view path, const AssetSettings* expected,
+                                 bool* changed) {
+    if (changed) *changed = false;
     util::AiFileLock lock(path);  // the read-modify-write below must not interleave with another process's save
     if (!lock.held()) return lock.error();
     Json j = Json::object();
@@ -1490,8 +1544,17 @@ Result<void> save_asset_settings(const AssetSettings& settings, std::string_view
         }
         j = std::move(*parsed);
     }
+    if (expected) {
+        auto now = util::read_to_compare(path);
+        if (!now) return now.error();
+        if (assets_differ(*now, settings, *expected)) {
+            if (changed) *changed = true;
+            return util::changed_outside("asset routes, sites or programs are", "Assets");
+        }
+    }
     // "assets": exactly the routes given.
-    if (settings.routes.empty()) {
+    if (!settings.routesAndSources) {
+    } else if (settings.routes.empty()) {
         j.erase("assets");
     } else {
         Json assets = Json::object();
@@ -1508,10 +1571,12 @@ Result<void> save_asset_settings(const AssetSettings& settings, std::string_view
         else
             j["assets"] = std::move(assets);
     }
-    if (Json sources = asset_sources_to_json(settings.sources); sources.empty())
-        j.erase("assetSources");
-    else
-        j["assetSources"] = std::move(sources);
+    if (settings.routesAndSources) {
+        if (Json sources = asset_sources_to_json(settings.sources); sources.empty())
+            j.erase("assetSources");
+        else
+            j["assetSources"] = std::move(sources);
+    }
     // The providers the routes use: only the fields the caller names.
     for (const auto& [name, edit] : settings.providers) {
         if (!j.contains("providers") || !j["providers"].is_object()) j["providers"] = Json::object();

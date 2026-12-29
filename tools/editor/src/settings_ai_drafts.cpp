@@ -12,16 +12,39 @@ std::vector<std::pair<const char*, UnsavedThing>> Editor::ai_unsaved_things() {
     // The draft of another project is dropped when a page is next shown: there is nothing to save in it.
     if (aiSettings_.loaded && aiSettings_.project == projectDir_) {
         const auto discard = [this] { ai_settings_discard(); };
+        // A save that fails from here (the question of closing Settings, of quitting, of another project) says why where
+        // the person is: the page that would show it may be closed.
+        static constexpr const char* kReplace =
+            "Saving would replace the AI settings file that came with this project: answer the question in Settings, "
+            "then save.";
         if (ai_roles_pending())
-            out.push_back(
-                {"roles", {"AI roles have unsaved changes.", [this] { return save_ai_roles(false); }, discard, true}});
+            out.push_back({"roles",
+                           {"AI roles have unsaved changes.",
+                            [this] {
+                                if (save_ai_roles(false)) return true;
+                                if (aiProj_.replaceAsk)
+                                    notify(std::string("The AI roles were not saved. ") + kReplace, 2);
+                                return false;  // every other reason was said by the save
+                            },
+                            discard, true}});
         if (ai_assets_pending())
             out.push_back({"assets",
                            {"AI asset settings have unsaved changes.",
                             [this] {
-                                if (ai_settings_dirty(aiSettings_.base) && !ai_settings_save_assets(false))
+                                const bool routes = ai_settings_dirty(aiSettings_.base);
+                                if (routes && !ai_settings_save_assets(false)) {
+                                    const std::string why = aiProj_.replaceAsk ? kReplace : aiSettings_.saveError;
+                                    if (!why.empty()) notify("The asset settings were not saved. " + why, 2);
                                     return false;
-                                return !ai_limits_edited() || save_ai_limits();
+                                }
+                                if (!ai_limits_edited() || save_ai_limits()) return true;
+                                if (!aiSettings_.limError.empty())
+                                    notify(std::string(routes ? "The routes and sites were saved, the spending limits "
+                                                                "were not. "
+                                                              : "The spending limits were not saved. ") +
+                                               aiSettings_.limError,
+                                           2);
+                                return false;
                             },
                             discard, true}});
         if (ai_extensions_pending()) {
@@ -33,7 +56,13 @@ std::vector<std::pair<const char*, UnsavedThing>> Editor::ai_unsaved_things() {
                     ai::extensions_to_json({x.projectLoaded, true}, false);
             out.push_back({onlySavers ? "savers" : "extensions",
                            {"Extensions and token savers have unsaved changes.",
-                            [this] { return save_ai_extensions(); }, discard, true}});
+                            [this] {
+                                if (save_ai_extensions()) return true;
+                                const std::string& why = aiSettings_.ext.saveError;
+                                if (!why.empty()) notify("Extensions and token savers: " + why, 2);
+                                return false;
+                            },
+                            discard, true}});
         }
     }
     if (settings_ && tool_servers_pending(settings_->tools))

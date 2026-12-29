@@ -314,3 +314,32 @@ TEST_CASE("split_args and join_args round-trip the asset-command arguments line"
     CHECK(split_args(join_args(tricky)) == tricky);
     CHECK(join_args({"a", "b c"}) == "a \"b c\"");
 }
+
+TEST_CASE("save_asset_settings: with what was read, routes, sites and programs changed outside are not written over") {
+    TempDir dir;
+    const std::string file = (dir.path / "ai.json").string();
+    const std::string theirs =
+        R"({"assets":{"image":{"provider":"openai"}},"providers":{"mine":{"type":"asset-command","command":"theirs"}}})";
+    REQUIRE(fs::write_text(file, theirs));
+    AssetSettings read;  // what the draft was read from: no route, and the program as it was
+    read.providers["mine"].command = "was";
+    AssetSettings mine;
+    mine.routes["sound"] = {"fake", "", ""};
+    bool changed = false;
+    CHECK_FALSE(save_asset_settings(mine, file, &read, &changed));
+    CHECK(changed);
+    CHECK(*fs::read_text(file) == theirs);
+
+    // Only the program's provider is written: the routes of the file stay, and only the program is compared.
+    AssetSettings program;
+    program.routesAndSources = false;
+    program.providers["mine"].command = "mine";
+    CHECK_FALSE(save_asset_settings(program, file, &read, &changed));
+    CHECK(changed);
+    read.providers["mine"].command = "theirs";
+    REQUIRE(save_asset_settings(program, file, &read, &changed));
+    CHECK_FALSE(changed);
+    const Json j = Json::parse(*fs::read_text(file));
+    CHECK(j["assets"]["image"]["provider"] == "openai");
+    CHECK(j["providers"]["mine"]["command"] == "mine");
+}

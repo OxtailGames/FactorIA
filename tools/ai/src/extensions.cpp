@@ -436,7 +436,9 @@ Result<void> check_writable(const std::vector<Extension>& entries) {
 
 }  // namespace
 
-Result<void> save_extensions(const ExtensionsConfig& cfg, std::string_view path) {
+Result<void> save_extension_sections(const UserExtensionSections& write, std::string_view path,
+                                     const UserExtensionSections* expected, bool* changed) {
+    if (changed) *changed = false;
     util::AiFileLock lock(path);  // the read-modify-write below must not interleave with another process's save
     if (!lock.held()) return lock.error();
     Json j = Json::object();
@@ -448,20 +450,54 @@ Result<void> save_extensions(const ExtensionsConfig& cfg, std::string_view path)
         if (!parsed) return parsed.error();
         if (!parsed->is_object()) {
             return err("AI config '" + std::string(path) + "' is not a JSON object",
-                       "Fix or delete the file, then save the extensions again.");
+                       "Fix or delete the file, then save again.");
         }
         j = std::move(*parsed);
     }
-    ExtensionsConfig user;
-    user.inheritUserPlugins = cfg.inheritUserPlugins;
-    for (const Extension& e : cfg.entries)
-        if (!e.from_project()) user.entries.push_back(e);
-    if (auto ok = check_writable(user.entries); !ok) return ok;
-    if (user.empty())
-        j.erase("extensions");
-    else
-        j["extensions"] = extensions_to_json(user, true);
+    const auto user_only = [](const ExtensionsConfig& cfg) {
+        ExtensionsConfig user;
+        user.inheritUserPlugins = cfg.inheritUserPlugins;
+        for (const Extension& e : cfg.entries)
+            if (!e.from_project()) user.entries.push_back(e);
+        return user;
+    };
+    if (expected) {
+        auto now = util::read_to_compare(path);
+        if (!now) return now.error();
+        const bool extensions = write.extensions && expected->extensions &&
+                                util::dump(extensions_to_json(user_only(now->extensions), true)) !=
+                                    util::dump(extensions_to_json(user_only(*expected->extensions), true));
+        const bool savers = write.savers && expected->savers && now->savers != *expected->savers;
+        if (extensions || savers) {
+            if (changed) *changed = true;
+            return util::changed_outside(extensions ? "extensions are" : "token savers are",
+                                         extensions ? "Extensions" : "Token savers");
+        }
+    }
+    if (write.extensions) {
+        const ExtensionsConfig user = user_only(*write.extensions);
+        if (auto ok = check_writable(user.entries); !ok) return ok;
+        if (user.empty())
+            j.erase("extensions");
+        else
+            j["extensions"] = extensions_to_json(user, true);
+    }
+    if (write.savers) {
+        const std::string& judge = write.savers->loopGuardJudge;
+        if (!judge.empty() && !is_known_role(judge)) {
+            const std::vector<std::string> names(std::begin(kAllRoles), std::end(kAllRoles));
+            return err("No role named '" + judge + "' for the loop guard's judge", fa::did_you_mean(judge, names));
+        }
+        if (Json sj = savers_to_json(*write.savers); sj.empty())
+            j.erase("savers");
+        else
+            j["savers"] = std::move(sj);
+    }
     return write_private_file(path, dump_json(j));
+}
+
+Result<void> save_extensions(const ExtensionsConfig& cfg, std::string_view path) {
+    return save_extension_sections({&cfg, nullptr}, path);
 }
 
 // --- the project file ------------------------------------------------------------------------------------------------
@@ -503,7 +539,9 @@ ProjectExtensions load_project_extensions(std::string_view projectDir) {
     return out;
 }
 
-Result<void> save_project_extensions(const std::vector<Extension>& entries, std::string_view projectDir) {
+Result<void> save_project_extensions(const std::vector<Extension>& entries, std::string_view projectDir,
+                                     const std::string* expectedHash, bool* changed) {
+    if (changed) *changed = false;
     const fsys::path file = absolute_project(projectDir) / ".factoria" / "extensions.json";
     std::vector<Extension> project;
     for (Extension e : entries) {
@@ -512,6 +550,24 @@ Result<void> save_project_extensions(const std::vector<Extension>& entries, std:
     }
     if (auto ok = check_writable(project); !ok) return ok;
     std::error_code ec;
+    std::optional<util::AiFileLock> lock;
+    if (expectedHash) {
+        fsys::create_directories(file.parent_path(), ec);
+        lock.emplace(file.string());
+        if (!lock->held()) return lock->error();
+        std::string now;
+        if (fsys::is_regular_file(file, ec)) {
+            auto text = fs::read_text(file.string());
+            if (!text) return text.error();
+            now = sha256_hex(*text);
+        }
+        if (now != *expectedHash) {
+            if (changed) *changed = true;
+            return make_error(".factoria/extensions.json changed outside: it is not the file this page was read from",
+                              "It was not written. In Settings > Extensions, read the files again to drop your "
+                              "changes, or save anyway to write yours over them.");
+        }
+    }
     if (project.empty()) {
         fsys::remove(file, ec);
         return {};

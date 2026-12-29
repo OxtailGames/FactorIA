@@ -140,7 +140,9 @@ void Editor::look_at_ai_extensions() {
     if (!aiSettings_.loaded) return;
     if (d.extLook.ready()) {
         AiExtensionsLook look = d.extLook.take();
-        if (look.project == projectDir_) {
+        if (look.project == projectDir_ && look.trustGen != aiTrustGen_) {
+            x.statusAt = -10;  // begun before the trust or the draft changed: look again, with what holds now
+        } else if (look.project == projectDir_) {
             x.projectTrusted = x.projectTrusted && look.trusted;
             const bool news = !d.extHave || !same_look(look, d.extSeen);
             d.extSeen = std::move(look);
@@ -158,6 +160,7 @@ void Editor::look_at_ai_extensions() {
     x.statusAt = 0;
     AiExtensionsLook asked;
     asked.project = projectDir_;
+    asked.trustGen = aiTrustGen_;
     ai::ExtensionContext ctx;
     ctx.projectDir = projectDir_;
     ctx.trustPath = ai::extensions_trust_path(aiSettings_.path);
@@ -194,18 +197,18 @@ void Editor::look_at_ai_extensions() {
         [had = d.extHave, seen = d.extSeen](const AiExtensionsLook& look) { return !had || !same_look(look, seen); });
 }
 
-bool Editor::ai_extensions_pending() const {
-    if (!aiSettings_.loaded) return false;
-    const AiSettingsDraft::ExtensionsDraft& x = aiSettings_.ext;
+bool Editor::ai_extensions_pending() const { return aiSettings_.loaded && ai_extensions_edited(aiSettings_.ext); }
+
+bool Editor::ai_extensions_edited(const AiSettingsDraft::ExtensionsDraft& x) {
     return x.savers != x.saversLoaded ||
            ai::extensions_to_json({x.user, x.inherit}, true) !=
                ai::extensions_to_json({x.userLoaded, x.inheritLoaded}, true) ||
            ai::extensions_to_json({x.project, true}, false) != ai::extensions_to_json({x.projectLoaded, true}, false);
 }
 
-// Writes the extensions and the savers to ai.json and the project's entries to its file. The person alone: what it
-// writes are programs that the next run starts.
-bool Editor::save_ai_extensions() {
+// Writes the extensions and the savers to ai.json and the project's entries to its file, each only when the draft
+// changed it. The person alone: what it writes are programs that the next run starts.
+bool Editor::save_ai_extensions(bool over) {
     if (pressed_by_agent()) {
         notify("Only you can save the extensions.", 2);
         return false;
@@ -219,20 +222,34 @@ bool Editor::save_ai_extensions() {
         return false;
     }
     const std::string trustPath = ai::extensions_trust_path(d.path);
+    const ai::ExtensionsConfig mine{x.user, x.inherit}, read{x.userLoaded, x.inheritLoaded};
+    const bool userChanged = ai::extensions_to_json(mine, true) != ai::extensions_to_json(read, true);
+    const bool saversChanged = x.savers != x.saversLoaded;
     const bool projectChanged =
+        !projectDir_.empty() && x.projectError.empty() &&
         ai::extensions_to_json({x.project, true}, false) != ai::extensions_to_json({x.projectLoaded, true}, false);
-    ai::ExtensionsConfig out;
-    out.entries = x.user;
-    out.inheritUserPlugins = x.inherit;
-    auto saved = ai::save_extensions(out, d.path);
-    if (saved) saved = ai::save_savers(x.savers, d.path);
-    if (saved && !projectDir_.empty() && projectChanged && x.projectError.empty()) {
+    // Looked at before ai.json is written: a project file that changed leaves everything as it was.
+    if (projectChanged && !over && ai::load_project_extensions(projectDir_).hash != x.projectHash) {
+        x.changedOutside = true;
+        x.saveError = "Nothing was saved: .factoria/extensions.json changed outside since this page read it. Read the "
+                      "file again to drop your changes, or save anyway to write yours over it.";
+        return false;
+    }
+    bool outside = false;
+    Result<void> saved;
+    if (userChanged || saversChanged) {
+        ai::UserExtensionSections write{userChanged ? &mine : nullptr, saversChanged ? &x.savers : nullptr};
+        const ai::UserExtensionSections expected{&read, &x.saversLoaded};
+        saved = ai::save_extension_sections(write, d.path, over ? nullptr : &expected, &outside);
+    }
+    const bool userSaved = saved && (userChanged || saversChanged);
+    if (saved && projectChanged) {
         const ai::ProjectExtensions disk = ai::load_project_extensions(projectDir_);
         const ai::ClaudeProjectSettings claude = ai::load_claude_project_settings(projectDir_);
         const bool wasTrusted =
             x.projectTrusted && disk.hash == x.projectHash && claude.hash == x.claudeHash &&
             ai::project_extensions_trusted(trustPath, projectDir_, disk.hash, nullptr, false, claude.hash);
-        saved = ai::save_project_extensions(x.project, projectDir_);
+        saved = ai::save_project_extensions(x.project, projectDir_, over ? nullptr : &x.projectHash, &outside);
         // The person just edited this file here, with its content on screen: a trust they had given carries over.
         if (saved && wasTrusted) {
             const ai::ProjectExtensions now = ai::load_project_extensions(projectDir_);
@@ -240,22 +257,23 @@ bool Editor::save_ai_extensions() {
         }
     }
     if (!saved) {
+        x.changedOutside = outside;
         x.saveError = saved.error().to_string();
+        if (!userSaved) return false;
+        // ai.json is written and the project's file is not: what was written is no longer unsaved.
+        x.userLoaded = x.user;
+        x.inheritLoaded = x.inherit;
+        x.saversLoaded = x.savers;
+        x.saveError = "The changes of ai.json were saved, those of the project's file were not. " + x.saveError;
+        (void)ai_user_config_reload();
         return false;
     }
-    auto loaded = ai::load_config(d.path);
-    {
-        std::lock_guard<std::mutex> lock(aiMu_);
-        if (loaded) aiConfig_ = *loaded;
-        aiConfigError_ = loaded ? std::string() : loaded.error().to_string();
-    }
-    ai_project_invalidate();
-    if (!loaded) {
+    if (auto loaded = ai_user_config_reload(); !loaded) {
         x.saveError = "Saved, but ai.json no longer loads: " + loaded.error().to_string();
         return false;
     }
-    ai_settings_load(*loaded, true);  // the other pages keep what they had typed
-    ai_extensions_load(*loaded);
+    ai_settings_load(ai_user_config(), AiDraftKeep::Typed);  // the other pages keep what they had typed
+    ai_extensions_load(ai_user_config());
     notify("Extensions and token savers saved. The next message to the AI uses them.");
     if (!aiDetecting_.load()) ai_refresh_providers();
     return true;
@@ -275,15 +293,23 @@ void Editor::settings_extensions_footer(SettingsForm& form) {
                             Json{{"0", d.path}}));
     if (!x.saveError.empty()) form.note("error", text(x.saveError), true);
     ui.open("buttons", line());
-    const bool save = press(form, "save", "aiset:ext:save", "editor.settings.extensions.save"_k,
-                            "editor.settings.extensions.saveTip"_k, !broken, why, ButtonStyle::Primary);
+    // Over a file that changed outside it is another button: a press on Save never turns into it.
+    const bool over = x.changedOutside;
+    const bool save =
+        press(form, over ? "saveOver" : "save", over ? "aiset:ext:save-over" : "aiset:ext:save",
+              over ? Text("editor.settings.banner.saveOver"_k) : Text("editor.settings.extensions.save"_k),
+              "editor.settings.extensions.saveTip"_k, !broken, why, ButtonStyle::Primary);
     const bool revert =
-        press(form, "revert", "aiset:ext:revert", "editor.settings.extensions.revert"_k,
-              "editor.settings.extensions.revertTip"_k, pending, "editor.settings.extensions.nothing"_k);
+        press(form, "revert", "aiset:ext:revert",
+              over ? Text("editor.settings.banner.reread"_k) : Text("editor.settings.extensions.revert"_k),
+              "editor.settings.extensions.revertTip"_k, pending || over, "editor.settings.extensions.nothing"_k);
     ui.close();
     if (pending) form.note("unsaved", "editor.settings.banner.unsaved"_k);
-    if (save) save_ai_extensions();
-    if (revert) ai_extensions_load(ai_user_config());
+    if (save) save_ai_extensions(over);
+    if (revert) {
+        (void)ai_user_config_reload();
+        ai_extensions_load(ai_user_config());
+    }
     if (save || revert) ui.invalidate();
 }
 
@@ -738,6 +764,7 @@ void Editor::settings_extensions_page(SettingsForm& form, bool footer) {
                                                                          x.claudeHash);
                                    r) {
                             x.projectTrusted = true;
+                            ++aiTrustGen_;
                             x.showTrust = false;
                             x.trustMessage = "Trusted. The next AI run loads this project's plugins, hooks and Claude "
                                              "Code settings.";

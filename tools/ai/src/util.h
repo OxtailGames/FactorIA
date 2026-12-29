@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "fa/ai/config.h"
 #include "fa/core/fs.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
@@ -135,5 +136,10 @@ inline std::string expand_placeholders(std::string_view text, const Placeholder*
     if (i < text.size()) out.append(text.substr(i));
     return out;
 }
+
+// For a save with an `expected` (call it with the file's lock held): the config the file holds now, or why it cannot be
+// compared, and the refusal for a section that is another one.
+Result<AiConfig> read_to_compare(std::string_view path);
+Error changed_outside(std::string_view whatIsOther, std::string_view page);
 
 }  // namespace fa::ai::util

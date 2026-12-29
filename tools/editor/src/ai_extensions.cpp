@@ -8,6 +8,7 @@ namespace fa::editor {
 void Editor::ai_extensions_load(const ai::AiConfig& cfg) {
     auto& x = aiSettings_.ext;
     x = AiSettingsDraft::ExtensionsDraft{};
+    ++aiTrustGen_;
     x.user = cfg.extensions.entries;
     x.userLoaded = x.user;
     x.inherit = cfg.extensions.inheritUserPlugins;

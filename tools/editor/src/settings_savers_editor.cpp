@@ -352,17 +352,12 @@ void Editor::poll_ai_economizer() {
     aiEconomizerMessage_ = std::move(message);
     aiEconomizerConfirm_ = false;
     shell_->ui().invalidate();
-    if (!aiSettings_.loaded) return;
-    auto loaded = ai::load_config(aiSettings_.path);
-    if (!loaded) return;
-    {
-        std::lock_guard<std::mutex> lock(aiMu_);
-        aiConfig_ = *loaded;
-    }
-    ai_project_invalidate();
+    // The editor's own config first, with Settings closed too: a Save writes what it holds, which must have the plugin.
+    if (!ai_user_config_reload() || !aiSettings_.loaded) return;
+    const ai::AiConfig loaded = ai_user_config();
     AiSettingsDraft::ExtensionsDraft& x = aiSettings_.ext;
     const std::string plugin = lower_copy(ai::token_economizer_request().plugin);
-    for (const ai::Extension& e : loaded->extensions.entries) {
+    for (const ai::Extension& e : loaded.extensions.entries) {
         if (e.kind != ai::ExtensionKind::Plugin || lower_copy(e.plugin) != plugin) continue;
         const auto has = [&](const std::vector<ai::Extension>& list) {
             return std::ranges::any_of(list, [&](const ai::Extension& o) {

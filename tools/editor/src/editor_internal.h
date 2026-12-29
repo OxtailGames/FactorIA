@@ -718,19 +718,19 @@ public:
     bool settings_ai_replace_question(SettingsForm& form, std::string_view from);
     std::string ai_config_problem();  // why ai.json could not be read, "" when it could
     void settings_roles_page(SettingsForm& form, bool footer);
-    void restart_ai_roles(const ai::AiConfig& cfg);  // the rows start from `cfg`, keeping edits when asked to
-    bool ai_roles_pending() const;                   // edits that Save has not written
-    bool save_ai_roles(bool asDefaults);             // the person alone
+    void restart_ai_roles(const ai::AiConfig& cfg);          // the rows start from `cfg`, keeping edits when asked to
+    bool ai_roles_pending() const;                           // edits that Save has not written
+    bool save_ai_roles(bool asDefaults, bool over = false);  // the person alone; over: a file changed outside
     void settings_assets_page(SettingsForm& form, bool footer);  // settings_assets_editor.cpp
     bool ai_limits_edited() const;
-    bool ai_assets_pending();    // routes, sites, keys, programs or limits that Save has not written
-    bool save_ai_limits();       // the person alone
-    void reset_ai_assets_tab();  // the project's routes and sites back to your defaults
+    bool ai_assets_pending();                // routes, sites, keys, programs or limits that Save has not written
+    bool save_ai_limits(bool over = false);  // the person alone
+    void reset_ai_assets_tab();              // the project's routes and sites back to your defaults
     void settings_extensions_page(SettingsForm& form, bool footer);  // settings_extensions_editor.cpp
     void settings_extensions_footer(SettingsForm& form);             // one Save for it and the Token savers
     void look_at_ai_extensions();                                    // whether each one loads, read aside
     bool ai_extensions_pending() const;
-    bool save_ai_extensions();  // the person alone
+    bool save_ai_extensions(bool over = false);  // the person alone
     void add_ai_extension();
     void import_ai_hooks();
     void settings_savers_page(SettingsForm& form, bool footer);  // settings_savers_editor.cpp
@@ -747,7 +747,10 @@ public:
     // Fills the draft from `cfg`. keepAssets: carry the unsaved edits of the Assets page over (a Save on another page).
     // `cfg` is the user's config (ai.json as loaded): the extensions and providers come from it; the asset routes and
     // sites come from the open project's resolved config when a project is open (ai_window_config).
-    void ai_settings_load(const ai::AiConfig& cfg, bool keepAssets = false);
+    // What of the old draft stays when it is filled again: nothing, the drafts of the other pages (the Extensions and
+    // Token savers pages' and the typed limits), or everything typed (the rows not touched follow the files).
+    enum class AiDraftKeep { Nothing, OtherPages, Typed };
+    void ai_settings_load(const ai::AiConfig& cfg, AiDraftKeep keep = AiDraftKeep::Nothing);
     Result<ai::AssetSettings> ai_settings_build(const ai::AiConfig& cfg) const;
     bool ai_settings_dirty(const ai::AiConfig& cfg) const;
     // The AI settings of the open project (ai_project_ui.cpp; docs/ai-providers/AI_PROVIDERS_AGENT.md "The AI pages of Settings", docs/AI_PROVIDERS.md "Per project"): with a
@@ -2806,6 +2809,9 @@ public:
     float aiInputH_ = 0;  // the AI message box's height the user dragged it to (0 = 3 lines); kept in the layout file
     std::map<std::string, ai::RoleConfig> aiRolesEdit_;  // the roles being edited in the Roles page
     std::set<std::string> aiRolesTyping_;                // roles whose model is a text box (Other... picked)
+    std::map<std::string, ai::RoleConfig> aiRolesRead_;  // the user's roles as the rows were made from
+    bool aiRolesOutside_ = false;                        // Save found them changed: the page offers to save anyway
+    std::uint64_t aiTrustGen_ = 0;  // what is read aside about a project's trust holds until this moves
     struct AiSettingsDraft {  // the AI pages' working copy (dropped when Settings closes: a typed key must not linger)
         bool loaded = false;
         std::string project;  // the project the draft was loaded for ("" = your defaults): a switch reloads it
@@ -2820,6 +2826,10 @@ public:
             args;                                    // asset-command providers: the program and its arguments line
         std::array<std::string, 5> newUrl, newNote;  // the "add a site" row of each category
         std::string siteError, saveError;
+        // The user's routes, sites and programs as this draft read them: Save refuses a file that says something else
+        // now, and then offers to save anyway (assetsOutside, limOutside, ext.changedOutside).
+        ai::AssetSettings read;
+        bool assetsOutside = false, limOutside = false;
         // "Spending limits" (Assets page): limits.maxAssetCostUsd.perRun / perDay and limits.askAboveUsd of ai.json, with their own Save.
         double limRun = 0, limDay = 0, limAsk = 0.5;
         std::array<double, 3> limWas{};  // limRun, limDay, limAsk as ai.json has them
@@ -2848,12 +2858,13 @@ public:
             bool hooksFailed = false;
             bool showTrust = false;  // the "what would run" list of the Trust this project step
             std::string saveError, trustMessage;
-            double statusAt = -10;      // below zero: what was read aside (SettingsDock::extSeen) is out of date
-            ai::Savers savers;          // the token savers' switches, the working copy (ai.json "savers")
-            ai::Savers saversLoaded;    // as saved
-            bool inheritLoaded = true;  // as saved
-            std::string openSkill;      // the skill whose description and roles are shown
-            bool browse = false;        // "Browse..." was pressed: the system's dialog opens after the build
+            bool changedOutside = false;  // a file says something else than what this draft was made from
+            double statusAt = -10;        // below zero: what was read aside (SettingsDock::extSeen) is out of date
+            ai::Savers savers;            // the token savers' switches, the working copy (ai.json "savers")
+            ai::Savers saversLoaded;      // as saved
+            bool inheritLoaded = true;    // as saved
+            std::string openSkill;        // the skill whose description and roles are shown
+            bool browse = false;          // "Browse..." was pressed: the system's dialog opens after the build
             Json saversReport;  // ai::savers_report: this project's counts and the proposals, refreshed every second
             double saversAt = -10;
             std::uint64_t saversSeen = 0;
@@ -2875,7 +2886,7 @@ public:
     // rows they changed stay, the others show the new values. userChanged: ai.json changed too, so the providers' programs, the tool
     // servers and the extensions show the file again. true when something unsaved was kept.
     bool ai_settings_reload_keeping_edits(bool userChanged);
-    bool ai_settings_save_assets(bool asDefaults);    // Save / Save as my defaults of the Assets page
+    bool ai_settings_save_assets(bool asDefaults, bool over = false);  // Save / Save as my defaults of the Assets page
     void ai_config_saved(const std::string& notice);  // settings_ai_editor.cpp: the editor follows ai.json
     // Add TokenEconomizer, on the Token savers page (ai_economizer.cpp): a dry run of ai::plugin_install says what is installed, the button
     // asks first, the install runs on its own thread and the result lands in the draft. One job at a time.
@@ -2903,6 +2914,7 @@ public:
     std::string aiEconomizerMessage_;  // what the last install did (or why it failed)
     void ai_plugin_start(const ai::AiConfig& cfg, const ai::PluginInstallRequest& request,
                          bool install);  // off the UI thread
+    static bool ai_extensions_edited(const AiSettingsDraft::ExtensionsDraft& x);
     void ai_extensions_load(
         const ai::AiConfig& cfg);  // the Extensions draft from the loaded config and the open project's file
 

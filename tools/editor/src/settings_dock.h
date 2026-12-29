@@ -32,6 +32,7 @@ struct AiExtensionsLook {
     std::vector<ai::SkillInfo> skills;
     Json hooks;                       // ai::hooks_report as saved, with the runs of this process
     bool trusted = false;             // the project's files are still the ones that were trusted
+    std::uint64_t trustGen = 0;       // Editor::aiTrustGen_ when it was asked: an older answer about trust is dropped
     std::vector<std::string> denied;  // the project's Claude Code settings take FactorIA's tools away
 };
 

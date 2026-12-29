@@ -4,6 +4,7 @@
 // every other section of the file stays) and reloads it. docs/EDITOR.md ("AI settings"), docs/AI_PROVIDERS.md.
 #include <algorithm>
 #include <array>
+#include <tuple>
 
 #include "ai_project_edit.h"
 #include "editor_internal.h"
@@ -40,7 +41,7 @@ void Editor::ai_settings_discard() {
     aiRolesBase_.reset();
 }
 
-void Editor::ai_settings_load(const ai::AiConfig& cfg, bool keepAssets) {
+void Editor::ai_settings_load(const ai::AiConfig& cfg, AiDraftKeep keep) {
     AiSettingsDraft& d = aiSettings_;
     AiSettingsDraft old = std::move(d);
     d = AiSettingsDraft{};
@@ -51,6 +52,12 @@ void Editor::ai_settings_load(const ai::AiConfig& cfg, bool keepAssets) {
     d.limAsk = cfg.limits.askAboveUsd;
     d.limWas = {d.limRun, d.limDay, d.limAsk};
     ai_extensions_load(cfg);
+    d.read.routes = cfg.assets;
+    d.read.sources = cfg.assetSources;
+    for (const auto& [name, provider] : cfg.providers) {
+        d.read.providers[name].command = provider.command;
+        d.read.providers[name].argv = provider.argv;
+    }
     d.path = cfg.sourcePath.empty() ? ai::default_config_path() : cfg.sourcePath;
     // The asset routes and sites are the open project's (its resolved config); the providers and extensions are the user's.
     const ai::AiConfig effective = ai_window_config();
@@ -68,24 +75,35 @@ void Editor::ai_settings_load(const ai::AiConfig& cfg, bool keepAssets) {
     ai::DetectOptions options;
     options.probeVersions = false;  // only PATH lookups and key checks: nothing slow on the UI thread
     d.status = ai::detect_providers(cfg, options);
-    if (keepAssets) {
-        d.ext = std::move(old.ext);  // a save on the Extensions page reloads its own draft afterwards
-        d.routes = std::move(old.routes);
-        d.sources = std::move(old.sources);
-        d.keys = std::move(old.keys);
-        d.removeKey = std::move(old.removeKey);
-        d.command = std::move(old.command);
-        d.args = std::move(old.args);
-        d.newUrl = std::move(old.newUrl);
-        d.newNote = std::move(old.newNote);
-        d.siteError = std::move(old.siteError);
-        d.saveError = std::move(old.saveError);
-        if (old.loaded && std::array<double, 3>{old.limRun, old.limDay, old.limAsk} != old.limWas) {
-            d.limRun = old.limRun;  // typed and not saved yet
-            d.limDay = old.limDay;
-            d.limAsk = old.limAsk;
-        }
+    if (keep == AiDraftKeep::Nothing || !old.loaded) return;
+    // The Extensions and Token savers pages keep their draft while it has changes to save, or while the files still say
+    // what it was made from.
+    const auto read_from = [](const AiSettingsDraft::ExtensionsDraft& x) {
+        return std::tuple(ai::extensions_to_json({x.userLoaded, x.inheritLoaded}, true), x.saversLoaded, x.projectHash,
+                          x.claudeHash);
+    };
+    if (ai_extensions_edited(old.ext) || read_from(old.ext) == read_from(d.ext)) d.ext = std::move(old.ext);
+    if (old.limRun != old.limWas[0]) d.limRun = old.limRun;  // typed and not saved yet
+    if (old.limDay != old.limWas[1]) d.limDay = old.limDay;
+    if (old.limAsk != old.limWas[2]) d.limAsk = old.limAsk;
+    if (keep == AiDraftKeep::OtherPages) return;
+    d.routes = ai_routes_keep_edits(old.routes, old.base, d.base);
+    d.sources = ai_sources_keep_edits(old.sources, old.base, d.base);
+    d.keys = std::move(old.keys);
+    d.removeKey = std::move(old.removeKey);
+    // A program the person did not touch follows the file: Save must not write the old one over it.
+    for (auto& [name, program] : old.command) {
+        const ai::ProviderConfig* was = old.base.provider(name);
+        if (!was || trim(program) != was->command) d.command[name] = std::move(program);
     }
+    for (auto& [name, line] : old.args) {
+        const ai::ProviderConfig* was = old.base.provider(name);
+        if (!was || ai::split_args(line) != was->argv) d.args[name] = std::move(line);
+    }
+    d.newUrl = std::move(old.newUrl);
+    d.newNote = std::move(old.newNote);
+    d.siteError = std::move(old.siteError);
+    d.saveError = std::move(old.saveError);
 }
 
 bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
@@ -94,7 +112,7 @@ bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
     if (!d.loaded) return false;
     const bool rolesEdited = aiRolesBase_ && ai_roles_edited(aiRolesEdit_, *aiRolesBase_);
     const bool limitsEdited = ai_limits_edited();
-    const std::array<double, 3> limits = {d.limRun, d.limDay, d.limAsk};
+    const std::array<double, 3> limits = {d.limRun, d.limDay, d.limAsk}, limitsWere = d.limWas;
     bool edited = rolesEdited || limitsEdited || ai_settings_dirty(d.base);
     if (rolesEdited) aiRolesKeepEdits_ = true;
     std::optional<AiSettingsDraft::ExtensionsDraft> ext;
@@ -111,16 +129,14 @@ bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
     const auto newNote = d.newNote;
     const std::string siteError = d.siteError;
     // ai.json unchanged: the draft's own parts (typed keys, programs, the Extensions page) stay as they are. ai.json changed: they load again.
-    ai_settings_load(ai_user_config(), !userChanged);
+    ai_settings_load(ai_user_config(), userChanged ? AiDraftKeep::Nothing : AiDraftKeep::Typed);
     const ai::AiConfig now = d.base;
     d.routes = ai_routes_keep_edits(routes, shown, now);
     d.sources = ai_sources_keep_edits(sources, shown, now);
     if (userChanged) {
-        if (limitsEdited) {
-            d.limRun = limits[0];
-            d.limDay = limits[1];
-            d.limAsk = limits[2];
-        }
+        if (limits[0] != limitsWere[0]) d.limRun = limits[0];
+        if (limits[1] != limitsWere[1]) d.limDay = limits[1];
+        if (limits[2] != limitsWere[2]) d.limAsk = limits[2];
         d.keys = keys;  // a key is never in the file: what was typed stays
         d.removeKey = removeKey;
         d.newUrl = newUrl;
@@ -143,8 +159,10 @@ bool Editor::ai_settings_reload_keeping_edits(bool userChanged) {
                                                     ai::extensions_to_json({ext->userLoaded, ext->inheritLoaded}, true);
         d.ext = std::move(*ext);
         if (theirs) {
-            d.ext.saveError = "ai.json changed outside while you had unsaved extension changes: Save writes yours over "
-                              "it, Revert takes the file's.";
+            d.ext.changedOutside = true;
+            d.ext.saveError =
+                "ai.json changed outside while you had unsaved extension changes: Save anyway writes yours over it, "
+                "Read the file again takes the file's.";
             edited = true;
         }
     }
@@ -228,7 +246,7 @@ bool Editor::ai_settings_dirty(const ai::AiConfig& cfg) const {
 // Save (asDefaults false) and Save as my defaults of the Assets page. Without a project both write ai.json. With one, Save writes the
 // project's file: the routes and sites that differ from ai.json (the keys and programs of the providers still go to ai.json, a
 // project's file cannot hold them); Save as my defaults writes the whole draft to ai.json and keeps the project's file in step.
-bool Editor::ai_settings_save_assets(bool asDefaults) {
+bool Editor::ai_settings_save_assets(bool asDefaults, bool over) {
     if (pressed_by_agent()) {
         notify("Only you can save the asset settings.", 2);
         return false;
@@ -260,12 +278,10 @@ bool Editor::ai_settings_save_assets(bool asDefaults) {
             return false;
         }
     }
-    const ai::AiConfig user = ai_user_config();
     const ai::AiConfig wanted = ai_apply_edits(cfg, nullptr, &d.routes, &d.sources);
     ai::AssetSettings forUser = *built;
     if (project && !asDefaults) {  // only the providers' own fields: the user's routes and sites stay as they are
-        forUser.routes = user.assets;
-        forUser.sources = user.assetSources;
+        forUser.routesAndSources = false;
     }
     // What the project's file would say is worked out BEFORE ai.json is written (the write below changes what "differs from your defaults"
     // means only for the providers' own fields, but a failure here must leave both files as they were).
@@ -287,7 +303,9 @@ bool Editor::ai_settings_save_assets(bool asDefaults) {
     // project's file. When the second write fails the first stays written, and the message says so.
     const bool touchesUser = !project || asDefaults || !built->providers.empty();
     if (touchesUser) {
-        if (auto saved = ai::save_asset_settings(forUser, d.path); !saved) {
+        bool outside = false;
+        if (auto saved = ai::save_asset_settings(forUser, d.path, over ? nullptr : &d.read, &outside); !saved) {
+            d.assetsOutside = outside;
             d.saveError = saved.error().to_string();
             return false;
         }
@@ -310,7 +328,8 @@ bool Editor::ai_settings_save_assets(bool asDefaults) {
             return false;
         }
     }
-    ai_settings_load(ai_user_config());  // also forgets the typed keys
+    // Also forgets the typed keys; what the other pages had not saved stays.
+    ai_settings_load(ai_user_config(), AiDraftKeep::OtherPages);
     notify(project && !asDefaults ? "AI settings saved for this project. The next asset the AI makes uses them."
                                   : "AI settings saved. The next asset the AI makes uses them.");
     if (!aiDetecting_.load()) ai_refresh_providers();  // the Roles page and the panel see the new providers too

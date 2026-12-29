@@ -70,7 +70,7 @@ bool Editor::ai_assets_pending() {
     return aiSettings_.loaded && (ai_settings_dirty(aiSettings_.base) || ai_limits_edited());
 }
 
-bool Editor::save_ai_limits() {
+bool Editor::save_ai_limits(bool over) {
     if (pressed_by_agent()) {
         notify("Only you can save the spending limits.", 2);
         return false;
@@ -79,14 +79,21 @@ bool Editor::save_ai_limits() {
     if (!d.loaded) return false;
     d.limMessage.clear();
     ai::Limits limits = ai_user_config().limits;
+    ai::Limits read = limits;
+    read.maxAssetCostPerRunUsd = d.limWas[0];
+    read.maxAssetCostPerDayUsd = d.limWas[1];
+    read.askAboveUsd = d.limWas[2];
     limits.maxAssetCostPerRunUsd = d.limRun;
     limits.maxAssetCostPerDayUsd = d.limDay;
     limits.askAboveUsd = d.limAsk;
-    if (auto saved = ai::save_asset_limits(limits, d.path); !saved) {
+    bool outside = false;
+    if (auto saved = ai::save_asset_limits(limits, d.path, over ? nullptr : &read, &outside); !saved) {
+        d.limOutside = outside;
         d.limError = saved.error().to_string();
         return false;
     }
     d.limWas = {d.limRun, d.limDay, d.limAsk};
+    d.limOutside = false;
     if (auto loaded = ai_user_config_reload(); !loaded) {
         d.limError = "Saved, but ai.json no longer loads: " + loaded.error().to_string();
         return false;
@@ -149,29 +156,42 @@ void Editor::settings_assets_page(SettingsForm& form, bool footer) {
         const bool confirmed = save;
         bool resetTab = false, defaults = false;
         ui.open("buttons", line());
-        if (press(form, "save", "aiset:save", "editor.settings.assets.save"_k,
+        // Over a file that changed outside they are other buttons: a press on Save never turns into them.
+        const bool over = d.assetsOutside;
+        bool reread = false;
+        if (press(form, over ? "saveOver" : "save", over ? "aiset:save-over" : "aiset:save",
+                  over ? Text("editor.settings.banner.saveOver"_k) : Text("editor.settings.assets.save"_k),
                   project ? Text("editor.settings.assets.saveProjectTip"_k) : Text("editor.settings.assets.saveTip"_k),
                   !locked && !broken, why, ButtonStyle::Primary))
             save = true;
+        if (over)
+            reread = press(form, "reread", "aiset:reread", "editor.settings.banner.reread"_k,
+                           "editor.settings.banner.rereadTip"_k);
         if (project) {
             const bool sets = res && (ai_group_source(*res, "/assets") == ai::SettingSource::Project ||
                                       ai_group_source(*res, "/assetSources") == ai::SettingSource::Project);
             resetTab = press(form, "resetTab", "aiset:reset-tab", "editor.settings.assets.resetAll"_k,
                              "editor.settings.assets.resetAllTip"_k, !locked && !broken && sets,
                              locked || broken ? why : Text("editor.settings.assets.resetAllNone"_k));
-            defaults = press(form, "defaults", "aiset:save-defaults", "editor.settings.assets.defaults"_k,
-                             Text("editor.settings.assets.defaultsTip"_k, Json{{"0", d.path}}), !broken, why);
+            defaults = press(
+                form, over ? "defaultsOver" : "defaults", over ? "aiset:save-defaults-over" : "aiset:save-defaults",
+                over ? Text("editor.settings.banner.defaultsOver"_k) : Text("editor.settings.assets.defaults"_k),
+                Text("editor.settings.assets.defaultsTip"_k, Json{{"0", d.path}}), !broken, why);
         }
         ui.close();
         if (ai_assets_pending()) form.note("unsaved", "editor.settings.banner.unsaved"_k);
         if (save) {
             aiProj_.replaceOk = confirmed;
-            ai_settings_save_assets(false);
+            ai_settings_save_assets(false, over);
             aiProj_.replaceOk = false;
         }
         if (resetTab) reset_ai_assets_tab();
-        if (defaults) ai_settings_save_assets(true);
-        if (save || resetTab || defaults) ui.invalidate();
+        if (defaults) ai_settings_save_assets(true, over);
+        if (reread) {
+            (void)ai_user_config_reload();
+            ai_settings_load(ai_user_config(), AiDraftKeep::OtherPages);
+        }
+        if (save || resetTab || defaults || reread) ui.invalidate();
         return;
     }
 
@@ -458,8 +478,15 @@ void Editor::settings_assets_page(SettingsForm& form, bool footer) {
                             {"2", std::string(limit_or_none(cfg.limits.maxAssetCostPerDayUsd, day))}}));
     }
     ui.open("limits", line());
-    const bool saveLimits = press(form, "save", "aiset:savelimits", "editor.settings.assets.saveLimits"_k,
-                                  Text("editor.settings.assets.saveLimitsTip"_k, Json{{"0", d.path}}), !broken, why);
+    const bool limitsOver = d.limOutside;
+    bool rereadLimits = false;
+    const bool saveLimits =
+        press(form, limitsOver ? "saveOver" : "save", limitsOver ? "aiset:savelimits-over" : "aiset:savelimits",
+              limitsOver ? Text("editor.settings.banner.saveOver"_k) : Text("editor.settings.assets.saveLimits"_k),
+              Text("editor.settings.assets.saveLimitsTip"_k, Json{{"0", d.path}}), !broken, why);
+    if (limitsOver)
+        rereadLimits = press(form, "reread", "aiset:limits-reread", "editor.settings.banner.reread"_k,
+                             "editor.settings.banner.rereadTip"_k);
     ui.close();
     if (!d.limError.empty())
         form.note("limitError", text(d.limError), true);
@@ -468,7 +495,18 @@ void Editor::settings_assets_page(SettingsForm& form, bool footer) {
 
     // What re-resolves the settings runs after every row is declared.
     if (saveLimits) {
-        save_ai_limits();
+        save_ai_limits(limitsOver);
+        ui.invalidate();
+    }
+    if (rereadLimits) {
+        (void)ai_user_config_reload();
+        const ai::Limits now = ai_user_config().limits;
+        d.limRun = now.maxAssetCostPerRunUsd;
+        d.limDay = now.maxAssetCostPerDayUsd;
+        d.limAsk = now.askAboveUsd;
+        d.limWas = {d.limRun, d.limDay, d.limAsk};
+        d.limOutside = false;
+        d.limError.clear();
         ui.invalidate();
     }
     if (!resetKind.empty()) {

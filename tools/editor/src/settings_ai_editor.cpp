@@ -17,7 +17,7 @@ void Editor::ai_config_saved(const std::string& notice) {
     // The window that still holds the other tabs keeps what was typed in them.
     if (aiSettings_.loaded) {
         const ai::AiConfig cfg = ai_user_config();
-        ai_settings_load(cfg, true);
+        ai_settings_load(cfg, AiDraftKeep::Typed);
     }
     notify(notice);
     if (!aiDetecting_.load()) ai_refresh_providers();

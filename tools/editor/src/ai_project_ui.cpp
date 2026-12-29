@@ -174,7 +174,7 @@ void Editor::ai_project_delete_file() {
     ai_project_invalidate();
     aiRolesOpen_ = true;
     aiRolesKeepEdits_ = false;  // deleting the file is a way back to the defaults: the roles start from them again
-    if (!ec && aiSettings_.loaded) ai_settings_load(ai_user_config());
+    if (!ec && aiSettings_.loaded) ai_settings_load(ai_user_config(), AiDraftKeep::OtherPages);
 }
 
 Result<void> Editor::ai_project_reset(const std::string& pointer) {

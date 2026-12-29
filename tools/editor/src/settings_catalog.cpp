@@ -810,6 +810,13 @@ void add_words(Json& words) {
         {"noFile",
          "This project has no AI settings file yet: everything comes from your defaults. Save writes it ({0})."},
         {"moreWarnings", "... and {0} more warnings: factoria ai doctor lists them."},
+        {"outside",
+         "ai.json changed outside while you had changes here. Save anyway writes yours over the file's; read the file "
+         "again to drop your changes."},
+        {"saveOver", "Save anyway"},
+        {"defaultsOver", "Save as my defaults anyway"},
+        {"reread", "Read the file again"},
+        {"rereadTip", "Take what the file says now; your changes on this page are dropped."},
         {"replaceAsk",
          "Save replaces the AI settings file that came with this project (.factoria/ai/settings.json), which "
          "you did not accept. A copy is kept as .factoria/ai/settings.replaced.json."},

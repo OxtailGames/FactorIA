@@ -592,4 +592,166 @@ TEST_CASE("settings window: the Memory page reads the file aside, asks for frame
     CHECK((wake_in() < 0.0 || wake_in() > 0.05));  // what is left is the look at the file once a second
 }
 
+namespace {
+
+// The rig with an ai.json of its own (ToolsFile), an Assets, a limits, a savers and an extensions change not saved.
+void dirty_ai_pages(SettingsRig& r) {
+    r.ed->open_settings("extensions");
+    r.settle();
+    r.ed->open_settings("assets");
+    r.settle();
+    REQUIRE(r.ed->aiSettings_.loaded);
+    r.ed->aiSettings_.sources.onlyListed = !r.ed->aiSettings_.sources.onlyListed;
+    r.ed->aiSettings_.limRun = 7;
+    r.ed->aiSettings_.ext.savers.loopGuard = false;
+}
+
+ai::AiConfig file_of(const ToolsFile& file) {
+    auto cfg = ai::load_config(file.path);
+    REQUIRE(cfg.ok());
+    return *cfg;
+}
+
+}  // namespace
+
+TEST_CASE("settings window: saving one AI page keeps what the others have not saved, and Save all writes all") {
+    SettingsRig r;
+    ToolsFile file(r);
+    dirty_ai_pages(r);
+    const bool onlyListed = r.ed->aiSettings_.sources.onlyListed;
+    REQUIRE(r.ed->ai_unsaved_things().size() == 2);  // assets (with the limits) and the savers
+
+    SUBCASE("Assets") {
+        REQUIRE(r.ed->ai_settings_save_assets(false));
+        CHECK(r.ed->ai_extensions_pending());
+        CHECK_FALSE(r.ed->aiSettings_.ext.savers.loopGuard);
+        CHECK(r.ed->ai_limits_edited());
+        CHECK(r.ed->aiSettings_.limRun == 7);
+    }
+    SUBCASE("deleting the project's AI file") {
+        r.ed->ai_project_delete_file();
+        CHECK(r.ed->ai_extensions_pending());
+        CHECK(r.ed->ai_limits_edited());
+    }
+    SUBCASE("the savers") {
+        REQUIRE(r.ed->save_ai_extensions());
+        CHECK(r.ed->aiSettings_.sources.onlyListed == onlyListed);
+        CHECK(r.ed->ai_settings_dirty(r.ed->aiSettings_.base));
+        CHECK(r.ed->aiSettings_.limRun == 7);
+        CHECK(r.ed->ai_limits_edited());
+    }
+    SUBCASE("the limits") {
+        REQUIRE(r.ed->save_ai_limits());
+        CHECK(r.ed->ai_settings_dirty(r.ed->aiSettings_.base));
+        CHECK(r.ed->ai_extensions_pending());
+    }
+    SUBCASE("all of them, from the question of closing or quitting") {
+        REQUIRE(r.ed->save_ai_drafts());
+        CHECK(r.ed->ai_unsaved_things().empty());
+        CHECK(file_of(file).limits.maxAssetCostPerRunUsd == 7);
+        CHECK_FALSE(file_of(file).savers.loopGuard);
+        CHECK(r.ed->ai_window_config().assetSources.onlyListed == onlyListed);
+    }
+}
+
+TEST_CASE("settings window: an AI page is not saved over a file that changed outside unless the person says so") {
+    SettingsRig r;
+    ToolsFile file(r);
+    const auto press = [&](const char* mark) {
+        r.settle();
+        const std::string node = r.node(mark);
+        REQUIRE_MESSAGE(!node.empty(), mark);
+        r.ui().scroll_into_view(node);
+        r.settle();
+        r.click(node);
+    };
+    const std::size_t toasts = r.ed->toasts_.size();
+
+    SUBCASE("savers: Save anyway keeps what the other program added") {
+        r.ed->open_settings("savers");
+        r.settle();
+        r.ed->aiSettings_.ext.savers.loopGuard = false;
+        const std::string theirs = R"({"extensions":{"skills":{"theirs":{"path":"~/skills/t"}}},)"
+                                   R"("savers":{"projectFacts":false}})";
+        file.write(theirs);
+        CHECK_FALSE(r.ed->save_ai_drafts());
+        CHECK(file.bytes() == theirs);
+        CHECK(r.ed->toasts_.size() > toasts);  // said where the person is
+        CHECK(file_of(file).savers.loopGuard);
+        press("aiset:ext:save-over");
+        CHECK_FALSE(file_of(file).savers.loopGuard);
+        CHECK(file_of(file).extensions.entries.size() == 1);
+        CHECK(r.node("aiset:ext:save-over").empty());
+    }
+    SUBCASE("savers: an extension another program added is no conflict, and stays") {
+        r.ed->open_settings("savers");
+        r.settle();
+        r.ed->aiSettings_.ext.savers.loopGuard = false;
+        file.write(R"({"extensions":{"skills":{"theirs":{"path":"~/skills/t"}}}})");
+        REQUIRE(r.ed->save_ai_drafts());
+        CHECK_FALSE(file_of(file).savers.loopGuard);
+        CHECK(file_of(file).extensions.entries.size() == 1);
+    }
+    SUBCASE("limits: read the file again") {
+        r.ed->open_settings("assets");
+        r.settle();
+        r.ed->aiSettings_.limRun = 7;
+        file.write(R"({"limits":{"askAboveUsd":3}})");
+        CHECK_FALSE(r.ed->save_ai_limits());
+        CHECK(file_of(file).limits.maxAssetCostPerRunUsd == 0);
+        press("aiset:limits-reread");
+        CHECK(r.ed->aiSettings_.limAsk == 3);
+        CHECK(r.ed->aiSettings_.limRun == 0);
+        CHECK_FALSE(r.ed->ai_limits_edited());
+    }
+    SUBCASE("roles") {
+        r.ed->open_settings("roles");
+        r.settle();
+        r.ed->aiRolesEdit_["worker"].model = "mine";
+        const std::string theirs = R"({"roles":{"worker":{"provider":"claude-code","model":"theirs"}}})";
+        file.write(theirs);
+        // Without the project's file in between: these are the person's defaults.
+        CHECK_FALSE(r.ed->save_ai_roles(true));
+        CHECK(file.bytes() == theirs);
+        CHECK(r.ed->aiRolesOutside_);
+    }
+}
+
+TEST_CASE("settings window: a plugin installed with Settings closed is in the editor's config") {
+    SettingsRig r;
+    ToolsFile file(r);
+    (void)r.ed->settings_dock();
+    REQUIRE_FALSE(r.ed->aiSettings_.loaded);
+    file.write(R"({"extensions":{"skills":{"installed":{"path":"~/skills/i"}}}})");
+    {
+        std::lock_guard<std::mutex> lock(r.ed->aiPluginJob_->mu);
+        r.ed->aiPluginJob_->finished = true;
+        r.ed->aiPluginJob_->ok = true;
+    }
+    r.frame();
+    CHECK(r.ed->ai_user_config().extensions.entries.size() == 1);
+}
+
+TEST_CASE("settings window: a look at a project's extensions begun before Trust does not take the trust back") {
+    SettingsRig r;
+    ToolsFile file(r);
+    stdfs::create_directories(r.dir / ".factoria");
+    r.write(".factoria/extensions.json", R"({"skills":{"mine":{"path":"skills/m"}}})");
+    r.ed->open_settings("extensions");
+    r.settle();
+    auto& x = r.ed->aiSettings_.ext;
+    REQUIRE(r.wait([&] { return r.dock().extHave && !r.dock().extLook.running(); }));
+    REQUIRE_FALSE(x.projectTrusted);
+    x.statusAt = -10;
+    r.ed->look_at_ai_extensions();  // asked while the project is not trusted
+    REQUIRE(ai::trust_project_extensions(ai::extensions_trust_path(r.ed->aiSettings_.path), r.ed->projectDir_,
+                                         x.projectHash, x.claudeHash)
+                .ok());
+    x.projectTrusted = true;
+    ++r.ed->aiTrustGen_;  // what the button does
+    REQUIRE(r.wait([&] { return x.statusAt >= 0 && !r.dock().extLook.running() && !r.dock().extLook.ready(); }));
+    r.settle();
+    CHECK(x.projectTrusted);
+}
+
 }  // namespace fa::editor

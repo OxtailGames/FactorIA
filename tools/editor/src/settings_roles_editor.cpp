@@ -214,6 +214,8 @@ void Editor::restart_ai_roles(const ai::AiConfig& cfg) {
         for (const char* name : ai::kAllRoles) restarted[name] = cfg.role(name);
     }
     aiRolesEdit_ = std::move(restarted);
+    for (const char* name : ai::kAllRoles) aiRolesRead_[name] = ai_user_config().role(name);
+    aiRolesOutside_ = false;
     aiRolesTyping_ = std::move(stillTyping);
     aiRolesBase_ = cfg;
     aiRolesKeepEdits_ = false;
@@ -225,7 +227,7 @@ bool Editor::ai_roles_pending() const {
     return ai_roles_edited(aiRolesEdit_, *aiRolesBase_);
 }
 
-bool Editor::save_ai_roles(bool asDefaults) {
+bool Editor::save_ai_roles(bool asDefaults, bool over) {
     if (pressed_by_agent()) {
         notify("Only you can save the AI roles.", 2);
         return false;
@@ -268,8 +270,11 @@ bool Editor::save_ai_roles(bool asDefaults) {
         // A role the user did not change is not written: artist, audio, artCritic and reviewer follow the
         // orchestrator's and the worker's provider until they are set here (docs/AI_PROVIDERS.md).
         const ai::AiConfig wanted = ai_apply_edits(res ? res->config : cfg, &aiRolesEdit_, nullptr, nullptr);
-        if (auto saved = ai::save_roles(ai_roles_for_defaults(res ? res->inherited : cfg, aiRolesEdit_), path);
+        bool outside = false;
+        if (auto saved = ai::save_roles(ai_roles_for_defaults(res ? res->inherited : cfg, aiRolesEdit_), path,
+                                        over ? nullptr : &aiRolesRead_, &outside);
             !saved) {
+            aiRolesOutside_ = outside;
             notify(saved.error().to_string(), 2);
             return false;
         }
@@ -317,36 +322,47 @@ void Editor::settings_roles_page(SettingsForm& form, bool footer) {
         const bool confirmed = save;
         bool revert = false, resetTab = false, defaults = false, refresh = false;
         ui.open("buttons", line());
-        if (press(form, "save", "ai:roles:save", "editor.settings.roles.save"_k,
+        // Over a file that changed outside they are other buttons: a press on Save never turns into them.
+        const bool over = aiRolesOutside_;
+        if (press(form, over ? "saveOver" : "save", over ? "ai:roles:save-over" : "ai:roles:save",
+                  over ? Text("editor.settings.banner.saveOver"_k) : Text("editor.settings.roles.save"_k),
                   project ? Text("editor.settings.roles.saveProjectTip"_k) : Text("editor.settings.roles.saveTip"_k),
                   !locked && !broken, lockedWhy, ButtonStyle::Primary))
             save = true;
-        revert = press(form, "revert", "ai:roles:revert", "editor.settings.roles.revert"_k,
+        revert = press(form, "revert", "ai:roles:revert",
+                       over ? Text("editor.settings.banner.reread"_k) : Text("editor.settings.roles.revert"_k),
                        "editor.settings.roles.revertTip"_k);
         if (project) {
             const bool sets = res && ai_group_source(*res, "/roles") == ai::SettingSource::Project;
             resetTab = press(form, "resetTab", "ai:roles:reset-tab", "editor.settings.roles.resetAll"_k,
                              "editor.settings.roles.resetAllTip"_k, !locked && sets,
                              locked ? lockedWhy : Text("editor.settings.roles.resetAllNone"_k));
-            defaults = press(form, "defaults", "ai:roles:save-defaults", "editor.settings.roles.defaults"_k,
-                             Text("editor.settings.roles.defaultsTip"_k, Json{{"0", user_ai_path(ai_user_config())}}),
-                             !broken, lockedWhy);
+            defaults =
+                press(form, over ? "defaultsOver" : "defaults",
+                      over ? "ai:roles:save-defaults-over" : "ai:roles:save-defaults",
+                      over ? Text("editor.settings.banner.defaultsOver"_k) : Text("editor.settings.roles.defaults"_k),
+                      Text("editor.settings.roles.defaultsTip"_k, Json{{"0", user_ai_path(ai_user_config())}}), !broken,
+                      lockedWhy);
         }
         const bool checking = aiDetecting_.load();
         refresh = press(form, "refresh", "ai:roles:refresh", "editor.settings.roles.refresh"_k,
                         "editor.settings.roles.refreshTip"_k, !checking, "editor.settings.roles.checking"_k);
         ui.close();
-        if (ai_roles_pending()) form.note("unsaved", "editor.settings.banner.unsaved"_k);
+        if (over)
+            form.warning("outside", "editor.settings.banner.outside"_k);
+        else if (ai_roles_pending())
+            form.note("unsaved", "editor.settings.banner.unsaved"_k);
         if (checking) {
             form.note("checking", "editor.settings.roles.checking"_k);
             ui.wake_in(0.25);
         }
         if (save) {
             aiProj_.replaceOk = confirmed;
-            save_ai_roles(false);
+            save_ai_roles(false, over);
             aiProj_.replaceOk = false;
         }
         if (revert) {
+            (void)ai_user_config_reload();
             aiRolesOpen_ = true;
             aiRolesKeepEdits_ = false;
         }
@@ -359,7 +375,7 @@ void Editor::settings_roles_page(SettingsForm& form, bool footer) {
                 notify("The roles of this project are back to your defaults.");
             }
         }
-        if (defaults) save_ai_roles(true);
+        if (defaults) save_ai_roles(true, over);
         if (refresh) ai_refresh_providers();
         if (save || revert || resetTab || defaults || refresh) ui.invalidate();
         return;
