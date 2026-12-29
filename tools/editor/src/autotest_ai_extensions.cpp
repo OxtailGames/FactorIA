@@ -1,4 +1,4 @@
-// Autotest sections E3 to F2: the AI settings window, Extensions tab (plugins, hooks, token savers, skills, TokenEconomizer).
+// Autotest sections E3 to F2: the AI pages of Settings about extensions (plugins, hooks, token savers, skills, TokenEconomizer).
 // Split from autotest_tools.cpp: each section is an Editor::at_section_<id>(AtScript&) that adds its steps to the script,
 // called by at_build_tools_script in the order of the full run (autotest_sections.h).
 #include <algorithm>
@@ -44,10 +44,10 @@ bool Editor::at_extensions_looked() const {
 
 void Editor::at_section_E3(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // The Extensions tab of the AI settings window (docs/ai-providers/AI_PROVIDERS_AGENT.md, "The AI settings window"): a plugin folder added with the form, hooks pasted,
-    // a role switched off, Save writing only "extensions" (the other keys of ai.json stay, owner-only); then the project's own
-    // file: a skill and hooks kept "only for this project", the hooks not running until Trust this project, and the trust dropped
-    // when the file changes.
+    // The Extensions page of Settings (docs/ai-providers/AI_PROVIDERS_AGENT.md, "The AI pages of Settings"): a plugin
+    // folder added with the form, hooks pasted, a role switched off, Save writing only "extensions" (the other keys of
+    // ai.json stay, owner-only); then the project's own file: a skill and hooks kept "only for this project", the hooks
+    // not running until Trust this project, and the trust dropped when the file changes.
     {
         struct EState {
             std::string path, previousEnv, plugin, skill, projectFileText, claudeFile, claudeBackup;
@@ -759,7 +759,7 @@ void Editor::at_section_S2(AtScript& at) {
 
 void Editor::at_section_K2(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // The Skills list of the AI settings' Extensions tab (docs/SKILLS.md): FactorIA's own skills, one of the project's, on/off per
+    // The Skills list of the Extensions page of Settings (docs/SKILLS.md): FactorIA's own skills, one of the project's, on/off per
     // role kept as skill entries (the engine skill by its "engine:<name>" path), Save writing them to ai.json and to the project's
     // .factoria/extensions.json, and a role then being offered exactly the skills left on for it.
     {
