@@ -428,6 +428,78 @@ TEST_CASE("new control, new action: the files and what a name that does not exis
     CHECK(why_not(p, "project.new_action", {{"name", "snap_to_units"}}).find("already there") != std::string::npos);
 }
 
+TEST_CASE("window typings: every key the editor reads of an extension's file is typed, and every kind of shape") {
+    const std::string types = window_typings();
+    const auto block = [&types](const std::string& head) {
+        const std::size_t at = types.find(head);
+        REQUIRE_MESSAGE(at != std::string::npos, head);
+        return types.substr(at, types.find("\n  }\n", at) - at);
+    };
+    // The keys window_runtime.cpp and project_file_editors.cpp read; any other is warned about or refused.
+    const std::vector<std::pair<const char*, std::vector<std::string>>> read{
+        {"export interface Window<", {"title", "minSize", "capabilities", "state", "open", "view", "rows", "on"}},
+        {"export interface Control<", {"for", "fields", "capabilities", "state", "open", "view", "rows", "on"}},
+        {"export interface Action<", {"title", "where", "when", "capabilities", "state", "open", "run", "on"}},
+        {"export interface SceneFile<",
+         {"title", "for", "always", "brush", "capabilities", "state", "open", "draw", "on"}},
+        {"export interface FileEditor<",
+         {"title", "kind", "new", "format", "schema", "capabilities", "state", "open", "view", "rows", "on"}},
+        {"export interface FileKind ", {"endings", "name", "badge", "icon"}},
+        {"export interface SceneCtx<",
+         {"entities", "component", "values", "mixed", "ids", "schema", "flat", "playing", "brush", "stroke", "set"}},
+        {"export interface EditorCtx<", {"doc", "file", "errors", "edit", "replace"}},
+    };
+    for (const auto& [head, keys] : read) {
+        const std::string body = block(head);
+        for (const std::string& key : keys) {
+            bool typed = false;
+            for (const char* after : {"?: ", ": ", "(", "?("})
+                typed = typed || body.find(" " + key + after) != std::string::npos;
+            CHECK_MESSAGE(typed, head << " has no " << key);
+        }
+    }
+    const std::size_t shapes = types.find("export type Shape = ");
+    REQUIRE(shapes != std::string::npos);
+    const std::string body = types.substr(shapes, types.find("export interface SceneEntity", shapes) - shapes);
+    for (const char* kind :
+         {"line", "polyline", "circle", "disc", "arc", "rect", "box", "sphere", "cone", "text", "icon", "handle"})
+        CHECK_MESSAGE(body.find('"' + std::string(kind) + '"') != std::string::npos, kind);
+}
+
+TEST_CASE("new scene, new editor: the files and what cannot be is told") {
+    Project p;
+    const auto text_of = [&](const char* command, Json args) {
+        args["dryRun"] = true;
+        return made_by(p, command, args)["text"].get<std::string>();
+    };
+    const std::string drawing = text_of("project.new_scene", {{"name", "reach"}, {"for", "Light"}});
+    CHECK(drawing.find("for: \"Light\"") != std::string::npos);
+    CHECK(drawing.find("@type {import(\"factoria:window\").SceneFile}") != std::string::npos);
+    CHECK(text_of("project.new_scene", {{"name", "a"}}).find("for: \"Transform\"") != std::string::npos);
+    const std::string brush = text_of("project.new_scene", {{"name", "rocks"}, {"brush", true}});
+    CHECK(brush.find("stroke(ctx, dabs)") != std::string::npos);
+    CHECK(brush.find("name: \"rocks\"") != std::string::npos);
+    const std::string editor = text_of("project.new_editor", {{"name", "Loot_table"}});
+    CHECK(editor.find("endings: [\".loot_table.json\"], name: \"Loot table\"") != std::string::npos);
+    CHECK(editor.find("{{") == std::string::npos);
+    CHECK_FALSE(stdfs::exists(p.dir / "tools" / "scene"));
+    CHECK_FALSE(stdfs::exists(p.dir / "tools" / "editors"));
+
+    CHECK(why_not(p, "project.new_scene", {{"name", "a"}, {"for", "Transform.position"}}).find("not for one field") !=
+          std::string::npos);
+    CHECK(why_not(p, "project.new_scene", {{"name", "a"}, {"for", "Lihgt"}}).find("Light") != std::string::npos);
+    CHECK(why_not(p, "project.new_scene", {{"name", "a"}, {"for", "Light"}, {"brush", true}}).find("brush") !=
+          std::string::npos);
+    for (const char* ending : {".json", "quest.json", ".Quest.json", "./x"})
+        CHECK_MESSAGE(why_not(p, "project.new_editor", {{"name", "a"}, {"ending", ending}}).find("ending") !=
+                          std::string::npos,
+                      ending);
+    const Json made = made_by(p, "project.new_editor", {{"name", "recipe"}, {"ending", ".recipe.json"}});
+    CHECK(made["file"] == "tools/editors/recipe.js");
+    CHECK(made["ending"] == ".recipe.json");
+    CHECK(why_not(p, "project.new_editor", {{"name", "recipe"}}).find("already there") != std::string::npos);
+}
+
 namespace {
 
 // The `js` block under a heading of docs/PROJECT_WINDOWS.md, as a person copies it.

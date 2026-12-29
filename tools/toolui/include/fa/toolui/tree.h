@@ -389,6 +389,10 @@ public:
     const std::string& focus() const { return focus_; }
     const std::string& hot() const { return hot_; }
     const std::string& pressed() const { return pressed_; }
+    // How many presses there have been, and the node of the content the last one landed on, held or not: "" on nothing
+    // and on an overlay (a menu, a dialog, a pop-up).
+    std::uint64_t presses() const;
+    const std::string& pressed_content() const;
     // During a build: a dialog that takes the keyboard gives it to this node, or to the first inside it that can have
     // it, rather than to the first of the dialog. Holds until the next begin(); it moves nothing by itself.
     void set_initial_focus(std::string_view id);

@@ -1,6 +1,7 @@
-// project.new_window, new_tool, new_control and new_action: a window of the editor (docs/PROJECT_WINDOWS.md), a command
-// tool (docs/EXTENDING.md), an Inspector control or a menu action (docs/EXTENDING_EDITOR.md) to start from. Each kind of
-// file is a row of the table below.
+// project.new_window, new_tool, new_control, new_action, new_scene and new_editor: a window of the editor
+// (docs/PROJECT_WINDOWS.md), a command tool (docs/EXTENDING.md), an Inspector control, a menu action, a drawing or brush
+// of the scene view or a file editor (docs/EXTENDING_EDITOR.md) to start from. Each kind of file is a row of the table
+// below.
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -129,14 +130,81 @@ export default {
 };
 )js";
 
-enum class Kind { Window, Tool, Control, Action };
+constexpr const char* kSceneText =
+    R"js(// A drawing of the scene view (docs/EXTENDING_EDITOR.md). Save the file and the view draws it again.
+
+/** @type {import("factoria:window").SceneFile} */
+export default {
+  title: {{TITLE}},
+  for: {{FOR}}, // at work while something with it is selected
+  draw(ctx) {
+    // A circle around each of them, and its name over it. A shape of kind "handle" can also be dragged:
+    // on: { <its on>(drag, ctx) { ctx.set(field, value, { id: drag.of }); } } writes, in one step of Undo.
+    return ctx.entities.flatMap((e) => [
+      { kind: "circle", of: e.id, at: [0, 0, 0], radius: 1, color: "ok" },
+      { kind: "text", of: e.id, at: [0, 1.2, 0], text: e.name || e.id },
+    ]);
+  },
+};
+)js";
+
+constexpr const char* kBrushText =
+    R"js(// A brush of the scene view (docs/EXTENDING_EDITOR.md). Its button is on the scene's toolbar, and Esc puts it down.
+
+/** @type {import("factoria:window").SceneFile} */
+export default {
+  title: {{TITLE}},
+  brush: { radius: 1, spacing: 1, on: ["surface", "plane"] },
+  capabilities: ["read", "state"],
+  on: {
+    // The dabs come in batches as the stroke goes; a whole stroke is one step of Undo.
+    stroke(ctx, dabs) {
+      for (const dab of dabs)
+        ctx.call("scene.spawn", { entity: { name: "{{NAME}}",
+          components: { Transform: { position: dab.point }, MeshRenderer: { mesh: "sphere" } } } });
+    },
+  },
+};
+)js";
+
+constexpr const char* kEditorText =
+    R"js(// A file editor (docs/EXTENDING_EDITOR.md): a double click on a file of its ending opens it in a tab of its own.
+
+/** @type {import("factoria:window").FileEditor} */
+export default {
+  title: {{TITLE}},
+  kind: { endings: [{{ENDING}}], name: {{WORDS}} },
+  new: { name: "New", count: 1 }, // what New in the Project panel writes
+  view(ctx) {
+    return {
+      kind: "column",
+      id: "root",
+      props: { gap: 8 },
+      children: [
+        { kind: "textField", id: "name", name: "Name", props: { value: ctx.doc.name } },
+        { kind: "numberField", id: "count", name: "Count", props: { value: ctx.doc.count, min: 0, step: 1 } },
+      ],
+    };
+  },
+  on: {
+    name(event, ctx) {
+      if (event.event === "commit") ctx.edit("/name", event.value);
+    },
+    count(event, ctx) {
+      if (event.event === "change" || event.event === "commit") ctx.edit("/count", event.value);
+    },
+  },
+};
+)js";
+
+enum class Kind { Window, Tool, Control, Action, Scene, Editor };
 
 struct Scaffold {
     Kind kind;
     const char* command;
     const char* what;      // "window"
     const char* folder;    // of its file
-    const char* text;      // {{NAME}}, {{TITLE}} (a JSON string), and a control's {{FOR}} and {{ONLY}} are replaced
+    const char* text;      // {{NAME}}, {{TITLE}} (a JSON string), {{FOR}}, {{ONLY}}, {{ENDING}}, {{WORDS}} are replaced
     const char* titleArg;  // nullptr: the file says no title
     const char* titleHelp;
     const char* summary;
@@ -178,6 +246,23 @@ constexpr Scaffold kScaffolds[] = {
      "entities that have a Transform. Never writes over a file. With `dryRun` true nothing is written and `text` holds "
      "what would be. Returns {file, text?, nextSteps[], dryRun?}. Example: {\"name\": \"snap\", \"title\": "
      "\"Snap to grid\"}. Details: docs_read {\"name\":\"extending-editor\"}.",
+     "The file's name without .js: letters, digits, _ - and . (at most 64)."},
+    {Kind::Scene, "project.new_scene", "scene file", "tools/scene/", kSceneText, "title",
+     "What View > Project drawings and the brush's button say. Default: the name in words.",
+     "Write a new drawing or brush of the scene view (tools/scene/<name>.js) from a template.",
+     "Writes a scene file that runs as it is: a circle and the name around each selected entity of what `for` names, "
+     "or with `brush` true a brush that spawns a sphere at each dab of a stroke. Never writes over a file. With "
+     "`dryRun` true nothing is written and `text` holds what would be. Returns {file, for?, text?, nextSteps[], "
+     "dryRun?}. Example: {\"name\": \"reach\", \"for\": \"Light\"}. Details: docs_read "
+     "{\"name\":\"extending-editor\"}.",
+     "The file's name without .js: letters, digits, _ - and . (at most 64)."},
+    {Kind::Editor, "project.new_editor", "file editor", "tools/editors/", kEditorText, "title",
+     "What the panel's tab says. Default: the name in words.",
+     "Write a new file editor of the project (tools/editors/<name>.js) from a template.",
+     "Writes an editor that runs as it is, for the files ending in `ending`: a name and a count, with New in the "
+     "Project panel. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. "
+     "Returns {file, ending, text?, nextSteps[], dryRun?}. Example: {\"name\": \"recipe\", \"ending\": "
+     "\".recipe.json\"}. Details: docs_read {\"name\":\"extending-editor\"}.",
      "The file's name without .js: letters, digits, _ - and . (at most 64)."},
 };
 
@@ -231,7 +316,7 @@ void check_name(const Scaffold& kind, const std::string& name) {
 
 // What a control draws: a component, a field of one, a script or a property of one. `only` gets the field or property
 // it names. A name that does not exist is refused here, before a file is written.
-void check_target(const std::string& projectDir, const std::string& target, Json& only) {
+void check_target(const std::string& projectDir, const std::string& target, Json& only) {  // `only` null: all fields
     const auto refused = [](const std::string& why, const std::string& hint) {
         throw CommandError("invalid_argument", "for: " + why, hint);
     };
@@ -263,6 +348,21 @@ void check_target(const std::string& projectDir, const std::string& target, Json
     only = Json::array({field});
 }
 
+// The ending a new file editor claims: the one asked for, or ".<name>.json".
+std::string editor_ending(const Json& a, const std::string& name) {
+    const std::string ending = a.value("ending", "." + to_lower(name) + ".json");
+    const bool fine = ending.size() >= 2 && ending.size() <= 32 && ending.front() == '.' &&
+                      std::all_of(ending.begin(), ending.end(), [](char c) {
+                          return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+                      });
+    if (!fine || ending == ".json" || ending == ".txt" || ending == ".md")
+        throw CommandError("invalid_argument",
+                           "ending: \"" + ending + "\" cannot be the ending of the files of an editor",
+                           "A dot and lower case letters with a name before the extension, at most 32: "
+                           "\".recipe.json\".");
+    return ending;
+}
+
 Json write_new(const CommandRegistry& registry, const std::string& projectDir, const Scaffold& kind, const Json& a) {
     const std::string name = a.at("name").get<std::string>();
     check_name(kind, name);
@@ -282,12 +382,32 @@ Json write_new(const CommandRegistry& registry, const std::string& projectDir, c
     std::string title = kind.titleArg ? a.value(kind.titleArg, std::string()) : std::string();
     if (title.empty()) title = in_words(name);
     std::string text = replace_all(replace_all(kind.text, "{{NAME}}", name), "{{TITLE}}", quoted(title));
-    std::string target;
+    std::string target, ending;
+    const bool brush = kind.kind == Kind::Scene && a.value("brush", false);
     if (kind.kind == Kind::Control) {
         target = a.value("for", std::string("Transform"));
         Json only;  // null: every field
         check_target(projectDir, target, only);
         text = replace_all(replace_all(text, "{{ONLY}}", quoted(only)), "{{FOR}}", quoted(target));
+    } else if (brush) {
+        if (a.contains("for"))
+            throw CommandError("invalid_argument", "for: a brush from this template is at work whatever is selected",
+                               "Leave `for` out, or write it in the file afterwards.");
+        text = replace_all(replace_all(kBrushText, "{{NAME}}", name), "{{TITLE}}", quoted(title));
+    } else if (kind.kind == Kind::Scene) {
+        target = a.value("for", std::string("Transform"));
+        Json only;
+        check_target(projectDir, target, only);
+        if (!only.is_null())
+            throw CommandError("invalid_argument",
+                               "for: a scene file is for a component or a script, not for one field",
+                               "Name the component (\"Light\") or the script (\"scripts/enemy.js\").");
+        text = replace_all(text, "{{FOR}}", quoted(target));
+    } else if (kind.kind == Kind::Editor) {
+        ending = editor_ending(a, name);
+        const std::string words = in_words(name);
+        text = replace_all(replace_all(text, "{{ENDING}}", quoted(ending)), "{{WORDS}}",
+                           quoted(words.empty() ? name : words));
     }
     const bool dryRun = a.value("dryRun", false);
     if (!dryRun) {
@@ -306,6 +426,17 @@ Json write_new(const CommandRegistry& registry, const std::string& projectDir, c
         out["for"] = target;
         next.push_back("Select an entity with it in the editor: the Inspector draws the control. Edit " + rel +
                        " and save: it reloads.");
+    } else if (kind.kind == Kind::Scene) {
+        if (!target.empty()) out["for"] = target;
+        next.push_back(brush ? "In the editor its button is on the scene's toolbar: arm it and drag over the ground. "
+                               "Edit " +
+                                   rel + " and save: it reloads."
+                             : "Select an entity with it in the editor: the scene view draws it. Edit " + rel +
+                                   " and save: it reloads.");
+    } else if (kind.kind == Kind::Editor) {
+        out["ending"] = ending;
+        next.push_back("In the editor's Project panel, New makes a file ending in " + ending +
+                       " and a double click opens it. Edit " + rel + " and save: it reloads.");
     } else if (kind.kind == Kind::Action) {
         next.push_back("Select an entity with a Transform in the editor and open its menu, or search its title. Edit " +
                        rel + " and save: it reloads.");
@@ -346,6 +477,18 @@ void register_scaffold_commands(CommandRegistry& registry, const std::string& pr
                                  {"description", "What it draws: a component, \"Component.field\", a script "
                                                  "(\"scripts/enemy.js\") or a property of one "
                                                  "(\"scripts/enemy.js#patrol\")."}};
+        if (kind.kind == Kind::Scene) {
+            properties["for"] = {{"type", "string"},
+                                 {"description", "What it is for: a component or a script (\"scripts/enemy.js\"). "
+                                                 "Default: Transform. Not with `brush`."}};
+            properties["brush"] = {
+                {"type", "boolean"}, {"default", false}, {"description", "true = a brush instead of a drawing."}};
+        }
+        if (kind.kind == Kind::Editor)
+            properties["ending"] = {{"type", "string"},
+                                    {"maxLength", 32},
+                                    {"description", "The ending of its files, \".recipe.json\". "
+                                                    "Default: \".<name>.json\"."}};
         info.inputSchema = Json{{"type", "object"},
                                 {"required", Json::array({"name"})},
                                 {"additionalProperties", false},

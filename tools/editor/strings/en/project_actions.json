@@ -8,7 +8,8 @@
         "theProjectIsNotTrusted": "The project is not trusted.",
         "titleAsksMore": "{title} changed and asks for more than an agent gets.",
         "titleWorking": "{title}: working..."
-      }
+      },
+      "twoCalled": "Two called \"{title}\": use {name}.js"
     }
   }
 }

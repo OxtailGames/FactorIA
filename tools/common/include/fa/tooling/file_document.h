@@ -18,6 +18,8 @@ inline constexpr std::size_t kMaxDocumentBytes = std::size_t(16) << 20;
 inline constexpr int kMaxDocumentDepth = 128;
 inline constexpr std::size_t kMaxDocumentOps = 10000;  // of one edit
 inline constexpr std::size_t kMaxDocumentSteps = 200;  // of Undo
+// Of memory the steps of Undo hold: the oldest go first, the newest stays whatever it holds.
+inline constexpr std::size_t kMaxDocumentUndoBytes = std::size_t(64) << 20;
 
 // How the file was written, so it is written the same way again.
 struct DocumentFormat {
@@ -59,12 +61,16 @@ public:
 
     // All or nothing. Edits of one `step` (one event, one drag) or with the same `gesture` until seal() are one step of
     // Undo. `applied` gets what was done, for whoever follows the document. Returns why it was refused.
-    std::string edit(const Json& ops, std::uint64_t step, const std::string& gesture, DocumentOps* applied = nullptr);
+    // `fromScript`: the values went through JavaScript, which has one kind of number: where one of a "replace" is what
+    // the script was given, the document's stays (1.0 is not written as 1, nor a large id rounded).
+    std::string edit(const Json& ops, std::uint64_t step, const std::string& gesture, DocumentOps* applied = nullptr,
+                     bool fromScript = false);
     void seal();  // the gesture is over: the next edit is a step of its own
     bool undo(DocumentOps* applied = nullptr);
     bool redo(DocumentOps* applied = nullptr);
     bool can_undo() const { return !undo_.empty(); }
     bool can_redo() const { return !redo_.empty(); }
+    std::size_t undo_bytes() const { return undoBytes_; }  // what the steps of Undo and Redo hold
 
     std::uint64_t state() const { return undo_.empty() ? bottom_ : undo_.back().id; }  // of what it holds
     std::uint64_t seq() const { return seq_; }                                         // another one after every change
@@ -85,14 +91,18 @@ private:
         std::string gesture;
         std::uint64_t step = 0, id = 0;
         bool sealed = false;
+        std::size_t bytes = 0;  // of forward and backward
     };
     void apply(const DocumentOps& ops, bool reverse, DocumentOps* applied);
+    void drop_redo();
+    void trim();  // the oldest steps, while they are too many or hold too much
 
     Json doc_;
     std::shared_ptr<const Json> base_;
     DocumentOps since_;
     DocumentFormat format_;
     std::vector<Step> undo_, redo_;
+    std::size_t undoBytes_ = 0;  // of the two
     std::uint64_t bottom_ = 0, saved_ = 0, seq_ = 0, ids_ = 0, generation_ = 0;
 };
 

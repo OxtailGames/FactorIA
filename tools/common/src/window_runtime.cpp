@@ -746,13 +746,14 @@ struct WindowRuntime::Shared {
             if (JS_IsException(done.get())) return take_exception();
         }
         if (source.kind == SourceKind::Editor) {
-            const char* prelude = document_prelude();
-            Val define(ctx, JS_Eval(ctx, prelude, std::strlen(prelude), "<document prelude>", JS_EVAL_TYPE_GLOBAL));
+            const char* documentHelpers = document_prelude();
+            Val define(ctx, JS_Eval(ctx, documentHelpers, std::strlen(documentHelpers), "<document prelude>",
+                                    JS_EVAL_TYPE_GLOBAL));
             if (JS_IsException(define.get())) return take_exception();
             JSValue of[] = {object.get(), call_.get()};
-            Val api(ctx, JS_Call(ctx, define.get(), JS_UNDEFINED, 2, of));
-            if (JS_IsException(api.get())) return take_exception();
-            documentApi = api.release();
+            Val made(ctx, JS_Call(ctx, define.get(), JS_UNDEFINED, 2, of));
+            if (JS_IsException(made.get())) return take_exception();
+            documentApi = made.release();
         }
         JS_SetPropertyStr(ctx, object.get(), "call", call_.release());
         JS_SetPropertyStr(ctx, object.get(), "post", post_.release());
@@ -912,7 +913,8 @@ struct WindowRuntime::Shared {
 
     std::optional<WindowFault> apply_context(const Json& context) {
         if (!context.is_object()) return std::nullopt;
-        for (const char* name : {"component", "values", "mixed", "ids", "schema", "entities", "brush", "stroke"})
+        for (const char* name :
+             {"component", "values", "mixed", "ids", "schema", "entities", "brush", "stroke", "flat", "playing"})
             if (const auto it = context.find(name); it != context.end())
                 if (auto f = give(name, *it)) return f;
         if (const auto it = context.find("seq"); it != context.end() && it->is_number_unsigned())

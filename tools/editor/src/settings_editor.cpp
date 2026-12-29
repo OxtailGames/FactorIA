@@ -46,6 +46,7 @@ SettingsDock& Editor::settings_dock() {
     window.set_page("interface", [this](SettingsForm& form) { settings_interface_page(form); });
     window.set_page("setup", [this](SettingsForm& form) { settings_setup_page(form); });
     window.set_page("trust", [this](SettingsForm& form) { settings_trust_page(form); });
+    window.set_page("editorfiles", [this](SettingsForm& form) { settings_editor_files_page(form); });
     window.set_page(
         "roles", [this](SettingsForm& form) { settings_roles_page(form, false); },
         [this](SettingsForm& form) { settings_roles_page(form, true); });

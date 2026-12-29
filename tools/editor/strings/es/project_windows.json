@@ -18,7 +18,9 @@
         "notThere": "No está {path}. La ventana vuelve con el archivo.",
         "startAgain": "Empezar de nuevo",
         "stillWorking": "Sigue trabajando...",
-        "stop": "Parar"
+        "stop": "Parar",
+        "isTurnedOff": "{path} está apagada.",
+        "turnOn": "Encender"
       }
     }
   }

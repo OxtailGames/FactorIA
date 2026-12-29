@@ -104,6 +104,10 @@
         "whatTheEngineLackedIn": "Lo que le faltó al motor en este proyecto",
         "whetherThisProjectMayRun": "Si este proyecto puede ejecutar código en este equipo (sus plugins nativos, herramientas y pruebas): qué contiene, qué ha cambiado desde que confiaste en él y un botón para dejar de confiar",
         "whileTheGamePlaysHere": "Mientras el juego corre aquí, lo que pasó sigue a mano: la barra junto a Detener lo hace retroceder.\nEs una preferencia del editor: factoria.json y el juego exportado no cambian.\nUn proyecto con su propio runtime.rewind conserva el pasado diga esto lo que diga."
+      },
+      "drawings": {
+        "usedInstead": "{name}.js tiene este título y se dibuja en su lugar.",
+        "use": "Usar {name}.js"
       }
     }
   }

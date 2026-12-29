@@ -157,7 +157,8 @@
         "setup": "Set Up This Computer",
         "tools": "AI Settings External tools MCP servers Scenario",
         "trust": "Project Trust",
-        "windows": "Platform Settings Windows Export"
+        "windows": "Platform Settings Windows Export",
+        "editorfiles": "Project windows inspector actions drawings editors"
       },
       "doc": {
         "agents": {
@@ -360,6 +361,9 @@
           "publisher": "factoria.json: export.windows.msix.publisher. Package/Identity/Publisher of Partner Center, copied exactly (CN=...).",
           "publisherDisplayName": "factoria.json: export.windows.msix.publisherDisplayName. The publisher name players see (Package/Properties/PublisherDisplayName).",
           "version": "factoria.json: export.windows.msix.version. Four numbers (1.2.3.0); the Store needs the fourth to be 0. Empty: the game's version with .0 added."
+        },
+        "editorfiles": {
+          "list": "The windows, Inspector controls, actions, scene drawings and file editors the project adds to the editor (tools/): how each one is, and which of two is used."
         }
       },
       "extensions": {
@@ -633,7 +637,8 @@
         "setup": "Set up this computer",
         "tools": "Tool servers",
         "trust": "Project trust",
-        "windows": "Windows"
+        "windows": "Windows",
+        "editorfiles": "Editor extensions"
       },
       "pages": "Pages",
       "platform": {
@@ -963,6 +968,9 @@
           "publisher": "Publisher",
           "publisherDisplayName": "Publisher name",
           "version": "Package version"
+        },
+        "editorfiles": {
+          "list": "Editor extensions of this project"
         }
       },
       "savers": {
@@ -1163,6 +1171,45 @@
         "trustProject": "Trust this project",
         "trustVersion": "Trust this version",
         "versionOnlyNote": "Trust this project: this version of it. factoria.json has no id; add one and you can trust the folder instead, whatever changes in it."
+      },
+      "editorfiles": {
+        "noProject": "Open a project to see what it adds to the editor.",
+        "none": "This project adds nothing to the editor yet. A file in tools/ can add a window, a control of the Inspector, an action, a drawing in the scene or a file editor (docs/EXTENDING_EDITOR.md).",
+        "open": "Open file",
+        "reload": "Reload",
+        "turnOff": "Turn off",
+        "turnOn": "Turn on",
+        "count": {
+          "one": "{count} file of tools/",
+          "other": "{count} files of tools/"
+        },
+        "twoFiles": "Two files for {key} ({names}): {used}.js is used.",
+        "twoFilesChosen": "Two files for {key} ({names}): {used}.js is used, as chosen in factoria.json.",
+        "use": "Use {name}",
+        "what": {
+          "window": "Window, {path}. Asks to: {rights}.",
+          "control": "Inspector control, {path}. Asks to: {rights}.",
+          "action": "Action, {path}. Asks to: {rights}.",
+          "scene": "Scene drawing, {path}. Asks to: {rights}.",
+          "editor": "File editor, {path}. Asks to: {rights}.",
+          "file": "File, {path}. Asks to: {rights}."
+        },
+        "whatFor": {
+          "window": "Window, {path}. For: {targets}. Asks to: {rights}.",
+          "control": "Inspector control, {path}. For: {targets}. Asks to: {rights}.",
+          "action": "Action, {path}. For: {targets}. Asks to: {rights}.",
+          "scene": "Scene drawing, {path}. For: {targets}. Asks to: {rights}.",
+          "editor": "File editor, {path}. For: {targets}. Asks to: {rights}.",
+          "file": "File, {path}. For: {targets}. Asks to: {rights}."
+        },
+        "state": {
+          "off": "Turned off by you: it does not run.",
+          "failed": "Failed: {why}",
+          "untrusted": "Waiting for trust: it does not run until you trust the project.",
+          "needsAllow": "Waiting for Allow: it runs with what an agent gets. Allow it where it shows (the bar of its window or control, View > Project drawings, the status bar for an action).",
+          "replaced": "Replaced: another file answers what it is for.",
+          "on": "On."
+        }
       }
     }
   }

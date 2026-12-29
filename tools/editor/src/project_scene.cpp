@@ -30,7 +30,6 @@ using toolui::operator""_k;
 namespace {
 
 constexpr std::string_view kPrefix = "scene/";
-constexpr const char* kOffSetting = "sceneDrawingsOff";
 constexpr const char* kAllOffSetting = "sceneDrawingsAllOff";
 constexpr std::size_t kWholeList = 4096;   // a longer array of a component is not handed to a file
 constexpr std::size_t kGesturesKept = 64;  // gestures a late write still finds
@@ -172,33 +171,42 @@ bool ProjectScene::all_shown() const {
     return off == settings.end() || !off->is_boolean() || !off->get<bool>();
 }
 
-bool ProjectScene::enabled(const std::string& id) const {
-    const Json& settings = editor_.shell_->store().settings();
-    const auto off = settings.find(kOffSetting);
-    if (off == settings.end() || !off->is_object()) return true;
-    const auto here = off->find(editor_.projectDir_);
-    if (here == off->end() || !here->is_array()) return true;
-    return std::none_of(here->begin(), here->end(),
-                        [&id](const Json& v) { return v.is_string() && v.get<std::string>() == id; });
+std::string ProjectScene::replaced_by(const std::string& id) const {
+    if (replacedAt_ != host_.extensionsRevision_) {
+        replacedAt_ = host_.extensionsRevision_;
+        replaced_.clear();
+        for (auto it = host_.extensions_.lower_bound(kPrefix);
+             it != host_.extensions_.end() && it->first.starts_with(kPrefix); ++it) {
+            const ProjectWindows::File* file = file_of(it->first);
+            if (!file) continue;
+            const std::string title = ProjectWindows::title_key(*file);
+            std::string used = host_.winner("scene", title, host_.claimants("scene", title));
+            if (!used.empty() && used != stem_of(it->first)) replaced_.emplace(it->first, std::move(used));
+        }
+    }
+    const auto found = replaced_.find(id);
+    return found == replaced_.end() ? std::string() : found->second;
 }
 
+bool ProjectScene::enabled(const std::string& id) const { return !host_.off(id) && replaced_by(id).empty(); }
+
 void ProjectScene::show(const std::string& id, bool on) {
-    const Json& settings = editor_.shell_->store().settings();
-    const auto was = settings.find(kOffSetting);
-    Json off = was != settings.end() && was->is_object() ? *was : Json::object();
-    Json list = Json::array();
-    if (const auto here = off.find(editor_.projectDir_); here != off.end() && here->is_array())
-        for (const Json& v : *here)
-            if (v.is_string() && v.get<std::string>() != id) list.push_back(v);
-    if (!on) list.push_back(id);
-    off[editor_.projectDir_] = std::move(list);
-    editor_.shell_->store().set_setting(kOffSetting, std::move(off));
+    if (const toolui::Text why = host_.set_off(id, !on); !why.empty()) editor_.notify(why, 1);
     ++version_;
     ++toggled_;
-    editor_.shell_->ui().invalidate();
+}
+
+void ProjectScene::use(const std::string& id) {
+    if (const ProjectWindows::File* file = file_of(id))
+        host_.choose("scene", ProjectWindows::title_key(*file), stem_of(id));
 }
 
 void ProjectScene::show_all(bool on) {
+    if (on && !all_shown())
+        if (const toolui::Text why = host_.why_not_turn_on(); !why.empty()) {
+            editor_.notify(why, 1);
+            return;
+        }
     editor_.shell_->store().set_setting(kAllOffSetting, !on);
     ++version_;
     ++toggled_;
@@ -228,7 +236,10 @@ std::vector<ProjectScene::Entry> ProjectScene::entries() const {
         const ProjectWindows::File* f = file_of(it->first);
         if (!f) continue;
         const ProjectWindows::Window* w = window_of(f->id);
-        out.push_back({f->id, title_of(*f), enabled(f->id), w && host_.needs_allow(*w)});
+        const std::string title = ProjectWindows::title_key(*f);
+        const bool twin = host_.claimants("scene", title).size() > 1;
+        out.push_back({f->id, title_of(*f), enabled(f->id), w && host_.needs_allow(*w), stem_of(f->id), twin,
+                       replaced_by(f->id)});
     }
     return out;
 }
@@ -309,9 +320,10 @@ void ProjectScene::tell(const ProjectWindows::File& file, ProjectWindows::Window
                  {"falloff", rounded(b.falloff)},
                  {"spacing", rounded(b.spacing)}};
     }
-    Json body = {{"component", component},    {"values", std::move(values)},     {"mixed", std::move(mixed)},
-                 {"ids", std::move(ids)},     {"entities", std::move(entities)}, {"schema", std::move(schema)},
-                 {"brush", std::move(brush)}, {"flat", editor_.view_is_flat()}};
+    Json body = {
+        {"component", component},    {"values", std::move(values)},     {"mixed", std::move(mixed)},
+        {"ids", std::move(ids)},     {"entities", std::move(entities)}, {"schema", std::move(schema)},
+        {"brush", std::move(brush)}, {"flat", editor_.view_is_flat()},  {"playing", editor_.play_ != PlayState::Edit}};
     if (live.context) {
         Json was = *live.context;
         was.erase("seq");

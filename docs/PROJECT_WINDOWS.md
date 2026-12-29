@@ -8,7 +8,8 @@ A project's own controls in the Inspector and its own actions in the menus are i
 [EXTENDING_EDITOR.md](EXTENDING_EDITOR.md).
 
 The other files of `tools/` are command tools (`factoria docs extending`); those under `tools/windows/`, `tools/inspector/`,
-`tools/actions/` and `tools/scene/` are not loaded as tools, and no file of `tools/` goes into an exported game.
+`tools/actions/`, `tools/scene/` and `tools/editors/` are not loaded as tools, and no file of `tools/` goes into an
+exported game. Settings > Project lists every one of them with its state, and `editor.extensions` returns that list.
 
 ## Start one
 
@@ -260,6 +261,8 @@ export default {
   Stop never touch it, and it sees the game only through commands. Closing the panel ends it.
 - Saving the file reloads the window. A file that goes away leaves its panel with a sentence saying so, until it comes
   back.
+- **Double clicks**: a button's handler gets two `press` events and no `doubleClick`; other widgets get the
+  `doubleClick` too.
 - **Events that wait**: a window busy with many drops the newest ones, and a reload drops those not yet run; the log
   says so once. A `commit` is never dropped.
 - **Undo**: what one event changes in the scene, the project files its commands write or delete, and its `assets.move`

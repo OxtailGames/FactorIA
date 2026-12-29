@@ -18,6 +18,7 @@
 #include "editor_internal.h"
 #include "fa/authoring/authoring.h"
 #include "fa_test_paths.h"
+#include "file_kinds.h"
 #include "fa/toolui/registry.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
@@ -350,13 +351,13 @@ TEST_CASE("inspector controls: the plain fields on demand, two files for one com
     Rig rig(2, {{"tools/inspector/dial.js", kDial}, {"tools/inspector/more.js", other}});
     rig.select({"e0"});
     CHECK(rig.said(kDialRough).starts_with("rough "));
-    CHECK(rig.has("/two-MeshRenderer/says"));
-    rig.click("/two-MeshRenderer/choose/more");
+    CHECK(rig.has("/two-inspector-MeshRenderer/says"));
+    rig.click("/two-inspector-MeshRenderer/choose/more");
     CHECK(rig.said("/ctl-more-MeshRenderer/tree/root/rough").starts_with("other "));
-    CHECK_FALSE(rig.has("/two-MeshRenderer/says"));
+    CHECK_FALSE(rig.has("/two-inspector-MeshRenderer/says"));
     std::ifstream in(rig.dir / "factoria.json", std::ios::binary);
     const std::string text(std::istreambuf_iterator<char>(in), {});
-    CHECK(Json::parse(text)["editor"]["inspectorControls"]["MeshRenderer"] == "more");
+    CHECK(Json::parse(text)["editor"]["chosenExtensions"]["inspector"]["MeshRenderer"] == "more");
 
     rig.ed->projectWindows_->show_plain("MeshRenderer", true);
     rig.settle();
@@ -527,7 +528,7 @@ TEST_CASE("inspector controls: an agent does not write in the person's drag") {
     rig.ed->aiRuns_.back()->running = true;
     rig.ed->aiTouch_.begin("chat");
     rig.select({"e0"});
-    rig.click("/two-MeshRenderer/choose/dial");
+    rig.click("/two-inspector-MeshRenderer/choose/dial");
     rig.click("/ctl-dial-MeshRenderer/tree/root/try");  // the person's preview, still open
     CHECK(rig.mesh("e0").roughness == 0.125f);
     rig.ed->agent_held(capability_sets::agent(), "chat", [&] { rig.click(kDialUp); });
@@ -853,4 +854,124 @@ TEST_CASE("project actions: what run posts is run too, in the same step of Undo"
     CHECK(r.mesh("e0").roughness == 0.25f);
     CHECK(r.mesh("e0").metallic == 0.75f);
     CHECK(r.ed->undo_depth() == depth + 1);
+}
+
+namespace {
+
+// A file's tab of the project's beside the Inspector (project_file_editors.h).
+constexpr const char* kTally = R"js(
+export default {
+  kind: { endings: [".tally.json"], name: "Tally" },
+  view(ctx) {
+    return { kind: "column", id: "root", children: [
+      { kind: "text", id: "count", props: { text: "n " + ctx.doc.n } },
+      { kind: "button", id: "add", name: "Add" },
+    ] };
+  },
+  on: { add(ev, ctx) { ctx.edit("/n", ctx.doc.n + 1); } },
+};
+)js";
+
+const std::string kTallyFile = "a.tally.json";
+const std::string kTallyText = "{\"n\": 0}\n";
+
+// Opens the file in a tab beside the Inspector and edits it once: the tab has the keyboard and a step of its own.
+void edit_tally(Rig& rig) {
+    rig.ed->shell_->layout().restore();
+    rig.settle();
+    REQUIRE(rig.ed->open_project_file(kTallyFile, file_type_of(*file_kinds(), kTallyFile)));
+    rig.settle();
+    rig.click("/win/root/add");
+    REQUIRE(rig.ed->shell_->focused_file());
+}
+
+const toolui::Node* tab_header(Rig& rig, const std::string& file) {
+    for (const toolui::Node& n : rig.ui().nodes())
+        if (n.role == toolui::Role::Tab && std::string(n.name).find(file) != std::string::npos) return &n;
+    return nullptr;
+}
+
+int tally(Rig& rig) {
+    const FileTab* tab = rig.ed->projectWindows_->tab_of(kTallyFile);
+    REQUIRE(tab);
+    return tab->document.doc().value("n", -1);
+}
+
+std::string read(const stdfs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+}  // namespace
+
+TEST_CASE("inspector controls: a press on the Inspector takes Undo and Save away from a file's tab") {
+    Rig rig(1, {{"tools/editors/tally.js", kTally}, {kTallyFile, kTallyText}});
+    rig.select({"e0"});
+    edit_tally(rig);
+    const std::size_t depth = rig.ed->undo_depth();
+
+    // A menu opened from the tab, and a press in it, keep it.
+    const toolui::Node* header = tab_header(rig, kTallyFile);
+    REQUIRE(header);
+    const Vec2 at{header->rect.x + header->rect.w * 0.5f, header->rect.y + header->rect.h * 0.5f};
+    rig.clock += 2.0;
+    rig.send(InputEvent::move(at.x, at.y, rig.clock));
+    rig.send(InputEvent::down(at.x, at.y, rig.clock, toolui::PointerButton::Secondary));
+    rig.send(InputEvent::up(at.x, at.y, rig.clock + 0.05, toolui::PointerButton::Secondary));
+    rig.settle();
+    CHECK(rig.ed->shell_->focused_file());
+    const toolui::Node* item = nullptr;
+    for (const toolui::Node& n : rig.ui().nodes())
+        if (n.role == toolui::Role::MenuItem && std::string_view(n.id).ends_with("/maximize")) item = &n;
+    REQUIRE(item);
+    rig.click(std::string(item->id));
+    CHECK(rig.ed->shell_->focused_file());
+    rig.ed->shell_->layout().restore();
+    rig.settle();
+
+    // A checkbox takes no keyboard: the focus of the tab only empties. No set_focus here.
+    const toolui::Node* box = nullptr;
+    for (const toolui::Node& n : rig.ui().nodes())
+        if (n.role == toolui::Role::Checkbox && std::string_view(n.id).ends_with("/active")) box = &n;
+    REQUIRE(box);
+    rig.click(std::string(box->id));
+    CHECK_FALSE(rig.ed->shell_->focused_file());
+    REQUIRE(rig.ed->undo_depth() == depth + 1);
+    rig.ed->undo();
+    rig.settle();
+    CHECK(rig.ed->undo_depth() == depth);
+    CHECK(tally(rig) == 1);
+    rig.ed->redo();
+    rig.settle();
+    CHECK(rig.ed->undo_depth() == depth + 1);
+
+    const std::string scene = read(rig.dir / "scenes/main.scene.json");
+    rig.ed->save_focused_document();
+    rig.settle();
+    CHECK(read(rig.dir / "scenes/main.scene.json") != scene);
+    CHECK(read(rig.dir / kTallyFile) == kTallyText);
+}
+
+TEST_CASE("inspector controls: a cancelled drag takes back the scene's step, whatever tab has the keyboard") {
+    Rig rig(2, {{"tools/inspector/loose.js", kLoose}, {"tools/editors/tally.js", kTally}, {kTallyFile, kTallyText}});
+    rig.select({"e0"});
+    edit_tally(rig);
+    const float first = rig.mesh("e0").roughness;
+    const std::size_t depth = rig.ed->undo_depth();
+
+    const Vec2 at = hold(rig, "eager");
+    CHECK(rig.mesh("e0").roughness != first);
+    // The tab gets the keyboard while the drag is held, as with F6.
+    const toolui::Node* header = tab_header(rig, kTallyFile);
+    REQUIRE(header);
+    rig.ui().set_focus(header->id);
+    rig.settle();
+    REQUIRE(rig.ed->shell_->focused_file());
+    rig.send(InputEvent::key_down(toolui::UiKey::Escape, 0));
+    rig.settle();
+    CHECK(tally(rig) == 1);
+    CHECK(rig.mesh("e0").roughness == first);
+    CHECK(rig.ed->undo_depth() == depth);
+    rig.send(InputEvent::up(at.x, at.y, rig.clock + 0.3));
+    rig.settle();
 }

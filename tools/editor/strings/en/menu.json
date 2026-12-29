@@ -104,6 +104,10 @@
         "whatTheEngineLackedIn": "What the engine lacked in this project",
         "whetherThisProjectMayRun": "Whether this project may run code on this computer (its native plugins, tools and tests): what it contains, what changed since you trusted it, and a button to stop trusting it",
         "whileTheGamePlaysHere": "While the game plays here, what happened stays reachable: the bar next to Stop takes the game back.\nAn editor preference: factoria.json and the exported game do not change.\nA project with its own runtime.rewind keeps the past whatever this says."
+      },
+      "drawings": {
+        "usedInstead": "{name}.js has this title and is drawn instead.",
+        "use": "Use {name}.js"
       }
     }
   }

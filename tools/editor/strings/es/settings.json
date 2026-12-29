@@ -47,7 +47,8 @@
         "setup": "Preparar este equipo",
         "tools": "Servidores de herramientas",
         "trust": "Confianza del proyecto",
-        "windows": "Windows"
+        "windows": "Windows",
+        "editorfiles": "Extensiones del editor"
       },
       "pages": "Páginas",
       "results": "Ajustes encontrados",
@@ -69,7 +70,10 @@
       "themeDark": "Oscuro",
       "themeLight": "Claro",
       "themeNote": "Los paneles que aún no se han rediseñado siguen oscuros.",
-      "themeSystem": "Como el sistema"
+      "themeSystem": "Como el sistema",
+      "editorfiles": {
+        "use": "Usar {name}"
+      }
     }
   }
 }

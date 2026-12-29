@@ -344,12 +344,7 @@
       "name": "Game Manager",
       "components": {
         "Script": {
-          "path": "scripts/game.js",
-          "props": {
-            "timeLimit": 90,
-            "gemCount": 8,
-            "seed": 7
-          }
+          "path": "scripts/game.js"
         }
       }
     },

@@ -22,6 +22,7 @@ namespace {
     X("ios", Project, "platform:tab:ios")                                                                              \
     X("graphics", Project, "set:page:graphics")                                                                        \
     X("trust", Project, "set:page:trust")                                                                              \
+    X("editorfiles", Project, "set:page:editorfiles")                                                                  \
     X("setup", Computer, "set:page:setup")                                                                             \
     X("interface", Editor, "set:page:interface")                                                                       \
     X("feedback", Editor, "set:page:feedback")                                                                         \
@@ -130,6 +131,7 @@ namespace {
     X("graphics.vhsChroma", "render.screen.vhs.chromaShift")                                                           \
     X("graphics.vhsWobble", "render.screen.vhs.wobble")                                                                \
     X("trust.state", "")                                                                                               \
+    X("editorfiles.list", "editor.chosenExtensions")                                                                   \
     X("setup.folder", "")                                                                                              \
     X("setup.android", "")                                                                                             \
     X("setup.players", "")                                                                                             \

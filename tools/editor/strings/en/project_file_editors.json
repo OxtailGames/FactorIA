@@ -47,7 +47,11 @@
         "wasChangedOutsideChooseKeep": "{file} was changed outside: choose Keep mine or Take theirs in its tab",
         "wholeDocument": "(document)",
         "writeItBack": "Write it back"
-      }
+      },
+      "turnedOff": "{path} is turned off.",
+      "turnOn": "Turn on",
+      "twoEditors": "Two editors open {ending} ({list}): {used}.js is used.",
+      "unsavedTab": "{file} has unsaved changes in the tab of the editor '{name}': save them or close that tab to open it with '{other}'"
     }
   }
 }

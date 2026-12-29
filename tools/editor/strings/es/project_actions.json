@@ -8,7 +8,8 @@
         "theProjectIsNotTrusted": "El proyecto no es de confianza.",
         "titleAsksMore": "{title} ha cambiado y pide más de lo que tiene un agente.",
         "titleWorking": "{title}: trabajando..."
-      }
+      },
+      "twoCalled": "Dos se llaman «{title}»: usar {name}.js"
     }
   }
 }

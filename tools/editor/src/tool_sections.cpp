@@ -176,7 +176,7 @@ void Editor::end_edit_gesture(EditGesture& g, bool cancel) {
         g.active && g.wrote && cancel && play_ == PlayState::Edit && lastEditKey_ == g.key && !undo_.empty();
     g.active = false;
     if (!takeBack) return;
-    undo();
+    step_scene(false);
     redo_ = std::move(g.redoBefore);
     dirty_ = g.dirtyBefore;
     lastEditKey_.clear();

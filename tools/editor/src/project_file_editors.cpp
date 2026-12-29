@@ -37,7 +37,9 @@ namespace {
 
 namespace stdfs = std::filesystem;
 
-constexpr std::size_t kTreeGroup = 200;  // more children than this are shown in ranges
+constexpr std::size_t kTreeGroup = 200;              // more children than this are shown in ranges
+constexpr std::size_t kSearchedMembers = 64;         // an object of fewer is searched each time
+constexpr std::size_t kRememberedMembers = 100'000;  // places of members a tree of fields keeps
 constexpr std::size_t kShownDifferences = 20;
 constexpr std::size_t kShownErrors = 5;
 constexpr std::size_t kRebaseAfter = 64;  // changes kept beside the base before a thread folds them in
@@ -243,15 +245,16 @@ public:
             const std::size_t chunk = chunk_of(n), first = base + i * chunk;
             return range_key(first, std::min(chunk, base + n - first), node.pointer);
         }
-        const Json* value = find_at(doc, node.pointer);
+        const Json* value = value_of(node.pointer);
         if (!value || !value->is_object() || base + i >= value->size())
             return node.pointer + "/" + std::to_string(base + i);
         const auto& members = value->get_ref<const Json::object_t&>();
-        return child_of(node.pointer, (members.begin() + static_cast<std::ptrdiff_t>(base + i))->first);
+        std::string out = child_of(node.pointer, (members.begin() + static_cast<std::ptrdiff_t>(base + i))->first);
+        if (members.size() > kSearchedMembers) remember(out, base + i);
+        return out;
     }
 
     std::optional<std::string> parent(std::string_view key) const override {
-        const Json& doc = document_.doc();
         if (key == "#") return std::string();
         if (key.empty()) return std::nullopt;
         const Node node = node_of(key);
@@ -263,22 +266,9 @@ public:
             const std::size_t slash = node.pointer.rfind('/');
             if (slash == std::string::npos) return std::nullopt;
             container = node.pointer.substr(0, slash);
-            const Json* holder = find_at(doc, container);
-            if (!holder) return std::nullopt;
-            const std::string token = token_of(std::string_view(node.pointer).substr(slash + 1));
-            if (holder->is_array()) {
-                if (!index_of_token(token, at) || at >= holder->size()) return std::nullopt;
-            } else if (holder->is_object()) {
-                const auto found = holder->find(token);
-                if (found == holder->end()) return std::nullopt;
-                at = 0;
-                if (holder->size() > kTreeGroup)
-                    for (auto it = holder->begin(); it != found; ++it) ++at;
-            } else {
-                return std::nullopt;
-            }
+            if (!value_of(node.pointer, &at)) return std::nullopt;
         }
-        const Json* holder = find_at(doc, container);
+        const Json* holder = value_of(container);
         if (!holder || at >= holder->size()) return std::nullopt;
         std::string current = container;
         std::size_t base = 0, n = holder->size();
@@ -296,7 +286,7 @@ public:
     std::string text(std::string_view key) const override {
         const Node node = node_of(key);
         if (node.range) return std::format("[{} - {}]", node.first, node.first + node.span - 1);
-        const Json* value = find_at(document_.doc(), node.pointer);
+        const Json* value = value_of(node.pointer);
         if (!value) return {};
         if (node.pointer.empty()) return preview(*value);
         const std::string name = token_of(std::string_view(node.pointer).substr(node.pointer.rfind('/') + 1));
@@ -304,6 +294,39 @@ public:
     }
 
     std::uint64_t revision() const override { return document_.seq() + 1; }
+
+    // find_at() of the document, for what is asked for every row in sight: an object keeps its members in a list, and
+    // searching 100,000 of them for each row takes longer than a frame. `index`: the place in what holds it.
+    const Json* value_of(std::string_view pointer, std::size_t* index = nullptr) const {
+        const Json* at = &document_.doc();
+        std::size_t done = 0;
+        while (done < pointer.size()) {
+            if (pointer[done] != '/') return nullptr;
+            const std::size_t end = std::min(pointer.find('/', done + 1), pointer.size());
+            const std::string token = token_of(pointer.substr(done + 1, end - done - 1));
+            done = end;
+            std::size_t i = 0;
+            if (at->is_object()) {
+                const auto& members = at->get_ref<const Json::object_t&>();
+                const std::string here(pointer.substr(0, done));
+                const auto known = at_.find(here);
+                if (known != at_.end() && known->second < members.size() &&
+                    (members.begin() + static_cast<std::ptrdiff_t>(known->second))->first == token) {
+                    i = known->second;
+                } else {
+                    for (auto it = members.begin(); it != members.end() && it->first != token; ++it) ++i;
+                    if (i == members.size()) return nullptr;
+                    if (members.size() > kSearchedMembers) remember(here, i);
+                }
+                at = &(members.begin() + static_cast<std::ptrdiff_t>(i))->second;
+            } else {
+                if (!at->is_array() || !index_of_token(token, i) || i >= at->size()) return nullptr;
+                at = &(*at)[i];
+            }
+            if (index) *index = i;
+        }
+        return at;
+    }
 
     struct Node {
         std::string pointer;
@@ -337,11 +360,18 @@ private:
     }
     std::size_t count_of(const Node& node) const {
         if (node.range) return node.span;
-        const Json* value = find_at(document_.doc(), node.pointer);
+        const Json* value = value_of(node.pointer);
         return value && (value->is_object() || value->is_array()) ? value->size() : 0;
     }
 
+    void remember(const std::string& pointer, std::size_t index) const {
+        if (at_.size() >= kRememberedMembers) at_.clear();
+        at_.insert_or_assign(pointer, index);
+    }
+
     const FileDocument& document_;
+    // Where members were last found in objects of many: checked before it is believed, so a change leaves it as it is.
+    mutable std::unordered_map<std::string, std::size_t> at_;
 };
 
 // ---- Writing --------------------------------------------------------------------------------------------------------
@@ -512,11 +542,17 @@ void ProjectWindows::remove_editor_kinds() {
 }
 
 void ProjectWindows::register_editor_kinds() {
+    // Who opens each ending: of two editors that are on, the chosen one, or the first by name.
+    std::map<std::string, std::vector<std::string>> claimed;
     std::string key;
     for (const auto& [id, f] : editors_) {
-        if (!f.editor || !f.editor->problem.empty() || !f.problem.empty()) continue;
+        if (!usable(f)) continue;
+        const std::string name = id.substr(id.find('/') + 1);
+        std::vector<std::string>& mine = claimed[id];
+        for (const std::string& ending : f.editor->endings)
+            if (winner("editors", ending, claimants("editors", ending)) == name) mine.push_back(ending);
         key += id + "|" + f.editor->name + "|" + f.editor->badge + "|" + std::to_string(int(f.editor->icon));
-        for (const std::string& ending : f.editor->endings) key += "|" + ending;
+        for (const std::string& ending : mine) key += "|" + ending;
         key += "\n";
     }
     // The same table again would make every reader of it read again, this one among them.
@@ -524,13 +560,15 @@ void ProjectWindows::register_editor_kinds() {
     remove_editor_kinds();
     kindsKey_ = std::move(key);
     kindProblems_.clear();
-    for (const auto& [id, f] : editors_) {
-        if (!f.editor || !f.editor->problem.empty() || !f.problem.empty()) continue;
+    claimed_.clear();
+    for (const auto& [id, endings] : claimed) {
+        if (endings.empty()) continue;  // another one opens every ending of it
+        const File& f = editors_.find(id)->second;
         const std::string name = id.substr(id.find('/') + 1);
         FileKind kind;
         kind.id = "editor:" + name;
         std::string refused;
-        for (const std::string& ending : f.editor->endings) {
+        for (const std::string& ending : endings) {
             if (refused.empty()) refused = editor_ending_refused(ending, *file_kinds(), kind.id);
             kind.endings.push_back(ending);
         }
@@ -547,6 +585,7 @@ void ProjectWindows::register_editor_kinds() {
             if (const Result<void> added = add_file_kind(std::move(kind)); !added) refused = added.error().message;
         if (refused.empty()) {
             kinds_.push_back("editor:" + name);
+            claimed_[id] = endings;
         } else {
             FA_WARN("editor", "tools/{}.js: {}", id, refused);
             kindProblems_[id] = std::move(refused);
@@ -565,6 +604,7 @@ void ProjectWindows::take_editors(std::vector<File> files) {
         now.emplace(std::move(id), std::move(f));
     }
     editors_ = std::move(now);
+    ++extensionsRevision_;
     register_editor_kinds();
     for (auto& [id, w] : windows_) {
         if (!w.tab) continue;
@@ -685,7 +725,23 @@ ProjectWindows::Window& ProjectWindows::tab_window(const std::string& name, cons
 
 bool ProjectWindows::open_file(const std::string& name, const std::string& path) {
     const auto found = editors_.find("editors/" + name);
-    if (found == editors_.end() || !found->second.text || !found->second.problem.empty()) return false;
+    if (found == editors_.end() || !found->second.text || !found->second.problem.empty() || off("editors/" + name))
+        return false;
+    // One tab per file: choosing another editor leaves the tab of the one before. With unsaved changes that tab is the
+    // one shown (a second would be saved over it, or it over the second); with none it gives way.
+    std::vector<std::string> before;
+    for (const auto& [id, w] : windows_) {
+        if (!w.tab || w.tab->file != path || w.tab->name == name) continue;
+        if (w.tab->loaded && w.tab->document.dirty()) {
+            editor_.notify({"editor.project_file_editors.unsavedTab"_k,
+                            Json{{"file", path}, {"name", w.tab->name}, {"other", name}}},
+                           1);
+            editor_.shell_->open_file_panel(w.panel, path);
+            return true;
+        }
+        before.push_back(id);
+    }
+    for (const std::string& id : before) close_tab(id);
     show_editor(name);
     if (!window_of_tab(name, path)) {
         const auto open =
@@ -704,7 +760,7 @@ bool ProjectWindows::open_file(const std::string& name, const std::string& path)
 std::vector<std::pair<std::string, std::string>> ProjectWindows::new_files() const {
     std::vector<std::pair<std::string, std::string>> out;
     for (const auto& [id, f] : editors_)
-        if (f.editor && f.text && f.problem.empty() && f.editor->start && !kindProblems_.contains(id))
+        if (usable(f) && f.editor->start && claimed_.contains(id))
             out.emplace_back(id.substr(id.find('/') + 1), f.editor->name);
     return out;
 }
@@ -729,6 +785,8 @@ std::string ProjectWindows::create_file(const std::string& name, const std::stri
     if (found == editors_.end() || !found->second.editor || !found->second.editor->start)
         return "the editor " + name + " makes no new files: give it a `new` value";
     const EditorHead& head = *found->second.editor;
+    const auto mine = claimed_.find(found->first);
+    if (mine == claimed_.end()) return "another editor opens every file of " + name + ": choose it first";
     const stdfs::path root = fs::path_from_utf8(editor_.projectDir_);
     const stdfs::path into = fs::path_from_utf8(folder);
     if (into.is_absolute() || folder.find("..") != std::string::npos) return folder + " is not a folder of the project";
@@ -736,7 +794,7 @@ std::string ProjectWindows::create_file(const std::string& name, const std::stri
     std::error_code ec;
     for (int i = 1; i < 1000 && path.empty(); ++i) {
         const std::string stem = i == 1 ? name : name + "_" + std::to_string(i);
-        const std::string candidate = (folder.empty() ? std::string() : folder + "/") + stem + head.endings.front();
+        const std::string candidate = (folder.empty() ? std::string() : folder + "/") + stem + mine->second.front();
         if (!stdfs::exists(root / fs::path_from_utf8(candidate), ec)) path = candidate;
     }
     if (path.empty()) return "there is no free name left for a new file in " + folder;
@@ -838,7 +896,8 @@ CommandResult ProjectWindows::edit_command(Window& w, std::uint64_t step, const 
     if (ops == args.end() || !ops->is_array())
         return refuse("ctx.edit needs a path and a value, or a list of operations", "ctx.edit(\"/waves/0/count\", 3)");
     const std::string refused = tab.document.edit(
-        *ops, step, gesture != args.end() && gesture->is_string() ? gesture->get<std::string>() : std::string());
+        *ops, step, gesture != args.end() && gesture->is_string() ? gesture->get<std::string>() : std::string(),
+        nullptr, true);
     if (!refused.empty()) return refuse(refused, "Nothing of this edit was made.");
     note_unsaved();
     editor_.shell_->ui().invalidate();
@@ -1253,6 +1312,15 @@ void ProjectWindows::declare_file(const std::string& name, const std::string& fi
     }
     FileTab& tab = *w->tab;
     tab.inSight = true;
+    if (off(w->file) && !(tab.loaded && tab.document.dirty())) {
+        sentence(ui, "off", {"editor.project_file_editors.turnedOff"_k, Json{{"path", w->path}}});
+        toolui::ButtonProps on;
+        on.name = "editor.project_file_editors.turnOn"_k;
+        if (toolui::button(ui, "turnOn", on).clicked)
+            if (const toolui::Text why = set_off(w->file, false); !why.empty()) editor_.notify(why, 1);
+        editor_.at_track_node("turnOn:" + w->file, ui.child_id("turnOn"));
+        return;
+    }
     toolui::NodeDesc body;
     body.kind = "panel";
     body.role = toolui::Role::Group;
@@ -1431,6 +1499,23 @@ void ProjectWindows::declare_strips(Window& w) {
             ui.invalidate();
         }
     }
+    // Another editor claims an ending of this file: which opens it, and the others to take instead.
+    const auto& contested = contested_endings();
+    if (const auto f = editors_.find(w.file);
+        !contested.empty() && f != editors_.end() && f->second.editor) {  // else nothing is built
+        const std::string lowered = to_lower(w.tab->file);
+        for (const std::string& ending : f->second.editor->endings) {
+            const auto rivals = contested.find(ending);
+            if (rivals == contested.end() || !lowered.ends_with(ending)) continue;
+            const std::vector<std::string>& names = rivals->second;
+            std::string list;
+            for (const std::string& n : names) list += (list.empty() ? "" : ", ") + n + ".js";
+            const std::string used = winner("editors", ending, names);
+            declare_choice(
+                "editors", ending, names,
+                {"editor.project_file_editors.twoEditors"_k, Json{{"ending", ending}, {"list", list}, {"used", used}}});
+        }
+    }
     if (!w.problem.empty())
         sentence(ui, "editorProblem", toolui::Text::literal(w.path + ": " + w.problem));
     else if (!w.text)
@@ -1499,8 +1584,10 @@ void ProjectWindows::declare_fields(Window& w) {
 
     // What is selected is edited above the tree: its fields are declared before a press on another row changes it.
     const std::string selected = tab.selection.cursor;
+    if (!tab.tree) tab.tree = std::make_unique<DocumentTree>(tab.document);
     const DocumentTree::Node node = DocumentTree::node_of(selected);
-    const Json* value = selected.empty() || node.range ? nullptr : find_at(doc, node.pointer);
+    const Json* value =
+        selected.empty() || node.range ? nullptr : static_cast<const DocumentTree&>(*tab.tree).value_of(node.pointer);
     Json change;  // the operation the form asked for
     std::string gesture, next;
     bool moves = false;
@@ -1619,7 +1706,6 @@ void ProjectWindows::declare_fields(Window& w) {
         ui.edit_target({});
     }
 
-    if (!tab.tree) tab.tree = std::make_unique<DocumentTree>(tab.document);
     toolui::TreeProps tree;
     tree.name = toolui::Text("editor.project_file_editors.say.fields"_k);
     tree.model = tab.tree.get();

@@ -77,7 +77,8 @@ constexpr const char* kWindow = R"ts(
   }
 )ts";
 
-// The project's Inspector controls and actions (docs/EXTENDING_EDITOR.md): the same runtime, other exports and ctx.
+// The project's Inspector controls, actions, scene files and file editors (docs/EXTENDING_EDITOR.md): the same runtime,
+// other exports and ctx.
 constexpr const char* kExtensions = R"ts(
   /** What an Inspector control (tools/inspector/<name>.js) has beside a window's ctx. */
   export interface ControlCtx<S = any> extends Ctx<S> {
@@ -148,6 +149,158 @@ constexpr const char* kExtensions = R"ts(
     run(ctx: ActionCtx<S>): void | Promise<void>;
     on?: ((event: Event, ctx: ActionCtx<S>) => void | Promise<void>)
       | { [id: string]: (event: Event, ctx: ActionCtx<S>) => void | Promise<void> };
+  }
+)ts";
+
+constexpr const char* kSceneTypes = R"ts(
+  /** [x, y] or [x, y, z]. */
+  export type Point = number[];
+  export interface ShapeBase {
+    /** The entity whose space the numbers are in; without it, the primary one. */
+    of?: string;
+    /** "world" reads them as world coordinates. */
+    space?: "local" | "world";
+    /** A colour of the theme ("text", "ok", "danger"), "#rrggbb", "#rrggbbaa" or [r, g, b, a] from 0 to 1. */
+    color?: string | number[];
+    /** 1 to 8. */
+    width?: number;
+  }
+  /** What draw(ctx) of a scene file returns a list of. Angles are in degrees. */
+  export type Shape = ShapeBase &
+    (
+      | { kind: "line"; from: Point; to: Point }
+      | { kind: "polyline"; points: Point[]; closed?: boolean }
+      | { kind: "circle" | "disc"; at: Point; radius: number; normal?: Point }
+      | { kind: "arc"; at: Point; radius: number; from: number; to: number; normal?: Point }
+      | { kind: "rect"; at: Point; size: number[]; normal?: Point; fill?: string | number[] }
+      | { kind: "box"; at: Point; size: Point }
+      | { kind: "sphere"; at: Point; radius: number }
+      | { kind: "cone"; at: Point; direction: Point; angle: number; length: number }
+      | { kind: "text"; at: Point; text: string }
+      | { kind: "icon"; at: Point; icon: IconName; size?: number }
+      | {
+          kind: "handle"; id: string; at: Point;
+          axis?: "x" | "y" | "z" | Point; plane?: "xy" | "xz" | "yz" | Point; screen?: boolean;
+          shape?: "dot" | "square" | "diamond" | "arrow";
+          /** The handler of `on` that gets its drags; "move" without it. */
+          on?: string;
+          /** The point lands on the meshes under the pointer, in a 3D view. */
+          surface?: boolean;
+        }
+    );
+  export interface SceneEntity {
+    id: string;
+    name: string;
+    selected: boolean;
+    component: string;
+    position: number[];
+    values: { [field: string]: any };
+  }
+  /** What a handler of a handle gets. */
+  export interface Drag {
+    on: string;
+    id: string;
+    of: string | null;
+    point: number[];
+    local: number[];
+    delta: number[];
+    start: number[];
+    done: boolean;
+  }
+  /** One dab of a brush's stroke. */
+  export interface Dab {
+    point: number[];
+    normal: number[];
+    entity: string | null;
+    pressure: number;
+    buttons: string[];
+    modifiers: { shift: boolean; ctrl: boolean; alt: boolean };
+    /** On "tiles": [column, row]. */
+    cell?: [number, number];
+  }
+  export interface BrushSettings { radius: number; strength: number; falloff: number; spacing: number }
+  /** What a scene file (tools/scene/<name>.js) has beside a window's ctx. */
+  export interface SceneCtx<S = any> extends Ctx<S> {
+    /** Up to 200 entities the file is for, the primary one first. */
+    entities: SceneEntity[];
+    component: string;
+    values: { [field: string]: any };
+    mixed: string[];
+    ids: string[];
+    schema: { [key: string]: any };
+    /** The view is 2D. */
+    flat: boolean;
+    /** The game is running or paused. */
+    playing: boolean;
+    /** The brush as it is now; null for a file without one. */
+    brush: BrushSettings | null;
+    /** In on.stroke only. */
+    stroke?: { id: number; first: boolean; last: boolean };
+    /** Writes the field of every selected entity the file is for, or of the one `of` names. Only `on` writes. */
+    set(field: string, value: any, of?: { id?: string; component?: string }): void;
+  }
+  export interface SceneFile<S = any> {
+    /** What the menu and the brush's button say; none: the file's name. */
+    title?: Text;
+    /** A component, a script or a list of them: the file is at work while something it is for is selected. */
+    for?: string | string[];
+    /** It also draws for the entities that are not selected. */
+    always?: boolean;
+    brush?: {
+      radius?: number; strength?: number; falloff?: number; spacing?: number;
+      on?: "surface" | "plane" | "tiles" | Array<"surface" | "plane" | "tiles">;
+    };
+    capabilities?: Capability[];
+    state?: S;
+    open?(ctx: SceneCtx<S>): void | Promise<void>;
+    draw?(ctx: SceneCtx<S>): Shape[];
+    on?: {
+      stroke?(ctx: SceneCtx<S>, dabs: Dab[]): void | Promise<void>;
+      [handle: string]: ((drag: any, ctx: any) => void | Promise<void>) | undefined;
+    };
+  }
+)ts";
+
+constexpr const char* kEditorTypes = R"ts(
+  export interface FileKind {
+    /** One to four, such as ".recipe.json". */
+    endings: string[];
+    /** What one of its files is called. */
+    name: string;
+    /** Four letters at most. */
+    badge?: string;
+    icon?: IconName;
+  }
+  export interface EditOp { op: "add" | "replace" | "remove"; path: string; value?: any }
+  /** What a file editor (tools/editors/<name>.js) has beside a window's ctx. */
+  export interface EditorCtx<S = any, D = any> extends Ctx<S> {
+    /** The file as parsed (the whole text with format "text"), read only. */
+    readonly doc: D;
+    file: { path: string; name: string; readOnly: boolean };
+    /** The places that do not fit the schema. */
+    errors: Array<{ pointer: string; message: string; hint: string }>;
+    /** Sets what is at a JSON Pointer ("-" is the end of a list); without a value, removes it. Only `on` changes it. */
+    edit(path: string, value?: any, options?: { gesture?: string }): void;
+    edit(ops: EditOp[], options?: { gesture?: string }): void;
+    replace(value: D, options?: { gesture?: string }): void;
+  }
+  export interface FileEditor<S = any, D = any> {
+    title?: Text;
+    kind: FileKind;
+    /** What a new file holds; none: no New. */
+    new?: D;
+    format?: "json" | "text";
+    /** A JSON Schema of the project, from its folder. */
+    schema?: string;
+    /** None: read and state. Saving the file needs none. */
+    capabilities?: Capability[];
+    state?: S;
+    open?(ctx: EditorCtx<S, D>): void | Promise<void>;
+    /** Without it, the document is a tree of fields. */
+    view?(ctx: EditorCtx<S, D>): Node;
+    rows?: { [list: string]: (first: number, count: number, ctx: EditorCtx<S, D>) => Row[] | Promise<Row[]> };
+    on?: ((event: Event, ctx: EditorCtx<S, D>) => void | Promise<void>)
+      | { [node: string]: (event: Event, ctx: EditorCtx<S, D>) => void | Promise<void> };
   }
 }
 )ts";
@@ -269,6 +422,8 @@ std::string window_typings(const toolui::KindTable& table) {
     out += "  export type Node =" + nodes + ";\n";
     out += kWindow;
     out += kExtensions;
+    out += kSceneTypes;
+    out += kEditorTypes;
     return out;
 }
 

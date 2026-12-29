@@ -43,7 +43,10 @@
         "wasChangedOutsideAndYou": "{file} cambió por fuera y tienes cambios tuyos.",
         "wholeDocument": "(documento)",
         "writeItBack": "Volver a escribirlo"
-      }
+      },
+      "turnedOff": "{path} está apagado.",
+      "turnOn": "Encender",
+      "twoEditors": "Dos editores abren {ending} ({list}): se usa {used}.js."
     }
   }
 }

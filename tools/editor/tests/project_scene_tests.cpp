@@ -448,6 +448,33 @@ TEST_CASE("project scene: a drawing follows the selection and its values, and a 
     CHECK_FALSE(rig.item("/handle:reach").is_object());
 }
 
+TEST_CASE("project scene: draw(ctx) is told of a 2D view and of the running game") {
+    const char* const tells = R"js(export default {
+  title: "Tells",
+  for: "Light",
+  draw(ctx) {
+    return [{ kind: "text", of: ctx.ids[0], at: [0, 0, 0], text: (ctx.flat ? "flat" : "deep") + " " + (ctx.playing ? "playing" : "editing") }];
+  },
+};
+)js";
+    SceneRig rig(1, {{"tools/scene/tells.js", tells}}, true, kLamp);
+    rig.look_at_lamp();
+    rig.ed->select_ids({"lamp"}, "lamp");
+    rig.settle();
+    CHECK(rig.label("scene/tells") == "deep editing");
+    rig.ed->play_ = PlayState::Playing;  // the view is then the game's camera, which may be flat
+    rig.settle();
+    CHECK(rig.label("scene/tells").ends_with(" playing"));
+    rig.ed->play_ = PlayState::Edit;
+    rig.settle();
+    CHECK(rig.label("scene/tells") == "deep editing");
+    rig.ed->viewCam_.free = rig.ed->viewCam_.placed = true;
+    rig.ed->viewCam_.camera.yaw = rig.ed->viewCam_.camera.pitch = 0.0f;
+    rig.ed->viewCam_.camera.orthographic = true;  // straight down -z: 2D
+    rig.settle();
+    CHECK(rig.label("scene/tells") == "flat editing");
+}
+
 TEST_CASE("project scene: a handle is dragged, snaps as the move gizmo, is one step of Undo, and Esc puts back") {
     SceneRig rig(3, {{"tools/scene/reach.js", kReach}}, true, kLamp);
     rig.look_at_lamp();
@@ -922,7 +949,11 @@ export default {
 
 TEST_CASE("project scene: many brushes are one button, and the list of items is made only when it changes") {
     std::vector<std::pair<std::string, std::string>> files;
-    for (int i = 0; i < 6; ++i) files.push_back({"tools/scene/b" + std::to_string(i) + ".js", kRocks});
+    for (int i = 0; i < 6; ++i) {
+        std::string brush = kRocks;  // each its own title: two of one title are one (project_list_tests.cpp)
+        brush.replace(brush.find("\"Rocks\""), 7, "\"Rocks " + std::to_string(i) + "\"");
+        files.push_back({"tools/scene/b" + std::to_string(i) + ".js", brush});
+    }
     SceneRig rig(1, files, true, kLamp);
     rig.look_at_lamp();
     rig.ed->select_ids({"lamp"}, "lamp");

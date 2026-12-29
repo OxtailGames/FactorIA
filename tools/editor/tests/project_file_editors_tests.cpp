@@ -289,6 +289,47 @@ TEST_CASE("file editors: a kind of file of the project, a tab per file, edit, un
     CHECK(r.windows().dirty_tabs().size() == 1);
 }
 
+TEST_CASE("file editors: a number JavaScript does not hold is refused, and the document's own stay as they were") {
+    const Files files{{"tools/editors/tally.js", R"js(export default {
+  kind: { endings: [".tally.json"], name: "Tally" },
+  view() {
+    return { kind: "column", id: "root", children: ["rename", "nan", "endless", "large", "gone"].map(
+      (id) => ({ kind: "button", id, name: id })) };
+  },
+  on: {
+    rename(ev, ctx) { ctx.edit("/o", { ...ctx.doc.o, name: "b" }); },
+    nan(ev, ctx) { ctx.edit("/n", 0 / 0); },
+    endless(ev, ctx) { ctx.replace({ ...ctx.doc, o: { ...ctx.doc.o, list: [1, -Infinity] } }); },
+    large(ev, ctx) { ctx.edit("/n", 2 ** 60); },
+    gone(ev, ctx) { ctx.edit("/o/list", [ctx.doc.o.id]); },
+  },
+};
+)js"},
+                      {"a.tally.json", "{\n  \"n\": 1,\n  \"o\": {\n    \"id\": 9007199254740993,\n    "
+                                       "\"rate\": 1.0,\n    \"name\": \"a\"\n  }\n}\n"}};
+    Rig r(files);
+    REQUIRE(r.open("a.tally.json"));
+    r.click("/win/root/rename");
+    CHECK(r.doc_of("a.tally.json")["o"]["name"] == "b");
+    r.ed->save_focused_document();
+    r.settle();
+    const std::string saved = r.on_disk("a.tally.json");
+    CHECK(saved.find("\"id\": 9007199254740993") != std::string::npos);
+    CHECK(saved.find("\"rate\": 1.0") != std::string::npos);
+
+    for (const auto& [button, said] : std::vector<std::pair<std::string, std::string>>{
+             {"nan", "/n: NaN is not a JSON number"},
+             {"endless", "/o/list/1: -Infinity is not a JSON number"},
+             {"large", "/n: 1152921504606847000 is a whole number over 2^53"},
+             {"gone", "/o/list/0: 9007199254740992 is a whole number over 2^53"}}) {
+        INFO(button);
+        r.click("/win/root/" + button);
+        CHECK(r.said("/fault").find(said) != std::string::npos);
+        CHECK_FALSE(r.windows().has_unsaved("a.tally.json"));
+        r.click("/restart");
+    }
+}
+
 TEST_CASE("file editors: the file keeps its byte order mark and its line ends") {
     Files files = quests();
     const std::string windowsText = "\xEF\xBB\xBF{\r\n\t\"title\": \"Wolves\",\r\n\t\"steps\": []\r\n}\r\n";
@@ -343,6 +384,54 @@ TEST_CASE("file editors: closing a tab with changes asks, and each answer does w
     REQUIRE(r.open(kA));
     r.close_tab_of(kA);
     CHECK_FALSE(r.tab(kA));
+}
+
+TEST_CASE("file editors: choosing another editor leaves one tab for a file with changes, so no save undoes them") {
+    Files files = quests();
+    files.push_back({"tools/editors/zquest.js", kQuest});  // the second claimant of the same ending
+    Rig r(files);
+    REQUIRE(r.open(kA));
+    r.click("/win/root/rename");
+    REQUIRE(r.tab(kA));
+    CHECK(r.tab(kA)->name == "quest");
+
+    CHECK(r.windows().choose("editors", ".quest.json", "zquest"));
+    r.settle();
+    const auto tabs_of_a = [&r] {
+        int n = 0;
+        for (const toolui::Node& node : r.ui().nodes())
+            if (node.role == toolui::Role::Tab && std::string(node.name).find("a.quest.json") != std::string::npos) ++n;
+        return n;
+    };
+    r.ed->toasts_.clear();
+    REQUIRE(r.open(kA));
+    // The tab with the changes is the one shown, and the person is told why it is not the chosen editor's.
+    CHECK(tabs_of_a() == 1);
+    CHECK(r.tab(kA)->name == "quest");
+    CHECK(r.doc_of(kA)["title"] == "Wolves!");
+    REQUIRE_FALSE(r.ed->toasts_.empty());
+    CHECK(r.ed->english(r.ed->toasts_.back().text).find("unsaved changes") != std::string::npos);
+
+    // Saved and closed, the file opens with the chosen one.
+    r.close_tab_of(kA);
+    r.click("/buttons/save");
+    CHECK_FALSE(r.tab(kA));
+    CHECK(r.on_disk(kA).find("Wolves!") != std::string::npos);
+    REQUIRE(r.open(kA));
+    CHECK(tabs_of_a() == 1);
+    CHECK(r.tab(kA)->name == "zquest");
+
+    // A tab saved after the choice, and still open, gives way too.
+    r.click("/win/root/rename");
+    CHECK(r.windows().choose("editors", ".quest.json", "quest"));
+    r.settle();
+    CHECK(r.windows().save_focused());
+    r.settle();
+    CHECK(r.tab(kA)->name == "zquest");
+    REQUIRE(r.open(kA));
+    CHECK(tabs_of_a() == 1);
+    CHECK(r.tab(kA)->name == "quest");
+    CHECK(r.doc_of(kA)["title"] == "Wolves!!");
 }
 
 TEST_CASE("file editors: quitting with two files unsaved names both, and Save all writes both") {
@@ -448,6 +537,41 @@ TEST_CASE("file editors: the script loaded again loses nothing, and one that fai
     r.ed->save_focused_document();
     r.settle();
     CHECK(r.on_disk(kA).find("Wolves!") != std::string::npos);
+}
+
+TEST_CASE("file editors: the fields of an object of many follow the file when its members move") {
+    const auto text = [](int first) {
+        std::string out = "{";
+        for (int i = first; i < 150; ++i) out += std::format("{}\n  \"m{:03}\": {}", i == first ? "" : ",", i, i * 7);
+        return out + "\n}\n";
+    };
+    Files files = quests();
+    files[0].second = R"js(export default { kind: { endings: [".quest.json"], name: "Quest" } };
+)js";
+    files[2].second = text(0);
+    Rig r(files);
+    REQUIRE(r.open(kA));
+    const auto check_rows = [&r](int first) {
+        int rows = 0;
+        for (const toolui::Node& n : r.ui().nodes()) {
+            const std::string name(n.name);
+            const std::size_t at = name.find('m');
+            if (n.role != toolui::Role::TreeItem || at == std::string::npos || name.size() < at + 4) continue;
+            const int member = std::atoi(name.c_str() + at + 1);
+            CAPTURE(name);
+            CHECK(member == first + rows);
+            CHECK(name.find(std::to_string(member * 7), at + 4) != std::string::npos);
+            ++rows;
+        }
+        CHECK(rows > 5);
+    };
+    check_rows(0);
+    put(r.dir / "quests" / "a.quest.json", text(3));
+    r.reread();
+    check_rows(3);
+    put(r.dir / "quests" / "a.quest.json", text(0));
+    r.reread();
+    check_rows(0);
 }
 
 TEST_CASE("file editors: with no view the fields edit the document, with the mouse and then the keys") {

@@ -156,6 +156,7 @@ constexpr Rule kRules[] = {
     // A project's scene files (tools/scene): which are drawn is a preference in the user's folder.
     {"menu:project-drawings", nullptr},
     {"menu:project-drawings:*", nullptr, kAnywhere},
+    {"menu:project-drawings:use:**", nullptr, Capability::WriteProject},  // writes factoria.json, nothing else
     {"menu:project-drawings:allow:*",
      "allowing what a scene file of the project asks for is the person's: it runs with more than an agent gets only "
      "once a person has seen the file that asks for it"},
@@ -227,6 +228,8 @@ constexpr Rule kRules[] = {
     {"dev:phone:start", kProgram},
     {"toast:screenshot-reveal", kProgram},
     {"toasts:more", nullptr},  // the line of folded messages: it opens the log
+    // "Turn on" of a project's extension, in its window or its file's tab (ProjectWindows::why_not_turn_on).
+    {"turnOn:**", nullptr, kAnywhere},
     {"rep:*", nullptr},
     {"rep:run", "it starts a separate process: use play.auto"},
     {"rep:delete", kDelete},
@@ -353,6 +356,7 @@ constexpr Rule kRules[] = {
     {"img:reload", kDiscard},
     {"insp:ctx:apply", kReplace},  // writes the prefab's file at once, which insp:prefab:apply asks about first
     {"insp:hdrctx:apply", kReplace},
+    {"insp:hdrctx:project", nullptr, kAnywhere},  // turns on what was turned off (ProjectWindows::why_not_turn_on)
     {"insp:**", nullptr},
     {"insp:prefab:apply-yes", kReplace},
     {"joint:*", nullptr},
@@ -417,6 +421,13 @@ constexpr Rule kRules[] = {
     {"spl:*", nullptr},
     {"spl:delete", nullptr},
     {"sset:*", nullptr},
+    // Settings > Editor extensions. Turning one off or on writes the person's settings; choosing between two writes
+    // factoria.json, which the press itself checks.
+    {"xfiles:**", nullptr},
+    {"xfiles:open:**", kProgram},
+    {"xfiles:off:**", nullptr, kAnywhere},
+    {"xfiles:on:**", nullptr, kAnywhere},
+    {"action-use:*", nullptr},
     {"switch:*", nullptr},
     {"switch:discard", kDiscard},
     {"switch:save-setup", kAiSetup},

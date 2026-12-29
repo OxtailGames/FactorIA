@@ -1,0 +1,8 @@
+{
+  "editor": {
+    "project_list": {
+      "use": "Usar {name}",
+      "openFailed": "No se ha abierto el archivo: {why}"
+    }
+  }
+}

@@ -16,8 +16,11 @@ changed, renamed and removed while the editor is open, and none of them goes int
 `factoria call project.new_control '{"name": "surface", "for": "MeshRenderer"}'` writes a control that runs as it is
 (the Inspector's own editors of what `for` names, a component, `Component.field`, a script or a property of one), and
 `project.new_action '{"name": "snap"}'` an action (it moves the selected entities to whole units). `dryRun` returns the
-text without writing, and neither writes over a file. `factoria api --dts --project .` types both: `Control`,
-`ControlCtx`, `Action`, `ActionCtx` and `ActionWhen` of the module `factoria:window`, which the templates name.
+text without writing, and neither writes over a file. `project.new_scene '{"name": "reach", "for": "Light"}'` writes a
+drawing (with `brush: true` a brush) and `project.new_editor '{"name": "recipe", "ending": ".recipe.json"}'` a file
+editor. `factoria api --dts --project .` types the four: `Control`, `ControlCtx`, `Action`, `ActionCtx`, `ActionWhen`,
+`SceneFile`, `SceneCtx`, `Shape`, `Drag`, `Dab`, `FileEditor` and `EditorCtx` of the module `factoria:window`, which the
+templates name.
 
 ## A control
 
@@ -83,12 +86,7 @@ is ended at the editor's next frame, and at most eight are kept.
 **Show the plain fields**, in the component's menu, turns a control off for you (not for the project), and **Show the
 project's control** brings it back.
 
-Two files for the same target: the first by name is used and the component says so, with a button for each. The choice
-is kept with the project, in `factoria.json`:
-
-```json
-{ "editor": { "inspectorControls": { "MeshRenderer": "surface" } } }
-```
+Two files for the same target: see "The list, and two for one" below.
 
 ## An action
 
@@ -156,7 +154,7 @@ export default {
   `brush` and `capabilities` are read without running the file, so write them as literal values.
 - **`ctx.entities`** lists up to 200 entities the file is for, the primary one first, each with `id`, `name`, `selected`,
   `component`, `position` (world) and `values`. `ctx.values`, `ctx.mixed`, `ctx.component`, `ctx.schema` and `ctx.ids`
-  are those of a control, and `ctx.flat` says the view is 2D.
+  are those of a control, `ctx.flat` says the view is 2D and `ctx.playing` that the game is running or paused.
 - **`draw(ctx)`** returns a list of shapes. It is asked when the values, the selection or the file change (ten times a
   second at most while the game runs), never because the camera moved: the editor keeps the points and projects them
   itself, and a shape follows its entity. It writes nothing with `ctx.set`.
@@ -237,7 +235,8 @@ a stroke still asks for after the scene is read again (another one opened, a rel
 
 ### What the person sees
 
-**View > Project drawings** turns each file on and off, or all of them, for you (not for the project). A file that
+**View > Project drawings** turns each file on and off, or all of them, for you (not for the project). Of two files with
+one title, the one that is not used is listed with its name and the reason, with an entry that uses it instead. A file that
 throws or runs too long stops, with a line in the scene's hint and in the Log; a drag it held is let go. It starts
 again when it is saved, when you turn it off and on in that menu, or after nothing it is for has been selected for half
 a minute. In a project that is not trusted no scene file runs. Capabilities are those of a control, and a file that
@@ -275,7 +274,6 @@ export default {
       if (event.event === "change" || event.event === "commit") ctx.edit("/seconds", event.value);
     },
     add(event, ctx) {
-      // A widget's handler gets all its events: a double click is two presses and a "doubleClick".
       if (event.event === "press") ctx.edit("/parts/-", { item: "flour", count: 1 });
     },
   },
@@ -318,8 +316,14 @@ file as parsed, read only, and only `on` changes it:
   `ctx.edit(path)` removes it, and `ctx.edit([{ op, path, value }])` makes several `add`, `replace` or `remove` at once.
   All of them or none: one that cannot be made throws and says why.
 - `ctx.replace(value)` takes the whole new document and records what differs.
+- JavaScript has one kind of number. `ctx.edit` and `ctx.replace` refuse `NaN`, `Infinity` and a whole number over 2^53,
+  which it does not hold exactly (write a large id as text), and say where it is. Such a number that is already in the
+  file stays as it is when what you write has it at the same place, and so does the `.0` of a number that had one.
+  A list with two such numbers that JavaScript cannot tell apart is changed element by element, by path: written whole,
+  it is refused.
 - One event is one step of Undo; a drag, from its first `change` to its `commit`, is one. `ctx.edit(path, value,
-  { gesture: "move" })` joins the events that carry the same name while the pointer is down. A tab keeps 200 steps.
+  { gesture: "move" })` joins the events that carry the same name while the pointer is down. A tab keeps 200 steps and
+  64 MB of them: the oldest go first, the newest one stays however large it is.
 - `ctx.file` is `{ path, name, readOnly }` and `ctx.errors` the schema's `{ pointer, message, hint }`.
 
 `view`, `rows`, `on`, `state`, `open` and `capabilities` are those of a window (without `capabilities`: `read` and
@@ -336,13 +340,46 @@ edit the file. A file may have 16 MB and 128 levels, and 32 files may be open.
 
 Nothing of `tools/` goes into an exported game; the documents travel as any file of the project does.
 
+## The list, and two for one
+
+**Settings > Editor extensions** (under Project) lists every file of `tools/` that adds to the editor: its kind, what it
+is for, what it asks to do and its state (on, turned off, failed with the mistake, waiting for trust, waiting for
+**Allow**, replaced by another file). Each has **Open file**, **Reload** (it is read and run again) and **Turn off** or
+**Turn on**, which is for you, not for the project. `editor.extensions` returns the same to an agent.
+
+Two files can answer the same thing. One of them is used, by one rule for every kind: among those that are on, the one
+the project chose, or else the first by name.
+
+| Two | that share | say so |
+|---|---|---|
+| controls | a target (`MeshRenderer`, `MeshRenderer.color`, `scripts/a.js#speed`) | in the component's section |
+| actions | a title, offered at once in one menu | in that menu: **Two called "Polish": use b.js** |
+| drawings | a title | in **View > Project drawings** |
+| file editors | an ending | in the panel of a file of that ending |
+
+Two actions of one title conflict only in a menu that offers both (their `where`); their `when` is not looked at, since
+it is known only by running it. A file that is open with unsaved changes stays in the tab of the editor it has when
+another editor is chosen: save it or close the tab to open it with the chosen one.
+
+Each can also be chosen in Settings > Editor extensions. The choice is kept with the project, in `factoria.json`, under
+`editor.chosenExtensions`, by group (`inspector`, `actions`, `scene`, `editors`) and by what is shared:
+
+```json
+{ "editor": { "chosenExtensions": {
+  "inspector": { "MeshRenderer": "surface" },
+  "editors": { ".quest.json": "quest" } } } }
+```
+
 ## Agents
 
-`editor.ui.list` (panel `inspector`) shows what a control draws, with ids that stay the same; `editor.ui.press`, `set`
+`editor.extensions` returns every file with its state, and the pairs with which one is used. `editor.ui.list` (panel `inspector`) shows what a control draws, with ids that stay the same; `editor.ui.press`, `set`
 and `type` work on it with the agent's rights, and never cut a person's edit. An action is pressed by its name,
 `action:<file name>`, in an open menu: `editor.ui.press` with `{"id": "tree:<entity id>", "button": "menu"}` opens a
-row's. The buttons that choose between two files for one target are the person's: an agent writes
-`editor.inspectorControls` with its own commands.
+row's. An agent chooses between two files with the **Use** buttons of Settings > Editor extensions, or the action menu's
+entry: that writes `factoria.json`, so it needs `writeProject`. Turning a file off or on there is the person's own
+setting and needs `writeAnywhere`; **Open file** is the person's. Nothing turns on again what the person turned off
+without `writeAnywhere`: not **Turn on** in a window or a file's tab, **View > Project drawings** or **Show the
+project's control**. `editor.ui.list` says `needsCapability` on an entry this caller may not press.
 
 In the panel `viewport`, `editor.ui.list` shows the handles of the scene and the armed brush. `editor.ui.set` gives a
 handle a world point (an axis handle also takes the distance along its axis from its entity) and the brush the points of

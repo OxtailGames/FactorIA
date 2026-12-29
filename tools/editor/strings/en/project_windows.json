@@ -19,7 +19,9 @@
         "startAgain": "Start again",
         "stillWorking": "Still working...",
         "stop": "Stop",
-        "wasChangedSinceItIs": "{path} was changed since: it is left as it is."
+        "wasChangedSinceItIs": "{path} was changed since: it is left as it is.",
+        "isTurnedOff": "{path} is turned off.",
+        "turnOn": "Turn on"
       }
     }
   }

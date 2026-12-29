@@ -12,7 +12,6 @@
 #include "fa/core/strings.h"
 #include "fa/platform/app.h"
 #include "fa/scene/components.h"
-#include "fa/tooling/json_patch.h"
 #include "fa/tooling/window_typings.h"
 #include "fa/toolui/data.h"
 #include "fa/toolui/widgets/basic.h"
@@ -111,6 +110,11 @@ bool ProjectWindows::plain(const std::string& component) const {
 }
 
 void ProjectWindows::show_plain(const std::string& component, bool on) {
+    if (!on && plain(component))
+        if (const toolui::Text why = why_not_turn_on(); !why.empty()) {
+            editor_.notify(why, 1);
+            return;
+        }
     const Json& settings = editor_.shell_->store().settings();
     Json list = Json::array();
     if (const auto was = settings.find(kPlainSetting); was != settings.end() && was->is_array())
@@ -126,7 +130,7 @@ ProjectWindows::Candidates ProjectWindows::controls_of(ControlSurface& surface, 
     const std::string& type = block.type->name;
     std::optional<std::string> script;
     for (const auto& [id, file] : extensions_) {
-        if (file.kind != SourceKind::Control || !file.text || !file.problem.empty() || !file.extension) continue;
+        if (file.kind != SourceKind::Control || !usable(file)) continue;
         for (const ControlTarget& target : file.extension->targets) {
             std::string key;
             if (!target.is_script()) {
@@ -152,10 +156,12 @@ std::string ProjectWindows::control_menu(ControlSurface& surface, InspectorBlock
 
 ProjectWindows::Window& ProjectWindows::control_for(const std::string& component, const std::string& target,
                                                     bool script, const std::vector<const File*>& files) {
+    std::vector<std::string> names;
+    for (const File* f : files) names.push_back(stem_of(f->id));
+    const std::string used = winner("inspector", target, names);
     const File* pick = files.front();
-    if (const auto choice = chosen_.find(target); choice != chosen_.end())
-        for (const File* f : files)
-            if (stem_of(f->id) == choice->second) pick = f;
+    for (const File* f : files)
+        if (stem_of(f->id) == used) pick = f;
     const std::string id = pick->id + "@" + target;
     Window& w = windows_[id];
     if (!w.control) {
@@ -173,63 +179,6 @@ ProjectWindows::Window& ProjectWindows::control_for(const std::string& component
         apply(w, copy);
     }
     return w;
-}
-
-void ProjectWindows::declare_choice(const std::string& target, const std::vector<const File*>& files) {
-    if (files.size() < 2) return;
-    const auto choice = chosen_.find(target);
-    if (choice != chosen_.end() &&
-        std::any_of(files.begin(), files.end(), [&](const File* f) { return stem_of(f->id) == choice->second; }))
-        return;
-    toolui::Ui& ui = editor_.shell_->ui();
-    ui.keyed("two-" + flat(target));
-    std::string names;
-    for (const File* f : files) names += (names.empty() ? "" : ", ") + stem_of(f->id) + ".js";
-    toolui::LabelProps says;
-    says.text = toolui::Text("editor.project_controls.say.twoControlsForTheFirst"_k,
-                             Json{{"target", target}, {"names", names}});
-    says.wrap = true;
-    says.dim = true;
-    toolui::label(ui, "says", says);
-    toolui::Layout row;
-    row.direction = toolui::Direction::Row;
-    row.gap = toolui::Space::X4;
-    row.wrap = true;
-    ui.row("choose", row);
-    for (const File* f : files) {
-        const std::string name = stem_of(f->id);
-        toolui::ButtonProps use;
-        use.name = toolui::Text("editor.project_controls.say.use"_k, Json{{"name", name}});
-        if (toolui::button(ui, name, use).clicked) choose_control(target, name);
-    }
-    ui.close();
-    ui.close();
-}
-
-void ProjectWindows::choose_control(const std::string& target, const std::string& name) {
-    // It writes factoria.json: an agent needs the right to.
-    if (const std::optional<Actor> by = acting(); by && !by->caps.has(Capability::WriteProject)) {
-        editor_.notify("editor.project_controls.say.choosingBetweenTwoControlsWrites"_k, 2);
-        return;
-    }
-    const std::string path = fs::path_to_utf8(fs::path_from_utf8(editor_.projectDir_) / "factoria.json");
-    const auto failed = [&](const std::string& why) {
-        editor_.notify(toolui::Text("editor.project_controls.say.theChoiceWasNotSaved"_k, Json{{"why", why}}), 2);
-    };
-    const auto bytes = fs::read_bytes(path);
-    if (!bytes.ok()) return failed(bytes.error().message);
-    const std::string raw(bytes->begin(), bytes->end());
-    const bool bom = raw.starts_with("\xEF\xBB\xBF");
-    const auto patched =
-        patch_json_text(bom ? raw.substr(3) : raw, {{{"editor", "inspectorControls", target}, Json(name)}}, path);
-    if (!patched.ok()) return failed(patched.error().message);
-    const std::string out = (bom ? std::string("\xEF\xBB\xBF") : std::string()) + *patched;
-    if (const auto written = fs::write_bytes(path, out.data(), out.size()); !written.ok())
-        return failed(written.error().message);
-    chosen_[target] = name;
-    editor_.project_files_changed();
-    look_again();
-    editor_.shell_->ui().invalidate();
 }
 
 void ProjectWindows::control_context(ControlSurface& surface, InspectorBlock& block, Window& w) {
@@ -418,7 +367,17 @@ bool ProjectWindows::inspector_rows(ControlSurface& surface, InspectorBlock& blo
     const auto control = [&](const std::string& key) {
         const std::vector<const File*>& files = found.at(key);
         const bool isScript = !script.empty() && key.starts_with(script);
-        declare_choice(key, files);
+        if (files.size() > 1) {  // one file for it costs the section nothing
+            std::vector<std::string> names;
+            std::string list;
+            for (const File* f : files) {
+                names.push_back(stem_of(f->id));
+                list += (list.empty() ? "" : ", ") + stem_of(f->id) + ".js";
+            }
+            declare_choice("inspector", key, names,
+                           {"editor.project_controls.say.twoControlsForTheFirst"_k,
+                            Json{{"target", key}, {"names", list}}});
+        }
         return control_declare(surface, block, control_for(type, key, isScript, files), field);
     };
 
