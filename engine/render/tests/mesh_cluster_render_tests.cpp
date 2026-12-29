@@ -2554,6 +2554,23 @@ TEST_CASE("mesh clusters: virtual shadow pages are drawn from the cut, left alon
     CHECK(records->page_changes(sync, lens, 540, false, boxes));
     CHECK(records->page_changes(sync, lens, 540, false, boxes));
     CHECK(boxes.empty());
+    {
+        // A camera that trembles where the shadow's cut changes fineness redraws the pages once, not in every frame.
+        render::GpuPageSync trembling = sync;
+        render::GpuRayLens at = lens;
+        for (int i = 0; i < 4000 && boxes.empty(); ++i) {
+            at.position.z += 0.05f;
+            records->page_changes(trembling, at, 540, false, boxes);
+        }
+        REQUIRE_FALSE(boxes.empty());
+        const float there = at.position.z;
+        for (int i = 0; i < 12; ++i) {
+            if (i == 4) boxes.clear();  // the other instance has crossed too by now
+            at.position.z = there - (i % 2 ? 0.0f : 0.05f);
+            records->page_changes(trembling, at, 540, false, boxes);
+        }
+        CHECK(boxes.empty());
+    }
     const int resident = g.renderer.stats().clusterResidentPages;
     w.get<Transform>(cam)->position = {-1.5f, 0.4f, 2.4f};
     served(g, w);
@@ -2572,4 +2589,51 @@ TEST_CASE("mesh clusters: virtual shadow pages are drawn from the cut, left alon
     boxes.clear();
     CHECK(records->page_changes(sync, nearer, 540, false, boxes));
     CHECK(boxes.empty());
+}
+
+TEST_CASE("mesh clusters: a camera that stops drawing after its shadow pages asks for no more frames") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g) || !g.renderer.supports("virtualShadows")) return;
+    const ClustersOff restore;
+    g.renderer.clear_asset_cache();
+    const std::string mesh = write_model("mc_left", Shape{});
+    World w;
+    add_camera(w, {0, 1, 6});
+    add_sun(w, {-50, 30, 0});
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 40;
+    add_mesh(w, "plane", {0, -1.2f, 0}, 40.0f);
+    const Entity model = add_mesh(w, mesh, {0, 0, 0});
+    const Entity other = make(w, "other", {8, 1, 6});
+    auto& second = w.add<Camera>(other);
+    second.projection = Projection::Perspective;
+    second.primary = false;
+    const Entity shown = make(w, "view", {170, 10, 0});
+    auto& view = w.add<CameraView>(shown);
+    view.camera = "other";
+    view.size = {140, 90};
+    view.pivot = {0, 1};
+    g.renderer.set_gpu_driven(true);
+    g.renderer.set_mesh_clusters(true, 1.0f);
+    // True once a loop that draws on demand would stop.
+    const auto rests = [&] {
+        for (int i = 0; i < 600; ++i) {
+            g.render(w);
+            if (!g.renderer.clusters_loading() && !g.renderer.cluster_streaming_pending()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return false;
+    };
+    settle(g, w);
+    REQUIRE(rests());
+    REQUIRE(g.renderer.stats().clusterInstances > 0);
+
+    // Both cameras draw pages of the model that moved, and then only one goes on.
+    w.get<Transform>(model)->position.y += 0.4f;
+    g.render(w);
+    CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+    w.destroy(shown);
+    w.flush();
+    CHECK(rests());
 }

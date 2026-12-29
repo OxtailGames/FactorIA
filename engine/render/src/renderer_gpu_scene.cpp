@@ -287,10 +287,18 @@ bool GpuScene::clusters_pending(std::uint64_t frameSerial) const {
     const Gpu_& g = *buffers_;
     // A renderer that stopped drawing the scene has nothing a frame would move on.
     const bool drawing = clustersOn_ && !clustersFailed_ && g.clusters.drawn() && clusterFrame_ + 4 >= frameSerial;
+    // A camera takes what its pages asked for when it draws: one that stopped drawing never does.
+    const auto camera_draws = [&](const Job& pages) {
+        const std::string_view of = std::string_view(pages.name).substr(0, pages.name.rfind('/'));
+        return std::any_of(g.jobs.begin(), g.jobs.end(), [&](const std::unique_ptr<Job>& j) {
+            return j->name == of && j->used + 4 >= clusterFrame_;
+        });
+    };
     const bool pending =
         drawing && (g.clusters.busy() ||
-                    (clustered_ && std::any_of(g.jobs.begin(), g.jobs.end(), [this](const std::unique_ptr<Job>& j) {
-                         if (j->pages) return j->passes.wants_due();  // a still picture draws no page
+                    (clustered_ && std::any_of(g.jobs.begin(), g.jobs.end(), [&](const std::unique_ptr<Job>& j) {
+                         // A still picture draws no page.
+                         if (j->pages) return j->passes.wants_due() && camera_draws(*j);
                          return j->used == clusterFrame_ && !j->cuts.empty() && j->passes.unread();
                      })));
     // A loop that hears "no" stops: the frames of a camera that moved for long are not held against its next change.
@@ -2115,16 +2123,24 @@ bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, int pixel
     } else {
         boxes.insert(boxes.end(), log_.begin() + std::ptrdiff_t((sync.cursor - logBase_) * 2), log_.end());
     }
-    // What the log does not say: the clusters the shadows are drawn from, and the levels the camera picks.
+    // What the log does not say: the clusters and textures the shadows are drawn from, and the levels the camera picks.
     std::vector<char> arrived(variants_.size(), 0);
     bool any = false, pickable = false;
     sync.models.resize(variants_.size());
     for (std::size_t i = 0; i < variants_.size(); ++i) {
         const Variant& v = variants_[i];
         GpuPageSync::Model now{};
-        if (v.live) now = {v.serial, v.clusters ? v.clusters->serial : 0, v.clusters ? v.clusters->loads : 0};
+        if (v.live) {
+            now = {v.serial, v.clusters ? v.clusters->serial : 0, v.clusters ? v.clusters->loads : 0};
+            // By variant, not by record: there are few of them.
+            now.views = v.tex ? v.tex->view.id : 0u;
+            for (std::uint32_t k = 0; k < v.levels; ++k)
+                for (const SubMesh& p : v.mesh[k]->parts)
+                    now.views = mix(now.views, p.texture ? p.texture->view.id : 0u);
+        }
         GpuPageSync::Model& was = sync.models[i];
-        if (!fresh && was.variant == now.variant && (was.serial != now.serial || was.loads != now.loads))
+        if (!fresh && was.variant == now.variant &&
+            (was.serial != now.serial || was.loads != now.loads || was.views != now.views))
             arrived[i] = 1, any = true;
         was = now;
         pickable = pickable || (v.live && (v.levels > 1 || v.clusters));
@@ -2152,7 +2168,10 @@ bool GpuScene::page_changes(GpuPageSync& sync, const GpuRayLens& lens, int pixel
                                        std::clamp(p.z, slot.lo.z, slot.hi.z)};
                     const float pixel =
                         lod_view_height(lens.view, length(p - closest)) / float(std::max(pixelHeight, 1));
-                    level = int(std::floor(std::log2(std::clamp(pixel, 1.0e-6f, 1.0e9f))));
+                    const float fine = std::log2(std::clamp(pixel, 1.0e-6f, 1.0e9f));
+                    level = int(std::floor(fine));
+                    // Kept a quarter past its range: a camera that trembles on the boundary redraws nothing.
+                    if (same && fine > float(was.level) - 0.25f && fine < float(was.level) + 1.25f) level = was.level;
                 } else if (v.levels > 1) {
                     level = int(level_of(v, slot.model, lens, same ? std::uint32_t(was.level) : 0u));
                 }

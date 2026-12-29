@@ -142,8 +142,9 @@ struct GpuPageSync {
     struct Model {
         std::uint32_t variant = 0;
         std::uint64_t serial = 0, loads = 0;
+        std::size_t views = 0;  // of its textures: streaming swaps them in place, and a cutout's shadow is their alpha
     };
-    std::vector<Model> models;  // by variant: the clusters its shadow is drawn from
+    std::vector<Model> models;  // by variant: what its shadow is drawn from
 };
 
 // What the vertex stage of a draw of mesh clusters reads (mesh_cluster.glsl); it has no vertex buffers.

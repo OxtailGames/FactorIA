@@ -1884,6 +1884,7 @@ render::PvCounters RendererTestAccess::probe_volume_counters(const Renderer& r) 
 render::AssetVirtual* RendererTestAccess::virtual_textures(Renderer& r) {
     return r.impl_ && r.impl_->assets ? &r.impl_->assets->virtual_textures() : nullptr;
 }
+render::Assets* RendererTestAccess::assets(Renderer& r) { return r.impl_ ? r.impl_->assets.get() : nullptr; }
 bool RendererTestAccess::eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward) {
     if (!r.impl_ || !r.impl_->stereoFrame || eye < 0 || eye > 1) return false;
     const CameraInfo& c = r.impl_->stereoFrame->eyes[std::size_t(eye)];

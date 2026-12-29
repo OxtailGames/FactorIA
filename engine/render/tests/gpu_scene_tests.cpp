@@ -10,8 +10,10 @@
 #include <functional>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "fa/core/image.h"
 #include "fa/core/jobs.h"
 #include "fa/core/log.h"
 #include "fa/core/reflect.h"
@@ -1862,4 +1864,57 @@ TEST_CASE("gpu scene: virtual shadow maps draw the records, and redraw only the 
         away.push_back(paged(g, w, driven2));
     }
     check_same(away[0], away[1]);
+}
+
+TEST_CASE("gpu scene: a texture swapped in place redraws the shadow pages of the records that wear it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    // What streaming does with a finer mip level: the same TextureAsset, another view with another alpha.
+    Image image;
+    image.width = image.height = 64;
+    image.rgba.assign(64 * 64 * 4, 255);
+    REQUIRE(save_png(image, "assets/swap_full.png").ok());
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x)
+            if ((x / 16 + y / 16) % 2) image.set_pixel(x, y, Color{1, 1, 1, 0});
+    REQUIRE(save_png(image, "assets/swap_holes.png").ok());
+    World w;
+    const Entity cam = make(w, "cam", {0, 6, 12});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    w.get<Transform>(cam)->rotation = {-28, 0, 0};
+    w.settings().ambientLight = Color{0.15f, 0.15f, 0.18f, 1};
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 40;
+    const Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-60, -35, 0};
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.castShadows = true;
+    add_mesh(w, "plane", {0, -0.5f, 0}, Color::hex(0xb0b0b0), 40.0f);
+    const Entity card = add_mesh(w, "cube", {0, 2.0f, 0}, Color::white(), 3.0f);
+    w.get<Transform>(card)->scale.y = 0.05f;
+    w.get<MeshRenderer>(card)->texture = "assets/swap_holes.png";
+    w.get<MeshRenderer>(card)->cutoutShadow = CutoutShadow::Hard;
+    if (!supported(g, w) || !g.renderer.supports("virtualShadows")) return;
+    const DrivenOff off;
+
+    const Image before = paged(g, w, true);
+    REQUIRE(g.renderer.stats().gpuInstances > 0);
+    render::Assets* assets = RendererTestAccess::assets(g.renderer);
+    render::TextureAsset* worn = assets->streamed_texture("assets/swap_holes.png");
+    render::TextureAsset* other = assets->texture("assets/swap_full.png");
+    const auto swap = [&] {
+        std::swap(worn->image, other->image);
+        std::swap(worn->view, other->view);
+    };
+    swap();
+    g.render(w);
+    CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+    const Image kept = paged(g, w, true);
+    CHECK(diff_images(before, kept, 0.0f).maxError > 0.0);
+    w.bump_scene_generation();
+    check_same(paged(g, w, true), kept);
+    swap();
+    g.renderer.clear_asset_cache();
 }

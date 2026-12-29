@@ -41,6 +41,7 @@ class VisibilityBuffer;
 class Ssgi;
 class SoftRays;
 class AssetVirtual;
+class Assets;
 namespace soft {
 class ClipWorld;
 }
@@ -117,6 +118,7 @@ struct RendererTestAccess {
     static render::PvCounters probe_volume_counters(const Renderer& r);
     // M128.2: the virtual textures of the asset cache; null before init.
     static render::AssetVirtual* virtual_textures(Renderer& r);
+    static render::Assets* assets(Renderer& r);  // the asset cache; null before init
     // M126.2c: makes the frames behave as on a GPU that cannot capture probes (mode realtime).
     static void deny_probe_captures(Renderer& r, bool deny);
     static gpu::Device* device(Renderer& r);  // null before init
