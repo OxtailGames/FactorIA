@@ -3,7 +3,14 @@
 // Undo, Save and the "changed outside" question are the editor's. The head (title, kind, new, schema, capabilities) is
 // read without running the file.
 
-const field = (id, name, value, min, max, unit) => ({ kind: "numberField", id, name, props: { value, min, max, step: 1, unit } });
+// A row: what the number is, then the number. `name` is what a screen reader and an agent call the field.
+const field = (id, name, value, min, max, unit) => ({
+  kind: "row", id: `${id}Row`, props: { gap: 8, align: "center" },
+  children: [
+    { kind: "text", id: `${id}Label`, props: { text: name, width: 130 } },
+    { kind: "numberField", id, name, props: { value, min, max, step: 1, unit } },
+  ],
+});
 
 // A number typed or dragged: `change` while it moves, `commit` once at the end.
 const edits = (path) => (event, ctx) => {

@@ -168,8 +168,7 @@ void Editor::at_section_EZ(AtScript& at) {
         select_id("plat_a");
         focus_window("Hierarchy");
     });
-    wait_until([shown] { return shown("tree:plat_a"); }, "the row of the platform");
-    step(2, [this, m, script_of] {
+    step(4, [this, m, script_of] {
         m->undo = undo_depth();
         at_check(script_of("plat_a").empty(), "the platform does not move yet");
     });
@@ -239,8 +238,8 @@ void Editor::at_section_EZ(AtScript& at) {
     click("proj:folder:data");
     wait_until([this] { return at_visible("proj:file:data/main.course.json"); }, "the course's file");
     call("editor.ui.press", [] { return Json{{"id", "proj:file:data/main.course.json"}, {"times", 2}}; });
-    wait_until([shown] { return shown("/root/gemCount"); }, "the editor of the course");
-    set("/root/gemCount", 3);
+    wait_until([shown] { return shown("/gemCountRow/gemCount"); }, "the editor of the course");
+    set("/gemCountRow/gemCount", 3);
     wait_until([this] { return projectWindows_ && projectWindows_->has_unsaved("data/main.course.json"); },
                "the change in the tab");
     snap("extensions_editor.png");

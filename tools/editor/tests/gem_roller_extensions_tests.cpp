@@ -220,11 +220,25 @@ TEST_CASE("gem-roller: every editor extension of the example does its job") {
     const std::string course = "data/main.course.json";
     REQUIRE(rig.ed->open_project_file(course, file_type_of(*file_kinds(), course)));
     rig.settle();
-    rig.set("/root/gemCount", 3);
+    rig.set("/gemCountRow/gemCount", 3);
     CHECK(rig.host().has_unsaved(course));
     rig.press("/doc/bar/save");
     CHECK_FALSE(rig.host().has_unsaved(course));
     const Result<std::string> text = fs::read_text(fs::path_to_utf8(rig.dir / "data" / "main.course.json"));
     REQUIRE(text.ok());
     CHECK(Json::parse(text.value()).at("gems").at("count") == 3);
+
+    // Play: the game scatters what the file now asks for, besides the painted gems.
+    rig.ed->play();
+    rig.ed->engine_->step(2);
+    int scattered = 0;
+    World& world = rig.ed->engine_->world();
+    for (const Entity e : world.entities()) {
+        const std::vector<std::string>& tags = world.info(e).tags;
+        if (std::find(tags.begin(), tags.end(), "gem") != tags.end() &&
+            std::find(tags.begin(), tags.end(), "bonus") == tags.end())
+            ++scattered;
+    }
+    CHECK(scattered == 3);
+    rig.ed->stop();
 }

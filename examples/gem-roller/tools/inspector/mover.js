@@ -31,6 +31,15 @@ function along(ctx, axis) {
   ctx.set("amplitude", moved);
 }
 
+// A row: what the slider is, then the slider with the rest of the width. `name` is what a screen reader calls it.
+const slider = (id, name, props) => ({
+  kind: "row", id: `${id}Row`, props: { gap: 8, align: "center" },
+  children: [
+    { kind: "text", id: `${id}Label`, props: { text: name, width: 96 } },
+    { kind: "slider", id, name, props: { ...props, grow: 1 } },
+  ],
+});
+
 /** @type {import("factoria:window").Control} */
 export default {
   for: "scripts/mover.js",
@@ -46,14 +55,10 @@ export default {
       id: "root",
       props: { gap: 8 },
       children: [
-        {
-          kind: "slider", id: "travel", name: "Travel each way",
-          props: { value: travel, min: 0, max: 12, step: 0.1, unit: "m", mixed },
-        },
-        {
-          kind: "slider", id: "trip", name: "Round trip",
-          props: { value: round((2 * Math.PI) / Math.max(speed, 0.01)), min: 2, max: 30, step: 0.1, unit: "s", mixed: ctx.mixed.includes("speed") },
-        },
+        slider("travel", "Travel each way", { value: travel, min: 0, max: 12, step: 0.1, unit: "m", mixed }),
+        slider("trip", "Round trip", {
+          value: round((2 * Math.PI) / Math.max(speed, 0.01)), min: 2, max: 30, step: 0.1, unit: "s", mixed: ctx.mixed.includes("speed"),
+        }),
         {
           kind: "row", id: "axes", props: { gap: 4 },
           children: AXES.map((name, i) => ({

@@ -2457,6 +2457,9 @@ void Editor::play() {
     release_scene_gestures();
     (void)finish_aside_writes();  // the game reads what was typed
     if (play_ == PlayState::Edit) {
+        // As any scene load does: the game starts with the scripts and data modules that are on disk, not those the edit
+        // view imported earlier.
+        engine_->scripts().refresh_modules();
         sync_scene_path();  // a scene the edit view has just loaded is the one the game starts from, and Stop returns to
         give_up_scene_drags();  // before the snapshot: a drag in the middle is not what Play starts from
         fx_preview_stop();
