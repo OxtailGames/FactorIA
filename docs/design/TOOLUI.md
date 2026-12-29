@@ -471,8 +471,9 @@ A panel the toolkit draws declares its body itself (`Shell::set_panel_body`) and
   and the scene says so in a note.
 - **Input** (`SceneInput`, `scene_input.h`): picking, the selection rectangle, gizmos, brushes and the free camera read
   the toolkit's events that reach the panels' side. A press and release within one frame are two frames to them.
-  Escape, the window losing the keyboard, a dialog opening and Play starting give a drag or a stroke up, leaving the
-  scene as before it. An ImGui window without a picture still lies over the scene, for hover and keyboard focus, files
+  Escape, the window losing the keyboard, a dialog opening and Play starting give a drag up, leaving the scene as
+  before it; a brush stroke on the terrain, foliage, tilemap or world map that Play interrupts ends there and is kept,
+  as one undo step. An ImGui window without a picture still lies over the scene, for hover and keyboard focus, files
   dropped on it and the AI's comparison; it goes with ImGui.
 - **The hint and the menu** (`scene_hints.cpp`) are the toolkit's. The hint follows the pointer after it has rested.
   A right click without a drag, Shift+F10 or the menu key open the menu of the surface there ("Play from here").

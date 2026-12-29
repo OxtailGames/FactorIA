@@ -2130,10 +2130,10 @@ public:
     // What the scene's node shows (the shell holds it too), and what writes it each frame.
     std::shared_ptr<toolui::Canvas> sceneCanvas_ = std::make_shared<toolui::Canvas>();
     SceneOverlay overlay_;
-    SceneWorldLayer worldLayer_;  // the outlines of the whole world's colliders, kept between frames
-    std::vector<Entity> dragScratch_;
-    SceneInput sceneInput_;      // what the tools of the scene read of the pointer and the keyboard
-    void give_up_scene_drags();  // every drag and stroke over the scene, leaving the scene as before it
+    SceneWorldLayer worldLayer_;       // the outlines of the whole world's colliders, kept between frames
+    std::vector<Entity> dragScratch_;  // what the gizmo drag moves, of this frame
+    SceneInput sceneInput_;            // what the tools of the scene read of the pointer and the keyboard
+    void give_up_scene_drags();        // Play: the drags of objects over the scene are undone before its snapshot
     // The hint of what is under the pointer on the scene (scene_hints.cpp): a tool says its own in `sceneTipSays_`.
     struct SceneTip {
         std::string text;
@@ -2145,9 +2145,7 @@ public:
     std::vector<toolui::menus::Item> sceneMenuItems_;  // of the scene's menu as last declared
     void update_scene_tooltip();
     void declare_scene_popups();  // the hint and the scene's menu, declared with the toolbar over the scene
-    bool sceneDialog_ = false,
-         scenePlaying_ =
-             false;  // as of the last frame: opening one gives a drag up  // what the gizmo drag moves, of this frame
+    bool sceneDialog_ = false, scenePlaying_ = false;  // as of the last frame: opening either gives a drag up
     void ai_change_marks_follow(const struct ChangeMarkStep& step, bool forward);
     bool ai_has_unsaved_file(const std::string& rel);  // the editor holds unsaved changes of that project file
     void ai_sync_chats();        // the chat tabs belong to the open project: switch when it changed

@@ -355,11 +355,9 @@ void Editor::give_up_scene_drags() {
     spline_end_drag(true);
     soft_tool_end_drag(true);
     if (bone_.gesture.active) bone_end_gesture(true);
+    // The strokes of the terrain, foliage, tilemap and world map brushes are not here: Play ends them and keeps what
+    // they painted, as one undo step (their tools see play_ change).
     voxel_tool_cancel();
-    tilemap_stroke_cancel();
-    foliage_stroke_cancel();
-    terrain_stroke_cancel();
-    worldmap_stroke_cancel();
     if (level_.gesture.holdsButton) level_tool_cancel();
     model_paint_tool().cancel();
     modeler_.paintArmed = false;

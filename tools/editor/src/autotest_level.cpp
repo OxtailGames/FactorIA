@@ -762,11 +762,9 @@ void Editor::at_section_L5(AtScript& at) {
         atMouse_ = Vec2{vpImageMin_.x + vpImageSize_.x * 0.5f, vpImageMin_.y + vpImageSize_.y * 0.5f};
         inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, atMouse_);
     });
-    wait_until([this] { return sceneTip_.shown; });
-    step(2, [this] {
-        at_check(!shell_->ui().find(toolui::Role::Tooltip, "").empty(), "the hint of the scene is shown");
-        inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, atMouse_, 1);
-    });
+    // Shown, and in the toolkit's tree (the frame after).
+    wait_until([this] { return sceneTip_.shown && !shell_->ui().find(toolui::Role::Tooltip, "").empty(); });
+    step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, atMouse_, 1); });
     step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, atMouse_, 1); });
     wait_until([this] { return at_visible("menu:play-from-here"); });
     step(1, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ESCAPE); });
