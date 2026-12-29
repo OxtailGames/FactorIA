@@ -366,22 +366,54 @@ void GpuScene::touch(std::uint32_t s) {
     dirty_.push_back(s);
 }
 
+void GpuScene::drop_variant(std::uint32_t index) {
+    Variant& v = variants_[index];
+    auto [a, b] = variantByHash_.equal_range(v.hash);
+    for (auto it = a; it != b; ++it)
+        if (it->second == index) {
+            variantByHash_.erase(it);
+            break;
+        }
+    v = {};
+}
+
+void GpuScene::lift(std::uint32_t s) {
+    slots_[s].lifted = true;
+    slots_[s].seen = build_;
+    lifted_.push_back(s);
+    ++rejudged_;
+}
+
+const std::vector<GpuHistory>& GpuScene::hand_over() {
+    left_.clear();
+    for (const Slot& slot : slots_)
+        if (!slot.entity.is_null()) left_.push_back({slot.entity, slot.prev, slot.committed, postSerial_});
+    return left_;
+}
+
+void GpuScene::inherit(Entity e, const Mat4& last) {
+    if (e.index >= slotOf_.size()) return;
+    const std::uint32_t s = slotOf_[e.index];
+    if (s == kNone || slots_[s].entity != e) return;
+    // The frame's history step has not run yet: it moves the record on from where the mesh was.
+    Slot& slot = slots_[s];
+    slot.prev = slot.committed = last;
+    if (!slot.changed) {
+        slot.changed = true;
+        changed_.push_back(s);
+    }
+    touch(s);
+}
+
 void GpuScene::release(std::uint32_t s) {
     Slot& slot = slots_[s];
     if (slot.entity.is_null()) return;
     Variant& v = variants_[slot.variant];
-    if (--v.users[slot.mirrored ? 1 : 0] == 0 && v.users[slot.mirrored ? 0 : 1] == 0) {
-        auto [a, b] = variantByHash_.equal_range(v.hash);
-        for (auto it = a; it != b; ++it)
-            if (it->second == slot.variant) {
-                variantByHash_.erase(it);
-                break;
-            }
-        v = {};
-    }
+    if (--v.users[slot.mirrored ? 1 : 0] == 0 && v.users[slot.mirrored ? 0 : 1] == 0) drop_variant(slot.variant);
     if (slot.entity.index < slotOf_.size() && slotOf_[slot.entity.index] == s) slotOf_[slot.entity.index] = kNone;
     slot.entity = kNullEntity;
     slot.mr = nullptr;
+    slot.lifted = false;
     free_.push_back(s);
     --live_;
     touch(s);
@@ -414,17 +446,27 @@ const char* gpu_stay_name(GpuStay why) {
 
 namespace {
 
-// Every change of what the records were judged by: they are judged again.
+// FNV-1a.
+void hash_bytes(std::uint64_t& h, const void* data, std::size_t bytes) {
+    const auto* p = static_cast<const unsigned char*>(data);
+    for (std::size_t i = 0; i < bytes; ++i) h = (h ^ p[i]) * 1099511628211ull;
+}
+
+// Every change of what the records were judged by: they are all judged again.
 std::uint64_t needs_key(const GpuNeeds& needs) {
     std::uint64_t h = 1469598103934665603ull;
-    const auto add = [&h](const void* data, std::size_t bytes) {
-        const auto* p = static_cast<const unsigned char*>(data);
-        for (std::size_t i = 0; i < bytes; ++i) h = (h ^ p[i]) * 1099511628211ull;
-    };
+    const auto add = [&h](const void* data, std::size_t bytes) { hash_bytes(h, data, bytes); };
     add(&needs.lightmaps, sizeof(needs.lightmaps));
     add(&needs.bakedProbes, sizeof(needs.bakedProbes));
     add(&needs.volumesOnGpu, sizeof(needs.volumesOnGpu));
     add(needs.maskKey.data(), needs.maskKey.size());
+    return h;
+}
+
+// Every change of the reflection probes a mesh picks from: the records pick again.
+std::uint64_t probes_key(const GpuNeeds& needs) {
+    std::uint64_t h = 1469598103934665603ull;
+    const auto add = [&h](const void* data, std::size_t bytes) { hash_bytes(h, data, bytes); };
     if (!needs.probeVolumes) return h;
     for (const ProbeVolume& v : *needs.probeVolumes) {
         add(&v.id, sizeof(v.id));
@@ -460,14 +502,22 @@ void GpuScene::begin_build(Gpu& gpu, Assets& assets, bool linear, GpuNeeds needs
     const bool stale = generation != assetGeneration_ || linear != linear_;
     assetGeneration_ = generation;
     linear_ = linear;
-    if (stale && live_) forget(gpu);
+    lifted_.clear();
+    left_.clear();
+    joined_.clear();
+    if (stale && live_) {
+        hand_over();  // the meshes are the same entities: their history goes on, through the CPU path's
+        forget(gpu);
+    }
     if (stale) paged_.clear();
-    // A probe that moved or was captured, other tags, another lightmap set: the meshes are judged and take their probes
-    // again.
-    const std::uint64_t key = needs_key(needs_);
-    if (key != needsKey_ && live_)
-        for (std::uint32_t s = 0; s < slots_.size(); ++s) release(s);
+    // Other tags, another lightmap set, probes baked: every record is judged again. A reflection probe that moved or was
+    // captured: each record picks again, and only one whose pick changed is judged.
+    const std::uint64_t key = needs_key(needs_), probes = probes_key(needs_);
+    rejudgeAll_ = key != needsKey_;
+    repick_ = probes != probesKey_;
     needsKey_ = key;
+    probesKey_ = probes;
+    rejudged_ = 0;
     buffers_->device = &gpu.device();
     buffers_->owner = &gpu;
     for (Variant& v : variants_) {
@@ -489,8 +539,8 @@ bool GpuScene::take(Entity e, const MeshRenderer& mr) {
     const std::uint32_t s = slotOf_[e.index];
     if (s == kNone || slots_[s].entity != e) return false;
     Slot& slot = slots_[s];
-    if (!variants_[slot.variant].live) {
-        release(s);
+    if (!variants_[slot.variant].live) {  // an asset of it changed
+        lift(s);
         return false;
     }
     slot.mr = &mr;
@@ -524,17 +574,18 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
     // Comparing a record is a few tens of nanoseconds: chunks well above the gather's keep the jobs' own cost out of sight.
     const rjobs::Split split = rjobs::split(held_.size(), kMeshGrain * 8, kParallelMeshes * 4);
     rjobs::run("render.gpu_scene", split, [&](const jobs::Chunk& c) {
+        // CameraMask::draws remembers what it found, so each chunk asks copies of its own.
+        const std::vector<CameraMask> masks = needs_.captureMasks;
         for (std::size_t i = c.begin; i < c.end; ++i) {
             const Slot& slot = slots_[held_[i]];
             if (!world.active_in_hierarchy(slot.entity) || world.pending_destroy(slot.entity)) {
                 verdict_[i] = 3;
                 continue;
             }
-            if (std::as_const(world).info(slot.entity).streamedProxy ||
+            if (rejudgeAll_ || std::as_const(world).info(slot.entity).streamedProxy ||
                 !same_mesh_renderer(*slot.mr, *variants_[slot.variant].mr) ||
                 (drawnApart && (world.get<Shells>(slot.entity) || world.get<Crowd>(slot.entity))) ||
-                (needs_.lodGroups && in_lod_group(read, slot.entity)) ||
-                !captured_by_all(read, needs_.captureMasks, slot.entity)) {
+                (needs_.lodGroups && in_lod_group(read, slot.entity)) || !captured_by_all(read, masks, slot.entity)) {
                 verdict_[i] = 2;
                 continue;
             }
@@ -549,15 +600,16 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
             model = world.drawn_matrix(slot.entity);
             const Color t = slot.mr->tint;
             const bool moved = std::memcmp(model.m, slot.model.m, sizeof(slot.model.m)) != 0;
-            if (moved) {
-                // Where it went it may read other light: baked probes are read at the mesh (back to the CPU path), and
-                // other reflection probes are another variant.
+            // Where it went it may read other light: baked probes are read at the mesh (by the scene build), and other
+            // reflection probes are another variant.
+            if ((moved || repick_) && !slot.mr->unlit) {
                 const Variant& v = variants_[slot.variant];
                 const MeshAsset& mesh = *v.mesh[0];
-                if ((needs_.bakedProbes && slot.mr->receiveGI && !slot.mr->unlit) ||
-                    (probes && !slot.mr->unlit &&
-                     pick_probes(*needs_.probeVolumes, model.transform_point((mesh.bmin + mesh.bmax) * 0.5f)).key() !=
-                         v.refl.key())) {
+                const std::uint32_t pick =
+                    probes
+                        ? pick_probes(*needs_.probeVolumes, model.transform_point((mesh.bmin + mesh.bmax) * 0.5f)).key()
+                        : 0u;
+                if ((moved && needs_.bakedProbes && slot.mr->receiveGI) || pick != v.refl.key()) {
                     verdict_[i] = 2;
                     continue;
                 }
@@ -579,7 +631,7 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
             sm.mr = slot.mr;
             sm.entity = slot.entity;
             sm.streamProxy = std::as_const(world).info(slot.entity).streamedProxy;
-            release(s);
+            lift(s);
             continue;
         }
         const Color t = slot.mr->tint;
@@ -691,11 +743,18 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
             v.threshold[k] = at->get<float>();
     }
     for (std::uint32_t k = 0; k < v.levels; ++k) v.version[k] = v.mesh[k]->geometryVersion;
+    const auto unused = [](const Variant& x) { return !x.users[0] && !x.users[1]; };
     std::uint32_t index = 0;
-    while (index < variants_.size() &&
-           (variants_[index].live || variants_[index].users[0] || variants_[index].users[1]))
-        ++index;
-    if (index >= kMaxVariants) return kNone;
+    while (index < variants_.size() && (variants_[index].live || !unused(variants_[index]))) ++index;
+    if (index >= kMaxVariants) {  // one a build's records have all left
+        index = 0;
+        while (index < variants_.size() && !unused(variants_[index])) ++index;
+        if (index >= kMaxVariants) return kNone;
+    }
+    if (index < variants_.size() && variants_[index].mr) {
+        drop_variant(index);
+        layoutDirty_ = true;
+    }
     v.clusterCapable = !sm.material && mr.material.empty() &&
                        std::none_of(sm.mesh->parts.begin(), sm.mesh->parts.end(),
                                     [](const SubMesh& part) { return part.windVb.id != 0; });
@@ -735,59 +794,93 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
             stay(GpuStay::Generated);
             continue;
         }
-        if (const GpuStay why = stays(world, sm); why != GpuStay::None) {
-            stay(why);
-            continue;
-        }
-        if (drawnApart && (world.get<Shells>(sm.entity) || world.get<Crowd>(sm.entity))) {
-            stay(GpuStay::ShellsOrCrowd);
-            continue;
-        }
-        // Cheap bound of the rows of a view: a bucket holds up to twice its records, one bucket a level.
-        const std::uint64_t levels = sm.hasLods && sm.mr->lods.is_array() ? sm.mr->lods.size() + 1 : 1;
+        // The record it had when this build began, judged again: it keeps its history whatever changes.
+        std::uint32_t s = kNone;
+        if (sm.entity.index < slotOf_.size())
+            if (const std::uint32_t had = slotOf_[sm.entity.index];
+                had != kNone && slots_[had].entity == sm.entity && slots_[had].lifted)
+                s = had;
+        const bool kept = s != kNone;
+        GpuStay why = stays(world, sm);
+        if (why == GpuStay::None && drawnApart && (world.get<Shells>(sm.entity) || world.get<Crowd>(sm.entity)))
+            why = GpuStay::ShellsOrCrowd;
         std::uint32_t variant = kNone;
-        if (live_ < kMaxSlots && (std::uint64_t(live_) + 1) * 2 * levels + 4096 <= kMaxRows) variant = variant_for(sm);
-        if (variant == kNone) {
-            stay(GpuStay::Full);  // or a level it names cannot be drawn
+        if (why == GpuStay::None) {
+            // Cheap bound of the rows of a view: a bucket holds up to twice its records, one bucket a level.
+            const std::uint64_t levels = sm.hasLods && sm.mr->lods.is_array() ? sm.mr->lods.size() + 1 : 1;
+            const std::uint64_t with = std::uint64_t(live_) + (kept ? 0 : 1);
+            std::uint32_t* old = kept ? &variants_[slots_[s].variant].users[slots_[s].mirrored ? 1 : 0] : nullptr;
+            if (old) --*old;  // its own variant is one to reuse when this was its last record
+            if (with <= kMaxSlots && with * 2 * levels + 4096 <= kMaxRows) variant = variant_for(sm);
+            if (variant == kNone) {
+                why = GpuStay::Full;  // or a level it names cannot be drawn
+                if (kept) ++variants_[slots_[s].variant].users[slots_[s].mirrored ? 1 : 0];
+            }
+        }
+        if (why != GpuStay::None) {
+            stay(why);
+            if (kept) {
+                left_.push_back({sm.entity, slots_[s].prev, slots_[s].committed, postSerial_});
+                release(s);
+            }
             continue;
         }
-        std::uint32_t s;
-        if (!free_.empty()) {
-            s = free_.back();
-            free_.pop_back();
+        const bool mirrored = mirrors(sm.model);
+        if (kept) {
+            Slot& slot = slots_[s];
+            if (variant != slot.variant || mirrored != slot.mirrored) layoutDirty_ = true;
+            if (std::memcmp(sm.model.m, slot.model.m, sizeof(sm.model.m)) != 0) {
+                boxesDirty_ = true;
+                if (!slot.changed) {
+                    slot.changed = true;
+                    changed_.push_back(s);
+                }
+            }
         } else {
-            s = std::uint32_t(slots_.size());
-            slots_.emplace_back();
+            if (!free_.empty()) {
+                s = free_.back();
+                free_.pop_back();
+            } else {
+                s = std::uint32_t(slots_.size());
+                slots_.emplace_back();
+            }
+            Slot& slot = slots_[s];
+            const bool wasDirty = slot.dirty, wasChanged = slot.changed;
+            const std::uint32_t generation = slot.generation + 1;
+            slot = {};
+            slot.dirty = wasDirty;
+            slot.changed = wasChanged;
+            slot.generation = generation;
+            slot.entity = sm.entity;
+            slot.committed = slot.prev = sm.model;
+            if (sm.entity.index >= slotOf_.size()) slotOf_.resize(std::size_t(sm.entity.index) + 1, kNone);
+            slotOf_[sm.entity.index] = s;
+            ++live_;
+            joined_.push_back(sm.entity);
+            layoutDirty_ = boxesDirty_ = true;
         }
         Slot& slot = slots_[s];
-        const bool wasDirty = slot.dirty, wasChanged = slot.changed;
-        const std::uint32_t generation = slot.generation + 1;
-        slot = {};
-        slot.dirty = wasDirty;
-        slot.changed = wasChanged;
-        slot.generation = generation;
-        slot.entity = sm.entity;
         slot.variant = variant;
         slot.seen = build_;
-        slot.mirrored = mirrors(sm.model);
+        slot.lifted = false;
+        slot.mirrored = mirrored;
         slot.casts = sm.mr->castShadows;
         slot.receives = sm.mr->receiveShadows;
         const Color t = sm.mr->tint;
         slot.tint = pack_instance_tint(to_scene(Color{t.r, t.g, t.b, 1.0f}, linear_));
         place(slot, sm.model);
-        slot.committed = slot.prev = sm.model;
-        ++variants_[variant].users[slot.mirrored ? 1 : 0];
-        if (sm.entity.index >= slotOf_.size()) slotOf_.resize(std::size_t(sm.entity.index) + 1, kNone);
-        slotOf_[sm.entity.index] = s;
-        ++live_;
+        ++variants_[variant].users[mirrored ? 1 : 0];
         touch(s);
         sm.mr = nullptr;  // taken
         adopted = true;
     }
-    if (adopted) {
-        std::erase_if(meshes, [](const SceneMesh& sm) { return sm.mr == nullptr; });
-        layoutDirty_ = boxesDirty_ = true;
-    }
+    // A record whose entity gave no SceneMesh (hidden), and a variant that lost its last record to another.
+    for (const std::uint32_t s : lifted_)
+        if (!slots_[s].entity.is_null() && slots_[s].lifted) release(s);
+    if (!lifted_.empty())
+        for (std::uint32_t i = 0; i < variants_.size(); ++i)
+            if (variants_[i].mr && !variants_[i].users[0] && !variants_[i].users[1]) drop_variant(i);
+    if (adopted) std::erase_if(meshes, [](const SceneMesh& sm) { return sm.mr == nullptr; });
     if (layoutDirty_) layout();
     if (clustersOn_) {
         // The models some instance of this build draws: what nobody draws for a while leaves the store.

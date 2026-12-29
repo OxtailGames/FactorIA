@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/jobs.h"
 #include "fa/core/log.h"
 #include "fa/core/reflect.h"
 #include "fa/scene/components.h"
@@ -270,12 +271,12 @@ struct Recorded {
 };
 
 // Sets SceneSettings.lightmaps to a bake with one grid of baked probes at the origin, red from +x, and no lightmap.
-void bake_probes(World& w) {
+void bake_probes(World& w, Vec3 size = {30, 8, 30}, float spacing = 5.0f, Vec3 at = {0, 0, 0}) {
     ProbeSet set;
     LightProbeGroup group;
-    group.size = {30, 8, 30};
-    group.spacing = 5.0f;
-    REQUIRE(add_probe_group(set, "group", group, {0, 0, 0}).ok());
+    group.size = size;
+    group.spacing = spacing;
+    REQUIRE(add_probe_group(set, "group", group, at).ok());
     ShL2 sh;
     for (Vec3& c : sh.c) c = {0, 0, 0};
     sh.c[0] = {1.7f, 1.7f, 1.7f};
@@ -295,22 +296,22 @@ void bake_probes(World& w) {
 }
 
 // Sets SceneSettings.lightmaps to a bake whose one page, red, is the lightmap of the cube `e`.
-void bake_one_lightmap(World& w, Entity e) {
+void bake_one_lightmap(World& w, Entity e, const std::string& name = "gpu_one") {
     std::filesystem::create_directories(gfx().projectDir / "scenes");
     std::string hdr = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 4 +X 4\n";
     for (int i = 0; i < 16; ++i) hdr += std::string("\xc0\x10\x10\x81", 4);
-    REQUIRE(fs::write_text("scenes/gpu_one.lightmap.hdr", hdr).ok());
+    REQUIRE(fs::write_text("scenes/" + name + ".lightmap.hdr", hdr).ok());
     LightmapManifest m;
     m.uvVersion = kLightmapUvVersion;
     m.settingsHash = "0123456789abcdef";
-    m.pages.push_back({"scenes/gpu_one.lightmap.hdr", 4, 4});
+    m.pages.push_back({"scenes/" + name + ".lightmap.hdr", 4, 4});
     LightmapEntry entry;
     entry.id = w.id_of(e);
     entry.mesh = "cube";
     entry.uv = "generated";
     m.entities.push_back(entry);
-    REQUIRE(fs::write_text("scenes/gpu_one.lightmap.json", lightmap_manifest_to_json(m).dump(2)).ok());
-    w.settings().lightmaps = "scenes/gpu_one.lightmap.json";
+    REQUIRE(fs::write_text("scenes/" + name + ".lightmap.json", lightmap_manifest_to_json(m).dump(2)).ok());
+    w.settings().lightmaps = "scenes/" + name + ".lightmap.json";
 }
 
 // A camera looking down -Z from 6 units and a sun.
@@ -952,4 +953,255 @@ TEST_CASE("gpu scene: a buffer that cannot be made is said once, and the CPU pat
     CHECK(warnings == 1);
     CHECK(recorded.renderer.stats().gpuInstances == 0);
     CHECK(recorded.renderer.stats().meshes == 1);
+}
+
+namespace {
+
+// The picture of each step of a movement, `pose(k)` placing what moves, after some frames at pose 0. `path(k)`: whether
+// render.gpuDriven is on in step k. Motion blur shows the motion vectors.
+std::vector<Image> motion(Gfx& g, World& w, const std::function<void(int)>& pose, const std::function<bool(int)>& path,
+                          int steps = 6, int warm = 3) {
+    pose(0);
+    g.renderer.set_gpu_driven(path(0));
+    for (int i = 0; i < warm; ++i) g.render(w, 1.0f / 60.0f);
+    std::vector<Image> out;
+    for (int k = 1; k <= steps; ++k) {
+        pose(k);
+        g.renderer.set_gpu_driven(path(k));
+        out.push_back(g.render(w, 1.0f / 60.0f));
+    }
+    return out;
+}
+
+void add_motion_blur(World& w) {
+    auto& p = w.add<PostProcess>(make(w, "post"));
+    p.motionBlurEnabled = true;
+    p.motionBlurIntensity = 1.0f;
+}
+
+bool on_cpu(int) { return false; }
+bool on_gpu(int) { return true; }
+
+}  // namespace
+
+TEST_CASE("gpu scene: a probe with hideTags and thousands of records, judged by the jobs") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    const bool threads = jobs::threads_supported();
+    if (threads) REQUIRE(jobs::start(jobs::Settings::threads(8)).ok());
+    struct Stop {
+        bool on;
+        ~Stop() {
+            if (on) jobs::stop();
+        }
+    } stop{threads};
+    World w;
+    const Entity cam = make(w, "cam", {0, 25, 30});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    w.get<Transform>(cam)->rotation = {-30, 0, 0};
+    w.add<Light>(make(w, "sun", {0, 8, 0})).type = LightType::Directional;
+    const Entity probe = make(w, "probe", {0, 2, 0});
+    auto& rp = w.add<ReflectionProbe>(probe);
+    rp.mode = ProbeMode::Realtime;
+    rp.boxSize = {30, 10, 30};
+    rp.hideTags = Json::array({"secret"});
+    Entity group{};
+    for (int i = 0; i < 20000; ++i) {
+        if (i % 200 == 0) group = make(w, "group");
+        const Entity e = add_mesh(w, "cube", {float(i % 142 - 71) * 1.2f, 0, 15.0f - float(i / 142) * 1.2f},
+                                  i % 2 ? Color::hex(0x4080c0) : Color::hex(0xc06040));
+        w.set_parent(e, group);  // a chain for the mask to walk
+        if (i % 1000 == 7) w.info(e).tags = {"secret"};
+    }
+    if (!supported(g, w) || !g.renderer.supports("floatTargets")) return;
+    const Image cpu = shot(g, w, false);
+    g.renderer.set_gpu_driven(true);
+    check_same(cpu, frames(g, w, 8));
+    CHECK(g.renderer.stats().gpuInstances == 19980);
+    CHECK(stayed(g) == nlohmann::json{{"captureTags", 20}});
+}
+
+TEST_CASE("gpu scene: a mesh keeps its motion vector with baked probes, and from one path to the other") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    add_view(w);
+    add_motion_blur(w);
+    add_mesh(w, "cube", {-1.6f, -1.2f, 0}, Color::white(), 0.8f);                      // still, in the probes' box
+    const Entity free = add_mesh(w, "cube", {1.8f, 0, 0}, Color::white(), 0.8f);       // never near a probe
+    const Entity crosses = add_mesh(w, "sphere", {0, 1.2f, 0}, Color::white(), 0.8f);  // in and out of the box
+    bake_probes(w, {2, 8, 4}, 1.0f, {-2, 0, 0});                                       // x in [-3, -1]
+    if (!supported(g, w)) return;
+    const auto pose = [&](int k) {
+        w.get<Transform>(free)->position = {1.8f, float(k) * 0.2f, 0};
+        w.get<Transform>(crosses)->position = {-2.0f + float(k < 4 ? k : 8 - k) * 0.6f, 1.2f, 0};
+    };
+    const std::vector<Image> cpu = motion(g, w, pose, on_cpu, 8);
+    const std::vector<Image> driven = motion(g, w, pose, on_gpu, 8);
+    CHECK(g.renderer.stats().gpuInstances >= 1);
+    for (std::size_t k = 0; k < cpu.size(); ++k) {
+        CAPTURE(k);
+        check_same(cpu[k], driven[k]);
+    }
+    // The path itself turned on and off under meshes that move.
+    const std::vector<Image> mixed = motion(g, w, pose, [](int k) { return (k / 2) % 2 == 1; }, 8);
+    for (std::size_t k = 0; k < cpu.size(); ++k) {
+        CAPTURE(k);
+        check_same(cpu[k], mixed[k]);
+    }
+}
+
+TEST_CASE("gpu scene: a mesh keeps its motion vector when its reflection probes change") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w) || !g.renderer.supports("floatTargets")) return;
+    }
+    // Moving in the blend band of a probe, then the probe itself moving.
+    for (const bool probeMoves : {false, true}) {
+        CAPTURE(probeMoves);
+        const auto run = [&](bool driven) {
+            World w;
+            add_view(w);
+            add_motion_blur(w);
+            const Entity probe = make(w, "probe", {0, 0, 0});
+            auto& rp = w.add<ReflectionProbe>(probe);
+            rp.mode = ProbeMode::Realtime;
+            rp.boxSize = {6, 6, 6};
+            rp.blendDistance = 2.0f;
+            rp.update = ProbeUpdate::OnDemand;  // one capture: the pictures differ by the mesh alone
+            rp.clear = ProbeClear::Color;
+            rp.clearColor = Color{0.8f, 0.1f, 0.6f, 1};
+            const Entity mover = add_mesh(w, "sphere", {1.5f, 0, 0}, Color::white(), 1.4f);
+            w.get<MeshRenderer>(mover)->metallic = 1.0f;
+            w.get<MeshRenderer>(mover)->roughness = 0.2f;
+            const auto pose = [&](int k) {
+                w.get<Transform>(mover)->position = {probeMoves ? 1.5f : 1.5f + float(k) * 0.2f, float(k) * 0.15f, 0};
+                w.get<Transform>(probe)->position = {probeMoves ? float(k) * -0.2f : 0.0f, 0, 0};
+            };
+            return motion(g, w, pose, [driven](int) { return driven; }, 6, 20);
+        };
+        const std::vector<Image> cpu = run(false), driven = run(true);
+        CHECK(g.renderer.stats().gpuInstances == 1);
+        for (std::size_t k = 0; k < cpu.size(); ++k) {
+            CAPTURE(k);
+            check_same(cpu[k], driven[k]);
+        }
+    }
+}
+
+TEST_CASE("gpu scene: a probe that moves judges again only the records whose pick changed") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    const Entity cam = make(w, "cam", {0, 40, 40});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    w.get<Transform>(cam)->rotation = {-45, 0, 0};
+    w.add<Light>(make(w, "sun", {0, 8, 0})).type = LightType::Directional;
+    const Entity probe = make(w, "probe", {0.25f, 0, 0});
+    auto& rp = w.add<ReflectionProbe>(probe);
+    rp.mode = ProbeMode::Realtime;
+    rp.boxSize = {20, 10, 200};  // the columns at x = -9 to 10
+    rp.blendDistance = 0.0f;
+    for (int i = 0; i < 10000; ++i)
+        add_mesh(w, "cube", {float(i % 100 - 50), 0, float(i / 100 - 50)}, Color::hex(0xc0c0c0), 0.5f);
+    if (!supported(g, w) || !g.renderer.supports("floatTargets")) return;
+    g.renderer.set_gpu_driven(true);
+    frames(g, w, 20);
+    render::GpuScene* scene = RendererTestAccess::gpu_scene(g.renderer);
+    REQUIRE(scene);
+    CHECK(scene->rejudged() == 0);
+    w.get<Transform>(probe)->position.x = 0.3f;  // the same meshes inside
+    g.render(w);
+    CHECK(scene->rejudged() == 0);
+    w.get<Transform>(probe)->position.x = 1.3f;  // one column leaves and one enters
+    g.render(w);
+    CHECK(scene->rejudged() == 200);
+    CHECK(g.renderer.stats().gpuInstances == 10000);
+    const Image driven = frames(g, w, 20);
+    CHECK(scene->rejudged() == 0);
+    check_same(shot(g, w, false), driven);
+}
+
+TEST_CASE("gpu scene: another lightmap set is another judgement, wherever the set lives in memory") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    add_view(w);
+    w.settings().ambientLight = Color{0.2f, 0.2f, 0.2f, 1};
+    const Entity a = add_mesh(w, "cube", {-1.2f, 0, 0}, Color::white());
+    const Entity b = add_mesh(w, "cube", {1.2f, 0, 0}, Color::white());
+    if (!supported(g, w)) return;
+    bake_one_lightmap(w, b, "gpu_set_b");
+    bake_one_lightmap(w, a, "gpu_set_a");
+    const auto use = [&](int set) {
+        w.settings().lightmaps = set ? "scenes/gpu_set_b.lightmap.json" : "scenes/gpu_set_a.lightmap.json";
+    };
+    std::vector<Image> cpu;
+    for (int set = 0; set < 2; ++set) {
+        use(set);
+        cpu.push_back(shot(g, w, false));
+    }
+    // The path stays on across the changes: the record of the mesh the new set covers must be judged again.
+    g.renderer.set_gpu_driven(true);
+    for (int i = 0; i < 6; ++i) {
+        CAPTURE(i);
+        use(i % 2);
+        check_same(cpu[std::size_t(i % 2)], frames(g, w));
+        CHECK(g.renderer.stats().gpuInstances == 1);
+    }
+}
+
+TEST_CASE("gpu scene: more probe picks than there are variants leaves the rest on the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    const Entity cam = make(w, "cam", {-8, 18, 6});
+    w.add<Camera>(cam).projection = Projection::Perspective;
+    w.get<Transform>(cam)->rotation = {-55, 0, 0};
+    w.add<Light>(make(w, "sun", {0, 8, 0})).type = LightType::Directional;
+    // Two probes whose weights change, one along x and the other along z, over the grid.
+    for (int i = 0; i < 2; ++i) {
+        const Entity probe = make(w, "probe", i ? Vec3{0, 0, -16} : Vec3{-16, 0, 0});
+        auto& rp = w.add<ReflectionProbe>(probe);
+        rp.mode = ProbeMode::Realtime;
+        rp.boxSize = i ? Vec3{200, 100, 32} : Vec3{32, 100, 200};
+        rp.blendDistance = 16.0f;
+        rp.update = ProbeUpdate::OnDemand;
+        rp.clear = ProbeClear::Color;
+        rp.clearColor = i ? Color{0.1f, 0.6f, 0.2f, 1} : Color{0.8f, 0.1f, 0.6f, 1};
+    }
+    std::vector<Entity> cubes;
+    for (int i = 0; i < 1600; ++i) {
+        cubes.push_back(add_mesh(w, "cube", {float(i % 40) * -0.4f, 0, float(i / 40) * -0.4f}, Color::white(), 0.3f));
+        w.get<MeshRenderer>(cubes.back())->metallic = 1.0f;
+    }
+    if (!supported(g, w) || !g.renderer.supports("floatTargets")) return;
+    g.renderer.set_gpu_driven(true);
+    const Image driven = frames(g, w, 20);
+    CHECK(g.renderer.stats().gpuInstances > 0);
+    CHECK(g.renderer.stats().gpuInstances < 1600);
+    CHECK(stayed(g).contains("full"));
+    check_same(shot(g, w, false), driven);
+    // Every pick changes: the variants the records leave are taken again.
+    g.renderer.set_gpu_driven(true);
+    frames(g, w, 3);
+    for (const Entity e : cubes) w.get<Transform>(e)->position.x -= 0.21f;
+    const Image moved = frames(g, w, 3);
+    CHECK(g.renderer.stats().gpuInstances > 400);
+    check_same(shot(g, w, false), moved);
 }

@@ -353,6 +353,16 @@ const CameraInfo& Renderer::Impl::camera_for(Entity camera, const Vec2* screenPo
 // ---------------------------------------------------------------------------
 namespace {
 
+// The records of render.gpuDriven that left it: the CPU path's history holds them as of their last step.
+template <class Models>
+void keep_histories(Models& models, const std::vector<render::GpuHistory>& from) {
+    for (const render::GpuHistory& h : from) models[h.entity.bits()] = {h.prev, h.cur, h.step};
+}
+
+}  // namespace
+
+namespace {
+
 // The device backend of RendererDesc::backend (Default: the sokol backend this binary was built with).
 gpu::Backend device_backend_of(GpuBackend b) {
     switch (b) {
@@ -1209,6 +1219,7 @@ void Renderer::set_gpu_driven(bool on) {
         if (im.gpuDrivenPool) im.assets->set_geometry_pool(true);
     } else if (!on) {
         im.renderScene.reset();
+        keep_histories(im.prevModels, im.gpuScene.hand_over());
         im.gpuScene.reset(im.gpu);
         if (im.gpuDrivenPool) im.assets->set_geometry_pool(false);
         im.gpuDrivenPool = false;
@@ -3044,7 +3055,10 @@ void Renderer::Impl::render(World& world, float dt) {
             off = "a camera with a tag mask or a studio camera";
         if (gpuDriven && !off && !gpuScene.prepare(gpu)) off = "the culling shader or a buffer could not be made";
         const bool gpuScene3d = gpuDriven && !off;
-        if (!gpuScene3d && !gpuScene.empty()) gpuScene.reset(gpu);
+        if (!gpuScene3d && !gpuScene.empty()) {
+            keep_histories(prevModels, gpuScene.hand_over());
+            gpuScene.reset(gpu);
+        }
         if (gpuDriven && off) stats.gpuOff = off;
         // A probe or GI capture draws the levels of detail the main camera sees (CPU: its picks; the records: its lens).
         gpuCaptureLens.reset();
@@ -3052,6 +3066,14 @@ void Renderer::Impl::render(World& world, float dt) {
             if (f.wantWorld && !gpuCaptureLens) gpuCaptureLens = f.cam;
         renderScene.build(world, *assets, kNullEntity, !targetCams.empty(), &probeVolumes,
                           gpuScene3d ? &gpuScene : nullptr, &gpu, gpu.linear());
+        if (gpuScene3d) {
+            // A mesh that changed path keeps its motion history: the records that went back first, then the new ones.
+            keep_histories(prevModels, gpuScene.left());
+            for (const Entity e : gpuScene.joined())
+                if (const auto it = prevModels.find(e.bits());
+                    it != prevModels.end() && it->second.frame == postSerial)  // drawn in the frame before
+                    gpuScene.inherit(e, it->second.cur);
+        }
         if (gpuScene3d)
             for (std::size_t why = 1; why < gpuScene.stayed().size(); ++why)
                 if (const int n = gpuScene.stayed()[why])

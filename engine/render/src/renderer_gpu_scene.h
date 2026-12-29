@@ -69,10 +69,17 @@ struct GpuNeeds {
     const std::vector<ProbeVolume>* probeVolumes = nullptr;  // the reflection probes a mesh picks from
     std::vector<CameraMask> captureMasks;                    // showTags / hideTags of what captures the scene
     std::string maskKey;                                     // their tags, to tell a change of them
-    const void* lightmaps = nullptr;                         // the lightmap set asked about
+    std::uint64_t lightmaps = 0;                             // the serial of the lightmap set asked about (0: none)
     bool bakedProbes = false;                                // it has light probes: they are read at each mesh
     bool volumesOnGpu = false;                               // ProbeVolumes light the pixels
     bool lodGroups = false;                                  // the world has LodGroups
+};
+
+// The motion history of a mesh that changes path: what Renderer::Impl::PrevModel holds of a mesh of the CPU path.
+struct GpuHistory {
+    Entity entity;
+    Mat4 prev, cur;          // the models of the history steps `step - 1` and `step`
+    std::uint64_t step = 0;  // the postSerial they are of
 };
 
 // Counted by the GPU and read back a few frames later; what was recorded this frame otherwise.
@@ -194,6 +201,16 @@ public:
     void check(World& world, const std::vector<Entity>& hovered, std::vector<SceneMesh>& meshes);
     // Moves the eligible SceneMeshes (resolved) into records and drops the records nobody took.
     void adopt(World& world, std::vector<SceneMesh>& meshes);
+    // The records that went back to the CPU path in the last build, with their history.
+    const std::vector<GpuHistory>& left() const { return left_; }
+    // Every record's history, for a reset() while the meshes live on.
+    const std::vector<GpuHistory>& hand_over();
+    // The entities the last build made a record of that had none.
+    const std::vector<Entity>& joined() const { return joined_; }
+    // A mesh that just became a record was drawn at `last` by the CPU path in the frame before.
+    void inherit(Entity e, const Mat4& last);
+    // Tests: the records the last build judged again through the scene build.
+    std::uint32_t rejudged() const { return rejudged_; }
     // The meshes of the last build left on the CPU path, by why.
     const std::array<int, std::size_t(GpuStay::Count)>& stayed() const { return stayed_; }
     // The reflection probes of an entity's record (none without a record): what a mesh of the CPU path would hold.
@@ -272,6 +289,8 @@ private:
         bool casts = false, receives = false;
         bool changed = false;  // in changed_
         bool dirty = false;    // in dirty_
+        // Of this build: its mesh is among the SceneMeshes again, and adopt() keeps the record or lets it go.
+        bool lifted = false;
     };
     struct Bucket {  // one level of one variant and winding, at variant * 8 + mirrored * 4 + level
         std::uint32_t firstRow = 0, firstArg = 0, parts = 0, capacity = 0;
@@ -279,6 +298,8 @@ private:
 
     void find_seen(Job& job, const std::vector<GpuCullView>& views, bool depthZeroToOne);
     void release(std::uint32_t s);
+    void drop_variant(std::uint32_t index);  // no record uses it
+    void lift(std::uint32_t s);
     void touch(std::uint32_t s);  // dirty
     // Asks for what the cuts of `job` wrote and takes what an earlier frame's did.
     void read_cuts(Gpu& gpu, Job& job, std::uint32_t mainView);
@@ -303,9 +324,15 @@ private:
 
     std::vector<Slot> slots_;
     std::vector<std::uint32_t> free_, slotOf_, held_, changed_, moved_, dirty_;
+    std::vector<std::uint32_t> lifted_;
     std::vector<std::uint8_t> verdict_;
+    std::vector<GpuHistory> left_;
+    std::vector<Entity> joined_;
     GpuNeeds needs_;
-    std::uint64_t needsKey_ = 0;
+    std::uint64_t needsKey_ = 0, probesKey_ = 0;
+    bool rejudgeAll_ = false;  // of this build: what the records were judged by changed
+    bool repick_ = false;      // of this build: the reflection probes changed
+    std::uint32_t rejudged_ = 0;
     std::array<int, std::size_t(GpuStay::Count)> stayed_{};
     std::unordered_map<const TextureAsset*, bool> paged_;  // of the current assets
     std::vector<Mat4> models_;                             // of check(): kept, so a still scene allocates nothing

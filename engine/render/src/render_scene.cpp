@@ -550,7 +550,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         gpuScene_ = gpu;
         GpuNeeds needs;
         needs.probeVolumes = probeVolumes;
-        needs.lightmaps = lightmaps;
+        needs.lightmaps = lightmaps ? lightmaps->serial : 0;
         needs.bakedProbes = probes != nullptr;
         needs.volumesOnGpu = volumesOnGpu_;
         needs.lodGroups = world.any<LodGroup>();
