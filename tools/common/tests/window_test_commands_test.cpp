@@ -295,3 +295,64 @@ TEST_CASE("window typings: a project's types hold them") {
     const std::string types = testing::read_all(p.dir / "types" / "factoria.d.ts");
     CHECK(types.find("declare module \"factoria:window\"") != std::string::npos);
 }
+
+namespace {
+// As the person, who may write: the result, or what the refusal says.
+Json made_by(Project& p, const std::string& name, const Json& args) {
+    const CommandResult r = p.engine.commands().call(name, args);
+    REQUIRE_MESSAGE(r.ok, name << ": " << r.error.dump());
+    return r.result;
+}
+
+std::string why_not(Project& p, const std::string& name, const Json& args) {
+    const CommandResult r = p.engine.commands().call(name, args);
+    REQUIRE_MESSAGE(!r.ok, name << " was not refused: " << r.result.dump());
+    return r.error.value("message", std::string()) + " " + r.error.value("hint", std::string());
+}
+}  // namespace
+
+TEST_CASE("new window, new tool: the files they write run as they are") {
+    Project p;
+    const Json made = made_by(p, "project.new_window", {{"name", "level_check"}});
+    CHECK(made["file"] == "tools/windows/level_check.js");
+    CHECK(made["panel"] == "window.level_check");
+    const Json opened = p.call("window_test.open", {{"window", "level_check"}});
+    CHECK_FALSE(opened.contains("fault"));
+    CHECK_FALSE(opened.contains("errors"));
+    CHECK(opened["title"] == "Level check");
+    REQUIRE(opened["calls"].size() == 1);
+    CHECK(opened["calls"][0]["command"] == "scene.list_entities");
+    CHECK(opened["calls"][0]["ok"] == true);
+    const Json pressed =
+        p.call("window_test.press", {{"window", "level_check"}, {"role", "button"}, {"name", "Refresh"}});
+    CHECK_FALSE(pressed.contains("errors"));
+    CHECK_FALSE(pressed.contains("warnings"));
+    CHECK(pressed["calls"].size() == 1);
+    p.call("window_test.close", {{"window", "level_check"}});
+
+    // A title with quotes and an accent is a literal of the file, so the Panels menu reads it without running it.
+    made_by(p, "project.new_window", {{"name", "quoted"}, {"title", "The \"best\" p\xC3\xA1gina"}});
+    CHECK(p.call("window_test.open", {{"window", "quoted"}})["title"] == "The \"best\" p\xC3\xA1gina");
+
+    const Json dry = made_by(p, "project.new_tool", {{"name", "count_coins"}, {"dryRun", true}});
+    CHECK(dry["command"] == "project.count_coins");
+    CHECK(dry["text"].get<std::string>().find("summary: \"Count coins\"") != std::string::npos);
+    CHECK_FALSE(stdfs::exists(p.dir / "tools" / "count_coins.js"));
+    made_by(p, "project.new_tool", {{"name", "count_coins"}});
+    p.engine.scripts().reload_tools();
+    const Json counted = p.call("project.count_coins", Json::object());
+    CHECK(counted["total"] == 1);
+    CHECK(counted["names"].size() == 1);
+}
+
+TEST_CASE("new window, new tool: a name that cannot be is told why, and no file is written over") {
+    Project p;
+    CHECK(why_not(p, "project.new_window", {{"name", "My Window!"}}).find("Try \"my_window\"") != std::string::npos);
+    CHECK(why_not(p, "project.new_window", {{"name", "../out"}}).find("cannot be the name") != std::string::npos);
+    CHECK(why_not(p, "project.new_window", {{"name", "nul.check"}}).find("cannot be the name") != std::string::npos);
+    CHECK(why_not(p, "project.new_tool", {{"name", "a.b"}}).find("Try \"a_b\"") != std::string::npos);
+    CHECK(why_not(p, "project.new_tool", {{"name", "validate"}}).find("project.validate") != std::string::npos);
+    p.write("tools/windows/mine.js", "// kept\n");
+    CHECK(why_not(p, "project.new_window", {{"name", "mine"}}).find("already there") != std::string::npos);
+    CHECK(testing::read_all(p.dir / "tools" / "windows" / "mine.js") == "// kept\n");
+}

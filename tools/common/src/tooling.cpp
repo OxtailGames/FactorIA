@@ -70,6 +70,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_audio_commands(registry, projectDir);
     register_plugin_commands(registry, projectDir);
     register_window_test_commands(registry, projectDir);
+    register_scaffold_commands(registry, projectDir);
     register_project_trust_commands(registry, projectDir);
     register_sign_commands(registry, projectDir);
     register_crypto_commands(registry, scratchProject ? std::string() : projectDir);  // no project: the current folder
