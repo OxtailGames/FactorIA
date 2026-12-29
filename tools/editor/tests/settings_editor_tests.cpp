@@ -13,6 +13,7 @@
 
 #include "doctest.h"
 #include "editor_internal.h"
+#include "fa/platform/clipboard.h"
 #include "fa/editor/agent_ui.h"
 #include "fa/runtime/engine.h"
 #include "imgui.h"
@@ -366,6 +367,70 @@ TEST_CASE("settings window: closing with AI pages not saved asks and says where,
     f.answer("tools:close-discard");
     CHECK(r.ed->unsaved_things().empty());
     CHECK(f.bytes() == before);
+}
+
+TEST_CASE("settings window: a provider's key typed on the Assets page is not listed, logged, copied, undone or kept") {
+    const std::string secret = "sk-made-up-7Qz";
+    SettingsRig r;
+    ToolsFile f(r);
+    r.ed->autotest_ = true;
+    f.write(R"({"assets":{"model3d":{"provider":"meshy"}}})");
+    REQUIRE(r.ed->ai_user_config_reload().ok());
+    r.ed->open_settings("assets");
+    r.settle();
+    const auto registry = [&] {
+        std::string out;
+        for (const toolui::Node& n : r.ui().nodes()) {
+            out += n.name + '\n' + n.text + '\n' + n.tooltip + '\n' + n.reason + '\n' + n.value.dump() + '\n';
+            if (n.valueOnRequest) out += n.valueOnRequest().dump() + '\n';
+        }
+        return out;
+    };
+    r.ui().clipboard().set("untouched");
+    const std::uint64_t logged = fa::log_last_seq();
+    const std::uint8_t command = r.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl;
+    const auto key = [&](toolui::UiKey k, std::uint8_t mods = 0) {
+        r.ui().feed(toolui::InputEvent::key_down(k, mods));
+        r.ui().feed(toolui::InputEvent::key_up(k, mods));
+        r.settle();
+    };
+    const auto copy_all = [&] {
+        key(toolui::UiKey::A, command);
+        key(toolui::UiKey::C, command);
+    };
+    const std::string field = r.node("aiset:key:meshy");
+    REQUIRE_FALSE(field.empty());
+    r.dock().window.go_to("assets.keys");
+    r.settle();
+    r.click(r.node("aiset:key:meshy"));
+    r.ui().feed(toolui::InputEvent::typed(secret, 100.0));
+    r.settle();
+    REQUIRE(r.ed->aiSettings_.keys["meshy"] == secret);
+    CHECK(registry().find(secret) == std::string::npos);
+    copy_all();
+    CHECK(r.ui().clipboard().get() == "untouched");
+
+    r.click(r.node("aiset:save"));
+    CHECK(f.bytes().find(secret) != std::string::npos);  // kept where the key belongs
+    CHECK(r.ed->aiSettings_.keys.empty());                  // and nowhere in the editor
+    CHECK(registry().find(secret) == std::string::npos);
+    r.click(r.node("aiset:key:meshy"));
+    key(toolui::UiKey::Z, command);
+    copy_all();
+    CHECK(r.ui().clipboard().get() == "untouched");
+    CHECK(registry().find(secret) == std::string::npos);
+    CHECK(r.ed->aiSettings_.keys.empty());
+    for (const fa::LogEntry& entry : fa::recent_logs(4096))
+        if (entry.seq > logged) CHECK(entry.message.find(secret) == std::string::npos);
+
+    // Typed and dropped with the question: gone.
+    r.ui().feed(toolui::InputEvent::typed("sk-other-3Kp", 200.0));
+    r.settle();
+    f.close();
+    REQUIRE(r.ed->aiCloseAsk_);
+    f.answer("tools:close-discard");
+    CHECK(r.ed->aiSettings_.keys.empty());
+    CHECK(f.bytes().find("sk-other") == std::string::npos);
 }
 
 TEST_CASE("settings window: a platform page reads its files aside, says so only when slow, and keeps the row asked") {
