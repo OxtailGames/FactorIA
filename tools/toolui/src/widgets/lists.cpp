@@ -543,6 +543,12 @@ void View::end_rename() {
     ui_.invalidate();
 }
 
+bool View::leave_upwards() {
+    if (!spec_.above || !*spec_.above) return false;
+    (*spec_.above)();
+    return true;
+}
+
 void View::key(const FieldInput& input) {
     if (!model_ || count_ == 0) return;
     const InputSettings& settings = ui_.input_settings();
@@ -565,7 +571,10 @@ void View::key(const FieldInput& input) {
         return std::min(*cursor + step, last);
     };
     switch (input.key) {
-        case UiKey::Up: move(back(cols_), input.modifiers); break;
+        case UiKey::Up:
+            if (input.modifiers == 0 && cursor && *cursor < cols_ && leave_upwards()) break;
+            move(back(cols_), input.modifiers);
+            break;
         case UiKey::Down: move(on(cols_), input.modifiers); break;
         case UiKey::Left:
             if (cols_ > 1) move(back(1), input.modifiers);
@@ -575,7 +584,10 @@ void View::key(const FieldInput& input) {
             break;
         case UiKey::PageUp: move(back(page), input.modifiers); break;
         case UiKey::PageDown: move(on(page), input.modifiers); break;
-        case UiKey::Home: move(0, input.modifiers); break;
+        case UiKey::Home:
+            if (input.modifiers == 0 && leave_upwards()) break;
+            move(0, input.modifiers);
+            break;
         case UiKey::End: move(last, input.modifiers); break;
         case UiKey::Space: {
             const bool typing = ui_.now() - mem_.findAt <= kFindSeconds && !mem_.find.empty();
@@ -1181,6 +1193,7 @@ ListResult list(Ui& ui, std::string_view key, const ListProps& props) {
     spec.accept = &props.accept;
     spec.content = &props.content;
     spec.tail = &props.tail;
+    spec.above = &props.above;
     spec.tooltip = props.tooltip;
     spec.reason = props.reason;
     spec.enabled = props.enabled;

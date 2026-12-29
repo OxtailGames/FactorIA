@@ -573,7 +573,7 @@ scene.set_component {"component": "SceneSettings", "fields": {"skyMaterial": "ma
 scene.set_component {"component": "SceneSettings", "fields": {"skyMaterialParams": {"sunGlow": 0.6}}, "merge": true}
 ```
 
-`SceneSettings` has no entity, so the command takes no `id`. In the editor, Panels > Scene settings does the same: it lists
+`SceneSettings` has no entity, so the command takes no `id`. In the editor, the Scene settings of the level (Panels > Scene settings) do the same: it lists
 the settings, a sky material's params appear typed by `material.info` with a Reset each, and every change is one undo
 step.
 

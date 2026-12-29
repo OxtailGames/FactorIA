@@ -336,7 +336,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     how.axes = props.axes;
     how.limits = props.limits;
     how.yUp = yUp;
-    how.wheelZooms = props.wheelZooms;
+    how.wheelZooms = props.wheelZooms && !props.wheelPasses;
     const CanvasView was = view;
     canvas_sanitize(view, props.axes, props.limits);
 
@@ -898,6 +898,10 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     NodeDesc desc = canvasui::canvas_node("canvas", props.name, props.layout, props.enabled, props.reason,
                                           props.tooltip, props.shown);
     desc.input.wheel = props.takesWheel;
+    if (props.wheelPasses) {  // the node keeps the wheel with Mod only (input.cpp)
+        desc.input.wheelAxes = ScrollAxis::Y;
+        desc.input.wheelZooms = desc.input.wheelAtStart = desc.input.wheelAtEnd = true;
+    }
     desc.input.escape = response.focused && (!selection.keys.empty() || (props.tool && props.tool->wants_escape()));
     desc.input.confirms = props.tool && props.enabled && props.tool->wants_confirm();
     desc.canvas = state.picture;

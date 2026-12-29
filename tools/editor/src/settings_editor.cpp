@@ -135,8 +135,12 @@ void Editor::update_settings_panel() {
         if (shell_->ui().find(node)) at_track_node(name, node);
 }
 
-void Editor::release_held_textures() {
+void Editor::release_painter_pictures() {
     if (settings_) settings_->icons.clear();
+    worldMap_ = WorldMapUi{};  // the tiles of its map; its jobs join their threads
+    files_.reset();
+    toolSections_
+        .reset();  // the dress-up's thumbnails, the brushes' pictures; the next frame of the editor makes others
     free_retired_textures(true);
 }
 

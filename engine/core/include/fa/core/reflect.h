@@ -85,6 +85,9 @@ struct FieldInfo {
     float maxValue = 0.0f;
     bool serialized = true;  // false = runtime-only state (not saved to scenes)
     bool readOnly = false;   // scripts/tools may read but not write
+    // Color fields that multiply a colour instead of being one (a gain, a gamma): an array is read as it is written, so
+    // [1.05, 1, 0.94] is a little more red. Other colours with a channel over 1 are read as 0..255.
+    bool multiplier = false;
 
     void* ptr(void* object) const { return static_cast<char*>(object) + offset; }
     const void* ptr(const void* object) const { return static_cast<const char*>(object) + offset; }
@@ -125,6 +128,9 @@ private:
     const TypeInfo* t_;
     void* p_;
 };
+
+// The value of a Color field from JSON, with the scale the field asks for (FieldInfo::multiplier). False: `err` says why.
+bool color_field_from_json(const FieldInfo& f, const Json& value, Color& out, std::string* err = nullptr);
 
 // Generic field access (no entity references resolution — fa_scene handles Entity fields).
 Json field_to_json(const FieldInfo& f, const void* object);
@@ -329,6 +335,10 @@ public:
     }
     TypeBuilder& read_only() {
         last().readOnly = true;
+        return *this;
+    }
+    TypeBuilder& multiplier() {
+        last().multiplier = true;
         return *this;
     }
 

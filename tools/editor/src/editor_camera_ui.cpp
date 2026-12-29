@@ -494,7 +494,7 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     return owns;
 }
 
-// A movement ended: with "Follow the view" on (World Cells panel), the cells around it are loaded.
+// A movement ended: with "Follow the view" on (the Cells section), the cells around it are loaded.
 void Editor::view_camera_rest() {
     if (!viewCam_.free || !cellsUi_.follow || !cells_.has_index()) return;
     std::string message;

@@ -1,4 +1,4 @@
-// The named post-processing looks of `postprocess.presets` / `postprocess.apply_preset` and of the editor's Post-processing panel.
+// The named post-processing looks of `postprocess.presets` / `postprocess.apply_preset` and of the editor's Post-processing section.
 // They are DATA, not code: engine/runtime/data/postprocess_presets.json, embedded in the binary, a list of {name, doc, fields} where
 // `fields` are PostProcess fields (the camelCase names of api.components) with values in their range. A test checks that every
 // field of every preset exists and is in range, so a preset cannot rot when a field is renamed.

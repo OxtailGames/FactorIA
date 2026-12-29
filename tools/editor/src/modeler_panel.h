@@ -70,6 +70,8 @@ public:
     bool update(toolui::Ui& ui, const ModelPanelHost& host);
     // Not in front: a gesture half way is given up and no picture is made.
     void idle(const ModelPanelHost& host);
+    // Only the brush's controls, over the model document `doc`: the Model paint section of the scene. nodes() is theirs.
+    void declare_paint(toolui::Ui& ui, const ModelPanelHost& host, const std::string& doc);
     // The document was opened, closed or changed from outside the panel (Undo): what was half done goes.
     void document_changed(const ModelPanelHost& host);
     void open_pair(const ModelPanelHost& host, const std::string& before, const std::string& after);
@@ -135,7 +137,9 @@ private:
     void variants_form(toolui::Ui& ui, const ModelPanelHost& host);
     // modeler_panel_more.cpp: the brush, the outline, the reference and the two models
     void paint_section(toolui::Ui& ui, const ModelPanelHost& host);
-    void paint_layers(toolui::Ui& ui, const ModelPanelHost& host);
+    void paint_controls(toolui::Ui& ui, const ModelPanelHost& host, const std::string& doc);
+    void paint_layers(toolui::Ui& ui, const ModelPanelHost& host, const std::string& doc);
+    void refresh_options(const ModelFileLists& files);  // the drop down lists, when the project's files changed
     void outline_section(toolui::Ui& ui, const ModelPanelHost& host);
     void compare_section(toolui::Ui& ui, const ModelPanelHost& host);
     void pair_section(toolui::Ui& ui, const ModelPanelHost& host);

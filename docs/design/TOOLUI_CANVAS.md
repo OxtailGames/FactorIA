@@ -45,6 +45,7 @@ Headers: `fa/toolui/widgets/canvas.h`, `node_graph.h`, `timeline.h`, `curves.h`.
 | --- | --- |
 | Wheel of a mouse | zooms at the pointer (`wheelZooms` off: scrolls) |
 | Trackpad, Mod + wheel, pinch | pans; with Mod or a pinch, zooms |
+| Wheel of a canvas with `wheelPasses` | scrolls what holds the canvas; with Mod, zooms |
 | Middle button, Space + drag | pans |
 | Press, Shift, Mod | selects, adds, toggles |
 | Drag on an item / on the empty canvas | moves the selection / selects a box |

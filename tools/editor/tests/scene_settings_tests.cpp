@@ -1,4 +1,4 @@
-// The Scene settings panel's rules (scene_settings_model.h) and the command it edits through (scene.set_component on
+// The Scene settings section's rules (scene_settings_model.h) and the command it edits through (scene.set_component on
 // "SceneSettings", with its undo plan), against a real headless Engine in a temporary project. No window, no GPU.
 #include <algorithm>
 #include <filesystem>

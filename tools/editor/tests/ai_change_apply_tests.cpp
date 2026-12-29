@@ -554,7 +554,7 @@ TEST_CASE("settings window: an editor closing with an icon on screen lets go of 
         return false;
     };
     REQUIRE(see());
-    r.ed->release_held_textures();  // what on_cleanup does before the GPU shuts down
+    r.ed->release_painter_pictures();  // what on_cleanup does before the GPU shuts down
     CHECK(dropped == std::vector<std::uint32_t>{7});
     CHECK(r.ed->retiredTextures_.empty());
     REQUIRE(see());  // and one still held when the editor is destroyed is safe too

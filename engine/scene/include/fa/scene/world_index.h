@@ -67,7 +67,7 @@ struct WorldIndex {
     double cellSize = 128.0;
     double originA = 0.0, originB = 0.0;  // the corner of cell [0, 0] on the plane
     // The scene that holds what is not in any cell (the global entities and the scene's settings): "" = none. The streamer ignores
-    // it; world.merge_cells and the editor's Cells panel read it. world.split_cells writes it.
+    // it; world.merge_cells and the editor's Cells section read it. world.split_cells writes it.
     std::string persistent;
     std::vector<WorldCell> cells;  // sorted by (j, i): the order every list and every tie-break uses
     // The cell with this coordinate, or null.

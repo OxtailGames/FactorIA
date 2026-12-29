@@ -702,7 +702,6 @@ void Editor::at_section_M6(AtScript& at) {
     struct ScenePaint {
         std::string scene, before;
         std::size_t undo = 0;
-        bool tabs = false;
     };
     auto sp = std::make_shared<ScenePaint>();
     auto on_screen = [this](Vec3 world) {
@@ -730,16 +729,14 @@ void Editor::at_section_M6(AtScript& at) {
 ]})");
         reload_scene_from_disk();
         select_id("sp_box");
-        showScenePaint_ = true;
-        pendingFocus_ = "Model paint";
         dirty_ = false;
     });
-    step(4, [this] { pendingFocus_ = "Model paint"; });
-    step(3, [this] { at_check(at_panel_rect("Model paint").has_value(), "Panels > Model paint opens its panel"); });
+    step(2, [this] { open_tool_section("scenePaint"); });
+    step(4, [this] { at_check(scenePaint_.armed, "Panels > Model paint opens the section and arms the brush"); });
     wait_until(scene_ready, 4);
     step(2, [this, on_screen] {
-        at_check(at_visible("scenepaint:target") && at_visible("mod:paint:radius"),
-                 "the window names the model and shows the brush");
+        at_check(at_shown("scenepaint:target") && at_shown("mod:paint:radius"),
+                 "the section names the model and shows the brush's controls");
         modeler_.paint->settings.radius = 0.12f;
         inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, on_screen({0.6f, 0.1f, 0.5f}));
     });
@@ -789,8 +786,10 @@ void Editor::at_section_M6(AtScript& at) {
         at_check(!modeler_.paint->stroking() && undo_depth() == sp->undo &&
                      read_file(project_file(dir + "/crate.layer_scratches.png")) == sp->before,
                  "selecting another entity mid-drag drops the stroke");
+        at_check(!scenePaint_.armed, "...and gives the brush up");
         select_id("sp_box");
     });
+    step(2, [this] { open_tool_section("scenePaint"); });
     wait_until(scene_ready, 4);
     // something in front: no brush there, and the click selects it
     step(15, [this] {
@@ -805,33 +804,30 @@ void Editor::at_section_M6(AtScript& at) {
     });
     step(2, [this, on_screen] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, on_screen({0, 0, 2.15f})); });
     step(3, [this, on_screen] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, on_screen({0, 0, 2.15f})); });
-    step(3, [this, sp] {
-        at_check(selected() == world().find_by_id("sp_block") && !modeler_.paint->stroking(),
-                 "a click on it selects it and paints nothing");
+    step(3, [this] {
+        at_check(selected() == world().find_by_id("sp_block") && !modeler_.paint->stroking() && !scenePaint_.armed,
+                 "a click on it selects it, paints nothing and gives the brush up");
         select_id("sp_box");
     });
-    // behind the Inspector's tab the gizmos have the mouse again
-    step(3, [this, sp] {
-        const toolui::DockNode* paint = shell_->layout().group_of("scenePaint");
-        sp->tabs = paint && paint == shell_->layout().group_of("inspector");
-        if (sp->tabs) pendingFocus_ = "Inspector";
-    });
-    step(4, [this, sp] {
-        if (!sp->tabs) return;
-        at_check(!scene_paint_active(), "the brush is off behind another tab");
-        pendingFocus_ = "Model paint";
-    });
-    step(4, [this] { at_check(scene_paint_active(), "...and on again with its window in front"); });
+    step(2, [this] { open_tool_section("scenePaint"); });
+    wait_until(scene_ready, 4);
+    step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ESCAPE); });
+    step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE); });
+    step(3, [this] { at_check(!scenePaint_.armed && !scene_paint_active(), "Escape gives the brush up"); });
+    step(2, [this] { open_tool_section("scenePaint"); });
+    wait_until(scene_ready, 4);
     step(3, [this] { play(); });
-    step(3, [this] { at_check(!scene_paint_active(), "the brush is off while the game runs"); });
+    step(3, [this] { at_check(!scenePaint_.armed && !scene_paint_active(), "Play gives the brush up"); });
     step(3, [this] { stop(); });
+    step(2, [this] { open_tool_section("scenePaint"); });
+    wait_until(scene_ready, 4);
     step(4, [this] { modeler_.painting = true; });
     step(4, [this] {
-        at_check(!showScenePaint_, "turning Paint on in the Model panel closes the window: one brush");
+        at_check(!scenePaint_.armed, "turning Paint on in the Model panel gives the brush up: one brush");
         modeler_.painting = false;
     });
     step(4, [this, sp, project_file] {
-        at_check(!modeler_.paint->session(), "a closed window lets go of the model");
+        at_check(!modeler_.paint->session(), "a brush given up lets go of the model");
         write_file(project_file(scenePath_), sp->scene);
         reload_scene_from_disk();
         dirty_ = false;

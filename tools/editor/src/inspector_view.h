@@ -70,6 +70,7 @@ struct InspectorViewState {
 struct InspectorViewContext {
     bool playing = false;   // the game runs
     bool instance = false;  // the primary is part of a prefab instance
+    std::string level;      // the scene's name while the level itself is selected (nothing else is); "": it is not
 };
 
 // True when the last layout put on screen a row the build had declared light (the window grew, what is above got

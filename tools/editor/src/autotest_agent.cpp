@@ -185,13 +185,13 @@ void Editor::at_section_AU(AtScript& at) {
             "scene.spawn",
             Json::object({{"name", "AU day"}, {"components", Json::object({{"TimeOfDay", Json::object()}})}}));
         at_check(r.ok, "an entity with a TimeOfDay for Scene Settings" + (r.ok ? "" : ": " + r.error.dump()));
-        showSceneSettings_ = true;
+        open_level_section("sceneSettings");
     });
     call("editor.ui.type", fixed({{"id", "tod:speed"}, {"text", "3.5\n"}}));
     answered("editor.ui.type fills a slider");
     step(2, [this] {
         at_check(std::abs(todUi_.speed - 3.5f) < 0.001f, "...with what was typed: " + std::to_string(todUi_.speed));
-        showSceneSettings_ = false;
+        levelAt_.reset();
     });
 
     // An agent that waits costs no frame. The run keeps the file watcher off so that its steps do not depend on a

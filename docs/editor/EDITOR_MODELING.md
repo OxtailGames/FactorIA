@@ -215,24 +215,27 @@ painted layer, an image document or the model was changed since by something els
 
 ### Painting in the scene
 
-**Panels > Model paint** (a tab next to Inspector) paints the selected entity's model in the viewport, among the lights and neighbours of the scene. The entity needs a
-`MeshRenderer` whose `.glb` was baked from a model document (`model.create`, then `model.bake`); for anything else the window says what to do. The brush, channels,
-layers, stencil, symmetry and **Replace foreign file** are those of the Model panel's **Paint**, with the same settings, the same `model.paint.stroke` and the same
-Undo steps. There is one brush: opening the window turns **Paint** off in the Model panel, and turning it on there closes the window.
+**Paint in the viewport**, in the **Model paint** section of the Inspector, paints the selected entity's model in the viewport, among the lights and neighbours of the
+scene. Every entity with a `MeshRenderer` has the section, folded, below its components; **Panels > Model paint** opens it and arms the brush. The `.glb` must be
+baked from a model document (`model.create`, then `model.bake`); for anything else the section says what to do. The brush, channels, layers, stencil, symmetry and
+**Replace foreign file** are those of the Model panel's **Paint**, with the same settings, the same `model.paint.stroke` and the same Undo steps; they show while the
+brush is armed. There is one brush: arming it turns **Paint** off in the Model panel, and turning it on there gives it up.
 
-- **The mouse.** A left drag on the model paints; Alt+click, the pickers, **Place** and Escape work as in the Model panel. A click on another entity selects that one.
-  While the window is behind another tab (the Inspector, say) the brush is off and the gizmos work.
-- **The view.** The viewport is the game's camera: it does not orbit. To reach another side, turn the entity or move the camera with the window behind another tab,
+- **The mouse.** A left drag on the model paints; Alt+click, the pickers, **Place** and Escape work as in the Model panel. A click on another entity selects that one
+  and gives the brush up.
+- **Giving it up.** Another selection, Play, closing the Inspector, another viewport tool or Escape give the brush up (a first Escape lets go of **Pick value** or
+  **Place**, and one during a stroke only takes the stroke back). Another tab in front of the Inspector does not.
+- **The view.** The viewport is the game's camera: it does not orbit. To reach another side, turn the entity or move the camera (with the brush given up, the gizmos work),
   or paint that side in the Model panel, which orbits.
-- **What hides the brush.** Another mesh or a `Terrain3D` in front of the model: the window says which one, and nothing is painted through it. Sprites, particles,
+- **What hides the brush.** Another mesh or a `Terrain3D` in front of the model: the section says which one, and nothing is painted through it. Sprites, particles,
   voxels and UI are not considered. A drag that passes behind something goes straight on from the last point to the next.
 - **Scale.** The radius is in metres of the model, not of the world: on a scaled entity (or under a scaled parent) the brush
   covers as much more or less, and on an uneven scale the ring is stretched with the model. A mirrored entity (a negative
   scale) is drawn and painted from outside like any other: the ring under the mouse is the mirror image of the one on the
   plain model. A scale of zero has nothing to paint.
-- **What is shown.** `MeshRenderer.texture` and `material` draw instead of the model's textures, and `color` and `tint` multiply them: the window warns. An animated
+- **What is shown.** `MeshRenderer.texture` and `material` draw instead of the model's textures, and `color` and `tint` multiply them: the section warns. An animated
   model is painted at its rest pose. The layers of every entity that shows the same `.glb` change together.
-- **Play.** The brush is off while the game runs; a stroke already let go is written after **Stop**.
+- **Play.** Play gives the brush up; a stroke already let go is written after **Stop**.
 
 While the button is down the model shows no paint yet in the viewport, only the brush; letting go writes the stroke and the renderer reads the `.glb` again.
 

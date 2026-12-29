@@ -30,11 +30,10 @@ using toolui::operator""_k;
 using toolui::literal_text;
 
 std::array<bool*, kShellPanels> Editor::panel_flags() {
-    return {&showViewport_,      &showHierarchy_, &showInspector_, &showConsole_,  &showProject_,    &showAi_,
-            &showFeedback_,      &showProfiler_,  &showAnimation_, &showImage_,    &showVector_,     &showSound_,
-            &showMusic_,         &showModeler_,   &showParticle_,  &showLevelGen_, &showPostFx_,     &showGraph_,
-            &showSceneSettings_, &showLightmap_,  &showCells_,     &showSettings_, &showTimeline_,   &showDialogue_,
-            &showTable_,         &showWorldMap_,  &showVoxel_,     &showLevel_,    &showScenePaint_, &showDevices_};
+    return {&showViewport_, &showHierarchy_, &showInspector_, &showConsole_, &showProject_,  &showAi_,
+            &showFeedback_, &showProfiler_,  &showAnimation_, &showImage_,   &showVector_,   &showSound_,
+            &showMusic_,    &showModeler_,   &showParticle_,  &showGraph_,   &showSettings_, &showTimeline_,
+            &showDialogue_, &showTable_,     &showVoxel_,     &showLevel_,   &showDevices_};
 }
 
 // What a panel leaves behind when it is closed: a preview, a stroke, a sound. Also run on every frame it stays closed,
@@ -42,11 +41,7 @@ std::array<bool*, kShellPanels> Editor::panel_flags() {
 void Editor::panel_closed(std::size_t panel) {
     if (!engine_ || panel >= kShellPanels) return;
     const std::string_view id = shell_panels()[panel].id;
-    if (id == "postFx") {
-        if (postFx_.bypassSet) postfx_release();  // the picture gets its stack back
-    } else if (id == "levelGen") {
-        if (levelGen_.running()) levelGen_.cancel(level_gen_caller());
-    } else if (id == "animation") {
+    if (id == "animation") {
         if (anim_.posed) anim_unpose();  // the entity goes back to its rest values
         if (animClips_) animClips_->release();
         if (anim3dView_) anim3dView_->release();
@@ -64,8 +59,6 @@ void Editor::panel_closed(std::size_t panel) {
         if (particle_.model && particle_.model->field_previewing()) particle_.model->cancel_field_preview();
     } else if (id == "sound") {
         if (sound_.player && sound_.player->playing()) sound_.player->stop();
-    } else if (id == "sceneSettings") {
-        if (todUi_.active || todPreview_.posed()) tod_close();  // the authored values come back
     } else if (id == "settings") {
         settings_panel_closed();
     } else if (id == "music") {
@@ -228,7 +221,7 @@ void Editor::apply_interface() {
 }
 
 void Editor::open_panel(std::string_view id) {
-    if (open_tool_section(id)) return;  // a section of the Inspector, not a window
+    if (open_tool_section(id) || open_level_section(id)) return;  // a section of the Inspector, not a window
     const std::size_t i = shell_panel_index(id);
     if (i >= kShellPanels) return;
     *panel_flags()[i] = true;

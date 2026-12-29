@@ -1,4 +1,4 @@
-// The editor's time-of-day preview (the "Time of day" section of the Scene settings panel, and the commands
+// The editor's time-of-day preview (the "Time of day" fold of the Scene settings section, and the commands
 // editor.timeofday.preview / editor.timeofday.stop): it poses the sun, the moon, the sky, the ambient light, the fog and the 2D tint
 // of the world at an hour the user picks, WITHOUT changing the scene. It runs the game's own system (update_time_of_day with a step of
 // 0, so no hour event is sent) and keeps a copy of every authored value it may write, so unpose() puts them back bit for bit: the

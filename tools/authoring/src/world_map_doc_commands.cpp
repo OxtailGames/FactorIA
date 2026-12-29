@@ -2,7 +2,7 @@
 // built as the data the game reads (BiomesDoc, WorldMapDoc), checked with the game's own parser and only then written, so the file always
 // loads; an existing file is replaced only with `overwrite`, and `dryRun` reports what would be written and writes nothing. worldmap.create
 // also writes a blank (a gentle island) 16-bit elevation picture next to the document when no `elevation` is named, so the World Map
-// panel has something to paint on.
+// section of the editor has something to paint on.
 #include <algorithm>
 #include <cmath>
 
@@ -169,7 +169,8 @@ void register_world_map_doc_commands(Engine& engine, Engine::Impl& I) {
          "of "
          "`resolution` x `resolution` pixels (default 129) next to the document (same name, .png) and names it, so the "
          "World Map "
-         "panel has something to paint on; an existing picture is only replaced with `overwrite`. A given `elevation`, "
+         "section has something to paint on; an existing picture is only replaced with `overwrite`. A given "
+         "`elevation`, "
          "`rainfall` "
          "or `biomes` path is written as is (project.validate checks it; it need not exist yet). The document is "
          "checked with the "

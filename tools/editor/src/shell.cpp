@@ -5,14 +5,19 @@
 #include "dialogue_panel.h"
 #include "help_docs.h"
 #include "level_panel.h"
+#include "level_sections.h"
 #include "music_panel.h"
 #include "particle_panel.h"
+#include "cells_ui.h"
+#include "level_gen_ui.h"
+#include "postfx_ui.h"
 #include "settings_window.h"
 #include "sound_panel.h"
 #include "table_panel.h"
 #include "tool_sections.h"
 #include "timeline_panel.h"
 #include "voxel_panel.h"
+#include "world_map_ui.h"
 
 #include <imgui_internal.h>
 
@@ -53,8 +58,7 @@ struct PanelAbout {
     const char* tip;
 };
 constexpr toolui::PanelGroup kAlways = toolui::PanelGroup::Always, kFile = toolui::PanelGroup::File,
-                             kPublish = toolui::PanelGroup::Publish, kHelp = toolui::PanelGroup::Help,
-                             kSelection = toolui::PanelGroup::Selection, kLevel = toolui::PanelGroup::Level;
+                             kPublish = toolui::PanelGroup::Publish, kHelp = toolui::PanelGroup::Help;
 #define FA_ABOUT(id, group, tip) {group, "editor.panelTip." id##_k, tip}
 constexpr PanelAbout kAbout[kShellPanels] = {
     FA_ABOUT("viewport", kAlways, "The scene and the running game"),
@@ -83,17 +87,8 @@ constexpr PanelAbout kAbout[kShellPanels] = {
         "Edit a 3D model document (*.model.json): its operations and a live view of the mesh; Save bakes the .glb"),
     FA_ABOUT("particle", kFile,
              "Edit a particle effect (*.vfx.json) on a timeline, with a live preview, gradient and curve editors"),
-    FA_ABOUT("levelGen", kSelection,
-             "Make a level from a sample you drew: pick a seed, regenerate, preview it and keep the one you like"),
-    FA_ABOUT("postFx", kSelection,
-             "The post-processing stack of a camera: each effect, where every value comes from, looks to start from"),
     FA_ABOUT("graph", kFile,
              "Edit a material as a node graph (a *.material.json with a \"graph\"), with a live preview"),
-    FA_ABOUT("sceneSettings", kLevel,
-             "The settings of the whole scene: the sky, fog, ambient light, gravity, music and colour space"),
-    FA_ABOUT("lightmap", kLevel, "Bake the scene's baked lights, its sky and its static meshes into lightmaps"),
-    FA_ABOUT("cells", kSelection,
-             "Edit a streamed world cell by cell and save each one to its own file. Edit mode only"),
     FA_ABOUT("settings", kHelp, "Every setting of the project, this computer and the editor, with a search"),
     FA_ABOUT("timeline", kFile,
              "The *.timeline.json of the selected entity's Timeline: tracks on one ruler, a playhead and Check"),
@@ -101,13 +96,9 @@ constexpr PanelAbout kAbout[kShellPanels] = {
              "The *.dialogue files of the project as text, with their errors, nodes and list of issues"),
     FA_ABOUT("table", kFile,
              "A data table (*.table.json): one row per item, one typed column per field, CSV import and export"),
-    FA_ABOUT("worldMap", kSelection,
-             "Paint the elevation, the rainfall and a sculpt layer of a world map; the terrain follows"),
     FA_ABOUT("voxel", kFile,
              "Edit a voxel document (*.voxel.json): its palette, layers and frames, one slice of cells at a time"),
     FA_ABOUT("level", kFile, "Edit a greybox level document (*.level.json): brushes, groups and material slots"),
-    FA_ABOUT("scenePaint", kSelection,
-             "Paint on the selected model in the viewport, when its .glb was baked from a model document"),
     FA_ABOUT("devices", kPublish,
              "Run the game on a phone, an emulator or a simulator, and send it what you save while it runs"),
 };
@@ -143,21 +134,13 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"music", "Music", "Music", "editor.panel.music"_k, Icon::Sound, kCentre, 720, 600},
         {"modeler", "Model", "Model", "editor.panel.modeler"_k, Icon::Model, kCentre, 720, 600},
         {"particle", "Particles", "Particles", "editor.panel.particle"_k, Icon::Image, kCentre, 520, 600},
-        {"levelGen", "Level generator", "Level generator", "editor.panel.levelGen"_k, Icon::Grid, kLower, 360, 520},
-        {"postFx", "Post-processing", "Post-processing", "editor.panel.postFx"_k, Icon::Light, kLower, 460, 540},
         {"graph", "Graph", "Graph", "editor.panel.graph"_k, Icon::Script, kCentre, 720, 600},
-        {"sceneSettings", "Scene settings", "Scene settings", "editor.panel.sceneSettings"_k, Icon::Scene, kLower, 360,
-         520},
-        {"lightmap", "Lightmap", "Lightmap", "editor.panel.lightmap"_k, Icon::Light, kLower, 360, 520},
-        {"cells", "Cells", "Cells", "editor.panel.cells"_k, Icon::Grid, kLower, 340, 460},
         {"settings", "Settings", "Settings", "editor.panel.settings"_k, Icon::Settings, kCentre, 900, 640},
         {"timeline", "Timeline", "Timeline", "editor.panel.timeline"_k, Icon::Step, kBottom, 980, 420},
         {"dialogue", "Dialogue", "Dialogue", "editor.panel.dialogue"_k, Icon::Script, kBottom, 900, 460},
         {"table", "Table", "Table", "editor.panel.table"_k, Icon::Grid, kBottom, 900, 420},
-        {"worldMap", "World Map", "World Map", "editor.panel.worldMap"_k, Icon::Scene, kLower, 470, 760},
         {"voxel", "Voxel", "Voxel", "editor.panel.voxel"_k, Icon::Model, kBeside, 640, 600},
         {"level", "Level", "Blockout", "editor.panel.level"_k, Icon::Scene, kBeside, 640, 600},
-        {"scenePaint", "Model paint", "Model paint", "editor.panel.scenePaint"_k, Icon::Image, kLower, 340, 560},
         {"devices", "Devices", "Devices", "editor.panel.devices"_k, Icon::Settings, kBottom, 560, 480},
     }};
     return panels;
@@ -212,6 +195,16 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     if (auto r = strings_.add("en", voxel_panel_strings(), "tools/editor/src/voxel_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", tool_section_strings(), "tools/editor/src/tool_strings.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", level_section_strings(), "tools/editor/src/level_sections.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", postfx_strings(), "tools/editor/src/postfx_panel.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", level_gen_strings(), "tools/editor/src/level_gen_panel.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", cells_strings(), "tools/editor/src/cells_panel.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", world_map_strings(), "tools/editor/src/world_map_section.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", level_panel_strings(), "tools/editor/src/level_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());

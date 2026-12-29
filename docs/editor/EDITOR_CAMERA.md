@@ -77,7 +77,7 @@ is not kept: a project opens on the game's camera, and the button brings the kep
 
 ## Streamed worlds
 
-Looking around loads nothing by itself. In the [Cells panel](EDITOR_PANELS_WORLD.md#cells-panel), **Follow the view** (off by
+Looking around loads nothing by itself. In the [Cells section](EDITOR_PANELS_WORLD.md#cells-section), **Follow the view** (off by
 default) loads the cells around the middle of the view each time a movement ends, like **Load around the view**; they
 stay loaded until you unload them. Nothing is simulated, and Save writes what it would write otherwise.
 

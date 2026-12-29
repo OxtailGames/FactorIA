@@ -567,7 +567,19 @@ std::uint64_t texture_from_view(std::uint32_t viewId, bool linear) {
     return std::uint64_t(viewId) | (linear ? 0 : kNearestBit);
 }
 
+namespace {
+std::function<bool(std::uint32_t&, std::uint32_t&)> g_testMake;
+std::function<void(std::uint32_t, std::uint32_t)> g_testDestroy;
+}  // namespace
+
+void set_test_textures(std::function<bool(std::uint32_t&, std::uint32_t&)> make,
+                       std::function<void(std::uint32_t, std::uint32_t)> destroy) {
+    g_testMake = std::move(make);
+    g_testDestroy = std::move(destroy);
+}
+
 bool make_texture(int w, int h, const std::uint8_t* rgba, std::uint32_t& imageId, std::uint32_t& viewId) {
+    if (g_testMake) return g_testMake(imageId, viewId);
     if (!g_painter) return false;
     const UiTexture t = g_painter->make_texture(w, h, rgba, nullptr);
     if (!t.valid()) return false;
@@ -576,6 +588,7 @@ bool make_texture(int w, int h, const std::uint8_t* rgba, std::uint32_t& imageId
     return true;
 }
 void destroy_texture(std::uint32_t imageId, std::uint32_t viewId) {
+    if (g_testDestroy) return g_testDestroy(imageId, viewId);
     if (g_painter) g_painter->destroy_texture(UiTexture{imageId, viewId});
 }
 

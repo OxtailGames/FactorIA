@@ -127,6 +127,7 @@ struct ViewSpec {
     const std::function<bool(const std::string&)>* dropsInto = nullptr;  // TreeProps::dropsInto
     const std::function<void(Ui&, const RowInfo&)>* content = nullptr;
     const std::function<void(Ui&, const RowInfo&)>* tail = nullptr;
+    const std::function<void()>* above = nullptr;
     const std::string* rename = nullptr;  // the row whose rename starts at this build
     const RenameCheck* renameCheck = nullptr;
     Text tooltip, reason;
@@ -259,6 +260,7 @@ private:
     void type_to_find(const std::string& text);
     void seek_more();
     void key(const FieldInput& input);
+    bool leave_upwards();  // ViewSpec::above, if there is one
     void set_from(const Json& value);
     void drop_target();
     void clamp();

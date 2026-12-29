@@ -153,203 +153,216 @@ PickedPath path_field(Ui& ui, std::string_view key, const Text& name, const std:
 // --------------------------------------------------------------------------------------------------------------- paint --
 
 void ModelPanel::paint_section(Ui& ui, const ModelPanelHost& host) {
-    ModelerModel& m = *host.model;
+    toolui::SectionProps head;
+    head.name = "editor.model.paint_section"_k;
+    section(ui, "paint", head, nullptr, [&] { paint_controls(ui, host, host.model->path()); });
+}
+
+void ModelPanel::declare_paint(Ui& ui, const ModelPanelHost& host, const std::string& doc) {
+    nodes_.clear();
+    refresh_options(host.files());
+    if (doc != shownPath_) {
+        shownPath_ = doc;
+        ++serial_;
+    }
+    paint_controls(ui, host, doc);
+}
+
+void ModelPanel::paint_controls(Ui& ui, const ModelPanelHost& host, const std::string& doc) {
     ModelPaintTool& t = host.paint();
     ModelPaintSettings& s = t.settings;
     const bool canEdit = host.editing();
-    toolui::SectionProps head;
-    head.name = "editor.model.paint_section"_k;
-    section(ui, "paint", head, nullptr, [&] {
-        ui.column("brush", toolui::Layout{});
-        ui.edit_target(m.path() + "#paint" + std::to_string(serial_));
-        const bool here = t.session() && t.session()->path() == m.path();
-        if (!t.error().empty()) {
-            toned(ui, "error", literal_text(t.error()), toolui::ColorRole::Danger);
-            if (toolui::button(ui, "again",
-                               button_of("editor.model.paint_again"_k, true, "editor.model.paint_again_tip"_k))
-                    .clicked) {
-                t.invalidate();
-                ui.invalidate();
-            }
-        } else if (t.pending() || t.writing()) {
-            toned(ui, "state", "editor.model.painting"_k, toolui::ColorRole::Text);
-        } else if (!here || t.loading()) {
-            toned(ui, "state", "editor.model.paint_preparing"_k, toolui::ColorRole::Text);
-        } else if (!t.session()->textured()) {
-            note(ui, "state", "editor.model.paint_first"_k);
+    ui.column("brush", toolui::Layout{});
+    ui.edit_target(doc + "#paint" + std::to_string(serial_));
+    const bool here = t.session() && t.session()->path() == doc;
+    if (!t.error().empty()) {
+        toned(ui, "error", literal_text(t.error()), toolui::ColorRole::Danger);
+        if (toolui::button(ui, "again", button_of("editor.model.paint_again"_k, true, "editor.model.paint_again_tip"_k))
+                .clicked) {
+            t.invalidate();
+            ui.invalidate();
         }
-        if (!t.message().empty()) toned(ui, "message", literal_text(t.message()), toolui::ColorRole::Text);
+    } else if (t.pending() || t.writing()) {
+        toned(ui, "state", "editor.model.painting"_k, toolui::ColorRole::Text);
+    } else if (!here || t.loading()) {
+        toned(ui, "state", "editor.model.paint_preparing"_k, toolui::ColorRole::Text);
+    } else if (!t.session()->textured()) {
+        note(ui, "state", "editor.model.paint_first"_k);
+    }
+    if (!t.message().empty()) toned(ui, "message", literal_text(t.message()), toolui::ColorRole::Text);
 
-        const auto amount = [&](const char* key, const char* id, const Text& name, const Text& tooltip, float& value,
-                                double lo, double hi, bool enabled) {
-            ui.row(key, line());
-            note(ui, "name", name);
-            toolui::SliderProps p;
-            p.name = name;
-            p.value = static_cast<double>(value);
-            p.min = lo;
-            p.max = hi;
-            p.decimals = lo > 0.0 ? 3 : 2;
-            p.tooltip = tooltip;
-            p.enabled = enabled;
-            p.layout = filling();
-            if (id) track(id, ui.child_id("value"));
-            const toolui::NumberFieldResult r = toolui::slider(ui, "value", p);
-            if (r.changed || r.committed) {
-                value = static_cast<float>(std::clamp(r.value, lo, hi));
-                ui.invalidate();
-            }
-            ui.close();
-        };
-        const auto box = [&](const char* key, const char* id, const Text& name, const Text& tooltip, bool& value) {
-            toolui::CheckboxProps p;
-            p.name = name;
-            p.value = value ? toolui::CheckState::On : toolui::CheckState::Off;
-            p.tooltip = tooltip;
-            p.enabled = canEdit;
-            if (id) track(id, ui.child_id(key));
-            const toolui::CheckResult r = toolui::checkbox(ui, key, p);
-            if (r.changed) {
-                value = r.checked;
-                ui.invalidate();
-            }
-            return r.changed;
-        };
-        const auto toggle = [&](const char* key, const char* id, const Text& name, const Text& tooltip, bool on) {
-            toolui::ButtonProps p = button_of(name, canEdit, tooltip);
-            p.style = toolui::ButtonStyle::Toggle;
-            p.on = on;
-            track(id, ui.child_id(key));
-            const bool clicked = toolui::button(ui, key, p).clicked;
-            if (clicked) ui.invalidate();
-            return clicked;
-        };
-
-        amount("radius", "mod:paint:radius", "editor.model.paint_radius"_k, "editor.model.paint_radius_tip"_k, s.radius,
-               0.002, 2.0, canEdit);
-        amount("hardness", nullptr, "editor.model.paint_hardness"_k, "editor.model.paint_hardness_tip"_k, s.hardness,
-               0.0, 1.0, canEdit);
-        amount("opacity", nullptr, "editor.model.paint_opacity"_k, "editor.model.paint_opacity_tip"_k, s.opacity, 0.0,
-               1.0, canEdit);
-        ui.row("tools", line());
-        box("erase", "mod:paint:erase", "editor.model.paint_eraser"_k, "editor.model.paint_eraser_tip"_k, s.erase);
-        if (toggle("pick", "mod:paint:pick", "editor.model.paint_pick"_k, "editor.model.paint_pick_tip"_k,
-                   u_.paintPicking))
-            u_.paintPicking = !u_.paintPicking;
-        ui.close();
-
-        // ---- what it paints
-        static constexpr toolui::TextKey kChannels[] = {
-            "editor.model.channel_base"_k, "editor.model.channel_roughness"_k, "editor.model.channel_metal"_k,
-            "editor.model.channel_height"_k, "editor.model.channel_emission"_k};
-        static_assert(sizeof kChannels / sizeof kChannels[0] == kPaintChannels.size());
-        note(ui, "channels", "editor.model.paint_channels"_k);
-        for (std::size_t i = 0; i < kPaintChannels.size(); ++i) {
-            const PaintChannel c = kPaintChannels[i];
-            const std::string channel = paint_channel_name(c);
-            ui.row("channel_" + channel, line());
-            toolui::CheckboxProps on;
-            on.name = kChannels[i];
-            on.value = s.on[i] ? toolui::CheckState::On : toolui::CheckState::Off;
-            on.tooltip = "editor.model.paint_channel_tip"_k;
-            on.enabled = canEdit;
-            on.layout = wide(110.0f);
-            track("mod:paint:on:" + channel, ui.child_id("on"));
-            const toolui::CheckResult checked = toolui::checkbox(ui, "on", on);
-            if (checked.changed) {
-                s.on[i] = checked.checked;
-                ui.invalidate();
-            }
-            const bool used = canEdit && s.on[i] && !s.erase;
-            if (paint_channel_is_grey(c)) {
-                float& value = s.grey_value(c);
-                toolui::SliderProps p;
-                p.name = kChannels[i];
-                p.value = static_cast<double>(value);
-                p.min = 0.0;
-                p.max = 1.0;
-                p.decimals = 2;
-                p.enabled = used;
-                p.layout = filling();
-                const toolui::NumberFieldResult r = toolui::slider(ui, "value", p);
-                if (r.changed || r.committed) value = static_cast<float>(std::clamp(r.value, 0.0, 1.0));
-            } else {
-                std::array<float, 3>& colour = c == PaintChannel::Base ? s.baseColor : s.emissionColor;
-                toolui::ColorFieldProps p;
-                p.name = kChannels[i];
-                p.value = Color(colour[0], colour[1], colour[2]);
-                p.alpha = false;
-                p.dropper = host.dropper;
-                p.enabled = used;
-                const toolui::ColorFieldResult r = toolui::color_field(ui, "value", p);
-                if (r.changed || r.committed || r.cancelled) colour = {r.value.r, r.value.g, r.value.b};
-            }
-            ui.close();
-        }
-
-        ui.row("symmetry", line());
-        note(ui, "name", "editor.model.paint_symmetry"_k);
-        box("x", "mod:paint:mirror_x", "editor.model.axis_x"_k, "editor.model.mirror_x_tip"_k, s.mirrorX);
-        box("y", "mod:paint:mirror_y", "editor.model.axis_y"_k, "editor.model.mirror_y_tip"_k, s.mirrorY);
-        box("z", "mod:paint:mirror_z", "editor.model.axis_z"_k, "editor.model.mirror_z_tip"_k, s.mirrorZ);
-        ui.close();
-
-        // ---- the stencil
-        if (box("stencil", "mod:paint:stencil", "editor.model.stencil"_k, "editor.model.stencil_tip"_k, s.stencil) &&
-            !s.stencil)
-            u_.paintPlacing = false;
-        if (s.stencil) {
-            std::string boxNode;
-            const PickedPath picked = path_field(
-                ui, "stencil_image", "editor.model.stencil_image"_k, s.stencilImage, "assets/logo.png",
-                "editor.model.stencil_image_tip"_k, canEdit, pictureOptions_, filesRevision_,
-                "editor.model.takes_picture"_k,
-                [](const std::string& path) { return asset_file_matches("texture", path); }, &boxNode, nullptr);
-            track("mod:paint:stencil_image", boxNode);
-            if (picked.changed) {
-                s.stencilImage = picked.value;
-                ui.invalidate();
-            }
-            amount("size", nullptr, "editor.model.stencil_size"_k, "editor.model.stencil_size_tip"_k, s.stencilSize,
-                   0.01, 5.0, canEdit);
-            amount("rotation", nullptr, "editor.model.stencil_rotation"_k, "editor.model.stencil_rotation_tip"_k,
-                   s.stencilRotation, -180.0, 180.0, canEdit);
-            box("tint", nullptr, "editor.model.stencil_tint"_k, "editor.model.stencil_tint_tip"_k, s.stencilTint);
-            ui.row("stamping", line());
-            if (toggle("place", "mod:paint:place", "editor.model.stencil_place"_k, "editor.model.stencil_place_tip"_k,
-                       u_.paintPlacing))
-                u_.paintPlacing = !u_.paintPlacing;
-            const bool canStamp = canEdit && s.stencilPlaced && !s.stencilImage.empty() && t.ready();
-            toolui::ButtonProps stamping =
-                button_of("editor.model.stencil_stamp"_k, canStamp, "editor.model.stencil_stamp_tip"_k);
-            if (u_.overwriteBaked) stamping.style = toolui::ButtonStyle::Danger;
-            track("mod:paint:stamp", ui.child_id("stamp"));
-            if (toolui::button(ui, "stamp", stamping).clicked) stamp(host);
-            ui.close();
-            if (!s.stencilPlaced) note(ui, "unplaced", "editor.model.stencil_unplaced"_k);
-        }
-
-        paint_layers(ui, host);
-
-        toolui::CheckboxProps foreign;
-        foreign.name = "editor.model.overwrite"_k;
-        foreign.value = u_.overwriteBaked ? toolui::CheckState::On : toolui::CheckState::Off;
-        foreign.tooltip = "editor.model.paint_overwrite_tip"_k;
-        foreign.enabled = canEdit;
-        const toolui::CheckResult r = toolui::checkbox(ui, "foreign", foreign);
-        if (r.changed) {
-            u_.overwriteBaked = r.checked;
+    const auto amount = [&](const char* key, const char* id, const Text& name, const Text& tooltip, float& value,
+                            double lo, double hi, bool enabled) {
+        ui.row(key, line());
+        note(ui, "name", name);
+        toolui::SliderProps p;
+        p.name = name;
+        p.value = static_cast<double>(value);
+        p.min = lo;
+        p.max = hi;
+        p.decimals = lo > 0.0 ? 3 : 2;
+        p.tooltip = tooltip;
+        p.enabled = enabled;
+        p.layout = filling();
+        if (id) track(id, ui.child_id("value"));
+        const toolui::NumberFieldResult r = toolui::slider(ui, "value", p);
+        if (r.changed || r.committed) {
+            value = static_cast<float>(std::clamp(r.value, lo, hi));
             ui.invalidate();
         }
         ui.close();
-    });
+    };
+    const auto box = [&](const char* key, const char* id, const Text& name, const Text& tooltip, bool& value) {
+        toolui::CheckboxProps p;
+        p.name = name;
+        p.value = value ? toolui::CheckState::On : toolui::CheckState::Off;
+        p.tooltip = tooltip;
+        p.enabled = canEdit;
+        if (id) track(id, ui.child_id(key));
+        const toolui::CheckResult r = toolui::checkbox(ui, key, p);
+        if (r.changed) {
+            value = r.checked;
+            ui.invalidate();
+        }
+        return r.changed;
+    };
+    const auto toggle = [&](const char* key, const char* id, const Text& name, const Text& tooltip, bool on) {
+        toolui::ButtonProps p = button_of(name, canEdit, tooltip);
+        p.style = toolui::ButtonStyle::Toggle;
+        p.on = on;
+        track(id, ui.child_id(key));
+        const bool clicked = toolui::button(ui, key, p).clicked;
+        if (clicked) ui.invalidate();
+        return clicked;
+    };
+
+    amount("radius", "mod:paint:radius", "editor.model.paint_radius"_k, "editor.model.paint_radius_tip"_k, s.radius,
+           0.002, 2.0, canEdit);
+    amount("hardness", nullptr, "editor.model.paint_hardness"_k, "editor.model.paint_hardness_tip"_k, s.hardness, 0.0,
+           1.0, canEdit);
+    amount("opacity", nullptr, "editor.model.paint_opacity"_k, "editor.model.paint_opacity_tip"_k, s.opacity, 0.0, 1.0,
+           canEdit);
+    ui.row("tools", line());
+    box("erase", "mod:paint:erase", "editor.model.paint_eraser"_k, "editor.model.paint_eraser_tip"_k, s.erase);
+    if (toggle("pick", "mod:paint:pick", "editor.model.paint_pick"_k, "editor.model.paint_pick_tip"_k, u_.paintPicking))
+        u_.paintPicking = !u_.paintPicking;
+    ui.close();
+
+    // ---- what it paints
+    static constexpr toolui::TextKey kChannels[] = {"editor.model.channel_base"_k, "editor.model.channel_roughness"_k,
+                                                    "editor.model.channel_metal"_k, "editor.model.channel_height"_k,
+                                                    "editor.model.channel_emission"_k};
+    static_assert(sizeof kChannels / sizeof kChannels[0] == kPaintChannels.size());
+    note(ui, "channels", "editor.model.paint_channels"_k);
+    for (std::size_t i = 0; i < kPaintChannels.size(); ++i) {
+        const PaintChannel c = kPaintChannels[i];
+        const std::string channel = paint_channel_name(c);
+        ui.row("channel_" + channel, line());
+        toolui::CheckboxProps on;
+        on.name = kChannels[i];
+        on.value = s.on[i] ? toolui::CheckState::On : toolui::CheckState::Off;
+        on.tooltip = "editor.model.paint_channel_tip"_k;
+        on.enabled = canEdit;
+        on.layout = wide(110.0f);
+        track("mod:paint:on:" + channel, ui.child_id("on"));
+        const toolui::CheckResult checked = toolui::checkbox(ui, "on", on);
+        if (checked.changed) {
+            s.on[i] = checked.checked;
+            ui.invalidate();
+        }
+        const bool used = canEdit && s.on[i] && !s.erase;
+        if (paint_channel_is_grey(c)) {
+            float& value = s.grey_value(c);
+            toolui::SliderProps p;
+            p.name = kChannels[i];
+            p.value = static_cast<double>(value);
+            p.min = 0.0;
+            p.max = 1.0;
+            p.decimals = 2;
+            p.enabled = used;
+            p.layout = filling();
+            const toolui::NumberFieldResult r = toolui::slider(ui, "value", p);
+            if (r.changed || r.committed) value = static_cast<float>(std::clamp(r.value, 0.0, 1.0));
+        } else {
+            std::array<float, 3>& colour = c == PaintChannel::Base ? s.baseColor : s.emissionColor;
+            toolui::ColorFieldProps p;
+            p.name = kChannels[i];
+            p.value = Color(colour[0], colour[1], colour[2]);
+            p.alpha = false;
+            p.dropper = host.dropper;
+            p.enabled = used;
+            const toolui::ColorFieldResult r = toolui::color_field(ui, "value", p);
+            if (r.changed || r.committed || r.cancelled) colour = {r.value.r, r.value.g, r.value.b};
+        }
+        ui.close();
+    }
+
+    ui.row("symmetry", line());
+    note(ui, "name", "editor.model.paint_symmetry"_k);
+    box("x", "mod:paint:mirror_x", "editor.model.axis_x"_k, "editor.model.mirror_x_tip"_k, s.mirrorX);
+    box("y", "mod:paint:mirror_y", "editor.model.axis_y"_k, "editor.model.mirror_y_tip"_k, s.mirrorY);
+    box("z", "mod:paint:mirror_z", "editor.model.axis_z"_k, "editor.model.mirror_z_tip"_k, s.mirrorZ);
+    ui.close();
+
+    // ---- the stencil
+    if (box("stencil", "mod:paint:stencil", "editor.model.stencil"_k, "editor.model.stencil_tip"_k, s.stencil) &&
+        !s.stencil)
+        u_.paintPlacing = false;
+    if (s.stencil) {
+        std::string boxNode;
+        const PickedPath picked = path_field(
+            ui, "stencil_image", "editor.model.stencil_image"_k, s.stencilImage, "assets/logo.png",
+            "editor.model.stencil_image_tip"_k, canEdit, pictureOptions_, filesRevision_,
+            "editor.model.takes_picture"_k, [](const std::string& path) { return asset_file_matches("texture", path); },
+            &boxNode, nullptr);
+        track("mod:paint:stencil_image", boxNode);
+        if (picked.changed) {
+            s.stencilImage = picked.value;
+            ui.invalidate();
+        }
+        amount("size", nullptr, "editor.model.stencil_size"_k, "editor.model.stencil_size_tip"_k, s.stencilSize, 0.01,
+               5.0, canEdit);
+        amount("rotation", nullptr, "editor.model.stencil_rotation"_k, "editor.model.stencil_rotation_tip"_k,
+               s.stencilRotation, -180.0, 180.0, canEdit);
+        box("tint", nullptr, "editor.model.stencil_tint"_k, "editor.model.stencil_tint_tip"_k, s.stencilTint);
+        ui.row("stamping", line());
+        if (toggle("place", "mod:paint:place", "editor.model.stencil_place"_k, "editor.model.stencil_place_tip"_k,
+                   u_.paintPlacing))
+            u_.paintPlacing = !u_.paintPlacing;
+        const bool canStamp = canEdit && s.stencilPlaced && !s.stencilImage.empty() && t.ready();
+        toolui::ButtonProps stamping =
+            button_of("editor.model.stencil_stamp"_k, canStamp, "editor.model.stencil_stamp_tip"_k);
+        if (u_.overwriteBaked) stamping.style = toolui::ButtonStyle::Danger;
+        // over a .glb the model did not write it replaces a file: a name of its own, which agents do not press
+        track(u_.overwriteBaked ? "mod:paint:stamp-over" : "mod:paint:stamp", ui.child_id("stamp"));
+        if (toolui::button(ui, "stamp", stamping).clicked) {
+            host.painted(t.stamp());
+            ui.invalidate();
+        }
+        ui.close();
+        if (!s.stencilPlaced) note(ui, "unplaced", "editor.model.stencil_unplaced"_k);
+    }
+
+    paint_layers(ui, host, doc);
+
+    toolui::CheckboxProps foreign;
+    foreign.name = "editor.model.overwrite"_k;
+    foreign.value = u_.overwriteBaked ? toolui::CheckState::On : toolui::CheckState::Off;
+    foreign.tooltip = "editor.model.paint_overwrite_tip"_k;
+    foreign.enabled = canEdit;
+    const toolui::CheckResult r = toolui::checkbox(ui, "foreign", foreign);
+    if (r.changed) {
+        u_.overwriteBaked = r.checked;
+        ui.invalidate();
+    }
+    ui.close();
 }
 
-void ModelPanel::paint_layers(Ui& ui, const ModelPanelHost& host) {
+void ModelPanel::paint_layers(Ui& ui, const ModelPanelHost& host, const std::string& doc) {
     ModelPaintTool& t = host.paint();
     ModelPaintSettings& s = t.settings;
     note(ui, "layers", "editor.model.paint_layers"_k);
-    if (!t.session() || t.session()->path() != host.model->path()) {
+    if (!t.session() || t.session()->path() != doc) {
         note(ui, "no_layers", literal_text("..."));
         return;
     }
@@ -421,7 +434,7 @@ void ModelPanel::paint_layers(Ui& ui, const ModelPanelHost& host) {
     const int count = static_cast<int>(layers.size());
     const std::string layer = picked->name;
     ui.column("picked", toolui::Layout{});
-    ui.edit_target(host.model->path() + "#layer/" + layer);
+    ui.edit_target(doc + "#layer/" + layer);
     ui.row("order", line());
     if (toolui::button(ui, "up",
                        button_of("editor.model.paint_up"_k, idle && index + 1 < count, "editor.model.paint_up_tip"_k))

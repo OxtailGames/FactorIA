@@ -1,4 +1,4 @@
-// The edits of PostProcess.customPasses the Post-processing panel offers (postfx_panel.cpp), as pure data: each
+// The edits of PostProcess.customPasses the Post-processing section offers (postfx_panel.cpp), as pure data: each
 // function takes the array the target holds and returns the array to send in ONE postprocess.set call (the command
 // replaces the whole array, so an add, a reorder, a removal and a param edit are each one undo step). No GPU, no world:
 // tested in tests/postfx_custom_tests.cpp.

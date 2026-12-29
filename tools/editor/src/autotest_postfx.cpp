@@ -1,9 +1,11 @@
-// Autotest section G2: the Post-processing panel (Panels > Post-processing, postfx_panel.cpp). It opens the panel from the menu, reads the
-// stack it shows, toggles the A/B switch (the renderer's bypass, no data change), applies two looks with their buttons (one undo step
-// each, through postprocess.apply_preset), edits a field through the panel's own path (postprocess.set), undoes every one of them, and
-// closes the panel with the A/B switch still on (the picture must get its stack back).
+// Autotest section G2: the Post-processing section of the Inspector (postfx_panel.cpp). It opens it from the menu (which
+// selects the level), reads the stack it shows, toggles the A/B switch (the renderer's bypass, no data change), applies
+// two looks with their buttons (one undo step each, through postprocess.apply_preset), edits a field through the
+// section's own path (postprocess.set), undoes every one of them, and folds the section with the A/B switch still on
+// (the picture must get its stack back).
 #include <cmath>
 #include <memory>
+#include <utility>
 
 #include "autotest_common.h"
 #include "editor_internal.h"
@@ -54,8 +56,9 @@ void Editor::at_section_G2(AtScript& at) {
     });
     open_panel_by_name("Post-processing");
     step(4, [this] {
-        at_check(showPostFx_, "Panels > Post-processing shows the Post-processing panel");
-        pendingFocus_ = "Post-processing";
+        at_check(level_selected() && postFx_.sectionOpen && at_visible("postfx:section"),
+                 "Panels > Post-processing selects the level and opens its Post-processing section");
+        pendingFocus_ = "Inspector";
     });
     step(4, [this] {
         const Json& r = postFx_.report;
@@ -74,7 +77,15 @@ void Editor::at_section_G2(AtScript& at) {
                  "...and the switch of bloom follows what the renderer says of bloom");
         at_check(at_visible("postfx:preset:cinematic") && at_visible("postfx:preset:neutral"),
                  "the look buttons are listed (cinematic, neutral...)");
-        pendingFocus_ = "Post-processing";
+        pendingFocus_ = "Inspector";
+    });
+
+    // Still: nothing the section watches changes, so it asks for no frame.
+    auto seen = std::make_shared<std::pair<std::size_t, std::uint64_t>>();
+    step(30, [this, seen] { *seen = {postFx_.shown, postFx_.readAt}; });
+    step(60, [this, seen] {
+        at_check(postFx_.shown == seen->first && postFx_.readAt == seen->second,
+                 "with the section open and nothing changing, it finds nothing to build again");
     });
 
     // A/B: the renderer stops drawing the stack, nothing in the scene changes, no undo step.
@@ -83,13 +94,13 @@ void Editor::at_section_G2(AtScript& at) {
         at_check(postFx_.compare && engine_->renderer() && engine_->renderer()->post_bypass(),
                  "the A/B switch turns the renderer's post-processing off");
         at_check(undo_depth() == *depth0, "...and writes no data: no undo step");
-        pendingFocus_ = "Post-processing";
+        pendingFocus_ = "Inspector";
     });
     click("postfx:ab");
     step(3, [this] {
         at_check(!postFx_.compare && engine_->renderer() && !engine_->renderer()->post_bypass(),
                  "a second click gives the picture its stack back");
-        pendingFocus_ = "Post-processing";
+        pendingFocus_ = "Inspector";
     });
 
     // A look: one button, one undo step; neutral clears it again.
@@ -103,7 +114,7 @@ void Editor::at_section_G2(AtScript& at) {
         at_check(undo_depth() == *depth0 + 1, "...as one undo step");
         const Json* bloom = shown_effect(postFx_.report, "bloom");
         at_check(bloom && bloom->value("enabled", false), "the panel now lists bloom as running");
-        pendingFocus_ = "Post-processing";
+        pendingFocus_ = "Inspector";
     });
     snap("editor_postfx.png");
     click("postfx:preset:neutral");
@@ -133,7 +144,7 @@ void Editor::at_section_G2(AtScript& at) {
         at_check(undo_depth() == *depth0, "three undos take the three steps back");
         at_check((p != nullptr) == *hadPost && (!p || (!p->bloomEnabled && !p->tonemapEnabled)),
                  "...and the camera is as it was before the panel: no stack");
-        pendingFocus_ = "Post-processing";
+        pendingFocus_ = "Inspector";
     });
 
     // Custom passes (post materials): add through the panel's edit path, open the section, reorder and remove with its
@@ -146,7 +157,7 @@ void Editor::at_section_G2(AtScript& at) {
         at_check(postfx_edit(Json::object({{"customPasses", two}})),
                  "adding two custom passes from the panel (postprocess.set) is accepted: " + postFx_.error);
         at_check(undo_depth() == *depth0 + 1, "...as one undo step");
-        pendingFocus_ = "Post-processing";
+        pendingFocus_ = "Inspector";
     });
     click("postfx:custom");
     step(4, [this] {
@@ -154,7 +165,7 @@ void Editor::at_section_G2(AtScript& at) {
                  "the Custom passes section lists both passes with their buttons");
         at_check(!at_enabled("postfx:custom:up:0") && at_enabled("postfx:custom:down:0"),
                  "...the first one cannot move up, and can move down");
-        pendingFocus_ = "Post-processing";
+        pendingFocus_ = "Inspector";
     });
     click("postfx:custom:down:0");
     step(4, [this, depth0] {
@@ -167,7 +178,7 @@ void Editor::at_section_G2(AtScript& at) {
                      p->customPasses[0].value("position", std::string()) == "after:vignette",
                  "...and the position \"after:vignette\" (between the screen effects) went with its pass");
         at_check(undo_depth() == *depth0 + 2, "...as one undo step");
-        pendingFocus_ = "Post-processing";
+        pendingFocus_ = "Inspector";
     });
     click("postfx:custom:remove:0");
     step(4, [this, depth0] {
@@ -186,18 +197,18 @@ void Editor::at_section_G2(AtScript& at) {
         const PostProcess* p = cam.is_null() ? nullptr : world().get<PostProcess>(cam);
         at_check(undo_depth() == *depth0, "three undos take the custom passes back");
         at_check((p != nullptr) == *hadPost && (!p || p->customPasses.empty()), "...and the camera has none again");
-        pendingFocus_ = "Post-processing";
+        pendingFocus_ = "Inspector";
     });
 
-    // Closing the panel with A/B on gives the picture its stack back.
+    // Folding the section with A/B on gives the picture its stack back.
     click("postfx:ab");
     step(3, [this] {
-        at_check(engine_->renderer() && engine_->renderer()->post_bypass(), "A/B on again before the panel closes");
-        showPostFx_ = false;
+        at_check(engine_->renderer() && engine_->renderer()->post_bypass(), "A/B on again before the section folds");
     });
+    click("postfx:section");
     step(3, [this] {
         at_check(engine_->renderer() && !engine_->renderer()->post_bypass() && !postFx_.compare,
-                 "closing the panel turns the renderer's post-processing back on");
+                 "folding the section turns the renderer's post-processing back on");
     });
 }
 
