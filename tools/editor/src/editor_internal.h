@@ -2629,6 +2629,8 @@ public:
     // Devices panel
     bool showDevices_ = false, devicesLan_ = false;
     DevicesModel devices_;
+    // Opens a file of the project in the person's text editor; empty: open_in_text_editor. Tests give their own.
+    std::function<std::string(const std::string&)> openText_;
     DeviceConsoleCalls deviceConsole_;          // the Console's commands that wait for a device
     std::optional<DeployOutcome> devicesLast_;  // the last "Run on this device", shown under the lists
 
@@ -3378,6 +3380,8 @@ std::string open_in_file_manager(const std::string& dir);
 std::string reveal_in_file_manager(const std::string& path);
 // Opens a picture file in the system's viewer without waiting for it. Returns "" or what went wrong.
 std::string open_picture(const std::string& path);
+// Opens a file of text (a script) in the person's text editor, never running it. Returns "" or what went wrong.
+std::string open_in_text_editor(const std::string& path);
 const char* file_manager_name();
 // Opens an https:// address in the default browser without waiting. Returns "" or what went wrong.
 std::string open_url(const std::string& url);

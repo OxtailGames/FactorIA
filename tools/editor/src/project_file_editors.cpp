@@ -1,5 +1,5 @@
 // A project's own file editors (tools/editors/<name>.js): reading what each file says of itself, and the tabs that hold
-// a document open in one. A tab is a window of the project (project_windows_runtime.h) with a document of the editor's.
+// a document open in one. A tab is a window of the project (fa/tooling/window_runtime.h) with a document of the editor's.
 #include "project_file_editors.h"
 
 #include <algorithm>

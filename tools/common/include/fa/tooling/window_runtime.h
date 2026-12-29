@@ -1,6 +1,7 @@
 // The JavaScript of one window a project makes (tools/windows/<id>.js, docs/PROJECT_WINDOWS.md): a QuickJS
 // runtime on a thread of its own, apart from the game's. It is told what happens by messages, runs commands through the
-// function its host gives it, and answers with the window's tree as data. Nothing here touches the editor or the toolkit.
+// function its host gives it, and answers with the window's tree as data. Nothing here touches the editor or the toolkit:
+// the editor hosts it in a panel, window_test.* (fa/tooling/window_test.h) without the editor.
 #pragma once
 
 #include <array>
@@ -14,10 +15,11 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "fa/core/json.h"
 
-namespace fa::editor {
+namespace fa {
 
 // What one window may use. Every number is far above normal use.
 struct WindowLimits {
@@ -32,6 +34,8 @@ struct WindowLimits {
     std::size_t typedValues = 1000;                 // values kept by widget, the typed text of the person
     std::size_t typedBytes = std::size_t(1) << 20;  // and all of them together
     std::size_t queued = 1000;                      // messages that wait; a "commit" is kept past it
+    std::size_t posts = 100000;                     // ctx.post in a row, each from the one before
+    std::size_t postsPerMessage = 16;               // different ids posted while one message runs
 };
 
 // Why a window stopped.
@@ -58,7 +62,7 @@ using WindowCall =
 // (docs/EXTENDING_EDITOR.md).
 enum class SourceKind : std::uint8_t { Window, Control, Action, Editor };
 
-// The document of a file editor, as its thread gets it: `base` with every one of `ops` (project_file_document.h).
+// The document of a file editor, as its thread gets it: `base` with every one of `ops` (file_document.h).
 struct WindowDocument {
     std::shared_ptr<const Json> base;
     std::vector<std::shared_ptr<const Json>> ops;
@@ -83,6 +87,13 @@ struct WindowSource {
     // Which load of the host this is, never lower than an earlier one: every command says which its code came with.
     std::uint64_t load = 0;
 };
+
+// Whether `id` can be a window's: the name of its file without ".js" (letters, digits, "_", "-" and ".", at most 64).
+bool window_id_ok(std::string_view id);
+
+// Where in a window's file what a tree error is about is most likely written: a line, from 1; 0: it cannot be told.
+// `pointer` is toolui::UiError::pointer, into `tree`.
+int window_error_line(std::string_view source, const Json& tree, std::string_view pointer);
 
 // The text of a file a window runs, as it is run and hashed: its bytes without a UTF-8 BOM.
 std::string window_module_text(std::string bytes);
@@ -111,10 +122,14 @@ struct WindowState {
     std::shared_ptr<const Json> typed;  // {path: value}: what the person typed, for a restart or a reload
     Json title;                         // of the module: a text or {"en", "es"}; null: not said
     std::optional<std::array<float, 2>> minSize;
-    std::optional<WindowFault> fault;  // the window stopped; reload() starts it again
-    bool busy = false;                 // a message runs
-    std::uint64_t ran = 0;             // messages run to their end
-    std::uint64_t context = 0;         // of a control: the "seq" of the context its tree was made from
+    std::optional<WindowFault> fault;   // the window stopped; reload() starts it again
+    bool busy = false;                  // a message runs
+    std::uint64_t ran = 0;              // messages run to their end
+    std::uint64_t context = 0;          // of a control: the "seq" of the context its tree was made from
+    std::vector<std::string> handlers;  // the keys of `on`, when it is not one function
+    // What looks like a mistake without stopping the window: a handler whose key matches no widget. At most a few, each
+    // said once.
+    std::vector<std::string> warnings;
 };
 
 class WindowRuntime {
@@ -153,4 +168,4 @@ struct WindowHead {
 };
 WindowHead scan_window_head(const std::string& source);
 
-}  // namespace fa::editor
+}  // namespace fa

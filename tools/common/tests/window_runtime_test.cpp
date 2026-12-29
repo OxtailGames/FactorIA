@@ -1,4 +1,4 @@
-// The JavaScript of a project's windows (project_windows_runtime.h): no editor, no toolkit.
+// The JavaScript of a project's windows (fa/tooling/window_runtime.h): no editor, no toolkit.
 #include <doctest.h>
 
 #include <atomic>
@@ -11,19 +11,19 @@
 #include <thread>
 #include <vector>
 
-#include "../src/project_windows_runtime.h"
+#include "fa/tooling/window_runtime.h"
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 
 using fa::Json;
-using fa::editor::scan_window_head;
-using fa::editor::WindowCall;
-using fa::editor::WindowEvent;
-using fa::editor::WindowLimits;
-using fa::editor::WindowReply;
-using fa::editor::WindowRuntime;
-using fa::editor::WindowSource;
-using fa::editor::WindowState;
+using fa::scan_window_head;
+using fa::WindowCall;
+using fa::WindowEvent;
+using fa::WindowLimits;
+using fa::WindowReply;
+using fa::WindowRuntime;
+using fa::WindowSource;
+using fa::WindowState;
 
 namespace {
 
@@ -585,4 +585,85 @@ export default {
     CHECK(scan_window_head("export default { title: name };").title.is_null());
     CHECK(scan_window_head("export default window;").title.is_null());
     CHECK(scan_window_head("export default { title: `x ${y}` };").title.is_null());
+}
+
+namespace {
+constexpr const char* kJob = R"js(
+export default {
+  state: { done: 0, stopping: false },
+  view(ctx) { return { kind: "column", id: "r", children: [
+    { kind: "button", id: "start", name: "Start" }, { kind: "button", id: "halt", name: "Halt" },
+    { kind: "text", id: "said", props: { text: String(ctx.state.done) } },
+  ] }; },
+  on: {
+    start(ev, ctx) { ctx.state.done = 0; ctx.state.stopping = false; ctx.post("part", 3); },
+    halt(ev, ctx) { ctx.state.stopping = true; },
+    part(ev, ctx) {
+      if (ctx.state.stopping) return;
+      ctx.call(ctx.state.done === 0 ? "wait" : "do.part", { event: ev.event });
+      ctx.state.done++;
+      if (ctx.state.done < ev.value) ctx.post("part", ev.value);
+    },
+  },
+};
+)js";
+}  // namespace
+
+TEST_CASE("project windows: ctx.post does a job in parts, and a press comes between two of them") {
+    Window w(kJob);
+    auto cause = std::make_shared<const int>(7);
+    w.commands.release();
+    w.runtime.send(WindowEvent{"r/start", "press", nullptr, false, cause});
+    REQUIRE(w.runtime.wait_idle(30));
+    CHECK(prop_of(w.state(), "said", "text") == "3");
+    REQUIRE(w.commands.count() == 3);
+    CHECK(w.commands.calls[1].second == Json{{"event", "post"}});
+    for (const auto& by : w.commands.causes) CHECK(by == cause);  // whoever pressed, for every part
+
+    Window held(kJob);
+    held.runtime.send(WindowEvent{"r/start", "press", nullptr, false, nullptr});
+    REQUIRE(held.commands.wait_waiting());
+    CHECK(held.state().busy);
+    held.runtime.send(WindowEvent{"r/halt", "press", nullptr, false, nullptr});
+    held.commands.release();
+    REQUIRE(held.runtime.wait_idle(30));
+    CHECK(prop_of(held.state(), "said", "text") == "1");
+    CHECK(held.commands.count() == 1);
+    CHECK_FALSE(held.state().busy);
+}
+
+TEST_CASE("project windows: ctx.post has an end, is not for view(ctx), and a post nobody takes is told") {
+    WindowLimits few;
+    few.posts = 5;
+    Window endless(R"js(
+export default {
+  state: { n: 0 },
+  open(ctx) { ctx.post("tick"); },
+  view(ctx) { return { kind: "text", id: "n", props: { text: String(ctx.state.n) } }; },
+  on: { tick(ev, ctx) { ctx.state.n++; ctx.post("tick"); } },
+};
+)js",
+                   few);
+    WindowState s = endless.state();
+    REQUIRE(s.fault);
+    CHECK(s.fault->message == "posted to itself 5 times in a row");
+
+    Window drawing(R"js(
+export default { view(ctx) { ctx.post("x"); return { kind: "text", id: "n", props: { text: "" } }; } };
+)js");
+    s = drawing.state();
+    REQUIRE(s.fault);
+    CHECK(s.fault->message.find("view(ctx)") != std::string::npos);
+
+    Window lost(R"js(
+export default {
+  view() { return { kind: "button", id: "go", name: "Go" }; },
+  on: { go(ev, ctx) { ctx.post("stpe"); }, step() {} },
+};
+)js");
+    s = lost.send("go", "press");
+    REQUIRE_FALSE(s.fault);
+    REQUIRE(s.warnings.size() == 1);
+    CHECK(s.warnings[0].find("ctx.post(\"stpe\") has no handler") != std::string::npos);
+    CHECK(s.warnings[0].find("step") != std::string::npos);
 }

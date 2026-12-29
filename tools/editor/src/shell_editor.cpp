@@ -21,6 +21,7 @@
 #include "fa/tooling/user_config.h"
 #include "fa/toolui/drag.h"
 #include "fa/toolui/widgets/basic.h"
+#include "project_windows.h"
 
 namespace fa::editor {
 
@@ -308,7 +309,10 @@ void Editor::declare_toolbar() {
     if (r.pause) pause();
     if (r.stop) stop();
     if (r.resetLayout) resetLayout_ = true, wake_in(0.0, "panels");
-    if (!r.open.empty()) open_panel(r.open);
+    if (r.open == ProjectWindows::kNewKey && projectWindows_)
+        projectWindows_->ask_new();
+    else if (!r.open.empty())
+        open_panel(r.open);
     if (const std::size_t i = shell_panel_index(r.close); i < kShellPanels) {
         *panel_flags()[i] = false;
         wake_in(0.0, "panels");

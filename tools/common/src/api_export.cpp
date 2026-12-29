@@ -20,6 +20,7 @@
 #include "fa/scene/components.h"
 #include "fa/script/script.h"
 #include "fa/tooling/bundle.h"
+#include "fa/tooling/window_typings.h"
 #include "util.h"
 
 namespace fa {
@@ -280,7 +281,7 @@ std::string export_typescript(const ScriptSystem& scripts, const std::string& pr
     std::string text = export_typescript(scripts);
     if (projectDir.empty()) return text;
     tooling_detail::ProjectRootScope scope(projectDir);
-    return text + table_typings();
+    return text + window_typings() + table_typings();
 }
 
 std::string export_components_markdown() {

@@ -1,6 +1,6 @@
 // A project's own file editors (tools/editors/<name>.js, docs/EXTENDING_EDITOR.md): what a file says of itself without
 // running, and what an open tab holds. The tabs are run by ProjectWindows (project_file_editors.cpp) with the runtime
-// of the project's windows; the document is the editor's (project_file_document.h), never the script's.
+// of the project's windows; the document is the editor's (fa/tooling/file_document.h), never the script's.
 #pragma once
 
 #include <cstddef>
@@ -15,7 +15,7 @@
 #include "fa/toolui/icons.h"
 #include "fa/toolui/widgets/lists.h"
 #include "file_kinds.h"
-#include "project_file_document.h"
+#include "fa/tooling/file_document.h"
 
 namespace fa::editor {
 

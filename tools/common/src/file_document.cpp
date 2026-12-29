@@ -1,11 +1,11 @@
-#include "project_file_document.h"
+#include "fa/tooling/file_document.h"
 
 #include <algorithm>
 #include <format>
 
 #include "fa/core/hash.h"
 
-namespace fa::editor {
+namespace fa {
 
 namespace {
 
@@ -374,9 +374,9 @@ void FileDocument::rebase(std::shared_ptr<const Json> base, std::size_t ops) {
     ++generation_;
 }
 
-}  // namespace fa::editor
+}  // namespace fa
 
-namespace fa::editor {
+namespace fa {
 
 const char* document_prelude() {
     // apply() mirrors apply_document_op(); what it does not touch is shared, so ctx.doc of a large file costs what
@@ -484,4 +484,4 @@ const char* document_prelude() {
 )js";
 }
 
-}  // namespace fa::editor
+}  // namespace fa

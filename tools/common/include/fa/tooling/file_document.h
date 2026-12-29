@@ -12,7 +12,7 @@
 
 #include "fa/core/json.h"
 
-namespace fa::editor {
+namespace fa {
 
 inline constexpr std::size_t kMaxDocumentBytes = std::size_t(16) << 20;
 inline constexpr int kMaxDocumentDepth = 128;
@@ -96,4 +96,4 @@ private:
     std::uint64_t bottom_ = 0, saved_ = 0, seq_ = 0, ids_ = 0, generation_ = 0;
 };
 
-}  // namespace fa::editor
+}  // namespace fa

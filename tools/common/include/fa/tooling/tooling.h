@@ -45,6 +45,10 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
 // project.new_plugin: writes a native plugin from platforms/plugin/ and declares it in factoria.json (plugin_scaffold.cpp).
 void register_plugin_commands(CommandRegistry& registry, const std::string& projectDir);
 
+// project.new_window and project.new_tool: a window of the editor or a command tool written from a template
+// (window_scaffold.cpp).
+void register_scaffold_commands(CommandRegistry& registry, const std::string& projectDir);
+
 // project.trust_status: whether this project's native plugins, tools and tests may run (read-only; project_trust.cpp,
 // fa/tooling/project_trust.h). There is deliberately no command that grants the trust.
 void register_project_trust_commands(CommandRegistry& registry, const std::string& projectDir);

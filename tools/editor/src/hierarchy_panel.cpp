@@ -263,10 +263,11 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
         lastEditKind_ = savedKind;
         sceneEdits_ = savedEdits;
         dirty_ = savedDirty;
-    } else if (r.ok && name == "script.eval" && pushed && sceneSwaps_ == swaps && !undo_.empty() &&
-               undo_.back().kind == UndoEntry::Kind::Snapshot && snapshot_state() == undo_.back().data) {
+    } else if (r.ok && (name == "script.eval" || name.starts_with("window_test.")) && pushed && sceneSwaps_ == swaps &&
+               !undo_.empty() && undo_.back().kind == UndoEntry::Kind::Snapshot &&
+               snapshot_state() == undo_.back().data) {
         // A script that only read, or put back what it changed, leaves no step either. (One that saved leaves the scene
-        // clean.)
+        // clean.) The same for a window in a test: most of what is pressed in one changes nothing here.
         undo_.pop_back();
         redo_ = std::move(savedRedo);
         lastEditKey_ = savedKey;

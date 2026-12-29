@@ -71,6 +71,8 @@ Without MCP, the same commands run from a shell: `factoria commands` lists them,
 
 In a chat of the editor, `editor.ui.list`, `press`, `type`, `set`, `editor.ui.wait` and `screenshot` use its interface as a person does, and never answer what only the person may (docs `editor-agent-interface`). Edit the project with the other commands; these are for what only the interface does and for checking what the person sees.
 
+A project can have editor windows of its own (`tools/windows/<id>.js`, docs `project-windows`). `project.new_window {"name":"level_check"}` writes one that runs (`project.new_tool`: a command tool), `window_test.open`, `read`, `press`, `type`, `set` and `close` try it without the editor, and in the editor `editor.ui.*` sees it. `project.new_control` and `project.new_action` write an Inspector control and a menu action (docs `extending-editor`).
+
 A tool result can end with a block that starts with `[FactorIA notice]`: the server restarted itself after a FactorIA update (the headless game restarts from the start scene), or it runs the old code and the user must reconnect (`/mcp`), or the project's `.mcp.json` changed after your client started. Read it, tell the user what it asks of them, and redo whatever it says was lost; `engine_update_status` repeats it ("MCP", docs `mcp`, "After an update").
 
 The MCP server also offers prompts: `make-game` (argument `idea`), `add-feature` (`feature`), `fix-bug` (`description`) and `report-engine-gap`.

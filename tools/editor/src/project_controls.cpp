@@ -13,6 +13,7 @@
 #include "fa/platform/app.h"
 #include "fa/scene/components.h"
 #include "fa/tooling/json_patch.h"
+#include "fa/tooling/window_typings.h"
 #include "fa/toolui/data.h"
 #include "fa/toolui/widgets/basic.h"
 #include "inspector_model.h"
@@ -62,9 +63,7 @@ void declare_field(toolui::DataNode& node) {
 const toolui::KindTable& control_kinds() {
     static const toolui::KindTable table = [] {
         toolui::KindTable out = toolui::KindTable::standard();
-        toolui::KindSpec field;
-        field.name = "field";
-        field.doc = "The Inspector's own editor of one field (or script property): \"id\" is its name.";
+        toolui::KindSpec field = inspector_field_kind();  // the same one the types of a control's file have
         field.declare = &declare_field;
         out.add(std::move(field));
         return out;

@@ -178,6 +178,21 @@ TEST_CASE("export web: the folder holds the page, the player's two files and the
     CHECK((*pack)->is_release());  // the pack of every web export carries the release mark
 }
 
+TEST_CASE("export web: the game the page downloads holds no file of tools/") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    for (const char* file : {"tools/windows/maker.js", "tools/count.js"})
+        testing::write_all(stdfs::path(proj) / file, "export default { view() { return { kind: \"column\" }; } };\n");
+    auto r = export_project(web_options(tmp, proj));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    for (const std::string& file : r->files) CHECK_MESSAGE(file.find("tools/") == std::string::npos, file);
+    const auto pack = PackReader::open(stdfs::path(r->outputDir) / "game.pak");
+    REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().to_string()));
+    CHECK(pack.value()->contains("factoria.json"));
+    CHECK(pack.value()->list("tools", true).empty());
+    for (const std::string& file : pack.value()->list("", true)) CHECK_MESSAGE(!file.ends_with("maker.js"), file);
+}
+
 TEST_CASE("export web: the zip has index.html at its root and the same files as the folder") {
     testing::TempDir tmp;
     ExportOptions o = web_options(tmp, make_project(tmp));
