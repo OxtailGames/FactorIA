@@ -339,6 +339,9 @@ void GpuScene::forget(Gpu& gpu) {
         buffers_->device = nullptr;
     }
     buffers_->scratch = {};
+    buffers_->pending.clear();  // they point into the jobs
+    unions_ = {};
+    unionsVersion_ = ~0ull;
     slots_ = {};
     free_ = {};
     slotOf_ = {};
@@ -1539,7 +1542,7 @@ void GpuScene::append(const Job& job, const std::vector<std::uint32_t>& shadowVi
         const bool mirrored = (i / 4) % 2 != 0;
         MeshBatch batch{};
         batch.rep = items.size();
-        batch.mainCount = seen & 1u;  // view 0 is the camera
+        batch.mainCount = static_cast<std::uint32_t>(seen & 1u);  // view 0 is the camera
         batch.shadowEnd = std::uint32_t(items.size()) + 1;
         batch.gpu = std::uint32_t(i) + 1;
         batch.runFirst = std::uint32_t(runs.size());
