@@ -17,8 +17,8 @@ namespace fa::editor {
 // `skip` cells of a level too big for that. Made when what it shows changes, never per frame.
 struct LevelGenPicture {
     std::uint32_t image = 0, view = 0;
-    int scale = 0;          // pixels per drawn cell
-    std::size_t of = 0;     // what it was made of (the preview and the solid tiles)
+    int scale = 0;       // pixels per drawn cell
+    std::size_t of = 0;  // what it was made of (the preview and the solid tiles)
     std::size_t markers = 0;
 };
 
@@ -49,7 +49,7 @@ struct LevelGenUi {
     std::size_t shown = 0;     // of what the section says: another value builds it again
     int hoverCol = -1, hoverRow = -1;
     float previewWidth = 0.0f;  // of the plan at the last build, logical units
-    std::string planId;  // the node of the plan, once it was declared
+    std::string planId;         // the node of the plan, once it was declared
     toolui::TextEditor extra;
     LevelGenPicture picture;
 };

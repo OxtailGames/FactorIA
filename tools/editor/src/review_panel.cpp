@@ -194,7 +194,7 @@ void Editor::poll_review() {
             levelGenUi_.messageBad = false;
         } else if (!done->ok) {
             levelGenUi_.message = "Could not make the sheet of seeds: " + done->error +
-                               (done->hint.empty() ? std::string() : " " + done->hint);
+                                  (done->hint.empty() ? std::string() : " " + done->hint);
             levelGenUi_.messageBad = true;
         } else {
             const auto s = done->value.find("sheet");
@@ -520,7 +520,7 @@ void Editor::review_finish_pick(const ChildCommandOutcome& done) {
             if (o.sampleFile.empty() && scene != sheet.meta.end() && scene->is_string() &&
                 fs::normalize(scene->get<std::string>()) != fs::normalize(scenePath_)) {
                 levelGenUi_.message += " Its sample '" + o.sampleEntity + "' is in " + scene->get<std::string>() +
-                                    ": open that scene to generate it here.";
+                                       ": open that scene to generate it here.";
                 levelGenUi_.messageBad = true;
             }
         }
@@ -533,7 +533,7 @@ void Editor::start_level_seeds_sheet() {
     if (levelGenUi_.options.sampleFile.empty()) {
         if (has_unsaved_scene()) {
             levelGenUi_.message = "Save the scene first: the sheet of seeds is made from the project as saved on disk, "
-                               "and the sample entity is in this scene.";
+                                  "and the sample entity is in this scene.";
             levelGenUi_.messageBad = true;
             return;
         }
@@ -541,7 +541,8 @@ void Editor::start_level_seeds_sheet() {
     }
     Result<Json> args = review_level_seeds_args(levelGenUi_.options, review_.seedsCount, scene);
     if (!args.ok()) {
-        levelGenUi_.message = args.error().message + (args.error().hint.empty() ? std::string() : " " + args.error().hint);
+        levelGenUi_.message =
+            args.error().message + (args.error().hint.empty() ? std::string() : " " + args.error().hint);
         levelGenUi_.messageBad = true;
         return;
     }

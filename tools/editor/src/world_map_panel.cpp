@@ -1,9 +1,10 @@
-// The World Map panel (Panels > World Map; docs/BIG_WORLDS_WORLDMAP.md "The World Map panel"): paint the elevation, the rainfall and a
-// hand-sculpt layer of a `*.worldmap.json` with a brush, in a 2D view of the map or on the 3D terrain in the viewport, and watch the
-// terrain follow (a stroke rebuilds only the tiles it touched). The data is world_map_model.h (the painted grids, the strokes, the history, the files) and the work is
-// world_map_job.h (the terrain rebuild on a worker thread, the whole-map overlays); this file is the user interface and the glue to the
-// editor. Nothing here blocks the UI thread: a stroke only stamps the brush on the model and hands the changed rectangle to the job,
-// and every frame `worldmap_update` takes what the workers finished.
+// The work behind the World Map section of the Inspector (world_map_section.cpp draws it; docs/BIG_WORLDS_WORLDMAP.md "The
+// World Map section"): paint the elevation, the rainfall and a hand-sculpt layer of a `*.worldmap.json` with a brush, on a
+// canvas of the map or on the 3D terrain in the viewport, and watch the terrain follow (a stroke rebuilds only the tiles
+// it touched). The data is world_map_model.h (the painted grids, the strokes, the history, the files), the workers are
+// world_map_job.h (the terrain rebuild, the whole-map overlays) and world_map_tiles.h (the pictures of the canvas); this
+// file is the glue to the editor. Nothing here blocks the UI thread: a stroke only stamps the brush on the model and hands
+// the changed rectangle to the workers, and every frame `worldmap_update` takes what they finished.
 //
 // UNDO. One brush stroke is ONE entry of the editor's own stack ({"$worldmap": {serial, path}}, a Special entry like the document
 // panels') whose Undo calls WorldMapModel::undo and rebuilds the rectangle it gives back. It is NOT `terrain.undo`: the heights the
@@ -20,10 +21,8 @@
 #include "brush_view.h"
 #include "editor_internal.h"
 #include "fa/scene/terrain.h"
-#include "imgui_internal.h"
-#include "imgui_stdlib.h"
 #include "inspector_model.h"
-#include "ui_backend.h"
+#include "tool_sections.h"
 
 namespace fa::editor {
 
@@ -33,11 +32,7 @@ constexpr double kSendInterval =
     0.25;  // seconds between two terrain rebuilds while the mouse is down (each copies the painted map)
 constexpr int kPiecesPerFrame = 4;  // stamps batches a frame applies (each up to kPiecePoints points)
 constexpr std::size_t kPiecePoints = 128;
-constexpr int kOverlayResolution = 129;  // the whole-map passes run at this size (the 2D view shows 96 cells)
-constexpr int kMaxRiversDrawn = 300;
-constexpr int kMaxRiverPoints = 80;  // points of one river drawn (a longer one is thinned)
-constexpr std::size_t kMaxLakeSegments = 6000;
-constexpr float kViewMaxSide = 440.0f;
+constexpr int kOverlayResolution = 129;  // the whole-map passes run at this size
 
 WorldRect unite(WorldRect a, WorldRect b) {
     if (a.empty()) return b;
@@ -50,39 +45,6 @@ WorldRect unite(WorldRect a, WorldRect b) {
 std::string error_text(const Error& e) { return e.hint.empty() ? e.message : e.message + " " + e.hint; }
 
 int layer_index(MapLayer l) { return int(l); }
-
-constexpr ImU32 kBiomePalette[] = {
-    IM_COL32(40, 70, 150, 255),   IM_COL32(230, 215, 150, 255), IM_COL32(245, 245, 250, 255),
-    IM_COL32(170, 190, 180, 255), IM_COL32(130, 130, 135, 255), IM_COL32(220, 180, 90, 255),
-    IM_COL32(20, 110, 50, 255),   IM_COL32(40, 140, 60, 255),   IM_COL32(120, 180, 70, 255),
-    IM_COL32(150, 100, 60, 255),  IM_COL32(200, 90, 90, 255),   IM_COL32(170, 90, 190, 255)};
-
-ImU32 biome_colour(int id) { return kBiomePalette[std::size_t(std::max(id, 0)) % std::size(kBiomePalette)]; }
-
-struct Rgb {
-    float r, g, b;
-};
-
-Rgb mix(Rgb a, Rgb b, float t) { return Rgb{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t}; }
-
-// A height 0..1 as a map colour: sea blue below the sea level, then green, brown and white.
-Rgb height_colour(float e, float sea) {
-    if (e <= sea)
-        return mix(Rgb{0.08f, 0.16f, 0.45f}, Rgb{0.2f, 0.4f, 0.7f}, sea > 0 ? std::clamp(e / sea, 0.0f, 1.0f) : 1.0f);
-    const float t = std::clamp((e - sea) / std::max(1.0f - sea, 1e-3f), 0.0f, 1.0f);
-    if (t < 0.35f) return mix(Rgb{0.78f, 0.74f, 0.5f}, Rgb{0.25f, 0.55f, 0.25f}, t / 0.35f);
-    if (t < 0.7f) return mix(Rgb{0.25f, 0.55f, 0.25f}, Rgb{0.5f, 0.38f, 0.26f}, (t - 0.35f) / 0.35f);
-    return mix(Rgb{0.5f, 0.38f, 0.26f}, Rgb{0.97f, 0.97f, 1.0f}, (t - 0.7f) / 0.3f);
-}
-
-ImU32 to_col(Rgb c) {
-    auto b = [](float v) { return int(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
-    return IM_COL32(b(c.r), b(c.g), b(c.b), 255);
-}
-
-Rgb from_col(ImU32 c) {
-    return Rgb{float(c & 255) / 255.0f, float((c >> 8) & 255) / 255.0f, float((c >> 16) & 255) / 255.0f};
-}
 
 }  // namespace
 
@@ -126,7 +88,14 @@ void Editor::worldmap_close_map() {
     W.openPath.clear();
     W.undoSerials.clear();
     W.redoSerials.clear();
-    W.viewDirty = true;
+    W.worker.reset();  // joins its thread
+    W.tiles.reset();   // frees the textures
+    W.pyramid = MapPyramid{};
+    W.rainWidth = W.rainHeight = 0;
+    W.hasHover = W.hover3d = false;
+    W.buildRunning = false;
+    W.paint3d = false;
+    ++W.drawRevision;
     W.lastRebuildMs = -1.0;
     W.rebuildStart = -1.0;
     W.tilesApplied = 0;
@@ -156,7 +125,12 @@ bool Editor::worldmap_open(
     W.overlayJob = std::make_unique<WorldMapOverlayJob>();
     W.openPath = path;
     W.path = path;
-    W.viewDirty = true;
+    W.worker = std::make_unique<MapTileWorker>();
+    W.tiles = std::make_unique<MapTileCache>();
+    W.view = toolui::CanvasView{};
+    W.fitted = true;
+    worldmap_send_whole();
+    worldmap_send_look();
     W.overlaysStale = true;
     W.brush.radius = std::clamp(W.brush.radius, kBrushMinRadius, std::max(kBrushMinRadius, 0.5f * W.model->size()));
     W.note = std::format("Opened {} ({} x {} pixels, {} m).", path, W.model->elevation().w, W.model->elevation().h,
@@ -248,7 +222,42 @@ bool Editor::worldmap_build() {
     W.rebuildStart = ImGui::GetTime();
     W.error.clear();
     W.note = "Building the terrain from the map...";
+    W.buildRunning = true;
+    worldmap_arm(true);  // the brush goes to the viewport too
     return true;
+}
+
+bool Editor::worldmap_building() const { return worldMap_.buildRunning && worldMap_.built && worldMap_.job; }
+
+void Editor::worldmap_cancel_build() {
+    WorldMapUi& W = worldMap_;
+    if (!worldmap_building()) return;
+    worldmap_arm(false);
+    W.job->cancel();  // a build of the whole map is applied in one piece, so none of it was
+    W.built = W.buildRunning = false;
+    W.rebuildStart = -1.0;
+    W.unsent = WorldRect{};
+    W.note = "Build cancelled: the terrain is as it was.";
+}
+
+// "Paint in the viewport": one tool of the viewport at a time, so what else had it gives it up.
+void Editor::worldmap_arm(bool on) {
+    WorldMapUi& W = worldMap_;
+    if (!on) {
+        if (W.stroke.active() && W.strokeFrom3d) worldmap_stroke_end();
+        W.paint3d = false;
+        return;
+    }
+    for (const ToolKind kind : kToolKindList)
+        if (tool_armed(kind)) disarm_tool(kind);
+    if (voxel_.toolMode != VoxelToolMode::Off) {
+        voxel_tool_cancel();
+        voxel_.toolMode = VoxelToolMode::Off;
+    }
+    level_.toolMode = LevelToolMode::Off;
+    W.paint3d = true;
+    W.armedFor = selection_peek().primary();
+    W.otherTools = other_viewport_tools() & ~4u;
 }
 
 // ------------------------------------------------------------------------------------------------------------------ strokes --
@@ -281,7 +290,7 @@ bool Editor::worldmap_stroke_flush() {
         const WorldRect rect = W.model->stamp(W.strokeBrush, pts);
         if (rect.empty()) continue;
         W.strokeChanged = true;
-        W.viewDirty = true;
+        worldmap_send_paint(W.strokeBrush.layer, rect);
         if (W.strokeBrush.layer == MapLayer::Elevation) {
             W.unsent = unite(W.unsent, rect);
         } else if (W.strokeBrush.layer == MapLayer::Sculpt && heights && W.job) {
@@ -338,7 +347,7 @@ void Editor::worldmap_stroke_end() {
     lastEditTime_ = time_;
     lastEditKind_ = UndoEntry::Kind::Special;  // neither a snapshot nor a command edit merges into it
     ++W.strokes;
-    W.viewDirty = true;
+    ++W.drawRevision;
     worldmap_request_overlays();
 }
 
@@ -350,7 +359,8 @@ void Editor::worldmap_stroke_cancel() {
     if (!W.model) return;
     const MapLayer layer = W.strokeBrush.layer;
     const WorldRect rect = W.model->cancel_stroke();
-    W.viewDirty = true;
+    if (!rect.empty()) worldmap_send_paint(layer, rect);
+    ++W.drawRevision;
     W.unsent = WorldRect{};
     if (rect.empty() || !W.job || !W.built) return;
     W.job->begin_stroke();
@@ -368,7 +378,8 @@ void Editor::worldmap_stroke_cancel() {
 // What an undo or a redo of the model changed, given to the terrain: a rebuild of the painted pixels, or the sculpt rewritten.
 void Editor::worldmap_apply_change(const MapChange& c) {
     WorldMapUi& W = worldMap_;
-    W.viewDirty = true;
+    worldmap_send_paint(c.layer, c.rect);
+    ++W.drawRevision;
     if (c.layer != MapLayer::Rainfall && W.built && W.job) {
         W.job->begin_stroke();  // the change is one TerrainStep of its own
         if (c.layer == MapLayer::Elevation) {
@@ -420,21 +431,92 @@ void Editor::worldmap_apply_undo(const Json& entry, bool forward) {
     worldmap_apply_change(*change);
 }
 
+// ------------------------------------------------------------------------------------------------------------------- canvas --
+bool Editor::worldmap_canvas_press(Vec2 at) {
+    WorldMapUi& W = worldMap_;
+    if (!W.model || play_ != PlayState::Edit || W.stroke.active()) return false;
+    const float size = W.model->size();
+    if (at.x < 0.0f || at.y < 0.0f || at.x > size || at.y > size) return false;
+    worldmap_stroke_begin(at, false);
+    worldmap_stroke_flush();
+    return W.stroke.active();
+}
+
+void Editor::worldmap_canvas_drag(Vec2 at, bool ended, bool cancelled) {
+    WorldMapUi& W = worldMap_;
+    if (!W.stroke.active() || W.strokeFrom3d) return;  // Escape took it back and the button is still down
+    if (cancelled) {
+        worldmap_stroke_cancel();
+        return;
+    }
+    W.hover = at;
+    W.hasHover = true;
+    W.hover3d = false;
+    W.stroke.add(at);
+    worldmap_stroke_flush();
+    if (ended || (W.stroke.full() && W.stroke.pending() == 0)) worldmap_stroke_end();
+}
+
+bool Editor::worldmap_canvas_key(const toolui::FieldInput& in) {
+    WorldMapUi& W = worldMap_;
+    if (in.kind != toolui::FieldInput::Kind::Key || !W.model) return false;
+    if (in.key == toolui::UiKey::Escape) {
+        if (!W.stroke.active() || W.strokeFrom3d) return false;
+        worldmap_stroke_cancel();
+        return true;
+    }
+    if (in.key != toolui::UiKey::LeftBracket && in.key != toolui::UiKey::RightBracket) return false;
+    const int step = in.key == toolui::UiKey::RightBracket ? 1 : -1;
+    if ((in.modifiers & toolui::mods::kShift) != 0)
+        brush_step_strength(W.brush, step);
+    else
+        brush_step_radius(W.brush, step, std::max(kBrushMinRadius, 0.5f * W.model->size()));
+    ++W.drawRevision;
+    return true;
+}
+
 // ------------------------------------------------------------------------------------------------------------------- update --
-// Every frame, whether the panel is open or not: takes the overlays and the terrain tiles the workers finished.
+// Every frame, whether the section is shown or not: what ends with it, and what the workers finished.
 void Editor::worldmap_update() {
     WorldMapUi& W = worldMap_;
-    if (!engine_ || !W.model) return;
-    if (W.stroke.active() &&
-        (play_ != PlayState::Edit || !showWorldMap_ ||
-         (!W.strokeFrom3d && !ImGui::GetIO().MouseDown[0])))  // a collapsed panel never sees the release
-        worldmap_stroke_end();
+    if (!engine_) return;
+    if (W.paint3d) {
+        const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !typing() &&
+                            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        const std::uint32_t others = other_viewport_tools() & ~4u;
+        const bool taken = (others & ~W.otherTools) != 0;
+        W.otherTools = others;
+        const Selection& selection = selection_peek();
+        // Closing the Inspector gives the tool up, as with the tools of its other sections. An Escape during a stroke
+        // only takes the stroke back.
+        if (play_ != PlayState::Edit || !showInspector_ || taken || selection.size() > 1 ||
+            selection.primary() != W.armedFor || (escape && !W.stroke.active() && !W.strokeSeen))
+            worldmap_arm(false);
+    }
+    W.strokeSeen = W.stroke.active();
+    if (!W.model) return;
+    const bool inSight = worldmap_in_sight();
+    if (W.stroke.active()) {
+        if (play_ != PlayState::Edit || (!W.strokeFrom3d && !inSight)) {
+            worldmap_stroke_end();
+        } else if (!W.strokeFrom3d) {
+            worldmap_stroke_flush();  // held still: what is painted goes to the terrain when the last rebuild is done
+            if (!W.unsent.empty()) wake_in(kSendInterval, "inspector");
+        }
+    }
+    if (!inSight) W.confirm = WorldMapAsk::None;
+    if (W.worker && W.tiles) {
+        const std::uint64_t before = W.tiles->revision();
+        W.tiles->retire();
+        for (const MapTileImage& image : W.worker->take()) W.tiles->put(image, W.draws);
+        if (W.tiles->revision() != before) ++W.drawRevision;
+    }
     if (W.overlayJob && W.overlaysAsked) {
         std::string err;
         std::shared_ptr<const WorldMapOverlays> o = W.overlayJob->take(&err);
         if (o) {
             W.overlays = std::move(o);
-            W.viewDirty = true;
+            worldmap_send_look();
             if (!W.overlayJob->busy()) W.overlaysAsked = false;
         } else if (!err.empty() && err.find("cancelled") == std::string::npos) {
             W.error = "Overlays: " + err;
@@ -442,6 +524,48 @@ void Editor::worldmap_update() {
         }
     }
     if (W.overlaysStale && !W.stroke.active()) worldmap_request_overlays();
+    worldmap_follow_terrain();
+    if (!inSight || !shell_) return;
+    const std::size_t shown = worldmap_shown();
+    if (shown != W.shown) {
+        W.shown = shown;
+        shell_->ui().invalidate();
+        wake_in(0.0, "inspector");
+    }
+}
+
+bool Editor::worldmap_in_sight() {
+    if (!shell_ || !showInspector_ || !worldMap_.sectionOpen || !shell_->shown("inspector")) return false;
+    if (selection_.size() == 0) return level_selected();
+    const Entity e = selected();
+    return selection_.size() == 1 && !e.is_null() && world().has<Terrain3D>(e);
+}
+
+// What the section says: another value builds it again (the canvas makes its picture again when drawRevision moves).
+std::size_t Editor::worldmap_shown() {
+    const WorldMapUi& W = worldMap_;
+    std::size_t shown = 0;
+    const auto mix = [&shown](std::size_t v) { shown ^= v + 0x9E3779B9u + (shown << 6) + (shown >> 2); };
+    mix(static_cast<std::size_t>(world().revision()));
+    mix(static_cast<std::size_t>(sceneEdits_));
+    mix(undo_depth());
+    mix(redo_depth());
+    mix(static_cast<std::size_t>(files_revision()));
+    mix(static_cast<std::size_t>(selection_.revision()));
+    mix(static_cast<std::size_t>(play_));
+    mix(static_cast<std::size_t>(W.drawRevision));
+    mix(static_cast<std::size_t>((W.paint3d ? 1 : 0) | (W.built ? 2 : 0) | (W.model->unsaved() ? 4 : 0)));
+    mix(static_cast<std::size_t>(W.job ? W.job->pending_tiles() : 0));
+    mix(W.undoSerials.size());
+    mix(std::hash<std::string>{}(W.note));
+    mix(std::hash<std::string>{}(W.error));
+    if (worldmap_building()) mix(static_cast<std::size_t>(W.job->progress() * 100.0f));
+    return shown;
+}
+
+// The terrain follows the painted map: the tiles the job finished go into the heights.
+void Editor::worldmap_follow_terrain() {
+    WorldMapUi& W = worldMap_;
     if (!W.built || !W.job) return;
     const Entity e = worldmap_target();
     const std::shared_ptr<TerrainHeights> h = e.is_null() ? nullptr : world().terrain().find(e);
@@ -450,7 +574,7 @@ void Editor::worldmap_update() {
     // configured with the old mapping
     if (!h || !tc || h->id != W.builtHeightsId || h->samples != W.builtSamples || tc->heightOffset != W.builtOffset ||
         tc->heightScale != W.builtScale || tc->size.x != W.builtSize.x || tc->size.y != W.builtSize.y) {
-        W.built = false;
+        W.built = W.buildRunning = false;
         W.job->cancel();
         W.note = "The terrain changed: press Build to build it from the map again.";
         return;
@@ -462,6 +586,7 @@ void Editor::worldmap_update() {
         mark_dirty();
     }
     if (!poll.error.empty()) W.error = "Terrain: " + poll.error;
+    if (W.buildRunning && W.job->pending_tiles() == 0 && !W.job->busy()) W.buildRunning = false;
     if (W.rebuildStart >= 0.0 && W.job->pending_tiles() == 0 && !W.job->busy() && !W.stroke.active()) {
         W.lastRebuildMs = std::round((ImGui::GetTime() - W.rebuildStart) * 1000.0);
         W.rebuildStart = -1.0;
@@ -472,7 +597,7 @@ void Editor::worldmap_update() {
 // ----------------------------------------------------------------------------------------------------------------- viewport --
 bool Editor::worldmap_tool_active() {
     const WorldMapUi& W = worldMap_;
-    if (!showWorldMap_ || !W.paint3d || !W.model || !W.built || !engine_ || play_ != PlayState::Edit) return false;
+    if (!showInspector_ || !W.paint3d || !W.model || !W.built || !engine_ || play_ != PlayState::Edit) return false;
     return !worldmap_target().is_null();
 }
 
@@ -503,8 +628,10 @@ bool Editor::worldmap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool h
     Vec3 hit{};
     const bool over = hovered || mine;
     const bool has = over && terrain_under_mouse(world(), e, map, io.MousePos, hit);
-    W.hasHover = has;
-    W.hover3d = has;
+    if (has || W.hover3d) {  // over the canvas the hover is the canvas's
+        W.hasHover = has;
+        W.hover3d = has;
+    }
     if (has) {
         W.hoverWorld = hit;
         W.hover = ground_to_map(world(), e, hit, W.model->size());
@@ -555,557 +682,6 @@ void Editor::worldmap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVe
     dl->AddPolyline(screen.data(), int(screen.size()), col, ImDrawFlags_Closed, 1.6f);
     dl->AddCircleFilled(map.to_screen(Vec3{W.hoverWorld.x, W.hoverWorld.y + 0.02f, W.hoverWorld.z}), 2.5f, col);
     W.ringSegments = int(screen.size());
-}
-
-// ----------------------------------------------------------------------------------------------------------------- 2D view --
-namespace {
-
-void rebuild_view(WorldMapUi& W) {
-    const int n = kWorldMapViewCells;
-    W.cellColours.assign(std::size_t(n) * std::size_t(n), IM_COL32(40, 40, 40, 255));
-    W.viewDirty = false;
-    if (!W.model) return;
-    const WorldGrid& elev = W.model->elevation();
-    const WorldGrid& rain = W.model->rainfall();
-    const float sea = W.model->params().seaLevel;
-    const WorldMapOverlays* ov = W.overlays.get();
-    const float step = 1.0f / float(n);
-    for (int r = 0; r < n; ++r)
-        for (int c = 0; c < n; ++c) {
-            const float u = (float(c) + 0.5f) * step, v = (float(r) + 0.5f) * step;
-            const float e = elev.sample(u, v);
-            // Light from the north-west: the ground that faces it is lighter.
-            const float slope = elev.sample(u - step, v - step) - elev.sample(u + step, v + step);
-            const float shade = std::clamp(1.0f + slope * 28.0f, 0.65f, 1.35f);
-            Rgb col = height_colour(e, sea);
-            col = Rgb{col.r * shade, col.g * shade, col.b * shade};
-            if (W.showBiomes && ov && ov->resolution > 0 && !ov->biomes.empty()) {
-                const int ox = std::clamp(int(u * float(ov->resolution)), 0, ov->resolution - 1);
-                const int oy = std::clamp(int(v * float(ov->resolution)), 0, ov->resolution - 1);
-                const int id = ov->biomes[std::size_t(oy) * std::size_t(ov->resolution) + std::size_t(ox)];
-                col = mix(col, from_col(biome_colour(id)), 0.55f);
-            }
-            if (W.showRain) {
-                const float rv = rain.empty() ? kDefaultRainfall : rain.sample(u, v);
-                col = mix(col, Rgb{0.1f, 0.35f, 1.0f}, std::clamp(rv, 0.0f, 1.0f) * 0.6f);
-            }
-            W.cellColours[std::size_t(r) * std::size_t(n) + std::size_t(c)] = to_col(col);
-        }
-}
-
-}  // namespace
-
-// ------------------------------------------------------------------------------------------------------------------- panel --
-void Editor::draw_world_map_panel() {
-    if (!begin_panel("worldMap", "World Map")) {
-        ImGui::End();
-        return;
-    }
-    WorldMapUi& W = worldMap_;
-    if (!engine_) {
-        ImGui::TextDisabled("Open a project first.");
-        ImGui::End();
-        return;
-    }
-    if (play_ != PlayState::Edit) {
-        ImGui::TextDisabled("Stop the game to edit the map: the brush changes the terrain.");
-        ImGui::End();
-        return;
-    }
-    if (W.targetId.empty()) {  // follows the selection until the user picks one
-        const Entity e = worldmap_target();
-        if (!e.is_null() && W.model) W.targetId = world().id_of(e);
-    }
-    enum { kNone = 0, kBuild, kDiscardOpen, kGenerate };
-    int ask = kNone;
-
-    // ---- the map file
-    ImGui::SeparatorText("Map");
-    ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x - 160.0f));
-    ImGui::InputText("##wmpath", &W.path);
-    at_track("wm:path");
-    ImGui::SetItemTooltip("The project path of a *.worldmap.json, such as assets/maps/island.worldmap.json.");
-    ImGui::SameLine();
-    if (ImGui::Button("Open")) {
-        if (W.model && W.model->unsaved())
-            ask = kDiscardOpen;
-        else
-            worldmap_open(W.path);
-    }
-    at_track("wm:open");
-    ImGui::SetItemTooltip("Load the map and its pictures. Nothing is built into the terrain until Build.");
-    ImGui::SameLine();
-    if (ImGui::BeginCombo("##wmmaps", "Maps", ImGuiComboFlags_WidthFitPreview)) {
-        int shown = 0;
-        for (const BrowserFile& f : projBrowser_.listing.files) {
-            if (!f.path.ends_with(".worldmap.json")) continue;
-            ++shown;
-            if (ImGui::Selectable(f.path.c_str())) W.path = f.path;
-        }
-        if (shown == 0) ImGui::TextDisabled("No *.worldmap.json in the project.");
-        ImGui::EndCombo();
-    }
-    at_track("wm:maps");
-    ImGui::SetItemTooltip("The world maps of the project (the Project panel's last scan).");
-    if (ImGui::TreeNode("New map...")) {
-        ImGui::SetNextItemWidth(220);
-        ImGui::InputText("path", &W.newPath);
-        at_track("wm:new:path");
-        ImGui::SetNextItemWidth(120);
-        ImGui::DragFloat("size (m)", &W.newSize, 10.0f, 1.0f, 1000000.0f, "%.0f");
-        at_track("wm:new:size");
-        ImGui::SetNextItemWidth(120);
-        ImGui::DragInt("seed", &W.newSeed, 1.0f, 0, 1000000000);
-        ImGui::SetNextItemWidth(120);
-        ImGui::DragInt("pixels", &W.newResolution, 1.0f, 2, 4096);
-        at_track("wm:new:pixels");
-        ImGui::SetItemTooltip(
-            "Pixels a side of the blank elevation picture (a gentle island) the command writes next to the document.");
-        ImGui::Checkbox("replace existing files", &W.newOverwrite);
-        if (ImGui::Button("Create")) {
-            const Json args = Json::object({{"path", W.newPath},
-                                            {"size", double(W.newSize)},
-                                            {"seed", std::clamp(W.newSeed, 0, 1000000000)},
-                                            {"resolution", std::clamp(W.newResolution, 2, 4096)},
-                                            {"overwrite", W.newOverwrite}});
-            const CommandResult res = engine_->commands().call("worldmap.create", args);
-            after_command("worldmap.create", args, res);
-            if (!res.ok) {
-                W.error = "worldmap.create: " + command_error_text(res.error);
-            } else {
-                project_files_changed();
-                W.path = W.newPath;
-                if (W.model && W.model->unsaved())
-                    W.note =
-                        "Created " + W.newPath + ". Press Open to switch to it (the open map has unsaved strokes).";
-                else
-                    worldmap_open(W.path);
-            }
-        }
-        at_track("wm:create");
-        agent_replaces(W.newOverwrite);
-        ImGui::SetItemTooltip(
-            "worldmap.create: writes the document and a blank 16-bit elevation picture, then opens it.");
-        ImGui::TreePop();
-    }
-    if (W.model) {
-        const WorldMapModel& m = *W.model;
-        ImGui::Text("%s", W.openPath.c_str());
-        ImGui::TextDisabled("%d x %d pixels, %.0f m, seed %llu, height scale %.0f m%s", m.elevation().w,
-                            m.elevation().h, m.size(), (unsigned long long)m.doc().seed, m.doc().heightScale,
-                            m.unsaved() ? "  (unsaved)" : "");
-        ImGui::BeginDisabled(!m.unsaved());
-        if (ImGui::Button("Save")) worldmap_save();
-        ImGui::EndDisabled();
-        at_track("wm:save", m.unsaved());
-        ImGui::SetItemTooltip("Write the painted pictures that changed and the document. The terrain's own heights are "
-                              "saved with the scene.");
-    } else {
-        ImGui::TextDisabled("No map is open. Open one, or make a new one.");
-    }
-
-    // ---- the target terrain
-    ImGui::SeparatorText("Target terrain");
-    {
-        const std::vector<Entity> terrains = world().entities_with<Terrain3D>();
-        const Entity cur = worldmap_target();
-        const std::string curName = cur.is_null() ? std::string("(none)") : world().info(cur).name;
-        ImGui::SetNextItemWidth(220);
-        if (ImGui::BeginCombo("##wmtarget", curName.c_str())) {
-            for (Entity t : terrains) {
-                const bool on = !cur.is_null() && t == cur;
-                if (ImGui::Selectable((world().info(t).name + "##" + world().id_of(t)).c_str(), on)) {
-                    const std::string id = world().id_of(t);
-                    if (id != W.targetId) {
-                        W.targetId = id;
-                        W.built = false;
-                        if (W.job) W.job->cancel();
-                    }
-                }
-            }
-            if (terrains.empty()) ImGui::TextDisabled("No entity has a Terrain3D. terrain.create makes one.");
-            ImGui::EndCombo();
-        }
-        at_track("wm:target");
-        ImGui::SetItemTooltip("The Terrain3D entity the map builds and the viewport brush paints on.");
-        ImGui::SameLine();
-        if (ImGui::Button("Use selected")) {
-            const Entity sel = selected();
-            if (!sel.is_null() && world().has<Terrain3D>(sel)) {
-                W.targetId = world().id_of(sel);
-                W.built = false;
-                if (W.job) W.job->cancel();
-            }
-        }
-        at_track("wm:target:selected");
-        ImGui::SetItemTooltip("Take the entity selected in the Hierarchy as the target (it needs a Terrain3D).");
-        if (!cur.is_null()) {
-            std::string problem;
-            const std::shared_ptr<TerrainHeights> h = world().terrain().heights(world(), cur, &problem);
-            const Terrain3D* tc = world().get<Terrain3D>(cur);
-            if (h && tc)
-                ImGui::TextDisabled("%d x %d samples, %.0f x %.0f m, height scale %.0f m", h->samples, h->samples,
-                                    tc->size.x, tc->size.y, tc->heightScale);
-            else
-                ImGui::TextWrapped("The heights cannot be used: %s",
-                                   problem.empty() ? "no heightmap" : problem.c_str());
-            if (W.model && tc && h) {
-                const WorldMapParams& params = W.model->params();
-                const float want = default_height_mapping(params).scale;
-                const bool sizeOff =
-                    std::fabs(tc->size.x - W.model->size()) > 0.5f || std::fabs(tc->size.y - W.model->size()) > 0.5f;
-                // terrain.create puts the range at -scale/2 .. +scale/2: the heights of the map (0 .. its height scale) would clip at the top.
-                const bool rangeOff =
-                    tc->heightOffset > 0.5f || tc->heightOffset + tc->heightScale < params.heightScale * 0.99f;
-                if (sizeOff || rangeOff) {
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.8f, 0.4f, 1.0f));
-                    ImGui::TextWrapped(
-                        "%s", sizeOff ? "The terrain is not the size of the map: the map is stretched over it."
-                                      : "The terrain's height range (Terrain.heightOffset to heightOffset + "
-                                        "heightScale) does not hold the map's "
-                                        "heights (0 to its height scale): the highest ground would be cut off.");
-                    ImGui::PopStyleColor();
-                    if (ImGui::Button("Fit the terrain to the map")) {
-                        // The same Terrain fields terrain.from_map sets: the map's size, an offset of 0 and a scale with room for the detail.
-                        const Json fields =
-                            Json::object({{"size", Json::array({double(W.model->size()), double(W.model->size())})},
-                                          {"heightScale", double(std::max(tc->heightScale, want))},
-                                          {"heightOffset", 0.0}});
-                        std::string err;
-                        edit_command(
-                            "worldmap:fit", "scene.set_component",
-                            Json::object({{"id", world().id_of(cur)}, {"component", "Terrain"}, {"fields", fields}}),
-                            &err);
-                        if (!err.empty()) W.error = "Fit: " + err;
-                        W.built = false;  // the mapping of the build changed: build again
-                    }
-                    at_track("wm:fit");
-                    ImGui::SetItemTooltip(
-                        "Set the Terrain's size to the map's, heightOffset 0 and a heightScale with room for the "
-                        "detail (one undo step), as terrain.from_map does. Build again after.");
-                }
-            }
-        }
-        const bool canBuild = W.model && !cur.is_null();
-        ImGui::BeginDisabled(!canBuild);
-        if (ImGui::Button(W.built ? "Rebuild terrain from the map..." : "Build terrain from the map...")) ask = kBuild;
-        ImGui::EndDisabled();
-        at_track("wm:build", canBuild);
-        ImGui::SetItemTooltip(
-            "Replace every height of the target with the painted map plus its detail, on a worker. Until then "
-            "strokes only change the 2D map. The build is in the terrain's own history (Console: terrain.undo), not on "
-            "Ctrl+Z.");
-    }
-
-    // ---- the brush
-    ImGui::SeparatorText("Brush");
-    {
-        bool first = true;
-        auto layer_button = [&](const char* label, MapLayer l, const char* id, const char* tip) {
-            if (!first) ImGui::SameLine();
-            first = false;
-            const bool on = W.layer == l;
-            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.42f, 0.70f, 1));
-            if (ImGui::Button(label)) W.layer = l;
-            if (on) ImGui::PopStyleColor();
-            at_track(id);
-            ImGui::SetItemTooltip("%s", tip);
-        };
-        layer_button("Elevation", MapLayer::Elevation, "wm:layer:elevation",
-                     "Paint the elevation (0..1 of the height scale): the terrain follows.");
-        layer_button(
-            "Rainfall", MapLayer::Rainfall, "wm:layer:rainfall",
-            "Paint the rainfall (0..1): it changes the moisture, so the biomes and the rain shadow, not the heights.");
-        layer_button("Sculpt", MapLayer::Sculpt, "wm:layer:sculpt",
-                     "Sculpt in metres on top of the generated terrain: repainting the elevation keeps it.");
-        first = true;
-        auto tool_button = [&](const char* label, MapTool t, const char* id, const char* tip) {
-            if (!first) ImGui::SameLine();
-            first = false;
-            const bool on = W.tool == t;
-            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.42f, 0.70f, 1));
-            if (ImGui::Button(label)) W.tool = t;
-            if (on) ImGui::PopStyleColor();
-            at_track(id);
-            ImGui::SetItemTooltip("%s", tip);
-        };
-        tool_button("Raise", MapTool::Raise, "wm:tool:raise", "Add `amount` under the brush.");
-        tool_button("Lower", MapTool::Lower, "wm:tool:lower", "Subtract `amount` under the brush.");
-        tool_button("Smooth", MapTool::Smooth, "wm:tool:smooth", "Move each pixel towards the mean of its neighbours.");
-        tool_button("Set", MapTool::Set, "wm:tool:set",
-                    "Move each pixel towards `value` (with strength 1 and no falloff: to it).");
-        const float maxR = W.model ? std::max(kBrushMinRadius, 0.5f * W.model->size()) : kBrushMaxRadius;
-        brush_clamp(W.brush, std::min(maxR, kBrushMaxRadius));
-        ImGui::SetNextItemWidth(200);
-        ImGui::SliderFloat("radius (m)", &W.brush.radius, kBrushMinRadius, std::min(maxR, kBrushMaxRadius), "%.1f",
-                           ImGuiSliderFlags_Logarithmic);
-        at_track("wm:radius");
-        ImGui::SetItemTooltip("Metres of the MAP (not of the terrain). [ and ] change it in the viewport.");
-        ImGui::SetNextItemWidth(200);
-        ImGui::SliderFloat("strength", &W.brush.strength, 0.01f, 1.0f, "%.2f");
-        at_track("wm:strength");
-        ImGui::SetNextItemWidth(200);
-        ImGui::SliderFloat("falloff", &W.brush.falloff, 0.0f, 1.0f, "%.2f");
-        at_track("wm:falloff");
-        const int li = layer_index(W.layer);
-        const bool metres = W.layer == MapLayer::Sculpt;
-        if (W.tool == MapTool::Raise || W.tool == MapTool::Lower) {
-            ImGui::SetNextItemWidth(200);
-            if (metres)
-                ImGui::DragFloat("amount (m)", &W.amount[std::size_t(li)], 0.05f, 0.001f, 100.0f, "%.3f",
-                                 ImGuiSliderFlags_Logarithmic);
-            else
-                ImGui::DragFloat("amount", &W.amount[std::size_t(li)], 0.002f, 0.001f, 1.0f, "%.3f",
-                                 ImGuiSliderFlags_Logarithmic);
-            at_track("wm:amount");
-            ImGui::SetItemTooltip(
-                "Per stamp at full strength: 0..1 of the height scale (or rainfall), or metres for the sculpt layer.");
-        }
-        if (W.tool == MapTool::Set) {
-            ImGui::SetNextItemWidth(200);
-            if (metres)
-                ImGui::DragFloat("value (m)", &W.value[std::size_t(li)], 0.1f, -1000.0f, 1000.0f, "%.2f");
-            else
-                ImGui::SliderFloat("value", &W.value[std::size_t(li)], 0.0f, 1.0f, "%.3f");
-            at_track("wm:value");
-            ImGui::SetItemTooltip("What Set moves towards: 0..1, or metres above (+) or below (-) the generated "
-                                  "terrain for the sculpt layer (0 gives it back).");
-        }
-        ImGui::Checkbox("Paint in the viewport", &W.paint3d);
-        at_track("wm:paint3d");
-        ImGui::SetItemTooltip("While the terrain is built, a click in the viewport paints on the target terrain and "
-                              "does not select. Turn it off to "
-                              "select, or to use the Terrain tool.");
-    }
-
-    // ---- the 2D view
-    ImGui::SeparatorText("Map view");
-    {
-        bool changed = false;
-        auto toggle = [&](const char* label, bool& v, const char* id, const char* tip) {
-            if (ImGui::Checkbox(label, &v)) changed = true;
-            at_track(id);
-            ImGui::SetItemTooltip("%s", tip);
-            ImGui::SameLine();
-        };
-        toggle("Rain", W.showRain, "wm:ov:rain", "Tint the map with the painted rainfall.");
-        toggle("Biomes", W.showBiomes, "wm:ov:biomes",
-               "Colour each cell with its biome (computed on a worker at a reduced size).");
-        toggle("Rivers", W.showRivers, "wm:ov:rivers", "Draw the rivers (computed on a worker at a reduced size).");
-        bool dummy = false;
-        (void)dummy;
-        if (ImGui::Checkbox("Lakes", &W.showLakes)) changed = true;
-        at_track("wm:ov:lakes");
-        ImGui::SetItemTooltip("Draw the outline of every lake (computed on a worker at a reduced size).");
-        if (changed) {
-            W.viewDirty = true;
-            worldmap_request_overlays();
-        }
-        if (W.model && W.overlays && !W.overlays->problems.empty()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.8f, 0.4f, 1.0f));
-            ImGui::TextWrapped("%s", W.overlays->problems.front().c_str());
-            ImGui::PopStyleColor();
-        }
-        const float side = std::clamp(ImGui::GetContentRegionAvail().x, 160.0f, kViewMaxSide);
-        if (!W.model) {
-            ImGui::TextDisabled("Open a map to see it here.");
-        } else {
-            if (W.viewDirty ||
-                W.cellColours.size() != std::size_t(kWorldMapViewCells) * std::size_t(kWorldMapViewCells))
-                rebuild_view(W);
-            const ImVec2 p0 = ImGui::GetCursorScreenPos();
-            W.viewMin = Vec2{p0.x, p0.y};
-            W.viewSide = side;
-            ImGui::InvisibleButton("##wmview", ImVec2(side, side), ImGuiButtonFlags_MouseButtonLeft);
-            at_track("wm:view");
-            const bool hovered = ImGui::IsItemHovered();
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            const int n = kWorldMapViewCells;
-            const float cell = side / float(n);
-            for (int r = 0; r < n; ++r)
-                for (int c = 0; c < n; ++c)
-                    dl->AddRectFilled(ImVec2(p0.x + float(c) * cell, p0.y + float(r) * cell),
-                                      ImVec2(p0.x + float(c + 1) * cell, p0.y + float(r + 1) * cell),
-                                      W.cellColours[std::size_t(r) * std::size_t(n) + std::size_t(c)]);
-            if (W.overlays && W.overlays->resolution > 1) {
-                const WorldMapOverlays& ov = *W.overlays;
-                const float k = side / float(ov.resolution - 1);
-                if (W.showLakes) {
-                    std::size_t drawn = 0;
-                    for (const LakeOutline& lake : ov.lakeOutlines)
-                        for (const auto& s : lake.segments) {
-                            if (++drawn > kMaxLakeSegments) break;
-                            dl->AddLine(ImVec2(p0.x + s.first.x * k, p0.y + s.first.y * k),
-                                        ImVec2(p0.x + s.second.x * k, p0.y + s.second.y * k),
-                                        IM_COL32(60, 200, 255, 255), 1.5f);
-                        }
-                }
-                if (W.showRivers) {
-                    int rivers = 0;
-                    for (const RiverPath& river : ov.rivers) {
-                        if (++rivers > kMaxRiversDrawn) break;
-                        const std::size_t count = river.points.size();
-                        if (count < 2) continue;
-                        const std::size_t stride =
-                            std::max<std::size_t>(1, (count + kMaxRiverPoints - 1) / kMaxRiverPoints);
-                        std::vector<ImVec2> line;
-                        for (std::size_t i = 0; i < count; i += stride)
-                            line.push_back(ImVec2(p0.x + river.points[i].x * k, p0.y + river.points[i].y * k));
-                        line.push_back(ImVec2(p0.x + river.points.back().x * k, p0.y + river.points.back().y * k));
-                        dl->AddPolyline(line.data(), int(line.size()), IM_COL32(40, 120, 255, 255), 0,
-                                        rivers <= 8 ? 2.0f : 1.2f);
-                    }
-                }
-            }
-            dl->AddRect(p0, ImVec2(p0.x + side, p0.y + side), IM_COL32(255, 255, 255, 80));
-            ImGuiIO& io = ImGui::GetIO();
-            const float mapSize = W.model->size();
-            auto to_map = [&](ImVec2 m) { return Vec2{(m.x - p0.x) / side * mapSize, (m.y - p0.y) / side * mapSize}; };
-            const bool mine = W.stroke.active() && !W.strokeFrom3d;
-            if (hovered || mine) {
-                W.hover = to_map(io.MousePos);
-                W.hasHover = true;
-                W.hover3d = false;
-                const BrushSettings& b = mine ? W.strokeBrush.brush : W.brush;
-                dl->AddCircle(io.MousePos, std::max(2.0f, b.radius / mapSize * side), IM_COL32(255, 220, 90, 255), 48,
-                              1.5f);
-            }
-            if (mine) {
-                if (!io.MouseDown[0]) {
-                    worldmap_stroke_end();
-                } else {
-                    W.stroke.add(W.hover);
-                    worldmap_stroke_flush();
-                    if (W.stroke.full() && W.stroke.pending() == 0) worldmap_stroke_end();
-                }
-                if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) worldmap_stroke_cancel();
-            } else if (hovered && !W.stroke.active() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                worldmap_stroke_begin(to_map(io.MousePos), false);
-                worldmap_stroke_flush();
-            }
-            if (hovered) {
-                const float u = std::clamp(W.hover.x / mapSize, 0.0f, 1.0f),
-                            v = std::clamp(W.hover.y / mapSize, 0.0f, 1.0f);
-                ImGui::SetTooltip("%.0f, %.0f m   elevation %.3f", W.hover.x, W.hover.y,
-                                  W.model->elevation().sample(u, v));
-            }
-            if (W.showBiomes && W.model) {
-                const BiomesDoc& bd = W.model->biomes();
-                for (std::size_t i = 0; i < bd.biomes.size(); ++i) {
-                    if (i > 0) {
-                        const ImVec2 last = ImGui::GetItemRectMax();
-                        const float w = ImGui::CalcTextSize(bd.biomes[i].name.c_str()).x;
-                        if (last.x + ImGui::GetStyle().ItemSpacing.x + w + 14.0f <
-                            ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x)
-                            ImGui::SameLine();
-                    }
-                    const ImVec4 c = ImGui::ColorConvertU32ToFloat4(biome_colour(int(i)));
-                    ImGui::TextColored(c, "%s", bd.biomes[i].name.c_str());
-                }
-            }
-        }
-    }
-
-    // ---- history, status, generate
-    ImGui::SeparatorText("History");
-    {
-        ImGui::BeginDisabled(undo_.empty());
-        if (ImGui::Button("Undo")) undo();
-        ImGui::EndDisabled();
-        at_track("wm:undo", !undo_.empty());
-        ImGui::SetItemTooltip("The editor's Undo (Ctrl+Z): the newest step, a stroke of this panel or anything else.");
-        ImGui::SameLine();
-        ImGui::BeginDisabled(redo_.empty());
-        if (ImGui::Button("Redo")) redo();
-        ImGui::EndDisabled();
-        at_track("wm:redo", !redo_.empty());
-        ImGui::SetItemTooltip("The editor's Redo (Ctrl+Y).");
-        if (W.model) {
-            const int pending = W.job ? W.job->pending_tiles() : 0;
-            std::string status = std::format("{} strokes, {} undoable", W.strokes, W.undoSerials.size());
-            if (!W.built)
-                status += "; terrain not built";
-            else if (pending > 0)
-                status += std::format("; {} tiles pending", pending);
-            else
-                status += "; terrain up to date";
-            if (W.lastRebuildMs >= 0.0) status += std::format("; last rebuild {:.0f} ms", W.lastRebuildMs);
-            ImGui::TextDisabled("%s", status.c_str());
-            at_track("wm:status");
-        }
-        if (!W.error.empty()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
-            ImGui::TextWrapped("%s", W.error.c_str());
-            ImGui::PopStyleColor();
-            at_track("wm:error");
-        } else if (!W.note.empty()) {
-            ImGui::TextDisabled("%s", W.note.c_str());
-        }
-        const CommandInfo* gen = engine_->commands().info("terrain.from_map");
-        const bool canGen = gen && W.model && !worldmap_target().is_null();
-        ImGui::BeginDisabled(!canGen);
-        if (ImGui::Button("Generate full world...")) ask = kGenerate;
-        ImGui::EndDisabled();
-        at_track("wm:generate", canGen);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
-            ImGui::SetTooltip("%s", gen ? "Save the map and run terrain.from_map on the target: the whole terrain, its "
-                                          "layers, rivers, lakes and scatter, in one go."
-                                        : "terrain.from_map is not registered in this build of the engine.");
-    }
-
-    // ---- the questions
-    if (ask != kNone) {
-        W.confirm = ask;
-        ImGui::OpenPopup("World Map##confirm");
-    }
-    if (ImGui::BeginPopupModal("World Map##confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        bool yes = false, close = false;
-        switch (W.confirm) {
-            case kBuild:
-                ImGui::TextWrapped("Replace every height of the target terrain with the map? The terrain keeps the "
-                                   "result in its own history "
-                                   "(Console: terrain.undo), not on Ctrl+Z.");
-                break;
-            case kDiscardOpen:
-                ImGui::TextWrapped("The open map has unsaved strokes. Discard them and open '%s'?", W.path.c_str());
-                break;
-            case kGenerate:
-                ImGui::TextWrapped("Save the map and replace the target terrain with the whole generated world "
-                                   "(terrain.from_map)? Ctrl+Z "
-                                   "removes the entities it makes; the heights come back with terrain.undo (Console).");
-                break;
-            default: close = true; break;
-        }
-        if (ImGui::Button("Yes")) yes = close = true;
-        at_track("wm:confirm:yes");
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) close = true;
-        at_track("wm:confirm:cancel");
-        if (yes) {
-            if (W.confirm == kBuild) {
-                worldmap_build();
-            } else if (W.confirm == kDiscardOpen) {
-                worldmap_open(W.path);
-            } else if (W.confirm == kGenerate && worldmap_save()) {
-                std::string err;
-                const Json args = Json::object({{"entity", world().id_of(worldmap_target())}, {"map", W.openPath}});
-                edit_command("worldmap:generate", "terrain.from_map", args, &err, true);
-                if (!err.empty()) {
-                    W.error = "terrain.from_map: " + err;
-                } else {
-                    W.note = "terrain.from_map ran. Press Build to paint on the terrain again.";
-                    W.built = false;
-                    if (W.job) W.job->cancel();
-                }
-            }
-        }
-        if (close) {
-            W.confirm = kNone;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
-    ImGui::End();
 }
 
 }  // namespace fa::editor

@@ -2734,8 +2734,8 @@ void Editor::step_history(bool forward) {
         notify("The character is being baked: try again when that is done.", 1);
         return;
     }
-    levelGenUi_.sampleStale = true;    // the Level generator section reads its sample again
-    tilemap_.rulesChecked = false;  // tile writes do not move entity_revision: the panel checks the rules again
+    levelGenUi_.sampleStale = true;  // the Level generator section reads its sample again
+    tilemap_.rulesChecked = false;   // tile writes do not move entity_revision: the panel checks the rules again
     // A step of a document panel (clip file, image, drawing, sound, effect, song, model): the panel undoes it and pushes
     // the entry on the other stack itself.
     using Apply = void (Editor::*)(const Json&, bool);
@@ -3000,7 +3000,6 @@ void Editor::build_ui() {
         update_cells_section();
         update_level_gen_section();
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
-        if (showWorldMap_) draw_world_map_panel();
         if (pendingFocus_) {
             if (shell_) shell_->show_window(pendingFocus_);
             ImGui::SetWindowFocus(pendingFocus_);

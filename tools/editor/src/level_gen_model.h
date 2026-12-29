@@ -78,9 +78,9 @@ public:
         return preview_;
     }  // valid when Ready; kept from the last good run while Running / Failed
     std::uint64_t revision() const { return revision_; }  // moves when the preview is another one (or gone)
-    int job() const { return job_; }                     // the engine's job id while Running, else 0
-    const std::string& error() const { return error_; }  // Failed: what went wrong
-    const std::string& hint() const { return hint_; }    // Failed: how to fix it
+    int job() const { return job_; }                      // the engine's job id while Running, else 0
+    const std::string& error() const { return error_; }   // Failed: what went wrong
+    const std::string& hint() const { return hint_; }     // Failed: how to fix it
     // Why a run stopped without a result and without being a failure ("the scene changed under it"); "" otherwise. Cleared by start / clear.
     const std::string& notice() const { return notice_; }
     const std::vector<LevelGenTry>& tries() const { return tries_; }  // oldest first, at most kMaxTries

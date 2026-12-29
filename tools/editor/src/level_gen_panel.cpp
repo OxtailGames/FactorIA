@@ -122,7 +122,8 @@ LevelGenPixels level_gen_pixels(const LevelGenPreview& p, const std::vector<int>
             const LevelGenCell& c =
                 p.cells[static_cast<std::size_t>(row * out.skip) * static_cast<std::size_t>(p.width) +
                         static_cast<std::size_t>(col * out.skip)];
-            const bool solid = c.tile >= 0 && std::find(solidTiles.begin(), solidTiles.end(), c.tile) != solidTiles.end();
+            const bool solid =
+                c.tile >= 0 && std::find(solidTiles.begin(), solidTiles.end(), c.tile) != solidTiles.end();
             std::uint8_t colour[3];
             tile_colour(c.tile, solid, colour);
             for (int y = 0; y < out.scale; ++y) {
@@ -155,7 +156,7 @@ const Json& level_gen_strings() {
         "useNone": "Select an entity with a Tilemap in the Hierarchy or the Viewport first.",
         "file": "Level file to learn from",
         "fileHint": "or a level file: levels/sample.json",
-        "fileTip": "A .json file in the format of scene.import_ascii: {\"rows\": [...], \"legend\": {...}}. With prefabs in the legend (spawn point, coins, enemies) the generated level carries those markers too, and Keep places them.",
+        "fileTip": "A .json file in the format of scene.import_ascii: the fields rows and legend. With prefabs in the legend (spawn point, coins, enemies) the generated level carries those markers too, and Keep places them.",
         "size": "Size",
         "width": "Width in cells",
         "height": "Height in cells",
@@ -230,9 +231,7 @@ LevelGenCaller Editor::level_gen_caller() {
     };
 }
 
-bool Editor::level_gen_fits(Entity e) {
-    return engine_ && !e.is_null() && world().get<Tilemap>(e) != nullptr;
-}
+bool Editor::level_gen_fits(Entity e) { return engine_ && !e.is_null() && world().get<Tilemap>(e) != nullptr; }
 
 void Editor::level_gen_refresh_sample() {
     if (!engine_) return;
@@ -460,8 +459,8 @@ void Editor::declare_level_gen_section(toolui::Ui& ui, InspectorHost& host) {
     // --- the options
     tool_row(ui, "size", "editor.levelgen.size"_k);
     {
-        const auto w = integer("width", "levelgen:size", "editor.levelgen.width"_k, o.width, 1, 2048,
-                               "editor.levelgen.sizeTip"_k);
+        const auto w =
+            integer("width", "levelgen:size", "editor.levelgen.width"_k, o.width, 1, 2048, "editor.levelgen.sizeTip"_k);
         if (w.changed || w.cancelled) o.width = static_cast<int>(whole(w.value, 1, 2048));
         const auto h = integer("height", "levelgen:size-h", "editor.levelgen.height"_k, o.height, 1, 2048,
                                "editor.levelgen.sizeTip"_k);
@@ -574,8 +573,7 @@ void Editor::declare_level_gen_section(toolui::Ui& ui, InspectorHost& host) {
         mark("levelgen:seeds-running", "seeds-running");
         const auto seconds = static_cast<int>(std::clamp(reviewSeedsJob_.elapsed_seconds(), 0.0, 1e9));
         panel_note(ui, "seeds-running",
-                   Text("editor.levelgen.sheetRunning"_k,
-                        Json{{"count", review_.seedsCount}, {"seconds", seconds}}),
+                   Text("editor.levelgen.sheetRunning"_k, Json{{"count", review_.seedsCount}, {"seconds", seconds}}),
                    false, true, false);
     } else {
         const bool haveSample = !o.sampleFile.empty() || !o.sampleEntity.empty();
@@ -654,7 +652,7 @@ void Editor::declare_level_gen_section(toolui::Ui& ui, InspectorHost& host) {
     ui.close();
     const bool canKeep = p.valid && editing && !u.session.running();
     if (press("keep", "levelgen:keep", "editor.levelgen.keep"_k, "editor.levelgen.keepTip"_k, canKeep,
-              !editing ? "editor.levelgen.keepPlaying"_k
+              !editing              ? "editor.levelgen.keepPlaying"_k
               : u.session.running() ? "editor.levelgen.keepRunning"_k
                                     : "editor.levelgen.none"_k)) {
         level_gen_keep();
@@ -679,8 +677,9 @@ void Editor::declare_level_gen_section(toolui::Ui& ui, InspectorHost& host) {
     if (u.askReplace) {
         toolui::DialogProps props;
         props.title = "editor.levelgen.askTitle"_k;
-        props.message = Text(u.saveTarget == o.sampleFile ? "editor.levelgen.askSample"_k : "editor.levelgen.askMessage"_k,
-                             Json{{"path", u.saveTarget}});
+        props.message =
+            Text(u.saveTarget == o.sampleFile ? "editor.levelgen.askSample"_k : "editor.levelgen.askMessage"_k,
+                 Json{{"path", u.saveTarget}});
         props.buttons = {{"cancel", "editor.levelgen.askCancel"_k, false, true},
                          {"replace", "editor.levelgen.askReplace"_k, false, false, true}};
         toolui::DialogResult result = toolui::dialog_begin(ui, "replace", props);
@@ -728,16 +727,16 @@ void Editor::declare_level_gen_plan(toolui::Ui& ui, InspectorHost& host) {
     const float scale = ui.scale();
     const float width = last.w > 0.0f ? last.w / scale : 260.0f;
     u.previewWidth = width;
-    const float cell = std::min({width / static_cast<float>(p.width), kPreviewHeight / static_cast<float>(p.height),
-                                 kCellMost});
+    const float cell =
+        std::min({width / static_cast<float>(p.width), kPreviewHeight / static_cast<float>(p.height), kCellMost});
 
     std::size_t of = static_cast<std::size_t>(u.session.revision());
     for (const int tile : u.solid) mix(of, static_cast<std::size_t>(tile));
     if (u.picture.of != of || u.picture.view == 0) {
         level_gen_drop_picture();
         const LevelGenPixels pixels = level_gen_pixels(p, u.solid);
-        if (!pixels.rgba.empty() && ui::make_texture(pixels.width, pixels.height, pixels.rgba.data(), u.picture.image,
-                                                     u.picture.view)) {
+        if (!pixels.rgba.empty() &&
+            ui::make_texture(pixels.width, pixels.height, pixels.rgba.data(), u.picture.image, u.picture.view)) {
             u.picture.scale = pixels.scale;
             u.picture.of = of;
             u.picture.markers = static_cast<std::size_t>(
@@ -777,12 +776,12 @@ void Editor::declare_level_gen_plan(toolui::Ui& ui, InspectorHost& host) {
             for (int col = 0; col < p.width; ++col) {
                 const LevelGenCell c = level_gen_cell(p, col, row);
                 if (!c.marker) continue;
-                canvas->texts.push_back({ui.shape(level_gen_glyph_text(c), style),
-                                         Vec2{(static_cast<float>(col) + 0.28f) * side,
-                                              (static_cast<float>(row) + 0.08f) * side},
-                                         Color{0.08f, 0.08f, 0.08f, 1.0f},
-                                         {},
-                                         {}});
+                canvas->texts.push_back(
+                    {ui.shape(level_gen_glyph_text(c), style),
+                     Vec2{(static_cast<float>(col) + 0.28f) * side, (static_cast<float>(row) + 0.08f) * side},
+                     Color{0.08f, 0.08f, 0.08f, 1.0f},
+                     {},
+                     {}});
             }
         }
     }
@@ -796,13 +795,13 @@ void Editor::declare_level_gen_plan(toolui::Ui& ui, InspectorHost& host) {
             const std::string glyph = c.glyph == 0 || c.glyph == U' ' ? std::string("_") : level_gen_glyph_text(c);
             const Text tile = c.tile < 0 ? Text("editor.levelgen.cellEmpty"_k)
                                          : Text("editor.levelgen.cellTile"_k, Json{{"n", c.tile}});
-            desc.tooltip = Text("editor.levelgen.cell"_k,
-                                Json{{"c", hoverCol},
-                                     {"r", hoverRow},
-                                     {"glyph", glyph},
-                                     {"tile", ui.strings().resolve(tile)},
-                                     {"marker", c.marker ? ui.strings().resolve("editor.levelgen.cellMarker"_k)
-                                                         : std::string()}});
+            desc.tooltip =
+                Text("editor.levelgen.cell"_k,
+                     Json{{"c", hoverCol},
+                          {"r", hoverRow},
+                          {"glyph", glyph},
+                          {"tile", ui.strings().resolve(tile)},
+                          {"marker", c.marker ? ui.strings().resolve("editor.levelgen.cellMarker"_k) : std::string()}});
         }
     }
     if (hoverCol != u.hoverCol || hoverRow != u.hoverRow) {

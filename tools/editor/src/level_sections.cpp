@@ -9,6 +9,7 @@
 
 #include "editor_internal.h"
 #include "fa/core/fs.h"
+#include "fa/scene/terrain.h"
 #include "inspector_drawers.h"
 #include "level_sections.h"
 #include "fa/toolui/widgets/basic.h"
@@ -25,13 +26,14 @@ void mix(std::size_t& into, std::size_t value) { into ^= value + 0x9E3779B9u + (
 
 }  // namespace
 
-const std::array<LevelSectionEntry, 5>& level_section_entries() {
-    static const std::array<LevelSectionEntry, 5> entries{{
+const std::array<LevelSectionEntry, 6>& level_section_entries() {
+    static const std::array<LevelSectionEntry, 6> entries{{
         {"sceneSettings", "editor.panel.sceneSettings"_k, "editor.sceneRow.settingsAbout"_k, toolui::Icon::Scene},
         {"lightmap", "editor.panel.lightmap"_k, "editor.sceneRow.lightmapAbout"_k, toolui::Icon::Light},
         {"postFx", "editor.panel.postFx"_k, "editor.postfx.about"_k, toolui::Icon::Light},
         {"cells", "editor.panel.cells"_k, "editor.cells.about"_k, toolui::Icon::Grid},
         {"levelGen", "editor.panel.levelGen"_k, "editor.levelgen.about"_k, toolui::Icon::Grid},
+        {"worldMap", "editor.panel.worldMap"_k, "editor.worldmap.about"_k, toolui::Icon::Scene},
     }};
     return entries;
 }
@@ -192,6 +194,10 @@ bool Editor::open_level_section(std::string_view id) {
     } else if (id == "levelGen") {
         if (selection_.size() != 1 || !level_gen_fits(selected())) select_level();
         levelGenUi_.sectionOpen = true;
+    } else if (id == "worldMap") {
+        const bool terrain = selection_.size() == 1 && !selected().is_null() && world().has<Terrain3D>(selected());
+        if (!terrain) select_level();
+        worldMap_.sectionOpen = true;
     } else {
         select_level();
         (id == "sceneSettings" ? s.settingsOpen : s.lightmapOpen) = true;
@@ -255,6 +261,21 @@ void Editor::add_level_sections(InspectorDrawers& drawers) {
         declare_level_gen_section(ui, host);
     };
     drawers.add_section(std::move(levelGen));
+
+    InspectorSection worldMap;  // of the level and of a Terrain3D: the map that builds it
+    worldMap.id = level_section_entries()[5].id;
+    worldMap.order = 1;
+    worldMap.applies = [this](const InspectorSelection& selection) {
+        if (selection.ids.empty()) return level_selected();
+        if (selection.ids.size() != 1) return false;
+        const Entity e = world().find_by_id(selection.ids.front());
+        return !e.is_null() && world().has<Terrain3D>(e);
+    };
+    worldMap.draw = [this](toolui::Ui& ui, InspectorHost& host, const InspectorSelection& selection) {
+        ui.edit_target("worldmap:" + (selection.ids.empty() ? std::string() : selection.ids.front()));
+        declare_world_map_section(ui, host);
+    };
+    drawers.add_section(std::move(worldMap));
 }
 
 // Every frame: what ends with the section (the preview of the time of day), and when it must be built again.

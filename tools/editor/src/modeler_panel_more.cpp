@@ -177,8 +177,7 @@ void ModelPanel::paint_controls(Ui& ui, const ModelPanelHost& host, const std::s
     const bool here = t.session() && t.session()->path() == doc;
     if (!t.error().empty()) {
         toned(ui, "error", literal_text(t.error()), toolui::ColorRole::Danger);
-        if (toolui::button(ui, "again",
-                           button_of("editor.model.paint_again"_k, true, "editor.model.paint_again_tip"_k))
+        if (toolui::button(ui, "again", button_of("editor.model.paint_again"_k, true, "editor.model.paint_again_tip"_k))
                 .clicked) {
             t.invalidate();
             ui.invalidate();
@@ -239,21 +238,20 @@ void ModelPanel::paint_controls(Ui& ui, const ModelPanelHost& host, const std::s
 
     amount("radius", "mod:paint:radius", "editor.model.paint_radius"_k, "editor.model.paint_radius_tip"_k, s.radius,
            0.002, 2.0, canEdit);
-    amount("hardness", nullptr, "editor.model.paint_hardness"_k, "editor.model.paint_hardness_tip"_k, s.hardness,
-           0.0, 1.0, canEdit);
-    amount("opacity", nullptr, "editor.model.paint_opacity"_k, "editor.model.paint_opacity_tip"_k, s.opacity, 0.0,
+    amount("hardness", nullptr, "editor.model.paint_hardness"_k, "editor.model.paint_hardness_tip"_k, s.hardness, 0.0,
            1.0, canEdit);
+    amount("opacity", nullptr, "editor.model.paint_opacity"_k, "editor.model.paint_opacity_tip"_k, s.opacity, 0.0, 1.0,
+           canEdit);
     ui.row("tools", line());
     box("erase", "mod:paint:erase", "editor.model.paint_eraser"_k, "editor.model.paint_eraser_tip"_k, s.erase);
-    if (toggle("pick", "mod:paint:pick", "editor.model.paint_pick"_k, "editor.model.paint_pick_tip"_k,
-               u_.paintPicking))
+    if (toggle("pick", "mod:paint:pick", "editor.model.paint_pick"_k, "editor.model.paint_pick_tip"_k, u_.paintPicking))
         u_.paintPicking = !u_.paintPicking;
     ui.close();
 
     // ---- what it paints
-    static constexpr toolui::TextKey kChannels[] = {
-        "editor.model.channel_base"_k, "editor.model.channel_roughness"_k, "editor.model.channel_metal"_k,
-        "editor.model.channel_height"_k, "editor.model.channel_emission"_k};
+    static constexpr toolui::TextKey kChannels[] = {"editor.model.channel_base"_k, "editor.model.channel_roughness"_k,
+                                                    "editor.model.channel_metal"_k, "editor.model.channel_height"_k,
+                                                    "editor.model.channel_emission"_k};
     static_assert(sizeof kChannels / sizeof kChannels[0] == kPaintChannels.size());
     note(ui, "channels", "editor.model.paint_channels"_k);
     for (std::size_t i = 0; i < kPaintChannels.size(); ++i) {
@@ -315,15 +313,15 @@ void ModelPanel::paint_controls(Ui& ui, const ModelPanelHost& host, const std::s
         const PickedPath picked = path_field(
             ui, "stencil_image", "editor.model.stencil_image"_k, s.stencilImage, "assets/logo.png",
             "editor.model.stencil_image_tip"_k, canEdit, pictureOptions_, filesRevision_,
-            "editor.model.takes_picture"_k,
-            [](const std::string& path) { return asset_file_matches("texture", path); }, &boxNode, nullptr);
+            "editor.model.takes_picture"_k, [](const std::string& path) { return asset_file_matches("texture", path); },
+            &boxNode, nullptr);
         track("mod:paint:stencil_image", boxNode);
         if (picked.changed) {
             s.stencilImage = picked.value;
             ui.invalidate();
         }
-        amount("size", nullptr, "editor.model.stencil_size"_k, "editor.model.stencil_size_tip"_k, s.stencilSize,
-               0.01, 5.0, canEdit);
+        amount("size", nullptr, "editor.model.stencil_size"_k, "editor.model.stencil_size_tip"_k, s.stencilSize, 0.01,
+               5.0, canEdit);
         amount("rotation", nullptr, "editor.model.stencil_rotation"_k, "editor.model.stencil_rotation_tip"_k,
                s.stencilRotation, -180.0, 180.0, canEdit);
         box("tint", nullptr, "editor.model.stencil_tint"_k, "editor.model.stencil_tint_tip"_k, s.stencilTint);

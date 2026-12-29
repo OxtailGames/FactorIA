@@ -1,6 +1,7 @@
-// Regeneration behind the editor's World Map panel (M112, docs/BIG_WORLDS_WORLDMAP.md "The World Map panel"): turns edits of the painted
-// map (world_map_model.h) into the heights of the live terrain, off the main thread, and computes the whole-map overlays (rivers, lakes,
-// biomes). Plain logic: no ImGui, no World. The panel calls `rebuild_region` after a stroke and `poll` every frame.
+// Regeneration behind the editor's World Map section (M112, docs/BIG_WORLDS_WORLDMAP.md "The World Map section"): turns
+// edits of the painted map (world_map_model.h) into the heights of the live terrain, off the main thread, and computes the
+// whole-map overlays (rivers, lakes, biomes). Plain logic: no ImGui, no World. The editor calls `rebuild_region` after a
+// stroke and `poll` every frame.
 //
 // THREADS. WorldMapJob owns ONE worker `std::thread` (started by the first rebuild, joined by the destructor), like AutoPlayJob and the
 // export job, and not `jobs::submit`: a submitted job runs on the caller's thread when the pool is stopped or inline (a UI that
@@ -113,6 +114,8 @@ public:
 
     // Tiles whose result has not been applied yet (0 = the terrain shows the painting).
     int pending_tiles() const { return int(pending_.size()); }
+    // The part of the newest change that is computed, 0 to 1 (a whole map in bands moves band by band).
+    float progress() const { return progress_.load(); }
     // True while the worker is building a plan the newest generation still wants.
     bool busy() const;
     // Blocks until the worker has finished (or given up) the newest plan; its results wait for `poll`. For tests and for a save that
@@ -163,6 +166,7 @@ private:
     std::vector<char> built_;  // per tile: refined_ holds it
     bool stepOpen_ = false;
     std::atomic<std::uint64_t> gen_{0};
+    std::atomic<float> progress_{0.0f};
 
     // Shared with the worker, under mu_.
     mutable std::mutex mu_;

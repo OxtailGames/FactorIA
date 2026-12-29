@@ -16,6 +16,7 @@
 #include "tool_sections.h"
 #include "timeline_panel.h"
 #include "voxel_panel.h"
+#include "world_map_ui.h"
 
 #include <imgui_internal.h>
 
@@ -54,8 +55,7 @@ struct PanelAbout {
     const char* tip;
 };
 constexpr toolui::PanelGroup kAlways = toolui::PanelGroup::Always, kFile = toolui::PanelGroup::File,
-                             kPublish = toolui::PanelGroup::Publish, kHelp = toolui::PanelGroup::Help,
-                             kSelection = toolui::PanelGroup::Selection;
+                             kPublish = toolui::PanelGroup::Publish, kHelp = toolui::PanelGroup::Help;
 #define FA_ABOUT(id, group, tip) {group, "editor.panelTip." id##_k, tip}
 constexpr PanelAbout kAbout[kShellPanels] = {
     FA_ABOUT("viewport", kAlways, "The scene and the running game"),
@@ -93,8 +93,6 @@ constexpr PanelAbout kAbout[kShellPanels] = {
              "The *.dialogue files of the project as text, with their errors, nodes and list of issues"),
     FA_ABOUT("table", kFile,
              "A data table (*.table.json): one row per item, one typed column per field, CSV import and export"),
-    FA_ABOUT("worldMap", kSelection,
-             "Paint the elevation, the rainfall and a sculpt layer of a world map; the terrain follows"),
     FA_ABOUT("voxel", kFile,
              "Edit a voxel document (*.voxel.json): its palette, layers and frames, one slice of cells at a time"),
     FA_ABOUT("level", kFile, "Edit a greybox level document (*.level.json): brushes, groups and material slots"),
@@ -138,7 +136,6 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"timeline", "Timeline", "Timeline", "editor.panel.timeline"_k, Icon::Step, kBottom, 980, 420},
         {"dialogue", "Dialogue", "Dialogue", "editor.panel.dialogue"_k, Icon::Script, kBottom, 900, 460},
         {"table", "Table", "Table", "editor.panel.table"_k, Icon::Grid, kBottom, 900, 420},
-        {"worldMap", "World Map", "World Map", "editor.panel.worldMap"_k, Icon::Scene, kLower, 470, 760},
         {"voxel", "Voxel", "Voxel", "editor.panel.voxel"_k, Icon::Model, kBeside, 640, 600},
         {"level", "Level", "Blockout", "editor.panel.level"_k, Icon::Scene, kBeside, 640, 600},
         {"devices", "Devices", "Devices", "editor.panel.devices"_k, Icon::Settings, kBottom, 560, 480},
@@ -203,6 +200,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     if (auto r = strings_.add("en", level_gen_strings(), "tools/editor/src/level_gen_panel.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", cells_strings(), "tools/editor/src/cells_panel.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", world_map_strings(), "tools/editor/src/world_map_section.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", level_panel_strings(), "tools/editor/src/level_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());

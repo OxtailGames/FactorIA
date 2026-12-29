@@ -411,6 +411,7 @@ constexpr Rule kRules[] = {
     {"wall:*", nullptr},
     {"wm:*", nullptr},
     {"wm:confirm:yes", kReplace},
+    {"wm:create:replace", kReplace},
 };
 
 constexpr const char* kUnclassified =

@@ -18,6 +18,7 @@
 #include "level_sections.h"
 #include "postfx_ui.h"
 #include "shell.h"
+#include "world_map_ui.h"
 
 using namespace fa;
 using namespace fa::editor;
@@ -40,30 +41,12 @@ constexpr const char* kHelp = "Help";
 
 // Where each panel of the dock goes, by its id.
 const std::map<std::string, std::string> kPanelPlaces = {
-    {"viewport", kAlways},
-    {"hierarchy", kAlways},
-    {"inspector", kAlways},
-    {"console", kAlways},
-    {"project", kAlways},
-    {"ai", kAlways},
-    {"image", kWithFile},
-    {"vector", kWithFile},
-    {"sound", kWithFile},
-    {"music", kWithFile},
-    {"particle", kWithFile},
-    {"graph", kWithFile},
-    {"table", kWithFile},
-    {"dialogue", kWithFile},
-    {"modeler", kWithFile},
-    {"voxel", kWithFile},
-    {"level", kWithFile},
-    {"animation", kWithFile},
-    {"timeline", kWithFile},
-    {"profiler", kPublish},
-    {"devices", kPublish},
-    {"worldMap", "right panel, with the selection"},
-    {"settings", kSettings},
-    {"feedback", kHelp},
+    {"viewport", kAlways}, {"hierarchy", kAlways},   {"inspector", kAlways},  {"console", kAlways},
+    {"project", kAlways},  {"ai", kAlways},          {"image", kWithFile},    {"vector", kWithFile},
+    {"sound", kWithFile},  {"music", kWithFile},     {"particle", kWithFile}, {"graph", kWithFile},
+    {"table", kWithFile},  {"dialogue", kWithFile},  {"modeler", kWithFile},  {"voxel", kWithFile},
+    {"level", kWithFile},  {"animation", kWithFile}, {"timeline", kWithFile}, {"profiler", kPublish},
+    {"devices", kPublish}, {"settings", kSettings},  {"feedback", kHelp},
 };
 
 // The windows that are not panels of the dock. `source`: the file that opens it.
@@ -107,6 +90,7 @@ const Loose kLoose[] = {
     {"Cells", "cells_panel.cpp", "toolkit view", "right panel, with the selection"},
     {"Level generator", "level_gen_panel.cpp", "toolkit view", "right panel, with the selection"},
     {"Model paint", "scene_paint_section.cpp", "toolkit view", "right panel, with the selection"},
+    {"World Map", "world_map_section.cpp", "toolkit view", "right panel, with the selection"},
 };
 
 // How many times each file calls ImGui::Begin: the windows above, the notices, the one-asset tickets of Engine Feedback,
@@ -184,6 +168,7 @@ TEST_CASE("editor: the level's sections have their names") {
     REQUIRE(strings.add("en", postfx_strings(), "tools/editor/src/postfx_panel.cpp"));
     REQUIRE(strings.add("en", cells_strings(), "tools/editor/src/cells_panel.cpp"));
     REQUIRE(strings.add("en", level_gen_strings(), "tools/editor/src/level_gen_panel.cpp"));
+    REQUIRE(strings.add("en", world_map_strings(), "tools/editor/src/world_map_section.cpp"));
     for (const LevelSectionEntry& entry : level_section_entries()) {
         CHECK_MESSAGE(strings.has(entry.name.key()), entry.id);
         CHECK_MESSAGE(strings.has(entry.about.key()), entry.id);

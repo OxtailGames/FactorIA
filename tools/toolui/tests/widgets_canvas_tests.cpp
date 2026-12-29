@@ -793,6 +793,23 @@ TEST_CASE("canvas: a tool that waits to be confirmed is given Enter from under t
     CHECK(tool.enters == 1);
 }
 
+TEST_CASE("canvas: one that lets the wheel pass keeps only the wheel with the command key") {
+    Board board(grid_model(3, 3));
+    board.props.wheelPasses = true;
+    Stage& s = board.start();
+    const Vec2 at = board.px(100, 80);
+    board.feed(InputEvent::move(at.x, at.y));
+    board.feed(InputEvent::wheel(at.x, at.y, 0, -1));
+    board.feed(InputEvent::wheel(at.x, at.y, 30, 20, true));
+    s.frame();
+    CHECK(board.view.zoomX == 1.0);
+    CHECK(board.view.x == 0.0);
+    CHECK(board.view.y == 0.0);
+    board.feed(InputEvent::wheel(at.x, at.y, 0, -1, false, 0.0, s.mod()));
+    s.frame();
+    CHECK(board.view.zoomX == doctest::Approx(1.15));
+}
+
 TEST_CASE("canvas: one that does not take the wheel leaves what is seen to whoever holds it") {
     Board board(grid_model(3, 3));
     board.props.takesWheel = false;

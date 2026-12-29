@@ -1364,12 +1364,31 @@ public:
     void terrain_stroke_end();
     void terrain_stroke_cancel();
     TerrainUi terrain_;
-    // World Map panel (world_map_panel.cpp; Panels > World Map): paint the elevation, the rainfall and a sculpt layer of a
-    // *.worldmap.json in a 2D view or on the 3D terrain; the target Terrain3D follows tile by tile (world_map_job.h). One stroke is
-    // ONE editor undo entry ({"$worldmap": ...}) that undoes the painting in the model and rebuilds what it changed.
-    void draw_world_map_panel();
-    void worldmap_update();       // every frame: the overlays and the terrain tiles the workers finished
-    bool worldmap_tool_active();  // the panel is open, "Paint in the viewport" is on, a map is open and built
+    // World Map section of the Inspector (world_map_section.cpp; the work is world_map_panel.cpp): paint the elevation, the
+    // rainfall and a sculpt layer of a *.worldmap.json on a canvas or on the 3D terrain; the target Terrain3D follows tile
+    // by tile (world_map_job.h). One stroke is ONE editor undo entry ({"$worldmap": ...}) that undoes the painting in the
+    // model and rebuilds what it changed.
+    void declare_world_map_section(toolui::Ui& ui, InspectorHost& host);
+    void declare_world_map_file(toolui::Ui& ui, InspectorHost& host);
+    void declare_world_map_target(toolui::Ui& ui, InspectorHost& host);
+    void declare_world_map_brush(toolui::Ui& ui, InspectorHost& host);
+    void declare_world_map_view(toolui::Ui& ui, InspectorHost& host);
+    void worldmap_answer(WorldMapAsk ask);  // "Yes" to what the section asked
+    void worldmap_create();                 // the New map form
+    bool worldmap_canvas_press(Vec2 mapMetres);
+    void worldmap_canvas_drag(Vec2 mapMetres, bool ended, bool cancelled);
+    bool worldmap_canvas_key(const toolui::FieldInput& input);  // [ and ] (Shift: strength), Escape in a stroke
+    void worldmap_send_whole();                                 // the painted map to the tiles worker
+    void worldmap_send_paint(MapLayer layer, WorldRect rect);
+    void worldmap_send_look();
+    void worldmap_arm(bool on);  // "Paint in the viewport": the other viewport tools are given up
+    bool worldmap_building() const;
+    void worldmap_cancel_build();
+    bool worldmap_in_sight();        // the section is open, on screen and fits what is selected
+    std::size_t worldmap_shown();    // of what the section says: another value builds it again
+    void worldmap_follow_terrain();  // the finished tiles of the terrain job go into the heights
+    void worldmap_update();          // every frame: the overlays and the terrain tiles the workers finished
+    bool worldmap_tool_active();     // "Paint in the viewport" is on, the Inspector is open, a map is open and built
     bool worldmap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void worldmap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     void worldmap_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a stroke
@@ -2309,7 +2328,7 @@ public:
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
-    bool showAnimation_ = false, showWorldMap_ = false, showVoxel_ = false, showLevel_ = false;
+    bool showAnimation_ = false, showVoxel_ = false, showLevel_ = false;
     VehiclePanelState vehiclePanel_;
     DressupUi dressup_;
     ProjectBrowser projBrowser_;
@@ -3077,7 +3096,7 @@ public:
     void at_section_U3(AtScript& at);  // autotest_fx_preview.cpp: the Inspector's UiMotion and Text reveal previews
     void at_section_SP(AtScript& at);  // autotest_spline.cpp: the spline tool
     void at_section_SB(AtScript& at);  // autotest_softbody.cpp: soft bodies (the outline tool, Create soft body)
-    void at_section_WM(AtScript& at);  // autotest_world_map.cpp: the World Map panel
+    void at_section_WM(AtScript& at);  // autotest_world_map.cpp: the World Map section
     void at_section_L1(AtScript& at);  // autotest_level.cpp: the Level panel and its undo
     void at_section_L2(AtScript& at);  // autotest_level.cpp: the Level tool (draw, drag, clip, hollow, hidden groups)
     void at_section_L5(AtScript& at);  // autotest_level.cpp: the character guides, Check and Play from here

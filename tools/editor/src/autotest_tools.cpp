@@ -333,9 +333,8 @@ void Editor::at_build_tools_script() {
             tilemap_ = TilemapUi{};    // the tilemap tool is not carried over either
             spline_ = SplineUi{};      // section SP: the spline tool is not carried over
             softTool_ = SoftBodyUi{};  // section SB: the soft body tool is not carried over
-            worldMap_ = WorldMapUi{};  // section WM: the World Map panel is not carried over
-            showWorldMap_ = false;
-            voxel_forget_panel();  // the Voxel panel's document and stroke are not carried over
+            worldMap_ = WorldMapUi{};  // section WM: the World Map is not carried over
+            voxel_forget_panel();      // the Voxel panel's document and stroke are not carried over
             showVoxel_ = false;
             level_forget_panel();  // the Blockout panel's document is not carried over
             showLevel_ = false;
@@ -357,7 +356,8 @@ void Editor::at_build_tools_script() {
             reset_review_state();  // section R4: the review sheets view, its sheet, its pictures and a sheet of seeds still being made are not carried over
             postfx_release();  // section G2: the Post-processing section, its target and A/B switch are not carried over
             postFx_ = PostFxUi{};
-            levelGenUi_.session.clear(level_gen_caller());  // section R3: the Level generator section is not carried over
+            levelGenUi_.session.clear(
+                level_gen_caller());  // section R3: the Level generator section is not carried over
             level_gen_drop_picture();
             levelGenUi_ = LevelGenUi{};
             sound_close_document();  // section K3: the Sound panel, its sound and its playback are not carried over

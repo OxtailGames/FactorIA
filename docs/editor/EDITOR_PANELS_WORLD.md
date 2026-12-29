@@ -156,30 +156,39 @@ undo step, and what is typed goes to the point and spline it was typed for, even
 accepted. A `Spline.points` list with an entry that has no position, or more than 1024 entries, is not edited here (the
 section says so): fix it in the component's own fields. Agents find the controls by names that start with `spl:`.
 
-## World Map panel
+## World Map section
 
-Panels > World Map paints a world on a picture and builds the terrain from it: you edit a `*.worldmap.json` (elevation, rainfall and a
-hand-sculpt layer) and the target `Terrain` follows, rebuilding only the 128-sample tiles a stroke touched, on a worker. The panel
-has the map (Open, Create, Save), the target terrain, the brush (layer Elevation, Rainfall or Sculpt; tool Raise, Lower, Smooth or
-Set; radius, strength, falloff, amount or value, widgets `wm:*`), a 96 x 96 cell 2D view with rain, biome, river and lake overlays,
-and the status (strokes, undo depth, tiles pending, the last rebuild in milliseconds). Drag in the 2D view to paint, or drag over
-the built terrain in the viewport with "Paint in the viewport" on (the click then paints and does not select; the ring follows the
-mouse; `[` `]` change the radius; Esc takes a stroke back).
+The **World map** section of the Inspector paints a world on a picture and builds the terrain from it: you edit a
+`*.worldmap.json` (elevation, rainfall and a hand-sculpt layer) and the target `Terrain` follows, rebuilding only the
+128-sample tiles a stroke touched, on a worker. It is there for the level's row of the [Hierarchy](../EDITOR.md) and for a
+`Terrain3D` entity, under its components; Panels > World map goes to it and opens it (it starts folded). It has the map
+file (Open, the Maps list, "New map..." with Create, Save), the target terrain (with "Fit the terrain to the map" when its
+size or range does not hold the map), Build with a progress bar and Cancel, the brush (layer Elevation, Rainfall or Sculpt;
+Raise, Lower, Smooth or Set; radius, strength, falloff, amount or value, "Paint in the viewport"), the map itself with rain,
+biome, river and lake overlays, Undo and Redo, the status (strokes, undo depth, tiles pending, the last rebuild in
+milliseconds) and "Generate full world...". Agents find the controls by names that start with `wm:`; Create over existing
+files (`wm:create:replace`) and the Yes of a question (`wm:confirm:yes`) are the person's.
 
+- **Painting.** Drag on the map to paint, or drag over the built terrain in the viewport with "Paint in the viewport" on
+  (the click then paints and does not select; the ring follows the mouse). `[` `]` change the radius, `Shift+[` `Shift+]`
+  the strength, and Escape takes a stroke back. A build turns the viewport brush on; another selection, another viewport
+  tool, Escape, Play or closing the Inspector turn it off.
+- **The map's view.** Ctrl or Cmd with the wheel (or a pinch) zooms, a drag with the middle button or Space pans, Home shows
+  the whole map; the wheel alone scrolls the Inspector. Only the part in view is drawn, in tiles made on a worker.
 - **Undo.** A stroke is one entry of the editor's undo stack: Ctrl+Z restores the painted pixels of the map (the model's own
-  history) and rebuilds the rectangle, so the file you save and the terrain agree. It is not `terrain.undo`, which never reverts the
-  painting. **Build** (replace every height with the map) asks first and is a step of the terrain's own history (Console:
-  `terrain.undo`), not of Ctrl+Z.
-- **Terrain range.** `terrain.create` centres the height range on 0 (about -200..200 for a scale of 400), which cuts a map of 0..400
-  m. The panel warns when the terrain's size or range does not fit the map and "Fit the terrain to the map" sets size,
-  `heightOffset` 0 and `heightScale` in one undo step: what `terrain.from_map` sets, so the panel's heights and the command's
-  are the same bytes (rivers carved by the command aside).
-- **Generate full world** saves the map and runs `terrain.from_map` (asks first): heights, biome paint, rivers, lakes and scatter.
-  Ctrl+Z removes the entities it made; the heights are the terrain's data, taken back with `terrain.undo`.
+  history) and rebuilds the rectangle, so the file you save and the terrain agree. It is not `terrain.undo`, which never
+  reverts the painting. **Build** (replace every height with the map) asks first and is a step of the terrain's own history
+  (Console: `terrain.undo`), not of Ctrl+Z.
+- **Terrain range.** `terrain.create` centres the height range on 0 (about -200..200 for a scale of 400), which cuts a map of
+  0..400 m. The section warns when the terrain's size or range does not fit the map and "Fit the terrain to the map" sets
+  size, `heightOffset` 0 and `heightScale` in one undo step: what `terrain.from_map` sets, so the section's heights and the
+  command's are the same bytes (rivers carved by the command aside).
+- **Generate full world** saves the map and runs `terrain.from_map` (asks first): heights, biome paint, rivers, lakes and
+  scatter. Ctrl+Z removes the entities it made; the heights are the terrain's data, taken back with `terrain.undo`.
 - **Unsaved work.** An unsaved map counts like an unsaved terrain: the quit dialog and a project switch ask about it with the
   rest of the [unsaved work](../EDITOR.md#unsaved-work). Saving from there writes the layers that changed and the document.
 
-The details of the model and the files are in [Big worlds: the world map](../BIG_WORLDS_WORLDMAP.md#the-world-map-panel).
+The details of the model and the files are in [Big worlds: the world map](../BIG_WORLDS_WORLDMAP.md#the-world-map-section).
 
 ## Cells section
 

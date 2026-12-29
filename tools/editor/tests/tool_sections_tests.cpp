@@ -1120,8 +1120,8 @@ TEST_CASE("the Model paint section: folded it asks for nothing; armed it shows t
     int controls = 0;
     host.name = "a crate with a rather long name of its own, painted";
     host.document = "assets/models/a_rather_long_folder_name/a_crate_of_many_planks.model.json";
-    host.notes = {{"texture", toolui::literal_text("MeshRenderer.texture is set and is drawn instead of the model's."),
-                   true}};
+    host.notes = {
+        {"texture", toolui::literal_text("MeshRenderer.texture is set and is drawn instead of the model's."), true}};
     host.setArmed = [&](bool on) {
         armed.push_back(on);
         host.armed = on;

@@ -74,7 +74,7 @@ ModelPaintTool& Editor::model_paint_tool() {
 void Editor::model_paint_tick(ModelerModel& m) {
     ModelerUi& u = modeler_;
     if (!u.paint || scenePaint_.armed) return;  // (the brush is in the viewport: scene_paint_tick runs the tool)
-    if (modeler_baking()) return;             // a stroke is written once the bake has read the files
+    if (modeler_baking()) return;               // a stroke is written once the bake has read the files
     ModelPaintTool& t = *u.paint;
     t.overwrite = u.overwriteBaked;
     if (!u.painting && t.stroking()) t.cancel();  // (a stroke already let go is still written)
@@ -95,8 +95,9 @@ void Editor::model_paint_outcome(const ModelPaintOutcome& out) {
     model_paint_reload(out.files);
     if (out.step > 0) {
         // (`scene`: painted in the viewport, so undoing it does not open the model in the Model panel)
-        undo_.push_back(Json::object(
-            {{"$modelpaint", Json::object({{"step", out.step}, {"scene", scenePaint_.armed || scenePaint_.wasArmed}})}}));
+        undo_.push_back(
+            Json::object({{"$modelpaint",
+                           Json::object({{"step", out.step}, {"scene", scenePaint_.armed || scenePaint_.wasArmed}})}}));
         redo_.clear();
         lastEditKey_.clear();
         model_paint_collect_steps();

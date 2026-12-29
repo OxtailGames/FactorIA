@@ -210,7 +210,7 @@ void Editor::declare_modeler_panel() {
 void Editor::declare_scene_brush(toolui::Ui& ui, const std::string& document, InspectorHost& inspector) {
     ModelerDock& d = modeler_dock();
     if (!d.brush) d.brush = std::make_unique<ModelPanel>(modeler_, d.pictures, false);  // no picture of its own
-    if (!projBrowser_.scanned || projBrowser_.stale) projBrowser_.wanted = true;  // (the stencil's list)
+    if (!projBrowser_.scanned || projBrowser_.stale) projBrowser_.wanted = true;        // (the stencil's list)
     ModelPanelHost h;
     h.paint = [this]() -> ModelPaintTool& { return model_paint_tool(); };
     h.files = [this]() -> const ModelFileLists& {

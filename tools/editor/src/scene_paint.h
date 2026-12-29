@@ -41,7 +41,7 @@ std::optional<ScenePaintHit> raycast_painted(const PaintCanvas& canvas, const Me
 std::string paint_radius_note(const Mat4& world, float radius);
 
 struct ScenePaintUi {
-    bool armed = false;  // "Paint in the viewport" of the selected entity's section
+    bool armed = false;                                 // "Paint in the viewport" of the selected entity's section
     bool wasArmed = false, modelerWasPainting = false;  // wasArmed: given up, a stroke may still be written
     // the target: the selected entity when it has a MeshRenderer ("" = none)
     std::string target, mesh, scene;

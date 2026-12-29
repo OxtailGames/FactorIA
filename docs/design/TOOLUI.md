@@ -489,7 +489,6 @@ panel that is ported, comes or goes changes both.
 | Timeline | toolkit panel | opens with its file or the selection |
 | Dialogue | toolkit panel | opens with its file or the selection |
 | Table | toolkit panel | opens with its file or the selection |
-| World Map | ImGui panel | right panel, with the selection |
 | Voxel | toolkit panel | opens with its file or the selection |
 | Blockout | toolkit panel | opens with its file or the selection |
 | Devices | ImGui panel | try and publish |
@@ -525,5 +524,6 @@ panel that is ported, comes or goes changes both.
 | Cells | toolkit view | right panel, with the selection |
 | Level generator | toolkit view | right panel, with the selection |
 | Model paint | toolkit view | right panel, with the selection |
+| World Map | toolkit view | right panel, with the selection |
 
-25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 43 of the 55.
+25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 44 of the 55.

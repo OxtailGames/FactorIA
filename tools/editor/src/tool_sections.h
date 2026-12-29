@@ -34,8 +34,8 @@ namespace fa::editor {
 enum class ToolKind { Terrain, Foliage, Tilemap, Spline, Bone, Vehicle, SoftBody, DressUp, ScenePaint };
 inline constexpr std::size_t kToolKinds = 9;
 inline constexpr std::array<ToolKind, kToolKinds> kToolKindList{
-    ToolKind::Terrain,  ToolKind::Foliage, ToolKind::Tilemap, ToolKind::Spline,    ToolKind::Bone,
-    ToolKind::Vehicle,  ToolKind::SoftBody, ToolKind::DressUp, ToolKind::ScenePaint};
+    ToolKind::Terrain, ToolKind::Foliage,  ToolKind::Tilemap, ToolKind::Spline,    ToolKind::Bone,
+    ToolKind::Vehicle, ToolKind::SoftBody, ToolKind::DressUp, ToolKind::ScenePaint};
 
 // What a tool is called where it is opened from (the Panels list, the quick open): no window has these ids any more.
 struct ToolSectionEntry {

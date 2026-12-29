@@ -205,12 +205,21 @@ void Editor::declare_lightmap_section(toolui::Ui& ui, InspectorHost& host, const
         props.tooltip = tooltip;
         props.enabled = !running;
         props.reason = "editor.sceneRow.lmRunning"_k;
-        toolui::form_row(ui, key, props, [&] { declare(props); });
+        toolui::form_row(ui, key, props, [&] {
+            ui.row("fit", {});  // in a row the field gives up width where the Inspector is narrow
+            declare(props);
+            ui.close();
+        });
+    };
+    const auto fits = [](toolui::Layout& layout) {
+        layout.grow = 1.0f;
+        layout.minWidth = 0.0f;
     };
     const auto number = [&](const char* key, const char* id, const Text& name, const Text& tooltip, double value,
                             double lo, double hi, int decimals, const auto& set) {
         row(key, name, tooltip, [&](const toolui::FormRowProps& base) {
             toolui::NumberFieldProps props;
+            fits(props.layout);
             props.name = name;
             props.value = value;
             props.min = lo;
@@ -228,6 +237,7 @@ void Editor::declare_lightmap_section(toolui::Ui& ui, InspectorHost& host, const
                             std::span<const toolui::DropOption> options, int& index) {
         row(key, name, tooltip, [&](const toolui::FormRowProps& base) {
             toolui::DropDownProps props;
+            fits(props.layout);
             props.name = name;
             props.options = options;
             props.value = options[static_cast<std::size_t>(std::clamp(index, 0, int(options.size()) - 1))].key;
@@ -285,6 +295,7 @@ void Editor::declare_lightmap_section(toolui::Ui& ui, InspectorHost& host, const
     row("path", "editor.sceneRow.lmManifest"_k, "editor.sceneRow.lmManifestTip"_k,
         [&](const toolui::FormRowProps& base) {
             toolui::TextFieldProps props;
+            fits(props.layout);
             props.name = "editor.sceneRow.lmManifest"_k;
             props.value = lightmap_.path;
             props.placeholder = "editor.sceneRow.lmManifestHint"_k;

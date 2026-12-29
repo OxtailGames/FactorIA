@@ -289,6 +289,7 @@ void WorldMapModel::begin_stroke(MapLayer layer) {
     strokeOpen_ = true;
     strokeLayer_ = layer;
     strokeRect_ = {};
+    strokeWasUnsaved_ = unsaved(layer);
     original_.clear();
 }
 
@@ -503,6 +504,12 @@ WorldRect WorldMapModel::cancel_stroke() {
                     put(strokeLayer_, x, y, c[std::size_t(y - cy * kChunk) * kChunk + std::size_t(x - cx * kChunk)]);
         }
     }
+    // Every pixel is as it was: so is whether there is something to save.
+    if (!strokeWasUnsaved_) switch (strokeLayer_) {
+            case MapLayer::Elevation: elevationUnsaved_ = false; break;
+            case MapLayer::Rainfall: rainfallUnsaved_ = false; break;
+            case MapLayer::Sculpt: sculptUnsaved_ = false; break;
+        }
     strokeOpen_ = false;
     original_.clear();
     strokeRect_ = {};

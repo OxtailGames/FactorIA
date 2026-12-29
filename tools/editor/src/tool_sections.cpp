@@ -139,8 +139,7 @@ void Editor::arm_tool(ToolKind kind) {
         voxel_.toolMode = VoxelToolMode::Off;
     }
     level_.toolMode = LevelToolMode::Off;
-    // Only of a tool that has the viewport: a closed panel keeps its switch for when it is opened again.
-    if (worldmap_tool_active()) worldMap_.paint3d = false;
+    worldMap_.paint3d = false;
     if (toolSections_) {
         toolSections_->armedFor[index_of(kind)] = selection_peek().primary();
         toolSections_->otherTools = other_viewport_tools();
@@ -234,6 +233,7 @@ void Editor::cancel_strokes_on_focus_loss() {
     bone_end_gesture(true);
     vehicle_tune_end(false);
     if (scenePaint_.armed && modeler_.paint && modeler_.paint->stroking()) modeler_.paint->cancel();
+    worldmap_stroke_cancel();
 }
 
 void Editor::update_tool_sections() {
@@ -247,7 +247,7 @@ void Editor::update_tool_sections() {
 
     const bool strokeNow = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active() ||
                            spline_.drag.active || softTool_.drag.active || bone_.gesture.active ||
-                           scene_paint_stroking();
+                           scene_paint_stroking() || worldMap_.stroke.active();
     const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !typing() &&
                         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
@@ -286,7 +286,8 @@ void Editor::update_tool_sections() {
         }
     }
     s.strokeSeen = terrain_stroke_active() || foliage_stroke_active() || tilemap_stroke_active() ||
-                   spline_.drag.active || softTool_.drag.active || bone_.gesture.active || scene_paint_stroking();
+                   spline_.drag.active || softTool_.drag.active || bone_.gesture.active || scene_paint_stroking() ||
+                   worldMap_.stroke.active();
     note_foliage_instances();
     // A number of a point being typed or dragged ends with what it was for, and is one undo step however long it rests.
     if (spline_.typed.active) {

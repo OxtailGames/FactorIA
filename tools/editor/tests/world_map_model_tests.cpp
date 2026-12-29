@@ -1,4 +1,4 @@
-// The model and the regeneration of the World Map panel (world_map_model.h, world_map_job.h): brush strokes on the painted maps and
+// The model and the regeneration of the World Map section (world_map_model.h, world_map_job.h): brush strokes on the painted maps and
 // the sculpt layer, undo, files, and the tile-by-tile rebuild of a TerrainHeights off the main thread. No window and no Engine: a
 // TerrainHeights alone is enough.
 #include <algorithm>
@@ -326,6 +326,13 @@ TEST_CASE("world map model: a layer made by a cancelled or empty first stroke is
     REQUIRE(loaded.ok());  // the document names pictures that exist
     CHECK(loaded->rainfall().at(3, 3) == doctest::Approx(kDefaultRainfall).epsilon(1.0 / 65535.0));
     CHECK(loaded->sculpt().v == m->sculpt().v);
+    // Nothing to save: a cancelled stroke leaves it so.
+    CHECK_FALSE(loaded->unsaved());
+    loaded->begin_stroke(MapLayer::Elevation);
+    loaded->stamp(brush(MapLayer::Elevation, MapTool::Raise, 80.0f, 0.3f), std::vector<Vec2>{{256, 256}});
+    CHECK(loaded->unsaved(MapLayer::Elevation));
+    CHECK_FALSE(loaded->cancel_stroke().empty());
+    CHECK_FALSE(loaded->unsaved());
 }
 
 // ------------------------------------------------------------------------------------------------------------------- the job

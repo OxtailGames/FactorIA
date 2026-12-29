@@ -175,6 +175,8 @@ void WorldMapJob::run() {
         const std::shared_ptr<const Plan> plan = plan_;
         const Hooks hooks = hooks_;
         lock.unlock();
+        progress_.store(0.0f);
+        std::size_t done = 0;
         // A whole map in several bands is one result: the bands are joined here, and nothing is published when a newer change or
         // cancel() interrupted it between two bands.
         const bool banded = plan->whole && plan->rects.size() > 1;
@@ -202,7 +204,9 @@ void WorldMapJob::run() {
             else
                 r.error = g.error().to_string();
             if (hooks.afterTile) hooks.afterTile(plan->gen, rect);
+            progress_.store(float(++done) / float(plan->rects.size()));
             if (banded) {
+                app_wake("world map");  // the progress moved
                 if (!r.error.empty()) {
                     joined.error = std::move(r.error);
                     break;

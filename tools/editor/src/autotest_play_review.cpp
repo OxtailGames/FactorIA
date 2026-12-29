@@ -103,8 +103,8 @@ void Editor::at_section_R3(AtScript& at) {
         click("levelgen:use-selected");
         step(3, [this] {
             at_check(levelGenUi_.options.sampleEntity == "at_sample",
-                     "Use the selected Tilemap makes the selected level the sample (" + levelGenUi_.options.sampleEntity +
-                         ")");
+                     "Use the selected Tilemap makes the selected level the sample (" +
+                         levelGenUi_.options.sampleEntity + ")");
         });
         scroll_to("levelgen:generate", "Inspector");
         click("levelgen:generate");
@@ -141,7 +141,8 @@ void Editor::at_section_R3(AtScript& at) {
         click("levelgen:prev");
         wait_ready();
         step(3, [this, ps] {
-            at_check(levelGenUi_.session.preview().seed == ps->firstSeed && levelGenUi_.session.preview().rows == ps->first,
+            at_check(levelGenUi_.session.preview().seed == ps->firstSeed &&
+                         levelGenUi_.session.preview().rows == ps->first,
                      "Previous seed brings the first level back, row by row");
             ps->undo = undo_depth();
         });
@@ -1209,7 +1210,8 @@ void Editor::at_section_R4(AtScript& at) {
         step(3, [this, rv] {
             if (!rv->exe) return;
             at_check(!review_.pickBad, "the level is picked (" + review_.pickMessage + ")");
-            at_check(levelGenUi_.options.seed == 6 && levelGenUi_.options.sampleFile == "levels/at_review_sample.json" &&
+            at_check(levelGenUi_.options.seed == 6 &&
+                         levelGenUi_.options.sampleFile == "levels/at_review_sample.json" &&
                          levelGenUi_.options.width == 16,
                      "...the Level generator takes its seed (6), sample and size");
             at_check(levelGenUi_.sectionOpen && levelGenUi_.session.state() == LevelGenSession::State::Ready &&

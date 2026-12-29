@@ -30,8 +30,8 @@ void ScenePaintSection::declare(toolui::Ui& ui, const ScenePaintHost& host) {
             }
             for (const ScenePaintNote& note : host.notes) panel_note(ui, note.key, note.text, note.warning);
             tool_mark(ui, host.named, "scenepaint:paint", "paint");
-            const bool toggled = tool_toggle(ui, "paint", "editor.scenepaint.arm"_k, host.armed,
-                                             "editor.scenepaint.armTip"_k);
+            const bool toggled =
+                tool_toggle(ui, "paint", "editor.scenepaint.arm"_k, host.armed, "editor.scenepaint.armTip"_k);
             if (host.armed && !host.document.empty()) host.controls(ui);
             // Asked last: nothing of this build reads the tool after it changes.
             if (toggled) host.setArmed(!host.armed);
