@@ -26,7 +26,7 @@ namespace {
 constexpr double kControlLate = 0.1;     // a tree of the last selection stands this long while the next one is made
 constexpr double kControlUnused = 60.0;  // a control nothing declared for this long is stopped
 constexpr std::size_t kMaxControls = 8;
-constexpr double kBusy = 0.5;              // "still working" and Stop after this
+constexpr double kBusy = 0.5;               // "still working" and Stop after this
 constexpr std::size_t kWholeValues = 4096;  // a longer array or map stays the summary the Inspector reads
 constexpr std::size_t kMaxProps = 1000;     // properties of a script compared across a selection
 constexpr const char* kPlainSetting = "inspectorPlain";
@@ -129,8 +129,8 @@ ProjectWindows::Candidates ProjectWindows::controls_of(ControlSurface& surface, 
     const std::string& type = block.type->name;
     std::optional<std::string> script;
     for (const auto& [id, file] : extensions_) {
-        if (file.kind != SourceKind::Control || !file.text || !file.problem.empty() || !file.head2) continue;
-        for (const ControlTarget& target : file.head2->targets) {
+        if (file.kind != SourceKind::Control || !file.text || !file.problem.empty() || !file.extension) continue;
+        for (const ControlTarget& target : file.extension->targets) {
             std::string key;
             if (!target.is_script()) {
                 if (target.component != type) continue;
@@ -216,15 +216,13 @@ void ProjectWindows::choose_control(const std::string& target, const std::string
         return;
     }
     const std::string path = fs::path_to_utf8(fs::path_from_utf8(editor_.projectDir_) / "factoria.json");
-    const auto failed = [&](const std::string& why) {
-        editor_.notify("The choice was not saved: " + why, 2);
-    };
+    const auto failed = [&](const std::string& why) { editor_.notify("The choice was not saved: " + why, 2); };
     const auto bytes = fs::read_bytes(path);
     if (!bytes.ok()) return failed(bytes.error().message);
     const std::string raw(bytes->begin(), bytes->end());
     const bool bom = raw.starts_with("\xEF\xBB\xBF");
-    const auto patched = patch_json_text(bom ? raw.substr(3) : raw,
-                                         {{{"editor", "inspectorControls", target}, Json(name)}}, path);
+    const auto patched =
+        patch_json_text(bom ? raw.substr(3) : raw, {{{"editor", "inspectorControls", target}, Json(name)}}, path);
     if (!patched.ok()) return failed(patched.error().message);
     const std::string out = (bom ? std::string("\xEF\xBB\xBF") : std::string()) + *patched;
     if (const auto written = fs::write_bytes(path, out.data(), out.size()); !written.ok())
@@ -390,10 +388,9 @@ bool ProjectWindows::inspector_rows(ControlSurface& surface, InspectorBlock& blo
     const Candidates found = controls_of(surface, block);
     if (found.empty() || plain(type)) return false;
     const std::string script = one_script(surface, block, editor_.world());
-    const bool scripted = !script.empty() &&
-                          std::any_of(found.begin(), found.end(), [&](const auto& f) {
-                              return f.first == script || f.first.starts_with(script + "#");
-                          });
+    const bool scripted = !script.empty() && std::any_of(found.begin(), found.end(), [&](const auto& f) {
+        return f.first == script || f.first.starts_with(script + "#");
+    });
     // The controls of one field (or property of the script), by its name, and the one of the whole.
     std::map<std::string, std::string, std::less<>> single;  // name -> key
     std::string whole;
@@ -430,8 +427,8 @@ bool ProjectWindows::inspector_rows(ControlSurface& surface, InspectorBlock& blo
     if (!whole.empty() && control(whole)) {
         const Window& w = control_for(type, whole, wholeIsScript, found.at(whole));
         const auto file = extensions_.find(w.file);
-        if (file != extensions_.end() && file->second.head2 && file->second.head2->fields)
-            covered.insert(file->second.head2->fields->begin(), file->second.head2->fields->end());
+        if (file != extensions_.end() && file->second.extension && file->second.extension->fields)
+            covered.insert(file->second.extension->fields->begin(), file->second.extension->fields->end());
         else
             everything = true;
     }
@@ -461,8 +458,7 @@ bool ProjectWindows::inspector_rows(ControlSurface& surface, InspectorBlock& blo
                 continue;
             }
         }
-        if (const auto one = single.find(name); !wholeIsScript && one != single.end() && control(one->second))
-            continue;
+        if (const auto one = single.find(name); !wholeIsScript && one != single.end() && control(one->second)) continue;
         draw(*row, {});
     }
     return true;
@@ -499,8 +495,7 @@ CommandResult ProjectWindows::control_command(Window& w, std::uint64_t step, std
     if (step == c.cancelled) return refuse("cancelled", "the person cancelled this change", "Nothing to do.");
     const auto field = args.find("field");
     if (field == args.end() || !field->is_string() || field->get<std::string>().empty())
-        return refuse("bad_args", "ctx.set takes the name of a field and its value",
-                      "Write ctx.set(\"speed\", 3).");
+        return refuse("bad_args", "ctx.set takes the name of a field and its value", "Write ctx.set(\"speed\", 3).");
     const std::string name = field->get<std::string>();
     std::string target = name, prop;
     InspectorBlock* block = nullptr;
@@ -515,8 +510,7 @@ CommandResult ProjectWindows::control_command(Window& w, std::uint64_t step, std
     if (!row) {
         std::vector<std::string> names;
         for (const InspectorRow& each : block->rows) names.push_back(each.field->name);
-        return refuse("unknown_field", c.component + " has no field \"" + name + "\"",
-                      did_you_mean(name, names));
+        return refuse("unknown_field", c.component + " has no field \"" + name + "\"", did_you_mean(name, names));
     }
     if (!row->readOnly.empty()) return refuse("read_only", name + " cannot be edited: " + row->readOnly, "");
     const std::string going = surface->control_gesture();
@@ -569,8 +563,8 @@ void ProjectWindows::controls_frame() {
     while (count > kMaxControls) {
         auto oldest = windows_.end();
         for (auto it = windows_.begin(); it != windows_.end(); ++it)
-            if (it->second.control && (oldest == windows_.end() ||
-                                       it->second.control->usedAt < oldest->second.control->usedAt))
+            if (it->second.control &&
+                (oldest == windows_.end() || it->second.control->usedAt < oldest->second.control->usedAt))
                 oldest = it;
         // What the Inspector just declared stays: more than the cap on screen is not thrashed.
         if (oldest == windows_.end() || editor_.time_ - oldest->second.control->usedAt < 1.0) break;

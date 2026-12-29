@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <condition_variable>
 #include <string>
 #include <string_view>
@@ -24,6 +25,7 @@
 #include "fa/core/capability.h"
 #include "fa/core/command.h"
 #include "fa/core/js_capability_scan.h"
+#include "fa/toolui/menu_model.h"
 #include "project_extensions.h"
 #include "project_windows_runtime.h"
 
@@ -58,6 +60,13 @@ public:
 struct WindowAllowances {
     bool taken = false;                                    // the first look at the files happened
     std::map<std::string, std::string, std::less<>> keys;  // by window id
+};
+
+// What one of the project's actions (tools/actions/<name>.js) is offered for and run on.
+struct ActionTarget {
+    std::vector<std::string> ids;    // entities
+    std::vector<std::string> paths;  // files, relative to the project
+    bool files = false;              // asked over files: `when.count` is of them
 };
 
 class ProjectWindows {
@@ -99,6 +108,14 @@ public:
     // Kept for the person, in the editor's settings, not in the project.
     void show_plain(const std::string& component, bool plain);
 
+    // ---- the project's actions (project_actions.cpp)
+    // A menu entry for each action of the project offered at `where` ("hierarchy", "files", "scene", "search").
+    std::vector<toolui::menus::Item> action_items(std::string_view where, const ActionTarget& target);
+    ActionTarget selection_target() const;  // the selected entities and the selected file
+    // Runs it with the rights of whoever is pressing; all it does is one step of Undo.
+    void run_action(const std::string& id, ActionTarget target);
+    void declare_actions_status();  // in the status bar: what is still running, and what asks to be allowed
+
     // Tests: whether no file is being looked at and no window has a message to run; and a window's runtime (or null).
     bool idle() const;
     const WindowRuntime* runtime(std::string_view id) const;
@@ -120,12 +137,17 @@ private:
         std::string key;                         // of the text and of everything it imports
         std::shared_ptr<const Modules> modules;  // what it imports
         SourceKind kind = SourceKind::Window;
-        std::shared_ptr<const ExtensionHead> head2;  // of a control or an action
+        std::shared_ptr<const ExtensionHead> extension;  // of a control or an action
     };
     // What one look at the project's files found.
     struct Found {
         std::vector<File> windows, extensions;      // the ids of the latter are "inspector/<name>", "actions/<name>"
         std::map<std::string, std::string> chosen;  // factoria.json editor.inspectorControls: target -> file name
+    };
+    // The actions offered in one place, worked out when what `key` stands for changed.
+    struct Offered {
+        std::uint64_t key = 0;
+        std::vector<std::string> ids;
     };
     // One control as it is shown: a file for one component (or a field of it). It keeps its runtime while the selection
     // moves between entities that have the component.
@@ -181,6 +203,7 @@ private:
         WindowState state;
         std::string node;  // the id of the node its tree is declared in
         double busySince = -1.0;
+        double ranAt = 0.0;                             // of an action: when it was last run
         std::uint64_t logged = 0;                       // the revision whose mistakes were written to the log
         std::uint64_t generation = 0;                   // of its runtimes
         std::map<std::string, std::uint64_t> gestures;  // path -> the Undo step of the edit that is going on
@@ -228,6 +251,10 @@ private:
                         const std::vector<const File*>& files);
     void declare_choice(const std::string& target, const std::vector<const File*>& files);  // two files for one
     void choose_control(const std::string& target, const std::string& name);
+    // project_actions.cpp
+    const std::vector<std::string>& offered(std::string_view where, const ActionTarget& target);
+    std::string action_title(const Window& w) const;
+    void actions_frame();
     void add_missing_from_layout();
     Window& window(const std::string& id);
     void show(Window& w);  // its panel is registered, or says what it says now
@@ -258,6 +285,9 @@ private:
     std::map<std::string, Window, std::less<>> windows_;
     std::map<std::string, File, std::less<>> extensions_;  // by File::id
     std::map<std::string, std::string> chosen_;            // editor.inspectorControls
+    std::map<std::string, Offered, std::less<>> offered_;  // by `where`
+    std::set<std::string> ask_;                            // actions that ran and ask for more than an agent gets
+    std::uint64_t extensionsRevision_ = 0;                 // another one when a control or an action changed
     std::uint64_t contexts_ = 0;                           // the last "seq" given
     std::uint64_t steps_ = 0;                              // the last Undo step given
     std::uint64_t loads_ = 0;                              // the last WindowSource::load given

@@ -132,6 +132,25 @@ struct Rig {
         ed->select_ids(ids, ids.front());
         settle();
     }
+    // The action's entry among those offered in `where` for the selection, or for `target`.
+    std::vector<toolui::menus::Item> offered(const std::string& where) {
+        return ed->projectWindows_->action_items(where, ed->projectWindows_->selection_target());
+    }
+    bool offers(const std::string& where, const std::string& name) {
+        const std::vector<toolui::menus::Item> items = offered(where);
+        return std::any_of(items.begin(), items.end(), [&](const auto& i) { return i.atName == "action:" + name; });
+    }
+    void run(const std::string& where, const std::string& name) {
+        for (const toolui::menus::Item& item : offered(where))
+            if (item.atName == "action:" + name) {
+                REQUIRE_MESSAGE(item.enabled, item.reason);
+                item.action();
+                settle();
+                return;
+            }
+        FAIL("not offered: " << name);
+    }
+    std::string told() const { return ed->toasts_.empty() ? std::string() : ed->toasts_.back().text; }
     const MeshRenderer& mesh(const std::string& id) { return *ed->world().get<MeshRenderer>(ed->world().find(id)); }
     void set(const std::string& id, const std::string& component, const Json& fields) {
         const CommandResult r = ed->engine_->commands().call(
@@ -159,6 +178,7 @@ struct Rig {
         ed->sync_inspector();
         ed->shell_->begin(1280, 800, 1.0f, 0.0f);
         ed->shell_->declare_dock();
+        ed->declare_status_bar();
         ed->shell_->end(flags);
         if (ed->projectWindows_) ed->projectWindows_->events();
         ed->queue_.pump([this](const std::string& name, const Json& args) { return ed->run_queued(name, args); }, 10.0);
@@ -378,4 +398,118 @@ TEST_CASE("inspector controls: an agent writes with its own rights") {
     rig.click("/ctl-dial-MeshRenderer/restart");
     press(capability_sets::agent());
     CHECK(rig.mesh("e0").roughness == 0.25f);
+}
+
+namespace {
+
+constexpr const char* kShine = R"js(
+export default {
+  title: { en: "Shine", es: "Brillo" },
+  where: ["hierarchy", "scene", "search"],
+  when: { all: ["MeshRenderer"], count: { min: 2 }, playing: false },
+  run(ctx) {
+    ctx.call("scene.set_components", { component: "MeshRenderer",
+      entities: ctx.selection.ids.map((id) => ({ id, fields: { roughness: 0.25 } })) });
+    ctx.call("scene.set_components", { component: "MeshRenderer",
+      entities: [{ id: ctx.selection.ids[0], fields: { metallic: 0.5 } }] });
+  },
+};
+)js";
+
+constexpr const char* kNote = R"js(
+export default {
+  title: "Note the files",
+  where: ["files", "search"],
+  when: { fileKinds: ["scene"], path: "scenes/*" },
+  run(ctx) { ctx.call("fs.write", { path: "made/noted.txt", content: ctx.selection.paths.join(",") }); },
+};
+)js";
+
+constexpr const char* kForever = R"js(
+export default { title: "Forever", where: ["hierarchy"], run(ctx) { while (true) {} } };
+)js";
+
+}  // namespace
+
+TEST_CASE("project actions: offered when `when` holds, and one run is one step of Undo") {
+    Rig rig(3, {{"tools/actions/shine.js", kShine}, {"tools/actions/note.js", kNote}});
+    rig.select({"e0"});
+    CHECK_FALSE(rig.offers("hierarchy", "shine"));  // two or more
+    rig.select({"e0", "e1"});
+    CHECK(rig.offers("hierarchy", "shine"));
+    CHECK(rig.offers("scene", "shine"));
+    CHECK_FALSE(rig.offers("files", "shine"));
+    CHECK_FALSE(rig.offers("hierarchy", "note"));
+    CHECK(rig.offered("hierarchy").front().label == "Shine");
+    // In the menu of a row and in the search field, by its words.
+    const auto entries = [](const std::vector<toolui::menus::Item>& tree) {
+        std::string out;
+        for (const toolui::menus::ActionRef& a : toolui::menus::actions(tree)) out += a.item->atName + " ";
+        return out;
+    };
+    CHECK(entries(rig.ed->entity_menu_items("e0")).find("action:shine") != std::string::npos);
+    CHECK(entries(rig.ed->quick_actions()).find("action:shine") != std::string::npos);
+
+    const std::size_t depth = rig.ed->undo_depth();
+    const float rough = rig.mesh("e1").roughness, metal = rig.mesh("e0").metallic;
+    rig.run("hierarchy", "shine");
+    CHECK(rig.mesh("e0").roughness == 0.25f);
+    CHECK(rig.mesh("e1").roughness == 0.25f);
+    CHECK(rig.mesh("e0").metallic == 0.5f);
+    CHECK(rig.mesh("e2").roughness == rough);
+    CHECK(rig.ed->undo_depth() == depth + 1);
+    rig.ed->undo();
+    CHECK(rig.mesh("e1").roughness == rough);
+    CHECK(rig.mesh("e0").metallic == metal);
+
+    // A component taken away takes the action with it.
+    REQUIRE(rig.ed->engine_->commands()
+                .call("scene.remove_component", Json{{"id", "e1"}, {"component", "MeshRenderer"}})
+                .ok);
+    CHECK_FALSE(rig.offers("hierarchy", "shine"));
+
+    const std::vector<toolui::menus::Item> files =
+        rig.ed->projectWindows_->action_items("files", {{}, {"scenes/main.scene.json"}, true});
+    REQUIRE(files.size() == 1);
+    CHECK(rig.ed->projectWindows_->action_items("files", {{}, {"factoria.json"}, true}).empty());
+    files.front().action();
+    rig.settle();
+    std::ifstream in(rig.dir / "made" / "noted.txt", std::ios::binary);
+    CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == "scenes/main.scene.json");
+}
+
+TEST_CASE("project actions: the rights of who presses, Stop, and a project that is not trusted") {
+    {
+        Rig rig(2, {{"tools/actions/shine.js", kShine}, {"tools/actions/forever.js", kForever}});
+        rig.ed->aiRuns_.push_back(std::make_unique<AiRun>("chat"));
+        rig.ed->aiRuns_.back()->running = true;
+        rig.ed->aiTouch_.begin("chat");
+        rig.select({"e0", "e1"});
+        const float rough = rig.mesh("e0").roughness;
+        rig.ed->agent_held(capability_sets::reads(), "chat", [&] { rig.run("hierarchy", "shine"); });
+        rig.settle();
+        CHECK(rig.mesh("e0").roughness == rough);
+        CHECK(rig.told().find("not granted") != std::string::npos);
+        rig.ed->agent_held(capability_sets::agent(), "chat", [&] { rig.run("hierarchy", "shine"); });
+        rig.settle();
+        CHECK(rig.mesh("e0").roughness == 0.25f);
+
+        // One that does not end: the status bar says so after half a second, with Stop.
+        for (const toolui::menus::Item& item : rig.offered("hierarchy"))
+            if (item.atName == "action:forever") item.action();
+        CHECK_FALSE(rig.has("/status/stop-forever"));
+        for (int i = 0; i < 40; ++i) rig.frame();
+        REQUIRE(rig.has("/status/stop-forever"));
+        for (const toolui::menus::Item& item : rig.offered("hierarchy"))
+            if (item.atName == "action:forever") CHECK_FALSE(item.enabled);
+        rig.click("/status/stop-forever");
+        CHECK_FALSE(rig.has("/status/stop-forever"));
+        CHECK(rig.offered("hierarchy").size() == 2);
+    }
+    Rig rig(2, {{"tools/actions/shine.js", kShine}}, false);
+    rig.select({"e0", "e1"});
+    const std::vector<toolui::menus::Item> items = rig.offered("hierarchy");
+    REQUIRE(items.size() == 1);
+    CHECK_FALSE(items.front().enabled);
+    CHECK_FALSE(items.front().reason.empty());
 }

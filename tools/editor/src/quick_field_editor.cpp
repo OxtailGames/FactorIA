@@ -4,6 +4,7 @@
 
 #include "ai_runs.h"
 #include "editor_internal.h"
+#include "project_windows.h"
 #include "fa/core/fs.h"
 #include "fa/runtime/project.h"
 #include "frame_strings.h"
@@ -55,6 +56,12 @@ std::vector<menus::Item> Editor::quick_actions() {
             true, {});
     add("editor.resetLayout"_k, "", [this] { resetLayout_ = true; }, true, {});
     out.push_back(menus::submenu(say("editor.ask.toolbar"_k), std::move(bar)));
+    if (projectWindows_) {  // the project's own (tools/actions)
+        std::vector<menus::Item> own = projectWindows_->action_items("search", projectWindows_->selection_target());
+        if (!own.empty())
+            out.push_back(menus::submenu(say(toolui::Text::localized(Json{{"en", "Project"}, {"es", "Proyecto"}})),
+                                         std::move(own)));
+    }
     return out;
 }
 

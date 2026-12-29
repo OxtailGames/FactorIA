@@ -285,7 +285,7 @@ void ProjectWindows::scan() {
                     file.modules = std::make_shared<const Modules>(std::move(modules));
                     file.text = std::make_shared<const std::string>(std::move(*text));
                 }
-                if (kind != SourceKind::Window) file.head2 = std::make_shared<const ExtensionHead>(std::move(head));
+                if (kind != SourceKind::Window) file.extension = std::make_shared<const ExtensionHead>(std::move(head));
                 found.push_back(std::move(file));
             }
         };
@@ -363,6 +363,7 @@ void ProjectWindows::take_extensions(std::vector<File> files) {
         now.emplace(std::move(id), std::move(f));
     }
     extensions_ = std::move(now);
+    ++extensionsRevision_;
     for (auto it = windows_.begin(); it != windows_.end();) {
         Window& w = it->second;
         if (w.kind == SourceKind::Window) {
@@ -682,6 +683,7 @@ void ProjectWindows::frame() {
             if (left > 0.0) editor_.wake_in(left, "project windows");
         }
     }
+    actions_frame();
     if (!busy) editor_.cancel_wake("project windows");  // at rest nothing asks for a frame
 }
 

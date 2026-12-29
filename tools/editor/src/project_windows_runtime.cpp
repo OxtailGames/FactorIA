@@ -970,7 +970,11 @@ struct WindowRuntime::Shared {
         // A reload or a quit interrupted it: no fault of the code.
         const bool stopped = stopRequested.load();
         if (stopped)
-            fault = WindowFault{source.path, "stopped", "Press Restart to start the window again.", true};
+            fault = WindowFault{source.path, "stopped",
+                                source.kind == SourceKind::Action    ? "Run it again."
+                                : source.kind == SourceKind::Control ? "Press Start again."
+                                                                     : "Press Restart to start the window again.",
+                                true};
         else if (cancel.load())
             fault.reset();
         if (fault) {
