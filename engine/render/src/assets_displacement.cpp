@@ -166,7 +166,8 @@ Result<DisplacedCut> make_cut(const DisplaceJob& job) {
         const std::string file = displacement::packed_path(name);
         if (!fs::exists(file))
             return make_error("the game's package has no '" + file + "'",
-                              std::format("Export the game again (in the project, {} makes the file).",
+                              std::format("Export the game again. An export packs none for a pair made at run time or "
+                                          "for a material with vertex() (in the project, {} reports the pairs).",
                                           displacement::kBakeCommand));
         return cut_from_file(file, job.fallback);
     }

@@ -652,6 +652,9 @@ Result<void> convert_meshes(ExportAssets& ea);
 // The .fclu of the shipped models, packed as <model>.fclu: on desktop with render.meshClusters every model that can have
 // one, else those a collider cuts its mesh from (export_clusters.cpp).
 Result<void> convert_clusters(ExportAssets& ea);
+// The files of the displaced meshes (MeshRenderer.displacementMap), packed as displacement/<hex>.fclu, and the maps
+// nothing else reads left out; a server takes only those it collides with (export_displacement.cpp).
+Result<void> convert_displacement(ExportAssets& ea, bool server);
 // Audio conversion and loudness by the import settings (export_audio.cpp).
 Result<void> convert_audio(ExportAssets& ea);
 // export.keepAssetSource false (the default): every shipped PNG, WAV, Ogg, glTF and GLB loses the embedded source (fa/tooling/asset_source.h)

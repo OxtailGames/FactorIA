@@ -64,6 +64,7 @@ Result<void> prepare_game_assets(Project& p, const std::string& platform, std::v
     if (!server)
         if (auto r = convert_shaders(ea); !r.ok())
             return r;  // first: a material that does not compile stops the export before slow steps
+    if (auto r = convert_displacement(ea, server); !r.ok()) return r;  // before the textures: it drops maps
     if (!server)
         if (auto r = convert_textures(ea); !r.ok()) return r;
     if (auto r = convert_meshes(ea); !r.ok()) return r;

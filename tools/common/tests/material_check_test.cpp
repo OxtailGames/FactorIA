@@ -361,3 +361,19 @@ TEST_CASE("material.check: arguments that cannot be meant") {
     CommandResult r = p.registry.call("material.check", Json::parse(R"({"entity":"a","ignore":["too_brigt"]})"));
     CHECK(r.error.dump().find("too_bright") != std::string::npos);
 }
+
+TEST_CASE("material.check: a displacement map that is not applied says why") {
+    Project p;
+    p.write("assets/wave.material.json", R"({"mode": "full"})");
+    p.entity = Json::parse(R"({"MeshRenderer":{"mesh":"cube","displacementMap":"assets/rock.png",)"
+                           R"("displacementScale":0.2,"material":"assets/wave.material.json"}})");
+    Json r = p.call(R"({"entity":"a"})");
+    REQUIRE(codes(r).count("displacement_ignored") == 1);
+    for (const Json& w : r["warnings"])
+        if (w["code"] == "displacement_ignored") {
+            CHECK(w["field"] == "MeshRenderer.displacementMap");
+            CHECK(w.dump().find("vertex()") != std::string::npos);
+        }
+    p.entity["MeshRenderer"].erase("material");
+    CHECK(codes(p.call(R"({"entity":"a"})")).count("displacement_ignored") == 0);
+}

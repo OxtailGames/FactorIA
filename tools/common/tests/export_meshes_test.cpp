@@ -8,9 +8,14 @@
 #include <filesystem>
 
 #include "fa/core/fs.h"
+#include "fa/core/image.h"
 #include "fa/core/json.h"
 #include "fa/scene/gltf_mesh.h"
 #include "fa/scene/mesh_cluster_model.h"
+#include "fa/scene/components.h"
+#include "fa/scene/mesh_displacement.h"
+#include "fa/scene/serialize.h"
+#include "fa/scene/world.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/scaffold.h"
 #include "test_helpers.h"
@@ -497,4 +502,50 @@ TEST_CASE("export clusters: a prefab override with meshError packs the model its
     std::vector<std::string> packed;
     for (const auto& m : r->meshClusters) packed.push_back(m.file);
     CHECK(packed == std::vector<std::string>{"assets/models/grid.glb", "assets/models/named.glb"});
+}
+
+TEST_CASE("export displacement: the files of the displaced meshes are packed, and a map only they read is left out") {
+    MeshFixture f;
+    const stdfs::path root = f.proj;
+    Image height;
+    height.width = height.height = 64;
+    height.rgba.assign(64 * 64 * 4, 255);
+    for (std::size_t i = 0; i < 64 * 64; ++i) height.rgba[i * 4] = std::uint8_t((i % 64) * 4);
+    const stdfs::path saved = fs::project_root();
+    fs::set_project_root(root);
+    REQUIRE(save_png(height, "assets/rock_height.png").ok());
+    REQUIRE(save_png(height, "assets/shared_height.png").ok());
+    World w;
+    const auto add = [&](const char* name, const char* map, bool collides) {
+        const Entity e = w.create(name);
+        auto& m = w.add<MeshRenderer>(e);
+        m.mesh = "cube";
+        m.displacementMap = map;
+        m.displacementScale = 0.1f;
+        if (collides) {
+            auto& col = w.add<Collider3D>(e);
+            col.shape = ColliderShape3D::Mesh;
+            col.displaced = true;
+        }
+        return *displacement::settings_of(m);
+    };
+    const std::string drawn = displacement::packed_path(displacement::name_of(add("rock", "assets/rock_height.png", false)));
+    const std::string solid = displacement::packed_path(displacement::name_of(add("wall", "assets/shared_height.png", true)));
+    const Entity poster = w.create("poster");
+    w.add<Sprite>(poster).texture = "assets/shared_height.png";  // something else reads it
+    REQUIRE(save_scene_file(w, "scenes/relief.scene.json").ok());
+    fs::set_project_root(saved);
+
+    // A build that draws no clusters carries the drawn surface cut to the fallback's budget, the colliding one whole.
+    const auto phone = f.export_to("android");
+    CHECK(stdfs::exists(f.game("android") / drawn));
+    CHECK(stdfs::exists(f.game("android") / solid));
+    CHECK_FALSE(stdfs::exists(f.game("android") / "assets/rock_height.png"));
+    CHECK(phone->meshClusters.size() == 2);
+
+    const auto desktop = f.export_to("linux");
+    CHECK(stdfs::exists(f.game("linux") / drawn));
+    CHECK(testing::read_all(f.game("linux") / solid) == testing::read_all(f.game("android") / solid));
+    CHECK_FALSE(stdfs::exists(f.game("linux") / "assets/rock_height.png"));
+    CHECK(stdfs::exists(f.game("linux") / "assets/shared_height.png"));
 }
