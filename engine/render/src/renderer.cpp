@@ -2078,11 +2078,14 @@ std::string RendererTestAccess::rt_effect_failure(Renderer& r) {
 int RendererTestAccess::hiz_cameras(Renderer& r) { return r.impl_ ? int(r.impl_->hizCams.size()) : 0; }
 render::Ssgi* RendererTestAccess::ssgi(Renderer& r) { return r.impl_ ? &r.impl_->ssgi : nullptr; }
 render::SoftRays* RendererTestAccess::soft_rays(Renderer& r) { return r.impl_ ? &r.impl_->softRays : nullptr; }
-std::size_t RendererTestAccess::motion_histories(Renderer& r) {
-    return r.impl_ ? r.impl_->prevModels.size() : 0;
-}
+std::size_t RendererTestAccess::motion_histories(Renderer& r) { return r.impl_ ? r.impl_->prevModels.size() : 0; }
 std::size_t RendererTestAccess::ray_records(Renderer& r) {
-    return r.impl_ ? r.impl_->rayRecords.records.size() : 0;
+    return r.impl_ && r.impl_->rayRecords ? r.impl_->rayRecords->records.size() : 0;
+}
+std::array<std::uint64_t, 3> RendererTestAccess::ray_walks(Renderer& r) {
+    if (!r.impl_) return {};
+    return {r.impl_->gpuScene.ray_records_walked(), r.impl_->rtScene.records_walked(),
+            r.impl_->softRays.records_walked()};
 }
 std::uint64_t RendererTestAccess::origin_shifts(Renderer& r) { return r.impl_ ? r.impl_->originShifts : 0; }
 bool RendererTestAccess::origin_watched(Renderer& r, const World* world) {
@@ -3092,7 +3095,7 @@ void Renderer::Impl::render(World& world, float dt) {
                 lens.lodDistanceScale = qualityOn ? std::max(quality.lodDistanceScale, 1.0f) : 1.0f;
                 lens.view = {gpuCaptureLens->perspective, gpuCaptureLens->fov, gpuCaptureLens->halfH};
             }
-            gpuScene.ray_records(gpuCaptureLens ? &lens : nullptr, rayRecords);
+            rayRecords = &gpuScene.ray_records(gpuCaptureLens ? &lens : nullptr);
         }
         if (gpuScene3d) {
             // A mesh that changed path keeps its motion history: the records that went back first, then the new ones.

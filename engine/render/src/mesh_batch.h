@@ -188,17 +188,17 @@ struct GpuRayRecord {
     std::uint32_t group = 0;  // of GpuRayScene::groups
 };
 
-// The records of one frame and what each of their groups shares (GpuScene::ray_records). A group is a variant at a level,
-// kRayLevels for each variant: its level 0 is filled for every variant that has a record. The place and the entity of a
-// group's item are not set.
+// The records of the GPU scene and what each of their groups shares (GpuScene::ray_records, which keeps them from frame
+// to frame: read them in the frame that asked). A group is a variant at a level, kRayLevels for each variant: its level 0
+// is filled for every variant that has a record. The place and the entity of a group's item are not set.
 struct GpuRayScene {
     static constexpr std::uint32_t kRayLevels = 4;
     std::vector<MeshItem> groups;
     std::vector<GpuRayRecord> records;
-    void clear() {
-        groups.clear();
-        records.clear();
-    }
+    std::vector<std::uint32_t> used;  // the groups the records name, ascending
+    // Another value whenever anything the records say changed (a place, a tint, a level, which there are): a consumer that
+    // saw this one has no record to read again.
+    std::uint64_t version = 0;
 };
 
 // Whether the triangles of `item` wind the other way round on a camera with this view: one of the two mirrors, not both. The card of

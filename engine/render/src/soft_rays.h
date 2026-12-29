@@ -99,6 +99,7 @@ public:
     // frame that asks, so the same calls give the same pictures on every machine; else a frame takes the ones that are done
     // and reads the geometry of one mesh at most.
     void set_exact(bool exact) { exact_ = exact; }
+    std::uint64_t records_walked() const { return walked_; }  // records put in the world one by one, so far (tests)
     // Some mesh of the last world has no field yet, or one that is not on the GPU. finish() makes the next update_world
     // wait for every field, also those of runtime meshes that keep changing (a capture calls it, then draws).
     bool loading() const { return loading_ > 0; }
@@ -175,7 +176,20 @@ private:
     void take(Field& f);
     void drop(Field& f);  // forgets the build in flight, keeping it until its job ends
     void add_meshes(const RenderScene& scene, const GpuRayScene* gpuScene, bool linear);
-    void add_mesh(const SceneMesh& sm, Field& f, bool linear);
+    void add_mesh(const SceneMesh& sm, Field& f, bool linear, std::vector<soft::Source>* kept = nullptr);
+    // What the records of the GPU scene put in the world, and the key of what it was made of: a frame with the same key
+    // puts it back without reading a record (at most soft::kMaxInstances sources).
+    std::uint64_t record_key(const RenderScene& scene, const GpuRayScene& gpu, bool linear,
+                             std::size_t cpuEmitters) const;
+    struct Replay {
+        std::uint64_t key = 0;  // 0: walk the records
+        std::vector<soft::Source> sources;
+        std::vector<soft::Light> emitters;
+        int lost = 0;
+    };
+    Replay replay_;
+    std::uint64_t walked_ = 0;
+    DVec3 worldOrigin_{};
     void add_lights(World& world, bool linear);
     bool sample_emitter(const SceneMesh& sm, const soft::Source& s);
     bool make_shaders(Gpu& gpu);

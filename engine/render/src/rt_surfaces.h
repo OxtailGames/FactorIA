@@ -138,7 +138,7 @@ private:
     RtWordAllocator words_;
     std::map<Key, Shared> shared_;
     std::unordered_map<std::uint32_t, Use> uses_;  // by BLAS id; only looked up
-    gpu::Buffer records_{};
+    gpu::Buffer records_{}, staging_{};
     std::uint32_t recordsCapacity_ = 0;
     std::vector<gpu::View> views_;
     gpu::View geometryView_{}, recordsView_{};  // destroyed with their buffer

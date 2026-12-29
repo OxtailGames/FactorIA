@@ -158,10 +158,14 @@ public:
     // cap measures from; `linear` the scene's colour space (to_scene).
     // A new frame graph starts (Renderer::begin_frame_graph): nothing is collected for it yet.
     void begin_graph() { collected_ = false; }
-    // `records` and their `groups`: the meshes the GPU scene holds instead of a list, opaque all of them; the instances
-    // of a group are made once and copied for each of its records (GpuRayScene).
+    // `gpu`: the meshes the GPU scene holds instead of a list, opaque all of them; the instances of a group are made once
+    // and copied for each of its records. A frame whose records and items say what the last one's did reads no record:
+    // its instances and its TLAS stay (not while something is skinned, a custom material is traced, or over the cap,
+    // which the camera decides).
     void collect(const std::vector<MeshItem>& opaque, const std::vector<MeshItem>& blended, const Vec3& camera,
-                 bool linear, std::span<const MeshItem> groups = {}, std::span<const GpuRayRecord> records = {});
+                 bool linear, const GpuRayScene* gpu = nullptr);
+    std::uint64_t records_walked() const { return walked_; }  // by every collect() so far (tests)
+    bool still() const { return still_; }                     // the last collect() found the frame before's (tests)
     // Whether `p` (world) is in the box of a closed glass volume of the last collect(): the kernels then have to find out which
     // volumes hold the camera before their rays start. A box is larger than its mesh, so true only says "perhaps".
     bool inside_volume(const Vec3& p) const;
@@ -211,6 +215,7 @@ public:
     // M125: what hits can read (rt_surfaces.h): the surface records and the geometry buffer beside the records above, for a
     // kernel that shades with the surface's own data. Off by default; while off there is no buffer and no copy.
     void set_surfaces(bool on) {
+        if (on != wantSurfaces_) settled_ = false;
         wantSurfaces_ = on;
         surfaces_.configure(device_, on);
     }
@@ -223,7 +228,10 @@ public:
     void mark_glass(std::vector<MeshItem>& opaque, std::vector<MeshItem>& blended) const;
     RtSurfaces& surfaces() { return surfaces_; }  // RtSurfaces::bind makes its views on first use
     void set_surface_look(const Retro3dLook& scene) { surfaces_.set_look(scene); }
-    void set_surface_budget_for_test(std::uint64_t bytes) { surfaces_.set_budget_for_test(bytes); }
+    void set_surface_budget_for_test(std::uint64_t bytes) {
+        surfaces_.set_budget_for_test(bytes);
+        settled_ = false;
+    }
     std::uint64_t content_hash() const { return contentHash_; }
 
     // The custom materials whose surface() runs at the hits: fills slot and firstRow of each use and appends the values its
@@ -354,6 +362,7 @@ private:
         std::uint32_t source = 0;  // its MeshItem: the index in the list collect() was given (mark_glass)
         float cutError = 0.0f;     // of its ray proxy, in model units (0: the whole mesh)
         bool sourceBlended = false;
+        bool fromRecord = false;  // of a record of the GPU scene: these come after every item of the lists
         const std::vector<Mat4>* palette =
             nullptr;  // skinned: the Animator's palette of the part's skin (valid during collect() only)
         std::uint32_t vertexCount = 0;
@@ -424,6 +433,14 @@ private:
     std::uint32_t maxInstances_ = 0;
     std::uint32_t cap_ = 0;
     bool collected_ = false;
+    // A still frame (collect): what the last one that was read says of the frame, the groups it traced whole, and whether
+    // record() left nothing to do (no build, compaction or anything that moves by itself).
+    std::uint64_t stillKey_ = 0, glowKey_ = 0, walked_ = 0;
+    bool still_ = false, settled_ = false, glowsSeen_ = false;
+    std::vector<std::uint32_t> wholeGroups_;
+    std::vector<Item> fresh_;  // the items of the lists, before it is known whether the frame is still
+    RtSceneStats stillStats_;
+    void unmark_grid_emitters();
     std::uint32_t lastTraceable_ =
         0;                  // items_.size() of the last collect(), kept while the next frame has not collected yet
     int customPasses_ = 0;  // the material passes of the last collect()
@@ -485,7 +502,7 @@ private:
     std::uint32_t tlasCapacity_ = 0;  // instances the TLAS memory was sized for
     bool tlasBuilt_ = false;
     std::uint32_t tlasInstances_ = 0;
-    gpu::Buffer recordsBuffer_{};
+    gpu::Buffer recordsBuffer_{}, recordsStaging_{};
     std::uint32_t recordsCapacity_ = 0;
     gpu::Buffer scratch_{};
     std::uint64_t scratchSize_ = 0;

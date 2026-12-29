@@ -226,7 +226,7 @@ void ClipWorld::write_instance(std::size_t index) {
     instancesChanged_ = true;
 }
 
-void ClipWorld::add(const Source& s) {
+bool ClipWorld::add(const Source& s) {
     const Vec3 t = s.model.transform_point(Vec3{0, 0, 0});
     const Vec3 cols[3] = {s.model.transform_dir(Vec3{1, 0, 0}), s.model.transform_dir(Vec3{0, 1, 0}),
                           s.model.transform_dir(Vec3{0, 0, 1})};
@@ -241,7 +241,7 @@ void ClipWorld::add(const Source& s) {
     // A NaN or endless transform would mark the whole window every frame: such a mesh is left out.
     const float reach =
         std::fabs(lo.x) + std::fabs(lo.y) + std::fabs(lo.z) + std::fabs(hi.x) + std::fabs(hi.y) + std::fabs(hi.z);
-    if (!std::isfinite(reach) || reach > 1e9f) return;
+    if (!std::isfinite(reach) || reach > 1e9f) return false;
     std::uint32_t index = 0;
     bool added = false;
     if (const auto it = byId_.find(s.id); it != byId_.end()) {
@@ -256,7 +256,7 @@ void ClipWorld::add(const Source& s) {
             instanceWords_.resize(records_.size() * kInstanceWords, 0);
         } else {
             ++lost_;
-            return;
+            return false;
         }
         byId_[s.id] = index;
         added = true;
@@ -272,7 +272,7 @@ void ClipWorld::add(const Source& s) {
         !added && (!same(r.albedo, s.albedo, 1e-4f) || !same(r.emissive, s.emissive, 1e-4f) || r.sampled != s.sampled);
     const bool shifted = !shaped && !same(r.model.transform_point(Vec3{0, 0, 0}), t, 1e-4f);
     r.field = s.field;
-    if (!shaped && !repainted && !shifted) return;
+    if (!shaped && !repainted && !shifted) return true;
     moved_ = moved_ || shaped || shifted;
     // What it sent by itself before and after, where no light of the grid stands for it.
     const float had = added || r.sampled ? 0.0f : power_of(r, r.emissive);
@@ -311,6 +311,7 @@ void ClipWorld::add(const Source& s) {
     if (shaped || repainted) changed(r.lo, r.hi);
     surfacesChanged_ = surfacesChanged_ || added || repainted;
     write_instance(index);
+    return true;
 }
 
 void ClipWorld::add_ground(const Ground& g, Vec3 albedo) {

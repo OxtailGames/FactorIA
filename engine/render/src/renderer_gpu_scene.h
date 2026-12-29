@@ -203,8 +203,10 @@ public:
     std::uint32_t instances() const { return live_; }
 
     // After the build of the frame: every record, for the ray tracing instances and the software rays' world. `lens`: its
-    // levels of detail, picked as the culling shader picks them; null: level 0.
-    void ray_records(const GpuRayLens* lens, GpuRayScene& out);
+    // levels of detail, picked as the culling shader picks them; null: level 0. The list is kept: the records are walked
+    // only when one came, went or changed its group, or when levels may be picked anew.
+    const GpuRayScene& ray_records(const GpuRayLens* lens);
+    std::uint64_t ray_records_walked() const { return rayWalked_; }  // by every walk so far (tests)
 
     // ---- called by RenderScene::build of the whole world, in this order ----
     // Checks the assets behind every record. `linear`: the scene's colour space (the tint of a record is in it).
@@ -363,6 +365,12 @@ private:
     std::uint64_t assetGeneration_ = 0;
     std::uint64_t postSerial_ = 0;
     std::uint64_t layoutVersion_ = 1;
+    // ray_records: what a record says (rayContent_), and which records there are and the group of each (rayStructure_).
+    std::uint64_t rayContent_ = 1, rayStructure_ = 1;
+    std::uint64_t listContent_ = 0, listStructure_ = 0, listSerial_ = 0, rayWalked_ = 0;
+    std::unique_ptr<GpuRayScene> rayList_;
+    GpuRayLens rayLens_;
+    bool rayLensed_ = false, rayLods_ = false;  // the list was picked with a lens; some record of it has levels
     bool clustersOn_ = false, clustersFailed_ = false;
     bool clustered_ = false;          // some variant is drawn as clusters
     std::uint64_t clusterFrame_ = 0;  // the frame of the last build with clusters: of the staging buffers of a capture

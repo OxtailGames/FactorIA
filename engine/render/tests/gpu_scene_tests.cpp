@@ -1224,7 +1224,8 @@ TEST_CASE("gpu scene: the motion history does not grow while no camera asks for 
     add_view(w);
     std::vector<Entity> cubes;
     for (int i = 0; i < 40; ++i)
-        cubes.push_back(add_mesh(w, "cube", {float(i % 8) * 0.5f - 2, float(i / 8) * 0.5f - 1, 0}, Color::white(), 0.3f));
+        cubes.push_back(
+            add_mesh(w, "cube", {float(i % 8) * 0.5f - 2, float(i / 8) * 0.5f - 1, 0}, Color::white(), 0.3f));
     if (!supported(g, w)) return;
     g.renderer.set_gpu_driven(true);
     frames(g, w, 3);
@@ -1532,4 +1533,83 @@ TEST_CASE("gpu scene: the gather's rays have the records though softwareRays is 
     CHECK(instances[0] > 10);
     CHECK(instances[1] == instances[0]);
     check_same(pictures[0], pictures[1]);
+}
+
+// What rays hold of the records stays from frame to frame: a frame that changes nothing reads none of them, and every
+// change (of a record, or of a mesh the CPU draws beside them) is in the picture as the CPU path has it.
+TEST_CASE("gpu scene: a still frame reads no record for the rays, and a change is seen as on the CPU path") {
+    enum class Mode { RayTracing, SoftwareRays, Gather, PathTracer };
+    for (const Mode mode : {Mode::RayTracing, Mode::SoftwareRays, Mode::Gather, Mode::PathTracer}) {
+        CAPTURE(int(mode));
+        const bool traced = mode == Mode::RayTracing || mode == Mode::PathTracer;
+        if (traced && !RendererTestAccess::device(gfx().renderer)->features().rayQuery) continue;
+        if (mode == Mode::SoftwareRays && !gfx().renderer.supports("softwareRays")) continue;
+        if (mode == Mode::Gather && !gfx().renderer.supports("giGather")) continue;
+        std::vector<Image> pictures[2];
+        for (const bool driven : {false, true}) {
+            CAPTURE(driven);
+            Gfx g;
+            REQUIRE_MESSAGE(g.ok, g.error);
+            World w;
+            const Scene s = build_ray_scene(w);
+            const Entity glass = add_mesh(w, "cube", {1.5f, 1.2f, 2.0f}, Color{0.2f, 0.8f, 0.9f, 0.5f}, 0.7f);
+            if (traced) {
+                render::RayTracingSettings rt;
+                rt.enabled = true;
+                rt.shadows = render::RtShadows::Hard;
+                rt.reflections = true;
+                g.renderer.set_ray_tracing(rt);
+            }
+            if (mode == Mode::PathTracer) {
+                render::PathTracerSettings pt;
+                pt.enabled = true;
+                g.renderer.set_path_tracer(pt);
+            }
+            if (mode == Mode::SoftwareRays) w.settings().softwareRays = SoftwareRays::On;
+            if (mode == Mode::Gather) {
+                w.settings().globalIllumination = GlobalIllumination::Gather;
+                w.settings().softwareRays = SoftwareRays::Off;
+            }
+            if (!supported(g, w)) return;
+            const auto first = RendererTestAccess::ray_walks(g.renderer);  // supported() draws with the path on
+            shot(g, w, driven);
+            frames(g, w, 8);
+            const auto walks = [&] { return RendererTestAccess::ray_walks(g.renderer); };
+            const std::size_t walker = traced ? 1 : 2;
+            const auto still = [&] {
+                const auto before = walks();
+                pictures[driven].push_back(frames(g, w, 4));
+                const auto after = walks();
+                CHECK(after[0] == before[0]);
+                CHECK(after[1] == before[1]);
+                CHECK(after[2] == before[2]);
+            };
+            const auto moves = [&](bool records) {
+                const auto before = walks();
+                pictures[driven].push_back(frames(g, w, 8));
+                if (driven && records) CHECK(walks()[walker] > before[walker]);
+            };
+            still();
+            CHECK((walks()[walker] > first[walker]) == driven);
+            // A record moves, another changes what it gives off.
+            w.get<Transform>(s.cubes[20])->position.y += 1.2f;
+            moves(true);
+            still();
+            auto& mr = *w.get<MeshRenderer>(s.cubes[s.cubes.size() - 2]);
+            mr.emissive = Color::hex(0x2040ff);
+            mr.emissiveStrength = 4.0f;
+            moves(true);
+            still();
+            // A mesh of the CPU path's lists moves: the ray tracing scene holds it, the software world does not.
+            w.get<Transform>(glass)->position.x -= 3.0f;
+            moves(traced);
+            still();
+        }
+        REQUIRE(pictures[0].size() == pictures[1].size());
+        for (std::size_t i = 0; i < pictures[0].size(); ++i) {
+            CAPTURE(i);
+            check_same(pictures[0][i], pictures[1][i]);
+        }
+        CHECK(diff_images(pictures[1].front(), pictures[1].back(), 0.0f).maxError > 0.05);
+    }
 }

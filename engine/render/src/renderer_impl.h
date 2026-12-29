@@ -910,7 +910,7 @@ struct Renderer::Impl {
                             const std::vector<MeshItem>& blended);
     // The records of the GPU scene of this frame, for the structures rays walk (empty on the CPU path, whose lists hold
     // every mesh, and while nothing traces).
-    render::GpuRayScene rayRecords;
+    const render::GpuRayScene* rayRecords = nullptr;  // of this frame, when rays are given the GPU scene
     // A light of the grid with a cookie or an IES profile: the tiles collect_lights asks the light atlas for.
     struct GridAtlasUse {
         std::size_t light = 0;  // of lightGrid.input.lights
@@ -1505,7 +1505,7 @@ struct Renderer::Impl {
     // capture, and the records the rays were given.
     void reset_render_scene() {
         renderScene.reset();
-        rayRecords.clear();
+        rayRecords = nullptr;
     }
     // factoria.json "render.gpuDriven" (renderer_gpu_scene.h).
     bool gpuDriven = false;

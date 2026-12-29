@@ -365,12 +365,14 @@ void GpuScene::forget(Gpu& gpu) {
     paged_.clear();
     buckets_ = {};
     live_ = rows_ = argRows_ = 0;
+    ++rayStructure_;
     clustered_ = false;
     boxesDirty_ = true;
     layoutDirty_ = false;
 }
 
 void GpuScene::touch(std::uint32_t s) {
+    ++rayContent_;
     if (slots_[s].dirty) return;
     slots_[s].dirty = true;
     dirty_.push_back(s);
@@ -426,6 +428,7 @@ void GpuScene::release(std::uint32_t s) {
     slot.lifted = false;
     free_.push_back(s);
     --live_;
+    ++rayStructure_;
     touch(s);
     layoutDirty_ = boxesDirty_ = true;
 }
@@ -553,6 +556,7 @@ bool GpuScene::take(Entity e, const MeshRenderer& mr) {
         lift(s);
         return false;
     }
+    if (slot.mr != &mr) ++rayStructure_;  // the components moved: the list names the old place
     slot.mr = &mr;
     slot.seen = build_;
     held_.push_back(s);
@@ -885,6 +889,7 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
             boxesDirty_ = true;
         ++variants_[variant].users[mirrored ? 1 : 0];
         touch(s);
+        ++rayStructure_;
         sm.mr = nullptr;  // taken
         adopted = true;
     }
@@ -999,6 +1004,7 @@ void GpuScene::refresh_clusters(Gpu& gpu) {
         }
         std::shared_ptr<const ClusterModel> model = on ? g.clusters.find(gpu, *v.mesh[0], limits_) : nullptr;
         if (model != v.clusters) {
+            ++rayStructure_;  // clusters pick no level of `lods`
             v.clusters = model;
             v.clusterParts.clear();
             v.twoSided = 0;
@@ -1868,13 +1874,38 @@ void GpuScene::want_textures(Assets& assets, const CameraInfo& camera, int viewH
     }
 }
 
-void GpuScene::ray_records(const GpuRayLens* lens, GpuRayScene& out) {
+const GpuRayScene& GpuScene::ray_records(const GpuRayLens* lens) {
     static_assert(GpuRayScene::kRayLevels == kLevels);
+    if (!rayList_) rayList_ = std::make_unique<GpuRayScene>();
+    GpuRayScene& out = *rayList_;
+    const bool lensed = lens != nullptr;
+    const bool structure = listStructure_ != rayStructure_ || lensed != rayLensed_;
+    const bool content = listContent_ != rayContent_;
+    bool lensMoved = false;
+    if (lensed && rayLensed_)
+        lensMoved = lens->position.x != rayLens_.position.x || lens->position.y != rayLens_.position.y ||
+                    lens->position.z != rayLens_.position.z || lens->lodDistanceScale != rayLens_.lodDistanceScale ||
+                    lens->view.perspective != rayLens_.view.perspective || lens->view.fovY != rayLens_.view.fovY ||
+                    lens->view.halfHeight != rayLens_.view.halfHeight;
+    listStructure_ = rayStructure_;
+    listContent_ = rayContent_;
+    rayLensed_ = lensed;
+    if (lensed) rayLens_ = *lens;
+    // The records point into the slots: a place or a tint that changed is read from there, without another walk.
+    if (!structure && !(rayLods_ && (content || lensMoved))) {
+        if (content) out.version = ++listSerial_;
+        return out;
+    }
+
     std::vector<MeshItem>& groups = out.groups;
     std::vector<GpuRayRecord>& records = out.records;
     groups.assign(variants_.size() * kLevels, {});
     records.clear();
     records.reserve(live_);
+    out.used.clear();
+    rayLods_ = false;
+    bool levels = false;
+    std::vector<char> named(groups.size(), 0);
     const auto fill = [&](std::uint32_t variant, std::uint32_t level) {
         MeshItem& mi = groups[variant * kLevels + level];
         if (mi.mesh) return;
@@ -1888,10 +1919,12 @@ void GpuScene::ray_records(const GpuRayLens* lens, GpuRayScene& out) {
     };
     for (Slot& slot : slots_) {
         if (slot.entity.is_null()) continue;
+        ++rayWalked_;
         const Variant& v = variants_[slot.variant];
         std::uint32_t level = 0;
         // The level the culling kernel draws (gpu_cull.glsl, gc_pick and its hysteresis): clusters win over `lods`.
         if (lens && v.levels > 1 && !v.clusters) {
+            rayLods_ = true;
             const bool bySize = v.mr->lodMode == LodMode::ScreenSize;
             const float dist = length(slot.model.translation() - lens->position) * lens->lodDistanceScale;
             float screen = 0.0f;
@@ -1916,11 +1949,19 @@ void GpuScene::ray_records(const GpuRayLens* lens, GpuRayScene& out) {
             level = std::max(pick(dist, screen),
                              std::min<std::uint32_t>(slot.rayLevel, pick(dist * 1.05f, screen * 0.95f)));
         }
+        levels = levels || level != slot.rayLevel;
         slot.rayLevel = std::uint8_t(level);
         fill(slot.variant, 0);
         fill(slot.variant, level);
-        records.push_back({&slot.model, slot.mr, slot.entity, slot.variant * kLevels + level});
+        const std::uint32_t group = slot.variant * kLevels + level;
+        named[group] = 1;
+        records.push_back({&slot.model, slot.mr, slot.entity, group});
     }
+    for (std::uint32_t g = 0; g < named.size(); ++g)
+        if (named[g]) out.used.push_back(g);
+    // The camera alone moved and no record took another level: the list says what it said.
+    if (structure || content || levels) out.version = ++listSerial_;
+    return out;
 }
 
 bool same_mesh_renderer(const MeshRenderer& a, const MeshRenderer& b) {

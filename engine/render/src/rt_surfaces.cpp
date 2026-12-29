@@ -272,12 +272,24 @@ bool RtSurfaces::ensure_records(std::uint32_t count) {
     gpu::BufferDesc bd;
     bd.size = std::size_t(capacity) * sizeof(RtSurfaceRecord);
     bd.usage.storageBuffer = true;
-    bd.usage.writeTransient = true;
+    bd.usage.copyDst = true;  // not transient: a still frame reads the records written before it (RtScene)
     bd.label = "rt surface records";
     records_ = device_->make_buffer(bd);
-    if (device_->state(records_) != gpu::ResourceState::Valid) {
+    if (staging_.id) device_->destroy_buffer(staging_);
+    staging_ = {};
+    if (device_->state(records_) == gpu::ResourceState::Valid) {
+        bd.usage = {};
+        bd.usage.stagingBuffer = true;
+        bd.usage.writeTransient = true;
+        bd.usage.copySrc = true;
+        bd.label = "rt surface records staging";
+        staging_ = device_->make_buffer(bd);
+    }
+    if (!staging_.id || device_->state(staging_) != gpu::ResourceState::Valid) {
         if (records_.id) device_->destroy_buffer(records_);
         records_ = {};
+        if (staging_.id) device_->destroy_buffer(staging_);
+        staging_ = {};
         no_memory(std::uint64_t(bd.size));
         return false;
     }
@@ -363,9 +375,14 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
     }
     gpu::BufferWrite w;
     w.data = gpu::Range{out.data(), out.size() * sizeof(RtSurfaceRecord)};
-    w.buffer = records_;
+    w.buffer = staging_;
     w.size = out.size() * sizeof(RtSurfaceRecord);
     list.write_buffer(w);
+    gpu::BufferCopy written;
+    written.src = staging_;
+    written.dst = records_;
+    written.size = w.size;
+    list.copy_buffer_to_buffer(written);
 }
 
 std::uint64_t RtSurfaces::used_bytes() const { return geometry_.id ? words_.end() * 4 : 0; }
@@ -439,9 +456,11 @@ void RtSurfaces::release() {
         for (const gpu::Sampler sampler : samplers_)
             if (sampler.id) device_->destroy_sampler(sampler);
         if (geometry_.id) device_->destroy_buffer(geometry_);
+        if (staging_.id) device_->destroy_buffer(staging_);
         if (records_.id) device_->destroy_buffer(records_);
     }
     geometry_ = {};
+    staging_ = {};
     records_ = {};
     geometryView_ = {};
     recordsView_ = {};
