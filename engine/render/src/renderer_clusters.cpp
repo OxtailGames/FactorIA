@@ -374,7 +374,8 @@ void ClusterPasses::read_back(Gpu& gpu, const std::vector<ClusterCut>& cuts, std
     }
     const bool same = stamp == stamp_;
     if (!same) rescales_ = 0;
-    changes_ = same ? 0u : changes_ + 1;
+    changes_ = same || rested_ ? 0u : changes_ + 1;
+    rested_ = false;
     waits_ = same && takenStamp_ != stamp_ ? waits_ + 1 : 0u;
     stamp_ = stamp;
     canRead_ = canRead;
@@ -411,6 +412,7 @@ void ClusterPasses::destroy(Gpu& gpu) {
     readAt_.clear();
     reading_ = false;
     stamp_ = askedStamp_ = takenStamp_ = 0;
+    rested_ = false;
     for (Store* s : {&ctrl_, &runs_, &list_, &draws_, &dispatch_}) {
         if (s->view.id) device.destroy_view(s->view);
         if (s->buffer.id) device.destroy_buffer(s->buffer);

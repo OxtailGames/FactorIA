@@ -63,15 +63,17 @@ struct ClusterTables {
     std::vector<std::uint32_t> groupOrder;          // coarse first
     std::vector<std::uint32_t> parentsAt, parents;  // the groups that replace the clusters each group made (CSR)
     std::shared_ptr<const clusters::FileInfo> info;
-    std::string file;      // what info was read from
-    std::string why, fix;  // why the model has none; both empty when it has
+    std::string file;            // what info was read from
+    std::int64_t fileTime = -1;  // its time before it was read (-1: it was not there)
+    std::string why, fix;        // why the model has none; both empty when it has
 
     std::size_t table_slots() const { return (words.size() + kClusterSlotWords - 1) / kClusterSlotWords; }
     std::size_t page_slots(std::uint32_t page) const { return pages[page].subWords.size(); }
 };
 
 // Reads the header and the tables of the cluster file of `model` (a project path): the package's `<model>.fclu` in an
-// exported game, else the project's cache when it holds the model as it is now. Not for the main thread.
+// exported game, else the project's cache when it holds the model as it is now. ClusterTables::file is the one it went
+// to, also when it could not be used (empty when none could be made). Not for the main thread.
 ClusterTables load_cluster_tables(const std::string& model, const ImportLimits& limits);
 
 // The words of the sub pages of one page of the file, read and checked against its hash. Empty, with `why`, when it

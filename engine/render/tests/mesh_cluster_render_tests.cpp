@@ -1944,6 +1944,26 @@ void check_at_rest_on_demand(Gfx& g, World& w, render::GpuScene& scene, const st
     CHECK(later.rgba == img.rgba);
 }
 
+// The last page of the file of `mesh`, which holds the finest clusters, damaged as a disk loses a bit: the time stays.
+std::vector<std::uint8_t> damage_last_page(const std::string& file) {
+    std::vector<std::uint8_t> bytes = fs::read_bytes(file).value();
+    bytes[bytes.size() - 9] ^= 0x40;
+    std::error_code ec;
+    const std::filesystem::file_time_type made = std::filesystem::last_write_time(fs::resolve(file), ec);
+    REQUIRE_FALSE(ec);
+    REQUIRE(fs::write_bytes(file, bytes.data(), bytes.size()).ok());
+    std::filesystem::last_write_time(fs::resolve(file), made, ec);
+    REQUIRE_FALSE(ec);
+    bytes[bytes.size() - 9] ^= 0x40;
+    return bytes;  // as they were
+}
+
+int times_said(const std::string& text, const std::string& part) {
+    int n = 0;
+    for (std::size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + 1)) ++n;
+    return n;
+}
+
 }  // namespace
 
 TEST_CASE("mesh cluster streaming: a fly-through keeps the budget, holds no hole and comes to rest") {
@@ -2213,6 +2233,130 @@ TEST_CASE("mesh cluster streaming: a damaged page leaves the model at the last g
     frames(g, w, 40);
     CHECK(drawn_on_demand(g, w, rest) >= 0);
     CHECK(scene.cluster_resident(mesh).back() == 1);
+}
+
+TEST_CASE("mesh cluster streaming: after a long move, the first change after a stop is still streamed") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
+    g.renderer.clear_asset_cache();
+    const std::vector<std::string> meshes = a_row("mc_stop", 3);
+    World w;
+    const Entity cam = add_camera(w, {5, 0, 12});
+    add_sun(w);
+    for (std::size_t i = 0; i < meshes.size(); ++i) add_mesh(w, meshes[i], {2.5f * float(i), 0, 0});
+    const auto go = [&](Vec3 pos) { w.get<Transform>(cam)->position = pos; };
+    g.renderer.set_gpu_driven(true);
+    g.renderer.set_mesh_clusters(true, 0.3f);
+    const Vec3 closer{5, 0, 1.6f};
+
+    // The pages of a loop that draws every frame.
+    settle(g, w);
+    Image img;
+    CHECK(drawn_on_demand(g, w, img) >= 0);
+    go(closer);
+    const Image want = at_rest(g, w, scene, render::kClusterBudgetBytes);
+    const std::vector<std::uint8_t> pages = resident_of(scene, meshes);
+
+    g.renderer.clear_asset_cache();
+    go({5, 0, 12});
+    settle(g, w);
+    CHECK(drawn_on_demand(g, w, img) >= 0);
+    REQUIRE(resident_of(scene, meshes) != pages);
+    // A game played for a while: the camera moves in every frame, far longer than a read is waited for. Then the loop
+    // hears that nothing is on its way, and one change comes.
+    for (int i = 1; i <= 300; ++i) {
+        go({5.0f + 0.001f * float(i), 0, 12});
+        g.render(w);
+    }
+    CHECK_FALSE(g.renderer.cluster_streaming_pending());
+    go(closer);
+    CHECK(drawn_on_demand(g, w, img) >= 0);
+    CHECK(resident_of(scene, meshes) == pages);
+    CHECK(img.rgba == want.rgba);
+}
+
+TEST_CASE("mesh cluster streaming: a file beside the model is the one watched, and is read anew when it changes") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
+    g.renderer.clear_asset_cache();
+    const std::string mesh = write_model("mc_beside", dense());
+    const render::ClusterTables cached = render::load_cluster_tables(mesh, ImportLimits{});
+    REQUIRE_MESSAGE(cached.why.empty(), cached.why);
+    REQUIRE(cached.pages.size() > cached.residentPages + 1u);
+    const std::string file = mesh + ".fclu";
+    const std::vector<std::uint8_t> bytes = fs::read_bytes(cached.file).value();
+    REQUIRE(fs::write_bytes(file, bytes.data(), bytes.size()).ok());
+    const render::ClusterTables t = render::load_cluster_tables(mesh, ImportLimits{});
+    REQUIRE(t.file == file);
+    CHECK(t.fileTime == fs::modified_time(file));
+    World w;
+    const Entity cam = add_camera(w, {0, 0, 60});
+    add_sun(w);
+    add_mesh(w, mesh, {0, 0, 0});
+    clustered(g, w);  // the roots
+    const std::vector<std::uint8_t> good = damage_last_page(file);
+    clear_recent_logs();
+    w.get<Transform>(cam)->position = {0, 0, 3};
+    g.renderer.set_mesh_clusters(true, 0.01f);
+    frames(g, w, 2);
+    served(g, w);
+    frames(g, w, 40);  // past the next time the models are looked over
+    Image rest;
+    CHECK(drawn_on_demand(g, w, rest) >= 0);
+    CHECK(times_said(warnings(), "stays as detailed as it is now") == 1);
+    REQUIRE(scene.cluster_resident(mesh).size() == t.pages.size());
+    CHECK(scene.cluster_resident(mesh).back() == 0);
+    // The file made again is read anew.
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // past a file time's grain
+    REQUIRE(fs::write_bytes(file, good.data(), good.size()).ok());
+    frames(g, w, 40);
+    CHECK(drawn_on_demand(g, w, rest) >= 0);
+    CHECK(scene.cluster_resident(mesh).back() == 1);
+    std::error_code ec;
+    std::filesystem::remove(fs::resolve(file), ec);
+}
+
+TEST_CASE("mesh cluster streaming: a model with no room enters on demand once nobody draws what held it") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    render::GpuScene& scene = *RendererTestAccess::gpu_scene(g.renderer);
+    const BudgetBack back{scene};
+    struct ReadBackOn {
+        render::GpuScene& scene;
+        ~ReadBackOn() { scene.set_cluster_read_back(true); }
+    } const readBack{scene};
+    g.renderer.clear_asset_cache();
+    const std::vector<std::string> meshes = a_row("mc_age", 2);
+    const std::size_t budget =
+        sizes_of({meshes[0]}).roots + sizes_of({meshes[1]}).roots - render::kClusterSlotBytes;  // one of the two
+    // Nothing is read back: only the store itself can ask for another frame.
+    scene.set_cluster_read_back(false);
+    scene.set_cluster_budget(budget);
+    World w;
+    add_camera(w, {1.25f, 0, 5});
+    add_sun(w);
+    const Entity first = add_mesh(w, meshes[0], {0, 0, 0});
+    add_mesh(w, meshes[1], {2.5f, 0, 0});
+    g.renderer.set_gpu_driven(true);
+    g.renderer.set_mesh_clusters(true, 0.3f);
+    settle(g, w);
+    Image img;
+    CHECK(drawn_on_demand(g, w, img) >= 0);
+    REQUIRE(scene.cluster_models() == 1);
+    REQUIRE(scene.cluster_resident(meshes[1]).empty());
+    w.destroy(first);
+    CHECK(drawn_on_demand(g, w, img) >= 0);
+    CHECK(scene.cluster_models() == 1);
+    CHECK_FALSE(scene.cluster_resident(meshes[1]).empty());
+    CHECK(g.renderer.stats().clusterInstances == 1);
 }
 
 TEST_CASE("mesh cluster streaming: off takes no memory, and models come and go while their pages load") {

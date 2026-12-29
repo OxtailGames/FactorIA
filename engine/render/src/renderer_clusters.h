@@ -108,7 +108,11 @@ public:
     // or the last ones changed the error the lists need. Bounded: a cut that changes in every frame, a read that never
     // ends and a list that keeps overflowing and fitting all stop counting.
     bool unread() const;
-    bool restless() const { return changes_ > kReadPatience; }  // the stamp has changed in every frame for long
+    // The stamp has changed in every frame for long.
+    bool restless() const { return !rested_ && changes_ > kReadPatience; }
+    // A loop that draws on demand was told that no frame would move anything on: the next one is drawn for a reason of
+    // its own, and what it changes starts a new streak.
+    void rest() { rested_ = true; }
     // The wants of the last run, waiting for the GPU (a capture).
     void read_wants_now(Gpu& gpu, const WantSink& wants) const;
     void destroy(Gpu& gpu);
@@ -165,7 +169,7 @@ private:
     static constexpr std::uint32_t kReadPatience = 240;
     std::uint64_t stamp_ = 0, askedStamp_ = 0, takenStamp_ = 0;
     std::uint32_t changes_ = 0, waits_ = 0, rescales_ = 0;
-    bool settles_ = false, rescaled_ = false, canRead_ = false;
+    bool settles_ = false, rescaled_ = false, canRead_ = false, rested_ = false;
 };
 
 // The bindings of a draw of mesh clusters: no vertex buffers, the shared indices and the buffers of the cut. `prevs`: its

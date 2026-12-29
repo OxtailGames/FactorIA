@@ -261,12 +261,16 @@ bool GpuScene::clusters_loading() const { return buffers_->clusters.loading(); }
 bool GpuScene::clusters_pending(std::uint64_t frameSerial) const {
     const Gpu_& g = *buffers_;
     // A renderer that stopped drawing the scene has nothing a frame would move on.
-    if (!clustersOn_ || clustersFailed_ || !g.clusters.drawn() || clusterFrame_ + 4 < frameSerial) return false;
-    if (g.clusters.busy()) return true;
-    if (!clustered_) return false;
-    return std::any_of(g.jobs.begin(), g.jobs.end(), [this](const std::unique_ptr<Job>& j) {
-        return j->used == clusterFrame_ && !j->cuts.empty() && j->passes.unread();
-    });
+    const bool drawing = clustersOn_ && !clustersFailed_ && g.clusters.drawn() && clusterFrame_ + 4 >= frameSerial;
+    const bool pending =
+        drawing && (g.clusters.busy() ||
+                    (clustered_ && std::any_of(g.jobs.begin(), g.jobs.end(), [this](const std::unique_ptr<Job>& j) {
+                         return j->used == clusterFrame_ && !j->cuts.empty() && j->passes.unread();
+                     })));
+    // A loop that hears "no" stops: the frames of a camera that moved for long are not held against its next change.
+    if (!pending)
+        for (const std::unique_ptr<Job>& j : g.jobs) j->passes.rest();
+    return pending;
 }
 void GpuScene::begin_cluster_capture() { buffers_->clusters.begin_capture(); }
 void GpuScene::end_cluster_capture() { buffers_->clusters.end_capture(); }
