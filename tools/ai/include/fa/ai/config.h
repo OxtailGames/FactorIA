@@ -119,8 +119,8 @@ struct AssetRoute {
     std::string voice;  // voice: the provider's voice name or id
 };
 
-// Websites the AI should look at when it searches for assets (the "assetSources" section of ai.json; the editor's AI settings
-// window edits it). Empty lists mean "no preference": the AI searches the internet as it wishes.
+// Websites the AI should look at when it searches for assets (the "assetSources" section of ai.json; the editor's AI > Assets
+// page edits it). Empty lists mean "no preference": the AI searches the internet as it wishes.
 struct AssetSite {
     std::string
         url;  // a web address or just a domain: "https://opengameart.org", "kenney.nl", "github.com/KhronosGroup"
@@ -448,7 +448,7 @@ Result<void> save_asset_limits(const Limits& limits, std::string_view path);
 // applies. A file that is not a JSON object is left alone (error).
 Result<void> save_roles(const std::map<std::string, RoleConfig>& roles, std::string_view path);
 
-// What the editor's AI settings window changes in the file: the asset routes, the asset sites and a few fields of the providers
+// What the editor's AI > Assets page changes in the file: the asset routes, the asset sites and a few fields of the providers
 // those routes use. A field left out (nullopt) stays as it is in the file.
 struct AssetProviderEdit {
     std::optional<std::string> apiKey;   // "" removes the key from the file; set: written (the file is made private)
@@ -488,7 +488,7 @@ std::vector<std::string> default_cli_argv(ProviderKind kind);
 // what would need an answer is refused).
 struct PermissionMode {
     const char* value;   // what ai.json holds, and the value of the CLI's own flag ("acceptEdits", "workspace-write")
-    const char* allows;  // one line: what the agent may do in this mode (shown in AI settings, ai.settings.get)
+    const char* allows;  // one line: what the agent may do in this mode (shown in Settings, ai.settings.get)
     bool
         dangerous;  // lifts the guard rails (no sandbox / no permission checks): never a default, the editor asks first
 };

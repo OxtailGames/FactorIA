@@ -30,8 +30,8 @@ struct AiExtensionsLook {
     std::string project;                        // the one it was read for
     std::map<std::string, std::string> status;  // by "kind:source:name": why it cannot load, "": it loads
     std::vector<ai::SkillInfo> skills;
-    Json hooks;                   // ai::hooks_report as saved, with the runs of this process
-    bool trusted = false;         // the project's files are still the ones that were trusted
+    Json hooks;                       // ai::hooks_report as saved, with the runs of this process
+    bool trusted = false;             // the project's files are still the ones that were trusted
     std::vector<std::string> denied;  // the project's Claude Code settings take FactorIA's tools away
 };
 

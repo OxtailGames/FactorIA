@@ -33,58 +33,55 @@ follow the text again. The height is kept with the layout.
 - **Roles:** your messages always go to the orchestrator role, which answers, plans and hands implementation work to
   the worker role, small mechanical edits to the fast role, the art to the artist role and the sound to the audio role
   by itself. The `artCritic` and `reviewer` roles never run unless you ask (see **Reviews** below). **AI > Roles...**
-  (the **Roles** tab of the AI settings window) picks the provider, model and effort of each of the seven roles, listed with readable names in three
+  (the **Roles** page of Settings) picks the provider, model and effort of each of the seven roles, listed with readable names in three
   groups (Orchestration and code: Orchestrator, Worker, Fast; Art and audio: Artist, Audio; Critics and reviewers: Art
   critic, Reviewer; hover **AI > Roles...** to see the current ones). Each role has an **Enabled** checkbox: untick one you do
   not want to use and the orchestrator does that work itself (nothing is delegated to it; for the Art critic and the
   Reviewer, the review buttons still work but run on the orchestrator's model). The orchestrator's box is ticked and cannot
-  be changed. Save writes them into `ai.json`
-  and the next message uses them (see `docs/AI_PROVIDERS.md`, Roles). The **Model** column is a dropdown of the models
+  be changed. **Save** writes them into `ai.json`
+  and the next message uses them (see `docs/AI_PROVIDERS.md`, Roles). The model is a dropdown of the models
   the provider really offers, fetched when the project opens; **Refresh models** asks again (new releases show up), and
   **Other...** types a name that is not listed (see `docs/AI_PROVIDERS.md`, Choosing a model). **Revert** drops the
-  changes made since the last Save. **AI > Roles...** is disabled until `ai.json` has been read. Its **Context** column caps how much of the
+  changes made since the last Save. A role's context caps how much of the
   conversation a session keeps (full, or 100k to 800k): past it the earlier part is summarized, so each message costs
   less. It works with Claude Code and the Anthropic API.
-- **AI > AI Settings...** (the **AI** menu of the menu bar, next to File, Edit, View and Help; on macOS also **FactorIA > Settings...**, Cmd+,; there is no button for it in
-  the panel) opens a window with four tabs. **Roles** (the first) is the role table above, and **AI > Roles...** opens
-  the window on it. The MCP servers the AI may use (a service such as Scenario) are on **Settings > Tool servers** (the
-  window's **External tools** tab opens it): a form to add one (name, address or program, key), a **Test** button that
-  connects and lists its tools, **Paste JSON** for a `.mcp.json` snippet from Claude Code, and **Remove**; **Save** keeps
-  every other key of `ai.json`; a saved key is never shown (see `docs/AI_PROVIDERS.md`, "External tools (MCP servers)"). The **Extensions** tab lists the plugins, skill folders and hooks the AI agents load, with
-  on/off per role, **Trust this project** for a project's programs, and a **Hooks** section at its end: every saved hook
-  handler (entry, event, matcher, type, command or module) with where it runs (every provider, the engine's own events for every caller,
-  or Claude Code only), and the **Recent runs** of this editor (time, event, what it matched, handler, result `ok` / `block` /
-  `failed` in red, milliseconds; the tooltip has the error, reason, output and exit code) with a **Clear** button
-  (`docs/HOOKS.md`). The **Assets** tab is for what the AI makes besides
-  code and where it finds it. **Asset generation** picks, for each kind (Image, Sound, Music, Voice, 3D model), the provider
-  that makes it (only providers that can make that kind, or **None**, which leaves it to the procedural commands), the model
-  and, for Voice, the voice id, with a status per row (key found, or what is missing); a masked box stores an API key in your
-  `ai.json` (your own file outside any project; an environment variable is safer and the window names it), and
-  `asset-command` takes a program and its arguments. **Asset sources** lists the websites the AI should look at for images
-  and textures, 3D models, audio, fonts and other assets (a domain or an address, and an optional note), and **Use only these
-  sites** forbids searching anywhere else (enforced for Claude Code; for other providers it is an instruction). **Save**
-  rewrites only those parts of `ai.json` and the next message uses them (see `docs/AI_PROVIDERS.md`, "The AI settings
-  window" and "Asset sources"). **Settings > Agent permissions** (search "permission mode") sets the permission mode of Claude Code and Codex (a combo and one line per value
-  on what it allows; a dangerous mode asks first; docs/AI_PROVIDERS.md, "Permission mode"). Section D2 of the autotest covers it.
-  **With a project open** the window is titled "AI settings - This project: <name>" and edits that project's own settings,
-  `<project>/.factoria/ai/settings.json`, instead of `ai.json`; without a project it says "Your defaults" and edits `ai.json`.
-  The Roles tab has a **From** column and the Assets tab one per row and category: **This project**, **Your defaults** or
-  **Built in**. **Reset** on a row that says This project takes that value out of the project's file, **Reset tab to my defaults**
-  does it for the whole tab, and **Save as my defaults** writes the values you see to your `ai.json` (every project starts from
-  them; the project's file keeps only what still differs). **Save** writes only what differs from your defaults into the project's
-  file and the next message uses it. A file that came with a copied project and is not accepted yet shows an orange box at the top
-  of the window: what it would change, **Accept**, **Ignore** (work with your settings; **Review it** brings the box back) and
-  **Delete the file** (it asks first and forgets the acceptance); Save and Reset wait while the box is shown, and a Save after Ignore asks
-  before it replaces the file and keeps it as `.factoria/ai/settings.replaced.json`. A file that cannot be accepted shows its error and no Accept. The
-  Extensions and Token savers parts of the window, and the tool servers of Settings, stay your own (`ai.json`) and say so. Switching project reloads what the window
-  shows. On a small window the rows scroll sideways and the buttons wrap onto the next line, and the orange box scrolls inside the window
-  instead of pushing the tabs off it. When `ai.json` or the project's file changes behind the window (an AI's `ai.settings.set`, another
-  program) or after Accept, the window shows the new values and keeps the rows you had changed and not saved.
-  (`docs/AI_PROVIDERS.md`, "This project's settings in the window")
-  The **Extensions** tab ends with a **Skills** table: one row per skill the AIs can read (FactorIA's own, yours in
-  `~/.factoria/skills` and the project's `skills/`), with an On box, where it comes from, what it is for, one box per role and a
-  status. Switching a box adds a skill entry (`docs/SKILLS.md`) and **Save** writes it; a project skill with the name of an
-  engine skill shows the engine one as `Replaced`.
+- **AI > AI Settings...** (the **AI** menu of the menu bar, next to File, Edit, View and Help; there is no button for it in
+  the panel) opens Settings at **AI > Roles**, the role table above; it needs an open project, as **AI > Roles...** does. The
+  other pages of the **AI** group are **Assets**, **Extensions**, **Token savers** and **Tool servers**, described in
+  `docs/AI_PROVIDERS.md`, "The AI pages of Settings".
+  **Tool servers** are the MCP servers the AI may use (a service such as Scenario): a form to add one (name, address or
+  program, key), a **Test** button that connects and lists its tools, **Paste JSON** for a `.mcp.json` snippet from Claude
+  Code, and **Remove**; **Save** keeps every other key of `ai.json`; a saved key is never shown (see `docs/AI_PROVIDERS.md`,
+  "External tools (MCP servers)").
+  **Extensions** lists the plugins, skill folders and hooks the AI agents load, with on/off per role, a **Skills** list (one
+  row per skill the AIs can read: FactorIA's own, yours in `~/.factoria/skills` and the project's `skills/`; a project skill
+  with the name of an engine skill shows the engine one as `Replaced`), a **Hooks** section with every saved hook handler and
+  the **Recent runs** of this editor (`docs/HOOKS.md`), and **Trust this project** for a project's programs.
+  **Assets** is for what the AI makes besides code and where it finds it. **Asset generation** picks, for each kind (Image,
+  Sound, Music, Voice, 3D model), the provider that makes it (only providers that can make that kind, or **None**, which
+  leaves it to the procedural commands), the model and, for Voice, the voice id, with a status per row (key found, or what is
+  missing); a masked box stores an API key in your `ai.json` (your own file outside any project; an environment variable is
+  safer and the row names it), and `asset-command` takes a program and its arguments. **Asset sources** lists the websites the
+  AI should look at for images and textures, 3D models, audio, fonts and other assets (a domain or an address, and an
+  optional note), and **Use only these sites** forbids searching anywhere else (enforced for Claude Code; for other providers
+  it is an instruction). **Save** rewrites only those parts of `ai.json` and the next message uses them.
+  **Settings > Agent permissions** (search "permission mode") sets the permission mode of Claude Code and Codex (a combo and
+  one line per value on what it allows; a dangerous mode asks first; docs/AI_PROVIDERS.md, "Permission mode"). Section D2 of
+  the autotest covers it.
+  **With a project open** the Roles and Assets pages edit that project's own settings,
+  `<project>/.factoria/ai/settings.json`, instead of `ai.json`, and say so at the top. A line **From:** under each role,
+  asset row and category says **This project**, **Your defaults** or **Built in**. **Reset** takes that value out of the
+  project's file, **Reset all to my defaults** does it for the page, and **Save as my defaults** writes the values you see to
+  your `ai.json` (every project starts from them; the project's file keeps only what still differs). **Save** writes only what
+  differs from your defaults into the project's file and the next message uses it. A file that came with a copied project and
+  is not accepted yet is listed at the top with what it would change, **Accept**, **Ignore** (work with your settings;
+  **Review it** brings the list back) and **Delete the project's file...** (it asks first and forgets the acceptance); Save
+  and Reset wait while the list is shown, and a Save after Ignore asks before it replaces the file and keeps it as
+  `.factoria/ai/settings.replaced.json`. A file that cannot be accepted shows its error and no Accept. The Extensions, Token
+  savers and Tool servers pages stay your own (`ai.json`) and say so. When `ai.json` or the project's file changes behind the
+  page (an AI's `ai.settings.set`, another program) or after Accept, the page shows the new values and keeps the ones you had
+  changed and not saved; closing the window or switching project with unsaved changes asks first
+  (`docs/AI_PROVIDERS.md`, "This project's settings on the pages").
 - **Reviews:** at the top of the panel, above the chat tabs (they are not about one chat), **Review:** has an **Art critique** and a **Game review**
   button (and **Reviews...**, below), then a **Reviewers** count (1 to 5 reviewers, each with a different point of view,
   one after another) and an optional focus ("the shop screen"); a narrow panel moves the count and focus to a line of their
@@ -153,7 +150,7 @@ follow the text again. The height is kept with the layout.
   editor sends it to the orchestrator as a new message of the same conversation (Claude Code `--resume`), once. **Stop**
   stops the orchestrator and the worker, and sends no continuation.
 - **Paid assets ask first.** When the assistant asks a provider for a picture, sound, voice or model estimated above
-  `limits.askAboveUsd` (default $0.50; the estimates and limits are in [AI_COSTS.md](../AI_COSTS.md#asset-generation), AI Settings >
+  `limits.askAboveUsd` (default $0.50; the estimates and limits are in [AI_COSTS.md](../AI_COSTS.md#asset-generation), Settings > AI >
   Assets > Spending limits), the call waits and a card appears under that chat's messages: what will be made, how many, with
   which provider, the estimate (an estimate from the provider's price list, not an invoice) and when the prices were looked up.
   **Approve** lets this call go, **Approve all for this run** lets the rest of this chat's run go without asking (the spending

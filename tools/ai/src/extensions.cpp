@@ -130,7 +130,7 @@ Result<void> validate_hooks(const Json& hooks, std::string_view atIn) {
             std::string hint = fa::did_you_mean(it.key(), hook_events());
             if (it.key() == "hooks")
                 hint = "A {\"hooks\": {...}} wrapper goes around the events: paste only the events object, or paste "
-                       "the wrapper in AI settings > Extensions. " +
+                       "the wrapper in Settings > AI > Extensions. " +
                        hint;
             return err(eventAt + ": '" + it.key() + "' is not a Claude Code hook event",
                        hint + (hint.empty() ? "" : " ") + "Events: " + join(hook_events()) + ".");

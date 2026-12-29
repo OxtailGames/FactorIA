@@ -225,15 +225,19 @@ menu::MainMenu Editor::build_main_menu(bool native) {
 
     // ---- AI
     std::vector<Item> ai;
-    ai.push_back(with(menu::action("AI Settings...", [this] { open_ai_settings(); }), "menu:ai-settings",
+    // Settings is a panel of a project's interface: the welcome screen has none.
+    ai.push_back(with(menu::action(
+                          "AI Settings...", [this] { open_settings("roles"); }, have),
+                      "menu:ai-settings",
                       "The roles (which provider and model plays the orchestrator, worker, artist, critics...), which "
                       "service makes the\n"
-                      "AI's images, sounds and 3D models (with its key), and the websites it looks at for assets"));
+                      "AI's images, sounds and 3D models (with its key), the websites it looks at for assets, its "
+                      "extensions and tool servers"));
     const bool detected = aiDetected_.load();
-    Item roles = with(menu::action("Roles...", [this] { open_ai_settings(true); }, detected), "menu:ai-roles");
+    Item roles = with(menu::action("Roles...", [this] { open_settings("roles"); }, have && detected), "menu:ai-roles");
     roles.tooltipFn = [this, detected] {
         if (!detected) return std::string("Reading ai.json...");
-        return std::string("Choose the provider and model of each role (AI Settings, Roles tab). Takes effect with the "
+        return std::string("Choose the provider and model of each role (Settings, AI > Roles). Takes effect with the "
                            "next message.\n") +
                ai_roles_summary();
     };
@@ -327,7 +331,7 @@ void Editor::draw_main_menu() {
                 if (shell_)
                     open_interface_settings();
                 else
-                    open_ai_settings();  // the welcome screen has no interface of a project to set up
+                    notify("Settings opens with a project: open or create one first.", 1);
             };
             spec.quit = [] { sapp_request_quit(); };
             nativeMenu_ = make_native_menu(spec);

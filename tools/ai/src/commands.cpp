@@ -456,8 +456,8 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
         info.summary = "Show the engine's token savers (loop guard, learned tool groups, project facts), what this "
                        "project's runs learned and the proposals waiting for an answer.";
         info.description =
-            "The engine has these savers, each with a switch in ai.json \"savers\" and in the editor's AI settings > "
-            "Extensions tab (docs/AI_PROVIDERS.md, Token savers): the loop guard, learned tool groups and project "
+            "The engine has these savers, each with a switch in ai.json \"savers\" and in the editor's Settings > "
+            "AI > Token savers (docs/AI_PROVIDERS.md, Token savers): the loop guard, learned tool groups and project "
             "facts of the built-in agent loop (the "
             "API providers) and the retrospective after a long run (ai.retrospective). Returns {switches:{loopGuard, "
             "loopGuardJudge, learnedToolGroups, "
@@ -748,8 +748,8 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
             "marketplace list`, the plugin installed for the user by `claude plugin list`; an install for one folder "
             "does not count) is skipped. Then adds a plugin entry name@marketplace to the user's ai.json "
             "\"extensions\" (the other keys stay), with `roles`. It installs software, so only the USER starts it (the "
-            "editor's AI settings > "
-            "Extensions > Add TokenEconomizer, or the CLI); the built-in agent and the MCP server never offer it. "
+            "editor's Settings > AI > "
+            "Token savers > Add TokenEconomizer, or the CLI); the built-in agent and the MCP server never offer it. "
             "`preset` \"tokeneconomizer\" "
             "fills marketplace microsoft/TokenEconomizer, plugin tokeneconomizer@tokeneconomizer and requiresPython "
             "3.10 (checks python3 / "

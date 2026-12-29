@@ -1634,7 +1634,7 @@ Result<void> save_tool_servers(const std::vector<ToolServer>& servers, std::stri
     if (expected && tool_servers_text(inFile) != tool_servers_text(*expected)) {
         if (changed) *changed = true;
         return make_error("ai.json changed outside: its tool servers are not the ones this list was read from",
-                          "Nothing was written. In Settings > External tools, read the file again to drop your "
+                          "Nothing was written. In Settings > Tool servers, read the file again to drop your "
                           "changes, or save anyway to write your list over it.");
     }
     if (servers.empty()) {

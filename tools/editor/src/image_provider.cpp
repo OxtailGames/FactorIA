@@ -60,7 +60,7 @@ std::string estimate_sentence(const ai::AssetEstimate& e, const std::string& pro
     if (e.free) return "Free: " + e.basis;
     if (!e.usd)
         return "The price is not known" + (e.basis.empty() ? std::string() : " (" + e.basis + ")") +
-               ". Set it in AI Settings or ai.json (assetPricing).";
+               ". Set it in Settings > AI > Assets or ai.json (assetPricing).";
     return "About " + ai::format_usd(*e.usd) + " with " + provider + " (" + e.basis +
            "), an estimate from the provider's price list" +
            (e.checked.empty() ? std::string() : " checked " + e.checked) + ", not an invoice.";
@@ -87,8 +87,9 @@ void ImageProvider::refresh() {
     noInpaint_.clear();
     auto target = ai::resolve_asset_target(cfg, ai::MediaKind::Image);
     if (!target) {
-        noGenerate_ = "No image provider is configured. Add one in AI Settings (ai.json, docs/AI_PROVIDERS.md, "
-                      "\"Asset providers\"). ";
+        noGenerate_ =
+            "No image provider is configured. Add one in Settings > AI > Assets (ai.json, docs/AI_PROVIDERS.md, "
+            "\"Asset providers\"). ";
         noGenerate_ += kOfflineRoute;
         noInpaint_ = noGenerate_;
         return;
@@ -122,7 +123,7 @@ void ImageProvider::ask(ImageModel& m, bool inpaint) {
         try {
             const ai::ImageEditPlan plan = ai::plan_image_edit(env, inpaint, args);
             raw->text = estimate_sentence(plan.cost, plan.provider.name);
-            if (!plan.cost.free) raw->text += " Limits: AI Settings > Spending limits.";
+            if (!plan.cost.free) raw->text += " Limits: Settings > AI > Assets, Spending limits.";
         } catch (const CommandError& e) {
             raw->error = std::string(e.what()) + (e.hint.empty() ? std::string() : "\n" + e.hint);
         } catch (const std::exception& e) {

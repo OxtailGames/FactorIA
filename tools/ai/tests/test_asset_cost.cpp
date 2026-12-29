@@ -283,7 +283,7 @@ TEST_CASE("limits.maxAssetCostUsd.perRun: the call that would pass it is refused
     CHECK(has(msg, "$0.80"));  // the limit
     CHECK(has(msg, "$0.60"));  // already spent
     CHECK(has(msg, "$0.30"));  // this call
-    CHECK(has(refused.error["hint"].get<std::string>(), "AI Settings"));
+    CHECK(has(refused.error["hint"].get<std::string>(), "Settings > AI > Assets"));
     CHECK(has(refused.error["hint"].get<std::string>(), "Do not raise a limit yourself"));
     CHECK(refused.error["data"]["limit"] == "perRun");
     CHECK_FALSE(game.exists("assets/c.png"));

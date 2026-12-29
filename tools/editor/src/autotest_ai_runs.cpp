@@ -28,6 +28,7 @@
 #include "fa/tooling/feedback_share.h"
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
+#include "settings_dock.h"
 #include "sokol_app.h"
 #include "imgui_internal.h"
 #include "ui_backend.h"
@@ -921,9 +922,10 @@ void Editor::at_section_V(AtScript& at) {
     click("menu:ai");
     click("menu:ai-roles");
     step(3, [this] {
-        at_check(showAiSettings_, "AI > Roles... opens the AI settings window");
+        at_check(showSettings_ && settings_dock().window.page() == "roles",
+                 "AI > Roles... opens Settings > AI > Roles");
         at_check(at_visible("ai:roles:enabled:orchestrator") && !at_enabled("ai:roles:enabled:orchestrator"),
-                 "the Roles window shows the orchestrator's Enabled checkbox ticked and disabled");
+                 "the Roles page shows the orchestrator's Enabled checkbox ticked and disabled");
         at_check(at_visible("ai:roles:enabled:artist") && at_enabled("ai:roles:enabled:artist") &&
                      at_visible("ai:roles:enabled:reviewer"),
                  "...and an Enabled checkbox for the other roles");
@@ -940,8 +942,8 @@ void Editor::at_section_V(AtScript& at) {
             at_check(aiConfig_.role_enabled(ai::kRoleArtist), "Revert leaves the configuration alone");
         }
         at_check(aiRolesEdit_[ai::kRoleArtist].enabled, "...and puts the Enabled checkbox back");
-        showAiSettings_ = false;
-        aiSettings_ = AiSettingsDraft{};
+        showSettings_ = false;
+        ai_settings_discard();
     });
     click("ai:review:game");
     step(3, [this] {

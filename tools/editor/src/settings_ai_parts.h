@@ -39,8 +39,7 @@ inline bool press(SettingsForm& form, std::string_view key, std::string mark, co
 }
 
 inline bool check(SettingsForm& form, std::string_view key, const std::string& mark, const toolui::Text& name,
-                  bool& value, const toolui::Text& tooltip = {}, bool enabled = true,
-                  const toolui::Text& reason = {}) {
+                  bool& value, const toolui::Text& tooltip = {}, bool enabled = true, const toolui::Text& reason = {}) {
     toolui::CheckboxProps box;
     box.name = name;
     box.value = value ? toolui::CheckState::On : toolui::CheckState::Off;

@@ -94,7 +94,7 @@ A top-level `"assets"` section assigns asset providers to the kinds of asset
 the websites the AI should look at when it searches for assets (see [Asset sources](AI_PROVIDERS_AGENT.md#asset-sources)). A top-level
 `"mcpServers"` section connects external tool servers such as Scenario (see [External tools](AI_PROVIDERS_EXTENSIONS.md#external-tools-mcp-servers)). A top-level
 `"extensions"` section loads plugins, skills and hooks into the CLI agents (see [Extensions](AI_PROVIDERS_EXTENSIONS.md#extensions)). The
-editor's **AI settings** window edits all four ([below](AI_PROVIDERS_AGENT.md#the-ai-settings-window)), so none has to be written by hand.
+editor's AI pages of Settings edit all four ([below](AI_PROVIDERS_AGENT.md#the-ai-pages-of-settings)), so none has to be written by hand.
 
 ### Per project
 
@@ -130,8 +130,8 @@ model of the old provider means nothing on the new one). What the file may hold:
 
 **A project file can only name, never define.** It may name a provider, tool server or extension your `ai.json` defines; a command, an
 address (`url`, `baseUrl`), `headers`, `env`, `apiKey`, `apiKeyEnv`, `argv`, `path` or any other key that would make something run or
-send data somewhere is an error, and the error says so and says where it belongs (`~/.factoria/ai.json`, **AI settings > Providers**, **Settings >
-Tool servers** or **AI settings > Extensions**), for example:
+send data somewhere is an error, and the error says so and says where it belongs (`~/.factoria/ai.json`, **Settings > AI > Roles**, **Settings > AI >
+Tool servers** or **Settings > AI > Extensions**), for example:
 
 ```
 .../settings.json: /mcpServers/scenario/url: 'url' is not allowed in a project's AI settings file: a project may only NAME the providers,
@@ -185,14 +185,14 @@ write these settings by JSON pointer (`/roles/artist/enabled`, `/limits/maxCostU
   The result's `removed` is true only when a value was really taken out: `value` null for a setting that the project's file (scope
   `project`) or `ai.json` (scope `user`) did not hold changes nothing and returns `removed: false` with a hint that starts "Nothing
   changed".
-* **`set` never accepts a project file.** The file it writes is NOT applied until you accept it in the editor (AI settings, with the project
-  open): the result says `needsAcceptance: true` and `applied: false`, with a hint, and `runsWith` is what the project still runs with.
+* **`set` never accepts a project file.** The file it writes is NOT applied until you accept it in the editor (Settings > AI > Roles, with the
+  project open): the result says `needsAcceptance: true` and `applied: false`, with a hint, and `runsWith` is what the project still runs with.
   Setting a value never writes `ai-trust.json`: changing a file you had accepted makes the whole file wait again (the record still holds
   the old content). Removing a value (null) from an accepted file leaves it accepted: the file only got smaller, so its record is updated
   to the new content. Removing a value from a file nobody accepted leaves it waiting. When the last value goes, the file is deleted and its
   record forgotten.
 * **Scope `user` is the user's own call.** `ai.settings.set` with scope `user` is refused with `user_only` when an AI is behind the call, and
-  the error says to ask you to change it in the editor's AI settings window (Your defaults). Three ways in are closed: MCP clients
+  the error says to ask you to change it in the editor's AI pages of Settings (your defaults). Three ways in are closed: MCP clients
   (`ai_settings_set`, every client including the editor's endpoint), the built-in agent (and its delegates), and the CLI agents (Claude
   Code, Codex) when they run `factoria call ai.settings.set` from their shell: factoria starts them with `FACTORIA_CALLER=agent` in the
   environment, and any `factoria` that sees the variable treats every command it runs as an AI's (a value it does not know counts as
@@ -201,7 +201,7 @@ write these settings by JSON pointer (`/roles/artist/enabled`, `/limits/maxCostU
   an agent that can edit files can still edit `~/.factoria/ai.json` by hand, and this is a refusal of the command, not a sandbox.
   `ai.settings.get` is open to everyone. What a scope `user` call changed is in
   its result: `changed: [{pointer, from, to}]` (a new provider for a role also drops its model, so the model shows up too).
-  In the editor, a change a command makes to your `ai.json` or to the project's file reloads the AI settings window, the Roles window and
+  In the editor, a change a command makes to your `ai.json` or to the project's file reloads the AI pages of Settings and
   the provider list on the next frame, so a Save there never writes over it.
 
 ## Roles
@@ -222,7 +222,7 @@ The role names are the keys of `roles` in `ai.json`. A role that is missing from
 already use instead of falling back to an Anthropic API key: `artist` and `audio` get the provider of `worker`, and
 `artCritic` and `reviewer` the one of `orchestrator`, with the model of the Anthropic default (as a tier: `opus`,
 `sonnet`, `haiku`, for the CLI providers). So a file with only `orchestrator` / `worker` / `fast` on `claude-code` keeps
-all seven roles on Claude Code, and old files keep working. Saving from the Roles window writes only the roles you set.
+all seven roles on Claude Code, and old files keep working. Saving from the Roles page writes only the roles you set.
 A project can change a role for itself without touching your file: see [Per project](#per-project).
 
 Each role is `{provider, model, effort?, maxTokens?, maxContextTokens?, enabled?, toolGroups?}`. `effort` is one of
@@ -233,7 +233,7 @@ ignores `effort` (set the CLI's own option in `argv` if it has one).
 
 ### Turning a role off
 
-`"enabled": false` (default `true`) turns a role off; in the editor's Roles window it is the **Enabled** checkbox of each
+`"enabled": false` (default `true`) turns a role off; on the editor's Roles page it is the **Enabled** checkbox of each
 role. For people who do not want sub-agents, or want to spend less. The orchestrator cannot be turned off (it is always
 there, and `"enabled": false` on it is an error); every other role can.
 
@@ -336,14 +336,14 @@ what the agent's process is doing before you decide.
 
 `factoria ai run "task"` and the `ai.run` command use the `orchestrator` role
 unless told otherwise (`role`: orchestrator, worker, fast, artist or audio; `provider`, `model` options). The editor AI
-panel always sends your messages to the orchestrator; its **AI > Roles...** menu item (the Roles tab of the AI settings window) sets the
+panel always sends your messages to the orchestrator; its **AI > Roles...** menu item (the **Roles** page of Settings) sets the
 provider, model, effort and context limit of the seven roles and saves them in `ai.json` (only
 `roles` is rewritten: providers, limits and a role's `maxTokens` stay). The item is disabled
 until the first provider detection has read `ai.json`.
 
 ### Choosing a model
 
-In the Roles window the **Model** column is a dropdown of the models the selected provider really offers, so
+On the Roles page each role's **model** is a dropdown of the models the selected provider really offers, so
 nobody has to know or mistype their names. The lists are asked of the providers themselves when the editor opens a
 project (right after the provider detection) and again with **Refresh models** next to the "Saved in" line, so a model
 released today shows up without updating FactorIA. Only available providers are asked.

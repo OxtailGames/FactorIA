@@ -25,7 +25,7 @@ namespace {
     X("interface", Editor, "Interface", "Editor settings Preferences", "set:page:interface")                           \
     X("feedback", Editor, "Feedback", "Feedback Settings sharing GitHub engine developers", "set:page:feedback")       \
     X("roles", Ai, "Roles", "AI Settings Roles provider model effort context", "aiset:tab:roles")                      \
-    X("assets", Ai, "Assets", "AI Settings Assets image provider keys sites spending limits", "aiset:tab:assets")     \
+    X("assets", Ai, "Assets", "AI Settings Assets image provider keys sites spending limits", "aiset:tab:assets")      \
     X("extensions", Ai, "Extensions", "AI Settings Extensions plugins skills hooks MCP trust", "aiset:tab:extensions") \
     X("savers", Ai, "Token savers", "AI Settings Extensions loop guard TokenEconomizer retrospective",                 \
       "aiset:tab:savers")                                                                                              \
@@ -425,12 +425,11 @@ namespace {
       "roles.artCritic")                                                                                               \
     X("roles.reviewer", "Reviewer", "Plays the game, reviews it and scores it. Read only, and only when you ask.",     \
       "roles.reviewer")                                                                                                \
-    X("assets.image", "Images", "Which service makes the images the AI asks for, and with which model.",              \
+    X("assets.image", "Images", "Which service makes the images the AI asks for, and with which model.",               \
       "assets.image")                                                                                                  \
     X("assets.sound", "Sound effects", "Which service makes the sound effects the AI asks for, and with which model.", \
       "assets.sound")                                                                                                  \
-    X("assets.music", "Music", "Which service makes the music the AI asks for, and with which model.",                 \
-      "assets.music")                                                                                                  \
+    X("assets.music", "Music", "Which service makes the music the AI asks for, and with which model.", "assets.music") \
     X("assets.voice", "Voice", "Which service makes the speech the AI asks for, with which model and voice.",          \
       "assets.voice")                                                                                                  \
     X("assets.model3d", "3D models", "Which service makes the 3D models the AI asks for, and with which model.",       \
@@ -453,9 +452,9 @@ namespace {
     X("assets.perDay", "Most per day",                                                                                 \
       "The same for all of today's paid calls of this project, in every editor and terminal. 0: no limit.",            \
       "limits.maxAssetCostUsd.perDay")                                                                                 \
-    X("extensions.list", "Plugins and hooks", "The plugin folders, skill folders and hooks the AI agents load.",      \
+    X("extensions.list", "Plugins and hooks", "The plugin folders, skill folders and hooks the AI agents load.",       \
       "extensions.plugins")                                                                                            \
-    X("extensions.skills", "Skills", "Topic guides the AI reads when the work needs them, on or off per role.",       \
+    X("extensions.skills", "Skills", "Topic guides the AI reads when the work needs them, on or off per role.",        \
       "extensions.skills")                                                                                             \
     X("extensions.add", "Add a folder", "A plugin folder or .zip, a skill folder or an installed Claude Code plugin.", \
       "extensions")                                                                                                    \
@@ -774,8 +773,9 @@ void add_words(Json& words) {
         {"closeTitle", "Unsaved AI settings"},
         {"closeAsk", "Changes, or something typed, that is not saved on: {0}."},
         {"reading", "Reading ai.json..."},
-        {"unreadable", "ai.json could not be read: {0}\nFix the file first (or delete it); saving here would not be able "
-                       "to keep what is in it."},
+        {"unreadable",
+         "ai.json could not be read: {0}\nFix the file first (or delete it); saving here would not be able "
+         "to keep what is in it."},
         {"noProject", "No project is open: these are your defaults ({0}). Every project starts from them."},
         {"editing", "You are editing the AI settings of this project. A row says whether its value is set by the "
                     "project or comes from your defaults ({0})."},
@@ -795,19 +795,23 @@ void add_words(Json& words) {
         {"lets", "Accepting lets it change:"},
         {"moreChanges", "... and {0} more."},
         {"accept", "Accept"},
-        {"acceptTip", "Trust this file as it is: its values apply from the next message. A file that changes afterwards "
-                      "waits for you again."},
+        {"acceptTip",
+         "Trust this file as it is: its values apply from the next message. A file that changes afterwards "
+         "waits for you again."},
         {"ignore", "Ignore"},
         {"ignoreTip", "Leave the file as it is and keep working with your own settings. Saving here replaces it with "
                       "what you choose."},
         {"ignored", "This project's AI settings file is not accepted and has no effect."},
         {"review", "Review it"},
         {"reviewTip", "Show what the file would change, with Accept."},
-        {"set", {{"one", "{count} value set by this project ({0})."}, {"other", "{count} values set by this project ({0})."}}},
-        {"noFile", "This project has no AI settings file yet: everything comes from your defaults. Save writes it ({0})."},
+        {"set",
+         {{"one", "{count} value set by this project ({0})."}, {"other", "{count} values set by this project ({0})."}}},
+        {"noFile",
+         "This project has no AI settings file yet: everything comes from your defaults. Save writes it ({0})."},
         {"moreWarnings", "... and {0} more warnings: factoria ai doctor lists them."},
-        {"replaceAsk", "Save replaces the AI settings file that came with this project (.factoria/ai/settings.json), which "
-                       "you did not accept. A copy is kept as .factoria/ai/settings.replaced.json."},
+        {"replaceAsk",
+         "Save replaces the AI settings file that came with this project (.factoria/ai/settings.json), which "
+         "you did not accept. A copy is kept as .factoria/ai/settings.replaced.json."},
         {"replaceYes", "Replace it"},
         {"locked", "Accept or ignore the project's settings file at the top of this page first."},
         {"broken", "Fix ai.json first."},
@@ -857,9 +861,10 @@ void add_words(Json& words) {
         {"resetAllTip", "Removes every role override of this project: all seven roles use your ai.json again."},
         {"resetAllNone", "This project sets no role."},
         {"defaults", "Save as my defaults"},
-        {"defaultsTip", "Writes every role you see here into your ai.json ({0}), so every new project starts from them. "
-                        "Artist, Audio, Art critic and Reviewer are not written while they still follow the "
-                        "Orchestrator and the Worker."},
+        {"defaultsTip",
+         "Writes every role you see here into your ai.json ({0}), so every new project starts from them. "
+         "Artist, Audio, Art critic and Reviewer are not written while they still follow the "
+         "Orchestrator and the Worker."},
         {"refresh", "Refresh models"},
         {"refreshTip", "Asks each provider again which models it offers."},
         {"checking", "Checking models..."}};
@@ -891,9 +896,10 @@ void add_words(Json& words) {
         {"keyHeld", "a key is typed: Save stores it"},
         {"keyStored", "a key is stored (paste a new one to replace it)"},
         {"keyPaste", "paste an API key"},
-        {"keyTip", "Stored as providers.{0}.apiKey in {1}, your own file outside any project, not shared with the games "
-                   "you make. It is never written into a project, a log or a command result, and it is used before the "
-                   "environment variable ({2})."},
+        {"keyTip",
+         "Stored as providers.{0}.apiKey in {1}, your own file outside any project, not shared with the games "
+         "you make. It is never written into a project, a log or a command result, and it is used before the "
+         "environment variable ({2})."},
         {"keyForget", "Forget what I typed"},
         {"keyRemove", "Remove stored key"},
         {"keyRemoveTip", "Deletes the key from ai.json on Save. The environment variable, if set, is used again."},
@@ -904,16 +910,18 @@ void add_words(Json& words) {
         {"noKey", "No key."},
         {"noKeySet", "No key: set {0} or paste one."},
         {"noKeys", "No chosen provider needs a key."},
-        {"programWhat", "A command that writes the file. In the arguments, {{prompt}} is the prompt and {{output}} the file "
-                        "to write (also {{width}} {{height}} {{seconds}} {{kind}} {{model}} {{seed}}). docs/AI_PROVIDERS.md, "
-                        "\"asset-command\"."},
+        {"programWhat",
+         "A command that writes the file. In the arguments, {{prompt}} is the prompt and {{output}} the file "
+         "to write (also {{width}} {{height}} {{seconds}} {{kind}} {{model}} {{seed}}). docs/AI_PROVIDERS.md, "
+         "\"asset-command\"."},
         {"program", "Program"},
         {"programOf", "{0}: program"},
         {"programTip", "The program to run: a name on the PATH or a full path, without its arguments."},
         {"arguments", "Arguments"},
         {"argumentsOf", "{0}: arguments"},
-        {"argumentsTip", "Separated by spaces; put double quotes around one that has spaces. The program must write the "
-                         "result to {{output}}."},
+        {"argumentsTip",
+         "Separated by spaces; put double quotes around one that has spaces. The program must write the "
+         "result to {{output}}."},
         {"noProgram", "Shown when a kind uses a program of your own."},
         {"noSites", "No site yet: the AI searches the internet as it wishes."},
         {"onlyThese", "Only the sites below are used for assets."},
@@ -933,8 +941,9 @@ void add_words(Json& words) {
         {"estimate", "What the AI's paid assets (images, voices, sounds, 3D models) may cost. The money is an estimate "
                      "from each provider's price list (docs/AI_COSTS.md), not an invoice. Free providers never count "
                      "and never ask."},
-        {"projectLimits", "A project can set its own in .factoria/ai/settings.json; in this project now: ask above {0}, "
-                          "per run {1}, per day {2}."},
+        {"projectLimits",
+         "A project can set its own in .factoria/ai/settings.json; in this project now: ask above {0}, "
+         "per run {1}, per day {2}."},
         {"saveLimits", "Save limits"},
         {"saveLimitsTip", "Writes only these three limits into your ai.json ({0}). 0 for a limit removes it."},
         {"whereProject", "Save writes the routes and sites of this project into {0}. An API key or the program of your "
@@ -942,7 +951,8 @@ void add_words(Json& words) {
         {"whereUser", "Saved in {0}, your own file outside any project. Only the asset parts are rewritten."},
         {"save", "Save"},
         {"saveTip", "Saves these routes and sites in your ai.json. The next asset the AI makes uses them."},
-        {"saveProjectTip", "Saves these routes and sites for this project only. The next asset the AI makes uses them."},
+        {"saveProjectTip",
+         "Saves these routes and sites for this project only. The next asset the AI makes uses them."},
         {"resetAll", "Reset all to my defaults"},
         {"resetAllTip", "Removes every asset route and site of this project: they come from your ai.json again."},
         {"resetAllNone", "This project sets no route or site."},

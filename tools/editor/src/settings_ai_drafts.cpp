@@ -26,14 +26,14 @@ std::vector<std::pair<const char*, UnsavedThing>> Editor::ai_unsaved_things() {
                             discard, true}});
         if (ai_extensions_pending()) {
             const AiSettingsDraft::ExtensionsDraft& x = aiSettings_.ext;
-            const bool onlySavers = x.inherit == x.inheritLoaded &&
-                                    ai::extensions_to_json({x.user, true}, true) ==
-                                        ai::extensions_to_json({x.userLoaded, true}, true) &&
-                                    ai::extensions_to_json({x.project, true}, false) ==
-                                        ai::extensions_to_json({x.projectLoaded, true}, false);
+            const bool onlySavers =
+                x.inherit == x.inheritLoaded &&
+                ai::extensions_to_json({x.user, true}, true) == ai::extensions_to_json({x.userLoaded, true}, true) &&
+                ai::extensions_to_json({x.project, true}, false) ==
+                    ai::extensions_to_json({x.projectLoaded, true}, false);
             out.push_back({onlySavers ? "savers" : "extensions",
-                           {"Extensions and token savers have unsaved changes.", [this] { return save_ai_extensions(); },
-                            discard, true}});
+                           {"Extensions and token savers have unsaved changes.",
+                            [this] { return save_ai_extensions(); }, discard, true}});
         }
     }
     if (settings_ && tool_servers_pending(settings_->tools))

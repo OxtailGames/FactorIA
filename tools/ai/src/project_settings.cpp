@@ -354,12 +354,12 @@ bool is_user_only_key(std::string_view key) {
 }
 
 struct Area {
-    const char* where;    // "AI settings > Providers"
+    const char* where;    // "Settings > AI > Roles"
     const char* example;  // what to write in the project file instead
 };
-constexpr Area kProviders{"AI settings > Providers", R"({"roles": {"artist": {"provider": "claude-code"}}})"};
+constexpr Area kProviders{"Settings > AI > Roles", R"({"roles": {"artist": {"provider": "claude-code"}}})"};
 constexpr Area kServers{"Settings > Tool servers", R"({"mcpServers": {"scenario": false}})"};
-constexpr Area kExtensions{"AI settings > Extensions", R"({"extensions": {"plugins": {"notes": false}}})"};
+constexpr Area kExtensions{"Settings > AI > Extensions", R"({"extensions": {"plugins": {"notes": false}}})"};
 
 Problem not_allowed(const std::string& pointer, std::string_view key, const Area& area) {
     if (key == "permissionMode") {
@@ -500,10 +500,10 @@ Result<void> validate_project_settings(const Json& file, const AiConfig& user, s
     auto check_provider = [&](const Json& obj, const std::string& at) {
         const std::string name = str(obj, "provider");
         if (name.empty() || user.provider(name)) return;
-        problems.push_back(
-            {at + "/provider",
-             "no provider named '" + name + "' in your AI settings. " + fa::did_you_mean(name, providerNames) +
-                 " A project can only name a provider ~/.factoria/ai.json defines (AI settings > Providers)."});
+        problems.push_back({at + "/provider", "no provider named '" + name + "' in your AI settings. " +
+                                                  fa::did_you_mean(name, providerNames) +
+                                                  " A project can only name a provider ~/.factoria/ai.json defines "
+                                                  "(Settings > AI > Roles lists them)."});
     };
     if (const Json* roles = child(file, "roles"); roles && roles->is_object()) {
         for (auto it = roles->begin(); it != roles->end(); ++it)
@@ -550,7 +550,8 @@ Result<void> validate_project_settings(const Json& file, const AiConfig& user, s
                     {std::string("/extensions/") + g + "/" + pointer_escape(it.key()),
                      "no " + std::string(g, std::strlen(g) - 1) + " named '" + it.key() + "' in your AI settings. " +
                          (names.empty() ? std::string("You have none. ") : fa::did_you_mean(it.key(), names) + " ") +
-                         "Add it in ~/.factoria/ai.json (AI settings > Extensions); a project can only switch it on or "
+                         "Add it in ~/.factoria/ai.json (Settings > AI > Extensions); a project can only switch it on "
+                         "or "
                          "off. Extensions "
                          "the project brings itself are in .factoria/extensions.json."});
             }
@@ -1161,7 +1162,8 @@ Error role_off_error(std::string_view role, std::string_view projectDir, std::st
              "with this project open) or by removing the override with ai.settings.set "
              "{\"scope\":\"project\",\"pointer\":\"" +
              pointer +
-             "\",\"value\":null}; the user then accepts the changed file in the editor's AI settings if it asks. Your "
+             "\",\"value\":null}; the user then accepts the changed file in the editor (Settings > AI > Roles) if it "
+             "asks. Your "
              "own default for the role "
              "(roles." +
              std::string(role) + ".enabled in ~/.factoria/ai.json) is not what turned it off.";

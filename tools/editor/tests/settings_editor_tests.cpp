@@ -319,12 +319,26 @@ TEST_CASE("settings window: closing with AI pages not saved asks and says where,
     REQUIRE(things.size() == 3);
     for (const UnsavedThing& thing : things) CHECK(thing.person);
     CHECK(std::string_view(switch_save_mark(things)) == "switch:save-setup");
-    for (const char* mark : {"ai:roles:save", "ai:roles:save-defaults", "aiset:save", "aiset:save-defaults",
-                             "aiset:savelimits", "aiset:key:openai", "aiset:key-remove:openai", "aiset:ext:save",
-                             "aiset:ext:trust", "aiset:ext:untrust", "aiset:ext:hooks-import", "aiset:eco:add",
-                             "aiset:eco:confirm", "aiset:eco:entry", "aiset:saver:fact-accept:0",
-                             "aiset:saver:group-accept:0", "aiset:project:accept", "aiset:project:delete-ok",
-                             "tools:close-save", "tools:close-discard"}) {
+    for (const char* mark : {"ai:roles:save",
+                             "ai:roles:save-defaults",
+                             "aiset:save",
+                             "aiset:save-defaults",
+                             "aiset:savelimits",
+                             "aiset:key:openai",
+                             "aiset:key-remove:openai",
+                             "aiset:ext:save",
+                             "aiset:ext:trust",
+                             "aiset:ext:untrust",
+                             "aiset:ext:hooks-import",
+                             "aiset:eco:add",
+                             "aiset:eco:confirm",
+                             "aiset:eco:entry",
+                             "aiset:saver:fact-accept:0",
+                             "aiset:saver:group-accept:0",
+                             "aiset:project:accept",
+                             "aiset:project:delete-ok",
+                             "tools:close-save",
+                             "tools:close-discard"}) {
         CAPTURE(std::string(mark));
         CHECK(agent_node_access("editor/x", mark, true, false).person);
     }
@@ -412,7 +426,7 @@ TEST_CASE("settings window: a provider's key typed on the Assets page is not lis
 
     r.click(r.node("aiset:save"));
     CHECK(f.bytes().find(secret) != std::string::npos);  // kept where the key belongs
-    CHECK(r.ed->aiSettings_.keys.empty());                  // and nowhere in the editor
+    CHECK(r.ed->aiSettings_.keys.empty());               // and nowhere in the editor
     CHECK(registry().find(secret) == std::string::npos);
     r.click(r.node("aiset:key:meshy"));
     key(toolui::UiKey::Z, command);

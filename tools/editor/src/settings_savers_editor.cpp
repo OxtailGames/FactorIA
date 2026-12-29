@@ -121,9 +121,8 @@ void Editor::settings_savers_page(SettingsForm& form, bool footer) {
         if (projectDir_.empty())
             panel_note(ui, "noProject", "editor.settings.savers.noProject"_k, false, true, true);
         else if (groups.empty() && facts.empty())
-            panel_note(ui, "nothing",
-                       Text("editor.settings.savers.nothing"_k, Json{{"0", ai::kGroupProposalRuns}}), false, true,
-                       true);
+            panel_note(ui, "nothing", Text("editor.settings.savers.nothing"_k, Json{{"0", ai::kGroupProposalRuns}}),
+                       false, true, true);
         const auto answered = [&](std::string message) {
             x.saversMessage = std::move(message);
             x.saversAt = -10;
@@ -138,19 +137,17 @@ void Editor::settings_savers_page(SettingsForm& form, bool footer) {
                     if (c.is_string()) commands += (commands.empty() ? "" : ", ") + c.get<std::string>();
             ui.open("group:" + key, stack());
             panel_note(ui, "what",
-                       Text("editor.settings.savers.group"_k,
-                            Json{{"0", group},
-                                 {"1", role},
-                                 {"2", count_of(g, "runs")},
-                                 {"3", commands},
-                                 {"4", count_of(g, "definitionBytes") / 4}}),
+                       Text("editor.settings.savers.group"_k, Json{{"0", group},
+                                                                   {"1", role},
+                                                                   {"2", count_of(g, "runs")},
+                                                                   {"3", commands},
+                                                                   {"4", count_of(g, "definitionBytes") / 4}}),
                        false, true, false);
             ui.open("row", line());
             const bool accept = press(form, "accept", "aiset:saver:group-accept:" + key,
-                                      "editor.settings.savers.loadUpFront"_k,
-                                      "editor.settings.savers.loadTip"_k);
-            const bool decline = press(form, "decline", "aiset:saver:group-decline:" + key,
-                                       "editor.settings.savers.noThanks"_k);
+                                      "editor.settings.savers.loadUpFront"_k, "editor.settings.savers.loadTip"_k);
+            const bool decline =
+                press(form, "decline", "aiset:saver:group-decline:" + key, "editor.settings.savers.noThanks"_k);
             ui.close();
             ui.close();
             if (accept || decline) {
@@ -171,22 +168,22 @@ void Editor::settings_savers_page(SettingsForm& form, bool footer) {
         for (const Json& f : facts) {
             const std::string id = string_of(f, "id");
             ui.open("fact:" + id, stack());
-            panel_note(ui, "what", Text("editor.settings.savers.fact"_k, Json{{"0", count_of(f, "runs")}}), false,
-                       true, false);
+            panel_note(ui, "what", Text("editor.settings.savers.fact"_k, Json{{"0", count_of(f, "runs")}}), false, true,
+                       false);
             panel_note(ui, "line", text(string_of(f, "line")), false, true, false);
             ui.open("row", line());
             const bool accept = press(form, "accept", "aiset:saver:fact-accept:" + id,
                                       "editor.settings.savers.addFact"_k, "editor.settings.savers.addFactTip"_k);
-            const bool decline = press(form, "decline", "aiset:saver:fact-decline:" + id,
-                                       "editor.settings.savers.noThanks"_k);
+            const bool decline =
+                press(form, "decline", "aiset:saver:fact-decline:" + id, "editor.settings.savers.noThanks"_k);
             ui.close();
             ui.close();
             if (accept || decline) {
                 if (pressed_by_agent()) {
                     answered("Only you can answer what was learned.");
                 } else {
-                    auto r = ai::answer_fact(projectDir_, id,
-                                             accept ? ai::SaverAnswer::Accept : ai::SaverAnswer::Decline);
+                    auto r =
+                        ai::answer_fact(projectDir_, id, accept ? ai::SaverAnswer::Accept : ai::SaverAnswer::Decline);
                     std::string said;
                     if (!r)
                         said = r.error().to_string();
@@ -232,8 +229,8 @@ void Editor::declare_ai_economizer(SettingsForm& form) {
         ai_plugin_start(cfg, preset, false);
         running = true;
     }
-    const Json steps = probe.is_object() && probe.contains("steps") && probe["steps"].is_array() ? probe["steps"]
-                                                                                                 : Json::array();
+    const Json steps =
+        probe.is_object() && probe.contains("steps") && probe["steps"].is_array() ? probe["steps"] : Json::array();
     const auto needed = [&](std::size_t i) { return i < steps.size() ? flag_of(steps[i], "needed", true) : true; };
     const bool pluginDone = probeDone && probeError.empty() && steps.size() == 3 && !needed(1);
     const bool entryInDraft = std::ranges::any_of(x.user, [&](const ai::Extension& e) {
@@ -260,15 +257,14 @@ void Editor::declare_ai_economizer(SettingsForm& form) {
         for (const std::string& line_ : lines)
             panel_note(ui, "line" + std::to_string(n++), text(line_), false, true, true);
         ui.open("row", line());
-        if (press(form, "stop", "aiset:eco:stop", "editor.settings.savers.stop"_k,
-                  "editor.settings.savers.stopTip"_k))
+        if (press(form, "stop", "aiset:eco:stop", "editor.settings.savers.stop"_k, "editor.settings.savers.stopTip"_k))
             job->cancel = true;
         ui.close();
         ui.wake_in(0.25);
     } else if (!probeDone) {
         panel_note(ui, "checking",
-                   running ? Text("editor.settings.savers.asking"_k) : Text("editor.settings.savers.notAsked"_k),
-                   false, false, true);
+                   running ? Text("editor.settings.savers.asking"_k) : Text("editor.settings.savers.notAsked"_k), false,
+                   false, true);
         if (running) ui.wake_in(0.25);
     } else if (!probeError.empty()) {
         panel_note(ui, "error", text(probeError), true, true, false);
@@ -277,12 +273,12 @@ void Editor::declare_ai_economizer(SettingsForm& form) {
         ui.close();
     } else if (pluginDone && entryInDraft) {
         panel_note(ui, "installed", "editor.settings.savers.installed"_k, false, true, false);
+        form.mark("aiset:eco:installed", "installed");
     } else if (pluginDone) {
         panel_note(ui, "notListed", "editor.settings.savers.notListed"_k, false, true, false);
         ui.open("row", line());
         if (press(form, "entry", "aiset:eco:entry", "editor.settings.savers.addEntry"_k,
-                  Text("editor.settings.savers.addEntryTip"_k,
-                       Json{{"0", preset.plugin}, {"1", aiSettings_.path}}),
+                  Text("editor.settings.savers.addEntryTip"_k, Json{{"0", preset.plugin}, {"1", aiSettings_.path}}),
                   readable, broken))
             install();
         ui.close();

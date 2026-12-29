@@ -141,18 +141,16 @@ void Editor::settings_assets_page(SettingsForm& form, bool footer) {
     const ai::AiConfig cfg = ai_window_config();
 
     if (footer) {
-        form.note("where",
-                  project ? Text("editor.settings.assets.whereProject"_k,
-                                 Json{{"0", ai_project_settings_path()}, {"1", d.path}})
-                          : Text("editor.settings.assets.whereUser"_k, Json{{"0", d.path}}));
+        form.note("where", project ? Text("editor.settings.assets.whereProject"_k,
+                                          Json{{"0", ai_project_settings_path()}, {"1", d.path}})
+                                   : Text("editor.settings.assets.whereUser"_k, Json{{"0", d.path}}));
         if (!d.saveError.empty()) form.note("error", text(d.saveError), true);
         bool save = settings_ai_replace_question(form, "assets");
         const bool confirmed = save;
         bool resetTab = false, defaults = false;
         ui.open("buttons", line());
         if (press(form, "save", "aiset:save", "editor.settings.assets.save"_k,
-                  project ? Text("editor.settings.assets.saveProjectTip"_k)
-                          : Text("editor.settings.assets.saveTip"_k),
+                  project ? Text("editor.settings.assets.saveProjectTip"_k) : Text("editor.settings.assets.saveTip"_k),
                   !locked && !broken, why, ButtonStyle::Primary))
             save = true;
         if (project) {
@@ -199,9 +197,8 @@ void Editor::settings_assets_page(SettingsForm& form, bool footer) {
             std::vector<std::string> names;
             for (const auto& [name, p] : cfg.providers)
                 if (ai::provider_makes(p.kind, kind)) names.push_back(name);
-            if (std::ranges::none_of(cfg.providers, [](const auto& kv) {
-                    return kv.second.kind == ai::ProviderKind::AssetCommand;
-                }))
+            if (std::ranges::none_of(cfg.providers,
+                                     [](const auto& kv) { return kv.second.kind == ai::ProviderKind::AssetCommand; }))
                 names.push_back(kAssetCommand);
             if (!route.provider.empty() && std::ranges::find(names, route.provider) == names.end())
                 names.push_back(route.provider);
@@ -209,17 +206,15 @@ void Editor::settings_assets_page(SettingsForm& form, bool footer) {
                 const ai::ProviderStatus* st = status_of(name);
                 DropOption option;
                 option.key = name;
-                option.name = st && !st->available
-                                  ? Text("editor.settings.assets.notSetUp"_k, Json{{"0", name}})
-                                  : text(name);
+                option.name =
+                    st && !st->available ? Text("editor.settings.assets.notSetUp"_k, Json{{"0", name}}) : text(name);
                 option.tooltip = st ? text(st->detail + (st->available ? "" : "\n" + st->hint))
                                     : Text("editor.settings.assets.commandTip"_k);
                 options.push_back(std::move(option));
             }
             std::string provider = route.provider.empty() ? std::string("none") : route.provider;
             if (drop(form, "provider", "aiset:provider:" + kname,
-                     Text("editor.settings.assets.providerOf"_k, Json{{"0", shown}}),
-                     options, provider, 170.0f)) {
+                     Text("editor.settings.assets.providerOf"_k, Json{{"0", shown}}), options, provider, 170.0f)) {
                 // Another provider: its default model, no voice of the old one.
                 route = {provider == "none" ? std::string() : provider, "", ""};
             }
@@ -227,7 +222,7 @@ void Editor::settings_assets_page(SettingsForm& form, bool footer) {
             const ai::ProviderConfig prov = none ? ai::ProviderConfig{} : provider_of(cfg, route.provider);
             const std::string defModel = none ? std::string() : ai::asset_default_model(prov, kind);
             field(form, "model", "aiset:model:" + kname, "editor.settings.assets.model"_k,
-                  none              ? Text("editor.settings.assets.model"_k)
+                  none               ? Text("editor.settings.assets.model"_k)
                   : defModel.empty() ? Text("editor.settings.assets.providerDefault"_k)
                                      : text(defModel),
                   route.model, 170.0f, "editor.settings.assets.modelTip"_k, {}, !none);
@@ -247,8 +242,7 @@ void Editor::settings_assets_page(SettingsForm& form, bool footer) {
                 const ai::ProviderConfig now = provider_of(cfg, route.provider);
                 if (now.kind == ai::ProviderKind::AssetCommand) {
                     const auto cmd = d.command.find(route.provider);
-                    const std::string program =
-                        cmd == d.command.end() ? std::string() : std::string(trim(cmd->second));
+                    const std::string program = cmd == d.command.end() ? std::string() : std::string(trim(cmd->second));
                     panel_note(ui, "state",
                                program.empty() ? Text("editor.settings.assets.setProgram"_k)
                                                : Text("editor.settings.assets.runs"_k, Json{{"0", program}}),
@@ -257,9 +251,8 @@ void Editor::settings_assets_page(SettingsForm& form, bool footer) {
                     panel_note(ui, "state", "editor.settings.assets.keyTyped"_k, false, true, true);
                 } else if (st) {
                     panel_note(ui, "state",
-                               st->available
-                                   ? Text("editor.settings.assets.ready"_k, Json{{"0", st->detail}})
-                                   : text(st->detail + (st->hint.empty() ? "" : " " + st->hint)),
+                               st->available ? Text("editor.settings.assets.ready"_k, Json{{"0", st->detail}})
+                                             : text(st->detail + (st->hint.empty() ? "" : " " + st->hint)),
                                false, true, true);
                 }
             }
@@ -386,9 +379,8 @@ void Editor::settings_assets_page(SettingsForm& form, bool footer) {
             std::vector<ai::AssetSite>& sites = d.sources.list(c);
             ui.open(cat, stack());
             panel_note(ui, "title",
-                       Text("editor.settings.assets.category"_k,
-                            Json{{"0", std::string(ai::site_category_title(c))},
-                                 {"1", static_cast<i64>(sites.size())}}),
+                       Text("editor.settings.assets.category"_k, Json{{"0", std::string(ai::site_category_title(c))},
+                                                                      {"1", static_cast<i64>(sites.size())}}),
                        false, true);
             if (source_line(form, "from", "aiset:reset:" + cat, res, "/assetSources/" + cat, locked))
                 resetSources = "/assetSources/" + cat;
@@ -413,8 +405,8 @@ void Editor::settings_assets_page(SettingsForm& form, bool footer) {
             std::string& newNote = d.newNote[static_cast<int>(c)];
             ui.open("add", line());
             TextFieldProps props;
-            props.name = Text("editor.settings.assets.newAddress"_k,
-                              Json{{"0", std::string(ai::site_category_title(c))}});
+            props.name =
+                Text("editor.settings.assets.newAddress"_k, Json{{"0", std::string(ai::site_category_title(c))}});
             props.placeholder = "editor.settings.assets.addSite"_k;
             props.value = newUrl;
             props.layout.width = 230.0f;
@@ -423,8 +415,8 @@ void Editor::settings_assets_page(SettingsForm& form, bool footer) {
             if (typed.changed || typed.committed) newUrl = typed.value;
             field(form, "note", "aiset:newnote:" + cat, "editor.settings.assets.note"_k,
                   "editor.settings.assets.note"_k, newNote, 200.0f);
-            const bool add = press(form, "button", "aiset:add:" + cat, "editor.settings.assets.add"_k) ||
-                             typed.submitted;
+            const bool add =
+                press(form, "button", "aiset:add:" + cat, "editor.settings.assets.add"_k) || typed.submitted;
             ui.close();
             if (add && !trim(newUrl).empty()) {
                 if (ai::asset_site_host(newUrl).empty()) {
@@ -486,6 +478,7 @@ void Editor::settings_assets_page(SettingsForm& form, bool footer) {
             const ai::AiConfig now = ai_window_config();  // this row only: the others keep their unsaved edits
             const auto back = now.assets.find(resetKind);
             d.routes[resetKind] = back == now.assets.end() ? ai::AssetRoute{} : back->second;
+            d.base.assets[resetKind] = d.routes[resetKind];  // what the file says now: nothing here is unsaved
         }
         ui.invalidate();
     }
@@ -495,11 +488,11 @@ void Editor::settings_assets_page(SettingsForm& form, bool footer) {
         } else {
             const ai::AiConfig now = ai_window_config();  // this row only
             if (resetSources == "/assetSources/onlyListed") {
-                d.sources.onlyListed = now.assetSources.onlyListed;
+                d.sources.onlyListed = d.base.assetSources.onlyListed = now.assetSources.onlyListed;
             } else {
                 for (ai::SiteCategory c : ai::kSiteCategories) {
                     if (resetSources == std::string("/assetSources/") + ai::site_category_key(c))
-                        d.sources.list(c) = now.assetSources.list(c);
+                        d.sources.list(c) = d.base.assetSources.list(c) = now.assetSources.list(c);
                 }
             }
         }

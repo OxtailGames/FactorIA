@@ -189,7 +189,7 @@ const std::vector<DocManifestEntry>& manifest() {
          aud({kUser})},
         {"ai-providers-config", "AI providers: the config file, roles and reviews.", aud({kUser})},
         {"ai-providers-agent",
-         "AI providers: how the built-in agent behaves, asset providers, permission mode, the AI settings window.",
+         "AI providers: how the built-in agent behaves, asset providers, permission mode, the AI pages of Settings.",
          aud({kUser})},
         {"ai-providers-extensions", "AI providers: external MCP tools, token savers, the retrospective and extensions.",
          aud({kUser})},

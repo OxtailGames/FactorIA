@@ -150,8 +150,8 @@ void Editor::look_at_ai_extensions() {
     }
     const FilesDue timer = in_view() ? files_look(time_ - d.extAt, false, false, 1.0) : FilesDue{};
     if (timer.wakeIn >= 0.0) wake_in(timer.wakeIn, "extensions");
-    const bool stale = x.statusAt < 0 || d.extRevision != files_revision() ||
-                       (d.extHave && d.extSeen.project != projectDir_);
+    const bool stale =
+        x.statusAt < 0 || d.extRevision != files_revision() || (d.extHave && d.extSeen.project != projectDir_);
     if ((!stale && !timer.due) || d.extLook.running()) return;
     d.extAt = time_;
     d.extRevision = files_revision();
@@ -172,9 +172,9 @@ void Editor::look_at_ai_extensions() {
             // A file may have changed since the draft read it (an AI edited it): the trust is for the bytes read.
             const ai::ProjectExtensions disk = ai::load_project_extensions(ctx.projectDir);
             const ai::ClaudeProjectSettings claude = ai::load_claude_project_settings(ctx.projectDir);
-            out.trusted = trusted && disk.hash == projectHash && claude.hash == claudeHash &&
-                          ai::project_extensions_trusted(ctx.trustPath, ctx.projectDir, disk.hash, nullptr, false,
-                                                         claude.hash);
+            out.trusted =
+                trusted && disk.hash == projectHash && claude.hash == claudeHash &&
+                ai::project_extensions_trusted(ctx.trustPath, ctx.projectDir, disk.hash, nullptr, false, claude.hash);
         }
         for (const auto* list : {&user, &project}) {
             for (const ai::Extension& e : *list)
@@ -189,10 +189,9 @@ void Editor::look_at_ai_extensions() {
                 out.denied.push_back(ai::format_denied_tool(denied));
         return out;
     };
-    d.extLook.start_quiet("extensions", std::move(work), [had = d.extHave, seen = d.extSeen](
-                                                             const AiExtensionsLook& look) {
-        return !had || !same_look(look, seen);
-    });
+    d.extLook.start_quiet(
+        "extensions", std::move(work),
+        [had = d.extHave, seen = d.extSeen](const AiExtensionsLook& look) { return !had || !same_look(look, seen); });
 }
 
 bool Editor::ai_extensions_pending() const {
@@ -201,8 +200,7 @@ bool Editor::ai_extensions_pending() const {
     return x.savers != x.saversLoaded ||
            ai::extensions_to_json({x.user, x.inherit}, true) !=
                ai::extensions_to_json({x.userLoaded, x.inheritLoaded}, true) ||
-           ai::extensions_to_json({x.project, true}, false) !=
-               ai::extensions_to_json({x.projectLoaded, true}, false);
+           ai::extensions_to_json({x.project, true}, false) != ai::extensions_to_json({x.projectLoaded, true}, false);
 }
 
 // Writes the extensions and the savers to ai.json and the project's entries to its file. The person alone: what it
@@ -472,9 +470,8 @@ void Editor::settings_extensions_page(SettingsForm& form, bool footer) {
                     [&](const char* r, bool on) {
                         std::vector<std::string> next;
                         for (const char* all : ai::kAllRoles) {
-                            const bool wanted = std::string_view(all) == r
-                                                    ? on
-                                                    : std::ranges::find(now, std::string(all)) != now.end();
+                            const bool wanted =
+                                std::string_view(all) == r ? on : std::ranges::find(now, std::string(all)) != now.end();
                             if (wanted) next.push_back(all);
                         }
                         const std::set<std::string> have_(next.begin(), next.end()),
@@ -505,8 +502,7 @@ void Editor::settings_extensions_page(SettingsForm& form, bool footer) {
               text(x.addKind == 2 ? "superpowers@claude-plugins-official" : "~/my-plugins/notes"), x.addPath, 0.0f,
               x.addKind == 2 ? Text("editor.settings.extensions.installedTip"_k)
                              : Text("editor.settings.extensions.pathTip"_k));
-        if (x.addKind != 2 &&
-            press(form, "browse", "aiset:ext:browse", "editor.settings.extensions.browse"_k))
+        if (x.addKind != 2 && press(form, "browse", "aiset:ext:browse", "editor.settings.extensions.browse"_k))
             x.browse = true;  // the system's dialog opens after the build
         ui.close();
         ui.open("second", line());
@@ -550,19 +546,18 @@ void Editor::settings_extensions_page(SettingsForm& form, bool footer) {
             form.mark("aiset:ext:hooks-text", "text");
             if (typed.changed || typed.committed) x.hooksText = typed.value;
             ui.open("row", line());
-            field(form, "name", "aiset:ext:hooks-name", "editor.settings.extensions.name"_k, text("hooks"),
-                  x.hooksName, 180.0f);
+            field(form, "name", "aiset:ext:hooks-name", "editor.settings.extensions.name"_k, text("hooks"), x.hooksName,
+                  180.0f);
             check(form, "project", "aiset:ext:hooks-project", "editor.settings.extensions.onlyProject"_k,
                   x.addToProject, {}, !projectDir_.empty(), "editor.settings.banner.noProject"_k);
-            const bool import = press(form, "import", "aiset:ext:hooks-import",
-                                      "editor.settings.extensions.importHooks"_k);
+            const bool import =
+                press(form, "import", "aiset:ext:hooks-import", "editor.settings.extensions.importHooks"_k);
             ui.close();
             if (import) {
                 import_ai_hooks();
                 changed();
             }
-            if (!x.hooksMessage.empty())
-                panel_note(ui, "message", text(x.hooksMessage), x.hooksFailed, true, false);
+            if (!x.hooksMessage.empty()) panel_note(ui, "message", text(x.hooksMessage), x.hooksFailed, true, false);
         }
         if (!have) {
             panel_note(ui, "looking", "editor.settings.extensions.looking"_k, false, false, true);
@@ -613,11 +608,10 @@ void Editor::settings_extensions_page(SettingsForm& form, bool footer) {
         for (const Json& r : runs) failed += flag_of(r, "failed", false) ? 1 : 0;
         ui.open("runs", line());
         panel_note(ui, "count",
-                   Text("editor.settings.extensions.runs"_k,
-                        Json{{"0", static_cast<i64>(runs.size())}, {"1", failed}}),
+                   Text("editor.settings.extensions.runs"_k, Json{{"0", static_cast<i64>(runs.size())}, {"1", failed}}),
                    failed > 0, false, false);
-        if (press(form, "clear", "aiset:ext:hooks-clear", "editor.settings.extensions.clearRuns"_k, {},
-                  !runs.empty(), "editor.settings.extensions.noRuns"_k)) {
+        if (press(form, "clear", "aiset:ext:hooks-clear", "editor.settings.extensions.clearRuns"_k, {}, !runs.empty(),
+                  "editor.settings.extensions.noRuns"_k)) {
             ai::clear_recent_hook_runs();
             changed();
         }
@@ -702,8 +696,7 @@ void Editor::settings_extensions_page(SettingsForm& form, bool footer) {
                 ui.close();
             } else {
                 panel_note(ui, "asks",
-                           Text("editor.settings.extensions.asks"_k,
-                                Json{{"0", programs}, {"1", claudeRuns ? 1 : 0}}),
+                           Text("editor.settings.extensions.asks"_k, Json{{"0", programs}, {"1", claudeRuns ? 1 : 0}}),
                            false, true, false);
                 ui.open("row", line());
                 if (press(form, "review", "aiset:ext:review",
@@ -773,8 +766,8 @@ void Editor::add_ai_extension() {
     const bool project = x.addToProject && !projectDir_.empty();
     std::string path = raw;
     if (raw.empty()) {
-        x.addError = x.addKind == 2 ? "Type the plugin as name@marketplace."
-                                    : "Choose a folder (Browse...) or type its path.";
+        x.addError =
+            x.addKind == 2 ? "Type the plugin as name@marketplace." : "Choose a folder (Browse...) or type its path.";
         return;
     }
     if (x.addKind != 2) {
@@ -850,8 +843,8 @@ void Editor::import_ai_hooks() {
     e.name = name;
     e.source = project ? "project" : "user";
     e.hooks = *hooks;
-    const auto same = std::ranges::find_if(
-        list, [&](const ai::Extension& o) { return o.kind == e.kind && o.name == e.name; });
+    const auto same =
+        std::ranges::find_if(list, [&](const ai::Extension& o) { return o.kind == e.kind && o.name == e.name; });
     if (same != list.end()) {
         e.roles = same->roles;
         *same = e;

@@ -10,7 +10,7 @@ AI calls their tools when it sees fit, next to the engine's own tools. FactorIA 
 is an address (or a program) plus the key it wants, so Scenario is one entry among whatever you add.
 
 The shape is the one Claude Code's `.mcp.json` uses, so the JSON a service's documentation gives for Claude Code can be pasted
-(**Paste JSON...** in Settings > Tool servers, [below](AI_PROVIDERS_AGENT.md#the-ai-settings-window)):
+(**Paste JSON...** in Settings > Tool servers, [below](AI_PROVIDERS_AGENT.md#the-ai-pages-of-settings)):
 
 ```json
 {
@@ -103,7 +103,7 @@ called and nothing is spent).
 ## Token savers
 
 Savers of FactorIA's own loop, for the providers that use it (the API providers; Claude Code and Codex run their own
-loops and ignore them). Each has a switch in **AI settings > Extensions > Token savers** and in the `savers` section of `ai.json`
+loops and ignore them). Each has a switch in **Settings > AI > Token savers** and in the `savers` section of `ai.json`
 (the first three on by default, the [retrospective](#retrospective) off; Save writes only what differs from the default, and every
 other key stays):
 
@@ -354,7 +354,7 @@ defaults, the commands (`skills.list`, `skills.read`, `skills.new`) and the form
 
 A plugin or a hook runs a program with your permissions, and the project's `.factoria/extensions.json` can come from anyone (a
 downloaded project, a teammate, the AI itself). So a project's **plugins and hooks load only after you trust the project once**: in the
-editor, **AI > AI Settings... > Extensions > This project**, read what would run and press **Trust this project**. The trust is kept
+editor, **Settings > AI > Extensions > This project**, read what would run and press **Trust this project**. The trust is kept
 per project path and per hash of the project's files in `ai-trust.json` next to your `ai.json` (readable only by you) and ends as soon as
 one of them changes, so an edit by anyone shows up as "not trusted" again until you look at it. No command or tool can grant the trust:
 an AI cannot trust what it has just written. Until then the run lists each skipped entry with the reason and where to trust it; the

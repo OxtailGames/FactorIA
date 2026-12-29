@@ -141,7 +141,6 @@ void Editor::release_held_textures() {
 
 void Editor::open_settings(std::string_view page) {
     settings_dock().window.show(page);
-    aiSettingsAside_ = showAiSettings_;
     showExport_ = false;  // a floating window: it would lie on top of the panel it sent the user to
     open_panel("settings");
     wake_in(0.0, "panels");

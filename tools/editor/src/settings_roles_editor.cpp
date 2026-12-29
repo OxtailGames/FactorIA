@@ -136,8 +136,7 @@ void Editor::settings_ai_banner(SettingsForm& form) {
         } else if (r.applied) {
             const auto set = std::ranges::count_if(
                 r.sources, [](const auto& kv) { return kv.second == ai::SettingSource::Project; });
-            form.note("set",
-                      Text("editor.settings.banner.set"_k, Json{{"count", static_cast<i64>(set)}, {"0", file}}));
+            form.note("set", Text("editor.settings.banner.set"_k, Json{{"count", static_cast<i64>(set)}, {"0", file}}));
         } else if (!r.fileExists) {
             form.note("none", Text("editor.settings.banner.noFile"_k, Json{{"0", file}}));
         }
@@ -168,16 +167,16 @@ void Editor::settings_ai_banner(SettingsForm& form) {
 
     if (act == Act::None) return;
     switch (act) {
-    case Act::Accept: ai_project_accept(); break;
-    case Act::Ignore: aiProj_.ignoredHash = pendingHash; break;
-    case Act::Review: aiProj_.ignoredHash.clear(); break;
-    case Act::Delete: aiProj_.deleteAsk = true; break;
-    case Act::DeleteOk:
-        aiProj_.deleteAsk = false;
-        ai_project_delete_file();
-        break;
-    case Act::DeleteCancel: aiProj_.deleteAsk = false; break;
-    case Act::None: break;
+        case Act::Accept: ai_project_accept(); break;
+        case Act::Ignore: aiProj_.ignoredHash = pendingHash; break;
+        case Act::Review: aiProj_.ignoredHash.clear(); break;
+        case Act::Delete: aiProj_.deleteAsk = true; break;
+        case Act::DeleteOk:
+            aiProj_.deleteAsk = false;
+            ai_project_delete_file();
+            break;
+        case Act::DeleteCancel: aiProj_.deleteAsk = false; break;
+        case Act::None: break;
     }
     ui.invalidate();
 }
@@ -438,8 +437,7 @@ void Editor::settings_roles_page(SettingsForm& form, bool footer) {
                 if (rstatus != status.end() && !rstatus->available) {
                     // Nothing to pick from: say why (the role keeps its model for when the provider is set up).
                     std::string none = "none";
-                    const std::vector<DropOption> nothing = {
-                        {"none", "editor.settings.roles.notAvailable"_k}};
+                    const std::vector<DropOption> nothing = {{"none", "editor.settings.roles.notAvailable"_k}};
                     drop(form, "model", modelMark, modelName, nothing, none, 220.0f, {}, false,
                          text(rstatus->detail + "\n" + rstatus->hint));
                 } else if ((listOk || !fallback.empty()) && !aiRolesTyping_.contains(role)) {
@@ -447,8 +445,8 @@ void Editor::settings_roles_page(SettingsForm& form, bool footer) {
                     const auto def = std::ranges::find(list, "default", &ai::ModelInfo::id);
                     std::vector<DropOption> options;
                     DropOption first{"default", "editor.settings.roles.default"_k};
-                    first.tooltip = def == list.end() ? Text("editor.settings.roles.defaultTip"_k)
-                                                      : text(model_tip(*def));
+                    first.tooltip =
+                        def == list.end() ? Text("editor.settings.roles.defaultTip"_k) : text(model_tip(*def));
                     options.push_back(std::move(first));
                     for (const ai::ModelInfo& m : list) {
                         if (m.id == "default") continue;  // the option above is the same choice
@@ -463,9 +461,8 @@ void Editor::settings_roles_page(SettingsForm& form, bool footer) {
                     options.push_back({"+other", "editor.settings.roles.other"_k});
                     std::string model = r.model.empty() ? std::string("default") : r.model;
                     if (drop(form, "model", modelMark, modelName, options, model, 220.0f,
-                             listOk ? Text()
-                                    : Text("editor.settings.roles.noList"_k, Json{{"0", listError}}),
-                             used, offWhy)) {
+                             listOk ? Text() : Text("editor.settings.roles.noList"_k, Json{{"0", listError}}), used,
+                             offWhy)) {
                         if (model == "+other")
                             aiRolesTyping_.insert(role);
                         else
@@ -476,9 +473,8 @@ void Editor::settings_roles_page(SettingsForm& form, bool footer) {
                     props.name = modelName;
                     props.placeholder = "editor.settings.roles.default"_k;
                     props.value = r.model;
-                    props.tooltip = listError.empty()
-                                        ? Text("editor.settings.roles.typeTip"_k)
-                                        : Text("editor.settings.roles.noList"_k, Json{{"0", listError}});
+                    props.tooltip = listError.empty() ? Text("editor.settings.roles.typeTip"_k)
+                                                      : Text("editor.settings.roles.noList"_k, Json{{"0", listError}});
                     props.enabled = used;
                     props.reason = offWhy;
                     props.layout.width = 220.0f;
@@ -494,8 +490,8 @@ void Editor::settings_roles_page(SettingsForm& form, bool footer) {
 
                 std::vector<DropOption> efforts;
                 for (const char* e : kEfforts)
-                    efforts.push_back({*e ? e : "default",
-                                       *e ? text(e) : Text("editor.settings.roles.defaultEffort"_k)});
+                    efforts.push_back(
+                        {*e ? e : "default", *e ? text(e) : Text("editor.settings.roles.defaultEffort"_k)});
                 std::string effort = r.effort.empty() ? std::string("default") : r.effort;
                 if (std::ranges::none_of(efforts, [&](const DropOption& o) { return o.key == effort; }))
                     efforts.push_back({effort, text(effort)});
@@ -525,9 +521,8 @@ void Editor::settings_roles_page(SettingsForm& form, bool footer) {
                                        res->overrides["roles"].is_object() && res->overrides["roles"].contains(name);
                     ui.open("from", line());
                     panel_note(ui, "source",
-                               Text(source == ai::SettingSource::Project && !named
-                                        ? "editor.settings.roles.follows"_k
-                                        : "editor.settings.roles.from"_k,
+                               Text(source == ai::SettingSource::Project && !named ? "editor.settings.roles.follows"_k
+                                                                                   : "editor.settings.roles.from"_k,
                                     Json{{"0", std::string(ai_source_label(source))}}),
                                false, false, true);
                     if (source == ai::SettingSource::Project && named) {
@@ -548,8 +543,12 @@ void Editor::settings_roles_page(SettingsForm& form, bool footer) {
     if (auto done = ai_project_reset("/roles/" + resetRole); !done) {
         notify(done.error().to_string(), 2);
     } else {
-        aiRolesEdit_[resetRole] = ai_window_config().role(resetRole);  // this row only: the others keep their edits
+        // This row only: it counts as untouched, so the rows start again from the files (the roles that follow this one
+        // too) and only what the person changed in the others stays.
+        if (aiRolesBase_) aiRolesEdit_[resetRole] = aiRolesBase_->role(resetRole);
         aiRolesTyping_.erase(resetRole);
+        aiRolesKeepEdits_ = true;
+        aiRolesOpen_ = true;
     }
     ui.invalidate();
 }

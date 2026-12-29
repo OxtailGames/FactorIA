@@ -195,7 +195,7 @@ ExtensionItem resolve_extension(const Extension& e, const ExtensionContext& ctx,
         it.trusted = false;
         it.problem =
             "it comes from this project's " + std::string(kProjectExtensionsFile) + ", which you have not trusted";
-        it.fix = "Open the editor's AI settings > Extensions, read what the project would run and choose Trust this "
+        it.fix = "Open the editor's Settings > AI > Extensions, read what the project would run and choose Trust this "
                  "project. "
                  "The trust is dropped whenever the file changes.";
     }
@@ -406,7 +406,7 @@ std::string untrusted_settings_message(const std::vector<std::string>& described
            "commands, env "
            "variables and allowed tools did not apply, and neither did the rest of those files (their deny rules and "
            "other settings). "
-           "To load them, read them in the editor (AI settings > Extensions > This project) and "
+           "To load them, read them in the editor (Settings > AI > Extensions) and "
            "choose Trust this project; the trust ends when either file changes.";
 }
 
@@ -614,7 +614,7 @@ Json extensions_report(const AiConfig& cfg, const ExtensionContext& ctx, std::st
             cs["loadedByClaudeCode"] = projectTrusted;
             if (!projectTrusted) {
                 cs["message"] = untrusted_settings_message(state.claude.describe());
-                cs["fix"] = "In the editor: AI settings > Extensions > This project > Trust this project (no command "
+                cs["fix"] = "In the editor: Settings > AI > Extensions > Trust this project (no command "
                             "can grant it).";
             }
         }
@@ -684,8 +684,9 @@ Json extensions_report(const AiConfig& cfg, const ExtensionContext& ctx, std::st
                    "use skills (one line each in the system prompt, read with skills.read) and hooks (FactorIA's own "
                    "loop, docs/HOOKS.md), not plugins.";
     if (!anyEntry)
-        out["hint"] = "No extensions yet. Add them in the editor (AI settings > Extensions) or under \"extensions\" in "
-                      "ai.json; see docs/AI_PROVIDERS.md, \"Extensions\".";
+        out["hint"] =
+            "No extensions yet. Add them in the editor (Settings > AI > Extensions) or under \"extensions\" in "
+            "ai.json; see docs/AI_PROVIDERS.md, \"Extensions\".";
     return out;
 }
 
