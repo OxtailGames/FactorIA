@@ -842,8 +842,8 @@ void ProjectWindows::declare(const std::string& id) {
                  toolui::Text::localized(Json{{"en", w.path + " is not there. The window comes back with the file."},
                                               {"es", "No está " + w.path + ". La ventana vuelve con el archivo."}}));
     } else if (off("windows/" + w.id)) {
-        sentence("off", toolui::Text::localized(Json{{"en", w.path + " is turned off."},
-                                                     {"es", w.path + " está apagada."}}));
+        sentence("off",
+                 toolui::Text::localized(Json{{"en", w.path + " is turned off."}, {"es", w.path + " está apagada."}}));
         toolui::ButtonProps on;
         on.name = words("Turn on", "Encender");
         if (toolui::button(ui, "turnOn", on).clicked) set_off("windows/" + w.id, false);

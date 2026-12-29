@@ -48,8 +48,10 @@ std::string action(const std::string& title, const std::string& where) {
 }
 
 std::string drawing(const std::string& title, const std::string& word) {
-    return "export default { title: \"" + title + "\", for: \"Light\", draw(ctx) { return [{ kind: \"text\", of: "
-           "ctx.ids[0], at: [0, 0, 0], text: \"" + word + "\" }]; } };\n";
+    return "export default { title: \"" + title +
+           "\", for: \"Light\", draw(ctx) { return [{ kind: \"text\", of: "
+           "ctx.ids[0], at: [0, 0, 0], text: \"" +
+           word + "\" }]; } };\n";
 }
 
 std::string quests(const std::string& word) {
@@ -160,9 +162,7 @@ struct Rig {
         const auto& nodes = ed->settings_dock().window.nodes();
         return std::any_of(nodes.begin(), nodes.end(), [&](const auto& n) { return n.first == mark; });
     }
-    std::vector<toolui::menus::Item> offered() {
-        return host().action_items("hierarchy", host().selection_target());
-    }
+    std::vector<toolui::menus::Item> offered() { return host().action_items("hierarchy", host().selection_target()); }
     // The atName of each entry offered in the Hierarchy's menu, in order.
     std::string entries() {
         std::string out;

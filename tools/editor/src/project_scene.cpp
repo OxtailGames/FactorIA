@@ -304,10 +304,10 @@ void ProjectScene::tell(const ProjectWindows::File& file, ProjectWindows::Window
                  {"falloff", rounded(b.falloff)},
                  {"spacing", rounded(b.spacing)}};
     }
-    Json body = {{"component", component},    {"values", std::move(values)},     {"mixed", std::move(mixed)},
-                 {"ids", std::move(ids)},     {"entities", std::move(entities)}, {"schema", std::move(schema)},
-                 {"brush", std::move(brush)}, {"flat", editor_.view_is_flat()},
-                 {"playing", editor_.play_ != PlayState::Edit}};
+    Json body = {
+        {"component", component},    {"values", std::move(values)},     {"mixed", std::move(mixed)},
+        {"ids", std::move(ids)},     {"entities", std::move(entities)}, {"schema", std::move(schema)},
+        {"brush", std::move(brush)}, {"flat", editor_.view_is_flat()},  {"playing", editor_.play_ != PlayState::Edit}};
     if (live.context) {
         Json was = *live.context;
         was.erase("seq");

@@ -422,16 +422,16 @@ private:
     std::vector<std::string> kinds_;                       // the ids of the kinds of file added
     std::string kindsKey_;                                 // of what they say
     std::uint64_t tabIds_ = 0;
-    std::map<std::string, std::string> kindProblems_;  // of an editor whose ending is taken, by File::id
+    std::map<std::string, std::string> kindProblems_;          // of an editor whose ending is taken, by File::id
     std::map<std::string, std::vector<std::string>> claimed_;  // the endings each editor opens, by File::id
     std::vector<std::pair<std::string, std::string>> reopen_;  // {tab, editor}: another editor was chosen for it
-    std::vector<std::string> closing_;                 // tabs that go at the next frame
-    std::string askClose_;                             // the tab whose close is being asked, "": none
-    std::set<std::string, std::less<>> unsaved_;       // the files with changes
+    std::vector<std::string> closing_;                         // tabs that go at the next frame
+    std::string askClose_;                                     // the tab whose close is being asked, "": none
+    std::set<std::string, std::less<>> unsaved_;               // the files with changes
     std::uint64_t unsavedRevision_ = 1;
-    std::map<std::string, std::string> chosen_;            // editor.chosenExtensions, "group/key" -> name
+    std::map<std::string, std::string> chosen_;  // editor.chosenExtensions, "group/key" -> name
     bool reconcile_ = false;
-    std::vector<std::string> reload_;  // the ids of Listed to run again
+    std::vector<std::string> reload_;                      // the ids of Listed to run again
     std::map<std::string, Offered, std::less<>> offered_;  // by `where`
     std::set<std::string> ask_;                            // actions that ran and ask for more than an agent gets
     std::uint64_t extensionsRevision_ = 0;                 // another one when a control or an action changed

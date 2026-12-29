@@ -153,8 +153,8 @@ std::vector<std::string> ProjectWindows::claimants(std::string_view group, std::
     std::vector<std::string> out;
     if (group == "editors") {
         for (const auto& [id, f] : editors_)
-            if (usable(f) && std::find(f.editor->endings.begin(), f.editor->endings.end(), key) !=
-                                 f.editor->endings.end())
+            if (usable(f) &&
+                std::find(f.editor->endings.begin(), f.editor->endings.end(), key) != f.editor->endings.end())
                 out.push_back(name_of(id));
         return out;
     }
@@ -214,8 +214,7 @@ std::vector<ProjectWindows::Listed> ProjectWindows::listed() const {
     }
     const auto resolve = [this](const Json& title, const std::string& otherwise) {
         if (title.is_string()) return title.get<std::string>();
-        if (title.is_object())
-            return std::string(editor_.shell_->strings().resolve(toolui::Text::localized(title)));
+        if (title.is_object()) return std::string(editor_.shell_->strings().resolve(toolui::Text::localized(title)));
         return otherwise;
     };
     const auto rights = [](const DeclaredCapabilities& declared) {
@@ -387,7 +386,8 @@ void register_editor_extensions_command(CommandRegistry& registry, Editor* edito
         "Returns {trusted, extensions: [{id, kind, file, title, for, state, problem?, rights}], conflicts: [{group, "
         "key, files, used, chosen}]}. kind: window, control (Inspector), action, drawing (scene), fileEditor. state: "
         "on, off (turned off by the person), failed (problem says why), untrusted, needsAllow (runs with what an agent "
-        "gets until the person allows it), replaced (another file answers what it is for). Two files for one thing: the "
+        "gets until the person allows it), replaced (another file answers what it is for). Two files for one thing: "
+        "the "
         "one factoria.json editor.chosenExtensions.<group>.<key> names is used, else the first by name; group is "
         "inspector, actions, scene or editors. Press Reload, Turn off and Use in Settings > Editor extensions with "
         "editor.ui.press. Example: editor.extensions {}.";
@@ -411,7 +411,7 @@ Json Editor::editor_extensions() {
                                : row.kind == SourceKind::Action  ? "action"
                                : row.kind == SourceKind::Scene   ? "drawing"
                                                                  : "fileEditor";
-            Json out = {{"id", row.id},       {"kind", kind},       {"file", row.path}, {"title", row.title},
+            Json out = {{"id", row.id},       {"kind", kind},       {"file", row.path},    {"title", row.title},
                         {"for", row.targets}, {"state", row.state}, {"rights", row.rights}};
             if (!row.problem.empty()) out["problem"] = row.problem;
             files.push_back(std::move(out));
@@ -420,9 +420,8 @@ Json Editor::editor_extensions() {
             conflicts.push_back(
                 {{"group", c.group}, {"key", c.key}, {"files", c.names}, {"used", c.used}, {"chosen", c.chosen}});
     }
-    return Json{{"trusted", host && host->verified()},
-                {"extensions", std::move(files)},
-                {"conflicts", std::move(conflicts)}};
+    return Json{
+        {"trusted", host && host->verified()}, {"extensions", std::move(files)}, {"conflicts", std::move(conflicts)}};
 }
 
 }  // namespace fa::editor

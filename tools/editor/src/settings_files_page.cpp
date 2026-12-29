@@ -74,7 +74,7 @@ void Editor::settings_editor_files_page(SettingsForm& form) {
             props.text = "editor.settings.editorfiles.none"_k;
         else
             props.text = toolui::Text::literal(std::to_string(files.size()) + (files.size() == 1 ? " file" : " files") +
-                                       " of tools/");
+                                               " of tools/");
         label(ui, "count", props);
     });
     form.mark("xfiles:list", "row:editorfiles.list");
@@ -86,7 +86,7 @@ void Editor::settings_editor_files_page(SettingsForm& form) {
         std::vector<std::string> names;
         for (const std::string& name : c.names) names.push_back(name + ".js");
         form.note("says", toolui::Text::literal("Two files for " + c.key + " (" + joined(names) + "): " + c.used +
-                                        ".js is used" + (c.chosen ? ", as chosen in factoria.json." : ".")));
+                                                ".js is used" + (c.chosen ? ", as chosen in factoria.json." : ".")));
         ui.row("choose", button_row());
         for (const std::string& name : c.names) {
             if (name == c.used) continue;

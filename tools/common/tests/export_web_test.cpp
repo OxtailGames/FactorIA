@@ -208,7 +208,6 @@ TEST_CASE("export web: gem-roller's page and pack hold no file of tools/") {
     REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().to_string()));
     CHECK(pack.value()->contains("data/main.course.json"));
     for (const std::string& file : pack.value()->list("", true)) CHECK_MESSAGE(!file.starts_with("tools/"), file);
-
 }
 
 TEST_CASE("export web: the zip has index.html at its root and the same files as the folder") {

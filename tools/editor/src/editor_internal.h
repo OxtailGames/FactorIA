@@ -1950,7 +1950,7 @@ public:
     void settings_trust_page(SettingsForm& form);
     void settings_editor_files_page(SettingsForm& form);  // settings_files_page.cpp
     Json editor_extensions();                             // what editor.extensions answers (project_list.cpp)
-    void settings_agents_page(SettingsForm& form);  // settings_ai_editor.cpp
+    void settings_agents_page(SettingsForm& form);        // settings_ai_editor.cpp
     // The "checking" note and the question of an opened project, over the editor; {name, node id} of their widgets.
     void declare_trust_question(std::vector<std::pair<std::string, std::string>>& nodes);
     void run_trust_act();  // after the build: what a button of either asked for

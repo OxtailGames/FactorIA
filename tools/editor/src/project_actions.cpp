@@ -145,11 +145,10 @@ std::vector<menus::Item> ProjectWindows::action_items(std::string_view where, co
         if (others == rivals.end()) continue;
         const std::string title = title_key(extensions_.find(id)->second);
         for (const std::string& other : others->second) {
-            menus::Item use = menus::action(
-                std::string(editor_.shell_->strings().resolve(toolui::Text::localized(
-                    Json{{"en", "Two called \"" + title + "\": use " + other + ".js"},
-                         {"es", "Dos se llaman «" + title + "»: usar " + other + ".js"}}))),
-                [this, title, other] { choose("actions", title, other); });
+            menus::Item use = menus::action(std::string(editor_.shell_->strings().resolve(toolui::Text::localized(
+                                                Json{{"en", "Two called \"" + title + "\": use " + other + ".js"},
+                                                     {"es", "Dos se llaman «" + title + "»: usar " + other + ".js"}}))),
+                                            [this, title, other] { choose("actions", title, other); });
             use.key = use.atName = "action-use:" + other;
             out.push_back(std::move(use));
         }

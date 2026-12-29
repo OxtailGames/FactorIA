@@ -85,9 +85,9 @@ public:
     struct Entry {
         std::string id, title;
         bool on = true;
-        bool asks = false;  // waits for Allow
-        std::string name;   // of its file, without .js
-        bool twin = false;  // another file has its title
+        bool asks = false;        // waits for Allow
+        std::string name;         // of its file, without .js
+        bool twin = false;        // another file has its title
         std::string usedInstead;  // the one that is drawn in its place, "": it is this one
     };
     std::vector<Entry> entries() const;

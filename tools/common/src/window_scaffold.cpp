@@ -356,7 +356,8 @@ std::string editor_ending(const Json& a, const std::string& name) {
                           return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
                       });
     if (!fine || ending == ".json" || ending == ".txt" || ending == ".md")
-        throw CommandError("invalid_argument", "ending: \"" + ending + "\" cannot be the ending of the files of an editor",
+        throw CommandError("invalid_argument",
+                           "ending: \"" + ending + "\" cannot be the ending of the files of an editor",
                            "A dot and lower case letters with a name before the extension, at most 32: "
                            "\".recipe.json\".");
     return ending;
@@ -398,7 +399,8 @@ Json write_new(const CommandRegistry& registry, const std::string& projectDir, c
         Json only;
         check_target(projectDir, target, only);
         if (!only.is_null())
-            throw CommandError("invalid_argument", "for: a scene file is for a component or a script, not for one field",
+            throw CommandError("invalid_argument",
+                               "for: a scene file is for a component or a script, not for one field",
                                "Name the component (\"Light\") or the script (\"scripts/enemy.js\").");
         text = replace_all(text, "{{FOR}}", quoted(target));
     } else if (kind.kind == Kind::Editor) {
@@ -427,7 +429,8 @@ Json write_new(const CommandRegistry& registry, const std::string& projectDir, c
     } else if (kind.kind == Kind::Scene) {
         if (!target.empty()) out["for"] = target;
         next.push_back(brush ? "In the editor its button is on the scene's toolbar: arm it and drag over the ground. "
-                               "Edit " + rel + " and save: it reloads."
+                               "Edit " +
+                                   rel + " and save: it reloads."
                              : "Select an entity with it in the editor: the scene view draws it. Edit " + rel +
                                    " and save: it reloads.");
     } else if (kind.kind == Kind::Editor) {
@@ -478,9 +481,8 @@ void register_scaffold_commands(CommandRegistry& registry, const std::string& pr
             properties["for"] = {{"type", "string"},
                                  {"description", "What it is for: a component or a script (\"scripts/enemy.js\"). "
                                                  "Default: Transform. Not with `brush`."}};
-            properties["brush"] = {{"type", "boolean"},
-                                   {"default", false},
-                                   {"description", "true = a brush instead of a drawing."}};
+            properties["brush"] = {
+                {"type", "boolean"}, {"default", false}, {"description", "true = a brush instead of a drawing."}};
         }
         if (kind.kind == Kind::Editor)
             properties["ending"] = {{"type", "string"},

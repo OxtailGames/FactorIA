@@ -96,8 +96,7 @@ void Editor::at_section_EZ(AtScript& at) {
         const Script* s = e.is_null() ? nullptr : world().get<Script>(e);
         const Json v = s && s->props.is_object() ? s->props.value("amplitude", Json()) : Json();
         Vec3 out{0.0f, 0.0f, 0.0f};
-        if (v.is_array() && v.size() == 3)
-            out = Vec3{v[0].get<float>(), v[1].get<float>(), v[2].get<float>()};
+        if (v.is_array() && v.size() == 3) out = Vec3{v[0].get<float>(), v[1].get<float>(), v[2].get<float>()};
         return out;
     };
     auto script_of = [this](const char* id) {
@@ -266,17 +265,18 @@ void Editor::at_section_EZ(AtScript& at) {
         atWatch_ = true;
         open_project(projectDir_);
     });
-    wait_until([this] {
-        if (!engine_ || !pendingOpen_.empty() || atReopenIn_ != 0 || !shell_) return false;
-        const std::shared_ptr<const FileKinds> kinds = file_kinds();
-        const FileKind* kind = kind_of_file(*kinds, "data/main.course.json");
-        return shell_->panels().find("window.course") != nullptr && kind && kind->open;
-    }, "the extensions to load again");
+    wait_until(
+        [this] {
+            if (!engine_ || !pendingOpen_.empty() || atReopenIn_ != 0 || !shell_) return false;
+            const std::shared_ptr<const FileKinds> kinds = file_kinds();
+            const FileKind* kind = kind_of_file(*kinds, "data/main.course.json");
+            return shell_->panels().find("window.course") != nullptr && kind && kind->open;
+        },
+        "the extensions to load again");
     step(4, [this] {
         showSettings_ = false;
         open_panel("window.course");
-        at_check(open_project_file("data/main.course.json",
-                                   file_type_of(*file_kinds(), "data/main.course.json")),
+        at_check(open_project_file("data/main.course.json", file_type_of(*file_kinds(), "data/main.course.json")),
                  "the course's editor opens again");
     });
     wait_until([shown] { return shown("/gemCountRow/gemCount"); }, "the editor of the course again");
