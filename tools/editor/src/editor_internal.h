@@ -559,7 +559,8 @@ public:
     Entity game_camera();
     EditorCamera view_camera_of_game(Renderer& r);
     bool view_bounds(const std::vector<Entity>& entities, bool points, DVec3& lo, DVec3& hi);
-    void view_camera_sync();  // before the engine draws: the renderer is given the view, or none
+    void view_camera_sync();
+    void view_camera_read_settings();  // before the engine draws: the renderer is given the view, or none
     void view_camera_follow_scene();
     // True: the camera has the mouse. `over`: the mouse is on the picture even while a text field has the focus.
     bool view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered, bool over);
@@ -620,7 +621,16 @@ public:
     std::array<bool*, kShellPanels> panel_flags();  // the show* flags, in the order of shell_panels()
     void build_shell();
     void save_shell();
-    void drop_shell();  // writes the layout file and lets go of the frame (before the painter goes)
+    void drop_shell();
+    // Settings with no project open, alone over the start screen (welcome_settings.cpp).
+    bool welcome_settings_open() const { return !engine_ && (showSettings_ || aiCloseAsk_); }
+    void build_welcome_shell();
+    void welcome_settings_step(int width, int height, float scale, float top);
+    void welcome_keys();
+    void open_welcome_settings();
+    void leave_welcome_settings();
+    bool welcomeBack_ = false,
+         welcomeAsk_ = false;  // writes the layout file and lets go of the frame (before the painter goes)
     void panel_closed(std::size_t panel);
     void declare_toolbar();
     ToolbarState toolbar_;         // the Panels button's list (frame_toolbar.h)

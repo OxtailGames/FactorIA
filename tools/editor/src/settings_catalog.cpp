@@ -1113,6 +1113,8 @@ void add_words(Json& words) {
     words["title"] = "Settings";
     words["search"] = "Search settings";
     words["pages"] = "Pages";
+    words["openFirst"] = "Open a project first.";
+    words["back"] = "Back to the start screen";
     words["results"] = "Settings found";
     words["noResults"] = "No setting has these words.";
     words["themeSystem"] = "As the system";

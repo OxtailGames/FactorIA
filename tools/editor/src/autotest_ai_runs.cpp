@@ -817,6 +817,32 @@ void Editor::at_section_U(AtScript& at) {
             step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name)); });
             step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name)); });
         };
+
+        // The start screen has Settings: alone in the window, a project's pages greyed, and Back to where it was.
+        const auto dir = std::make_shared<std::string>();
+        step(2, [this, dir] {
+            *dir = projectDir_;
+            close_project();
+            atReopenDir_ = *dir;
+            atReopenIn_ = 100000;  // the checks reopen it themselves
+        });
+        wait_until([this] { return !engine_ && at_visible("project:settings"); });
+        click_widget("project:settings");
+        wait_until([this] { return at_visible("aiset:tab:agents") && at_visible("welcome:back"); });
+        step(2, [this, &at] {
+            at_check(!engine_ && showSettings_ && !at_enabled("platform:tab:general") && at_enabled("aiset:tab:agents"),
+                     "with no project Settings opens alone, the project's pages greyed");
+            at.snap("welcome_settings");
+        });
+        click_widget("welcome:back");
+        wait_until([this] { return !shell_ && at_visible("project:settings"); });
+        step(1, [this] {
+            at_check(!showSettings_ && !shell_, "Back gives the start screen back");
+            atReopenIn_ = 1;
+        });
+        wait_until([this] { return engine_ && pendingOpen_.empty() && !pendingWelcome_ && atReopenIn_ == 0; });
+        step(4, [this, dir] { at_check(projectDir_ == *dir && shell_, "and the project opens again"); });
+
         step(2, [this] {
             playFullWindow_ = true;  // the autotest's setup turns it off
             atLayoutWidth_ = vpImageSize_.x * vpImageSize_.y;

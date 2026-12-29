@@ -282,6 +282,7 @@ void Shell::sync(std::span<bool* const> flags) {
 void Shell::begin(int width, int height, float scale, float top) {
     frame_ = toolui::DrawSize{width, height, scale > 0.0f ? scale : 1.0f};
     stage_ = false;
+    alone_ = kShellPanels;
     ui_.begin(frame_, theme_);
     if (top > 0.0f) {
         toolui::NodeDesc bar;
@@ -361,6 +362,30 @@ void Shell::declare_stage() {
     ui_.close();
 }
 
+void Shell::declare_alone(std::string_view id, const std::function<void()>& header) {
+    const std::size_t i = shell_panel_index(id);
+    if (i >= kShellPanels || !toolkitBodies_[i]) return;
+    alone_ = i;
+    toolui::NodeDesc page;
+    page.decor.skin = toolui::Skin::Panel;
+    page.layout.direction = toolui::Direction::Column;
+    page.layout.grow = 1.0f;
+    page.layout.minHeight = 0.0f;
+    ui_.open("alone", page);
+    if (header) header();
+    toolui::NodeDesc area;
+    area.kind = "panelBody";
+    area.name = toolui::Text(shell_panels()[i].key);
+    area.layout.grow = 1.0f;
+    area.layout.minWidth = area.layout.minHeight = 0.0f;
+    area.input.keepsKeyboard = bodyKeepsKeys_[i];
+    aloneArea_ = ui_.child_id("area");
+    ui_.open("area", area);
+    toolkitBodies_[i]();
+    ui_.close();
+    ui_.close();
+}
+
 void Shell::end(std::span<bool* const> flags) {
     ui_.end();
     if (!reveal_.empty()) {
@@ -380,7 +405,9 @@ void Shell::end(std::span<bool* const> flags) {
     for (std::size_t i = 0; i < kShellPanels; ++i) {
         Placed& at = placed_[i];
         const toolui::Node* body = nullptr;
-        if (stage_) {
+        if (alone_ < kShellPanels) {
+            if (i == alone_) body = ui_.find(aloneArea_);
+        } else if (stage_) {
             if (i == 0) body = ui_.find(kStage);
         } else if (layout().contains(shell_panels()[i].id)) {
             body = ui_.find(areaIds_[i]);

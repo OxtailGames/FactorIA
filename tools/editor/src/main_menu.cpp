@@ -30,8 +30,12 @@ menu::MainMenu Editor::build_main_menu(bool native) {
 
     // ---- File
     std::vector<Item> file;
-    file.push_back(menu::action("New Project...", [this] { showProjectDialog_ = true; }));
-    file.push_back(menu::action("Open Project...", [this] { showProjectDialog_ = true; }));
+    const auto projects = [this] {
+        leave_welcome_settings();
+        showProjectDialog_ = true;
+    };
+    file.push_back(menu::action("New Project...", projects));
+    file.push_back(menu::action("Open Project...", projects));
     file.push_back(menu::lazy_submenu(
         "Recent Projects",
         [this] {
@@ -122,7 +126,7 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     file.push_back(
         with(menu::action("Set Up This Computer...", [this] { open_setup_window(); }), "menu:setup",
              "Install what an export needs: the Android build tools, the players of other platforms, CMake, Xcode"));
-    Item interfaceItem = menu::action("Interface Settings...", [this] { open_interface_settings(); }, have);
+    Item interfaceItem = menu::action("Interface Settings...", [this] { open_interface_settings(); });
     if (!native) interfaceItem.shortcut = "Ctrl+,";  // on macOS the app menu's Settings... has Cmd+,
     file.push_back(with(std::move(interfaceItem), "menu:interface-settings",
                         "The editor itself: dark or light, the size of its text and buttons, names beside the icons, "
@@ -225,18 +229,16 @@ menu::MainMenu Editor::build_main_menu(bool native) {
 
     // ---- AI
     std::vector<Item> ai;
-    // Settings is a panel of a project's interface: the welcome screen has none.
-    ai.push_back(with(menu::action(
-                          "AI Settings...", [this] { open_settings("roles"); }, have),
-                      "menu:ai-settings",
+    ai.push_back(with(menu::action("AI Settings...", [this] { open_settings("roles"); }), "menu:ai-settings",
                       "The roles (which provider and model plays the orchestrator, worker, artist, critics...), which "
                       "service makes the\n"
                       "AI's images, sounds and 3D models (with its key), the websites it looks at for assets, its "
                       "extensions and tool servers"));
     const bool detected = aiDetected_.load();
-    Item roles = with(menu::action("Roles...", [this] { open_settings("roles"); }, have && detected), "menu:ai-roles");
-    roles.tooltipFn = [this, detected] {
-        if (!detected) return std::string("Reading ai.json...");
+    // The providers are looked for when a project opens; on the start screen the page does it.
+    Item roles = with(menu::action("Roles...", [this] { open_settings("roles"); }, !have || detected), "menu:ai-roles");
+    roles.tooltipFn = [this, detected, have] {
+        if (!detected && have) return std::string("Reading ai.json...");
         return std::string("Choose the provider and model of each role (Settings, AI > Roles). Takes effect with the "
                            "next message.\n") +
                ai_roles_summary();
@@ -327,12 +329,7 @@ void Editor::draw_main_menu() {
             NativeAppMenuSpec spec;
             spec.version = FA_ENGINE_VERSION;
             spec.build = build_fingerprint();
-            spec.openSettings = [this] {
-                if (shell_)
-                    open_interface_settings();
-                else
-                    notify("Settings opens with a project: open or create one first.", 1);
-            };
+            spec.openSettings = [this] { open_interface_settings(); };
             spec.quit = [] { sapp_request_quit(); };
             nativeMenu_ = make_native_menu(spec);
         }

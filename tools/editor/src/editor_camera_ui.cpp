@@ -305,20 +305,25 @@ void Editor::view_camera_follow_scene() {
         FA_WARN("editor", "ignored the saved viewport camera {}: {}", file, why);
 }
 
+// How this person's camera is moved, read once: the viewport and the Interface page ask for it.
+void Editor::view_camera_read_settings() {
+    ViewportCameraUi& v = viewCam_;
+    if (v.settingsRead) return;
+    v.settingsRead = true;
+    if (const std::string file = input_settings_file(); !autotest_ && !file.empty() && fs::exists(file))
+        if (const Result<std::string> text = fs::read_text(file); text.ok()) {
+            const Json json = parse_json_lenient(*text);
+            if (json.is_object() && json.contains("trackpad") && json["trackpad"].is_boolean())
+                v.trackpad = json["trackpad"].get<bool>();
+        }
+}
+
 // Before the engine draws the viewport's frame: the view it draws with, or none (the game's camera: always while playing).
 void Editor::view_camera_sync() {
     Renderer* r = engine_ ? engine_->renderer() : nullptr;
     if (!r) return;
     ViewportCameraUi& v = viewCam_;
-    if (!v.settingsRead) {
-        v.settingsRead = true;
-        if (const std::string file = input_settings_file(); !autotest_ && !file.empty() && fs::exists(file))
-            if (const Result<std::string> text = fs::read_text(file); text.ok()) {
-                const Json json = parse_json_lenient(*text);
-                if (json.is_object() && json.contains("trackpad") && json["trackpad"].is_boolean())
-                    v.trackpad = json["trackpad"].get<bool>();
-            }
-    }
+    view_camera_read_settings();
     if (play_ == PlayState::Edit) view_camera_follow_scene();
     if (play_ != PlayState::Edit || !v.free) {
         r->set_view(std::nullopt);

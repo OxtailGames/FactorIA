@@ -82,6 +82,7 @@ void Editor::declare_settings_panel() {
         d.agents = {};
     }
     d.wasOpen = true;
+    d.window.set_project(engine_ != nullptr);
     d.platformWasSeen = !d.platformPage.empty();
     d.platformPage.clear();
     d.window.declare(shell_->ui());
@@ -147,7 +148,9 @@ void Editor::open_settings(std::string_view page) {
 }
 
 void Editor::settings_interface_page(SettingsForm& form) {
+    view_camera_read_settings();
     InterfacePage page{interface_, viewCam_.trackpad};
+    page.project = engine_ != nullptr;
     page.settings.drawOnDemand = drawOnDemand_;
     page.settings.playFullWindow = playFullWindow_;
     declare_interface_page(form, page);

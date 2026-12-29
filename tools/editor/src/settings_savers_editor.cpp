@@ -67,7 +67,7 @@ void Editor::settings_savers_page(SettingsForm& form, bool footer) {
     Ui& ui = form.ui;
     AiSettingsDraft::ExtensionsDraft& x = aiSettings_.ext;
     // What this project's runs learned: read when the page is shown, after an answer and when a file changed.
-    if (x.saversAt < 0 || x.saversSeen != files_revision()) {
+    if (engine_ && (x.saversAt < 0 || x.saversSeen != files_revision())) {
         x.saversAt = 0;
         x.saversSeen = files_revision();
         x.saversReport = ai::savers_report(ai_window_config(), engine_->commands(), projectDir_);

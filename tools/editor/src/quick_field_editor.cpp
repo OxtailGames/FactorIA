@@ -18,6 +18,7 @@ std::vector<menus::Item> Editor::quick_actions() {
     const toolui::Strings& words = shell_->strings();
     const auto say = [&words](const toolui::Text& text) { return words.resolve(text); };
     std::vector<menus::Item> out = build_main_menu(false).items;
+    if (!engine_) return out;  // the start screen: there is no view and no toolbar
     out.push_back(menus::submenu(say("editor.view.button"_k), view_items()));
 
     // The toolbar's, which no menu has.
@@ -60,7 +61,7 @@ std::vector<QuickFixed> Editor::quick_fixed() {
     const toolui::Strings& words = shell_->strings();
     std::vector<QuickFixed> out;
     for (const toolui::PanelDef& def : shell_->panels().all()) {
-        if (def.perFile) continue;
+        if (def.perFile || (!engine_ && def.id != "settings")) continue;
         QuickFixed item;
         item.kind = QuickKind::Panel;
         item.key = def.id;
@@ -68,7 +69,9 @@ std::vector<QuickFixed> Editor::quick_fixed() {
         item.detail = words.resolve(def.detail);
         out.push_back(std::move(item));
     }
-    for (const ToolSectionEntry& tool : tool_section_entries()) {
+    const std::span<const ToolSectionEntry> sections =
+        engine_ ? std::span<const ToolSectionEntry>(tool_section_entries()) : std::span<const ToolSectionEntry>();
+    for (const ToolSectionEntry& tool : sections) {
         QuickFixed item;
         item.kind = QuickKind::Panel;
         item.key = tool.id;
@@ -100,14 +103,15 @@ std::vector<QuickFixed> Editor::quick_fixed() {
 QuickFieldHost Editor::quick_host() {
     QuickFieldHost host;
     host.fixed = [this] { return quick_fixed(); };
-    host.objectsKey = [this] {
+    host.objectsKey = [this]() -> std::uint64_t {
+        if (!engine_) return 0;
         std::uint64_t key = world().scene_generation();
         for (const std::uint64_t part : {world().revision(), std::uint64_t(world().entity_count())})
             key = key * 0x100000001b3ull ^ part;
         return key;
     };
     host.objects = [this] {
-        const std::vector<Entity> all = world().entities();
+        const std::vector<Entity> all = engine_ ? world().entities() : std::vector<Entity>();
         std::vector<std::uint64_t> ids;
         ids.reserve(all.size());
         for (const Entity e : all) ids.push_back(e.bits());

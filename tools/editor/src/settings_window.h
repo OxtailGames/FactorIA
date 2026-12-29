@@ -61,6 +61,11 @@ public:
     // Its page, scrolled to it, with its row lit for a moment and the keyboard on its control.
     void go_to(std::string_view row);
     const std::string& page() const { return page_; }
+    // With no project open its pages stay listed, greyed, and show why instead of their rows.
+    void set_project(bool open) { project_ = open; }
+    static bool needs_project(const SettingsPage& page) {
+        return page.group == SettingsArea::Project || page.id == "memory";
+    }
     const std::string& lit() const { return lit_; }
     const std::string& query() const { return query_; }
     bool narrow() const { return narrow_; }
@@ -97,7 +102,7 @@ private:
     std::string page_ = "general";
     std::string query_, lit_, reveal_, rootId_;
     double litUntil_ = 0.0;
-    bool litNew_ = false, narrow_ = false, reading_ = false;
+    bool litNew_ = false, narrow_ = false, reading_ = false, project_ = true;
     int revealTries_ = 0;
     std::uint64_t searchReset_ = 0;
     toolui::VectorModel results_;

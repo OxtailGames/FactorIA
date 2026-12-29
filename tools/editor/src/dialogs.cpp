@@ -278,6 +278,7 @@ void Editor::draw_project_dialog() {
     }
     if (forced) showProjectDialog_ = true;
     poll_examples_tab();
+    if (forced && welcome_settings_open()) return;  // Settings has the window until Back
     if (!dlgScanned_) {
         dlgScanned_ = true;
         scan_projects(detectedProjects_);
@@ -307,9 +308,13 @@ void Editor::draw_project_dialog() {
         if (!open) showProjectDialog_ = false;
         return;
     }
-    if (forced)
+    if (forced) {
         ImGui::TextWrapped("No project is open. Open an existing FactorIA project folder (it contains factoria.json) "
                            "or create a new one from a template.");
+        const bool settings = ImGui::Button("Settings...");
+        at_track("project:settings");
+        if (settings) open_welcome_settings();
+    }
     if (!dlgError_.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", dlgError_.c_str());
     bool projectsTab = false;
     const bool tabs = ImGui::BeginTabBar("##projtabs");

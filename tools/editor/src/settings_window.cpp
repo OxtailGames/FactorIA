@@ -47,7 +47,7 @@ void section_room(Ui& ui, std::string_view key) {
 }
 
 // An entry of the list of pages: a row of a list, its name at the left, amber while it is the page shown.
-bool page_entry(Ui& ui, std::string_view key, const Text& name, bool chosen) {
+bool page_entry(Ui& ui, std::string_view key, const Text& name, bool chosen, const Text& off) {
     const Response response = ui.response(ui.child_id(key));
     NodeDesc desc;
     desc.kind = "button";
@@ -56,6 +56,10 @@ bool page_entry(Ui& ui, std::string_view key, const Text& name, bool chosen) {
     desc.value = chosen;
     desc.selected = chosen;
     desc.input.click = desc.input.focus = desc.input.hover = true;
+    if (!off.empty()) {
+        desc.enabled = false;
+        desc.reason = off;
+    }
     desc.layout.direction = Direction::Row;
     desc.layout.align = Align::Center;
     desc.layout.height = ui.theme().size(Size::Control);
@@ -67,6 +71,7 @@ bool page_entry(Ui& ui, std::string_view key, const Text& name, bool chosen) {
     NodeDesc text;
     text.kind = "label";
     text.text = name;
+    text.enabled = off.empty();
     text.layout.shrink = 1.0f;
     text.layout.minWidth = 0.0f;
     ui.leaf("text", text);
@@ -203,6 +208,10 @@ void SettingsWindow::declare(Ui& ui) {
             option.key = page.id;
             option.name = page.title;
             option.group = group_title(page.group);
+            if (!project_ && needs_project(page)) {
+                option.enabled = false;
+                option.reason = "editor.settings.openFirst"_k;
+            }
             options.push_back(std::move(option));
         }
         DropDownProps props;
@@ -253,7 +262,8 @@ void SettingsWindow::declare_nav(Ui& ui) {
             label(ui, std::string("group:") + std::string(page.id), title);
         }
         const std::string key = std::string("page:") + std::string(page.id);
-        const bool pressed = page_entry(ui, key, page.title, page_ == page.id);
+        const Text off = !project_ && needs_project(page) ? Text("editor.settings.openFirst"_k) : Text();
+        const bool pressed = page_entry(ui, key, page.title, page_ == page.id, off);
         mark(page.alias, ui.child_id(key));
         if (pressed) {
             show(page.id);
@@ -314,6 +324,11 @@ void SettingsWindow::declare_page(Ui& ui) {
     title.text = page->title;
     heading(ui, "title", title);
     SettingsForm form(ui, *this);
+    if (!project_ && needs_project(*page)) {  // asked for by a search: nothing of it exists yet
+        form.note("openFirst", "editor.settings.openFirst"_k);
+        scroll_area_end(ui);
+        return;
+    }
     body(form);
     scroll_area_end(ui);
     if (!footer) return;

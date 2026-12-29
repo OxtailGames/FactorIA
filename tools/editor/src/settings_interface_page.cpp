@@ -46,10 +46,14 @@ void declare_interface_page(SettingsForm& form, InterfacePage& page) {
                 }
         }
     }
-    page.changed |= form.toggle("interface.names", "settings:names", s.buttonNames);
-    page.changed |= form.toggle("interface.motion", "set:user:motion", s.reduceMotion);
-    page.changed |= form.toggle("interface.playFull", "set:user:playFull", s.playFullWindow);
-    page.changed |= form.toggle("interface.onDemand", "set:user:onDemand", s.drawOnDemand);
+    const Text why = page.project ? Text() : Text("editor.settings.openFirst"_k);
+    const auto kept = [&](std::string_view row, const char* mark, bool& value) {
+        page.changed |= form.toggle(row, mark, value, page.project, why);
+    };
+    kept("interface.names", "settings:names", s.buttonNames);
+    kept("interface.motion", "set:user:motion", s.reduceMotion);
+    kept("interface.playFull", "set:user:playFull", s.playFullWindow);
+    kept("interface.onDemand", "set:user:onDemand", s.drawOnDemand);
     page.trackpadChanged |= form.toggle("interface.trackpad", "set:user:trackpad", page.trackpad);
 
     NumberFieldProps count;

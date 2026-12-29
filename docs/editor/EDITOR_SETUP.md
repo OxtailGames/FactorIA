@@ -115,8 +115,15 @@ group **Project** are General, Windows, macOS, Linux, Android, iOS ([Platform se
 ([Graphics settings page](EDITOR_PANELS_WORLD.md#graphics-settings-page)) and Project trust
 ([Project trust](#project-trust)); under **This computer**, Set up this computer
 ([Setting up this computer](#setting-up-this-computer)); under **Editor**, Interface
-([Interface settings](EDITOR_WINDOW.md#interface-settings)). The AI, memory and feedback settings are still windows of
-their own.
+([Interface settings](EDITOR_WINDOW.md#interface-settings)) and Feedback; under **AI**, the roles, assets, token
+savers, tool servers, extensions, agent permissions and memory pages ([the assistant](EDITOR_ASSISTANT.md)).
+
+With no project open, Settings opens over the start screen, alone in the window: its **Settings...** button, the menus
+that open a page, Ctrl+, (Cmd+,) and the field at the bottom (Ctrl+K or Cmd+K), which is at the top here. The pages of
+a project (the Project group and Memory) are listed greyed with "Open a project first", and so are the Interface rows a
+project's layout keeps (names beside icons, reduce motion, Play in the whole window, draw only when needed). **Back to
+the start screen** closes it; edits of the AI pages that are not saved are asked about first, and so is opening or
+closing a project while they are held.
 
 - **Search** finds a setting of any page, one never opened too, by its name, by what it does, by its key in the file
   that keeps it (`sharpness`, `versionCode`) or by the name of the window it used to be in. Choosing a result (Enter, or

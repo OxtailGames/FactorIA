@@ -33,13 +33,20 @@ struct SettingsRig {
     ImGuiContext* imgui = nullptr;
     std::shared_ptr<std::atomic<bool>> release = std::make_shared<std::atomic<bool>>(false);  // lets a download end
 
-    SettingsRig() {
+    // `welcome`: no project is open, and the window stands alone over the start screen.
+    explicit SettingsRig(bool welcome = false) {
         dir = stdfs::temp_directory_path() / ("fa_settings_editor_" + std::to_string(std::random_device{}()));
         stdfs::create_directories(dir / "scenes");
         write("factoria.json", R"({"format":"factoria.project/1","name":"S","id":"com.example.s",)"
                                R"("mainScene":"scenes/main.scene.json"})");
         write("scenes/main.scene.json", R"({"format":"factoria.scene/1","entities":[]})");
         ed = std::make_unique<Editor>(EditorOptions{});
+        imgui = ImGui::CreateContext();
+        if (welcome) {
+            ed->autotest_ = true;  // never the person's own files
+            ed->setupTestContext_ = setup_context();
+            return;
+        }
         ed->engine_ = std::make_unique<Engine>();
         EngineConfig c;
         c.projectDir = dir.generic_string();
@@ -54,6 +61,13 @@ struct SettingsRig {
         REQUIRE(ed->engine_->commands().call("scene.load", Json{{"path", "scenes/main.scene.json"}}).ok);
         ed->sync_scene_path();
 
+        ed->setupTestContext_ = setup_context();
+        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
+                                             [](std::size_t) {});
+        ed->shell_->set_panel_body("settings", [this] { ed->declare_settings_panel(); }, true);
+        ed->shell_->layout().reset(ed->shell_->panels());
+    }
+    SetupContext setup_context() const {
         SetupContext fake;  // looks at nothing of this computer, runs nothing, and a download waits for `release`
         fake.env = [](const std::string&) { return std::string(); };
         fake.home = (dir / "home").generic_string();
@@ -69,19 +83,13 @@ struct SettingsRig {
         };
         fake.toolchainSearch = AndroidToolchainSearch{};
         fake.toolchainSearch->env = fake.env;
-        ed->setupTestContext_ = fake;
-
-        imgui = ImGui::CreateContext();
-        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
-                                             [](std::size_t) {});
-        ed->shell_->set_panel_body("settings", [this] { ed->declare_settings_panel(); }, true);
-        ed->shell_->layout().reset(ed->shell_->panels());
+        return fake;
     }
     ~SettingsRig() {
         release->store(true);
         ed->setupJob_.wait();
         ed->shell_.reset();
-        ed->engine_->shutdown();
+        if (ed->engine_) ed->engine_->shutdown();
         ed.reset();
         ImGui::DestroyContext(imgui);
         std::error_code ignored;
@@ -95,6 +103,10 @@ struct SettingsRig {
     void frame() {
         ed->uiFrame_ += 1;
         ed->wakes_.begin_frame(ed->time_ += 1.0 / 60.0);
+        if (!ed->engine_) {
+            ed->welcome_settings_step(1600, 1000, 1.0f, 0.0f);
+            return;
+        }
         auto flags = ed->panel_flags();
         ed->shell_->sync(flags);
         ed->shell_->begin(1600, 1000, 1.0f, 0.0f);
@@ -752,6 +764,115 @@ TEST_CASE("settings window: a look at a project's extensions begun before Trust 
     REQUIRE(r.wait([&] { return x.statusAt >= 0 && !r.dock().extLook.running() && !r.dock().extLook.ready(); }));
     r.settle();
     CHECK(x.projectTrusted);
+}
+
+TEST_CASE("settings window: with no project it stands alone, its project pages greyed, and saves a key") {
+    const std::string secret = "sk-made-up-9Wd";
+    SettingsRig r(true);
+    ToolsFile f(r);
+    f.write(R"({"assets":{"model3d":{"provider":"meshy"}}})");
+    REQUIRE(r.ed->ai_user_config_reload().ok());
+    r.ed->open_settings("general");
+    r.settle();
+    CHECK(r.dock().window.page() == "roles");  // a project's page is not where it opens
+
+    for (const char* mark : {"platform:tab:general", "set:page:trust"}) {
+        const std::string id = r.node(mark);
+        if (id.empty()) continue;
+        const toolui::Node* at = r.ui().find(id);
+        REQUIRE(at);
+        CHECK_FALSE(at->enabled);
+        CHECK(std::string_view(at->reason) == "Open a project first.");
+    }
+    REQUIRE_FALSE(r.node("platform:tab:general").empty());
+
+    // Every other page is declared with no engine to ask.
+    for (const char* page : {"savers", "tools", "extensions", "agents", "setup", "feedback", "roles"}) {
+        r.ed->open_settings(page);
+        r.settle();
+        CHECK(r.dock().window.page() == page);
+    }
+    // A search reaches a project's row, and its page says why it has none.
+    r.dock().window.go_to("graphics.sharpness");
+    r.settle();
+    CHECK(r.says("Open a project first."));
+
+    r.ed->open_settings("interface");
+    r.settle();
+    const toolui::Node* names = r.ui().find(r.node("settings:names"));
+    REQUIRE(names);
+    CHECK_FALSE(names->enabled);
+    const toolui::Node* theme = r.ui().find(r.node("set:user:theme"));
+    REQUIRE(theme);
+    CHECK(theme->enabled);
+
+    r.ed->open_settings("assets");
+    r.settle();
+    r.dock().window.go_to("assets.keys");
+    r.settle();
+    r.click(r.node("aiset:key:meshy"));
+    r.ui().feed(toolui::InputEvent::typed(secret, 100.0));
+    r.settle();
+    REQUIRE(r.ed->aiSettings_.keys["meshy"] == secret);
+    r.click(r.node("aiset:save"));
+    CHECK(f.bytes().find(secret) != std::string::npos);
+    CHECK(r.ed->aiSettings_.keys.empty());
+    CHECK_FALSE(stdfs::exists(r.dir / ".factoria"));  // no layout and no project file was made
+
+    r.click("editor/alone/header/back");
+    CHECK_FALSE(r.ed->showSettings_);
+    CHECK_FALSE(r.ed->shell_);
+}
+
+TEST_CASE("settings window: on the start screen a draft not saved is asked about and holds off a project") {
+    SettingsRig r(true);
+    ToolsFile f(r);
+    f.edit();
+    CHECK(r.ed->has_unsaved_work());  // what the switch to another project waits for
+    CHECK(std::string_view(switch_save_mark(r.ed->unsaved_things())) == "switch:save-setup");
+
+    r.click("editor/alone/header/back");
+    REQUIRE(r.ed->aiCloseAsk_);
+    REQUIRE(r.ed->shell_);
+    f.answer("tools:close-keep");
+    CHECK(r.ed->showSettings_);
+    CHECK(r.dock().tools.servers[0].note == "typed here");
+
+    std::string failed;
+    CHECK(r.ed->save_all_unsaved(&failed));  // the question's "Save and open"
+    CHECK(f.bytes().find("typed here") != std::string::npos);
+    CHECK_FALSE(r.ed->has_unsaved_work());
+
+    f.write(ToolsFile::kOne);
+    REQUIRE(r.ed->ai_user_config_reload().ok());
+    r.settle();
+    f.edit();
+    r.click("editor/alone/header/back");
+    f.answer("tools:close-discard");
+    r.settle();
+    CHECK_FALSE(r.ed->has_unsaved_work());
+    CHECK_FALSE(r.ed->shell_);
+    CHECK(f.bytes() == ToolsFile::kOne);
+}
+
+TEST_CASE("settings window: the field on the start screen offers only what needs no project") {
+    SettingsRig r(true);
+    ToolsFile f(r);
+    r.ed->welcomeAsk_ = true;  // Cmd/Ctrl+K there
+    r.ed->open_welcome_settings();
+    r.settle();
+    REQUIRE(r.ed->quick_);
+    CHECK(r.ed->quick_->focused(r.ui()));
+    bool settings = false, aiSettings = false;
+    for (const QuickFixed& item : r.ed->quick_fixed()) {
+        if (item.kind == QuickKind::Panel) {
+            CHECK(item.key == "settings");
+            settings = true;
+        }
+        if (item.name == "AI Settings...") aiSettings = item.enabled;
+    }
+    CHECK(settings);
+    CHECK(aiSettings);
 }
 
 }  // namespace fa::editor

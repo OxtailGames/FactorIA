@@ -729,6 +729,8 @@ void Editor::forget_project() {
     feedbackMtime_ = INT64_MIN;
     feedbackDoc_ = Json();
     drop_shell();  // the next project has its own layout
+    showSettings_ = false;
+    aiCloseAsk_ = false;
     profView_.reset();
     reset_audio_log(audioLog_);  // a new engine has a new play log that starts at seq 1
     levelGen_.clear({});         // its job belonged to the old engine, which is gone: nothing to cancel
@@ -1232,7 +1234,7 @@ void Editor::on_event(const sapp_event* e) {
             sapp_cancel_quit();
             return;
         }
-        if (engine_ && !autotest_ && has_unsaved_work()) {
+        if (!autotest_ && has_unsaved_work()) {
             sapp_cancel_quit();
             showQuitDialog_ = true;
         }
@@ -2888,6 +2890,8 @@ void Editor::build_ui() {
     lightmap_poll();  // every frame, the panel open or not: a finished bake is handed to the scene at once
     draw_main_menu();
 
+    if (!engine_) welcome_keys();
+
     // Keyboard shortcuts (not while typing).
     if (engine_ && !typing() && panelFieldReturning_ == 0) {
         // With the system menu bar (macOS) Cmd+S, Z and Shift+Z are key equivalents of its Save, Undo and Redo items: the menu takes
@@ -2928,10 +2932,13 @@ void Editor::build_ui() {
 
     // The frame: the toolbar, the dock that says where each panel goes, the status line (shell.h).
     if (engine_ && !shell_) build_shell();
-    if (!engine_) drop_shell();
+    if (!engine_) {
+        menuTop_ = std::max(menuTop_, ImGui::GetMainViewport()->WorkPos.y);
+        welcome_settings_step(sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f, menuTop_);
+    }
     std::array<bool*, kShellPanels> flags{};
     std::array<bool, kShellPanels> before{};
-    if (shell_) {
+    if (shell_ && engine_) {
         flags = panel_flags();
         if (resetLayout_) {
             shell_->layout().reset(shell_->panels());

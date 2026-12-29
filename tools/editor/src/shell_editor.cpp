@@ -183,7 +183,9 @@ void Editor::save_shell() {
         interface_.logLines != savedPerson_.logLines || interface_.logMemoryMb != savedPerson_.logMemoryMb) {
         const InterfaceSettings was = savedPerson_;
         savedPerson_ = interface_;
-        if (const Result<void> wrote = write_person_settings(person_settings_file(), interface_, &was); !wrote.ok())
+        const std::filesystem::path file = person_settings_file();  // none: the autotest with no project
+        if (const Result<void> wrote = file.empty() ? Result<void>() : write_person_settings(file, interface_, &was);
+            !wrote.ok())
             notify("Cannot save the editor's settings: " + wrote.error().message, 1);
     }
     if (const std::optional<double> in = store.tick(time_)) wake_in(*in, "layout");
