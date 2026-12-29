@@ -35,6 +35,7 @@ class Editor;
 class MainThreadQueue;
 class AiRun;
 class InspectorModel;
+class ProjectScene;
 struct InspectorRow;
 struct InspectorBlock;
 
@@ -92,6 +93,7 @@ public:
 
     void frame();   // before the dock is declared: the files, the panels, what the runtimes say
     void events();  // after the build ended: what the person did in a window goes to it
+    ProjectScene& scene() { return *scene_; }  // tools/scene, in the scene view (project_scene.h)
 
     // The tag of the queue's calls that a window makes.
     static bool is_call_tag(std::string_view tag) { return tag.starts_with("window:"); }
@@ -213,6 +215,7 @@ private:
         SourceKind kind = SourceKind::Window;
         std::string file;  // the File::id its allowance is kept by
         std::unique_ptr<ControlState> control;
+        std::shared_ptr<const Json> sceneContext;  // of a scene file: what it was told last
         std::shared_ptr<const std::string> text;  // null: the file is not there
         std::string problem;
         WindowHead head;
@@ -297,6 +300,8 @@ private:
     WindowSource source(Window& w);       // a new load, noted in w.loaded
     std::shared_ptr<const Cause> cause(const Window& w, std::uint64_t step, const std::optional<Actor>& by);
 
+    friend class ProjectScene;  // the files of tools/scene, run here and shown by project_scene.cpp
+    std::unique_ptr<ProjectScene> scene_;
     Editor& editor_;
     std::shared_ptr<Gate> gate_;
     BackgroundJob<Found> job_;

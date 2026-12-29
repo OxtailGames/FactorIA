@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "editor_internal.h"
+#include "project_scene.h"
 #include "soft_body_tool_model.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/camera_mask.h"
@@ -450,8 +451,10 @@ void Editor::draw_viewport() {
     // Clip space lands on the editor's screen by a scale and an offset (a low resolution picture sits inside the design
     // image), taken here from where the renderer puts two points of the world.
     SceneProjector camera;
+    Entity eyeEntity = kNullEntity;
     {
         const CameraGeometry shown = r->view_geometry();
+        eyeEntity = shown.entity;
         struct Landing {
             Vec2 clip, at;
         };
@@ -494,9 +497,20 @@ void Editor::draw_viewport() {
     voxel_tool_keys();
     level_tool_keys();
     jointHover_.clear();
+    // The project's scene files (tools/scene): their handles and brushes take the pointer, their shapes go over the
+    // picture.
+    ProjectScene* extras = projectWindows_ && projectWindows_->scene().any() ? &projectWindows_->scene() : nullptr;
+    const SceneExtensionView extraView{camera, r, eyeEntity, vpMin, vpSize, {tw, th}, view_is_flat(), dpi};
     if (play_ != PlayState::Playing) {
         bool onHandle = false;
-        if (bone_tools_active()) {  // a bone tool owns the clicks: no gizmo handles meanwhile
+        if (extras && (extras->armed() || extras->holding())) {  // a brush of the project, or a held handle of one
+            gizmo_end_drag(false);
+            joint_end_drag(false);
+            canvas_end_drag(false);
+            gizmoShapes_.clear();
+            gizmoHover_ = {};
+            onHandle = extras->armed() ? extras->brush(extraView, toolHover) : extras->handles(extraView, false);
+        } else if (bone_tools_active()) {  // a bone tool owns the clicks: no gizmo handles meanwhile
             gizmo_end_drag(false);
             joint_end_drag(false);
             canvas_end_drag(false);
@@ -575,6 +589,8 @@ void Editor::draw_viewport() {
             const bool onCanvas = canvas_frame(*r, vpMin, vpSize, toolHover);  // a canvas' size handle wins over both
             const bool onJoint = joints_frame(*r, vpMin, vpSize, toolHover && !onCanvas);
             onHandle = gizmo_frame(*r, vpMin, vpSize, toolHover && !onJoint && !onCanvas) || onJoint || onCanvas;
+            // The editor's own handles win over a project's, and those over picking.
+            if (extras) onHandle = extras->handles(extraView, toolHover && !onHandle) || onHandle;
         }
         // A click on an entity selects it (Ctrl/Cmd toggles it, Shift adds it); a press on empty space starts a marquee, which a
         // release without a drag turns into the old "click on nothing" (clears the selection unless Ctrl or Shift is held).
@@ -610,7 +626,9 @@ void Editor::draw_viewport() {
         }
         if (toolHover && gizmoHover_)
             sceneTipSays_ = std::string("Drag to ") + gizmo_mode_name(gizmoMode_) + " (hold Ctrl to snap, Esc cancels)";
-        else if (toolHover && !marquee_.active && jointHover_.empty() && !canvasHover_ &&
+        else if (toolHover && extras && extras->hovering())
+            sceneTipSays_ = "Drag the handle (hold Ctrl to snap, Esc cancels)";
+        else if (toolHover && !(extras && extras->armed()) && !marquee_.active && jointHover_.empty() && !canvasHover_ &&
                  !(onHandle && scene_paint_active()))  // (never over the brush)
             sceneTipSays_ =
                 "Click: select (point at something for the AI)\nCtrl+click: add or remove one, Shift+click: "
@@ -838,6 +856,7 @@ void Editor::draw_viewport() {
     tilemap_tool_draw(dl, *r, vpMin, vpSize);
     spline_tool_draw(dl, *r, vpMin, vpSize);
     soft_tool_draw(dl, *r, vpMin, vpSize);
+    if (extras) extras->paint(dl, extraView, scene);  // under the gizmo, which wins where the two overlap
     gizmo_draw(dl);
     canvas_draw(dl, *r, vpMin, vpSize);
     joints_draw(dl, *r, vpMin,
@@ -857,6 +876,15 @@ void Editor::draw_viewport() {
         const Vec2 p0{imgMin.x + 6, imgMin.y + sz.y - ts.y - 12};
         dl.rect_filled(p0, p0 + Vec2{ts.x + 10, ts.y + 6}, Color::rgba8(0, 0, 0, 170), 3.0f);
         dl.text(p0 + Vec2{5, 3}, Color::rgba8(255, 255, 255, 235), label);
+    }
+    // What the project's scene files have to say, in the top right corner.
+    if (const std::string says = extras ? extras->hint() : std::string(); !says.empty()) {
+        const float wrap = std::max(120.0f, vpSize.x * 0.6f);
+        const Vec2 ts = dl.text_size(says, wrap);
+        const Vec2 at{vpMin.x + vpSize.x - ts.x - 12.0f, vpMin.y + 9.0f};
+        const toolui::Theme& theme = ui.theme();
+        dl.rect_filled(at - Vec2{6, 4}, at + ts + Vec2{6, 4}, theme.color(toolui::ColorRole::Raised), 5.0f);
+        dl.text(at, theme.color(toolui::ColorRole::Text), says, wrap);
     }
 
     update_scene_tooltip();

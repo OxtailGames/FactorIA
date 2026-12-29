@@ -4,6 +4,8 @@
 
 #include "tool_sections.h"
 
+#include "project_scene.h"
+
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -144,6 +146,21 @@ void Editor::arm_tool(ToolKind kind) {
         toolSections_->armedFor[index_of(kind)] = selection_peek().primary();
         toolSections_->otherTools = other_viewport_tools();
     }
+}
+
+void Editor::disarm_scene_tools() {
+    for (const ToolKind kind : kToolKindList)
+        if (tool_armed(kind)) disarm_tool(kind);
+    if (voxel_.toolMode != VoxelToolMode::Off) {
+        voxel_tool_cancel();
+        voxel_.toolMode = VoxelToolMode::Off;
+    }
+    level_.toolMode = LevelToolMode::Off;
+    worldMap_.paint3d = false;
+}
+
+void Editor::release_scene_gestures() {
+    if (projectWindows_) projectWindows_->scene().release();
 }
 
 std::uint32_t Editor::other_viewport_tools() {
