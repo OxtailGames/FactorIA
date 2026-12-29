@@ -113,9 +113,9 @@ A skill folder with no entry is on for its default roles. To change that, add an
 `"path": "engine:<name>"` names one of the engine's skills (an unknown name is refused with "did you mean"). `roles` replaces
 the default list; `enabled: false` keeps the entry without offering the skill to anyone.
 
-The editor does this for you: **Settings > AI > Extensions > Skills** has one row per skill (On, name, where it
-comes from, what it is for), with a box per role under **Roles**. A change is kept as a skill entry; **Save** writes it. See
-[EDITOR.md](EDITOR.md).
+The editor does this for you: **Settings > AI > Extensions > Skills** has one row per skill (its On box with the name,
+and where it comes from); **More** on a row shows what it is for and a box per role. A change is kept as a skill entry;
+**Save** writes it. See [EDITOR.md](EDITOR.md).
 
 ## Checking a skill
 

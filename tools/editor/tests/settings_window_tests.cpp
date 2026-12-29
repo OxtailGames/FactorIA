@@ -521,6 +521,27 @@ TEST_CASE("settings window: what an agent may press") {
         CAPTURE(std::string(name));
         CHECK(agent_node_access("editor/x", name, true, false).person);
     }
+    // The AI pages: who runs, with what key, what a project may run and what is installed.
+    for (const char* name : {"ai:roles:save",
+                             "ai:roles:save-defaults",
+                             "ai:roles:reset-tab",
+                             "ai:roles:provider:worker",
+                             "aiset:save",
+                             "aiset:save-defaults",
+                             "aiset:savelimits",
+                             "aiset:key:meshy",
+                             "aiset:project:accept",
+                             "aiset:project:delete-ok",
+                             "aiset:ext:save",
+                             "aiset:ext:trust",
+                             "aiset:ext:hooks-import",
+                             "aiset:eco:confirm",
+                             "aiset:eco:entry",
+                             "aiset:saver:judge"}) {
+        CAPTURE(std::string(name));
+        CHECK(agent_node_access("editor/settings", name, true, false).person);
+        CHECK(agent_node_access("editor/settings", name, false, false).person);
+    }
     // The JDK and SDK folders are written to this computer's settings and an export runs their programs: typing one is
     // the person's as much as pressing is (a text field is not "pressable").
     for (const char* name :

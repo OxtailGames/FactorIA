@@ -621,7 +621,7 @@ void Editor::at_section_S2(AtScript& at) {
         step(4, [this, x] {
             at_check(showSettings_ && aiSettings_.loaded && aiSettings_.path == x->path,
                      "AI > AI Settings... opens Settings on the scratch file");
-            open_settings("extensions");
+            open_settings("savers");
             aiSettings_.ext.saversAt = -10;
         });
         step(3, [this, factId] {
@@ -630,7 +630,8 @@ void Editor::at_section_S2(AtScript& at) {
                      "the savers start on, without a judge");
             at_check(!s.retrospective && s.retrospectiveSteps == 150 && s.retrospectiveCostUsd == 3.0,
                      "...and the retrospective starts off, after 150 steps or $3");
-            const Json& props = aiSettings_.ext.saversReport.value("proposals", Json::object());
+            const Json& read = aiSettings_.ext.saversReport;  // null until the page has read it: the checks fail
+            const Json props = read.is_object() ? read.value("proposals", Json::object()) : Json::object();
             at_check(props.value("toolGroups", Json::array()).size() == 2,
                      "the report lists the two tool group proposals");
             const Json facts = props.value("facts", Json::array());
@@ -716,11 +717,13 @@ void Editor::at_section_S2(AtScript& at) {
                          agents.find("`scene.spawn` fails with `not_found`") != std::string::npos,
                      "Add to AGENTS.md wrote the line under the heading");
             at_check(agents.find("Some notes.") != std::string::npos, "...and kept what was there");
-            const Json report = aiSettings_.ext.saversReport;
+            const Json report =
+                aiSettings_.ext.saversReport.is_object() ? aiSettings_.ext.saversReport : Json::object();
             at_check(report.value("proposals", Json::object()).value("toolGroups", Json::array()).empty() &&
                          report.value("proposals", Json::object()).value("facts", Json::array()).empty(),
                      "nothing is proposed any more");
         });
+        click("aiset:ext:save");  // the switches turned back on: closing would ask about them
         step(2, [this] {
             showSettings_ = false;
             wake_in(0.0, "panels");
@@ -831,6 +834,7 @@ void Editor::at_section_K2(AtScript& at) {
                      "the Skills table shows an On box per skill");
         });
         // make-art also for the audio role: an entry "engine:make-art" with the roles listed.
+        click("aiset:ext:skill:open:make-art");  // its roles stand under "More"
         click("aiset:ext:skill:role:make-art:audio");
         step(3, [this] {
             const auto& u = aiSettings_.ext.user;
@@ -853,6 +857,7 @@ void Editor::at_section_K2(AtScript& at) {
                      "the On box of tile-levels switches it off in an engine:tile-levels entry");
         });
         // The project's skill: not for the worker. It is kept in the project's file, relative to the project.
+        click("aiset:ext:skill:open:autotest-notes");  // its roles stand under "More"
         click("aiset:ext:skill:role:autotest-notes:worker");
         step(3, [this] {
             const auto& p = aiSettings_.ext.project;
@@ -1043,11 +1048,11 @@ void Editor::at_section_F2(AtScript& at) {
         step(4, [this, x] {
             at_check(showSettings_ && aiSettings_.loaded && aiSettings_.path == x->path,
                      "AI > AI Settings... opens Settings on the scratch file");
-            open_settings("extensions");
+            open_settings("savers");
         });
         step(1, [this, probed] {
             atWaitCount_ = 0;
-            atWaitUntil_ = probed;
+            atWaitUntil_ = [this, probed] { return probed() && at_visible("aiset:eco:add"); };
         });
         step(1, [this] { at_widget("aiset:eco:add"); });
         step(3, [this, x] {
@@ -1090,9 +1095,8 @@ void Editor::at_section_F2(AtScript& at) {
                      "Install ran the marketplace add, then the plugin install");
             at_check(aiEconomizerOk_, "the result is a success: " + aiEconomizerMessage_);
             const Json j = Json::parse(read_file(x->path), nullptr, false);
-            at_check(j.is_object() && j.contains("extensions") &&
-                         j["extensions"]["plugins"]["tokeneconomizer"].value("plugin", std::string()) ==
-                             "tokeneconomizer@tokeneconomizer",
+            at_check(j.is_object() && j.value("/extensions/plugins/tokeneconomizer/plugin"_json_pointer,
+                                              std::string()) == "tokeneconomizer@tokeneconomizer",
                      "ai.json has the plugin entry");
             at_check(j.is_object() && j.contains("limits") && j.contains("roles") && j.contains("providers"),
                      "...and kept its other keys");
@@ -1103,7 +1107,7 @@ void Editor::at_section_F2(AtScript& at) {
         });
         step(1, [this, probed] {
             atWaitCount_ = 0;
-            atWaitUntil_ = probed;
+            atWaitUntil_ = [this, probed] { return probed() && at_visible("aiset:eco:installed"); };
         });
         step(1, [this] { at_widget("aiset:eco:installed"); });
         step(3, [this] {
@@ -1114,17 +1118,20 @@ void Editor::at_section_F2(AtScript& at) {
         click("aiset:ext:save");
         step(4, [this, x] {
             const Json j = Json::parse(read_file(x->path), nullptr, false);
+            const Json plugins =
+                j.is_object() ? j.value("/extensions/plugins"_json_pointer, Json::object()) : Json::object();
             at_check(j.is_object() && j.contains("limits") && j.contains("roles") && j.contains("providers") &&
-                         j["extensions"]["plugins"].size() == 1 &&
-                         j["extensions"]["plugins"].contains("tokeneconomizer"),
+                         plugins.size() == 1 && plugins.contains("tokeneconomizer"),
                      "Save kept the entry (once) and the other keys of ai.json");
         });
         // The entry removed, the plugin still installed: only the entry is offered.
+        step(2, [this] { open_settings("extensions"); });  // the list of what is installed stands on this page
         click("aiset:ext:remove:plugin:tokeneconomizer");
         click("aiset:ext:save");
+        step(2, [this] { open_settings("savers"); });
         step(1, [this, probed] {
             atWaitCount_ = 0;
-            atWaitUntil_ = probed;
+            atWaitUntil_ = [this, probed] { return probed() && at_visible("aiset:eco:entry"); };
         });
         step(3, [this, x] {
             const Json j = Json::parse(read_file(x->path), nullptr, false);
@@ -1149,8 +1156,7 @@ void Editor::at_section_F2(AtScript& at) {
             at_check(first != std::string::npos && log.find("plugin install ", first + 1) == std::string::npos,
                      "adding only the entry did not install the plugin again");
             const Json j = Json::parse(read_file(x->path), nullptr, false);
-            at_check(j.is_object() && j.contains("extensions") &&
-                         j["extensions"]["plugins"].contains("tokeneconomizer"),
+            at_check(j.is_object() && j.contains("/extensions/plugins/tokeneconomizer"_json_pointer),
                      "ai.json has the entry again");
         });
         step(2, [this] {
