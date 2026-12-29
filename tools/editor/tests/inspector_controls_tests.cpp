@@ -521,9 +521,8 @@ TEST_CASE("project actions: the rights of who presses, Stop, and a project that 
 TEST_CASE("inspector controls: a write is a prefab override, and the header's menu turns the control off") {
     authoring::install();  // prefab.overrides and prefab.revert
     Rig rig(1, {{"tools/inspector/dial.js", kDial},
-                {"prefabs/box.prefab.json",
-                 R"({"format":"factoria.prefab/1","entity":{"name":"Box",)"
-                 R"("components":{"Transform":{},"MeshRenderer":{"roughness":0.5}}}})"}});
+                {"prefabs/box.prefab.json", R"({"format":"factoria.prefab/1","entity":{"name":"Box",)"
+                                            R"("components":{"Transform":{},"MeshRenderer":{"roughness":0.5}}}})"}});
     const CommandResult spawned =
         rig.ed->engine_->commands().call("scene.spawn", Json{{"prefab", "prefabs/box.prefab.json"}});
     REQUIRE_MESSAGE(spawned.ok, spawned.error.dump());
@@ -642,7 +641,7 @@ TEST_CASE("inspector controls: the cost of changing the selection with a control
     }
     CHECK(r.has(kDialRough));
     MESSAGE("with a control, frame after selecting one entity: " << median(one) << " ms; after selecting 100: "
-                                                                << median(many) << " ms");
+                                                                 << median(many) << " ms");
     // Far above what it takes (a safety net, not the budget).
     CHECK(median(one) < 200.0);
     CHECK(median(many) < 400.0);

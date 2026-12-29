@@ -15,7 +15,7 @@ namespace menus = toolui::menus;
 
 namespace {
 
-constexpr double kBusyAfter = 0.5;    // seconds before the status bar says an action is still at it
+constexpr double kBusyAfter = 0.5;   // seconds before the status bar says an action is still at it
 constexpr double kUnusedFor = 60.0;  // seconds after which the runtime of an action that does nothing ends
 
 std::string_view stem_of_action(std::string_view id) { return id.substr(id.find('/') + 1); }
@@ -115,8 +115,8 @@ std::vector<menus::Item> ProjectWindows::action_items(std::string_view where, co
         const bool runs = going != windows_.end() && going->second.runtime && !going->second.runtime->idle();
         Window named;
         named.file = id;
-        menus::Item item = menus::action(action_title(named), [this, id, target] { run_action(id, target); },
-                                         !runs && verified());
+        menus::Item item =
+            menus::action(action_title(named), [this, id, target] { run_action(id, target); }, !runs && verified());
         item.key = item.atName = name;
         if (runs)
             item.reason = std::string(editor_.shell_->strings().resolve(words("It is still running.", "Aún sigue.")));
@@ -195,15 +195,15 @@ void ProjectWindows::declare_actions_status() {
         const std::string stem(stem_of_action(id));
         if (w.runtime && w.busySince >= 0.0 && editor_.time_ - w.busySince >= kBusyAfter) {
             const std::string title = action_title(w);
-            label("busy-" + stem, toolui::Text::localized(Json{{"en", title + ": working..."},
-                                                               {"es", title + ": trabajando..."}}));
+            label("busy-" + stem,
+                  toolui::Text::localized(Json{{"en", title + ": working..."}, {"es", title + ": trabajando..."}}));
             if (button("stop-" + stem, words("Stop", "Parar"))) w.runtime->stop();
         }
         if (ask_.contains(id) && w.text && needs_allow(w)) {
             const std::string title = action_title(w);
-            label("asks-" + stem, toolui::Text::localized(
-                                      Json{{"en", title + " changed and asks for more than an agent gets."},
-                                           {"es", title + " ha cambiado y pide más de lo que tiene un agente."}}));
+            label("asks-" + stem,
+                  toolui::Text::localized(Json{{"en", title + " changed and asks for more than an agent gets."},
+                                               {"es", title + " ha cambiado y pide más de lo que tiene un agente."}}));
             if (button("allow-" + stem, words("Allow", "Permitir"))) {
                 if (!acting()) allow(w);  // only a person says yes
                 ask_.erase(id);
