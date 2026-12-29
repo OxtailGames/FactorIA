@@ -2954,10 +2954,7 @@ void Editor::build_ui() {
 
     // The frame: the toolbar, the dock that says where each panel goes, the status line (shell.h).
     if (engine_ && !shell_) build_shell();
-    if (!engine_) {
-        menuTop_ = std::max(menuTop_, ImGui::GetMainViewport()->WorkPos.y);
-        welcome_settings_step(sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f, menuTop_);
-    }
+    if (!engine_) welcome_settings_step(sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f, menu_bar_height());
     std::array<bool*, kShellPanels> flags{};
     std::array<bool, kShellPanels> before{};
     if (shell_ && engine_) {
@@ -2970,9 +2967,9 @@ void Editor::build_ui() {
         shell_->sync(flags);
         carry_panel_drag();
         const bool full = full_play();
-        // Below the menu bar of the window, which is ImGui's (macOS draws its own above the window).
-        if (!full) menuTop_ = std::max(menuTop_, ImGui::GetMainViewport()->WorkPos.y);
-        shell_->begin(sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f, full ? 0.0f : menuTop_);
+        // Below the window's menu bar (macOS draws its own above the window).
+        shell_->begin(sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f, menu_bar_height(),
+                      [this](toolui::Ui& bar) { declare_main_menu(bar); });
         if (full) {
             shell_->declare_stage();
             declare_play_overlay();
@@ -2996,6 +2993,7 @@ void Editor::build_ui() {
         declare_disk_update_notice();
         declare_toasts();
         shell_->end(flags);
+        track_main_menu();
         track_app_dialogs();
         stageShown_ = full;
         quick_pick(std::exchange(quickPick_, {}));

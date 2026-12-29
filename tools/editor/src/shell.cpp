@@ -295,16 +295,24 @@ void Shell::sync(std::span<bool* const> flags) {
     }
 }
 
-void Shell::begin(int width, int height, float scale, float top) {
+void Shell::begin(int width, int height, float scale, float top,
+                  const std::function<void(toolui::Ui&)>& declareBar) {
     frame_ = toolui::DrawSize{width, height, scale > 0.0f ? scale : 1.0f};
     stage_ = false;
     alone_ = kShellPanels;
     ui_.begin(frame_, theme_);
     if (top > 0.0f) {
         toolui::NodeDesc bar;
+        bar.kind = "menubar";
+        bar.layout.direction = toolui::Direction::Row;
+        bar.layout.align = toolui::Align::Center;
+        bar.layout.gap = toolui::Space::X2;
+        bar.layout.paddingX = toolui::Space::X4;
         bar.layout.height = top;
         bar.layout.shrink = 0.0f;
+        bar.input.group = toolui::FocusGroup::Horizontal;  // the arrows go from a menu to the next
         ui_.open("menubar", bar);
+        if (declareBar) declareBar(ui_);
         ui_.close();
     }
 }

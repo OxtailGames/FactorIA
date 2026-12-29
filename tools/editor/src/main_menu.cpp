@@ -2,6 +2,7 @@
 // the system menu bar on macOS (native_menu_apple.mm), the in-window ImGui bar elsewhere (menu_imgui.cpp). See menu_model.h.
 #include "fa/core/engine_version.h"
 #include "editor_internal.h"
+#include "menu_bar.h"
 #include "fa/core/build_info.h"
 #include "fa/tooling/docs.h"
 #include "native_menu.h"
@@ -325,7 +326,7 @@ menu::MainMenu Editor::build_main_menu(bool native) {
 void Editor::draw_main_menu() {
     if (!nativeMenuChecked_) {
         nativeMenuChecked_ = true;
-        // The autotest clicks the ImGui bar; FA_EDITOR_NATIVE_MENU=0 asks for it too.
+        // The autotest clicks the window's bar; FA_EDITOR_NATIVE_MENU=0 asks for it too.
         if (!autotest_ && native_menu_wanted()) {
             NativeAppMenuSpec spec;
             spec.version = FA_ENGINE_VERSION;
@@ -335,14 +336,27 @@ void Editor::draw_main_menu() {
             nativeMenu_ = make_native_menu(spec);
         }
     }
-    const menu::MainMenu m = build_main_menu(nativeMenu_ != nullptr);
-    if (nativeMenu_) {
-        nativeMenu_->update(m, typing());
-        if (nativeMenu_->drain() > 0) scenePicture_.touch();  // what the user picked in the system menu
-        return;
-    }
-    if (full_play()) return;  // the game has the whole window
-    menu::draw_imgui_bar(m, [this](const std::string& name, bool enabled) { at_track(name, enabled); });
+    if (!nativeMenu_) return;  // the window's own bar is declared with the frame (declare_main_menu)
+    nativeMenu_->update(build_main_menu(true), typing());
+    if (nativeMenu_->drain() > 0) scenePicture_.touch();  // what the user picked in the system menu
+}
+
+float Editor::menu_bar_height() const {
+    // While the game has the whole window there is no bar.
+    if (nativeMenu_ || full_play()) return 0.0f;
+    return (shell_ ? shell_->theme() : toolui::Theme()).size(toolui::Size::Control);
+}
+
+void Editor::declare_main_menu(toolui::Ui& ui) {
+    menuBar_.record = at_recording();
+    menu::MainMenu model = build_main_menu(false);
+    menu::declare_menu_bar(ui, model, menuBar_);
+}
+
+void Editor::track_main_menu() {
+    if (!at_recording() || menu_bar_height() <= 0.0f) return;
+    for (const auto& [name, node] : menuBar_.named) at_track_node(name, node);
+    at_track_menu(menuBar_.shown);
 }
 
 }  // namespace fa::editor

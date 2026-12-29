@@ -136,6 +136,7 @@
 #include "imgui.h"
 #include "imgui_stdlib.h"
 #include "inspector_model.h"
+#include "menu_bar.h"
 #include "menu_model.h"
 #include "native_menu.h"
 #include "platform_settings.h"
@@ -622,8 +623,12 @@ public:
     // The main menu (main_menu.cpp): build_main_menu makes the tree from the editor's state (`native`: for the system menu bar of
     // macOS: no Quit in File, an Export menu instead of the bar's click item, no version text), draw_main_menu shows it.
     menu::MainMenu build_main_menu(bool native);
-    void draw_main_menu();
-    std::unique_ptr<NativeMenu> nativeMenu_;  // the macOS system menu bar; null = the ImGui bar draws the menu
+    void draw_main_menu();                    // the macOS system menu bar, kept up to date
+    float menu_bar_height() const;            // logical units of the window's own menu bar, 0 without one
+    void declare_main_menu(toolui::Ui& ui);   // that bar (menu_bar.h), into the shell's row for it
+    void track_main_menu();                   // its names for the autotest and the agents, after the build
+    menu::BarState menuBar_;
+    std::unique_ptr<NativeMenu> nativeMenu_;  // the macOS system menu bar; null = the window has its own bar
     bool nativeMenuChecked_ = false;          // nativeMenu_ is made on the first frame
     // The frame (shell.h, shell_editor.cpp): the toolbar, the dock with the panels and the status line. Made with the
     // first frame of an open project, dropped when it closes.
@@ -2284,7 +2289,6 @@ public:
     // that wants a frame later asks for it (wake_in: the time is kept until it comes, see WakeList).
     bool playFullWindow_ = true;  // the Play menu's switch, kept in the layout file
     bool stageShown_ = false;     // the last frame was Play in the whole window
-    float menuTop_ = 0.0f;        // what the ImGui menu bar takes, as it was last seen
     bool drawOnDemand_ = true;
     FrameRequest needs_frame();
     const char* running_job();     // the work on another thread the editor follows now (null = none)

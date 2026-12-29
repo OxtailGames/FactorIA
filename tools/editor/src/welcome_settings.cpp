@@ -36,7 +36,7 @@ void Editor::open_welcome_settings() { open_settings(settings_dock().window.page
 void Editor::welcome_settings_step(int width, int height, float scale, float top) {
     if (!shell_) build_welcome_shell();
     toolui::Ui& ui = shell_->ui();
-    shell_->begin(width, height, scale, top);
+    shell_->begin(width, height, scale, top, [this](toolui::Ui& bar) { declare_main_menu(bar); });
     const bool alone = welcome_settings_open();
     if (!alone) welcomeAsk_ = false;
     if (std::exchange(welcomeAsk_, false)) quick_->focus();
@@ -73,6 +73,7 @@ void Editor::welcome_settings_step(int width, int height, float scale, float top
     declare_disk_update_notice();
     declare_toasts();
     shell_->end({});
+    track_main_menu();
     track_app_dialogs();
     if (alone) {
         quick_pick(std::exchange(quickPick_, {}));

@@ -74,7 +74,8 @@ public:
 
     // The toolkit's tree of a frame. Between begin() and end() the host declares its rows around declare_dock(). `top`:
     // what the ImGui menu bar takes at the top of the window, logical units.
-    void begin(int width, int height, float scale, float top);
+    // `top` logical units are kept at the top for the window's menu bar, which `bar` declares into (a row).
+    void begin(int width, int height, float scale, float top, const std::function<void(toolui::Ui&)>& bar = {});
     void declare_dock();
     // Declared in the body of the scene's panel, over it (its View button). Empty: the scene takes the whole body.
     void set_view_header(std::function<void()> header) { viewHeader_ = std::move(header); }
