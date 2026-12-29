@@ -728,8 +728,11 @@ void Editor::forget_project() {
     cells_.reset();
     feedbackMtime_ = INT64_MIN;
     feedbackDoc_ = Json();
+    fbView_.reset();
+    helpNodes_.clear();
     drop_shell();  // the next project has its own layout
     showSettings_ = false;
+    welcomeHelp_ = false;
     aiCloseAsk_ = false;
     profView_.reset();
     reset_audio_log(audioLog_);  // a new engine has a new play log that starts at seq 1
@@ -2892,6 +2895,9 @@ void Editor::build_ui() {
 
     if (!engine_) welcome_keys();
 
+    // F1 is Help, also while typing: it types nothing.
+    if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) open_help({});
+
     // Keyboard shortcuts (not while typing).
     if (engine_ && !typing() && panelFieldReturning_ == 0) {
         // With the system menu bar (macOS) Cmd+S, Z and Shift+Z are key equivalents of its Save, Undo and Redo items: the menu takes
@@ -2998,6 +3004,7 @@ void Editor::build_ui() {
         track_modeler();
         at_track_node("ask:field", "editor/status/ask");
         update_settings_panel();
+        update_help_panel();
         for (const char* what : {"panels", "export", "more"})
             at_track_node(std::string("toolbar:") + what, std::string("editor/toolbar/") + what);
         for (const char* what : {"play", "pause", "stop"})
@@ -3014,10 +3021,6 @@ void Editor::build_ui() {
             if (!*flags[i]) panel_closed(i);
         cancel_strokes_on_focus_loss();
         if (showViewport_) draw_viewport();
-        if (showFeedback_) {
-            draw_feedback_panel();
-            draw_feedback_windows();
-        }
         if (showProfiler_) draw_profiler_panel();
         draw_devices_panel();
         if (showPostFx_) draw_postfx_panel();
@@ -3051,7 +3054,6 @@ void Editor::build_ui() {
     draw_export_window();
     draw_phone_window();
     draw_play_sessions_window();
-    draw_docs_window();
     draw_toasts();
     draw_mark_popup();
     feedback_share_tick();

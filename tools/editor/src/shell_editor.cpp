@@ -122,6 +122,7 @@ void Editor::build_shell() {
     shell_->set_panel_body("modeler", [this] { declare_modeler_panel(); });
     shell_->set_panel_body("voxel", [this] { declare_voxel_panel(); }, true);
     shell_->set_panel_body("level", [this] { declare_level_panel(); }, true);
+    shell_->set_panel_body("feedback", [this] { declare_help_panel(); }, true);
     quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())

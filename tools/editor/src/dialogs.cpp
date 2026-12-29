@@ -508,17 +508,6 @@ static void draw_markdown(const std::string& text) {
     ImGui::PopTextWrapPos();
 }
 
-void Editor::draw_docs_window() {
-    if (!showDocs_) return;
-    ImGui::SetNextWindowSize(ImVec2(760, 560), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin((docsTitle_ + "###docs").c_str(), &showDocs_)) {
-        ImGui::BeginChild("##docbody");
-        draw_markdown(docsText_);
-        ImGui::EndChild();
-    }
-    ImGui::End();
-}
-
 void Editor::start_update_check(bool manual) {
     if (updateChecking_.exchange(true)) return;
     if (updateThread_.joinable()) updateThread_.join();  // the previous check ended (updateChecking_ was false)

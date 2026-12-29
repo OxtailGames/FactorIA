@@ -781,7 +781,7 @@ void Editor::at_section_U(AtScript& at) {
         step(2, [reopen_wait] { reopen_wait(false); });
         auto check_changed_layout = [this, group](const std::string& when) {
             at_check(!showFeedback_ && showProfiler_ && showConsole_,
-                     "the closed panel (Engine Feedback) is still closed and the opened one (Profiler) still open " +
+                     "the closed panel (Help) is still closed and the opened one (Profiler) still open " +
                          when);
             at_check(group("console") != 0 && group("console") != group("inspector") &&
                          group("console") != group("profiler"),

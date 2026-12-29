@@ -3,6 +3,7 @@
 #include "anim_clips_panel.h"
 #include "anim_graph_panel.h"
 #include "dialogue_panel.h"
+#include "help_docs.h"
 #include "level_panel.h"
 #include "music_panel.h"
 #include "particle_panel.h"
@@ -63,7 +64,7 @@ constexpr PanelAbout kAbout[kShellPanels] = {
     FA_ABOUT("project", kAlways,
              "The project's files: filter, search, drag onto the Inspector or the Viewport, open scenes"),
     FA_ABOUT("ai", kAlways, "Ask the AI to build or change the game"),
-    FA_ABOUT("feedback", kHelp, "What the engine could not do, kept for its makers"),
+    FA_ABOUT("feedback", kHelp, "The documentation, and what the engine could not do"),
     FA_ABOUT("profiler", kPublish,
              "Where the time goes while the game plays: each engine system and script class, GPU time, memory"),
     FA_ABOUT("animation", kFile,
@@ -133,7 +134,7 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"console", "Console", "Console", "editor.panel.console"_k, Icon::Console, kBottom, 720, 240},
         {"project", "Project", "Project", "editor.panel.project"_k, Icon::Folder, kBottom, 720, 240},
         {"ai", "AI Assistant", "AI Assistant", "editor.panel.ai"_k, Icon::Assistant, kLeft, 420, 600},
-        {"feedback", "Engine Feedback", "Engine Feedback", "editor.panel.feedback"_k, Icon::Info, kBottom, 720, 240},
+        {"feedback", "Help", "Help", "editor.panel.feedback"_k, Icon::Help, kCentre, 900, 640},
         {"profiler", "Profiler", "Profiler", "editor.panel.profiler"_k, Icon::Warning, kBottom, 640, 300},
         {"animation", "Animation", "Animation", "editor.panel.animation"_k, Icon::Step, kBottom, 980, 340},
         {"image", "Image", "Image", "editor.panel.image"_k, Icon::Image, kCentre, 720, 600},
@@ -217,6 +218,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     if (auto r = strings_.add("en", particle_panel_strings(), "tools/editor/src/particle_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", table_panel_strings(), "tools/editor/src/table_strings.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    if (auto r = strings_.add("en", help_panel_strings(), "tools/editor/src/help_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     if (auto r = strings_.add("en", timeline_panel_strings(), "tools/editor/src/timeline_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());

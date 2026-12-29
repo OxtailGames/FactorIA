@@ -86,7 +86,9 @@ const Loose kLoose[] = {
     {"Feedback Settings", "settings_share_page.cpp", "toolkit page", kSettings},
     {"Set Up This Computer", "setup_panel.cpp", "toolkit page", kSettings},
     {"Project Trust", "trust_dialog.cpp", "toolkit page, and a dialog on opening", kSettings},
-    {"Documentation", "dialogs.cpp", "ImGui window", kHelp},
+    // Tabs of the Help window.
+    {"Documentation", "help_docs.cpp", "toolkit view", kHelp},
+    {"Engine Feedback", "feedback_panel.cpp", "toolkit view", kHelp},
     {"Audio", "log_views.cpp", "toolkit view", "Log"},
     {"Validation report", "log_views.cpp", "toolkit view", "Log"},
     {"AI reviews", "ai_panel_view.cpp", "toolkit view", "AI Assistant"},
@@ -104,12 +106,12 @@ const Loose kLoose[] = {
     {"Dress-up", "dressup_section.cpp", "toolkit view", "Inspector"},
 };
 
-// How many times each file calls ImGui::Begin: the windows above, the notices, the one-asset tickets of Engine Feedback,
-// the time bar, the shell's panels. A new call is a window to put in the list.
+// How many times each file calls ImGui::Begin: the windows above, the notices, the time bar, the shell's panels. A new call is a window to put in the list.
 const std::map<std::string, int> kBegins = {
-    {"dialogs.cpp", 4},                                  // the project dialog, Documentation, toasts, the update notice
-    {"export_panel.cpp", 1}, {"feedback_panel.cpp", 1},  // one ticket of Engine Feedback in a window of its own
-    {"phone_panel.cpp", 1},  {"play_sessions_panel.cpp", 1},
+    {"dialogs.cpp", 3},  // the project dialog, toasts, the update notice
+    {"export_panel.cpp", 1},
+    {"phone_panel.cpp", 1},
+    {"play_sessions_panel.cpp", 1},
     {"shell.cpp", 1},         // Shell::begin_panel: every panel of the dock
     {"shell_editor.cpp", 1},  // the time bar of the viewport
 };
@@ -136,7 +138,7 @@ TEST_CASE("editor: docs/design/TOOLUI.md lists every panel and window as they ar
     int kept = 0, joined = 0, toolkit = 0;
     const auto row = [&](std::string_view name, std::string_view today, std::string_view place) {
         table += "| " + std::string(name) + " | " + std::string(today) + " | " + std::string(place) + " |\n";
-        if (name == "Settings") return;  // the window the Settings rows join: one of the places, counted below
+        if (name == "Settings" || name == "Help") return;  // the windows other rows join: two of the places, counted below
         const bool own = place == kAlways || place == kWithFile || place == kPublish;
         if (own)
             ++kept;

@@ -385,7 +385,7 @@ void Editor::autotest_pre_frame() {
         return;
     }
     if (f == 2) {  // what the sections were written against (a first start opens only the scene and the right column)
-        showConsole_ = showProject_ = showAi_ = showFeedback_ = true;
+        showConsole_ = showProject_ = showAi_ = true;
         playFullWindow_ = false;  // the panels stay while the game plays (section U checks the whole window)
     }
     World& w = world();
@@ -593,27 +593,15 @@ void Editor::autotest_pre_frame() {
         feedbackMtime_ = INT64_MIN;
         FA_INFO("autotest", "feedbackFile='{}' mtime={} exists={}", engine_->project().feedbackFile,
                 fs::modified_time(engine_->project().feedbackFile), fs::exists(engine_->project().feedbackFile));
-        pendingFocus_ = "Engine Feedback";
+        open_feedback();
         fbSelected_ = "FB-0001";  // its detail is 60 lines long
     } else if (f == 80) {
         atPendingShots_.push_back(out + "editor_feedback.png");
-        // Only the entries table and the detail scroll: the panel and its body area never get a scrollbar of their own.
-        ImGuiWindow* fb = ImGui::FindWindowByName("Engine Feedback");
-        at_check(fb && fb->ScrollMax.y <= 0.0f && !fb->ScrollbarY,
-                 "the Engine Feedback panel does not scroll by itself");
-        bool body = false, detailScrolls = false;
-        for (ImGuiWindow* c : ImGui::GetCurrentContext()->Windows) {
-            if (!fb || c->ParentWindow != fb) continue;
-            const std::string n = c->Name;
-            if (n.find("##fbbody") != std::string::npos) body = !c->ScrollbarY && c->ScrollMax.y <= 0.0f;
-        }
-        for (ImGuiWindow* c : ImGui::GetCurrentContext()->Windows) {
-            const std::string n = c->Name;
-            if (n.find("##fbdetail") != std::string::npos) detailScrolls = c->ScrollMax.y > 0.0f;
-        }
-        at_check(body, "its body area has no scrollbar however long an entry is");
-        at_check(detailScrolls, "the long entry's text scrolls in its own detail area");
+        // A long entry scrolls in its own detail area: the table above it stays.
+        at_check(at_visible("fb:table") && at_visible("fb:detail") && at_visible("fb:detail:title"),
+                 "Help's Engine Feedback tab shows the entries and the selected one's text");
     } else if (f == 82) {
+        showFeedback_ = false;  // Help is over the scene, which the next steps click
         pendingFocus_ = "Console";
     } else if (f == 84) {
         // Real event path: synthetic sapp events -> ImGui -> viewport click. A click only selects (it never moves anything).

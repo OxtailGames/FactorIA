@@ -167,6 +167,7 @@ class AnimGraphPanel;
 struct VectorDock;  // vector_editor.cpp
 struct VectorHost;  // vector_panel.h
 class VectorPanel;
+class HelpDocs;
 struct ModelerDock;        // modeler_editor.cpp
 struct ModelPanelHost;     // modeler_panel.h
 struct GraphDock;          // material_graph_editor.cpp
@@ -622,8 +623,8 @@ public:
     void build_shell();
     void save_shell();
     void drop_shell();
-    // Settings with no project open, alone over the start screen (welcome_settings.cpp).
-    bool welcome_settings_open() const { return !engine_ && (showSettings_ || aiCloseAsk_); }
+    // Settings and Help with no project open, alone over the start screen (welcome_settings.cpp).
+    bool welcome_settings_open() const { return !engine_ && (showSettings_ || aiCloseAsk_ || welcomeHelp_); }
     void build_welcome_shell();
     void welcome_settings_step(int width, int height, float scale, float top);
     void welcome_keys();
@@ -813,8 +814,19 @@ public:
     std::atomic<bool> aiUserFileChanged_{false}, aiProjectFileChanged_{false};
     void ai_settings_changed_elsewhere();
     std::string ai_project_settings_path() const;
-    void draw_feedback_panel();
-    void draw_feedback_add_window();  // the Add feedback modal of the panel
+    // The Help window (help_panel.cpp): the documentation and the Engine Feedback of the project, in two tabs.
+    void open_help(std::string_view page);  // the Documentation tab, at `page` ("": where it was)
+    void open_feedback();                   // the Engine Feedback tab
+    HelpDocs& help_docs();
+    void declare_help_panel();
+    void update_help_panel();  // after the frame: its widgets by name
+    std::shared_ptr<HelpDocs> help_;
+    std::string helpTab_ = "docs";                               // "docs" | "feedback"
+    std::vector<std::pair<std::string, std::string>> helpNodes_;  // name, node of what the last build declared
+    bool welcomeHelp_ = false;                                   // Help is up over the start screen
+    void show_help_window();
+    void declare_feedback_tab();                                 // feedback_panel.cpp
+    void declare_feedback_dialogs();                             // its three questions, declared last
     // Feedback sharing (feedback_share_ui.cpp; docs/EDITOR.md, "Sharing feedback"). share_choose_mode is the only place that sets the
     // sharing mode, reached by a click in the consent dialog or Feedback Settings and by nothing else: no command, MCP tool or script.
     void feedback_share_tick();  // once per frame: the threads' results, then (each second) consent, queue, ask, flush
@@ -835,7 +847,6 @@ public:
         const std::string& feedbackFile);  // ask the server what the engine developers decided (a thread)
     void share_start_sign_in();
     void share_start_ai_checks();
-    void draw_feedback_share_cell(const Json& entry, const char* track = nullptr);  // the panel table's share column
     ShareUi share_;
     std::shared_ptr<ShareAutotestNet> atShareNet_;
     std::unique_ptr<ScopedShareEnv>
@@ -1772,7 +1783,6 @@ public:
     void draw_project_dialog();
     // AI panel text: the right-click menu of the InputText just submitted on `text` (Cut/Copy/Paste/Select all), and a
     // transcript message as a selectable read-only box (ai_panel.cpp)
-    void draw_docs_window();
     void draw_toasts();
     void draw_update_popup();  // dialogs.cpp
     void start_update_check(
@@ -2364,7 +2374,7 @@ public:
     ChildCommandJob browserJob_;
     ChildCommandJob voxelBakeJob_;                  // the Voxel panel's Bake (voxel_editor.cpp)
     std::string voxelBakePath_, voxelBakeProject_;  // the document and the project that bake was started for
-    bool showProjectDialog_ = false, showDocs_ = false;
+    bool showProjectDialog_ = false;
     bool showQuitDialog_ = false, showReloadConfirm_ = false;
     std::string switchSaveFailed_;  // "Unsaved changes##project": what "Save and open" could not write
     // What was unsaved before the edit that is running a command (begin_edit marks the scene dirty ahead of the call):
@@ -2547,7 +2557,6 @@ public:
 
     // validation / docs
     std::shared_ptr<struct ConsoleViews> views_;  // the Console's tabs, the plays' view and the validation report
-    std::string docsText_, docsTitle_;
 
     // project dialog
     std::string dlgOpenPath_;
@@ -2693,8 +2702,6 @@ public:
     Json fbArchive_;
     std::int64_t fbArchiveMtime_ = INT64_MIN;
     bool fbShowClosed_ = false;
-    // Detail windows: double-clicking a row opens one for that entry (several can be open at once; each is movable and resizable).
-    std::vector<std::string> fbWindows_;
     // The question a status change or a delete asks first: why an entry is rejected (a reason is required), or "delete it?".
     struct FbAsk {
         std::string id;      // the entry
@@ -2703,14 +2710,13 @@ public:
         std::string error;
         bool open = false;
     } fbAsk_;
-    void draw_feedback_windows();  // the detail windows (after the panel)
-    void draw_feedback_detail(const Json& entry, const std::string& path,
-                              bool inWindow);  // fields + share + actions of one entry
-    void draw_feedback_actions(const Json& entry,
-                               const std::string& path);  // status combo, Copy, Delete (+ their popups)
+    void feedback_poll();  // reads the files again when they changed
+    void declare_feedback_detail(const Json& entry, const std::string& path);   // fields + share + actions of one entry
+    void declare_feedback_actions(const Json& entry, const std::string& path);  // status, Copy, Delete
+    std::shared_ptr<struct FeedbackView> fbView_;                               // what the tab keeps between builds
     void feedback_reload_soon();                          // read both files again, and run the share tick, next frame
     const Json* feedback_entry(const std::string& id) const;  // an entry of the file or of the archive (nullptr: none)
-    bool fbAddOpen_ = false;                                  // the Add feedback modal is open
+    bool fbAddOpen_ = false;                                  // the Add feedback dialog is open
     int fbNewCategory_ = 0, fbNewSeverity_ = 1;
     std::string fbNewTitle_, fbNewMissing_, fbNewWorkaround_, fbNewSuggestion_, fbMessage_;
     // The Retrospective button (feedback_panel.cpp): ai.retrospective on a thread of its own (it asks a model, which takes seconds), one at a
@@ -2730,7 +2736,7 @@ public:
     std::thread fbRetroThread_;
     void
     feedback_start_retrospective();  // the button: the whole retrospective of this project's runs, off the UI thread
-    void feedback_apply_retrospective();  // every frame: takes the answer of the thread, if there is one
+    bool feedback_apply_retrospective();  // takes the answer of the thread, if there is one: true when it did
 
     // AI
     FrameRecord frameRecord_;

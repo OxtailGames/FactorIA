@@ -1,4 +1,4 @@
-// Settings with no project open: the pages that need none, alone in the window over the start screen.
+// Settings and Help with no project open: what needs none, alone in the window over the start screen.
 #include "editor_internal.h"
 #include "imgui.h"
 #include "settings_dock.h"
@@ -22,6 +22,7 @@ void Editor::build_welcome_shell() {
     apply_interface();
     keep_log_history();
     shell_->set_panel_body("settings", [this] { declare_settings_panel(); }, true);
+    shell_->set_panel_body("feedback", [this] { declare_help_panel(); }, true);
     quick_.emplace();
     SettingsWindow& window = settings_dock().window;
     if (const SettingsPage* page = settings_page(window.page()); page && SettingsWindow::needs_project(*page))
@@ -41,7 +42,7 @@ void Editor::welcome_settings_step(int width, int height, float scale, float top
     shell_->begin(width, height, scale, top);
     if (std::exchange(welcomeAsk_, false)) quick_->focus();
     std::string back, ask;
-    shell_->declare_alone("settings", [this, &ui, &back, &ask] {
+    shell_->declare_alone(welcomeHelp_ ? "feedback" : "settings", [this, &ui, &back, &ask] {
         toolui::NodeDesc row;
         row.layout.direction = toolui::Direction::Row;
         row.layout.align = toolui::Align::Center;
@@ -70,13 +71,24 @@ void Editor::welcome_settings_step(int width, int height, float scale, float top
     at_track_node("welcome:back", back);
     at_track_node("ask:field", ask);
     update_settings_panel();
+    update_help_panel();
     save_shell();
     pendingFocus_ = nullptr;  // there is one panel, and it is in front
-    if (std::exchange(welcomeBack_, false)) leave_welcome_settings();
+    if (std::exchange(welcomeBack_, false)) {
+        // Help over Settings: Back shows Settings again.
+        if (welcomeHelp_ && showSettings_) {
+            welcomeHelp_ = false;
+            wake_in(0.0, "panels");
+        } else {
+            leave_welcome_settings();
+        }
+    }
 }
 
 void Editor::leave_welcome_settings() {
-    if (engine_ || !showSettings_) return;
+    if (engine_) return;
+    if (std::exchange(welcomeHelp_, false)) wake_in(0.0, "panels");
+    if (!showSettings_) return;
     showSettings_ = false;
     settings_panel_closed();  // unsaved AI pages are asked about, and the window stays for the answer
     wake_in(0.0, "panels");

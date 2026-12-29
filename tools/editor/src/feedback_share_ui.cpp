@@ -17,17 +17,7 @@ namespace fa::editor {
 
 namespace {
 
-const ImVec4 kRed(1, 0.45f, 0.4f, 1), kGreen(0.45f, 0.85f, 0.5f, 1), kAmber(1, 0.75f, 0.3f, 1),
-    kGrey(0.62f, 0.65f, 0.72f, 1);
-
-ImVec4 share_color(ShareKind k) {
-    switch (k) {
-        case ShareKind::Sent: return kGreen;
-        case ShareKind::Waiting: return kAmber;
-        case ShareKind::Rejected: return kRed;
-        default: return kGrey;
-    }
-}
+const ImVec4 kRed(1, 0.45f, 0.4f, 1), kGreen(0.45f, 0.85f, 0.5f, 1), kAmber(1, 0.75f, 0.3f, 1);
 
 std::string removals_text(const std::vector<Removal>& removed) {
     std::string out;
@@ -957,12 +947,5 @@ void Editor::draw_send_window() {
 }
 
 // ---------------------------------------------------------------------------------------------------- panel: share column
-
-void Editor::draw_feedback_share_cell(const Json& entry, const char* track) {
-    const ShareColumn c = share_column(entry);
-    ImGui::TextColored(share_color(c.kind), "%s", c.label.c_str());
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", c.tooltip.c_str());
-    at_track(track ? std::string(track) : "feedback:share:" + entry.value("id", std::string()));
-}
 
 }  // namespace fa::editor

@@ -113,13 +113,7 @@ AiPanelHost Editor::ai_panel_host() {
         if (!ai_chat_busy(id)) chat_.erase(id);
     };
     host.openSheet = [this](const std::string& sheet, int n) { open_review_at(sheet, n); };
-    host.openProviderDocs = [this] {
-        auto doc = read_doc("ai-providers");
-        docsTitle_ = "AI_PROVIDERS.md";
-        docsText_ = doc ? *doc : doc.error().to_string();
-        showDocs_ = true;
-        wake_in(0.0, "panels");
-    };
+    host.openProviderDocs = [this] { open_help("ai-providers"); };
     host.redetect = [this] { ai_refresh_providers(); };
     host.reviewRole = [this](const std::string& kind) {
         const std::string role = ai::review_role_for_kind(kind);

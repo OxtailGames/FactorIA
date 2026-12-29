@@ -19,13 +19,8 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         i.tooltip = std::move(tip);
         return i;
     };
-    auto doc_item = [this](const char* label, const char* doc, const char* title) {
-        return menu::action(label, [this, doc, title] {
-            auto d = read_doc(doc);
-            docsTitle_ = title;
-            docsText_ = d ? *d : d.error().to_string();
-            showDocs_ = true;
-        });
+    auto doc_item = [this](const char* label, const char* page) {
+        return menu::action(label, [this, page] { open_help(page); });
     };
 
     // ---- File
@@ -265,9 +260,15 @@ menu::MainMenu Editor::build_main_menu(bool native) {
 
     // ---- Help
     std::vector<Item> help;
-    help.push_back(doc_item("AI providers setup", "ai-providers", "AI_PROVIDERS.md"));
-    help.push_back(doc_item("Scripting guide", "scripting", "SCRIPTING.md"));
-    help.push_back(doc_item("Engine feedback guide", "engine-feedback", "ENGINE_FEEDBACK.md"));
+    help.push_back(with(menu::action(
+                            "Documentation", [this] { open_help({}); }, true),
+                        "menu:documentation", "The documentation built into the editor (F1)"));
+    help.push_back(with(menu::action(
+                            "Engine Feedback", [this] { open_feedback(); }, engine_ != nullptr),
+                        "menu:engine-feedback", "What the engine lacked in this project"));
+    help.push_back(doc_item("AI providers setup", "ai-providers"));
+    help.push_back(doc_item("Scripting guide", "scripting"));
+    help.push_back(doc_item("Engine feedback guide", "engine-feedback"));
     if (!update_repo().empty()) {  // a downloaded package; builds from source and the AppImage do not update themselves
         Item check =
             with(menu::action("Check for Updates...", [this] { start_update_check(true); }), "menu:check-updates",
