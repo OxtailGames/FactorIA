@@ -405,8 +405,8 @@ The instances are grouped in chunks of 32 m with a bounding box. A frame draws, 
 
 With `render.gpuDriven` a field is drawn from records on the GPU, with these same rules and without a CPU cost per
 instance; which fields stay on the CPU path, and the few differences, are in
-[design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md](design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md), "The GPU-driven path". What
-follows is the CPU path's cost and limit:
+[design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md](design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md), "The GPU-driven path" (repository
+only, not in the binary). What follows is the CPU path's cost and limit:
 
 At most 262144 instances, over every Foliage entity together, are handed to the draw in a frame per camera (a camera
 with shadow passes counts its own). Whole chunks are taken, nearest first whichever entity they belong to, and the rest
