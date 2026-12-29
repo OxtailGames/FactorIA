@@ -294,7 +294,8 @@ struct Pass {
         const Node::Metrics& m = child.metrics;
         // A width asked for with a smaller minimum gives way across as it does along a row, instead of being cut.
         if (child.layout.width >= 0 && child.layout.minWidth < 0) return m.prefWidth;
-        if (child.layout.width >= 0) return std::clamp(std::min(m.prefWidth, available), m.explicitMinWidth, m.maxWidth);
+        if (child.layout.width >= 0)
+            return std::clamp(std::min(m.prefWidth, available), m.explicitMinWidth, m.maxWidth);
         if (align_of(parent, child) == Align::Stretch) return std::clamp(available, m.explicitMinWidth, m.maxWidth);
         return std::clamp(std::min(m.prefWidth, available), m.explicitMinWidth, m.maxWidth);
     }
