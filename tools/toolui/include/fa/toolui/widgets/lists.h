@@ -322,6 +322,7 @@ struct ListProps {
     // The view starts at its last row and stays there while rows are added, for as long as it is there: once it is
     // scrolled back the rows stay where they are, and going down to the end again takes it up (ListResult::atEnd).
     bool followEnd = false;
+    bool panelKeys = false;                            // as TableProps::panelKeys
     std::function<void(Ui&, const RowInfo&)> content;  // what a row holds; else its icon and its text
     std::function<void(Ui&, const RowInfo&)> tail;     // at the right end of a row: small buttons
     std::function<void()> above;  // Home, and Up on the first row, go here instead: a row the host keeps over them

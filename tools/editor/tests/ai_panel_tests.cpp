@@ -59,7 +59,6 @@ struct Window {
     AiPanelHost host;
     std::vector<ChatItem> items;
     std::vector<AiPanelCard> cards;
-    std::vector<fa::ai::Review> reviews;
     std::vector<ChatHistoryEntry> history;
     std::string draft, focus;
     int count = 2;

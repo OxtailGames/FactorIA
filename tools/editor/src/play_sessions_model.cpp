@@ -139,6 +139,7 @@ SessionReport session_report(const std::string& name, const Json& j) {
         }
     }
     if (const auto it = j.find("perf"); it != j.end() && it->is_object()) {
+        r.timed = true;
         r.frames = session_number(j, "frames");
         r.avgMs = session_number(*it, "avgMs");
         r.p95Ms = session_number(*it, "p95Ms");
@@ -168,7 +169,7 @@ std::vector<SessionCompare> compare_sessions(const SessionReport& first, const S
     };
     const auto number = [&](const char* what, double SessionReport::* field, int digits) {
         const auto say = [field, digits](const SessionReport& r) {
-            return r.error.empty() ? std::format("{:.{}f}", r.*field, digits) : std::string();
+            return r.error.empty() && r.timed ? std::format("{:.{}f}", r.*field, digits) : std::string();
         };
         add(what, say(first), say(second));
     };

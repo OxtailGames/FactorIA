@@ -62,6 +62,7 @@ struct SessionReport {
     std::vector<SessionStage> stages;  // the first kReportStages of stagesAll
     std::vector<SessionMark> marks;    // the first kReportMarks of row.marks
     std::size_t stagesAll = 0;
+    bool timed = false;  // it says how long its frames took; false: the numbers below say nothing
     double frames = 0, avgMs = 0, p95Ms = 0, maxMs = 0, over16 = 0, over33 = 0;
 };
 SessionReport session_report(const std::string& name, const Json& sessionJson);

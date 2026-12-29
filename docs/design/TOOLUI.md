@@ -491,9 +491,9 @@ panel that is ported, comes or goes changes both.
 | Table | toolkit panel | opens with its file or the selection |
 | Voxel | toolkit panel | opens with its file or the selection |
 | Blockout | toolkit panel | opens with its file or the selection |
+| Reports | toolkit panel | try and publish |
 | Devices | ImGui panel | try and publish |
 | Export | ImGui window | try and publish |
-| Play sessions | ImGui window | try and publish |
 | Graphics | toolkit page | Settings |
 | Interface settings | toolkit page | Settings |
 | Platform settings | toolkit pages | Settings |
@@ -505,7 +505,7 @@ panel that is ported, comes or goes changes both.
 | Documentation | ImGui window | Help |
 | Audio | toolkit view | Log |
 | Validation report | toolkit view | Log |
-| AI reviews | toolkit view | AI Assistant |
+| AI reviews | toolkit view | Reports |
 | Play on phone | ImGui window | Devices |
 | Art check | toolkit view | Image |
 | Animation sheets | toolkit view | Animation |
@@ -526,4 +526,4 @@ panel that is ported, comes or goes changes both.
 | Model paint | toolkit view | right panel, with the selection |
 | World Map | toolkit view | right panel, with the selection |
 
-25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 45 of the 55.
+25 places of their own, with Settings and Help; 32 panels and windows join one of them or another panel. The toolkit draws 46 of the 55.

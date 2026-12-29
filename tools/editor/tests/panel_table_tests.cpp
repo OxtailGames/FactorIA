@@ -46,7 +46,7 @@ const std::map<std::string, std::string> kPanelPlaces = {
     {"sound", kWithFile},  {"music", kWithFile},     {"particle", kWithFile}, {"graph", kWithFile},
     {"table", kWithFile},  {"dialogue", kWithFile},  {"modeler", kWithFile},  {"voxel", kWithFile},
     {"level", kWithFile},  {"animation", kWithFile}, {"timeline", kWithFile}, {"profiler", kPublish},
-    {"devices", kPublish}, {"settings", kSettings},  {"feedback", kHelp},
+    {"devices", kPublish}, {"reports", kPublish}, {"settings", kSettings},  {"feedback", kHelp},
 };
 
 // The windows that are not panels of the dock. `source`: the file that opens it.
@@ -58,7 +58,6 @@ struct Loose {
 };
 const Loose kLoose[] = {
     {"Export", "export_panel.cpp", "ImGui window", kPublish},
-    {"Play sessions", "play_sessions_panel.cpp", "ImGui window", kPublish},
     // Pages of the Settings window.
     {"Graphics", "settings_graphics_page.cpp", "toolkit page", kSettings},
     {"Interface settings", "settings_interface_page.cpp", "toolkit page", kSettings},
@@ -71,7 +70,7 @@ const Loose kLoose[] = {
     {"Documentation", "dialogs.cpp", "ImGui window", kHelp},
     {"Audio", "log_views.cpp", "toolkit view", "Log"},
     {"Validation report", "log_views.cpp", "toolkit view", "Log"},
-    {"AI reviews", "ai_panel_view.cpp", "toolkit view", "AI Assistant"},
+    {"AI reviews", "reports_panel.cpp", "toolkit view", "Reports"},
     {"Play on phone", "phone_panel.cpp", "ImGui window", "Devices"},
     {"Art check", "image_panel_side.cpp", "toolkit view", "Image"},
     {"Animation sheets", "anim3d_view_inspector.cpp", "toolkit view", "Animation"},
@@ -103,7 +102,6 @@ const std::map<std::string, int> kBegins = {
     {"feedback_panel.cpp", 1},  // one ticket of Engine Feedback in a window of its own
     {"feedback_share_ui.cpp", 1},
     {"phone_panel.cpp", 1},
-    {"play_sessions_panel.cpp", 1},
     {"shell.cpp", 1},         // Shell::begin_panel: every panel of the dock
     {"shell_editor.cpp", 1},  // the time bar of the viewport
 };

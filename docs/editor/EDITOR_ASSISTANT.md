@@ -95,13 +95,12 @@ follow the text again. The height is kept with the layout.
   you see what it does. They cost tokens, so nothing starts them but you: the orchestrator cannot. A reviewer is one more run: it counts
   toward the limit of chats at once (`limits.maxConcurrentRuns`), and the orchestrator's chats keep working while it does. The
   buttons are disabled while the game runs (the reviewers start it themselves) or that limit is reached. Stop in the review's
-  tab ends the review and the reviewers after it. When a review is ready, and you have no message half written, the panel shows
-  the **reviews** (also from **Reviews...**): every saved review of the project, newest first, with its score,
-  persona and game version, and the text of the selected one; **Back**, sending a message or choosing a chat returns to the
-  chat. **Send to orchestrator** posts that report as your message
-  into the active orchestrator chat (a new one when the active tab is a review's own) so it plans the fixes and delegates
-  them; **Copy** puts the text on the clipboard. Nothing is sent unless you press it. The reviews are files in
-  `.factoria/ai/reviews/` (`docs/AI_PROVIDERS.md`, Reviews).
+  tab ends the review and the reviewers after it. When a review is ready, and you have no message half written, the editor
+  opens the **Reports** panel on **AI reviews** (also from **Reviews...**): every saved review of the project, newest first,
+  with its score, persona and game version, and the text of the selected one. **Send to orchestrator** posts that report as
+  your message into the active orchestrator chat (a new one when the active tab is a review's own) so it plans the fixes and
+  delegates them, and brings the AI Assistant up; **Copy** puts the text on the clipboard. Nothing is sent unless you press
+  it. The reviews are files in `.factoria/ai/reviews/` (`docs/AI_PROVIDERS.md`, Reviews).
 - **Pictures:** drop image files (png, jpg, jpeg, gif, webp) on the window, press Ctrl+V (Cmd+V) in the message box with
   a picture on the clipboard, or press **Attach image...**. Pending pictures show above the box (remove one with its x);
   sent ones show in the transcript, and pressing one shows it large. Copies live in `.factoria/ai/attachments/`; other file types are refused with a message saying why.

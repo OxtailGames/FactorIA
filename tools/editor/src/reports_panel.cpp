@@ -513,6 +513,7 @@ void ReportsPanel::declare_list(Ui& ui, const ReportsHost& host, bool narrow) {
         list.model = &sessionList_;
         list.selection = &sessionSelection_;
         list.multiple = false;
+        list.panelKeys = true;  // a press on a row gives it the arrows and Delete
         list.layout.grow = 1.0f;
         list.layout.minHeight = 0.0f;
         const std::string view = ui.child_id("sessions");
@@ -606,6 +607,7 @@ void ReportsPanel::declare_report(Ui& ui, const ReportsHost& host) {
     }
     toolui::scroll_area_end(ui);
     thumbs_.end_build();
+    if (thumbs_.pump()) ui.invalidate();  // what this build asked for is read now, not a frame later
 }
 
 void ReportsPanel::declare_actions(Ui& ui, const ReportsHost& host, const SessionReport& r) {
@@ -736,7 +738,9 @@ void ReportsPanel::declare_picture(Ui& ui, std::string_view key, const std::stri
     picture.name = name;
     float width = kPictureWidth, height = kPictureHeight;
     const int side = static_cast<int>(std::clamp(kPictureWidth * ui.scale(), 16.0f, 1024.0f));
-    if (const ThumbnailPicture* t = thumbs_.get(session + "/" + file, 1, side); t && t->width > 0 && t->height > 0) {
+    // With nothing to make textures with, nothing is asked for: it could never arrive.
+    const ThumbnailPicture* t = textures_.make ? thumbs_.get(session + "/" + file, 1, side) : nullptr;
+    if (t && t->width > 0 && t->height > 0) {
         picture.view = t->view;
         picture.size = Vec2{static_cast<float>(t->width), static_cast<float>(t->height)};
         const float fit = std::min(kPictureWidth / picture.size.x, kPictureHeight / picture.size.y);
@@ -806,6 +810,7 @@ void ReportsPanel::declare_reviews(Ui& ui, const ReportsHost& host) {
     list.model = &reviewList_;
     list.selection = &reviewSelection_;
     list.multiple = false;
+    list.panelKeys = true;
     list.layout.shrink = 0.0f;
     list.layout.minHeight = 0.0f;
     if (narrow)
