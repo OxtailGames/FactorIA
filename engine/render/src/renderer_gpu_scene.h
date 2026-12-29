@@ -182,8 +182,9 @@ struct GpuPageSync {
     int pixelHeight = 0;
     bool alphaToCoverage = false;
     float pixelError = 0;
-    bool sway = false;  // the swaying records' boxes were listed
-    Vec3 plantsAt;      // where the lens stood when Foliage was last listed by distance
+    bool sway = false;                                // the swaying records' boxes were listed
+    Vec3 plantsAt;                                    // where the lens stood when Foliage was last listed by distance
+    float plantDistance = 1.0f, plantDensity = 1.0f;  // GpuPlantView's, of the last one given
     struct Level {
         std::uint32_t generation = 0;
         std::int16_t level = 0;
@@ -288,6 +289,7 @@ public:
                     const std::function<void(GpuPlantField&)>& make);
     std::uint32_t plants() const { return plantCount_; }       // records of Foliage instances
     std::uint64_t plants_made() const { return plantsMade_; }  // by every make so far (tests)
+    std::uint64_t plants_sent() const { return plantsSent_; }  // field records copied to the GPU so far (tests)
 
     // After the build of the frame: every record, for the ray tracing instances and the software rays' world. `lens`: its
     // levels of detail, picked as the culling shader picks them; null: level 0. The list is kept: the records are walked
@@ -331,9 +333,10 @@ public:
     // records that came, went, moved or changed, that took another level of detail from `lens`, whose mesh clusters
     // arrived or changed, or that `lens` (in a picture `pixelHeight` high) now sees about twice as near or as far, where
     // their clusters are cut otherwise. False: more than is kept, every page has to be drawn again.
-    // `sway`: the graphics settings move the plants, so where records sway near `lens` is listed too.
+    // `sway`: the graphics settings move the plants, so where records sway near `lens` is listed too. `plants`: what
+    // this camera draws of the Foliage (null: none this time); another density or distance of it redraws the fields.
     bool page_changes(GpuPageSync& sync, const GpuRayLens& lens, int pixelHeight, bool alphaToCoverage,
-                      std::vector<Vec3>& boxes, bool sway = true);
+                      std::vector<Vec3>& boxes, bool sway = true, const GpuPlantView* plants = nullptr);
     // Whether a record of the bucket of MeshBatch::gpu = `batchGpu` can be in `view`.
     // `batchGpu` 0: any bucket that casts.
     bool page_reaches(std::uint32_t batchGpu, const GpuCullView& view, bool depthZeroToOne);
@@ -442,7 +445,12 @@ private:
     // Fields no camera declared since the last build keep their records but not their cached shadows.
     void hide_undeclared();
     void add_plants(std::size_t field, const GpuPlantField& from);
-    std::uint32_t free_variant();  // kNone: every one has records
+    // Fields and entities have kMaxVariants each: neither can push the other to the CPU. kNone: every one has records.
+    std::uint32_t free_variant(bool plant);
+    std::uint32_t used_variants(bool plant) const;
+    bool room_for(const Plants& p) const;            // whether what a field asked for fits now
+    std::uint32_t plant_range(std::uint32_t count);  // where `count` records go, from plantAt_
+    void find_plant_high();
     struct SwayCell {
         std::uint32_t count = 0;
         Vec3 lo, hi;
@@ -452,7 +460,7 @@ private:
         std::uint32_t groups = 1;  // of `parts` argument rows: Foliage has one more for each fade step
     };
 
-    std::vector<std::uint32_t> draw_order(const Job& job) const;  // the buckets, as append() adds their draws
+    const std::vector<std::uint32_t>& draw_order(const Job& job) const;  // the buckets, as append() adds their draws
     void find_seen(Job& job, const std::vector<GpuCullView>& views, bool depthZeroToOne);
     void release(std::uint32_t s);
     void drop_variant(std::uint32_t index);  // no record uses it
@@ -540,15 +548,19 @@ private:
     std::vector<std::unique_ptr<Plants>> plants_;  // by field (null: free)
     std::uint32_t plantCount_ = 0;                 // records of every field
     std::uint32_t plantAt_ = 0;                    // the first of them, past the entities' slots
-    bool plantsDirty_ = false;                     // upload them again
-    std::uint64_t plantsMade_ = 0, culledSerial_ = 0;
+    // A field keeps its range while it lives: up to plantHigh_ (from plantAt_) is a field's records or zeros.
+    std::uint32_t plantHigh_ = 0;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> plantHoles_;  // ranges to zero: what dropped fields left
+    bool plantsDirty_ = false;                                         // some field or hole has to be uploaded
+    bool plantsAll_ = true;                                            // ... and every one of them
+    std::uint64_t plantsMade_ = 0, plantsSent_ = 0, culledSerial_ = 0;
     std::uint32_t plantSerial_ = 0;                              // the generation of the records of a field
-    float plantDistance_ = 1.0f;                                 // GpuPlantView::distanceScale of the last culling
     std::array<float, kPushGroups * kPushActors * 4> pushed_{};  // of the last culling: where shadows moved
     bool linear_ = false;
     bool layoutDirty_ = false;
     bool boxesDirty_ = true;
     std::vector<std::pair<Vec3, Vec3>> unions_;  // the world box of each variant and winding (find_seen)
+    mutable std::vector<std::uint32_t> drawn_;   // of draw_order(): kept, so a frame allocates nothing
     std::uint64_t unionsVersion_ = ~0ull;
     Vec3 casterMin_, casterMax_, receiverMin_, receiverMax_;
     bool anyCaster_ = false, anyReceiver_ = false;

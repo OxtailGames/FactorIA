@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <numeric>
 
 #include "fa/core/fs.h"
@@ -306,9 +307,12 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                 key = (key ^ static_cast<const std::uint8_t*>(bytes)[i]) * 1099511628211ull;
         };
         const auto mix_value = [&](const auto& value) { mix(&value, sizeof(value)); };
-        std::vector<GpuPlantMesh> meshes(job.meshCount);
+        thread_local std::vector<GpuPlantMesh> meshes;          // both kept: a still field allocates nothing
+        thread_local std::vector<std::pair<Vec3, Vec3>> boxes;  // of the chunks' origins, in the world
+        meshes.resize(job.meshCount);
         for (std::size_t i = 0; i < job.meshCount; ++i) {
             GpuPlantMesh& m = meshes[i];
+            m.lod = nullptr;
             m.name = en.names[i];
             m.lodName = en.lodNames[i];
             m.mesh = assets.mesh(m.name);
@@ -352,8 +356,7 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         mix_value(f.castShadows);
         mix_value(f.cutoutShadow);
 
-        std::vector<std::pair<Vec3, Vec3>> boxes;  // of the chunks' origins, in the world
-        boxes.reserve(data.chunks.size());
+        boxes.clear();
         for (const FoliageChunk& ch : data.chunks) {
             Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
             for (int corner = 0; corner < 8; ++corner) {
@@ -390,7 +393,7 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         };
         const GpuPlantParams params{std::isfinite(f.density) ? std::clamp(f.density, 0.0f, 1.0f) : 0.0f, f.lodDistance,
                                     f.fadeStart, f.fadeEnd, push};
-        const int id = view.records->plant_field(e, key, params, view.serial, make);
+        const int id = view.records->plant_field(e, key, params, view.serial, std::cref(make));
         if (id < 0) return false;
         pv.mask[id / 32] |= 1u << (id % 32);
         pv.distanceScale = distScale;
