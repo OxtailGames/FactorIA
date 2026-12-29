@@ -14,9 +14,9 @@
 
 namespace fa::editor {
 
-inline constexpr std::size_t kPerfHistory = 600;      // frames kept: 10 s at 60 frames a second
-inline constexpr std::size_t kPerfTopScripts = 4;     // behaviour classes kept of each frame, the slowest
-inline constexpr std::size_t kPerfMaxScripts = 256;   // behaviour classes it knows by name; further ones are not kept
+inline constexpr std::size_t kPerfHistory = 600;     // frames kept: 10 s at 60 frames a second
+inline constexpr std::size_t kPerfTopScripts = 4;    // behaviour classes kept of each frame, the slowest
+inline constexpr std::size_t kPerfMaxScripts = 256;  // behaviour classes it knows by name; further ones are not kept
 inline constexpr std::uint16_t kPerfNoScript = 0xffff;
 
 struct PerfScript {
@@ -79,7 +79,7 @@ struct ProfilerView {
     double smoothFrameMs = 0;
     // The editor's own interface, and of it what declaring the Performance panel took; smoothed, -1 before the first.
     double editorMs = -1, panelMs = -1;
-    double lastEditorMs = 0;  // of the last turn, unsmoothed
+    double lastEditorMs = 0;                          // of the last turn, unsmoothed
     std::array<double, kProfSystemCount> systemMs{};  // smoothed
     std::vector<Row> rows;                            // sorted by ms, slowest first
     // One row per thread of the job pool (fa/core/jobs.h): main first, then worker 1.., then "other" when a thread outside

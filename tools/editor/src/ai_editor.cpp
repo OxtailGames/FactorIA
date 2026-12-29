@@ -234,8 +234,8 @@ std::size_t Editor::ai_panel_signature() {
     mix(at, static_cast<std::size_t>(aiApprovals_.generation()));
     mix(at, static_cast<std::size_t>(play_));
     mix(at, playNotice_.size());
-    mix(at, (aiReview_.active ? 1u : 0u) +
-                (aiDetected_.load() ? 8u : 0u) + (aiDetecting_.load() ? 16u : 0u) + (aiFocusInput_ ? 32u : 0u));
+    mix(at, (aiReview_.active ? 1u : 0u) + (aiDetected_.load() ? 8u : 0u) + (aiDetecting_.load() ? 16u : 0u) +
+                (aiFocusInput_ ? 32u : 0u));
     mix(at, static_cast<std::size_t>(aiReview_.next));
     mix(at, review_.show ? 1u : 0u);
     mix(at, std::hash<float>()(aiInputH_));

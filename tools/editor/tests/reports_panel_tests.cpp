@@ -52,19 +52,20 @@ std::string bot_session(int marks, double avgMs) {
                      {"note", "cannot get past the crate"},
                      {"screenshot", i == 1 ? "shot.png" : ""},
                      {"closeUps", Json::array({Json{{"entity", "crate"}}})}});
-    return Json{{"source", "auto"},
-                {"scene", "scenes/main.scene.json"},
-                {"durationSec", 30.0},
-                {"frames", 1800},
-                {"ended", "stuck"},
-                {"endedWhy", "it stood still"},
-                {"score", nullptr},
-                {"phases", Json::array({Json{{"name", "cave"}, {"scene", "scenes/cave.scene.json"}, {"frame", 0},
-                                             {"time", 0.0}}})},
-                {"marks", std::move(m)},
-                {"logs", Json::array()},
-                {"perf", {{"avgMs", avgMs}, {"p95Ms", 9.0}, {"maxMs", 20.0}, {"over16ms", 2}, {"over33ms", 0}}},
-                {"auto", {{"replay", "factoria player --replay x"}}}}
+    return Json{
+        {"source", "auto"},
+        {"scene", "scenes/main.scene.json"},
+        {"durationSec", 30.0},
+        {"frames", 1800},
+        {"ended", "stuck"},
+        {"endedWhy", "it stood still"},
+        {"score", nullptr},
+        {"phases",
+         Json::array({Json{{"name", "cave"}, {"scene", "scenes/cave.scene.json"}, {"frame", 0}, {"time", 0.0}}})},
+        {"marks", std::move(m)},
+        {"logs", Json::array()},
+        {"perf", {{"avgMs", avgMs}, {"p95Ms", 9.0}, {"maxMs", 20.0}, {"over16ms", 2}, {"over33ms", 0}}},
+        {"auto", {{"replay", "factoria player --replay x"}}}}
         .dump();
 }
 
@@ -94,8 +95,7 @@ struct Window {
     float width = 0.0f;  // of the panel; 0: the window's
 
     explicit Window(const char* name)
-        : dir(stdfs::temp_directory_path() / name),
-          sessions(dir / ".factoria" / "sessions"),
+        : dir(stdfs::temp_directory_path() / name), sessions(dir / ".factoria" / "sessions"),
           shell((stdfs::remove_all(dir), stdfs::create_directories(dir), dir / "layout.json"), dir / "missing.ini",
                 {}) {
         for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];

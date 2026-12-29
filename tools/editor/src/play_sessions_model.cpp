@@ -39,11 +39,13 @@ Result<Json> read_session_json(const std::filesystem::path& folder, const std::s
     const std::filesystem::path file = folder / fs::path_from_utf8(name) / "session.json";
     std::error_code ec;
     const std::uintmax_t size = std::filesystem::file_size(file, ec);
-    if (ec) return Error{"session.json cannot be read: " + ec.message(), "the session may have been deleted: press Refresh"};
+    if (ec)
+        return Error{"session.json cannot be read: " + ec.message(),
+                     "the session may have been deleted: press Refresh"};
     if (size > kSessionFileBytes)
-        return Error{std::format("session.json is {} MB, more than the {} a report reads", size >> 20,
-                                 kSessionFileBytes >> 20),
-                     "delete the session, or read the file with another program"};
+        return Error{
+            std::format("session.json is {} MB, more than the {} a report reads", size >> 20, kSessionFileBytes >> 20),
+            "delete the session, or read the file with another program"};
     std::ifstream in(file, std::ios::binary);
     std::string text(static_cast<std::size_t>(size), '\0');
     if (!in || !in.read(text.data(), std::streamsize(text.size())))
@@ -51,7 +53,9 @@ Result<Json> read_session_json(const std::filesystem::path& folder, const std::s
     return parse_json(text, name + "/session.json");
 }
 
-int rounded_to_int(double v, double limit) { return std::isfinite(v) ? static_cast<int>(std::clamp(v, 0.0, limit)) : 0; }
+int rounded_to_int(double v, double limit) {
+    return std::isfinite(v) ? static_cast<int>(std::clamp(v, 0.0, limit)) : 0;
+}
 
 const Json* array_of(const Json& j, const char* key) {
     const auto it = j.find(key);

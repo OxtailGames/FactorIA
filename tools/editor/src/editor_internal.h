@@ -686,7 +686,8 @@ public:
     class ReportsPanel& reports_panel();
     struct ReportsHost reports_host();
     void open_reports(const std::string& tab, const std::string& select = {});
-    void open_report_place(const std::string& scene, const std::string& entity);  // opens it; the entity once it is open
+    void open_report_place(const std::string& scene,
+                           const std::string& entity);  // opens it; the entity once it is open
     void declare_reports_panel();
     void update_reports_panel();
     void track_reports();
@@ -2789,11 +2790,11 @@ public:
         std::vector<std::string> savedIds;  // the reviews this job produced
         bool stopped = false;               // the current reviewer was stopped by the user (set when its run ends)
     } aiReview_;
-    int aiReviewCount_ = 1;        // the count the buttons use (1..kMaxReviewers)
-    std::string aiReviewFocus_;    // what to look at ("" = everything)
-    std::string aiReviewAsk_;      // the review kind ("art", "game") waiting for Start in the confirmation dialog
-    LimitsByProvider aiLimits_;     // plan windows reported since the editor started, shared by every tab
-    bool aiRolesOpen_ = false;      // request to restart the role edits from the loaded config this frame
+    int aiReviewCount_ = 1;      // the count the buttons use (1..kMaxReviewers)
+    std::string aiReviewFocus_;  // what to look at ("" = everything)
+    std::string aiReviewAsk_;    // the review kind ("art", "game") waiting for Start in the confirmation dialog
+    LimitsByProvider aiLimits_;  // plan windows reported since the editor started, shared by every tab
+    bool aiRolesOpen_ = false;   // request to restart the role edits from the loaded config this frame
     std::optional<ai::AiConfig>
         aiRolesBase_;  // the config aiRolesEdit_ started from (what the Roles tab showed): an edit is a row that differs from it
     bool aiRolesKeepEdits_ =

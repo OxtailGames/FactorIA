@@ -168,8 +168,7 @@ double PerfPanel::tick(const PerfHost& host) {
     const bool goesOn = source_ >= 0 || host.playing || role == "server" || role == "client";
     // With nothing going on it still asks in a frame that runs anyway, when a question is due: a session made by a
     // command shows then, and a still window stays still.
-    feed_.tick(
-        host.now, [this, &host](const std::string& command) { return host.ask(source_, command); }, net_);
+    feed_.tick(host.now, [this, &host](const std::string& command) { return host.ask(source_, command); }, net_);
     asked_ = true;
     return goesOn ? feed_.until_next(host.now) : -1.0;
 }
@@ -188,8 +187,8 @@ void PerfPanel::take(const PerfHost& host) {
     if (frozen_ || (hovering_ && shown_.size() > 0)) return;
     shown_ = v.history;
     if (names_.size() != v.scripts.size() ||
-        (!names_.empty() && (names_.back().className != v.scripts.back().className ||
-                             names_.back().path != v.scripts.back().path)))
+        (!names_.empty() &&
+         (names_.back().className != v.scripts.back().className || names_.back().path != v.scripts.back().path)))
         names_ = v.scripts;
     gameLine_.clear();
     editorLine_.clear();
@@ -296,13 +295,12 @@ void PerfPanel::declare_frames(toolui::Ui& ui, const PerfHost& host) {
         return;
     }
     const double fps = v.smoothFrameMs > 0 ? 1000.0 / v.smoothFrameMs : 0.0;
-    const toolui::Text state = frozen_ ? toolui::Text("editor.perf.held"_k)
+    const toolui::Text state = frozen_        ? toolui::Text("editor.perf.held"_k)
                                : host.playing ? toolui::Text("editor.perf.live"_k)
                                               : toolui::Text("editor.perf.stopped"_k);
     toolui::LabelProps head;
-    head.text = literal_text(say(ui, toolui::Text("editor.perf.frame"_k,
-                                                  Json{{"ms", ms2(v.smoothFrameMs)},
-                                                       {"fps", std::format("{:.0f}", fps)}})) +
+    head.text = literal_text(say(ui, toolui::Text("editor.perf.frame"_k, Json{{"ms", ms2(v.smoothFrameMs)},
+                                                                              {"fps", std::format("{:.0f}", fps)}})) +
                              "  " + say(ui, state));
     head.bold = true;
     head.wrap = true;
@@ -319,9 +317,8 @@ void PerfPanel::declare_frames(toolui::Ui& ui, const PerfHost& host) {
     const float budget = static_cast<float>(v.headsetBudgetMs);
     float top = std::max(16.7f, budget);
     for (const float f : gameLine_) top = std::max(top, f);
-    const std::array<toolui::PlotSeries, 2> series{
-        toolui::PlotSeries{"editor.perf.game"_k, gameLine_},
-        toolui::PlotSeries{"editor.perf.editorSeries"_k, editorLine_}};
+    const std::array<toolui::PlotSeries, 2> series{toolui::PlotSeries{"editor.perf.game"_k, gameLine_},
+                                                   toolui::PlotSeries{"editor.perf.editorSeries"_k, editorLine_}};
     toolui::PlotProps graph;
     graph.name = "editor.perf.graph"_k;
     graph.series = series;
@@ -331,10 +328,9 @@ void PerfPanel::declare_frames(toolui::Ui& ui, const PerfHost& host) {
     graph.max = top * 1.1f;
     graph.budget = budget > 0.0f ? budget : std::numeric_limits<float>::quiet_NaN();
     graph.selection = selection_;
-    graph.tooltip =
-        budget > 0.0f
-            ? toolui::Text("editor.perf.graphBudgetTip"_k, Json{{"frames", kPerfHistory}, {"ms", ms2(budget)}})
-            : toolui::Text("editor.perf.graphTip"_k, Json{{"frames", kPerfHistory}});
+    graph.tooltip = budget > 0.0f ? toolui::Text("editor.perf.graphBudgetTip"_k,
+                                                 Json{{"frames", kPerfHistory}, {"ms", ms2(budget)}})
+                                  : toolui::Text("editor.perf.graphTip"_k, Json{{"frames", kPerfHistory}});
     graph.layout.height = 130.0f;
     graph.layout.shrink = 0.0f;
     node("perf:graph", area + "graph");
@@ -344,8 +340,7 @@ void PerfPanel::declare_frames(toolui::Ui& ui, const PerfHost& host) {
     // A press does not move the keyboard by itself (Shell): the arrows go on from the frame pressed.
     if (r.picked) ui.set_focus(ui.child_id("graph") + "/area");
     std::optional<toolui::PlotRange> picked = r.selection;
-    if (r.picked && !picked && r.cursor >= 0)
-        picked = toolui::PlotRange{std::size_t(r.cursor), std::size_t(r.cursor)};
+    if (r.picked && !picked && r.cursor >= 0) picked = toolui::PlotRange{std::size_t(r.cursor), std::size_t(r.cursor)};
     if ((r.selectionChanged || r.picked) && picked != selection_) {
         if (picked) {
             choose(picked->first, picked->last);
@@ -364,26 +359,24 @@ void PerfPanel::declare_chosen(toolui::Ui& ui) {
     const PerfCut& other = pinned_.frames ? pinned_ : average_;
     line(ui, "chosen",
          cut_.frames == 1
-             ? say(ui, toolui::Text("editor.perf.chosenOne"_k,
-                                    Json{{"first", cut_.first}, {"ms", ms2(cut_.totalMs)}}))
+             ? say(ui, toolui::Text("editor.perf.chosenOne"_k, Json{{"first", cut_.first}, {"ms", ms2(cut_.totalMs)}}))
              : say(ui, toolui::Text("editor.perf.chosenMany"_k, Json{{"first", cut_.first},
                                                                      {"last", cut_.last},
                                                                      {"ms", ms2(cut_.totalMs)},
                                                                      {"worst", ms2(cut_.worstMs)}})));
     line(ui, "beside",
-         pinned_.frames ? say(ui, toolui::Text("editor.perf.besidePinned"_k, Json{{"first", pinned_.first},
-                                                                                  {"last", pinned_.last},
-                                                                                  {"ms", ms2(pinned_.totalMs)}}))
-                        : say(ui, toolui::Text("editor.perf.besideAverage"_k, Json{{"ms", ms2(other.totalMs)}})),
+         pinned_.frames
+             ? say(ui,
+                   toolui::Text("editor.perf.besidePinned"_k,
+                                Json{{"first", pinned_.first}, {"last", pinned_.last}, {"ms", ms2(pinned_.totalMs)}}))
+             : say(ui, toolui::Text("editor.perf.besideAverage"_k, Json{{"ms", ms2(other.totalMs)}})),
          true);
 
     std::vector<PerfRows::Row> rows;
     const auto add = [&rows](std::string key, std::string what, double chosen, double beside) {
         const double d = chosen - beside;
-        rows.push_back({std::move(key),
-                        {std::move(what), ms3(chosen), ms3(beside), (d >= 0 ? "+" : "") + ms3(d)},
-                        {},
-                        -1.0f});
+        rows.push_back(
+            {std::move(key), {std::move(what), ms3(chosen), ms3(beside), (d >= 0 ? "+" : "") + ms3(d)}, {}, -1.0f});
     };
     add("frame", say(ui, "editor.perf.rowFrame"_k), cut_.totalMs, other.totalMs);
     add("editor", say(ui, "editor.perf.rowEditor"_k), cut_.editorMs, other.editorMs);
@@ -405,8 +398,7 @@ void PerfPanel::declare_chosen(toolui::Ui& ui) {
     table.model = &compare_;
     table.columns = {column("what", "editor.perf.colWhat"_k, 130.0f),
                      column("chosen", "editor.perf.colChosen"_k, 62.0f),
-                     column("other", "editor.perf.colOther"_k, 62.0f),
-                     column("diff", "editor.perf.colDiff"_k, 70.0f)};
+                     column("other", "editor.perf.colOther"_k, 62.0f), column("diff", "editor.perf.colDiff"_k, 70.0f)};
     table.multiple = false;
     table.panelKeys = true;
     table.layout.height = kRow * static_cast<float>(std::min(compare_.count(), kRowsInSight) + 1) + 4.0f;
@@ -439,10 +431,10 @@ void PerfPanel::declare_numbers(toolui::Ui& ui, const PerfHost& host) {
                    : say(ui, toolui::Text("editor.perf.gpuNone"_k, Json{{"why", v.gpuReason}})),
          !v.haveGpu);
     if (v.haveLatency)
-        line(ui, "latency",
-             say(ui, toolui::Text("editor.perf.latency"_k,
-                                  Json{{"ms", ms2(v.latencyMs)}, {"driver", v.latencyDriver}})),
-             false, "editor.perf.latencyTip"_k);
+        line(
+            ui, "latency",
+            say(ui, toolui::Text("editor.perf.latency"_k, Json{{"ms", ms2(v.latencyMs)}, {"driver", v.latencyDriver}})),
+            false, "editor.perf.latencyTip"_k);
     else
         line(ui, "latency", say(ui, toolui::Text("editor.perf.latencyNone"_k, Json{{"why", v.latencyReason}})), true);
 
@@ -453,18 +445,19 @@ void PerfPanel::declare_numbers(toolui::Ui& ui, const PerfHost& host) {
     const std::string fgWhy = fg.is_object() ? fg.value("reason", std::string()) : std::string();
     if (fgState == "active" || fgState == "paused" || fgState == "measuring")
         line(ui, "fg",
-             say(ui, toolui::Text("editor.perf.fg"_k,
-                                  Json{{"provider", fg.value("provider", std::string("none"))},
-                                       {"base", one(fg.value("baseFps", 0.0))},
-                                       {"presented", one(fg.value("presentedFps", 0.0))},
-                                       {"generated", fg.value("generatedFrames", std::uint64_t(0))}})),
+             say(ui,
+                 toolui::Text("editor.perf.fg"_k, Json{{"provider", fg.value("provider", std::string("none"))},
+                                                       {"base", one(fg.value("baseFps", 0.0))},
+                                                       {"presented", one(fg.value("presentedFps", 0.0))},
+                                                       {"generated", fg.value("generatedFrames", std::uint64_t(0))}})),
              false, literal_text(fgWhy));
     else if (fgState == "off")
         line(ui, "fg", say(ui, "editor.perf.fgOff"_k), true, literal_text(fgWhy));
     else
         line(ui, "fg",
-             fgWhy.empty() ? say(ui, toolui::Text("editor.perf.fgState"_k, Json{{"state", fgState}}))
-                           : say(ui, toolui::Text("editor.perf.fgStateWhy"_k, Json{{"state", fgState}, {"why", fgWhy}})),
+             fgWhy.empty()
+                 ? say(ui, toolui::Text("editor.perf.fgState"_k, Json{{"state", fgState}}))
+                 : say(ui, toolui::Text("editor.perf.fgStateWhy"_k, Json{{"state", fgState}, {"why", fgWhy}})),
              true);
 
     if (v.haveMemory) {
@@ -559,7 +552,8 @@ void PerfPanel::declare_tabs(toolui::Ui& ui, const PerfHost& host) {
         std::vector<PerfRows::Row> scripts;
         scripts.reserve(v.rows.size());
         for (const ProfilerView::Row& r : v.rows)
-            scripts.push_back({r.className + "/" + r.path, {r.className, r.path, ms3(r.ms), one(r.calls)}, r.path, -1.0f});
+            scripts.push_back(
+                {r.className + "/" + r.path, {r.className, r.path, ms3(r.ms), one(r.calls)}, r.path, -1.0f});
         scripts_.set(std::move(scripts));
         if (v.rows.empty()) {
             node("perf:noScript", area + "noScript");
@@ -586,10 +580,10 @@ void PerfPanel::declare_tabs(toolui::Ui& ui, const PerfHost& host) {
             std::string slowest, all;
             for (std::size_t k = 0; k < l.top.size(); ++k) {
                 if (k < 3) slowest += std::format("{}{} {}", k ? ", " : "", l.top[k].name, ms3(l.top[k].ms));
-                all += (k ? "\n" : "") + say(ui, toolui::Text("editor.perf.jobLine"_k,
-                                                               Json{{"name", l.top[k].name},
-                                                                    {"ms", ms3(l.top[k].ms)},
-                                                                    {"count", one(l.top[k].count)}}));
+                all += (k ? "\n" : "") +
+                       say(ui, toolui::Text("editor.perf.jobLine"_k, Json{{"name", l.top[k].name},
+                                                                          {"ms", ms3(l.top[k].ms)},
+                                                                          {"count", one(l.top[k].count)}}));
             }
             if (l.top.empty())
                 slowest = say(ui, i == 0 ? toolui::Text("editor.perf.mainIdle"_k) : toolui::Text("editor.perf.idle"_k));
@@ -600,11 +594,10 @@ void PerfPanel::declare_tabs(toolui::Ui& ui, const PerfHost& host) {
                             static_cast<float>(std::round(share * 100.0) / 100.0)});
         }
         threads_.set(std::move(rows));
-        std::vector<toolui::TableColumn> columns = {column("thread", "editor.perf.thread"_k, 70.0f),
-                                                    column("jobMs", "editor.perf.jobMs"_k, 56.0f),
-                                                    column("jobs", "editor.perf.jobs"_k, 44.0f),
-                                                    column("busy", "editor.perf.busy"_k, 90.0f),
-                                                    column("slowest", "editor.perf.slowest"_k, 260.0f)};
+        std::vector<toolui::TableColumn> columns = {
+            column("thread", "editor.perf.thread"_k, 70.0f), column("jobMs", "editor.perf.jobMs"_k, 56.0f),
+            column("jobs", "editor.perf.jobs"_k, 44.0f), column("busy", "editor.perf.busy"_k, 90.0f),
+            column("slowest", "editor.perf.slowest"_k, 260.0f)};
         columns[3].tooltip = "editor.perf.busyTip"_k;
         table_of("threads", "perf:threads", "editor.perf.threadsTable"_k, threads_, std::move(columns), true);
     } else if (tab_ == "post") {
@@ -614,19 +607,19 @@ void PerfPanel::declare_tabs(toolui::Ui& ui, const PerfHost& host) {
             return;
         }
         line(ui, "total",
-             v.postGpuMs >= 0.0
-                 ? say(ui, toolui::Text("editor.perf.postTotal"_k,
-                                        Json{{"gpu", ms3(v.postGpuMs)}, {"cpu", ms3(v.postCpuMs)}}))
-                 : say(ui, toolui::Text("editor.perf.postTotalNoGpu"_k,
-                                        Json{{"why", v.postGpuReason}, {"cpu", ms3(v.postCpuMs)}})));
+             v.postGpuMs >= 0.0 ? say(ui, toolui::Text("editor.perf.postTotal"_k,
+                                                       Json{{"gpu", ms3(v.postGpuMs)}, {"cpu", ms3(v.postCpuMs)}}))
+                                : say(ui, toolui::Text("editor.perf.postTotalNoGpu"_k,
+                                                       Json{{"why", v.postGpuReason}, {"cpu", ms3(v.postCpuMs)}})));
         std::vector<PerfRows::Row> rows;
         rows.reserve(v.post.size());
         for (std::size_t i = 0; i < v.post.size(); ++i) {
             const ProfilerView::PostRow& p = v.post[i];
-            rows.push_back({std::to_string(i),
-                            {p.name, p.gpuMs >= 0.0 ? ms3(p.gpuMs) : say(ui, "editor.perf.unavailable"_k), ms3(p.cpuMs)},
-                            {},
-                            -1.0f});
+            rows.push_back(
+                {std::to_string(i),
+                 {p.name, p.gpuMs >= 0.0 ? ms3(p.gpuMs) : say(ui, "editor.perf.unavailable"_k), ms3(p.cpuMs)},
+                 {},
+                 -1.0f});
         }
         post_.set(std::move(rows));
         table_of("passes", "perf:passes", "editor.perf.postTable"_k, post_,
@@ -694,40 +687,37 @@ void PerfPanel::declare_network(toolui::Ui& ui, const PerfHost& host) {
     const NetTotals totals = net_.totals();
     const Json inOut{{"in", one(totals.inPerSecond / 1024.0)}, {"out", one(totals.outPerSecond / 1024.0)}};
     node("perf:totals", area + "totals");
-    line(ui, "totals",
-         say(ui, toolui::Text(server ? "editor.perf.server"_k : "editor.perf.client"_k, inOut)));
+    line(ui, "totals", say(ui, toolui::Text(server ? "editor.perf.server"_k : "editor.perf.client"_k, inOut)));
     if (totals.corrections)
-        line(ui, "corrections", say(ui, toolui::Text("editor.perf.corrections"_k,
-                                                     Json{{"n", one(totals.correctionsPerSecond)}})));
+        line(ui, "corrections",
+             say(ui, toolui::Text("editor.perf.corrections"_k, Json{{"n", one(totals.correctionsPerSecond)}})));
     if (totals.rollbacks)
         line(ui, "rollbacks",
              say(ui, toolui::Text("editor.perf.rollbacks"_k, Json{{"n", one(totals.rollbacksPerSecond)},
-                                                                   {"stalls", one(totals.stallsPerSecond)}})));
+                                                                  {"stalls", one(totals.stallsPerSecond)}})));
 
     if (refresh) {
         std::vector<PerfRows::Row> rows;
         std::size_t i = 0;
         for (const NetPeerRow& p : net_.peers())
-            rows.push_back({std::to_string(i++),
-                            {p.who, p.connection ? rate(p.inPerSecond) : "", p.connection ? rate(p.outPerSecond) : "",
-                             std::format("{:.0f} ms", p.rttMs),
-                             p.connection ? std::format("{:.1f} %", p.lossPercent) : "",
-                             server ? rate(p.statePerSecond) : "", p.path},
-                            {},
-                            -1.0f});
+            rows.push_back(
+                {std::to_string(i++),
+                 {p.who, p.connection ? rate(p.inPerSecond) : "", p.connection ? rate(p.outPerSecond) : "",
+                  std::format("{:.0f} ms", p.rttMs), p.connection ? std::format("{:.1f} %", p.lossPercent) : "",
+                  server ? rate(p.statePerSecond) : "", p.path},
+                 {},
+                 -1.0f});
         peers_.set(std::move(rows));
     }
     if (peers_.count() > 0) {
         toolui::TableProps table;
         table.name = "editor.perf.peersTable"_k;
         table.model = &peers_;
-        table.columns = {column("peer", "editor.perf.peer"_k, 110.0f),
-                         column("in", "editor.perf.in"_k, 70.0f),
-                         column("out", "editor.perf.out"_k, 70.0f),
-                         column("roundTrip", "editor.perf.roundTrip"_k, 66.0f),
-                         column("loss", "editor.perf.loss"_k, 52.0f),
-                         column("values", "editor.perf.valuesSent"_k, 80.0f),
-                         column("path", "editor.perf.path"_k, 80.0f)};
+        table.columns = {
+            column("peer", "editor.perf.peer"_k, 110.0f), column("in", "editor.perf.in"_k, 70.0f),
+            column("out", "editor.perf.out"_k, 70.0f),    column("roundTrip", "editor.perf.roundTrip"_k, 66.0f),
+            column("loss", "editor.perf.loss"_k, 52.0f),  column("values", "editor.perf.valuesSent"_k, 80.0f),
+            column("path", "editor.perf.path"_k, 80.0f)};
         table.frozen = 1;
         table.multiple = false;
         table.panelKeys = true;
@@ -741,8 +731,7 @@ void PerfPanel::declare_network(toolui::Ui& ui, const PerfHost& host) {
     what.name = "editor.perf.traffic"_k;
     what.choices = {{"entities", "editor.perf.entities"_k, std::nullopt, true, {}, "editor.perf.entitiesTip"_k}};
     if (server)
-        what.choices.push_back(
-            {"fields", "editor.perf.fields"_k, std::nullopt, true, {}, "editor.perf.fieldsTip"_k});
+        what.choices.push_back({"fields", "editor.perf.fields"_k, std::nullopt, true, {}, "editor.perf.fieldsTip"_k});
     const bool fields = showFields_ && server;
     what.value = fields ? "fields" : "entities";
     what.reportsEdits = false;
@@ -771,10 +760,8 @@ void PerfPanel::declare_network(toolui::Ui& ui, const PerfHost& host) {
                                 -1.0f});
         } else {
             for (const NetEntityRow& e : net_.entities(sort_, kNetRows))
-                rows.push_back({std::to_string(e.netId),
-                                {e.entity, rate(e.perSecond), std::to_string(e.bytes)},
-                                e.entity,
-                                -1.0f});
+                rows.push_back(
+                    {std::to_string(e.netId), {e.entity, rate(e.perSecond), std::to_string(e.bytes)}, e.entity, -1.0f});
         }
         traffic_.set(std::move(rows));
     }

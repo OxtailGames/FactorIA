@@ -79,13 +79,13 @@ std::string score_text(double score) {
 // The name of a row of the comparison (play_sessions_model.h, compare_sessions).
 toolui::Text compare_name(const std::string& what) {
     static const std::pair<std::string_view, toolui::Text> kNames[] = {
-        {"played", "editor.reports.compare.played"_k},   {"scene", "editor.reports.compare.scene"_k},
+        {"played", "editor.reports.compare.played"_k},     {"scene", "editor.reports.compare.scene"_k},
         {"duration", "editor.reports.compare.duration"_k}, {"ended", "editor.reports.compare.ended"_k},
-        {"score", "editor.reports.compare.score"_k},     {"marks", "editor.reports.compare.marks"_k},
-        {"logs", "editor.reports.compare.logs"_k},       {"stages", "editor.reports.compare.stages"_k},
-        {"frames", "editor.reports.compare.frames"_k},   {"avgMs", "editor.reports.compare.avgMs"_k},
-        {"p95Ms", "editor.reports.compare.p95Ms"_k},     {"maxMs", "editor.reports.compare.maxMs"_k},
-        {"over16", "editor.reports.compare.over16"_k},   {"over33", "editor.reports.compare.over33"_k}};
+        {"score", "editor.reports.compare.score"_k},       {"marks", "editor.reports.compare.marks"_k},
+        {"logs", "editor.reports.compare.logs"_k},         {"stages", "editor.reports.compare.stages"_k},
+        {"frames", "editor.reports.compare.frames"_k},     {"avgMs", "editor.reports.compare.avgMs"_k},
+        {"p95Ms", "editor.reports.compare.p95Ms"_k},       {"maxMs", "editor.reports.compare.maxMs"_k},
+        {"over16", "editor.reports.compare.over16"_k},     {"over33", "editor.reports.compare.over33"_k}};
     for (const auto& [key, name] : kNames)
         if (key == what) return name;
     return literal_text(what);
@@ -172,9 +172,7 @@ void ReportsPanel::pick(const std::string& name) {
         sessionSelection_.select(name);
 }
 
-const SessionReport* ReportsPanel::report() const {
-    return report_ && report_->name == picked_ ? &*report_ : nullptr;
-}
+const SessionReport* ReportsPanel::report() const { return report_ && report_->name == picked_ ? &*report_ : nullptr; }
 
 const ai::Review* ReportsPanel::review() const {
     for (const ai::Review& r : reviews_)
@@ -304,24 +302,24 @@ bool ReportsPanel::poll(const ReportsHost& host) {
     if (tab_ == "sessions") {
         if (sessionsStale_ && namesSet_) {
             sessionsStale_ = false;
-            listJob_.start("reports: sessions", [folder = folder_, byAi = byAi_,
-                                                 byYou = byYou_](const std::atomic<bool>& cancel) {
-                Listed out;
-                try {
-                    out.rows = read_play_sessions(folder, kReportSessions, &cancel);
-                    std::vector<ReportRows::Row> shown;
-                    shown.reserve(out.rows.size());
-                    for (const PlaySessionRow& row : out.rows) {
-                        std::string tip = row.isAuto ? byAi : byYou;
-                        if (!row.scene.empty()) tip += "\n" + row.scene;
-                        shown.push_back({row.name, play_session_label(row), std::move(tip)});
-                    }
-                    out.shown = ReportRows::prepare(std::move(shown));
-                } catch (const std::exception&) {
-                    out = {};
-                }
-                return out;
-            });
+            listJob_.start("reports: sessions",
+                           [folder = folder_, byAi = byAi_, byYou = byYou_](const std::atomic<bool>& cancel) {
+                               Listed out;
+                               try {
+                                   out.rows = read_play_sessions(folder, kReportSessions, &cancel);
+                                   std::vector<ReportRows::Row> shown;
+                                   shown.reserve(out.rows.size());
+                                   for (const PlaySessionRow& row : out.rows) {
+                                       std::string tip = row.isAuto ? byAi : byYou;
+                                       if (!row.scene.empty()) tip += "\n" + row.scene;
+                                       shown.push_back({row.name, play_session_label(row), std::move(tip)});
+                                   }
+                                   out.shown = ReportRows::prepare(std::move(shown));
+                               } catch (const std::exception&) {
+                                   out = {};
+                               }
+                               return out;
+                           });
             changed = true;
         }
         const bool have = report_ && report_->name == picked_;
@@ -434,9 +432,9 @@ void ReportsPanel::declare_bot(Ui& ui, const ReportsHost& host) {
         seconds.step = 1.0;
         seconds.decimals = 0;
         seconds.unit = "s";
-        seconds.tooltip = toolui::Text("editor.reports.secondsTip"_k,
-                                       Json::object({{"min", static_cast<int>(kAutoPlayMinSeconds)},
-                                                     {"max", static_cast<int>(kAutoPlayMaxSeconds)}}));
+        seconds.tooltip =
+            toolui::Text("editor.reports.secondsTip"_k, Json::object({{"min", static_cast<int>(kAutoPlayMinSeconds)},
+                                                                      {"max", static_cast<int>(kAutoPlayMaxSeconds)}}));
         seconds.enabled = !host.running;
         seconds.reason = "editor.reports.going"_k;
         seconds.layout.width = 80.0f;
@@ -456,9 +454,9 @@ void ReportsPanel::declare_bot(Ui& ui, const ReportsHost& host) {
             *host.pictures = r.checked;
     }
     if (host.running) {
-        toolui::ButtonProps cancel = button_props(
-            host.cancelling ? toolui::Text("editor.reports.cancelling"_k) : toolui::Text("editor.reports.cancel"_k),
-            "editor.reports.cancelTip"_k);
+        toolui::ButtonProps cancel = button_props(host.cancelling ? toolui::Text("editor.reports.cancelling"_k)
+                                                                  : toolui::Text("editor.reports.cancel"_k),
+                                                  "editor.reports.cancelTip"_k);
         cancel.enabled = !host.cancelling;
         cancel.reason = "editor.reports.cancelling"_k;
         node("rep:cancel", ui.child_id("cancel"));
@@ -498,7 +496,8 @@ void ReportsPanel::declare_list(Ui& ui, const ReportsHost& host, bool narrow) {
 
     ui.open("head", toolui::NodeDesc{.layout = wrapping_row()});
     node("rep:refresh", ui.child_id("refresh"));
-    if (toolui::button(ui, "refresh", button_props("editor.reports.refresh"_k, "editor.reports.refreshTip"_k)).clicked) {
+    if (toolui::button(ui, "refresh", button_props("editor.reports.refresh"_k, "editor.reports.refreshTip"_k))
+            .clicked) {
         sessionsStale_ = true;
         ui.invalidate();
     }
@@ -708,16 +707,15 @@ void ReportsPanel::declare_compare(Ui& ui, const SessionReport& r) {
 
 void ReportsPanel::declare_marks(Ui& ui, const ReportsHost& host, const SessionReport& r) {
     if (r.marks.empty()) return;
-    say(ui, "marksHead", r.row.isAuto ? toolui::Text("editor.reports.problems"_k)
-                                      : toolui::Text("editor.reports.marks"_k));
+    say(ui, "marksHead",
+        r.row.isAuto ? toolui::Text("editor.reports.problems"_k) : toolui::Text("editor.reports.marks"_k));
     for (std::size_t i = 0; i < r.marks.size(); ++i) {
         const SessionMark& m = r.marks[i];
         const std::string n = std::to_string(i);
         ui.open("mark" + n, toolui::NodeDesc{.layout = toolui::Layout{.shrink = 0.0f, .gap = Space::X4}});
         say(ui, "title",
-            toolui::Text("editor.reports.mark"_k, Json::object({{"n", m.number},
-                                                                 {"kind", m.kind},
-                                                                 {"time", std::format("{:.1f}", m.time)}})));
+            toolui::Text("editor.reports.mark"_k,
+                         Json::object({{"n", m.number}, {"kind", m.kind}, {"time", std::format("{:.1f}", m.time)}})));
         say(ui, "text", literal_text(m.note));
         if (!m.replayable) say(ui, "notReplayable", "editor.reports.notReplayable"_k, toolui::ColorRole::TextDim);
         if (!m.screenshot.empty())
@@ -848,11 +846,13 @@ void ReportsPanel::declare_review(Ui& ui, const ReportsHost& host, const ai::Rev
     say(ui, "score", toolui::Text("editor.reports.score"_k, Json::object({{"score", score_text(r.score)}})));
     const Json meta = Json::object({{"persona", r.persona}, {"time", r.time}, {"model", r.model}});
     say(ui, "meta",
-        r.model.empty() ? toolui::Text("editor.reports.meta"_k, meta) : toolui::Text("editor.reports.metaModel"_k, meta),
+        r.model.empty() ? toolui::Text("editor.reports.meta"_k, meta)
+                        : toolui::Text("editor.reports.metaModel"_k, meta),
         toolui::ColorRole::TextDim);
     if (!r.subScores.empty()) {
         std::string subs;
-        for (const auto& [name, value] : r.subScores) subs += (subs.empty() ? "" : "   ") + name + " " + score_text(value);
+        for (const auto& [name, value] : r.subScores)
+            subs += (subs.empty() ? "" : "   ") + name + " " + score_text(value);
         say(ui, "subs", literal_text(subs), toolui::ColorRole::TextDim);
     }
     if (r.pixelArt.is_object()) {  // the pixel-art checklist: one score per rule, the notes under the pointer

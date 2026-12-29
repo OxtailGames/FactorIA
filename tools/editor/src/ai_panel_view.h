@@ -106,8 +106,8 @@ struct AiPanelHost {
     std::function<void()> openProviderDocs, redetect;
     std::function<AiPanelReviewRole(const std::string& kind)> reviewRole;
     std::function<void(const std::string& kind)> startReview;  // with *reviewCount and *reviewFocus
-    std::function<void()> openReviews;  // the Reports panel, on the saved AI reviews
-    std::function<void(toolui::Ui& ui)> sheets;  // declares the review sheets
+    std::function<void()> openReviews;                         // the Reports panel, on the saved AI reviews
+    std::function<void(toolui::Ui& ui)> sheets;                // declares the review sheets
     // A number chosen in a sheet's block of the conversation (0: only open it).
     std::function<void(const std::string& sheet, int n)> openSheet;
     std::function<void(const std::string& folder)> releaseLock;

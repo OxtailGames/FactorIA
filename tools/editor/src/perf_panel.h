@@ -73,7 +73,7 @@ private:
 
 class PerfPanel {
 public:
-    static constexpr double kEvery = 0.1;       // while the game runs, the numbers are taken 10 times a second at most
+    static constexpr double kEvery = 0.1;  // while the game runs, the numbers are taken 10 times a second at most
     static constexpr std::size_t kNetRows = 100;  // the entities or fields listed
 
     PerfPanel();

@@ -92,14 +92,12 @@ struct Window {
         Json boss{{"netId", 2}, {"id", "boss"}, {"owner", 0}, {"bytes", sent}, {"fields", fields}};
         Json ghost{{"netId", 3}, {"id", "ghost"}, {"owner", 0}, {"bytes", 10}, {"fields", Json::array()}};
         Json peer{{"id", 1}, {"stateBytes", sent}, {"ackMs", 40}, {"transport", "net"}, {"connection", 7}};
-        return Json{{"role", role},
-                    {"tick", sent},
-                    {"peers", Json::array({peer})},
-                    {"entities", Json::array({boss, ghost})}};
+        return Json{
+            {"role", role}, {"tick", sent}, {"peers", Json::array({peer})}, {"entities", Json::array({boss, ghost})}};
     }
     Json stats() const {
         if (role == "off") return Json{{"transports", Json::array()}};
-        Json peer{{"id", 7},          {"rttMs", 30.0},         {"lossPercent", 1.0},
+        Json peer{{"id", 7},           {"rttMs", 30.0},         {"lossPercent", 1.0},
                   {"bytesSent", sent}, {"bytesReceived", sent}, {"path", "udp"}};
         return Json{{"transports", Json::array({Json{{"name", "net"}, {"peers", Json::array({peer})}}})}};
     }
@@ -170,8 +168,8 @@ TEST_CASE("performance history: a ring of a fixed size, the slowest frame, and w
     CHECK(v.history.at(v.history.size() - 1).number == fa::editor::kPerfHistory + 25);
     CHECK(v.history.at(v.history.worst()).number == 621);
 
-    const fa::editor::PerfCut cut = fa::editor::perf_cut(v.history, v.scripts, v.history.worst() - 1,
-                                                         v.history.worst());
+    const fa::editor::PerfCut cut =
+        fa::editor::perf_cut(v.history, v.scripts, v.history.worst() - 1, v.history.worst());
     CHECK(cut.frames == 2);
     CHECK(cut.first == 620);
     CHECK(cut.last == 621);
@@ -378,8 +376,7 @@ TEST_CASE("the Performance panel: a session brings the network part; a row selec
     REQUIRE(window.node("perf:traffic"));
     const toolui::Node* boss = nullptr;
     for (const toolui::Node& n : window.shell.ui().nodes())
-        if (n.role == toolui::Role::Row && std::string_view(n.name).find("boss") != std::string_view::npos)
-            boss = &n;
+        if (n.role == toolui::Role::Row && std::string_view(n.name).find("boss") != std::string_view::npos) boss = &n;
     REQUIRE(boss);
     window.click_at(boss->rect.x + 20.0f, boss->rect.y + boss->rect.h * 0.5f);
     REQUIRE_FALSE(window.selected.empty());
