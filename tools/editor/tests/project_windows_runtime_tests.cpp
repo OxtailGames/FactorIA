@@ -350,24 +350,27 @@ TEST_CASE("project windows: a window imports files of its project") {
 
 TEST_CASE("project windows: limits of time, memory, commands and the tree") {
     WindowLimits quick;
-    quick.cpuSeconds = 0.2;
     quick.memoryBytes = std::size_t(16) << 20;
     quick.nodes = 50;
     quick.depth = 5;
     quick.textBytes = 1000;
     quick.treeBytes = std::size_t(64) << 10;
     quick.callsPerMessage = 20;
+    // The processor time of an event is cut short only for the loops: the others reach their own limit, and filling
+    // the memory takes longer than that on a slow build.
+    WindowLimits loop = quick;
+    loop.cpuSeconds = 0.2;
     const auto window = [&](const std::string& body) { return "export default { view(ctx) { " + body + " } };"; };
-    const auto fault_of = [&](const std::string& text) {
-        Window w(text, quick);
+    const auto fault_of = [&](const std::string& text, const WindowLimits* limits = nullptr) {
+        Window w(text, limits ? *limits : quick);
         const WindowState s = w.state();
         REQUIRE(s.fault);
         return *s.fault;
     };
-    auto f = fault_of(window("for (;;) {}"));
+    auto f = fault_of(window("for (;;) {}"), &loop);
     CHECK(f.message.find("processor time") != std::string::npos);
     CHECK(f.where.find("tools/windows/t.js") != std::string::npos);
-    f = fault_of(window("const a = []; for (;;) a.push('x'.repeat(1000) + a.length);"));
+    f = fault_of(window("const a = []; for (;;) a.push('x'.repeat(100000) + a.length);"));
     CHECK(f.message.find("memory") != std::string::npos);
     f = fault_of(window("for (;;) fa.call('look', {});"));
     CHECK(f.message.find("more than 20 commands") != std::string::npos);
@@ -388,7 +391,7 @@ TEST_CASE("project windows: limits of time, memory, commands and the tree") {
     f = fault_of(window("const g = () => g() + 1; return g();"));
     CHECK(f.hint.find("calls itself") != std::string::npos);
     // The catch of the code does not hold a window that ran out of time.
-    f = fault_of(window("try { for (;;) {} } catch (e) { for (;;) {} }"));
+    f = fault_of(window("try { for (;;) {} } catch (e) { for (;;) {} }"), &loop);
     CHECK(f.message.find("processor time") != std::string::npos);
 }
 
