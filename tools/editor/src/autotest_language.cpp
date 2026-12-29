@@ -13,7 +13,6 @@ namespace fa::editor {
 
 void Editor::at_section_EN(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    const std::uint32_t command = menu::kApple ? SAPP_MODIFIER_SUPER : SAPP_MODIFIER_CTRL;
     auto press = [this, &step](int code, std::uint32_t mods) {
         step(4, [this, code, mods] {
             atMods_ = mods;
@@ -57,7 +56,7 @@ void Editor::at_section_EN(AtScript& at) {
     step(6, [this] {
         for (char c : std::string("half typed")) inject_char(unsigned(static_cast<unsigned char>(c)));
     });
-    press(SAPP_KEYCODE_COMMA, command);
+    step(6, [this] { open_interface_settings(); });  // the shortcut is the menu's, tried elsewhere
     step(4, [] {});
     choose("en");
     step(2, [this, says] {
@@ -72,30 +71,22 @@ void Editor::at_section_EN(AtScript& at) {
     });
     snap("editor_language_es.png");
 
-    auto left = std::make_shared<std::string>();
-    step(2, [this, left] {
-        *left = fs::path_to_utf8(projectDir_);
-        close_project();
-    });
-    step(8, [this, says] { at_check(!engine_ && says("Bienvenido a FactorIA"), "the start screen is in Spanish"); });
+    // The start screen, as it shows over a project. (With none open the script does not run: the doctests draw that one.)
+    step(2, [this] { showProjectDialog_ = true; });
+    step(8, [this, says] { at_check(says("Abre o crea un proyecto"), "the start screen is in Spanish"); });
     snap("editor_language_start.png");
-    click("project:settings");
+    press(SAPP_KEYCODE_ESCAPE, 0);
+    step(4, [this] { at_check(!showProjectDialog_, "...and it closes"); });
+    step(6, [this] { open_interface_settings(); });
     step(4, [] {});
-    choose("system");
-    step(4, [this] { at_check(interface_.language.empty(), "...where the system's language can be chosen again"); });
     choose("en");
-    click("welcome:back");
-    step(6, [this, says] { at_check(says("Welcome to FactorIA"), "...and in English after choosing it there"); });
-    step(2, [this, left] { open_project(*left); });
-    step(1, [this] {
-        atWaitCount_ = 0;
-        atWaitUntil_ = [this] { return engine_ && pendingOpen_.empty() && !pendingWelcome_ && atReopenIn_ == 0; };
-        atWaitWhat_ = "the project to open again after the start screen";
-    });
-    step(4, [] {});
-    press(SAPP_KEYCODE_COMMA, command);
+    step(2, [this] { showProjectDialog_ = true; });
+    step(8, [this, says] { at_check(says("Open or create a project"), "...and in English after choosing it"); });
+    press(SAPP_KEYCODE_ESCAPE, 0);
+    step(6, [this] { open_interface_settings(); });
     step(4, [] {});
     choose("system");
+    step(4, [this] { at_check(interface_.language.empty(), "...and the system's language can be chosen again"); });
     press(SAPP_KEYCODE_ESCAPE, 0);
     step(4, [] {});
 }
