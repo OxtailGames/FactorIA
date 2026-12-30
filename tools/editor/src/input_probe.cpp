@@ -38,17 +38,14 @@ float back_and_forth(float t) {
     return u <= 1.0f ? u : 2.0f - u;
 }
 
-Vec2 centre(const toolui::Node& n) {
-    return {n.rect.x + n.rect.w * 0.5f, n.rect.y + n.rect.h * 0.5f};
-}
+Vec2 centre(const toolui::Node& n) { return {n.rect.x + n.rect.w * 0.5f, n.rect.y + n.rect.h * 0.5f}; }
 
 Json stats(std::vector<double> v) {
     if (v.empty()) return Json();
     std::sort(v.begin(), v.end());
     const auto rounded = [](double x) { return std::round(x * 1000.0) / 1000.0; };
     const std::size_t p99 = std::min(v.size() - 1, std::size_t(std::ceil(double(v.size()) * 0.99)) - 1);
-    return Json::object(
-        {{"median", rounded(v[v.size() / 2])}, {"p99", rounded(v[p99])}, {"worst", rounded(v.back())}});
+    return Json::object({{"median", rounded(v[v.size() / 2])}, {"p99", rounded(v[p99])}, {"worst", rounded(v.back())}});
 }
 
 }  // namespace
@@ -143,8 +140,7 @@ bool InputProbe::make(const toolui::Ui& ui, sapp_event& out) {
             // The tallest upright splitter: the one between the view and a side column.
             const toolui::Node* found = nullptr;
             for (const toolui::Node& n : ui.nodes())
-                if (n.kind == "splitterHandle" && n.rect.h > n.rect.w &&
-                    (!found || n.rect.h > found->rect.h))
+                if (n.kind == "splitterHandle" && n.rect.h > n.rect.w && (!found || n.rect.h > found->rect.h))
                     found = &n;
             if (!found) return missing("splitter");
             from_ = centre(*found);
