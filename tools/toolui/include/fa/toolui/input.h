@@ -186,7 +186,7 @@ struct InputEvent {
 // What became of an event.
 struct InputResult {
     bool used = false;  // the interface took it: the host does nothing else with it
-    bool host = false;  // it is for another owner, the foreign node `owner` (the game view, a panel of another toolkit)
+    bool host = false;  // it is for another owner, the foreign node `owner` (the game view)
     std::string owner;
     std::string left;  // the foreign node the pointer has just left, so the host can tell it
 };
@@ -317,6 +317,7 @@ struct TextInputState {
     std::string id;             // that node
     Rect caret;                 // where its caret is, pixels of the framebuffer; empty until the node says
     std::uint64_t cancels = 0;  // grows when a composition was ended from here: the host cancels it
+    bool secret = false;        // it is a password: the host keeps the input method off
 };
 
 // ---- Edits and events ---------------------------------------------------------------------------------------------------

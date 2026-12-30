@@ -90,7 +90,7 @@ public:
     // The name without folders and without ".dialogue" (the stem of its localization keys).
     std::string stem() const;
 
-    // ---- the buffer. text_ref() is what the ImGui text field edits in place; call edited() right after a frame in which it changed.
+    // ---- the buffer. text_ref() is what the text field edits; call edited() right after a frame in which it changed.
     const std::string& text() const { return text_; }
     std::string& text_ref() { return text_; }
     void edited();  // the buffer changed: a new revision, the quiet counter restarts, dirty is looked at again

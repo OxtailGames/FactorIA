@@ -52,9 +52,9 @@ std::size_t shell_window_index(std::string_view window);
 
 class Shell {
 public:
-    // The open panels and the switches go to `layoutFile`; without one there, what `imguiIni` says was open is taken
+    // The open panels and the switches go to `layoutFile`; without one there, what `oldIni` says was open is taken
     // over (the ImGui file is only read). `onClose(i)` runs when the panel shell_panels()[i] is closed.
-    Shell(const std::filesystem::path& layoutFile, const std::filesystem::path& imguiIni,
+    Shell(const std::filesystem::path& layoutFile, const std::filesystem::path& oldIni,
           std::function<void(std::size_t)> onClose);
 
     toolui::Ui& ui() { return ui_; }
@@ -71,8 +71,7 @@ public:
     // panel the dock closed (its X, its menu) clears its flag. `flags` in the order of shell_panels().
     void sync(std::span<bool* const> flags);
 
-    // The toolkit's tree of a frame. Between begin() and end() the host declares its rows around declare_dock(). `top`:
-    // what the ImGui menu bar takes at the top of the window, logical units.
+    // The toolkit's tree of a frame. Between begin() and end() the host declares its rows around declare_dock().
     // `top` logical units are kept at the top for the window's menu bar, which `bar` declares into (a row).
     void begin(int width, int height, float scale, float top, const std::function<void(toolui::Ui&)>& bar = {});
     void declare_dock();
@@ -84,7 +83,7 @@ public:
     // The scene's node of the last build; nullptr while the scene is not in front.
     const toolui::Node* scene_node() const;
     // A panel declared with the toolkit: `body` declares it, in its room in the dock, at the builds where it is in
-    // front, and it has no ImGui window. `keepsKeyboard`: a press anywhere in it gives the keys to its canvas
+    // front. `keepsKeyboard`: a press anywhere in it gives the keys to its canvas
     // (toolui::Interaction); for a body that has no root node of its own to say it.
     void set_panel_body(std::string_view id, std::function<void()> body, bool keepsKeyboard = false);
     // A panel that comes and goes while the editor runs (a window of the project): registered, or what its entry says
@@ -137,9 +136,8 @@ public:
     // to check what it draws when it is small. {0, 0}, or closing the panel, gives the dock's back.
     void test_size(std::string_view id, Vec2 size);
 
-    // The toolkit's picture with ImGui's between its content and its menus, uploaded to `painter`.
-    const render::UiFrame& compose(std::span<const render::UiDrawList> imgui, render::UiPainter& painter,
-                                   std::string* error);
+    // The window's picture, with the icons and glyphs it needs uploaded to `painter`; valid until the next call.
+    const render::UiFrame& compose(render::UiPainter& painter, std::string* error);
     // The graphics device is gone: every picture is made again.
     void device_lost();
 

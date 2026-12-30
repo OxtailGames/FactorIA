@@ -1,4 +1,4 @@
-// The logic of the editor's Graph panel with no ImGui and no window: the material being edited (a *.material.json with
+// The logic of the editor's Graph panel with no window: the material being edited (a *.material.json with
 // a "graph", docs/SHADERS.md "Node graphs"), the graph as the user is changing it, what the checker says about it, and
 // the undo steps. material_graph_panel*.cpp draw it; graph_preview.h renders it; graph_tests.cpp,
 // material_graph_panel_tests.cpp and the autotest drive it.

@@ -105,8 +105,8 @@ the target made (`colorAtt`, `resolveAtt`, `depthAtt`, `texView`), so a full vie
 a full image pool, and the game target then falls back to RGBA8 like any other target the GPU could not make. A game
 that draws its own window pass (the editor: its interface over the viewport) does it with `Renderer::begin_window_pass` /
 `end_window_pass`, and the player clears its window with `Renderer::present_clear`, so neither `player/main.cpp` nor
-`editor_app.cpp` calls sokol for the game. The ImGui backend (`tools/editor/src/imgui_backend.cpp`) is a separate GPU
-client that turns an `ImDrawData` into `UiPainter` draw lists (M77-P5c, ARCHITECTURE_RENDERING_GPU.md, "The 2D
+`editor_app.cpp` calls sokol for the game. The editor's interface (`tools/editor/src/ui_backend.cpp`) is a separate GPU
+client that draws the toolkit's draw lists with `UiPainter` (M77-P5c, ARCHITECTURE_RENDERING_GPU.md, "The 2D
 painter") and calls no sokol function.
 
 **Cameras and viewports.** Every active `Camera` with `primary` draws, in ascending `depth`, into its `Camera.viewport`

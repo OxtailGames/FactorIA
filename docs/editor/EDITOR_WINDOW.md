@@ -60,18 +60,19 @@ is read again at most twice a second; choosing one that is gone says so. Nothing
 
 ## Interface settings
 
-**File > Interface Settings...** (Ctrl+, or Cmd+,) opens the Settings window at its Interface page: the language, the theme (dark, light or as the system), the scale (75 % to 200 %),
+**File > Interface Settings...** (Ctrl+, or Cmd+,) opens the Settings window at its Interface page: the theme (dark, light or as the system), the scale (75 % to 200 %),
 names beside icons, reduce motion, whether Play takes the whole window and draw only when needed. They apply at once.
 The language, the theme and the scale are yours, the same in every project: they are kept in `editor_interface.json` in your FactorIA
 folder (`~/.factoria`; on Windows `%APPDATA%\factoria`). The others are kept in the project's layout file. A wrong value
-in either is replaced by the default, with a line in the log. The light theme colours the toolbar, the tabs, the menus
-and the fields of the frame; the panels that are not redrawn yet stay dark.
+in either is replaced by the default, with a line in the log. The light theme colours the whole interface; the scene,
+and what a panel draws of your content, keep their own colours.
 
 ## Language
 
 The editor is in English. Its texts are in tables ready to be translated (docs/design/TOOLUI.md, "The
 editor's texts"; repository only, not in the binary), and a language is offered, on the Interface page and to a system
-set to it, once its translation is whole. Spanish has begun: `"language": "es"` in `editor_interface.json`, written by
+set to it, once its translation is whole. The page has a language row only when there is something to choose: two
+languages offered, or one that is not offered written by hand in the file. Spanish has begun: `"language": "es"` in `editor_interface.json`, written by
 hand, shows what there is of it, with the rest in English. An agent reads and writes that key only as the rules for
 your own settings allow.
 

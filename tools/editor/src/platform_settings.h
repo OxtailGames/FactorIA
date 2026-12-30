@@ -2,7 +2,7 @@
 // of what an export needs besides the game (factoria.json's `icon` and `export`, and this computer's ~/.factoria/export.json),
 // its validation, saving, the icon files it points at, the Android toolchain, and the keystore the editor can create.
 //
-// Everything here is plain logic over fa/tooling/export_settings.h, fa/tooling/icons.h and fa/core/process.h: no ImGui, no
+// Everything here is plain logic over fa/tooling/export_settings.h, fa/tooling/icons.h and fa/core/process.h: no widgets, no
 // Editor, no window. platform_settings_panel.cpp only draws it, and tests call it directly. The editor never writes
 // factoria.json its own way: Save is fa::save_export_settings (it patches `icon` and `export` and nothing else) and the
 // validation is fa::parse_export_settings, the very code the export and `factoria validate` read the file with.
@@ -48,7 +48,7 @@ const SettingsChoice* find_choice(const std::vector<SettingsChoice>& list,
 
 // A path as factoria.json stores it: no blanks around it, forward slashes.
 std::string clean_project_path(const std::string& path);
-// "#RRGGBB" of a colour given as 0..1 floats (what ImGui's colour editors hold).
+// "#RRGGBB" of a colour given as 0..1 floats (what a colour editor holds).
 std::string rgb_hex(float r, float g, float b);
 // A file chosen in a dialog as the setting that names it: the project-relative path when it is inside the project, else the
 // absolute one (keystores are better kept outside the repository).

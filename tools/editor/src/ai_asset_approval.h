@@ -61,7 +61,7 @@ private:
 };
 
 // "What will be made" lines for the card, from a plan (the "plan" of a needsApproval answer): the same text the card shows and the
-// autotest reads. Pure; no ImGui.
+// autotest reads. Pure; no window.
 struct AssetCardText {
     std::string title;     // "Approve $1.20? 4 images with openai"
     std::string what;      // "a 64x64 image at assets/items/potion.png"

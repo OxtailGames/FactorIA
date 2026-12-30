@@ -47,6 +47,7 @@
 #include "scene_input.h"
 #include "scene_world_layer.h"
 #include "shell.h"
+#include "text_input_bridge.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/tooling/assets_move.h"
 #include "fa/tooling/graphics_settings.h"
@@ -728,6 +729,8 @@ public:
     void take_screenshot();  // File > Save Screenshot
     void declare_status_bar();
     bool route_event(const sapp_event& e);                                   // true: the running game may get it too
+    void pump_text_input();                                                  // the input method and the focused field
+    std::unique_ptr<TextInputBridge> textInput_;                             // none without a window
     void at_track_node(const std::string& name, const std::string& nodeId);  // a node of the toolkit, by a legacy name
     // What a toolkit canvas draws: a rectangle of pixels inside the node `nodeId`.
     void at_track_rect(const std::string& name, const Rect& px, const std::string& nodeId, bool enabled = true);
@@ -2352,9 +2355,9 @@ public:
     double fps_ = 60.0;
     std::uint64_t skippedTurns_ = 0;  // app_skipped_turns() at the last frame
     int scriptErrors_ = 0;
-    std::string iniPath_;
     bool resetLayout_ = false;
-    // Which panels are open is in the layout file (shell.h). Without one, what this older ImGui file says is taken over.
+    // Which panels are open is in the layout file (shell.h). Without one, what this older editor's file says is taken
+    // over.
     std::string oldIniPath_;
     const char* pendingFocus_ = nullptr;
 

@@ -95,7 +95,7 @@ struct Rig {
 
     // The frame of a project: what Editor::build_shell makes of it.
     void start() {
-        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
+        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "old.ini",
                                              [](std::size_t) {});
         ed->projectWindows_ = std::make_unique<ProjectWindows>(*ed);
         settle();

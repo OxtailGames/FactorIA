@@ -295,7 +295,7 @@ TEST_CASE("draw list: shapes outside the clip cost nothing") {
     CHECK(list.frame().listCount == 0);
 }
 
-TEST_CASE("draw list: layers are drawn in order, with another producer's lists between two") {
+TEST_CASE("draw list: layers are drawn in order") {
     DrawList list;
     fresh(list);
     list.set_layer(Layer::Tooltip);
@@ -311,26 +311,12 @@ TEST_CASE("draw list: layers are drawn in order, with another producer's lists b
     CHECK(c.red(25, 5) == 1);
     CHECK(c.red(5, 5) == 0);
 
-    DrawList other;
-    fresh(other).rect({0, 0, 128, 10}, {1, 1, 1, 1});
-    const render::UiDrawList theirs = other.frame().lists[0];
-    for (const Layer below : {Layer::Content, Layer::Overlay, Layer::Tooltip}) {
-        const render::UiFrame& frame = list.frame({&theirs, 1}, below);
-        REQUIRE(frame.listCount == 4);
-        CHECK(frame.lists[int(below) + 1].vertices == theirs.vertices);
-    }
-    const Canvas between = raster(list.frame({&theirs, 1}, Layer::Content));
-    CHECK(between.blue(5, 5) == 1);  // the tooltip covers theirs
-    CHECK(between.red(5, 5) == 0);
-    CHECK(between.green(25, 5) == 1);  // theirs covers the content
-    CHECK(between.red(25, 5) == 1);
-
-    // With nothing of its own, theirs are still drawn; clips belong to their layer.
+    // A layer nothing was put into has no list, and a clip belongs to its layer.
+    CHECK(list.frame().listCount == 3);
     fresh(list);
     list.push_clip({0, 0, 1, 1});
     list.set_layer(Layer::Overlay);
     CHECK(list.clip() == Rect{0, 0, 128, 128});
-    CHECK(list.frame({&theirs, 1}, Layer::Tooltip).listCount == 1);
 }
 
 TEST_CASE("draw list: the same texture and clip make one command") {

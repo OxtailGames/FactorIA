@@ -1,5 +1,5 @@
 // Model of the Files panel (files_panel.cpp): the project's files as a cached listing, the folder tree, and the filter /
-// sort that decide which files are shown. No ImGui, no engine: tested in tools/editor/tests/project_browser_tests.cpp.
+// sort that decide which files are shown. No engine: tested in tools/editor/tests/project_browser_tests.cpp.
 #pragma once
 
 #include <atomic>
@@ -22,9 +22,6 @@ namespace fa::editor {
 
 // The most files the panel holds; a project with more says so.
 inline constexpr std::size_t kMaxProjectFiles = 50000;
-
-// The ImGui drag and drop payload type of a project file: the payload is the project-relative path, NUL terminated.
-inline constexpr const char* kAssetPayload = "FA_ASSET";
 
 struct BrowserFile {
     std::string path;  // project-relative, forward slashes
@@ -126,7 +123,7 @@ Vec3 drop_point_3d(Vec3 rayOrigin, Vec3 rayDir, float fallbackDistance = 10.0f, 
 // ------------------------------------------------------------------------------------------------ file actions (right-click menu)
 // The art commands the right-click menu runs on one file: a video becomes a sprite sheet, a picture's sheet is fixed, a picture is
 // traced to a vector, a dense mesh is retopologised. Which of them a file gets, the arguments each popup builds and the lines its result shows are decided here (no
-// ImGui, no engine), so tools/editor/tests/project_browser_tests.cpp covers them; files_actions.cpp draws the dialog and
+// window, no engine), so tools/editor/tests/project_browser_tests.cpp covers them; files_actions.cpp draws the dialog and
 // runs the command in a child process.
 enum class BrowserAction { SheetFromVideo, FixSheet, TraceToVector, Retopologise };
 // The actions of a file, by its extension (any case): .mpg/.mpeg -> SheetFromVideo; .png -> FixSheet and TraceToVector; the other

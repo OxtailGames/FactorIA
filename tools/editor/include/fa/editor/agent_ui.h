@@ -1,5 +1,5 @@
 // The editor's interface for agents (docs/editor/EDITOR_AGENT_INTERFACE.md): what is on screen as one list (the nodes of the
-// toolkit, and what the panels still drawn with ImGui record, role "legacy") and the editor.ui.* commands that use it.
+// toolkit, and the handles a panel's canvas records, role "legacy") and the editor.ui.* commands that use it.
 // What they press and type goes in as input events, the same road as a person's. A command that needs frames answers
 // later: the editor calls AgentUi::step() after each frame it builds.
 #pragma once
@@ -28,12 +28,12 @@ namespace fa::editor {
 
 class Editor;
 
-// A widget of a panel still drawn with ImGui, as the panel recorded it in the last frame. Pixels of the framebuffer.
+// A named place a panel recorded in the last frame: something its canvas draws. Pixels of the framebuffer.
 struct PanelWidget {
     std::string panel;  // the shell's panel id ("inspector"), or the window's title
     Rect rect;
-    std::uint32_t item = 0;    // ImGuiID, 0 when the widget has none
-    std::uint32_t window = 0;  // ImGuiID of its root window
+    std::uint32_t item = 0;    // which one of the panel's it is, 0 when the host does not number them
+    std::uint32_t window = 0;  // the same for places that may lie on one another
     bool enabled = true;
     bool shown = false;  // its centre can be clicked: not scrolled out of its window
     std::uint64_t frame = 0;

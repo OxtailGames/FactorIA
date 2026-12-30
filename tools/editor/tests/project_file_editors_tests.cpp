@@ -128,7 +128,7 @@ struct Rig {
             REQUIRE(grant_project_trust(dir, TrustMode::Folder).ok());
             ed->trustVerifiedDir_ = ed->projectDir_;
         }
-        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
+        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "old.ini",
                                              [](std::size_t) {});
         ed->projectWindows_ = std::make_unique<ProjectWindows>(*ed);
         settle();

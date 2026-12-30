@@ -1,4 +1,4 @@
-// The Particle panel's preview, with no ImGui and no GPU: the effect document played by the engine's own timeline (update_vfx on a scratch
+// The Particle panel's preview, with no GPU: the effect document played by the engine's own timeline (update_vfx on a scratch
 // World that holds one Vfx entity) with every emitter stepped by its own fa::ParticleSim, the code a game runs. It draws nothing; it hands the
 // panel the dots and lights of the moment as plain numbers.
 //

@@ -156,7 +156,7 @@ std::size_t shell_window_index(std::string_view window) {
     return kShellPanels;
 }
 
-Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::path& imguiIni,
+Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::path& oldIni,
              std::function<void(std::size_t)> onClose)
     : theme_(toolui::Theme::graphite()), ui_(kWindow, strings_) {
     for (std::size_t i = 0; i < kShellPanels; ++i) {
@@ -180,7 +180,7 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
         def.detail = kAbout[i].key;
         def.permanent = i == 0;
         def.openByDefault = i <= 2;  // the first start: the scene and the column on the right
-        def.scrolls = false;         // each ImGui window scrolls by itself
+        def.scrolls = false;         // a body scrolls by itself
         def.width = panels[i].width;
         def.height = panels[i].height;
         def.onClose = [onClose, i](const std::string&) {
@@ -189,7 +189,7 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
         if (auto r = panels_.add(std::move(def)); !r) FA_WARN("editor", "{}", r.error().to_string());
     }
     store_ = std::make_unique<toolui::LayoutStore>(panels_, layoutFile);
-    const toolui::LayoutLoad load = store_->load(imguiIni);
+    const toolui::LayoutLoad load = store_->load(oldIni);
     if (!load.message.empty()) FA_WARN("editor", "{}", load.message);
     // Audio was a panel of its own: a saved layout that has it gets the Console, which has it as a view.
     if (layout().contains("audio")) {
@@ -510,8 +510,7 @@ std::optional<Rect> Shell::panel_rect(std::string_view id) const {
     return Rect{at.pos.x, at.pos.y, at.size.x, at.size.y};
 }
 
-const render::UiFrame& Shell::compose(std::span<const render::UiDrawList> imgui, render::UiPainter& painter,
-                                      std::string* error) {
+const render::UiFrame& Shell::compose(render::UiPainter& painter, std::string* error) {
     // Every filled shape is drawn with a texel of the icon page: it has to be there before the list is made.
     icons_.create(painter, error);
     icons_.begin_frame();
@@ -521,7 +520,7 @@ const render::UiFrame& Shell::compose(std::span<const render::UiDrawList> imgui,
     icons_.flush(painter, error);
     glyphs_.flush(painter, error);
     list_.resolve_pages([this](int page) { return glyphs_.view(page); });
-    return list_.frame(imgui, toolui::Layer::Content);
+    return list_.frame();
 }
 
 void Shell::device_lost() {

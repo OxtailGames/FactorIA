@@ -17,7 +17,7 @@
 //
 // The Engine owns one (Engine::start_input_recording / stop_input_recording, the `input.record` command) and installs it as
 // the Input observer: every key, mouse, touch, gamepad and Back event the game receives, from a window, a test, a script
-// (game.input) or a replay, lands here. Nothing is recorded while it is stopped. No ImGui, no Engine: tests feed it directly.
+// (game.input) or a replay, lands here. Nothing is recorded while it is stopped. No no Engine: tests feed it directly.
 // Not recorded (the replay format has no field for them): mouse wheel, locked-mouse movement, typed text. Clipboard reads and
 // http.fetch answers are.
 #pragma once

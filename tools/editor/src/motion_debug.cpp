@@ -2,7 +2,7 @@
 // at the top of the Animation panel for the selected entity that has a MotionMatcher, and two paths in the viewport while the game
 // plays, the one the matcher asked for (green) and the one of the row it plays (orange). Both read what anim3d.motion_debug
 // returns (motion_match_debug), once per frame; the matcher itself is not touched. The text and the paths come from
-// motion_debug_model.h, which has no ImGui and is covered by motion_debug_tests.cpp.
+// motion_debug_model.h, which has no widgets and is covered by motion_debug_tests.cpp.
 #include <algorithm>
 
 #include "editor_internal.h"

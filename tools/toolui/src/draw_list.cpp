@@ -886,7 +886,7 @@ void DrawList::checkerboard(const Rect& r, float cell, Color a, Color b) {
     }
 }
 
-const render::UiFrame& DrawList::frame(std::span<const render::UiDrawList> others, Layer below) {
+const render::UiFrame& DrawList::frame() {
     lists_.clear();
     for (int k = 0; k < kLayerCount; ++k) {
         const LayerData& l = layers_[std::size_t(k)];
@@ -900,7 +900,6 @@ const render::UiFrame& DrawList::frame(std::span<const render::UiDrawList> other
             list.commandCount = int(l.commands.size());
             lists_.push_back(list);
         }
-        if (Layer(k) == below) lists_.insert(lists_.end(), others.begin(), others.end());
     }
     frame_ = {};
     frame_.scaleX = frame_.scaleY = size_.scale;

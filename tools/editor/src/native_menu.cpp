@@ -7,7 +7,7 @@ namespace fa::editor {
 
 bool native_menu_wanted() {
 #ifdef __APPLE__
-    const char* v = std::getenv("FA_EDITOR_NATIVE_MENU");  // =0: the in-window ImGui bar, as on Windows and Linux
+    const char* v = std::getenv("FA_EDITOR_NATIVE_MENU");  // =0: the in-window bar, as on Windows and Linux
     return !(v && std::strcmp(v, "0") == 0);
 #else
     return false;

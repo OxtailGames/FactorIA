@@ -7,7 +7,7 @@
 // (Recent Projects, Open Scene) is filled by the delegate when it opens, never otherwise: also not when a key is looked up.
 //
 // What a click does is not run inside the Cocoa event: the action is queued and drain() runs it at the start of the next
-// editor frame, on the main thread, where it can touch the editor and ImGui like any other frame code.
+// editor frame, on the main thread, where it can touch the editor like any other frame code.
 #include "native_menu.h"
 #include "fa/platform/app.h"
 
@@ -151,7 +151,7 @@ public:
 
     void update(const menu::MainMenu& menu, bool textInputActive) override {
         textInput_ = textInputActive;
-        // A click item on the top level (the ImGui bar's "Export Game") becomes a menu of its own here: a system menu bar has no such thing.
+        // A click item on the top level (the in-window bar's "Export Game") becomes a menu of its own here: a system menu bar has no such thing.
         const std::vector<menu::Item>* tops = &menu.items;
         std::vector<menu::Item> wrapped;
         for (const menu::Item& t : menu.items)

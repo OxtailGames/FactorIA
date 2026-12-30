@@ -1,7 +1,6 @@
 // Drag and drop inside a window of the tools' own interface (docs/design/TOOLUI_WIDGETS.md, "Drag and drop"): what is
-// dragged, what a target answers and how it goes to and from the panels still drawn with another toolkit. The Ui does the
-// rest (fa/toolui/tree.h: start_drag, drop_target): it says which target is under the pointer, shows what is dragged
-// beside it, and Escape gives it up.
+// dragged and what a target answers. The Ui does the rest (fa/toolui/tree.h: start_drag, drop_target): it says which
+// target is under the pointer, shows what is dragged beside it, and Escape gives it up.
 #pragma once
 
 #include <cstddef>
@@ -41,21 +40,5 @@ struct DropHover {
     Vec2 pointer;                    // pixels of the framebuffer
     bool dropped = false;            // it was let go over the node
 };
-
-// ---- Panels of another toolkit ---------------------------------------------------------------------------------------
-
-// A drag-and-drop payload of a panel drawn with ImGui: its type name and its bytes. The strings in them end in a NUL.
-struct PanelPayload {
-    std::string type;
-    std::string bytes;
-};
-inline constexpr std::size_t kMaxPayloadBytes = 64 * 1024;
-
-// The payload the panels know for `data`: "entity" (FA_ENTITY), "asset" (FA_ASSET), "imageLayer" (FA_IMAGE_LAYER) and
-// "vectorItem" (FA_VECTOR_ITEM), each a string (an id or a path). None for any other kind.
-// These payloads hold ONE thing: of a list (several entities dragged together) only the first reaches a panel.
-std::optional<PanelPayload> panel_payload(const DragData& data);
-// The other way: none for a type that is not one of those, or bytes that are too long or hold no string.
-std::optional<DragData> drag_from_payload(std::string_view type, std::string_view bytes);
 
 }  // namespace fa::toolui

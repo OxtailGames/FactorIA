@@ -20,7 +20,6 @@ struct EditorActivity {
     // when it ends; until then a frame every kProgressSeconds.
     const char* job = nullptr;
     bool jobEnded = false;  // a job was running and none is now: one frame takes what it left
-    double caretIn = -1.0;  // seconds until a text field's caret changes (< 0: no caret blinks)
     double wakeIn = -1.0;   // the earliest time something else asked for (< 0: none)
     // Names for the record of why a frame ran (static strings; null: the app).
     const char* waitingFor = nullptr;
@@ -35,12 +34,6 @@ inline constexpr double kProgressSeconds = 0.1;
 inline constexpr double kPlaySeconds = 1.0 / 120.0;
 
 FrameRequest frame_request(const EditorActivity& a);
-
-// Seconds until the text caret of ImGui changes between shown and not shown, given its blink clock `anim` (ImGui draws
-// it while anim <= 0 or in the first 0.8 s of every 1.2 s). < 0: no frame is needed for it, which is what it answers
-// with the caret shown and `idleSeconds` (since the last key) past kCaretRestSeconds: it then stays shown.
-inline constexpr double kCaretRestSeconds = 30.0;
-double caret_change_in(double anim, double idleSeconds);
 
 // Whether a panel that shows files looks at them now (Editor::files_due), `age` seconds after its last look: when a
 // file changed (kFilesFloorSeconds at most often) or `seconds` passed. `wakeIn` >= 0: it wants a frame then, which is
@@ -104,7 +97,7 @@ bool wake_draws_scene(FrameCause cause, const char* owner);
 
 // The two steps of a frame. `dt` is the loop's own, `real` the wall time since the frame before (< 0: there was none).
 // The editor's clock (its timers: messages, retries, looks at files) takes all the time that passed, however long it
-// drew nothing or the computer slept: whatever is due runs once. ImGui's step (animations, its own clock) takes
+// drew nothing or the computer slept: whatever is due runs once. The scene tools' step (SceneInput::next) takes
 // kUiStepCap at most. Not on demand, both are `dt`.
 inline constexpr double kUiStepCap = 2.0;
 struct FrameStep {

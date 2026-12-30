@@ -1,4 +1,4 @@
-// FactorIA visual editor (Dear ImGui docking + sokol), entry point for `factoria editor`.
+// FactorIA visual editor (its own toolkit, tools/toolui, over sokol), entry point for `factoria editor`.
 //
 // AI-first: no hand-editing UI. Panels: Toolbar, Viewport, AI Assistant, Console,
 // Engine Feedback, Audio, Status bar, and the Export panel. See docs/EDITOR.md.

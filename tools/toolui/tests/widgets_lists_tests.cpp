@@ -1472,34 +1472,6 @@ TEST_CASE("drag: the edges of a long list scroll, and a closed node held over op
     CHECK(s.has("panels/t/view/rows/rock"));
 }
 
-TEST_CASE("drag: what the ImGui panels know goes both ways") {
-    DragData asset;
-    asset.kind = "asset";
-    asset.data = "textures/wood.png";
-    const auto payload = panel_payload(asset);
-    REQUIRE(payload);
-    CHECK(payload->type == "FA_ASSET");
-    CHECK(payload->bytes == std::string("textures/wood.png") + '\0');
-    const auto back = drag_from_payload(payload->type, payload->bytes);
-    REQUIRE(back);
-    CHECK(back->kind == "asset");
-    CHECK(back->data == "textures/wood.png");
-
-    for (const char* kind : {"entity", "imageLayer", "vectorItem"}) {
-        DragData d;
-        d.kind = kind;
-        d.data = fa::Json({"one", "two"});
-        const auto p = panel_payload(d);
-        REQUIRE(p);
-        CHECK(drag_from_payload(p->type, p->bytes)->data == "one");
-    }
-    CHECK_FALSE(panel_payload({"item", "x", "", {}}));
-    CHECK_FALSE(panel_payload({"asset", 5, "", {}}));
-    CHECK_FALSE(drag_from_payload("FA_OTHER", std::string("x\0", 2)));
-    CHECK_FALSE(drag_from_payload("FA_ASSET", ""));
-    CHECK_FALSE(drag_from_payload("FA_ASSET", std::string(kMaxPayloadBytes + 1, 'x')));
-}
-
 TEST_CASE("table: the registry presses a cell that is neither on screen nor declared") {
     Tabled t(220, [](TableProps& p) {
         p.cells = true;

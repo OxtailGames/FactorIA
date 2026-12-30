@@ -1,4 +1,4 @@
-# fa_editor: the visual editor (Dear ImGui docking + sokol). Entry point:
+# fa_editor: the visual editor (its own toolkit, tools/toolui, on the renderer's 2D painter). Entry point:
 # fa::run_editor() in <fa/editor/editor.h>, called by `factoria editor`.
 add_library(fa_editor STATIC)
 file(GLOB_RECURSE editor_srcs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
@@ -11,7 +11,7 @@ endif()
 target_sources(fa_editor PRIVATE ${editor_srcs})
 target_include_directories(fa_editor PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(fa_editor PUBLIC fa_tooling PRIVATE fa_warnings)
-target_link_libraries(fa_editor PUBLIC fa_ai fa_mcp PRIVATE fa_ext_imgui fa_ext_sokol)
+target_link_libraries(fa_editor PUBLIC fa_ai fa_mcp PRIVATE fa_ext_sokol)
 target_link_libraries(fa_editor PUBLIC fa_toolui)  # menu_model.h: the menus' data is shared with the tools' own interface
 target_link_libraries(fa_editor PRIVATE ${CMAKE_DL_LIBS} fa_live)  # device commands and device errors
 set_property(SOURCE src/update.cpp APPEND PROPERTY COMPILE_DEFINITIONS FA_UPDATE_REPO="${FA_UPDATE_REPO}")
@@ -26,11 +26,6 @@ fa_embed_files(fa_editor fa_editor_strings editor_strings_files
     FILES ${editor_string_files}
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/strings)
 
-# The editor UI font (DejaVu Sans) is embedded; header "editor_fonts.h", namespace fa_editor_fonts.
-fa_embed_files(fa_editor fa_editor_fonts editor_fonts
-    FILES ${FA_ROOT}/engine/render/assets/fonts/DejaVuSans.ttf
-    BASE ${FA_ROOT}/engine/render/assets/fonts)
-
 # The FactorIA icon (window and Dock; tools/editor/icon/make_icons.py makes it); header "editor_icon.h", namespace
 # fa_editor_icon.
 file(GLOB editor_icon_pngs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/icon/*.png)
@@ -40,7 +35,7 @@ if(FA_BUILD_TESTS)
     file(GLOB editor_tests CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp)
     if(editor_tests)
         add_executable(fa_test_editor ${editor_tests} ${FA_ROOT}/cmake/doctest_main.cpp)
-        target_link_libraries(fa_test_editor PRIVATE fa_editor fa_ext_imgui fa_ext_sokol fa_ext_doctest fa_warnings)
+        target_link_libraries(fa_test_editor PRIVATE fa_editor fa_ext_sokol fa_ext_doctest fa_warnings)
         target_include_directories(fa_test_editor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
         target_include_directories(fa_test_editor PRIVATE ${FA_GENERATED_DIR})  # fa_test_paths.h: FA_REPO_ROOT
         add_test(NAME editor COMMAND fa_test_editor WORKING_DIRECTORY ${FA_ROOT})

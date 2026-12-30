@@ -1593,6 +1593,7 @@ TextInputState Ui::text_input() const {
     out.wanted = true;
     out.id = focus_;
     out.caret = io_->caretRect;
+    out.secret = n->secret;
     return out;
 }
 

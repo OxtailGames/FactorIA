@@ -108,7 +108,7 @@ struct Rig {
                                    {"tracks", tracks}})
                          .dump());
 
-        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
+        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "old.ini",
                                              [](std::size_t) {});
         for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
         REQUIRE(ed->open_anim3d_clip(kClip, rigged ? kRig : ""));

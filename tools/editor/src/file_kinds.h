@@ -1,6 +1,6 @@
 // The kinds of file the Files panel knows, in one table that every caller reads: the badge and the icon of a tile, the
 // choices of the type filter, what a double click opens and the command that makes a new one. A tool that brings a file
-// of its own adds its kind here and takes it away when it goes. No ImGui, no engine.
+// of its own adds its kind here and takes it away when it goes. No engine.
 #pragma once
 
 #include <cstdint>

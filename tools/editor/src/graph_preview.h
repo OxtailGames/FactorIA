@@ -29,7 +29,7 @@
 // worker, in its own files.
 //
 // tick() must run OUTSIDE the editor's UI build (capture_world commits the GPU frame): the editor calls it before
-// ui::new_frame.
+// build_ui().
 #pragma once
 
 #include <atomic>

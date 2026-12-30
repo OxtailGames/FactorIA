@@ -83,7 +83,7 @@ struct Rig {
         ed->install_command_overrides();
         REQUIRE(ed->engine_->commands().call("scene.load", Json{{"path", "scenes/main.scene.json"}}).ok);
         ed->sync_scene_path();
-        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
+        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "old.ini",
                                              [](std::size_t) {});
         for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
         ed->select(ed->world().find("hero"));

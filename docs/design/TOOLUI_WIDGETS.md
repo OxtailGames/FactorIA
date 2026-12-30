@@ -375,9 +375,8 @@ of a tree held over for 0.6 s opens, and Escape gives the drag up.
 
 Outside these views: `ui.start_drag(node, data)` starts one and `ui.drop_target(node)` with `ui.drop_verdict(...)`
 takes it. Files from the system arrive the same way, with kind `files` and a list of paths, from `ui.drop_files(paths,
-x, y)`. To and from a panel drawn with ImGui, `panel_payload` and `drag_from_payload` translate the kinds `entity`,
-`asset`, `imageLayer` and `vectorItem`; the host passes them on (`ui.drag_external`, `ui.drop_external`,
-`ui.cancel_drag`). Those payloads hold one thing: of several dragged entities only the first reaches an ImGui panel.
+x, y)`. A host that carries a drag from one `Ui` to another (a panel in a window of its own) moves it with
+`ui.drag_external`, `ui.drop_external` and `ui.cancel_drag`.
 
 ## Painting
 

@@ -1,6 +1,6 @@
 // Regeneration behind the editor's World Map section (M112, docs/BIG_WORLDS_WORLDMAP.md "The World Map section"): turns
 // edits of the painted map (world_map_model.h) into the heights of the live terrain, off the main thread, and computes the
-// whole-map overlays (rivers, lakes, biomes). Plain logic: no ImGui, no World. The editor calls `rebuild_region` after a
+// whole-map overlays (rivers, lakes, biomes). Plain logic: no World. The editor calls `rebuild_region` after a
 // stroke and `poll` every frame.
 //
 // THREADS. WorldMapJob owns ONE worker `std::thread` (started by the first rebuild, joined by the destructor), like AutoPlayJob and the

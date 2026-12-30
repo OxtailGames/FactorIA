@@ -212,7 +212,7 @@ every race of the run and fails the test with its exit code.
   in our own code (engine, tools, player, tests) is fixed, never listed, with the doctest case that catches it. A finding inside
   `external/`, which is never edited, may be suppressed by file pattern, one entry each with the reason above it
   (`ubsan_ignorelist.txt` is a Clang `-fsanitize-ignorelist` that compiles the listed files without the check, because the UBSan
-  runtime ignores its suppression file in a `-fno-sanitize-recover` build: Dear ImGui casts a NaN table width to an integer, and
+  runtime ignores its suppression file in a `-fno-sanitize-recover` build:
   tinysoundfont and xatlas call a function through a pointer of another function type, which `-fsanitize=function` aborts).
   `asan.supp` names an Apple system library whose own code ASan flags (CoreGraphics' PDF parser, reached from the editor
   window's controls); LeakSanitizer suppressions name system libraries we cannot free (Mesa, X11, ALSA). A suppression you add

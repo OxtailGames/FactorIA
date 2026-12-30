@@ -20,7 +20,7 @@ scene.permanent = true;
 // ... one add() for each panel
 
 LayoutStore store(panels, layout_file(userFolder, projectFolder));
-const LayoutLoad loaded = store.load(imguiIniFile);  // loaded.message says what happened to a damaged file
+const LayoutLoad loaded = store.load(oldLayoutFile);  // loaded.message says what happened to a damaged file
 
 // In every build of the window:
 DockProps props;
@@ -96,8 +96,8 @@ named layouts (`save_as`, `apply`, `remove`; `reset` is the default again) and t
 - A file that is not a layout, or of a newer version, is renamed to `.damaged` (`.damaged-2`...) and the default is
   used. One that cannot be read or renamed is never written over.
 - Inside a layout, a part that makes no sense is left out and the rest is read.
-- With no file yet, the default is made with each panel open or closed as the ImGui editor had it
-  (`[FactorIAEditor][Panels]` of its ini), once, and its switches go to `settings`: `drawOnDemand`, `aiInputHeight`,
+- With no file yet, the default is made with each panel open or closed as the editor before the toolkit had it
+  (`[FactorIAEditor][Panels]` of its ini file), once, and its switches go to `settings`: `drawOnDemand`, `aiInputHeight`,
   `viewportView`, `rewind`.
 
 Limits: 256 panels open, 64 groups, 16 levels of splits, 8 windows, a file of 1 MiB, 32 named layouts.

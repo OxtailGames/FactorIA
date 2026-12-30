@@ -1,7 +1,7 @@
 // The Level generator section's model (Panels > Level generator): the arguments of `tilemap.generate` built from the section's fields, a
 // generation run in small pieces by `tilemap.generate_start` / `generate_step` (so the editor keeps drawing), the preview it ends
 // with, and the two ways to keep a level: `scene.import_ascii` into the open scene (an undo step, markers become entities) or an
-// ASCII level file. No ImGui, no Editor: tests/level_gen_tests.cpp drives it against a headless Engine. The editor never
+// ASCII level file. No Editor: tests/level_gen_tests.cpp drives it against a headless Engine. The editor never
 // reimplements what the commands do; it calls them, so the section, the Console, the AI and a script see the same level.
 #pragma once
 

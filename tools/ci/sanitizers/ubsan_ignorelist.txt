@@ -6,14 +6,6 @@
 # Policy: one entry per finding, with the reason above it. Third-party code under external/ (never edited) may be listed by source
 # file; code of ours is never listed: fix it. Format: a [check] section, then src:<glob> lines.
 
-# Dear ImGui (external/imgui): ImGui::EndTable() computes ColumnsAutoFitWidth for a table whose stretch columns cannot be resized
-# as column_width / (StretchWeight / ColumnsStretchSumWeights); on a table's first frames the weights are not known yet, the
-# result is NaN, and CalcWindowContentSizes() casts it to a 64-bit integer (ImTrunc64, imgui_internal.h). The editor's feedback
-# table does it (tools/editor/src/feedback_panel.cpp). Found by the macOS ASan+UBSan run. The value only feeds the content size
-# of the host window, which that window does not use (NoScrollbar, no auto-resize), so no platform lays anything out differently.
-[float-cast-overflow]
-src:*external/imgui/*
-
 # -fsanitize=function (Clang, C and C++): a call through a function pointer whose type differs from the function's own type is
 # undefined behaviour, and the check aborts it. The vendored library below casts a function to the pointer type its interface
 # declares, on purpose. The check is compiled into the function that makes the call, and the list matches the file that declares that function.

@@ -1,4 +1,4 @@
-// The logic of the Animation panel's 3D mode with no ImGui and no window: the 3D clip being edited (a factoria.anim3d/1 *.anim.json) and the
+// The logic of the Animation panel's 3D mode with no window: the 3D clip being edited (a factoria.anim3d/1 *.anim.json) and the
 // rig it poses, the keys picked in the dopesheet, what a drag of keys, a gizmo or an IK handle asks of the anim3d.* commands, and the maths of the
 // bone tools (rings around a bone, a plane to drag in, the limb of an IK handle). anim3d_view.cpp draws it; anim3d_tests.cpp and the autotest drive it.
 //

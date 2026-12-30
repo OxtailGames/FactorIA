@@ -1,36 +1,25 @@
-// The editor's Dear ImGui backend (imgui_backend.cpp), plus fonts and the dark theme. It draws through the renderer's
-// public 2D painter (fa/render/ui_painter.h) and takes its input from sokol_app events: this file and its .cpp hold no
-// sokol_gfx or sokol_imgui call.
+// The editor's window on the renderer's public 2D painter (fa/render/ui_painter.h): the frame the shell composes, the
+// pictures of the panels and reading the window back for screenshots. Its .cpp holds no sokol_gfx call.
 #pragma once
 
 #include <cstdint>
 #include <functional>
-#include <optional>
-#include <span>
 
 #include "fa/platform/app.h"
 #include "fa/render/ui_painter.h"
 
-struct sapp_event;
-
 namespace fa::editor::ui {
 
-// Call once a graphics context is open (the renderer or gfx_setup() opened it). iniFile may be nullptr.
-void setup(const char* iniFile);
+// Call once a graphics context is open (the renderer or gfx_setup() opened it).
+void setup();
 // Frees the painter and with it every picture made by make_texture(): destroy the panels' pictures first.
 void shutdown();
-// `cursor`: the pointer's shape when it is not ImGui's to choose (it is on something of the toolkit's).
-void new_frame(int fbWidth, int fbHeight, double dt, float dpiScale, std::optional<fa::AppCursor> cursor = {});
-// Puts ImGui's lists together with the other things a frame draws; what it returns is uploaded and drawn.
-using Compose = std::function<const render::UiFrame&(std::span<const render::UiDrawList>)>;
-void flush(const Compose& compose = {});  // outside any pass, after building the UI: the textures, vertices and indices
+// What a frame draws, put together by the one who owns its lists.
+using Compose = std::function<const render::UiFrame&()>;
+void flush(const Compose& compose = {});  // outside any pass: uploads the vertices and indices (nothing without compose)
 render::UiPainter* painter();             // null before setup() and after shutdown()
 // Inside the window pass on `swapchain`: draws the frame flush() prepared.
 void draw(const fa::GfxSwapchain& swapchain);
-bool handle_event(const sapp_event* ev);
-// ImTextureID for a picture view (UiTexture::view of make_texture() or of the renderer's game target): `linear` smooths the
-// picture when it is scaled, false shows its pixels as they are.
-std::uint64_t texture_from_view(std::uint32_t viewId, bool linear);
 // Creates an RGBA8 texture; returns {image id, view id} packed in the out params. False when there is no UI or the
 // device refuses the picture.
 bool make_texture(int w, int h, const std::uint8_t* rgba, std::uint32_t& imageId, std::uint32_t& viewId);

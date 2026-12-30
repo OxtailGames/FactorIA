@@ -134,7 +134,7 @@ struct Rig {
             ++*runs;
             return Json::object();
         });
-        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
+        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "old.ini",
                                              [](std::size_t) {});
         ed->projectWindows_ = std::make_unique<ProjectWindows>(*ed);
         ed->toolForms_ = std::make_unique<ToolForms>(*ed);

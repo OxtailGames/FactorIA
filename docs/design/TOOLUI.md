@@ -323,12 +323,14 @@ nothing typed, when the input method ends it itself (Escape), the window loses t
 declared or is turned off.
 
 The host tells the platform what `text_input()` says: whether a text node has the keyboard, where its caret is (the
-widget says it with `set_caret_rect`, pixels of the framebuffer) and `cancels`, which grows when the platform's
-composition has to be cancelled.
+widget says it with `set_caret_rect`, pixels of the framebuffer), `cancels`, which grows when the platform's
+composition has to be cancelled, and `secret`: the node holds a password, and the host leaves the input method off. In
+the editor this is `TextInputBridge` (`tools/editor/src/text_input_bridge.h`): it is the input method's tool client
+(`fa/platform/ime.h`) and is pumped before and after each event and each build.
 
 ### Other owners
 
-A `foreign` node is a rectangle another owner draws (the game view, a panel of another toolkit). `feed()` answers
+A `foreign` node is a rectangle another owner draws (the game view). `feed()` answers
 `{used, host, owner, left}`: `host` with `owner` says the event is for it, `left` that the pointer has just left one.
 A foreign node that is off gets no pointer and no key (only the
 release of a key). There is one keyboard owner, `keyboard_owner()`: the focused foreign node, else the interface. While a foreign owner has
@@ -424,8 +426,7 @@ covered, behind a dialog, or a press there would only close an open menu.
 The editor (`tools/editor/src/shell.h`) draws one `UiFrame` per frame, all of it the toolkit's: the menu bar (the
 system's on macOS), the toolbar, the dock, the status line, the panels, the dialogs and the notices. The dock gives each
 panel a rectangle, and the panel declares its body there (`Shell::set_panel_body`); the scene's is a `foreign` node,
-whose input the editor reads itself (below). The Dear ImGui backend and the old half of the frame router are still
-built, and nothing is declared with them; they go with the library.
+whose input the editor reads itself (below).
 
 - **Registry.** `shell_panels()` has a panel per `show*` flag of the editor. `Shell::sync` makes flags and layout agree,
   so code that sets a flag still opens or closes a panel. What a panel leaves behind when closed is in

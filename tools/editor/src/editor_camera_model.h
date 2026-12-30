@@ -1,5 +1,5 @@
 // The editor's own camera: where the Viewport looks from while the scene is being edited. Plain numbers and moves (pan, zoom at
-// the pointer, orbit, look, fly, frame a box, the preset views) with no ImGui and no Editor, so tests call it directly. It is
+// the pointer, orbit, look, fly, frame a box, the preset views) with no window and no Editor, so tests call it directly. It is
 // never a component: the renderer is given view() (fa/render/view_camera.h).
 //
 // The camera looks at `pivot` from `distance` away (perspective) or shows `halfHeight` world units above and below it

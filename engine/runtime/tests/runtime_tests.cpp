@@ -1856,7 +1856,7 @@ TEST_CASE("engine: game.notices() lists the runtime's third-party parts for a cr
     for (const Json& c : n) {
         CHECK(c["url"].get<std::string>().rfind("https://", 0) == 0);
         CHECK_FALSE(c["usedFor"].get<std::string>().empty());
-        if (c["name"] == "Dear ImGui") tools = true;  // editor only: not in games
+        if (c["name"] == "Dear ImGui") tools = true;  // no program has it
     }
     CHECK_FALSE(tools);
     e.shutdown();

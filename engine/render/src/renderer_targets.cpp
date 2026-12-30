@@ -158,7 +158,7 @@ gpu::View Renderer::Impl::display_view() const {
 }
 
 // A linear scene holds linear light: shown as it is, the editor's viewport would be too dark. After the frame is drawn (and the colour
-// filter, if any) the finished image is encoded into an RGBA8 copy that ImGui shows. A final pass picture above paper white (an HDR
+// filter, if any) the finished image is encoded into an RGBA8 copy that the interface shows. A final pass picture above paper white (an HDR
 // output) is copied as it is into the 8-bit image, which clamps it to [0, 1] as present() does for an SDR output. Same orientation as
 // the game image (the viewport flips it on GL), not counted in RenderStats::drawCalls. Made only when the editor asked and one of the
 // two applies.

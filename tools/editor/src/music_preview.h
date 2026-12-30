@@ -1,4 +1,4 @@
-// Plays the song the Music panel edits, with no ImGui: a MusicTransport (the engine's own player, music_transport.h) mixed on the UI thread
+// Plays the song the Music panel edits, with no window: a MusicTransport (the engine's own player, music_transport.h) mixed on the UI thread
 // into a PCM voice of the engine's mixer on the "music" bus, fed a third of a second ahead. The transport is the one a game's entity.music uses,
 // so the intensity slider, the section jumps and the loops sound exactly as they do in the game; nothing of it is reimplemented here.
 //

@@ -1,5 +1,5 @@
 // What the Vehicle section computes (vehicle_section.cpp declares it, docs/editor/EDITOR_PANELS_WORLD.md, "Vehicle section"): the series of its graphs,
-// the view of the wheels from above, the fields it tunes and the changes made while the game runs. No ImGui here.
+// the view of the wheels from above, the fields it tunes and the changes made while the game runs. No window here.
 #pragma once
 
 #include <cstddef>

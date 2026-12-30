@@ -1,6 +1,6 @@
 // The bar over the editor's panels: the project, the gizmo tools, the Panels button with the list it opens, Export and
 // Play. In a window with no room for all the names, buttons go to their icon and then into a "More" menu, so nothing
-// overlaps. It declares and reports; the Editor does what was asked. No ImGui in here.
+// overlaps. It declares and reports; the Editor does what was asked.
 #pragma once
 
 #include <cstdint>

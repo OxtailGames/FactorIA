@@ -64,7 +64,7 @@ struct Rig {
         ed->install_command_overrides();
         REQUIRE(ed->engine_->commands().call("scene.load", Json{{"path", "scenes/main.scene.json"}}).ok);
         ed->sync_scene_path();
-        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
+        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "old.ini",
                                              [](std::size_t) {});
         ed->timeline_switch(kPath, true);
         ed->timeline_reload(true);

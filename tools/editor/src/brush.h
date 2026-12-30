@@ -1,6 +1,6 @@
 // The brush that the editor's viewport tools share (terrain sculpt, paint and holes, and foliage paint): its settings, the
 // collection of a stroke's points while the mouse is down, the geometry of the cursor ring and the ray that finds the ground under
-// the mouse. Plain functions and a small class of (floats, vectors): no ImGui, no renderer, no Editor, so the maths is tested in
+// the mouse. Plain functions and a small class of (floats, vectors): no renderer, no Editor, so the maths is tested in
 // brush_tests.cpp and a tool only adds what is its own (which command a stamp is sent to, and with which arguments).
 //
 // A tool uses it like this: on the mouse press `stroke.begin(hitXZ, settings.radius)`; every frame while the button is down

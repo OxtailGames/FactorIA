@@ -1,7 +1,7 @@
 // The data behind the editor's World Map section (M112, docs/BIG_WORLDS_WORLDMAP.md "The World Map section"): a
 // `*.worldmap.json` loaded as EDITABLE grids. The painted elevation and rainfall are float grids (0..1) that the brush edits; the sculpt layer is a 16-bit grid
 // (32768 = no change) that the brush edits on top of the generated terrain, so repainting the map keeps it. Plain data and functions:
-// no ImGui, no World, no renderer, so the section only draws and the tests run without a window. world_map_job.h turns an edit into new
+// no World, no renderer, so the section only draws and the tests run without a window. world_map_job.h turns an edit into new
 // terrain heights, tile by tile, off the main thread.
 //
 // COORDINATES. A brush position is in METRES from the NORTH-WEST corner of the map: x grows east (+X), z (the `y` of the Vec2) grows

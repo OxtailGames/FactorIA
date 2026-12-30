@@ -82,8 +82,6 @@ const std::vector<ThirdPartyComponent>& third_party_components() {
         {"IM Fell English", "https://fonts.google.com/specimen/IM+Fell+English", "OFL-1.1",
          "engine/render/assets/fonts/extra/IMFellEnglish-OFL.txt",
          "built-in font builtin:display, in games that use it", false, "builtin:display"},
-        {"Dear ImGui", "https://github.com/ocornut/imgui", "MIT", "external/imgui/LICENSE.txt", "the editor's UI",
-         false},
         // gradlew, gradlew.bat and gradle-wrapper.jar are embedded in factoria and written into every Android export, so
         // that the project builds itself (platforms/android). They end up in the Gradle project, not in the game.
         {"Gradle wrapper", "https://github.com/gradle/gradle", "Apache-2.0",

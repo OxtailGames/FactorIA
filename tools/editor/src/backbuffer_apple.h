@@ -1,4 +1,4 @@
-// Metal half of ui::read_backbuffer (backbuffer_apple.mm); imgui_backend.cpp calls it on macOS.
+// Metal half of ui::read_backbuffer (backbuffer_apple.mm); ui_backend.cpp calls it on macOS.
 #pragma once
 
 #include <cstdint>

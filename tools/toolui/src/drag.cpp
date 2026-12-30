@@ -15,16 +15,6 @@ constexpr float kPictureOffset = 12.0f;  // logical: from the pointer to the pic
 constexpr std::size_t kMaxTargets = 4096;
 constexpr std::size_t kMaxDroppedFiles = 4096;
 
-struct PayloadKind {
-    std::string_view kind, type;
-};
-constexpr PayloadKind kPayloads[] = {
-    {"entity", "FA_ENTITY"},
-    {"asset", "FA_ASSET"},
-    {"imageLayer", "FA_IMAGE_LAYER"},
-    {"vectorItem", "FA_VECTOR_ITEM"},
-};
-
 bool within(std::string_view id, std::string_view of) {
     return id.size() >= of.size() && id.substr(0, of.size()) == of && (id.size() == of.size() || id[of.size()] == '/');
 }
@@ -47,36 +37,6 @@ std::string unescaped(std::string_view key) {
 }
 
 }  // namespace
-
-std::optional<PanelPayload> panel_payload(const DragData& data) {
-    const Json* value = &data.data;
-    if (value->is_array() && !value->empty()) value = &(*value)[0];
-    if (!value->is_string()) return std::nullopt;
-    const std::string& text = value->get_ref<const std::string&>();
-    if (text.empty() || text.size() >= kMaxPayloadBytes || text.find('\0') != std::string::npos) return std::nullopt;
-    for (const PayloadKind& known : kPayloads) {
-        if (data.kind != known.kind) continue;
-        PanelPayload out{std::string(known.type), text};
-        out.bytes.push_back('\0');
-        return out;
-    }
-    return std::nullopt;
-}
-
-std::optional<DragData> drag_from_payload(std::string_view type, std::string_view bytes) {
-    if (bytes.size() > kMaxPayloadBytes) return std::nullopt;
-    const std::string_view text = bytes.substr(0, bytes.find('\0'));
-    if (text.empty()) return std::nullopt;
-    for (const PayloadKind& known : kPayloads) {
-        if (type != known.type) continue;
-        DragData out;
-        out.kind = known.kind;
-        out.data = std::string(text);
-        out.label = text;
-        return out;
-    }
-    return std::nullopt;
-}
 
 // ---- The life of a drag -----------------------------------------------------------------------------------------------
 // A build resolves which target of the last one is under the pointer; the one after the button let go delivers.

@@ -1,4 +1,4 @@
-// The logic behind the Hierarchy and Inspector panels, with no ImGui and no window: which widget a reflected field gets, the
+// The logic behind the Hierarchy and Inspector panels, with no window: which widget a reflected field gets, the
 // arguments of the command an edit calls, the typing of a material's params, asset file lists, the entity tree's filter and
 // the copy a Duplicate spawns. GPU-free, so fa_test_editor covers it (inspector_tests.cpp); the panels (hierarchy_panel.cpp,
 // inspector_panel.cpp) only draw and call these.

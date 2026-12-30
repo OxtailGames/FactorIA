@@ -453,7 +453,7 @@ public:
     DropHover drop_target(std::string_view id);
     // The answer of the node the pointer is over: a refusal shows its reason beside the pointer.
     void drop_verdict(const DropVerdict& verdict);
-    // A drag from outside the window (a panel of another toolkit, the system): over the point, then let go or given up.
+    // A drag from outside the window (another window of the tools, the system): over the point, then let go or given up.
     void drag_external(DragData data, float x, float y);
     void drop_external();
     void cancel_drag();

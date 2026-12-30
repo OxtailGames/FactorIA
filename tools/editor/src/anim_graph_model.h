@@ -1,4 +1,4 @@
-// The logic of the Animation panel's "Graph" tab with no ImGui and no window (docs/editor/EDITOR_ANIMATION_GRAPH.md): the
+// The logic of the Animation panel's "Graph" tab with no window (docs/editor/EDITOR_ANIMATION_GRAPH.md): the
 // animation graph being viewed (a *.animgraph.json file, or the inline fields of one Animator), the level of it on screen
 // (a layer, and a machine inside it), where each node sits, what a click hits, and the animator.* calls every edit makes.
 // anim_graph_panel.cpp draws it; anim_graph_tests.cpp and the autotest drive it.

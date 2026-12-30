@@ -83,7 +83,7 @@ TEST_CASE("notices: game scope leaves out the editor-only parts, all scope has e
     CHECK(game.find("tinyexr") == std::string::npos);  // encoder-only parts are not in the game
     CHECK(all.find("\ntinyexr (") != std::string::npos);
     CHECK(game.find("Dear ImGui") == std::string::npos);
-    CHECK(all.find("\nDear ImGui (") != std::string::npos);
+    CHECK(all.find("Dear ImGui") == std::string::npos);  // no program of the engine has it
     // The Gradle wrapper factoria writes into Android exports is Apache-2.0 code that is not part of the game.
     CHECK(game.find("Gradle wrapper") == std::string::npos);
     CHECK(all.find("\nGradle wrapper (") != std::string::npos);

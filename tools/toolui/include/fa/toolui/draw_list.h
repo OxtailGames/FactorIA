@@ -1,10 +1,9 @@
 // The drawing helpers of the toolkit of the developer tools (docs/design/TOOLUI_DRAWING.md): shapes, lines, pictures and
-// text quads turned into the triangle lists of render::UiPainter, in three layers. No World, no ImGui, no GPU: a list is
+// text quads turned into the triangle lists of render::UiPainter, in three layers. No World, no GPU: a list is
 // plain data until a UiPainter draws it.
 //
 // Every length and position is in PIXELS OF THE FRAMEBUFFER (as the text API's), x to the right and y down from the top
-// left corner. DrawList::frame() writes the vertices in display units (pixels / scale), which is what UiPainter and a
-// producer of its own, such as the editor's ImGui lists, use.
+// left corner. DrawList::frame() writes the vertices in display units (pixels / scale) (what UiPainter takes).
 //
 // One frame:
 //   list.begin({framebufferWidth, framebufferHeight, scale}, atlas.white());
@@ -148,9 +147,8 @@ public:
     // One textured quad from `min` to `max` with a packed colour (as render::UiVertex::color): the glyphs' and icons'.
     void quad(std::uint32_t view, Vec2 min, Vec2 max, Vec2 uv0, Vec2 uv1, std::uint32_t color, bool nearest = false);
 
-    // What the frame draws: the lists of the layers in order, with `others` (ImGui's, say; in display units) placed just
-    // above the layer `below`. The pointers stay valid until the next begin().
-    const render::UiFrame& frame(std::span<const render::UiDrawList> others = {}, Layer below = Layer::Content);
+    // What the frame draws: the lists of the layers in order. The pointers stay valid until the next begin().
+    const render::UiFrame& frame();
 
     // What one layer holds, for tests and tools. Positions of the vertices are in display units (pixels / scale).
     const std::vector<render::UiVertex>& vertices(Layer which) const { return at(which).vertices; }

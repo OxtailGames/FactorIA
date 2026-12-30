@@ -1,4 +1,4 @@
-// The logic of the editor's Model panel with no ImGui and no window: the model document being edited (a *.model.json), the operation tree it
+// The logic of the editor's Model panel with no window: the model document being edited (a *.model.json), the operation tree it
 // shows, the mesh it evaluates to (what the viewport draws) and the undo steps. modeler_panel.cpp draws it; modeler_tests.cpp and the autotest
 // drive it.
 //
