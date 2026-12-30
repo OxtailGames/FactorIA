@@ -31,6 +31,33 @@ constexpr std::size_t kPageHeader = 16;
 constexpr std::size_t kBlockHeader = 36;
 constexpr std::size_t kPartBytes = 16, kGroupBytes = 24, kClusterBytes = 44, kPageEntryBytes = 24;
 constexpr std::size_t kOpenPages = 4;  // pages the packer still looks into
+// A skinned file's tables end with the joint count and one list of joints per cluster.
+constexpr std::size_t kBoneBytes = 4 + std::size_t(kMaxClusterBones) * 2;
+static_assert(kBoneBytes % 4 == 0);
+
+ClusterBones bones_of(const Built& b, const Cluster& c) {
+    std::vector<std::uint16_t> used;
+    for (std::size_t i = 0; i < c.vertexCount; ++i) {
+        const Vertex& v = b.vertices[b.vertex_of(c, i)];
+        bool moved = false;
+        for (std::size_t k = 0; k < 4; ++k)
+            if (v.weights[k] != 0) {
+                used.push_back(v.joints[k]);
+                moved = true;
+            }
+        if (!moved) used.push_back(kNoJoint);
+    }
+    std::sort(used.begin(), used.end());
+    used.erase(std::unique(used.begin(), used.end()), used.end());
+    ClusterBones out;
+    if (used.size() > kMaxClusterBones) {
+        out.count = kWholeMeshBound;
+        return out;
+    }
+    out.count = std::uint16_t(used.size());
+    std::copy(used.begin(), used.end(), out.bones.begin());
+    return out;
+}
 
 }  // namespace
 
@@ -106,6 +133,7 @@ std::size_t stride_of(std::uint32_t attributes) {
     std::size_t words = 4;  // position and normal
     for (const std::uint32_t bit : {kHasTangents, kHasUv0, kHasUv1, kHasColors, kHasColors1})
         if (attributes & bit) ++words;
+    if (attributes & kHasSkin) words += 4;  // four joints and four weights, 16 bits each
     return words * 4;
 }
 
@@ -158,6 +186,10 @@ std::vector<std::uint8_t> encode_cluster(const Built& b, std::uint32_t id) {
         if (b.attributes & kHasUv1) words.push_back(uv_offset(v.uv1, uv1));
         if (b.attributes & kHasColors) words.push_back(v.color);
         if (b.attributes & kHasColors1) words.push_back(v.color1);
+        if (b.attributes & kHasSkin)
+            for (const auto* four : {&v.joints, &v.weights})
+                for (std::size_t k = 0; k < 4; k += 2)
+                    words.push_back(std::uint32_t((*four)[k]) | std::uint32_t((*four)[k + 1]) << 16);
     }
     std::vector<std::uint8_t> vertices(meshopt_encodeVertexBufferBound(c.vertexCount, stride));
     vertices.resize(
@@ -376,6 +408,15 @@ Result<std::vector<std::uint8_t>> write_cluster_file(const Built& b, const Key& 
         for (const std::uint32_t q : parents[p]) tables.put(q);
         for (const std::uint32_t q : children[p]) tables.put(q);
     }
+    if (b.attributes & kHasSkin) {
+        tables.put(b.joints);
+        for (const Cluster& c : b.clusters) {
+            const ClusterBones bones = bones_of(b, c);
+            tables.put(bones.count);
+            for (const std::uint16_t joint : bones.bones) tables.put(joint);
+            tables.put(std::uint16_t(0));
+        }
+    }
     if (tables.bytes.size() > kMaxTableBytes)
         return Error{"the mesh's cluster tables are too large", "Split the model into smaller ones."};
 
@@ -461,9 +502,11 @@ Result<FileInfo> read_cluster_info(const Reader& read, std::uint64_t fileBytes, 
         return damaged(name, "the header has a page size or attributes this engine does not know");
 
     // Every count is bounded by the file before anything is made of it.
+    const bool skinned = (info.attributes & kHasSkin) != 0;
     const std::uint64_t tableBytes = std::uint64_t(parts) * kPartBytes + (std::uint64_t(nameBytes) + 3) / 4 * 4 +
                                      std::uint64_t(groups) * kGroupBytes + std::uint64_t(clusters) * kClusterBytes +
-                                     std::uint64_t(pages) * kPageEntryBytes + std::uint64_t(links) * 4;
+                                     std::uint64_t(pages) * kPageEntryBytes + std::uint64_t(links) * 4 +
+                                     (skinned ? 4 + std::uint64_t(clusters) * kBoneBytes : 0);
     if (parts == 0 || clusters == 0 || pages == 0 || info.residentPages == 0 || info.residentPages > pages ||
         info.levels == 0 || pages > clusters || tableBytes > kMaxTableBytes ||
         std::uint64_t(headerBytes) != kHeaderBytes + tableBytes || headerBytes > fileBytes)
@@ -565,6 +608,22 @@ Result<FileInfo> read_cluster_info(const Reader& read, std::uint64_t fileBytes, 
             }
         }
     }
+    if (skinned) {
+        info.joints = t.get<std::uint32_t>();
+        if (info.joints == 0 || info.joints > kMaxMeshJoints)
+            return damaged(name, std::format("its skin has {} joints, not 1 to {}", info.joints, kMaxMeshJoints));
+        info.bones.resize(clusters);
+        for (std::uint32_t i = 0; i < clusters; ++i) {
+            ClusterBones& b = info.bones[i];
+            b.count = t.get<std::uint16_t>();
+            for (std::uint16_t& joint : b.bones) joint = t.get<std::uint16_t>();
+            (void)t.get<std::uint16_t>();
+            bool sound = b.count == kWholeMeshBound || (b.count > 0 && b.count <= kMaxClusterBones);
+            for (std::size_t k = 0; sound && b.count != kWholeMeshBound && k < b.count; ++k)
+                sound = b.bones[k] == kNoJoint || b.bones[k] < info.joints;
+            if (!sound) return damaged(name, std::format("the joints of cluster {} are out of range", i));
+        }
+    }
     if (t.over || t.at != bytes->size()) return damaged(name, "the tables end in the wrong place");
     // Every slot of a page is taken by one cluster.
     std::vector<std::vector<bool>> taken(pages);
@@ -655,6 +714,16 @@ Result<PackedCluster> unpack_cluster(const FileInfo& info, std::span<const std::
         if (info.attributes & kHasUv1) v.uv1 = uv(uv1);
         if (info.attributes & kHasColors) v.color = *w++;
         if (info.attributes & kHasColors1) v.color1 = *w++;
+        if (info.attributes & kHasSkin) {
+            for (auto* four : {&v.joints, &v.weights})
+                for (std::size_t k = 0; k < 4; k += 2) {
+                    const std::uint32_t two = *w++;
+                    (*four)[k] = std::uint16_t(two & 0xFFFFu);
+                    (*four)[k + 1] = std::uint16_t(two >> 16);
+                }
+            for (std::size_t k = 0; k < 4; ++k)
+                if (v.weights[k] != 0 && v.joints[k] >= info.joints) return bad();
+        }
         v.part = c.part;
     }
     return out;
@@ -676,6 +745,10 @@ Result<DecodedCluster> decode_cluster(const FileInfo& info, std::span<const std:
         if (info.attributes & kHasUv1) out.uv1.push_back({float(v.uv1[0]) * step, float(v.uv1[1]) * step});
         if (info.attributes & kHasColors) out.colors.push_back(v.color);
         if (info.attributes & kHasColors1) out.colors1.push_back(v.color1);
+        if (info.attributes & kHasSkin) {
+            out.joints.push_back(v.joints);
+            out.weights.push_back(v.weights);
+        }
     }
     return out;
 }

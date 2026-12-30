@@ -361,7 +361,7 @@ namespace {
 template <class Models>
 void keep_histories(Models& models, const std::vector<render::GpuHistory>& from, std::uint64_t postSerial) {
     if (from.empty()) return;
-    for (const render::GpuHistory& h : from) models[h.entity.bits()] = {h.prev, h.cur, h.step};
+    for (const render::GpuHistory& h : from) models[h.entity.bits()] = {h.prev, h.cur, h.step, h.teleports};
     std::erase_if(models, [&](const auto& kv) { return kv.second.frame + 1 < postSerial; });
 }
 
@@ -3104,6 +3104,14 @@ void Renderer::Impl::render(World& world, float dt) {
         gpuCaptureLens.reset();
         for (const Frame& f : frames)
             if (f.wantWorld && !gpuCaptureLens) gpuCaptureLens = f.cam;
+        // Skinned and morphed meshes are records too, but where rays walk the scene: they need the posed triangles,
+        // which the CPU path's draws say (rt_skin.h).
+        if (gpuScene3d)
+            gpuScene.set_skinning(!noPaletteSampling && !assets->accel_input() && !soft_traces(world) &&
+                                      gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample,
+                                  std::clamp(quality.maxActiveMorphTargets, 1, kMorphMaxActive),
+                                  std::max(1, std::min({paletteRowCap, render::kPrevPaletteMaxRows,
+                                                        gpu.device().limits().maxImageSize2d})));
         renderScene.build(world, *assets, kNullEntity, !targetCams.empty(), &probeVolumes,
                           gpuScene3d ? &gpuScene : nullptr, &gpu, gpu.linear());
         // Rays reach the whole scene whoever draws it: they take the records at the levels the culling shader picks.

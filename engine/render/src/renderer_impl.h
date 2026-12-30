@@ -609,6 +609,7 @@ struct Renderer::Impl {
     struct PrevModel {
         Mat4 prev, cur;
         std::uint64_t frame = 0;
+        std::uint32_t teleports = 0;  // World::teleport_count of `cur`
     };
     std::unordered_map<std::uint64_t, PrevModel> prevModels;  // by Entity::bits()
     std::uint64_t prevModelsPruned = ~std::uint64_t(0);       // the postSerial prevModels was last swept in

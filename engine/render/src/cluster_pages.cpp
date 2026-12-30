@@ -96,9 +96,12 @@ ClusterTables read_tables(const std::string& model, const ImportLimits& limits, 
 
     ClusterTables out;
     out.attributes = info->attributes;
-    out.stride =
-        4u + ((out.attributes & clusters::kHasTangents) ? 1u : 0u) + ((out.attributes & clusters::kHasUv0) ? 2u : 0u) +
-        ((out.attributes & clusters::kHasColors) ? 1u : 0u) + ((out.attributes & clusters::kHasColors1) ? 1u : 0u);
+    out.joints = (out.attributes & clusters::kHasSkin) ? info->joints : 0u;
+    out.stride = 4u + ((out.attributes & clusters::kHasTangents) ? 1u : 0u) +
+                 ((out.attributes & clusters::kHasUv0) ? 2u : 0u) +
+                 ((out.attributes & clusters::kHasColors) ? 1u : 0u) +
+                 ((out.attributes & clusters::kHasColors1) ? 1u : 0u) + (out.joints ? 4u : 0u);
+    if (out.joints && info->bones.size() != clusterCount) return no_tables("its cluster file is empty", again);
     out.clusters = std::uint32_t(clusterCount);
     out.sourceTriangles = info->sourceTriangles;
     out.boundsMin = info->boundsMin;
@@ -206,9 +209,10 @@ ClusterTables read_tables(const std::string& model, const ImportLimits& limits, 
         });
     }
 
+    const std::uint64_t boneWords = out.joints ? std::uint64_t(clusterCount) * kClusterBoneWords : 0u;
     const std::uint64_t total = kClusterHeaderWords + std::uint64_t(partCount + levels) * 4 + roots +
                                 std::uint64_t(clusterCount) * kClusterRecordWords +
-                                std::uint64_t(groupCount) * kClusterGroupWords;
+                                std::uint64_t(groupCount) * kClusterGroupWords + boneWords;
     out.words.assign(std::size_t(total), 0);
     out.parts.resize(partCount);
     std::vector<std::uint32_t>& w = out.words;
@@ -239,6 +243,19 @@ ClusterTables read_tables(const std::string& model, const ImportLimits& limits, 
     w[7] = groupsAt;
     w[8] = levelsAt;
     w[9] = rootsAt;
+    if (out.joints) {
+        // The joints of each cluster, in the order of the records, after the groups.
+        const std::uint32_t bonesAt = groupsAt + std::uint32_t(groupCount) * kClusterGroupWords;
+        w[10] = bonesAt;
+        w[11] = out.joints;
+        for (std::uint32_t n = 0; n < order.size(); ++n) {
+            const clusters::ClusterBones& b = info->bones[order[n]];
+            const std::uint32_t at = bonesAt + n * kClusterBoneWords;
+            w[at] = std::uint32_t(b.count) | (std::uint32_t(b.bones[0]) << 16);
+            for (std::size_t k = 1; k < b.bones.size(); ++k)
+                w[at + 1 + (k - 1) / 2] |= std::uint32_t(b.bones[k]) << (((k - 1) & 1u) * 16u);
+        }
+    }
     put(12, centre.x);
     put(13, centre.y);
     put(14, centre.z);
@@ -338,7 +355,9 @@ std::vector<std::vector<std::uint32_t>> load_cluster_page(const ClusterTables& t
         const std::uint32_t i = tables.recordId[n];
         const clusters::Cluster& c = info.clusters[i];
         const auto decoded = clusters::decode_cluster(info, *bytes, i);
-        if (!decoded || decoded->positions.size() != c.vertexCount || decoded->triangles.size() != c.triangleCount * 3u)
+        if (!decoded || decoded->positions.size() != c.vertexCount ||
+            decoded->triangles.size() != c.triangleCount * 3u ||
+            (tables.joints && (decoded->joints.size() != c.vertexCount || decoded->weights.size() != c.vertexCount)))
             return fail("its cluster file is damaged: a cluster cannot be decoded");
         const ClusterPlace& place = tables.places[n];
         std::vector<std::uint32_t>& w = out[place.sub];
@@ -356,6 +375,17 @@ std::vector<std::vector<std::uint32_t>> load_cluster_page(const ClusterTables& t
             }
             if (tables.attributes & clusters::kHasColors) w[at++] = decoded->colors[v];
             if (tables.attributes & clusters::kHasColors1) w[at++] = decoded->colors1[v];
+            if (tables.joints) {
+                const auto two = [](std::uint16_t a, std::uint16_t b) {
+                    return std::uint32_t(a) | (std::uint32_t(b) << 16);
+                };
+                const std::array<std::uint16_t, 4>& j = decoded->joints[v];
+                const std::array<std::uint16_t, 4>& weight = decoded->weights[v];
+                w[at++] = two(j[0], j[1]);
+                w[at++] = two(j[2], j[3]);
+                w[at++] = two(weight[0], weight[1]);
+                w[at++] = two(weight[2], weight[3]);
+            }
         }
         at = place.triangleAt;
         for (std::size_t t = 0; t < c.triangleCount; ++t) {

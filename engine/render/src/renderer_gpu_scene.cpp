@@ -51,8 +51,12 @@ struct GpuView {
 static_assert(sizeof(GpuView) == 96);
 
 constexpr std::uint32_t kRowBytes = 64, kPrevBytes = 48, kArgBytes = 20;
-// gpu_cull.glsl: 16 bins of view depth and 8 fade steps of Foliage counted, then the rows taken of each.
-constexpr std::size_t kBins = 16, kFadeSteps = 8, kBinWords = 2 * (kBins + kFadeSteps);
+// gpu_cull.glsl: 96 bins of view depth and 8 fade steps of Foliage counted, then the rows taken of each and the count
+// of each 8 bins of depth.
+constexpr std::size_t kBins = 96, kFadeSteps = 8, kBinWords = 2 * (kBins + kFadeSteps) + kBins / 8;
+// The bins are zeroed, copied and read back every frame (2.6 KB a bucket): with more buckets than this the draws go in
+// their own order, since each holds few instances and the copy would cost more than the overdraw.
+constexpr std::size_t kNearFirstBuckets = 2048;
 constexpr std::uint32_t kStepShift = 20, kBucketMask = (1u << kStepShift) - 1;  // of MeshBatch::gpu
 static_assert(kFadeSteps == std::size_t(kFoliageFadeSteps));
 constexpr std::uint32_t kAlive = 1, kCasts = 2;
@@ -65,14 +69,38 @@ void rows_of(float* out, const Mat4& m) {
 std::size_t mix(std::size_t h, std::size_t v) { return (h ^ v) * std::size_t(0x100000001b3ull); }
 
 // The parts of a mesh the indirect path can draw: in the shared buffers, with no skin or morph. `ownBuffers`: no mesh is
-// in the shared buffers, because ray tracing is on (a build reads a part's own), and a part's own are drawn.
-bool mesh_ok(const MeshAsset& mesh, bool ownBuffers) {
+// in the shared buffers, because ray tracing is on (a build reads a part's own), and a part's own are drawn. `posed`:
+// records have palettes and morph headers (renderer_gpu_skin.h), so skinned and morphed parts are drawn, from their own
+// buffers.
+bool mesh_ok(const MeshAsset& mesh, bool ownBuffers, bool posed) {
     if (mesh.parts.empty()) return false;
-    for (const SubMesh& p : mesh.parts)
-        if ((p.poolMesh == 0 && !ownBuffers) || p.skinVb.id || p.blended || p.morph || p.morphTargets != 0 ||
-            !p.ib.id || p.indexCount <= 0 || p.ibOffset % 4 != 0)
+    for (const SubMesh& p : mesh.parts) {
+        const bool morphs = p.morph || p.morphTargets != 0;
+        if (morphs && !(posed && p.morph && p.morphView.id && p.morphTargets > 0)) return false;
+        const bool deformed = p.skinVb.id || morphs;
+        if ((p.skinVb.id && !posed) || (p.poolMesh == 0 && !ownBuffers && !deformed) || p.blended || !p.ib.id ||
+            p.indexCount <= 0 || p.ibOffset % 4 != 0)
             return false;
+    }
     return true;
+}
+
+bool deformable(const MeshAsset& mesh, bool& skinned) {
+    bool morphs = false;
+    for (const SubMesh& p : mesh.parts) {
+        skinned = skinned || p.skinVb.id != 0;
+        morphs = morphs || p.morphTargets != 0;
+    }
+    return skinned || morphs;
+}
+
+// The world box of the model-space box [a, b].
+void world_box(const Mat4& model, const Vec3& a, const Vec3& b, Vec3& lo, Vec3& hi) {
+    for (int c = 0; c < 8; ++c) {
+        const Vec3 w = model.transform_point(Vec3{(c & 1) ? b.x : a.x, (c & 2) ? b.y : a.y, (c & 4) ? b.z : a.z});
+        lo = min(lo, w);
+        hi = max(hi, w);
+    }
 }
 
 bool named_mesh_ok(const std::string& name) {
@@ -212,6 +240,7 @@ struct GpuScene::Gpu_ {
     bool all = true;               // upload every record
     std::uint64_t layout = 0;      // of the tables
     std::uint32_t bucketBase = 0;  // the first bucket in them
+    std::uint32_t boxBase = 0;     // the first box of a skinned or morphed record
     struct Staging {
         gpu::Buffer buffer{};
         std::size_t bytes = 0;
@@ -390,6 +419,9 @@ void GpuScene::reset(Gpu& gpu) {
 }
 
 void GpuScene::forget(Gpu& gpu) {
+    skins_.destroy(buffers_->device);
+    boxCap_ = 0;
+    skinBoxesDirty_ = false;
     if (buffers_->device) {
         buffers_->owner = &gpu;
         if (buffers_->shader.id) gpu.destroy_shader(buffers_->shader);  // drops its pipeline too
@@ -534,7 +566,8 @@ void GpuScene::lift(std::uint32_t s) {
 const std::vector<GpuHistory>& GpuScene::hand_over() {
     left_.clear();
     for (const Slot& slot : slots_)
-        if (!slot.entity.is_null()) left_.push_back({slot.entity, slot.prev, slot.committed, postSerial_});
+        if (!slot.entity.is_null())
+            left_.push_back({slot.entity, slot.prev, slot.committed, postSerial_, slot.teleports});
     return left_;
 }
 
@@ -556,6 +589,7 @@ void GpuScene::release(std::uint32_t s) {
     Slot& slot = slots_[s];
     if (slot.entity.is_null()) return;
     if (slot.casts) log_shadow(slot);
+    drop_skin(slot);
     Variant& v = variants_[slot.variant];
     if (--v.users[slot.mirrored ? 1 : 0] == 0 && v.users[slot.mirrored ? 0 : 1] == 0) drop_variant(slot.variant);
     if (slot.entity.index < slotOf_.size() && slotOf_[slot.entity.index] == s) slotOf_[slot.entity.index] = kNone;
@@ -664,7 +698,9 @@ void GpuScene::begin_build(Gpu& gpu, Assets& assets, bool linear, GpuNeeds needs
     if (stale) paged_.clear();
     // Other tags, another lightmap set, probes baked: every record is judged again. A reflection probe that moved or was
     // captured: each record picks again, and only one whose pick changed is judged.
-    const std::uint64_t key = needs_key(needs_), probes = probes_key(needs_);
+    // Records of skinned and morphed meshes go when they can no longer be had, and are judged when they can again.
+    const std::uint64_t key = mix(needs_key(needs_), skins_.on() ? std::size_t(skins_.max_active()) + 1 : 0),
+                        probes = probes_key(needs_);
     rejudgeAll_ = key != needsKey_;
     repick_ = probes != probesKey_;
     needsKey_ = key;
@@ -837,7 +873,8 @@ void GpuScene::add_plants(std::size_t field, const GpuPlantField& from) {
     for (const GpuPlant& plant : from.plants)
         if (plant.mesh < users.size()) ++users[plant.mesh];
     const auto takes = [&](const MeshRenderer& mr, const MeshAsset* mesh) {
-        if (!mesh || !mesh_ok(*mesh, assets_->accel_input()) || mesh_is_blended(mr, *mesh, nullptr)) return false;
+        if (!mesh || !mesh_ok(*mesh, assets_->accel_input(), false) || mesh_is_blended(mr, *mesh, nullptr))
+            return false;
         if (assets_->virtual_textures().any())
             for (const SubMesh& part : mesh->parts)
                 for (const TextureAsset* map :
@@ -1009,15 +1046,12 @@ bool GpuScene::take(Entity e, const MeshRenderer& mr) {
 
 void GpuScene::place(Slot& slot, const Mat4& model) {
     slot.model = model;
-    const MeshAsset& mesh = *variants_[slot.variant].mesh[0];
     Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
-    for (const SubMesh& p : mesh.parts)
-        for (int c = 0; c < 8; ++c) {
-            const Vec3 w = model.transform_point(
-                Vec3{(c & 1) ? p.bmax.x : p.bmin.x, (c & 2) ? p.bmax.y : p.bmin.y, (c & 4) ? p.bmax.z : p.bmin.z});
-            lo = min(lo, w);
-            hi = max(hi, w);
-        }
+    const GpuSkinRecord* posed = slot.skin != kNone ? &skins_.records()[slot.skin] : nullptr;
+    if (posed && posed->boxed)  // the box of its pose, never the rest pose's
+        world_box(model, posed->lo, posed->hi, lo, hi);
+    else
+        for (const SubMesh& p : variants_[slot.variant].mesh[0]->parts) world_box(model, p.bmin, p.bmax, lo, hi);
     slot.lo = lo;
     slot.hi = hi;
     slot.pad = variants_[slot.variant].sway;
@@ -1047,6 +1081,19 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
                 (needs_.lodGroups && in_lod_group(read, slot.entity)) || !captured_by_all(read, masks, slot.entity)) {
                 verdict_[i] = 2;
                 continue;
+            }
+            // Its animator went, or its palettes are of other sizes: the record was laid out for those it had.
+            if (const GpuSkinDraw* skin = variants_[slot.variant].skin.get()) {
+                const Animator* a = read.get<Animator>(slot.entity);
+                // The same write of the palettes as the record holds fits: their sizes need no look.
+                GpuSkinRecord* record = slot.skin != kNone ? &skins_.records()[slot.skin] : nullptr;
+                const bool held = a && record && a->rt.poseSerial != 0 && a->rt.poseSerial == record->serial;
+                // Its own slot's alone: no other chunk writes it. A morph's weights have no serial to go by.
+                if (record) record->still = held && record->boxed && !record->fresh && skin->morphs.empty();
+                if (!held && !skin->fits(a)) {
+                    verdict_[i] = 2;
+                    continue;
+                }
             }
             if (anyFlash || !hovered.empty())
                 for (Entity x = slot.entity; x != kNullEntity; x = world.parent(x))
@@ -1108,6 +1155,11 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
             if (slot.casts) log_shadow(slot);
             place(slot, model);
             if (slot.casts) log_shadow(slot);
+            // A teleport is no motion: where it was is nothing to blur from.
+            if (const std::uint32_t jumps = teleports_of(world, slot.entity); jumps != slot.teleports) {
+                slot.teleports = jumps;
+                slot.committed = slot.prev = model;
+            }
             if (!slot.changed) {
                 slot.changed = true;
                 changed_.push_back(s);
@@ -1115,6 +1167,48 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
             boxesDirty_ = true;
         }
         touch(s);
+    }
+}
+
+void GpuScene::drop_skin(Slot& slot) {
+    if (slot.skin == kNone) return;
+    skins_.remove(slot.skin);
+    slot.skin = kNone;
+    skinBoxesDirty_ = true;
+}
+
+void GpuScene::update_skins(World& world) {
+    if (!skins_.live()) return;
+    skins_.reserve();
+    std::vector<GpuSkinRecord>& records = skins_.records();
+    const World& read = world;
+    const rjobs::Split split = rjobs::split(records.size(), kMeshGrain, kParallelMeshes);
+    rjobs::run("render.gpu_skin", split, [&](const jobs::Chunk& c) {
+        GpuSkinScratch scratch;
+        for (std::size_t i = c.begin; i < c.end; ++i) {
+            GpuSkinRecord& r = records[i];
+            if (r.slot == GpuSkinRecord::kNone) continue;
+            if (r.still) {  // found by check(): a character that stands still costs nothing here
+                r.still = false;
+                continue;
+            }
+            const Slot& slot = slots_[r.slot];
+            const Variant& v = variants_[slot.variant];
+            skins_.pack(r, *v.skin, v.mesh, v.levels, v.skin->jointed ? read.get<Animator>(slot.entity) : nullptr,
+                        v.skin->morphs.empty() ? nullptr : read.get<MorphWeights>(slot.entity), scratch);
+        }
+    });
+    for (GpuSkinRecord& r : records) {
+        if (r.slot == GpuSkinRecord::kNone || !r.changed) continue;
+        r.changed = false;
+        skins_.mark(r);
+        Slot& slot = slots_[r.slot];
+        const Vec3 lo = slot.lo, hi = slot.hi;
+        place(slot, slot.model);
+        // Its shadow is another one: where it was and where it is, in one box (one entry for each animated caster).
+        const Vec3 pad{slot.pad, slot.pad, slot.pad};
+        if (slot.casts) log_box(min(lo, slot.lo) - pad, max(hi, slot.hi) + pad);
+        skinBoxesDirty_ = boxesDirty_ = true;
     }
 }
 
@@ -1129,7 +1223,7 @@ GpuStay GpuScene::stays(const World& world, const SceneMesh& sm) {
     if (!sm.mesh) return GpuStay::Generated;
     if (sm.blended) return GpuStay::Blended;
     if (sm.flash.a > 0.0f) return GpuStay::Flash;
-    if (sm.anim || sm.morph || sm.geo || sm.geoAnim) return GpuStay::Animated;
+    if (sm.geo || sm.geoAnim || ((sm.anim || sm.morph) && !skins_.on())) return GpuStay::Animated;
     if (sm.billboard || sm.canvasMesh || sm.canvasTex) return GpuStay::Sprite;
     if (sm.voxelDist) return GpuStay::Voxel;
     if (sm.lm.mesh) return GpuStay::Lightmap;
@@ -1165,7 +1259,15 @@ GpuStay GpuScene::stays(const World& world, const SceneMesh& sm) {
             for (const TextureAsset* map :
                  {part.texture, part.normalTex, part.mrTex, part.occlusionTex, part.emissiveTex})
                 if (paged(map)) return GpuStay::VirtualTexture;
-    return mesh_ok(*sm.mesh, assets_->accel_input()) ? GpuStay::None : GpuStay::VertexData;
+    bool skinned = false;
+    if (skins_.on() && deformable(*sm.mesh, skinned)) {
+        // A skinned model with no pose is drawn at rest, by the CPU path. A record's row holds where its palettes are
+        // and has no place for the values of the wind.
+        if (skinned && !sm.anim) return GpuStay::VertexData;
+        if (sm.mesh->hasWind) return GpuStay::Animated;
+        if (sm.material && sm.material->programs[kProgShadowSkin].shader.id) return GpuStay::Material;
+    }
+    return mesh_ok(*sm.mesh, assets_->accel_input(), skins_.on()) ? GpuStay::None : GpuStay::VertexData;
 }
 
 std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
@@ -1175,11 +1277,14 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
     for (const float c : {mr.color.r, mr.color.g, mr.color.b, mr.color.a, mr.metallic, mr.roughness})
         h = mix(h, std::hash<float>{}(c));
     h = mix(mix(mix(h, sm.paramsHash), sm.colorsHash), sm.refl.key());
+    if (sm.anim)  // the records of one variant have palettes of the same sizes
+        for (const std::vector<Mat4>& palette : sm.anim->skinPalettes) h = mix(h, palette.size() + 1);
     const auto [a, b] = variantByHash_.equal_range(h);
     for (auto it = a; it != b; ++it) {
         const Variant& v = variants_[it->second];
         if (v.live && v.mesh[0] == sm.mesh && v.tex == sm.tex && v.normalTex == sm.normalTex &&
-            v.material == sm.material && v.refl.key() == sm.refl.key() && same_mesh_renderer(mr, *v.mr))
+            v.material == sm.material && v.refl.key() == sm.refl.key() && same_mesh_renderer(mr, *v.mr) &&
+            (!v.skin || (v.skin->maxActive == skins_.max_active() && v.skin->fits(sm.anim))))
             return it->second;
     }
     Variant v;
@@ -1192,7 +1297,8 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
         if (!named_mesh_ok(name)) return kNone;
         v.meshName[k] = name;
         v.mesh[k] = name == mr.mesh ? sm.mesh : assets_->mesh(name);
-        if (!mesh_ok(*v.mesh[k], assets_->accel_input()) || mesh_is_blended(mr, *v.mesh[k], sm.material)) return kNone;
+        if (!mesh_ok(*v.mesh[k], assets_->accel_input(), skins_.on()) || mesh_is_blended(mr, *v.mesh[k], sm.material))
+            return kNone;
         // An entry with no mesh or no threshold is never picked (lod_level_of).
         v.threshold[k] = bySize ? -1.0f : 3.0e38f;
         const Json& entry = mr.lods[std::size_t(k) - 1];
@@ -1204,9 +1310,19 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
             v.threshold[k] = at->get<float>();
     }
     for (std::uint32_t k = 0; k < v.levels; ++k) v.version[k] = v.mesh[k]->geometryVersion;
+    bool skinned = false, posed = false, wind = false;
+    for (std::uint32_t k = 0; k < v.levels; ++k) {
+        posed = deformable(*v.mesh[k], skinned) || posed;
+        wind = wind || v.mesh[k]->hasWind;
+    }
+    if (posed) {
+        if (wind || (skinned && !sm.anim)) return kNone;  // as stays() says of the first level
+        v.skin = std::make_unique<GpuSkinDraw>();
+        if (!gpu_skin_layout(*v.skin, v.mesh, v.levels, sm.anim, skins_.max_active())) return kNone;
+    }
     const std::uint32_t index = free_variant(false);
     if (index == kNone) return kNone;
-    v.clusterCapable = !sm.material && mr.material.empty();
+    v.clusterCapable = !sm.material && mr.material.empty() && (!v.skin || v.skin->morphs.empty());
     for (std::uint32_t k = 0; k < v.levels; ++k) v.windy = v.windy || v.mesh[k]->hasWind;
     v.live = true;
     v.serial = ++variantSerial_;
@@ -1269,10 +1385,21 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
                 if (kept) ++variants_[slots_[s].variant].users[slots_[s].mirrored ? 1 : 0];
             }
         }
+        // Its palettes and morph headers: the ones it had when it is still the same content.
+        std::uint32_t skin = kNone;
+        if (why == GpuStay::None && variants_[variant].skin) {
+            if (kept && slots_[s].variantSerial == variants_[variant].serial) skin = slots_[s].skin;
+            if (skin == kNone) skin = skins_.add(0, *variants_[variant].skin);
+            if (skin == kNone) {
+                why = GpuStay::Full;
+                if (kept) ++variants_[slots_[s].variant].users[slots_[s].mirrored ? 1 : 0];
+                if (!variants_[variant].users[0] && !variants_[variant].users[1]) drop_variant(variant);
+            }
+        }
         if (why != GpuStay::None) {
             stay(why);
             if (kept) {
-                left_.push_back({sm.entity, slots_[s].prev, slots_[s].committed, postSerial_});
+                left_.push_back({sm.entity, slots_[s].prev, slots_[s].committed, postSerial_, slots_[s].teleports});
                 release(s);
             }
             continue;
@@ -1307,6 +1434,7 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
             slot.generation = generation;
             slot.entity = sm.entity;
             slot.committed = slot.prev = sm.model;
+            slot.teleports = teleports_of(world, sm.entity);
             if (sm.entity.index >= slotOf_.size()) slotOf_.resize(std::size_t(sm.entity.index) + 1, kNone);
             slotOf_[sm.entity.index] = s;
             ++live_;
@@ -1322,6 +1450,12 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
                               std::memcmp(sm.model.m, slot.model.m, sizeof(sm.model.m)) != 0;
         slot.variantSerial = variants_[variant].serial;
         slot.variant = variant;
+        if (slot.skin != skin) {
+            drop_skin(slot);
+            slot.skin = skin;
+            skinBoxesDirty_ = true;
+        }
+        if (skin != kNone) skins_.records()[skin].slot = s;
         slot.seen = build_;
         slot.lifted = false;
         slot.mr = sm.mr;
@@ -1331,6 +1465,10 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
         const Color t = sm.mr->tint;
         slot.tint = pack_instance_tint(to_scene(Color{t.r, t.g, t.b, 1.0f}, linear_));
         place(slot, sm.model);
+        if (const std::uint32_t jumps = teleports_of(world, sm.entity); jumps != slot.teleports) {  // as above
+            slot.teleports = jumps;
+            slot.committed = slot.prev = sm.model;
+        }
         // The boxes of the casters and the receivers are kept: a mesh, a matrix or a shadow switch changes them.
         if (std::memcmp(&lo, &slot.lo, sizeof(lo)) != 0 || std::memcmp(&hi, &slot.hi, sizeof(hi)) != 0 ||
             cast != slot.casts || received != slot.receives)
@@ -1352,6 +1490,7 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
         for (std::uint32_t i = 0; i < variants_.size(); ++i)
             if (variants_[i].mr && !variants_[i].users[0] && !variants_[i].users[1]) drop_variant(i);
     if (adopted) std::erase_if(meshes, [](const SceneMesh& sm) { return sm.mr == nullptr; });
+    update_skins(world);
     if (layoutDirty_) layout();
     if (clustersOn_) {
         // The models some instance of this build draws: what nobody draws for a while leaves the store.
@@ -1432,8 +1571,8 @@ bool GpuScene::clusters_able(Gpu& gpu) {
                 bindings, needed);
         return false;
     }
-    if (ClusterPasses::prepare(gpu, buffers_->clusterShaders) && gpu.cluster_program(ClusterProgram::Main) &&
-        gpu.cluster_program(ClusterProgram::Shadow) && gpu.cluster_program(ClusterProgram::Prepass))
+    if (ClusterPasses::prepare(gpu, buffers_->clusterShaders) && gpu.cluster_program(ClusterProgram::Main, false) &&
+        gpu.cluster_program(ClusterProgram::Shadow, false) && gpu.cluster_program(ClusterProgram::Prepass, false))
         return true;
     FA_WARN("render",
             "render.meshClusters: this graphics backend cannot cull or draw clusters (see the log lines above), so "
@@ -1457,6 +1596,16 @@ void GpuScene::refresh_clusters(Gpu& gpu) {
             }
         }
         std::shared_ptr<const ClusterModel> model = on ? g.clusters.find(gpu, *v.mesh[0], limits_) : nullptr;
+        // The clusters of a skinned model are drawn by the records that hold palettes for its joints, and only so.
+        std::size_t joints = 0;
+        if (v.skin)
+            for (const std::vector<Mat4>& skin : v.skin->shape.skinPalettes) joints += skin.size();
+        if (model && model->joints != joints) model = nullptr;
+        // Their programs are made as soon as there is such a model, not at the first frame that moves it.
+        if (model && model->joints != 0 &&
+            !(gpu.cluster_program(ClusterProgram::Main, true) && gpu.cluster_program(ClusterProgram::Shadow, true) &&
+              gpu.cluster_program(ClusterProgram::Prepass, true)))
+            model = nullptr;
         if (model != v.clusters) {
             ++rayStructure_;  // clusters pick no level of `lods`
             v.clusters = model;
@@ -1588,6 +1737,7 @@ void GpuScene::run_cuts(Gpu& gpu, Job& job, std::size_t first, std::size_t end) 
     ClusterPasses::Input in;
     in.rows = job.rows.view;
     in.counts = job.args.view;
+    in.palette = skins_.view();
     in.pyramid = job.pyramid.view;
     in.pyramidSize[0] = (job.depthW + 1) / 2;
     in.pyramidSize[1] = (job.depthH + 1) / 2;
@@ -1699,6 +1849,10 @@ bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
         r.info[0] = slot.variant * 2 + (slot.mirrored ? 1 : 0);
         r.info[1] = kAlive | (slot.casts ? kCasts : 0);
         r.info[2] = slot.generation & 0xffffffu;
+        if (slot.skin != kNone) {  // where its palettes are, now and the frame before, and which box is its own
+            r.extra[0] = r.extra[1] = float(skins_.records()[slot.skin].first);
+            r.info[3] = slot.skin;
+        }
         return r;
     };
     if (g.all || !dirty_.empty()) {
@@ -1732,10 +1886,15 @@ bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
         g.all = false;
     }
 
+    if (skins_.live() && skins_.records().size() > boxCap_) {
+        boxCap_ = std::uint32_t(std::bit_ceil(std::max<std::size_t>(skins_.records().size(), 16)));
+        ++layoutVersion_;
+    }
     if (g.layout != layoutVersion_) {
         // The chains (variant * 2 + winding), then the buckets (variant * 8 + winding * 4 + level).
         const std::size_t chainCount = std::max<std::size_t>(variants_.size() * 2, 1);
-        std::vector<GpuTable> tables(chainCount + std::max<std::size_t>(variants_.size() * 8, 1));
+        const std::size_t boxBase = chainCount + std::max<std::size_t>(variants_.size() * 8, 1);
+        std::vector<GpuTable> tables(boxBase + boxCap_);
         for (std::size_t i = 0; i < variants_.size(); ++i) {
             const Variant& v = variants_[i];
             for (std::size_t m = 0; m < 2; ++m) {
@@ -1744,6 +1903,7 @@ bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
                 c.c[0] = v.mr->lodMode == LodMode::ScreenSize ? 1 : 0;
                 // Clusters win over `lods`: every instance goes to the list of level 0, whose cut picks its detail.
                 c.c[1] = v.clusters ? 1 : v.levels;
+                c.c[3] = v.skin ? std::uint32_t(boxBase) : 0;
                 for (std::uint32_t k = 0; k < v.levels; ++k) {
                     c.a[k] = std::uint32_t(i * 8 + m * 4 + k);
                     c.b[k] = std::bit_cast<std::uint32_t>(v.threshold[k]);
@@ -1774,7 +1934,26 @@ bool GpuScene::upload(Gpu& gpu, std::uint64_t frameSerial) {
             return false;
         g.layout = layoutVersion_;
         g.bucketBase = std::uint32_t(chainCount);
+        g.boxBase = std::uint32_t(boxBase);
+        skinBoxesDirty_ = true;  // the tables are written whole, without them
     }
+    if (skins_.live() && (!upload_boxes(gpu, frameSerial) || !skins_.upload(gpu, frameSerial))) return false;
+    return true;
+}
+
+bool GpuScene::upload_boxes(Gpu& gpu, std::uint64_t frameSerial) {
+    if (!skinBoxesDirty_) return true;
+    Gpu_& g = *buffers_;
+    const std::vector<GpuSkinRecord>& records = skins_.records();
+    std::vector<GpuTable> boxes(records.size());
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        std::memcpy(boxes[i].a, &records[i].lo, sizeof(Vec3));
+        std::memcpy(boxes[i].b, &records[i].hi, sizeof(Vec3));
+    }
+    if (!boxes.empty() && !g.copy(gpu, frameSerial, boxes.data(), boxes.size() * sizeof(GpuTable), g.tables.buffer,
+                                  std::size_t(g.boxBase) * sizeof(GpuTable)))
+        return false;
+    skinBoxesDirty_ = false;
     return true;
 }
 
@@ -1811,7 +1990,10 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
         std::memcpy(pushed_.data(), camera.plants->push, sizeof(camera.plants->push));
     }
     g.owner = &gpu;
-    if (gameFrame) step_history(postSerial);
+    if (gameFrame) {
+        step_history(postSerial);
+        skins_.step(postSerial);
+    }
     // Off, nothing of the clusters is looked at; turned off, what they held goes.
     if (clustersOn_) {
         canReadClusters_ = clusterReadBack_ && device.async_read_supported();
@@ -1904,7 +2086,7 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     const std::size_t tailAt = std::size_t(argRows_) * 5 * viewCount;
     // Foliage takes the second pass whatever the order: the fade steps are placed behind the rest.
     const bool fading = !later && plantCount_ && camera.plants;
-    const int order = camera.nearFirst ? 1 : fading ? 2 : 0;
+    const int order = camera.nearFirst && buckets_.size() <= kNearFirstBuckets ? 1 : fading ? 2 : 0;
     const std::size_t argWords = tailAt + 2 + (order ? buckets_.size() * 3 * kBinWords : 0);
     const std::size_t recordCount = plantCount_ ? std::size_t(plantAt_) + plantHigh_ : slots_.size();
     job->plants = !later && camera.plants ? *camera.plants : GpuPlantView{};
@@ -2476,6 +2658,14 @@ void GpuScene::append(const Job& job, const std::vector<std::uint32_t>& shadowVi
         mi.probeKey = v.probeKey;
         mi.bmin = mi.mesh->bmin;
         mi.bmax = mi.mesh->bmax;
+        if (const GpuSkinDraw* skin = v.skin.get()) {
+            mi.gpuSkin = skin;
+            if (skin->jointed) {
+                mi.anim = &skin->shape;
+                mi.skinLayout = skin_layout_key(&skin->shape);
+            }
+            mi.morph = !skin->morphs.empty();
+        }
         if (mirrored) mi.model.m[0] = -1.0f;
         mi.mirrored = mirrored;
         mi.casts = batch.runCount != 0;
@@ -2609,6 +2799,11 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
         d.rows = job.rows.view;
         d.prevs = job.prevs.view;
         d.instances = cut.instances;
+        d.skinned = cut.model->joints != 0;
+        if (d.skinned) {
+            d.palette = skins_.view();
+            d.prevPalette = skins_.previous_view();
+        }
         d.a[0] = int(cut.listBase + std::uint32_t(of) * cut.listCapacity);
         d.a[1] = int(cut.ctrlBase + 4 + std::uint32_t(of));
         d.a[2] = int(cut.listCapacity);

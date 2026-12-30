@@ -2299,10 +2299,11 @@ TEST_CASE("gpu scene: a rebase of the floating origin leaves no sway cell behind
 
 namespace {
 
-// The bin of view depth the near-to-far order gives a point (gpu_cull.glsl).
+// The bin of view depth the kernel's near-to-far order gives a point (gpu_cull.glsl, gc_count): sixteen to each doubling
+// from 4 to 128 m and four from there on.
 int view_bin(Vec3 p, Vec3 eye, Vec3 ahead) {
-    const float d = std::max(dot(p - eye, ahead), 4.0f) * 0.25f;
-    return std::clamp(std::ilogb(d * d), 0, 15);
+    const float doublings = std::log2(std::max(dot(p - eye, ahead), 4.0f) * 0.25f);
+    return int(std::clamp(doublings < 5.0f ? doublings * 16.0f : 80.0f + (doublings - 5.0f) * 4.0f, 0.0f, 95.0f));
 }
 
 }  // namespace
@@ -2708,4 +2709,545 @@ TEST_CASE("gpu scene: virtual shadow maps draw the Foliage records and follow th
     w.get<Foliage>(e)->windFrequency = 0.5f;
     settled();
     CHECK(changes() > 0);
+}
+
+// ---- M129.4c2: skinned and morphed meshes are records ----
+
+namespace {
+
+std::string test_data(const char* name) {
+    std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/tests/data/" + name, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    REQUIRE(!text.empty());
+    return text;
+}
+
+// The rigs of tests/data: a two-bone column ("Bend"), a model of two skins ("Slide"), the textured column with alphaMode
+// MASK (its holes bend with it) and the column with a morph target that makes it half as big again.
+void write_rigs() {
+    REQUIRE(fs::write_text("assets/gpu_rig.gltf", test_data("skinned_two_bone.gltf")).ok());
+    REQUIRE(fs::write_text("assets/gpu_rig_two.gltf", test_data("skinned_two_skins.gltf")).ok());
+    Json cut = Json::parse(test_data("skinned_two_bone_uv.gltf"));
+    cut["materials"] = Json::parse(R"([{"alphaMode":"MASK","alphaCutoff":0.5,"doubleSided":true,
+        "pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}])");
+    cut["textures"] = Json::parse(R"([{"source":0}])");
+    cut["images"] = Json::parse(R"([{"uri":"gpu_rig_holes.png"}])");
+    cut["meshes"][0]["primitives"][0]["material"] = 0;
+    REQUIRE(fs::write_text("assets/gpu_rig_cut.gltf", cut.dump()).ok());
+    Json morph = Json::parse(test_data("skinned_two_bone.gltf"));
+    morph["meshes"][0]["primitives"][0]["targets"] = Json::parse(R"([{"POSITION":0}])");
+    morph["meshes"][0]["extras"] = Json::parse(R"({"targetNames":["puff"]})");
+    REQUIRE(fs::write_text("assets/gpu_rig_morph.gltf", morph.dump()).ok());
+    Image holes;
+    holes.width = holes.height = 64;
+    holes.rgba.assign(64 * 64 * 4, 255);
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x)
+            if ((x / 8 + y / 8) % 2) holes.set_pixel(x, y, Color{1, 1, 1, 0});
+    REQUIRE(save_png(holes, "assets/gpu_rig_holes.png").ok());
+}
+
+struct Characters {
+    Entity camera;
+    std::vector<Entity> rigs;
+    Entity morphed;
+};
+
+// Eight characters of the four rigs, each at its own speed, on a floor under a sun and a lamp that cast shadows.
+Characters build_characters(World& w, bool virtualShadows) {
+    write_rigs();
+    Characters c;
+    c.camera = add_view(w);
+    w.get<Transform>(c.camera)->position = {0, 4, 9};
+    w.get<Transform>(c.camera)->rotation = {-20, 0, 0};
+    w.settings().ambientLight = Color{0.2f, 0.2f, 0.25f, 1};
+    if (virtualShadows) w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 40;
+    const Entity sun = make(w, "sun", {0, 8, 0});
+    w.get<Transform>(sun)->rotation = {-45, 35, 0};
+    auto& sl = w.add<Light>(sun);
+    sl.type = LightType::Directional;
+    sl.castShadows = true;
+    const Entity lamp = make(w, "lamp", {-3, 3.0f, 2});
+    auto& point = w.add<Light>(lamp);
+    point.type = LightType::Point;
+    point.range = 8;
+    point.intensity = 1.5f;
+    point.castShadows = true;
+    add_mesh(w, "plane", {0, -0.5f, 0}, Color::hex(0xb0b0b0), 30.0f);
+    const char* rigs[4] = {"assets/gpu_rig.gltf", "assets/gpu_rig_two.gltf", "assets/gpu_rig_cut.gltf",
+                           "assets/gpu_rig_morph.gltf"};
+    for (int i = 0; i < 8; ++i) {
+        const Entity e = make(w, "rig", {float(i) * 1.3f - 4.5f, -0.5f, i % 2 ? -2.0f : 0.5f});
+        auto& mr = w.add<MeshRenderer>(e);
+        mr.mesh = rigs[i % 4];
+        mr.color = i % 3 ? Color::hex(0xd09060) : Color::hex(0x6090d0);
+        auto& a = w.add<Animator>(e);
+        a.clip = i % 4 == 1 ? "Slide" : "Bend";
+        a.speed = 0.4f + 0.2f * float(i);
+        if (i == 4) w.get<Transform>(e)->scale.x = -1.0f;  // mirrored
+        if (i % 4 == 3) c.morphed = e;
+        c.rigs.push_back(e);
+    }
+    return c;
+}
+
+void puff(World& w, Entity e, float weight) {
+    MorphWeights& m = w.has<MorphWeights>(e) ? *w.get<MorphWeights>(e) : w.add<MorphWeights>(e);
+    m.names = Json::array({"puff"});
+    m.weights = {weight};
+}
+
+}  // namespace
+
+TEST_CASE("gpu scene: skinned and morphed characters are records, drawn, shadowed and moved as on the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w)) return;
+    }
+    for (const bool virtualShadows : {false, true}) {
+        CAPTURE(virtualShadows);
+        if (virtualShadows && !g.renderer.supports("virtualShadows")) continue;
+        std::vector<Image> pictures[2];
+        for (const bool driven : {false, true}) {
+            CAPTURE(driven);
+            World w;
+            const Characters c = build_characters(w, virtualShadows);
+            add_motion_blur(w);
+            g.renderer.set_gpu_driven(driven);
+            const auto step = [&](float dt) {
+                update_animators(w, dt);
+                // Every virtual page drawn anew: a kept page keeps the depth range it was drawn with, and the paths dirty
+                // different pages, which moves a pixel at a shadow's edge by up to 3/255 (kept pages: the two tests after).
+                if (virtualShadows) w.bump_scene_generation();
+                return g.render(w, 1.0f / 60.0f);
+            };
+            const auto keep = [&](Image img) {
+                pictures[driven].push_back(std::move(img));
+                const RenderStats& s = g.renderer.stats();
+                if (!driven) return;
+                CHECK(s.gpuInstances == 9);  // the floor and the eight characters
+                CHECK(stayed(g).is_null());
+            };
+            puff(w, c.morphed, 0.3f);
+            for (int i = 0; i < 6; ++i) step(0.05f);
+            if (virtualShadows) paged(g, w, driven);
+            keep(step(0.0f));  // a pose held: no motion
+            for (int i = 0; i < 4; ++i) {
+                puff(w, c.morphed, 0.3f + 0.1f * float(i + 1));
+                keep(step(0.08f));  // moving: the vectors of the pose before
+            }
+            keep(step(0.0f));  // stopped in the step after the last move
+            keep(step(0.0f));
+            // One stops being animated and is drawn at rest by the CPU path, then comes back.
+            w.remove<Animator>(c.rigs[0]);
+            g.render(w, 1.0f / 60.0f);
+            if (driven) {
+                CHECK(g.renderer.stats().gpuInstances == 8);
+                CHECK(stayed(g) == nlohmann::json{{"vertexData", 1}});
+            }
+            w.add<Animator>(c.rigs[0]).clip = "Bend";
+            for (int i = 0; i < 3; ++i) step(0.05f);
+            w.destroy(c.rigs[1]);
+            w.get<Transform>(c.rigs[2])->position.x += 0.4f;
+            step(0.05f);
+            if (virtualShadows) paged(g, w, driven);
+            pictures[driven].push_back(step(0.0f));
+            if (driven) CHECK(g.renderer.stats().gpuInstances == 8);
+        }
+        REQUIRE(pictures[0].size() == pictures[1].size());
+        CHECK(diff_images(pictures[0][0], pictures[0][4], 0.0f).maxError > 0.0);  // the characters do move
+        for (std::size_t k = 0; k < pictures[0].size(); ++k) {
+            CAPTURE(k);
+            check_same(pictures[0][k], pictures[1][k]);
+        }
+    }
+}
+
+TEST_CASE("gpu scene: an animated caster redraws only its virtual shadow pages") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    const Characters c = build_characters(w, true);
+    if (!supported(g, w) || !g.renderer.supports("virtualShadows")) return;
+    for (const Entity rig : c.rigs) w.get<Animator>(rig)->speed = 0.0f;
+    update_animators(w, 0.05f);
+    paged(g, w, true);
+    for (int i = 0; i < 3; ++i) {
+        update_animators(w, 0.05f);
+        g.render(w);
+        CHECK(g.renderer.stats().gpuInstances == 9);
+        CHECK(g.renderer.stats().shadowPagesDrawn == 0);
+    }
+    w.get<Animator>(c.rigs[0])->speed = 1.0f;
+    for (int i = 0; i < 3; ++i) {
+        update_animators(w, 0.1f);
+        g.render(w);
+        CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+        CHECK(g.renderer.stats().shadowPagesDrawn < g.renderer.stats().shadowPagesResident);
+    }
+    const Image kept = paged(g, w, true);
+    w.bump_scene_generation();
+    check_same(kept, paged(g, w, true));
+}
+
+// The pages kept from one step to the next on the CPU path hold the pose of the picture, not the one before.
+TEST_CASE("gpu scene: on the CPU path an animated caster leaves no virtual shadow page a pose behind") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    const Characters c = build_characters(w, true);
+    if (!supported(g, w) || !g.renderer.supports("virtualShadows")) return;
+    update_animators(w, 0.05f);
+    paged(g, w, false);
+    float weight = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        CAPTURE(i);
+        Image kept;
+        for (int step = 0; step < 2; ++step) {  // two poses over the pages the first one drew
+            update_animators(w, 0.1f);
+            puff(w, c.morphed, weight += 0.1f);
+            kept = g.draw(w);  // the picture of the step itself: a later frame could make up for a late page
+            CHECK(g.renderer.stats().gpuInstances == 0);
+            CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+            CHECK(g.renderer.stats().shadowPagesDrawn < g.renderer.stats().shadowPagesResident);
+        }
+        w.bump_scene_generation();  // every page is drawn anew
+        // Not check_same: a kept page keeps the depth range it was drawn with, and an edge pixel of the filter may read
+        // one or two levels of 255 apart (the same pixel on the path of the records). A shadow a pose behind is far more.
+        CHECK(diff_images(kept, paged(g, w, false), 0.0f).maxError <= 2.5 / 255.0);
+    }
+}
+
+TEST_CASE("gpu scene: still characters write no palettes, and a growing image keeps the poses before") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w)) return;
+    }
+    std::vector<Image> pictures[2];
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        Own o(g);  // its images of palettes start at their smallest
+        REQUIRE(o.ok);
+        o.r.set_gpu_driven(driven);
+        World w;
+        const Characters c = build_characters(w, false);
+        add_motion_blur(w);
+        const auto step = [&](float dt) {
+            update_animators(w, dt);
+            return o.frames(w, 1);
+        };
+        const auto rows = [&] {
+            const render::GpuScene* scene = RendererTestAccess::gpu_scene(o.r);
+            return scene ? scene->skin_rows_written() : std::uint64_t(0);
+        };
+        puff(w, c.morphed, 0.3f);
+        for (int i = 0; i < 6; ++i) step(0.05f);
+        for (const Entity rig : c.rigs) w.get<Animator>(rig)->speed = 0.0f;
+        for (int i = 0; i < 2; ++i) step(0.05f);  // both images take the pose that stays
+        const std::uint64_t still = rows();
+        for (int i = 0; i < 3; ++i) pictures[driven].push_back(step(0.05f));
+        CHECK(rows() == still);
+        for (const Entity rig : c.rigs) w.get<Animator>(rig)->speed = 1.0f;
+        step(0.05f);
+        // More records than the images hold, out of sight, in a step where the characters in sight move.
+        for (int i = 0; i < 2000; ++i) {
+            const Entity e = make(w, "far", {float(i % 50), 0.0f, 200.0f + float(i / 50)});
+            w.add<MeshRenderer>(e).mesh = "assets/gpu_rig.gltf";
+            w.add<Animator>(e).clip = "Bend";
+        }
+        const std::uint64_t before = rows();
+        pictures[driven].push_back(step(0.08f));
+        if (driven) {
+            CHECK(o.r.stats().gpuInstances == 2009);
+            CHECK(rows() - before >= 64);  // both images, 32 rows each
+        }
+        pictures[driven].push_back(step(0.08f));
+    }
+    REQUIRE(pictures[0].size() == pictures[1].size());
+    CHECK(diff_images(pictures[0][2], pictures[0][3], 0.0f).maxError > 0.0);  // the characters do move
+    for (std::size_t k = 0; k < pictures[0].size(); ++k) {
+        CAPTURE(k);
+        check_same(pictures[0][k], pictures[1][k]);
+    }
+}
+
+TEST_CASE("gpu scene: a skinned record with lods changes level with its pose, as on the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w)) return;
+    }
+    std::vector<Image> pictures[2];
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        World w;
+        const Characters c = build_characters(w, false);
+        add_motion_blur(w);
+        for (const Entity rig : {c.rigs[0], c.rigs[4]})  // the second is mirrored
+            w.get<MeshRenderer>(rig)->lods = Json::parse(R"([{"mesh":"assets/gpu_rig_cut.gltf","distance":13},
+                                                             {"mesh":"assets/gpu_rig_morph.gltf","distance":18}])");
+        g.renderer.set_gpu_driven(driven);
+        for (int i = 0; i < 3; ++i) {  // the poses before of the motion vectors are one path's own
+            update_animators(w, 0.08f);
+            g.render(w, 1.0f / 60.0f);
+        }
+        for (const float back : {0.0f, 4.0f, 9.0f, 4.0f, 0.0f}) {
+            CAPTURE(back);
+            w.get<Transform>(c.camera)->position = {0, 4.0f + back * 0.36f, 9.0f + back};
+            for (int i = 0; i < 2; ++i) {
+                update_animators(w, 0.08f);
+                pictures[driven].push_back(g.render(w, 1.0f / 60.0f));
+                if (!driven) continue;
+                CHECK(g.renderer.stats().gpuInstances == 9);
+                CHECK(stayed(g).is_null());
+            }
+        }
+    }
+    REQUIRE(pictures[0].size() == pictures[1].size());
+    for (std::size_t k = 0; k < pictures[0].size(); ++k) {
+        CAPTURE(k);
+        check_same(pictures[0][k], pictures[1][k]);
+    }
+}
+
+// The engine has no planar reflection of its own: this is the usual one, a camera under the floor that draws into a
+// texture shown in the picture.
+TEST_CASE("gpu scene: a mirrored camera under the floor draws the moving characters as on the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w)) return;
+    }
+    std::vector<Image> pictures[2];
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        World w;
+        const Characters c = build_characters(w, false);
+        const Entity under = make(w, "under", {0, -5, 9});  // the floor is a plane: from below it is not drawn
+        auto& camera = w.add<Camera>(under);
+        camera = *w.get<Camera>(c.camera);
+        camera.renderTarget = "gpu-mirror";
+        camera.renderTargetSize = {256, 128};
+        w.get<Transform>(under)->rotation = {20, 0, 0};
+        const Entity screen = add_mesh(w, "cube", {-1.6f, 2.3f, 6.2f}, Color::white(), 1.0f);  // past the other's view
+        w.get<MeshRenderer>(screen)->texture = "target:gpu-mirror";
+        w.get<MeshRenderer>(screen)->unlit = true;
+        g.renderer.set_gpu_driven(driven);
+        for (int i = 0; i < 8; ++i) {
+            update_animators(w, 0.08f);
+            const Image img = g.render(w, 1.0f / 60.0f);
+            if (i < 3) continue;  // the texture is of the frame before
+            pictures[driven].push_back(img);
+            if (driven) CHECK(g.renderer.stats().gpuVisible > 9);  // records in both views: there are only 9
+        }
+    }
+    REQUIRE(pictures[0].size() == pictures[1].size());
+    CHECK(diff_images(pictures[0].front(), pictures[0].back(), 0.0f).maxError > 0.0);
+    for (std::size_t k = 0; k < pictures[0].size(); ++k) {
+        CAPTURE(k);
+        check_same(pictures[0][k], pictures[1][k]);
+    }
+}
+
+TEST_CASE("gpu scene: a teleported character, out of the picture and back, is as on the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w)) return;
+    }
+    std::vector<Image> pictures[2];
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        World w;
+        const Characters c = build_characters(w, false);
+        add_motion_blur(w);
+        g.renderer.set_gpu_driven(driven);
+        const auto step = [&] {
+            update_animators(w, 0.08f);
+            pictures[driven].push_back(g.render(w, 1.0f / 60.0f));
+            if (driven) CHECK(g.renderer.stats().gpuInstances == 9);
+        };
+        for (int i = 0; i < 3; ++i) {  // the poses before of the motion vectors are one path's own
+            update_animators(w, 0.08f);
+            g.render(w, 1.0f / 60.0f);
+        }
+        step();
+        const Vec3 home = w.get<Transform>(c.rigs[1])->position;
+        for (const Vec3 to : {Vec3{300, -0.5f, 0}, home, Vec3{2.0f, -0.5f, 3.0f}}) {
+            w.get<Transform>(c.rigs[1])->position = to;
+            w.interp_teleport(c.rigs[1]);
+            w.get<Animator>(c.rigs[1])->time += 0.6f;  // and its pose jumps with it
+            step();
+            step();
+        }
+    }
+    REQUIRE(pictures[0].size() == pictures[1].size());
+    for (std::size_t k = 0; k < pictures[0].size(); ++k) {
+        CAPTURE(k);
+        check_same(pictures[0][k], pictures[1][k]);
+    }
+}
+
+TEST_CASE("gpu scene: a character whose parent teleports leaves no trail, on both paths") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w)) return;
+    }
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        World w;
+        const Characters c = build_characters(w, false);
+        add_motion_blur(w);
+        const Entity root = w.create("root");
+        w.add<Transform>(root);
+        w.set_parent(c.rigs[1], root);
+        g.renderer.set_gpu_driven(driven);
+        update_animators(w, 0.08f);
+        for (int i = 0; i < 4; ++i) g.render(w, 1.0f / 60.0f);
+        w.get<Transform>(root)->position = {1.5f, 0, 1.0f};
+        w.interp_teleport(root);
+        const Image jumped = g.render(w, 1.0f / 60.0f);
+        if (driven) CHECK(g.renderer.stats().gpuInstances == 9);
+        g.render(w, 1.0f / 60.0f);
+        check_same(jumped, g.render(w, 1.0f / 60.0f));  // as it is when it has stood there for a while
+    }
+}
+
+TEST_CASE("gpu scene: a raised maxActiveMorphTargets reaches the records already made") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w)) return;
+    }
+    write_rigs();
+    // Eight targets of one displacement: how far the mesh swells says how many are blended.
+    Json model = Json::parse(test_data("skinned_two_bone.gltf"));
+    Json targets = Json::array(), names = Json::array();
+    for (int t = 0; t < 8; ++t) {
+        targets.push_back(Json::parse(R"({"POSITION":0})"));
+        names.push_back("t" + std::to_string(t));
+    }
+    model["meshes"][0]["primitives"][0]["targets"] = targets;
+    model["meshes"][0]["extras"] = Json{{"targetNames", names}};
+    REQUIRE(fs::write_text("assets/gpu_rig_eight.gltf", model.dump()).ok());
+    const render::QualityLimits full = g.renderer.quality();
+    std::vector<Image> pictures[2];
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        World w;
+        add_view(w);
+        const Entity rig = make(w, "rig", {0.0f, -0.8f, 0});
+        w.add<MeshRenderer>(rig).mesh = "assets/gpu_rig_eight.gltf";
+        w.add<Animator>(rig).clip = "Bend";
+        auto& m = w.add<MorphWeights>(rig);
+        m.names = names;
+        m.weights = {0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f};
+        update_animators(w, 0.05f);
+        g.renderer.set_gpu_driven(driven);
+        for (const int cap : {2, 8}) {
+            render::QualityLimits limits = full;
+            limits.maxActiveMorphTargets = cap;
+            g.renderer.set_quality(limits);
+            for (int i = 0; i < 2; ++i) g.render(w);
+            pictures[driven].push_back(g.render(w));
+            if (driven) CHECK(g.renderer.stats().gpuInstances == 1);
+        }
+    }
+    g.renderer.set_quality(full);
+    CHECK(diff_images(pictures[0][0], pictures[0][1], 0.0f).maxError > 0.0);
+    for (std::size_t k = 0; k < 2; ++k) {
+        CAPTURE(k);
+        check_same(pictures[0][k], pictures[1][k]);
+    }
+}
+
+TEST_CASE("gpu scene: a realtime probe reflects a moving character as on the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w) || !g.renderer.supports("floatTargets")) return;
+    }
+    std::vector<Image> pictures[2];
+    std::vector<std::vector<float>> captures[2];
+    for (const bool driven : {false, true}) {
+        Own o(g);
+        REQUIRE(o.ok);
+        o.r.set_gpu_driven(driven);
+        write_rigs();
+        World w;
+        add_view(w);
+        const Entity probe = make(w, "probe", {0, 0, 0});
+        auto& rp = w.add<ReflectionProbe>(probe);
+        rp.mode = ProbeMode::Realtime;
+        rp.update = ProbeUpdate::EveryFrame;
+        rp.boxSize = {6, 6, 6};
+        rp.clear = ProbeClear::Color;
+        rp.clearColor = Color{0.8f, 0.1f, 0.6f, 1};
+        const Entity mirror = add_mesh(w, "sphere", {-0.8f, 0, 0}, Color::white(), 1.4f);
+        w.get<MeshRenderer>(mirror)->metallic = 1.0f;
+        w.get<MeshRenderer>(mirror)->roughness = 0.1f;
+        const Entity rig = make(w, "rig", {0.9f, -0.8f, 0});
+        w.add<MeshRenderer>(rig).mesh = "assets/gpu_rig.gltf";
+        w.add<Animator>(rig).clip = "Bend";
+        update_animators(w, 0.01f);
+        o.frames(w, 20);
+        for (int k = 1; k <= 6; ++k) {
+            update_animators(w, 0.1f);
+            pictures[driven].push_back(o.frames(w, 1));
+            render::ProbeTile tile;
+            REQUIRE(render::renderer_probe_tile(o.r, probe.bits(), tile));
+            std::vector<float> texels;
+            std::string error;
+            REQUIRE(render::renderer_read_probe_atlas(o.r, tile.x, tile.y, tile.resolution, tile.resolution, texels,
+                                                      &error));
+            captures[driven].push_back(std::move(texels));
+        }
+        CHECK((o.r.stats().gpuInstances > 0) == driven);
+    }
+    CHECK(captures[0].front() != captures[0].back());  // the capture does follow the character
+    for (std::size_t k = 0; k < pictures[0].size(); ++k) {
+        CAPTURE(k);
+        CHECK(captures[0][k] == captures[1][k]);
+        check_same(pictures[0][k], pictures[1][k]);
+    }
 }

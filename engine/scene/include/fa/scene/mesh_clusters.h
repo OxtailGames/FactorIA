@@ -23,7 +23,7 @@ inline constexpr std::uint32_t kMaxClusterTriangles = 128;
 inline constexpr std::uint32_t kMaxClusterVertices = 128;
 inline constexpr std::uint32_t kGroupClusters = 16;     // the size the grouping aims at
 inline constexpr std::uint32_t kMaxGroupClusters = 24;  // no group is ever larger (a page holds whole groups)
-inline constexpr std::uint32_t kBuilderVersion = 1;     // part of every cache key: change it when the bytes change
+inline constexpr std::uint32_t kBuilderVersion = 2;     // part of every cache key: change it when the bytes change
 inline constexpr std::uint64_t kMaxSourceTriangles = 8'000'000;  // checked before anything is allocated
 
 // What the mesh has beyond positions, normals and indices.
@@ -33,7 +33,11 @@ inline constexpr std::uint32_t kHasUv1 = 1u << 2;
 inline constexpr std::uint32_t kHasColors = 1u << 3;
 // The second colour set, COLOR_1: the wind weights of a plant (r trunk, g branch, b leaf, a phase of the branch).
 inline constexpr std::uint32_t kHasColors1 = 1u << 4;
-inline constexpr std::uint32_t kAttributeMask = kHasTangents | kHasUv0 | kHasUv1 | kHasColors | kHasColors1;
+// Four joints and their weights per vertex: a skinned mesh, cut from its bind pose.
+inline constexpr std::uint32_t kHasSkin = 1u << 5;
+inline constexpr std::uint32_t kAttributeMask = kHasTangents | kHasUv0 | kHasUv1 | kHasColors | kHasColors1 | kHasSkin;
+// The joints of a skinned mesh, all its skins together: a joint index is 16 bits and 0xFFFF means "no joint".
+inline constexpr std::uint32_t kMaxMeshJoints = 65535;
 
 // One material range of the source mesh: a cluster never mixes two of them.
 struct SourcePart {
@@ -55,6 +59,12 @@ struct Source {
     std::vector<std::uint32_t> colors1;  // the same; 0 = a vertex the wind does not move
     std::vector<std::uint32_t> indices;
     std::vector<SourcePart> parts;  // in order, covering every index; empty: one part with all of them
+    // A skinned mesh, in its bind pose: empty, or one entry per position. A vertex's four weights are unorm16 and add up
+    // to 65535, or are all 0 for one that no joint moves. `jointCount` is the joints of all the mesh's skins together and
+    // `pivots` their places in the bind pose (empty: the middle of the mesh), for the reference poses of the builder.
+    std::vector<std::array<std::uint16_t, 4>> joints, weights;
+    std::uint32_t jointCount = 0;
+    std::vector<Vec3> pivots;
 };
 
 // The grid every position and texture coordinate of a mesh is on. A position is origin + q * step, a texture coordinate
@@ -75,10 +85,14 @@ struct Vertex {
     std::array<std::int32_t, 2> uv1{};
     std::uint32_t color = 0;
     std::uint32_t part = 0;  // two parts never share a vertex: a material border is a seam
-    // The second colour (the wind weights), 0 without one. Last, so a mesh without it hashes the bytes it always had.
+    // The second colour (the wind weights), 0 without one. After the others, so a mesh without it hashes the bytes it
+    // always had.
     std::uint32_t color1 = 0;
+    // The skin (Source::joints and weights), all 0 without one. Vertices with different weights are never merged, so the
+    // two sides of a border between clusters move together.
+    std::array<std::uint16_t, 4> joints{}, weights{};
 };
-static_assert(sizeof(Vertex) == 48, "Vertex has no padding: it is compared and hashed as bytes");
+static_assert(sizeof(Vertex) == 64, "Vertex has no padding: it is compared and hashed as bytes");
 
 struct Sphere {
     Vec3 center;
@@ -108,6 +122,7 @@ struct Cluster {
 struct Built {
     Quantisation grid;
     std::uint32_t attributes = 0;  // kHas*
+    std::uint32_t joints = 0;      // of a skinned mesh (Source::jointCount)
     Vec3 boundsMin, boundsMax;
     std::vector<SourcePart> parts;  // firstIndex/indexCount count the triangles that were kept
     std::vector<Vertex> vertices;

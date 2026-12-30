@@ -28,6 +28,10 @@ vec3 fa_mc_normal;
 vec4 fa_mc_tangent;
 vec2 fa_mc_uv;
 vec4 fa_mc_color;
+#ifdef FA_MC_SKIN
+uvec4 fa_mc_joints;  // of the model's palettes taken one after the other (mesh_clusters.h)
+vec4 fa_mc_weights;  // they add up to 1; all 0: no joint moves the vertex
+#endif
 
 float fa_mc_snorm16(uint bits) { return float(int(bits << 16) >> 16) / 32767.0; }
 
@@ -110,6 +114,14 @@ void fa_mc_fetch_at(uint draw, uint corner) {
         uint c = fa_mc_data.w[v].v;
         fa_wind_ch = vec2(float(c & 65535u), float(c >> 16));
     }
+#endif
+#ifdef FA_MC_SKIN
+    // The last four words of a skinned vertex: two joints a word, then two weights a word.
+    uint s = vertices + local * stride + stride - 4u;
+    uint j0 = fa_mc_data.w[s].v, j1 = fa_mc_data.w[s + 1u].v;
+    uint w0 = fa_mc_data.w[s + 2u].v, w1 = fa_mc_data.w[s + 3u].v;
+    fa_mc_joints = uvec4(j0 & 65535u, j0 >> 16, j1 & 65535u, j1 >> 16);
+    fa_mc_weights = vec4(float(w0 & 65535u), float(w0 >> 16), float(w1 & 65535u), float(w1 >> 16)) / 65535.0;
 #endif
     // The debug views: one colour per cluster, or per level.
     if (fa_mc_b.w == 1u) fa_mc_color = vec4(fa_mc_hue(cluster), 1.0);
