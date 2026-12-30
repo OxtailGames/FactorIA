@@ -425,6 +425,13 @@ TEST_CASE("the animation graph forms: the bones of a mask are read off the main 
     r.settle();
     REQUIRE(r.node("ag:mask:tree"));
     r.rest();
+    // The model may still be read for another part of the panel: that job needs real time to end.
+    for (int i = 0; i < 2000 && !r.still(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        r.time += 0.1;
+        r.frame();
+    }
+    r.rest();
     CHECK(r.still());
 }
 

@@ -130,7 +130,14 @@ void Editor::at_section_Y(AtScript& at) {
             at_check(at_enabled("proj:regenerate"), "the toolbar Regenerate is on for the selected made picture");
         });
         click("proj:regenerate");
-        step(6, [this, ry, project_file, png] {
+        step(1, [this, ry, project_file, png] {  // the list of files is read again on its job
+            atWaitCount_ = 0;
+            atWaitUntil_ = [this, ry, project_file, png] {
+                return read_file(project_file(png)) != ry->firstPng && projBrowser_.settled() &&
+                       stale_assets(projBrowser_.listing).empty();
+            };
+        });
+        step(2, [this, ry, project_file, png] {
             at_check(read_file(project_file(png)) != ry->firstPng,
                      "Regenerate drew the picture again from the new source");
             const AssetRecipeStatus* st = recipe_of_file(projBrowser_.listing, png);
@@ -162,9 +169,12 @@ void Editor::at_section_Y(AtScript& at) {
             projBrowser_.stale = true;
             projBrowser_.inputsPolled = -100;
         });
-        step(1, [this] {
+        step(1, [this, png] {
             atWaitCount_ = 0;
-            atWaitUntil_ = [this] { return projBrowser_.settled(); };
+            atWaitUntil_ = [this, png] {
+                const AssetRecipeStatus* st = recipe_of_file(projBrowser_.listing, png);
+                return projBrowser_.settled() && st && !st->missing.empty();
+            };
         });
         step(2, [this, png] {
             const AssetRecipeStatus* st = recipe_of_file(projBrowser_.listing, png);
