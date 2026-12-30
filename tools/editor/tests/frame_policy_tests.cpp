@@ -397,6 +397,28 @@ TEST_CASE("frame policy: a paused game draws in every frame that runs and still 
     CHECK_FALSE(picture.settling());
 }
 
+TEST_CASE("frame policy: a renderer that still loads draws until it ends, then what it owes, then nothing") {
+    ScenePicture picture;
+    const SceneKey key;
+    int draws = 0;
+    for (int i = 0; i < 40 && (i == 0 || picture.settling()); ++i) {
+        REQUIRE(picture.wants(key, false));
+        ++draws;
+        picture.drawn(key, 3, draws < 20);  // the pages of a mesh arrive for 19 draws with nothing else changing
+        CHECK(picture.settling());
+        if (draws >= 20) break;
+    }
+    CHECK(draws == 20);
+    int owed = 0;
+    while (picture.settling() && owed < 100) {
+        REQUIRE(picture.wants(key, false));
+        picture.drawn(key, 3);
+        ++owed;
+    }
+    CHECK(owed == 3);
+    CHECK_FALSE(picture.wants(key, false));
+}
+
 TEST_CASE("frame policy: what writes the scene without an edit draws the picture again") {
     Editor ed{EditorOptions{}};
     ed.engine_ = std::make_unique<Engine>();
