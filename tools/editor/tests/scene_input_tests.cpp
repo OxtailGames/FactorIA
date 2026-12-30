@@ -140,7 +140,7 @@ TEST_CASE("scene input: a modifier pressed or released alone comes from the wind
     const auto shift = [&](bool down) {
         e.type = down ? SAPP_EVENTTYPE_KEY_DOWN : SAPP_EVENTTYPE_KEY_UP;
         e.key_code = SAPP_KEYCODE_LEFT_SHIFT;
-        e.modifiers = down ? SAPP_MODIFIER_SHIFT : 0u;
+        e.modifiers = down ? std::uint32_t(SAPP_MODIFIER_SHIFT) : 0u;
         in.push(*to_scene_tools(e, 0.0), 1.0f);
     };
     shift(true);

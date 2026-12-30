@@ -228,7 +228,8 @@ Json set_component(World& world, const Json& a) {
 // scene.set_components on `world`: `a` is {component, entities: [{id, fields?, expectedRevision?}], merge?}. One component
 // of several entities, all of them or none.
 Json set_components(World& world, const Json& a) {
-    const TypeInfo& t = need_component_type(a["component"].get<std::string>());
+    const std::string component = a["component"].get<std::string>();
+    const TypeInfo& t = need_component_type(component);
     if (t.name == "SceneSettings")
         throw CommandError("invalid_argument", "/component: SceneSettings belongs to the scene, not to entities.",
                            "Use scene.set_component with no `id`.");
@@ -299,7 +300,8 @@ Json set_components(World& world, const Json& a) {
 // it is: a long array (a tile map, a weight list) is never built as JSON.
 Json set_element(World& world, const Json& a) {
     Entity e = need_entity(world, a);
-    const TypeInfo& t = need_component_type(a["component"].get<std::string>());
+    const std::string component = a["component"].get<std::string>();
+    const TypeInfo& t = need_component_type(component);
     check_expected_revision(world, e, a, &t);
     const std::string name = a["field"].get<std::string>();
     const FieldInfo* f = t.field(name);
