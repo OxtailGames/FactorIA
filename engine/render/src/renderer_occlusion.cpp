@@ -47,6 +47,18 @@ bool Renderer::Impl::occlude_meshes(World& world, Frame& fr, bool z01, std::vect
         } else {
             const MeshRenderer* mr = world.get<MeshRenderer>(e);
             const std::string& meshName = !o.mesh.empty() ? o.mesh : (mr ? mr->mesh : o.mesh);
+            // The flat mesh lies inside a relief that only goes outward, and so hides no more than what is drawn. A
+            // relief with recesses would have it hide what stands in one.
+            if (o.mesh.empty() && mr && !mr->displacementMap.empty() && mr->displacementScale != 0.0f &&
+                (mr->displacementScale < 0.0f || mr->displacementMiddle > 0.0f)) {
+                if (warnedOccluders.insert(e.bits()).second)
+                    FA_WARN("render",
+                            "Occluder on '{}' has shape \"mesh\" and its relief goes into the flat mesh, which would "
+                            "hide what stands in a recess. Hint: set Occluder.mesh, use shape \"box\", or set "
+                            "MeshRenderer.displacementMiddle to 0. The entity hides nothing until then.",
+                            world.id_of(e));
+                return;
+            }
             if (meshName.empty()) {
                 if (warnedOccluders.insert(e.bits()).second)
                     FA_WARN("render",

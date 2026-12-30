@@ -454,6 +454,8 @@ struct Engine::Impl {
     // Work that arrives from jobs is taken by count, waiting for it: a replay, a headless run and the editor, unless timed
     // loads were asked for. A game window takes what is done.
     bool exact_loading() const { return replaying || !((windowed && !cfg.editorMode) || cfg.timedLoads); }
+    // What is seen must not depend on when a job ends (the editor's window shows what arrives, as a game's does).
+    bool exact_views() const { return replaying || (!windowed && !cfg.timedLoads); }
     BackgroundLoader::Budget load_budget();
     void tick_background_loads();
     void cancel_background_scene_loads();  // a scene change was asked for: the async scene loads before it stop
@@ -632,8 +634,10 @@ void apply_touch_json(Input& input, const Json& value, std::vector<std::string>&
 UiPageAimFn make_ui_page_aim(
     Engine::Impl&
         impl);  // surface_pointer.cpp: where to click a widget that only a render target shows (game.click {id})
+// `determinate` (game.click): a displaced mesh is waited for even in a game being played.
 UiSurfaceFn make_ui_surface_pointer(
-    Engine::Impl& impl);  // surface_pointer.cpp: the pointer through a render target shown on a mesh
+    Engine::Impl& impl,
+    bool determinate = false);  // surface_pointer.cpp: the pointer through a render target shown on a mesh
 void register_builtin_commands(Engine& engine, Engine::Impl& impl);
 void register_scene_diff_commands(Engine& engine, Engine::Impl& impl);  // scene_diff_commands.cpp: scene.diff
 void register_level_commands(Engine& engine, Engine::Impl& impl);  // level_commands.cpp: scene.place_ascii, tilemap.*

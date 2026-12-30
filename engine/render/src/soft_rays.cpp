@@ -196,13 +196,19 @@ SoftRays::Field& SoftRays::field_of(World& world, const MeshAsset& mesh, std::ui
     if (loads > 0 && !exact_ && !hurry) return f;  // one mesh's geometry a frame
     ++loads;
     f.version = version;
-    const Json entry = assets::entry(key.substr(0, key.find('#')));
+    // A displaced mesh follows the import setting of the flat one.
+    const MeshAsset& source = mesh.origin ? *mesh.origin : mesh;
+    const std::string& asset = source.flat ? source.flat->key : key;
+    const Json entry = assets::entry(asset.substr(0, asset.find('#')));
     std::string warning;
     f.mode = entry.is_object() && entry.contains("import") ? sdf::mode_of(entry["import"], &warning) : sdf::Mode::Auto;
     if (!warning.empty()) FA_WARN("render", "{}: {}", key, warning);
     if (f.mode == sdf::Mode::Off) return f;
     std::string error;
-    auto geometry = mesh_geometry_for(world.meshes(), key, &error, world.import_limits());
+    // A displaced mesh has no file to read: its job made the triangles (and nothing is kept on disk for them, since a
+    // value that is changed makes another pair).
+    auto geometry =
+        source.rayGeometry ? source.rayGeometry : mesh_geometry_for(world.meshes(), key, &error, world.import_limits());
     if (!geometry) {
         f.failed = true;
         f.field.reset();
@@ -211,13 +217,22 @@ SoftRays::Field& SoftRays::field_of(World& world, const MeshAsset& mesh, std::ui
     }
     auto build = std::make_shared<Build>();
     build->geometry = std::move(geometry);
-    const bool cache = !runtime;
+    const bool cache = !runtime && !source.rayGeometry;
     build->handle = jobs::submit("softrays.field", [build, cache] {
         if (build->cancel) return;
         build->field = sdf::load_or_build(*build->geometry, {}, &build->cancel, cache);
     });
     f.build = std::move(build);
     return f;
+}
+
+SoftRays::Field& SoftRays::drawn_field(World& world, const MeshAsset& mesh, std::uint64_t frame, int& loads,
+                                       bool hurry) {
+    Field& f = field_of(world, mesh, frame, loads, hurry);
+    const MeshAsset* const flat = (mesh.origin ? *mesh.origin : mesh).flat;
+    if (!flat) return f;
+    if ((exact_ || hurry) && f.build) take(f);
+    return f.field || f.mode == sdf::Mode::Off ? f : field_of(world, *flat, frame, loads, hurry);
 }
 
 std::uint64_t SoftRays::record_key(const RenderScene& scene, const GpuRayScene& gpu, bool linear,
@@ -448,7 +463,7 @@ void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bo
     int loads = 0;
     resolved_.clear();
     for (const SceneMesh& sm : scene.meshes())
-        resolved_.push_back(in_world(sm, scene.lod_chains()) ? &field_of(world, *sm.mesh, frame, loads, hurry)
+        resolved_.push_back(in_world(sm, scene.lod_chains()) ? &drawn_field(world, *sm.mesh, frame, loads, hurry)
                                                              : nullptr);
     if (gpuScene) {
         resolved_.resize(resolved_.size() + gpuScene->groups.size(), nullptr);
@@ -456,7 +471,7 @@ void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bo
         for (const std::uint32_t g : gpuScene->used) {
             const std::size_t level0 = g - g % GpuRayScene::kRayLevels;
             const MeshAsset& mesh = *gpuScene->groups[level0].mesh;
-            if (!of[level0] && !mesh.placeholder) of[level0] = &field_of(world, mesh, frame, loads, hurry);
+            if (!of[level0] && !mesh.placeholder) of[level0] = &drawn_field(world, mesh, frame, loads, hurry);
         }
     }
     if (exact_ || hurry)

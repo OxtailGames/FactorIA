@@ -624,7 +624,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         sm.mesh = sm.canvasMesh  ? sm.canvasMesh
                   : sm.geo       ? sm.geo
                   : sm.billboard ? assets.sprite_quad(sm.tex, sm.bb.region, sm.bb.flipX, sm.bb.flipY, sm.bb.cutoff)
-                                 : assets.mesh(mr.mesh);
+                                 : assets.mesh(assets.mesh_name(mr));
         sm.material = mr.material.empty() ? nullptr : assets.material(mr.material);
         if (sm.material && sm.material->ok && sm.material->kind != MaterialKind::Mesh) {
             // A mesh is drawn with the programs of a mesh material only: a sprite material (quad programs) would be
@@ -648,7 +648,8 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
             !sm.material || (sm.material->ok && !sm.material->full && sm.material->buffers.empty() && sm.material->uv1);
         // MeshRenderer.materials draws the parts as items of their own (renderer_draw.cpp, split_by_material).
         const bool split = mr.materials.is_object() && !mr.materials.empty();
-        if (lightmaps && !sm.geo && mr.receiveGI && mr.lightmapScale > 0.0f && materialReads && !split) {
+        if (lightmaps && !sm.geo && mr.receiveGI && mr.lightmapScale > 0.0f && materialReads && !split &&
+            !displacement::is_name(sm.mesh->key)) {   // a bake knows only the flat mesh
             static const std::string kCube = "cube";  // not a std::string made for every entity of every frame
             assets.lightmap_use(*lightmaps, world.id_of(sm.entity), *sm.mesh, mr.mesh.empty() ? kCube : mr.mesh, sm.lm);
         }

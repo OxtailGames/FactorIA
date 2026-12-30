@@ -206,7 +206,7 @@ struct ExportGeometry {
 
 // One cluster file the export packed (render.meshClusters, docs/assets/ASSETS_MESH_CLUSTERS.md).
 struct ExportClusters {
-    std::string file;         // the model's project-relative path; the pack holds it as <file>.fclu
+    std::string file;         // the model's path (displacement/<hex> of a displaced mesh); the pack holds <file>.fclu
     std::uint64_t bytes = 0;  // of the .fclu
     std::uint64_t triangles = 0, clusters = 0, coarsestTriangles = 0;
     std::uint32_t levels = 0;

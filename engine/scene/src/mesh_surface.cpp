@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <map>
 
 #include "fa/core/det_math.h"
@@ -269,22 +270,68 @@ bool hit_triangle(Vec3 o, Vec3 d, Vec3 a, Vec3 b, Vec3 c, float& t, float& u, fl
     return t >= 0.0f;
 }
 
+// Whether the ray may meet a triangle inside the box, before `reach`: widened by more than hit_triangle's own slack and
+// the rounding of the arithmetic, so it never says no to a triangle that the test would hit.
+bool ray_meets_run(Vec3 o, Vec3 d, const std::pair<Vec3, Vec3>& box, float reach) {
+    const Vec3 size = box.second - box.first;
+    const float wide = 1e-4f * std::max({size.x, size.y, size.z});
+    float t0 = 0.0f, t1 = reach;
+    for (int a = 0; a < 3; ++a) {
+        const float margin = wide + 1e-5f * std::max(std::fabs(box.first[a] - o[a]), std::fabs(box.second[a] - o[a]));
+        const float lo = box.first[a] - margin - o[a], hi = box.second[a] + margin - o[a];
+        if (std::fabs(d[a]) < 1e-12f) {
+            if (lo > 0.0f || hi < 0.0f) return false;
+            continue;
+        }
+        float ta = lo / d[a], tb = hi / d[a];
+        if (ta > tb) std::swap(ta, tb);
+        t0 = std::max(t0, ta);
+        t1 = std::min(t1, tb);
+        if (t0 > t1) return false;
+    }
+    return true;
+}
+
 }  // namespace
+
+void build_ray_runs(MeshSurface& s) {
+    s.runs.clear();
+    const std::size_t corners = s.indices.size() - s.indices.size() % 3, run = kRayRunTriangles * 3;
+    s.runs.reserve((corners + run - 1) / run);
+    for (std::size_t first = 0; first < corners; first += run) {
+        std::pair<Vec3, Vec3> box{s.positions[s.indices[first]], s.positions[s.indices[first]]};
+        for (std::size_t i = first; i < std::min(corners, first + run); ++i) {
+            box.first = min(box.first, s.positions[s.indices[i]]);
+            box.second = max(box.second, s.positions[s.indices[i]]);
+        }
+        s.runs.push_back(box);
+    }
+}
 
 std::optional<SurfaceHit> raycast_surface(const MeshSurface& s, const Mat4& model, Vec3 origin, Vec3 dir) {
     const Mat4 inv = model.inverse();
     const Vec3 o = inv.transform_point(origin), d = inv.transform_dir(dir);
     std::optional<SurfaceHit> best;
-    for (std::size_t i = 0; i + 2 < s.indices.size(); i += 3) {
+    const auto test = [&](std::size_t i) {
         const std::uint32_t ia = s.indices[i], ib = s.indices[i + 1], ic = s.indices[i + 2];
         float t, u, v;
-        if (!hit_triangle(o, d, s.positions[ia], s.positions[ib], s.positions[ic], t, u, v)) continue;
-        if (best && t >= best->distance) continue;
+        if (!hit_triangle(o, d, s.positions[ia], s.positions[ib], s.positions[ic], t, u, v)) return;
+        if (best && t >= best->distance) return;
         SurfaceHit h;
         h.distance = t;
         h.uv = s.uvs[ia] * (1.0f - u - v) + s.uvs[ib] * u + s.uvs[ic] * v;
         h.triangle = std::uint32_t(i / 3);
         best = h;
+    };
+    if (s.runs.empty()) {
+        for (std::size_t i = 0; i + 2 < s.indices.size(); i += 3) test(i);
+    } else {
+        for (std::size_t r = 0; r < s.runs.size(); ++r) {
+            const float reach = best ? best->distance : std::numeric_limits<float>::max();
+            if (!ray_meets_run(o, d, s.runs[r], reach)) continue;
+            const std::size_t first = r * kRayRunTriangles * 3;
+            for (std::size_t i = first; i < first + kRayRunTriangles * 3 && i + 2 < s.indices.size(); i += 3) test(i);
+        }
     }
     return best;
 }

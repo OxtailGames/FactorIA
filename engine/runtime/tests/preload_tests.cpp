@@ -2,12 +2,15 @@
 // (its bar grows frame by frame) until the level is read, and the scene.load that follows reads nothing from the disk.
 #include <doctest.h>
 
+#include <array>
 #include <filesystem>
 #include <fstream>
 
 #include "fa/core/fs.h"
+#include "fa/core/image.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
+#include "fa/scene/mesh_displacement.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
@@ -125,6 +128,47 @@ TEST_CASE("preload: a loading screen keeps running while the level is read, then
     CHECK(growing >= 3);  // the bar moved on several frames: the loading scene was running and drawing meanwhile
     CHECK(frames <= 8);
     e.shutdown();
+}
+
+TEST_CASE("preload: the collision file of a displaced collider is made by the load's jobs") {
+    TempProject p;
+    p.write("factoria.json", std::string(kProject).replace(std::string(kProject).find("loading"), 7, "idle"));
+    p.write("scenes/idle.scene.json",
+            R"({"format":"factoria.scene/1","entities":[{"id":"cam","components":{"Camera":{}}}]})");
+    // More rocks than the loader makes at once (BackgroundLoader::kMaxReliefs): each gets its file all the same.
+    const std::array<float, 4> scales = {0.1f, 0.11f, 0.12f, 0.13f};
+    std::string rocks;
+    for (std::size_t i = 0; i < scales.size(); ++i)
+        rocks += std::string(i ? "," : "") + R"({"id":"rock)" + std::to_string(i) +
+                 R"(","components":{"Transform":{},)" +
+                 R"("MeshRenderer":{"mesh":"sphere","displacementMap":"assets/height.png","displacementScale":)" +
+                 std::to_string(scales[i]) + R"(},"Collider3D":{"shape":"mesh","displaced":true}}})";
+    p.write("scenes/rock.scene.json", R"({"format":"factoria.scene/1","entities":[)" + rocks + "]}");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    Image white;
+    white.width = white.height = 8;
+    white.rgba.assign(8 * 8 * 4, 255);
+    REQUIRE(save_png(white, "assets/height.png").ok());
+    MeshRenderer mr;
+    mr.mesh = "sphere";
+    mr.displacementMap = "assets/height.png";
+    std::vector<std::string> files;
+    for (const float scale : scales) {
+        mr.displacementScale = scale;
+        files.push_back(displacement::cache_path(displacement::name_of(*displacement::settings_of(mr))));
+    }
+    e.step(1);
+    for (const std::string& file : files) REQUIRE_FALSE(fs::exists(file));
+    eval(e, "globalThis.job = scene.preload('scenes/rock.scene.json')");
+    int frames = 0;
+    while (!eval(e, "globalThis.job.done")["value"].get<bool>() && frames < 40) {
+        e.step(1);
+        ++frames;
+    }
+    CHECK(eval(e, "globalThis.job.done")["value"].get<bool>());
+    for (const std::string& file : files) CHECK(fs::exists(file));
 }
 
 TEST_CASE("preload: scene.load of a preloaded scene reads no file") {

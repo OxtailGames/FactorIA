@@ -13,6 +13,7 @@
 #include <functional>
 #include <mutex>
 #include <stdexcept>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -584,6 +585,35 @@ TEST_CASE("jobs: a waiting job's thread never takes an unrelated job (no false '
     CHECK(cWaitOk.load());
     REQUIRE(jobs::wait(a).ok());
     CHECK(aWaitOk.load());
+}
+
+TEST_CASE("jobs: a HelperLimit bounds the workers that help a parallel_for and those nested in it") {
+    PoolScope pool(jobs::Settings::threads(4));
+    const auto threads_used = [](bool nested) {
+        std::mutex mu;
+        std::set<std::thread::id> ids;
+        const auto note = [&](const jobs::Chunk&) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            const std::lock_guard<std::mutex> lock(mu);
+            ids.insert(std::this_thread::get_id());
+        };
+        if (nested)
+            REQUIRE(jobs::parallel_for("test.outer", 1, 1, [&](const jobs::Chunk&) {
+                        CHECK(jobs::parallel_for("test.inner", 64, 1, note).ok());
+                    }).ok());
+        else
+            REQUIRE(jobs::parallel_for("test.limit", 64, 1, note).ok());
+        return ids.size();
+    };
+    {
+        const jobs::HelperLimit none(0);
+        CHECK(threads_used(false) == 1);
+        const jobs::HelperLimit wider(3);  // an inner limit never raises the one around it
+        CHECK(threads_used(true) == 1);
+    }
+    const jobs::HelperLimit one(1);
+    CHECK(threads_used(false) <= 2);
+    CHECK(threads_used(true) <= 2);
 }
 
 TEST_CASE("jobs: parallel_for waits for its own chunks and never runs another job on the calling thread") {

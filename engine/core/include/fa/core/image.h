@@ -58,6 +58,12 @@ struct GrayImage16 {
 Result<GrayImage16> decode_gray16(const std::uint8_t* data, std::size_t size, const ImportLimits& limits = {},
                                   std::string_view file = {});
 
+// One channel (0 = r, 1 = g, 2 = b, 3 = a) of a picture with 16-bit samples: displacement maps. A 16-bit PNG keeps every bit; an
+// 8-bit file is widened as v * 257; a greyscale picture has the same value in r, g and b, and a picture without alpha has 65535
+// in a. The same limits and error style as decode_image.
+Result<GrayImage16> decode_channel16(const std::uint8_t* data, std::size_t size, int channel,
+                                     const ImportLimits& limits = {}, std::string_view file = {});
+
 // A 16-bit greyscale PNG of `img` (every sample kept; an empty picture gives no bytes). The way a heightmap is saved and what the
 // tests of the heightmap loaders feed to decode_gray16.
 std::vector<std::uint8_t> encode_png_gray16(const GrayImage16& img);

@@ -999,6 +999,20 @@
           "maximum": 2047,
           "description": "render.meshClusters: the video memory the clusters of every model share, in MB. Each model keeps its coarsest pages; the finer ones come and go as the views need them, and the budget is never passed. Unwritten: 512, and 256 on Android and iOS. A model whose coarsest pages do not fit is drawn as a plain mesh."
         },
+        "displacementTriangles": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 8000000,
+          "default": 4000000,
+          "description": "The most triangles a mesh with a displacement map (MeshRenderer.displacementMap, docs/assets/ASSETS_DISPLACEMENT.md) is subdivided to. A bake that reaches it keeps the triangles where the error is largest and says so."
+        },
+        "displacementFallbackTriangles": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 4000000,
+          "default": 200000,
+          "description": "The most triangles a displaced mesh is drawn with where mesh clusters are not (render.meshClusters off, OpenGL ES, WebGL2, the web): the finest cut of its file that fits."
+        },
         "gpuDriven": {
           "type": "boolean",
           "default": false,

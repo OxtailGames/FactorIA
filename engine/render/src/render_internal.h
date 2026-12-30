@@ -31,6 +31,7 @@
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/material_layers.h"
+#include "fa/scene/mesh_displacement.h"
 #include "fa/scene/mesh_store.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/skeleton.h"
@@ -650,8 +651,38 @@ struct MeshLightmap {
     gpu::Buffer vb{}, ib{}, uv{}, color1{};  // owned buffers of a generated unwrap (id 0 for a mesh drawn with its own)
 };
 
+// A part of a displaced mesh (M129.5a) as its job made it, ready to upload.
+struct EmitterGeometry;
+struct DisplacedPart {
+    std::vector<MeshVertex> vertices;
+    std::vector<std::uint32_t> indices;
+    std::vector<float> uv1;
+    std::vector<std::uint32_t> color1;
+    int material = -1;  // the model file's material of the part, -1 for none
+    float uvDensity = 0.0f;
+    // What else the upload needs, made with the cut so that the main thread only copies (prepare_displaced_part).
+    std::vector<float> wind;  // the wind channel of color1, two floats a vertex
+    Vec3 bmin{}, bmax{};
+    std::shared_ptr<const EmitterGeometry> emitter;  // only for ray tracing
+};
+struct DisplacedCut {
+    std::vector<DisplacedPart> parts;
+    Vec3 bmin{}, bmax{};  // of every level, not only of this one
+    bool file = false;    // the pair's cluster file is the one this was cut from
+    // The same triangles for whoever needs them on the CPU (the software rays' distance field).
+    std::shared_ptr<const MeshGeometry> rays;
+};
+struct DisplaceJob;                                            // assets_displacement.cpp
+void prepare_displaced_part(DisplacedPart& part, bool accel);  // assets.cpp; any thread
+
 struct MeshAsset {
     std::string key;
+    // A "displaced:" mesh whose cluster file is current: the clusters and the ray tracing proxies may read it.
+    bool displacedFile = false;
+    // A "displaced:" mesh: its triangles (no name of a file gives them) and the flat mesh that stands for it wherever
+    // something made of them is not ready yet.
+    std::shared_ptr<const MeshGeometry> rayGeometry;
+    const MeshAsset* flat = nullptr;
     std::vector<SubMesh> parts;
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};
     bool placeholder = false;
@@ -672,6 +703,16 @@ struct MeshAsset {
     std::vector<TextureAsset*> embedded;
     std::unique_ptr<MeshLightmap>
         lightmap;  // built by Assets::lightmap_use for a mesh a manifest lists; dropped when the mesh reloads
+};
+
+// A cut on its way to the GPU, a piece at a time (Assets::upload_displaced): the mesh under way, which nothing draws
+// yet, and where the next piece starts.
+struct DisplacedUpload {
+    MeshAsset mesh;
+    const MeshAsset* base = nullptr;  // the flat mesh whose materials the parts take
+    std::size_t part = 0;
+    int piece = -1;           // of that part: -1 nothing yet, then vertices, indices, uv1, color1 and wind
+    std::uint32_t first = 0;  // elements of the piece that are there
 };
 
 // A part of a ray proxy (ray_proxy.h): what a job makes of it, then the buffers an acceleration structure can be built
@@ -1790,6 +1831,20 @@ public:
         return false;
     }
     MeshAsset* mesh(const std::string& name);  // never null (cube placeholder on failure)
+    // M129.5a (assets_displacement.cpp). The name the mesh of a MeshRenderer is drawn by: `mr.mesh`, or "displaced:<hash>"
+    // when it has a displacement map. mesh() of such a name answers the flat mesh until a bake job has something.
+    const std::string& mesh_name(const MeshRenderer& mr);
+    // Takes what the bake jobs finished and starts the next ones. Once a drawn frame, before the scene is read.
+    void update_displacements(World& world);
+    std::size_t displacement_entries() const { return displaced_.size() + displacedByFields_.size(); }
+    std::uint64_t displacement_bakes() const { return displacementBakes_; }
+    void set_displacement_limits(std::uint64_t maxTriangles, std::uint64_t fallbackTriangles) {
+        displacementTriangles_ = maxTriangles;
+        displacementFallback_ = fallbackTriangles;
+    }
+    bool displacements_loading() const;  // a mesh in use has not its final geometry yet
+    void wait_displacements();           // until none has
+    void set_displacement_upload_budget(std::size_t bytes) { displacementBudget_ = bytes; }
     // The parts `parts` (indices into src.parts) of a mesh as a mesh of their own, for MeshRenderer.materials. It shares
     // the buffers and textures of `src`, lives as long as they do and is made once per list of parts.
     MeshAsset* mesh_subset(MeshAsset& src, const std::vector<int>& parts);
@@ -2049,6 +2104,35 @@ private:
     void use_placeholder(TextureAsset& t);
     MeshAsset* load_mesh(const std::string& name);
     void destroy_mesh(MeshAsset& m);
+    struct Displaced;  // one pair of a mesh and its displacement fields
+    MeshAsset* displaced_mesh(const std::string& name);
+    bool displaced_pending(const Displaced& d) const;
+    void follow(const MeshRenderer& mr, Displaced& d);
+    void forget_displacements();
+    void schedule_displacements(bool now);
+    void poll_displacement(Displaced& d, std::size_t& budget);
+    // Puts up to `budget` bytes more of the cut on the GPU and takes them off it; true once the whole mesh is there.
+    bool upload_displaced(DisplacedUpload& up, const DisplacedCut& cut, std::size_t& budget);  // assets.cpp
+    void commit_displaced(MeshAsset& out, DisplacedUpload& up, const DisplacedCut& cut);       // assets.cpp
+    void drop_displaced_of(const MeshAsset& base);
+    void stale_displacements(const std::string& path);
+    void clear_displacements();
+    std::unordered_map<std::string, std::shared_ptr<Displaced>> displaced_;  // by name
+    struct Asked;  // the fields of a MeshRenderer mesh_name() was asked with
+    std::unordered_multimap<std::size_t, std::shared_ptr<Asked>> displacedByFields_;
+    std::unordered_map<std::string, bool> vertexMaterials_;  // material path -> its shader moves the vertices
+    // What each component was last drawn by, so that a changed value keeps the surface it had until the new one is made.
+    struct Shown {
+        Displaced* to = nullptr;
+        std::uint64_t used = 0;
+    };
+    std::unordered_map<const MeshRenderer*, Shown> shownBy_;
+    std::vector<const MeshRenderer*> badReliefs_;  // with a value that is not finite, to be named once
+    std::size_t displacementBudget_ = 4u << 20;    // of finished cuts that go to the GPU in one frame
+    std::uint64_t displacementTick_ = 0, displacementFirstDone_ = 0, displacementBakes_ = 0;
+    std::uint64_t displacementTriangles_ = displacement::kDefaultTriangles;
+    std::uint64_t displacementFallback_ = displacement::kDefaultFallbackTriangles;
+    bool displacementExported_ = false;
     void destroy_mesh_lightmap(MeshAsset& m);
     void destroy_lightmap_set();
     std::unique_ptr<LightmapSetAsset> lightmapSet_;

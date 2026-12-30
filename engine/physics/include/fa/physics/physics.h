@@ -410,6 +410,10 @@ public:
     // Problems found in the 3D colliders / joints / controllers (one teaching message each), e.g. a Mesh collider on a
     // dynamic body. The bodies concerned are ignored. Messages are also logged once and listed in debug_state.
     std::vector<std::string> problems3d() const;
+    // Mesh and hull shapes kept to be shared by 3D colliders (0 without 3D physics).
+    std::size_t cached_shapes3d() const;
+    // A file changed: the Collider3D.displaced shapes made from that mesh or map are made again by the next sync.
+    void forget_reliefs(const std::string& path);
     // The Joint3D messages among them, after a step or start_overlaps3d: joints that are not simulated (no body, a dead
     // `connected`) and settings that cannot work (a zero axis, swapped limits), which `factoria validate` reports.
     std::vector<std::string> joint_problems3d() const;

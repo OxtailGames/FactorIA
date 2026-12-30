@@ -16,6 +16,7 @@
 #include "fa/core/ktx2_file.h"
 #include "fa/scene/jitter.h"
 #include "fa/scene/light_advice.h"
+#include "fa/scene/mesh_displacement.h"
 #include "fa/scene/probe_volume_world.h"
 #include "fa/scene/weather.h"
 #include "gpu/sokol_context.h"
@@ -1578,7 +1579,7 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
         return j;
     }
     Assets& assets = *impl_->assets;
-    MeshAsset* mesh = assets.mesh(mr->mesh);
+    MeshAsset* mesh = assets.mesh(assets.mesh_name(*mr));  // the displaced mesh, when the frame draws it
     const Animator* anim = nullptr;
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};
     bool morphed = false;
@@ -1597,7 +1598,8 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
     const bool materialReads =
         !material || (material->ok && !material->full && material->buffers.empty() && material->uv1);
     LightmapUse lm;
-    if (lightmaps && mr->receiveGI && mr->lightmapScale > 0.0f && materialReads && !anim && !perPart) {
+    if (lightmaps && mr->receiveGI && mr->lightmapScale > 0.0f && materialReads && !anim && !perPart &&
+        !displacement::is_name(mesh->key)) {      // as render_scene.cpp: a bake knows only the flat mesh
         static const std::string kCube = "cube";  // not a std::string made for every entity of every frame
         assets.lightmap_use(*lightmaps, world.id_of(entity), *mesh, mr->mesh.empty() ? kCube : mr->mesh, lm);
     }
@@ -2526,6 +2528,29 @@ void Renderer::update(World& world) {
     im.updated = true;
 }
 
+void Renderer::set_displacement_limits(std::uint64_t maxTriangles, std::uint64_t fallbackTriangles) {
+    if (impl_ && impl_->assets) impl_->assets->set_displacement_limits(maxTriangles, fallbackTriangles);
+}
+
+bool Renderer::displacements_loading() const {
+    return impl_ && impl_->assets && impl_->assets->displacements_loading();
+}
+
+std::size_t Renderer::displacement_entries() const {
+    return impl_ && impl_->assets ? impl_->assets->displacement_entries() : 0;
+}
+
+std::uint64_t Renderer::displacement_bakes() const {
+    return impl_ && impl_->assets ? impl_->assets->displacement_bakes() : 0;
+}
+void Renderer::set_displacement_upload_budget(std::size_t bytes) {
+    if (impl_ && impl_->assets) impl_->assets->set_displacement_upload_budget(bytes);
+}
+
+void Renderer::wait_displacements() {
+    if (impl_ && impl_->assets) impl_->assets->wait_displacements();
+}
+
 void Renderer::set_import_limits(const ImportLimits& limits) {
     if (impl_ && impl_->assets) impl_->assets->set_import_limits(limits);
 }
@@ -2862,6 +2887,7 @@ void Renderer::Impl::render(World& world, float dt) {
     tileAnimCache.begin_frame();
     assets->begin_material_frame();  // the sets of values 2D items use with a material (Assets::sprite_material)
     assets->update_streaming();      // texture streaming: what the last frame asked for becomes resident
+    assets->update_displacements(world);
     ramps.begin_frame();
     if (world.scene_path() != lights2dScene) {
         lights2dScene = world.scene_path();

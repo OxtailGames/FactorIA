@@ -684,7 +684,9 @@ void register_model_eyes_commands(CommandRegistry& registry, const std::string& 
             "Nothing is written. With `path` a .glb or .gltf it only answers `clusters` (triangles, clusters, "
             "levels, coarsestTriangles, bytes, pages, or `why` it has none and the `fix`), by the model's import "
             "setting `clusters` (docs/assets/ASSETS_MESH_CLUSTERS.md), and `shipped`: whether an export packs them; "
-            "a dense model that is not cached yet is cut for the answer, which takes seconds.";
+            "a dense model that is not cached yet is cut for the answer, which takes seconds. A model that takes no "
+            "displacement map (skinned, morph targets, animated, blended) also gets `displacement` {possible: false, "
+            "why, fix}.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"additionalProperties", false},

@@ -44,6 +44,7 @@
 #include "fa/scene/camera_query.h"
 #include "fa/scene/feel.h"
 #include "fa/scene/interpolation.h"
+#include "fa/scene/mesh_relief.h"
 #include "fa/scene/mesh_surface.h"
 #include "fa/scene/terrain_spline.h"
 #include "fa/script/script_budget.h"
@@ -371,6 +372,7 @@ void Engine::Impl::apply_project_settings() {
         invalidate_sprite_outlines();               // outlines traced under other limits
     world.set_import_limits(project.importLimits);  // the terrain readers refuse a picture over the project's limits
     world.set_exported_game(cfg.exportedPlayer);
+    world.set_displacement_triangles(std::uint64_t(project.renderDisplacementTriangles));
     if (renderer) renderer->set_import_limits(project.importLimits);
     if (renderer) renderer->set_texture_streaming(project.textureStreaming, project.uploadBudgetMB);
     if (renderer) {
@@ -378,6 +380,8 @@ void Engine::Impl::apply_project_settings() {
         renderer->set_mesh_clusters(project.renderMeshClusters, project.renderMeshClusterError,
                                     project.renderMeshClusterRayDetail);
         renderer->set_mesh_cluster_budget(project.renderMeshClusterBudget);
+        renderer->set_displacement_limits(std::uint64_t(project.renderDisplacementTriangles),
+                                          std::uint64_t(project.renderDisplacementFallbackTriangles));
         renderer->set_cluster_visibility(project.renderClusterVisibility);
     }
     world.feel().pixelsPerMeter = project.pixelsPerMeter;  // the 2D default speed of entity.knockback (fa/scene/feel.h)
@@ -763,6 +767,10 @@ void Engine::Impl::tick_background_loads() {
     const bool loaderBusy = loader && loader->active();
     if (loaderBusy) {
         const bool loading = loader->loading();
+        displacement::Options relief;
+        relief.limits = world.import_limits();
+        relief.maxTriangles = world.displacement_triangles();
+        loader->set_reliefs(relief, world.exported_game());
         f = loader->tick(renderer.get(), &audio, load_budget());
         if (loading && recorder.recording())
             recorder.load_units(frame, f.units);  // a replay takes the same units per frame
@@ -1015,7 +1023,7 @@ void Engine::Impl::render(double dt) {
     update_visuals(*renderer, world);
     renderer->set_streamed_cells(world, probe_cells(), exact_loading());
     // A game in a window never waits for the software rays' fields; a headless run or a replay does.
-    renderer->set_software_rays_exact(replaying || (!windowed && !cfg.timedLoads));
+    renderer->set_software_rays_exact(exact_views());
     // A frame played again is never drawn; neither is one of a run that draws only when a picture is asked for.
     if (resimulating || (cfg.renderMode == RenderMode::OnDemand && !windowed)) {
         renderStale = true;
@@ -1146,6 +1154,8 @@ bool Engine::Impl::reload_asset_file(const std::string& p) {
     }
     if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);  // the triangles rays are cast against
     if (has_ext(p, {".fageo"})) geoCaches.forget(p);
+    if (has_ext(p, {".glb", ".gltf", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".exr"}))
+        physics.forget_reliefs(p);
     if (ends_with(p, ".song.json")) {
         FA_INFO("hotreload", "Song {} changed, the players that play it crossfade to the new version", p);
         audio.reload_song(p);
@@ -2094,6 +2104,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             I.renderer->set_mesh_clusters(I.project.renderMeshClusters, I.project.renderMeshClusterError,
                                           I.project.renderMeshClusterRayDetail);
             I.renderer->set_mesh_cluster_budget(I.project.renderMeshClusterBudget);
+            I.renderer->set_displacement_limits(std::uint64_t(I.project.renderDisplacementTriangles),
+                                                std::uint64_t(I.project.renderDisplacementFallbackTriangles));
             I.renderer->set_cluster_visibility(I.project.renderClusterVisibility);
             // A game in a window never waits for a geometry cache's frame; everything else gets the exact one.
             I.renderer->set_geometry_cache_wait(!I.windowed || I.cfg.editorMode);
@@ -2499,6 +2511,7 @@ void Engine::shutdown() {
         // Background loads stop first: the IO thread lets go of this engine's files, and the decodes still running are
         // this engine's jobs, which the wait below sees through. Their results are thrown away.
         if (I.loader) I.loader->stop(nullptr);
+        displacement::cancel_reliefs(I.world);  // a displaced mesh being made stops instead of being waited for
         if (auto w = I.jobOwner.wait(); !w) FA_ERROR("engine", "{}", w.error().to_string());
         I.streamer.reset();
         I.loader.reset();
@@ -2762,6 +2775,7 @@ void Engine::reload_assets(const std::vector<std::string>& paths) {
         if (p.empty()) continue;
         if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);
         if (has_ext(p, {".fageo"})) I.geoCaches.forget(p);
+        I.physics.forget_reliefs(p);
         if (I.renderer) I.renderer->reload_asset(p);
         // (read now: the poll must not read it a second time)
         if (I.watchSeeded && fs::exists(p)) I.watched[p] = fs::modified_time(p);
@@ -2919,6 +2933,11 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
          ++round) {
         I.renderer->wait_terrain_loaded();
         I.renderer->wait_foliage_loaded();
+        I.draw(0.0);
+    }
+    // Displaced meshes: the picture asked for has their final geometry (M129.5a). Their clusters are read after it.
+    if (canDraw && I.renderer->displacements_loading()) {
+        I.renderer->wait_displacements();
         I.draw(0.0);
     }
     // Mesh clusters: read by jobs, then on the GPU a piece a frame. The rounds cover their whole budget at that pace.

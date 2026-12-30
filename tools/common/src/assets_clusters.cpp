@@ -7,6 +7,7 @@
 #include "fa/core/command.h"
 #include "fa/core/strings.h"
 #include "fa/runtime/project.h"
+#include "fa/scene/mesh_displacement.h"
 
 namespace fa::assets_detail {
 namespace {
@@ -92,6 +93,10 @@ Json check_model_clusters(const std::string& projectDir, const std::string& path
     warnings.insert(warnings.end(), made->warnings.begin(), made->warnings.end());
     Json result = Json::object({{"path", path}, {"clusters", clusters_json(*made)}});
     result["shipped"] = made->why.empty() && ships_clusters(projectDir);
+    // A displacement map (MeshRenderer.displacementMap) does nothing on some models: said here, where the model is checked.
+    if (const auto fit = displacement::can_displace(path, project_import_limits_or_default(projectDir)); !fit)
+        result["displacement"] =
+            Json::object({{"possible", false}, {"why", fit.error().message}, {"fix", fit.error().hint}});
     if (!warnings.empty()) result["warnings"] = warnings;
     Json steps = Json::array();
     if (!made->why.empty())

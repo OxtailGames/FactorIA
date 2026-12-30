@@ -7,6 +7,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/mesh_cluster_file.h"
 #include "fa/scene/mesh_cluster_model.h"
+#include "fa/scene/mesh_displacement.h"
 
 #include "gpu/device.h"
 #include "renderer_gpu_scene.h"
@@ -605,6 +606,7 @@ bool ClusterStore::busy() const {
 bool may_have_clusters(const MeshAsset& mesh) {
     if (mesh.placeholder) return false;
     const std::string& key = mesh.key;
+    if (displacement::is_name(key)) return mesh.displacedFile;  // the pair's own file, once it is current
     const std::string extension = to_lower(fs::extension(key));
     if ((extension != ".glb" && extension != ".gltf") || key.find('#') != std::string::npos) return false;
     const Json entry = assets::entry(key);

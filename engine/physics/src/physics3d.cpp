@@ -268,6 +268,7 @@ void Physics3D::reset() {
     ++layoutGen_;
     awakeStale_ = true;
     chainsMarked_ = false;
+    stepped_ = false;
     nextSeq_ = 1;
     lastGravity_ = {1e30f, 1e30f, 1e30f};
     wheels_reset();
@@ -984,7 +985,8 @@ void Physics3D::sync(World& world) {
                 }
             } else if (col->shape == ColliderShape3D::Convex || col->shape == ColliderShape3D::Mesh) {
                 std::string why;
-                shapeData = shape_data(world, col->mesh, col->shape == ColliderShape3D::Mesh, col->meshError, why);
+                shapeData = shape_data(world, col->mesh, col->shape == ColliderShape3D::Mesh, col->meshError, why,
+                                       col->displaced ? world.get<MeshRenderer>(e) : nullptr);
                 if (!shapeData)
                     problem = std::format("entity '{}': Collider3D shape \"{}\": {}", world.id_of(e),
                                           col->shape == ColliderShape3D::Mesh ? "mesh" : "convex", why);
@@ -1692,6 +1694,7 @@ void Physics3D::step(World& world, float dt) {
         lastWorld_ = &world;
     }
     ++stepCounter_;
+    stepped_ = true;
     const float prevDt = lastDt_;
     lastDt_ = dt;
     sync(world);

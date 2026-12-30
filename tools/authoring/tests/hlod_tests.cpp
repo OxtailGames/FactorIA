@@ -11,6 +11,7 @@
 
 #include "fa/authoring/authoring.h"
 #include "fa/core/fs.h"
+#include "fa/core/image.h"
 #include "fa/core/image_float.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
@@ -349,4 +350,25 @@ TEST_CASE("world.bake_hlod: errors teach, with the JSON pointer and the fix, and
     CHECK_FALSE(stdfs::exists(p.dir / "assets/x.glb"));
     CHECK_FALSE(stdfs::exists(p.dir / "assets"));
     CHECK(e.world().get<LodGroup>(e.world().find_by_id("block")) == nullptr);
+}
+
+TEST_CASE("world.bake_hlod: a displaced mesh stands in with its relief, not its flat mesh") {
+    Project p;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    Image white;
+    white.width = white.height = 4;
+    white.rgba.assign(64, 255);
+    REQUIRE(save_png(white, "assets/height.png").ok());
+    auto* wall = e.world().get<MeshRenderer>(e.world().find_by_id("wall"));
+    wall->displacementMap = "assets/height.png";
+    wall->displacementScale = 0.5f;
+    wall->displacementMiddle = 0.0f;
+    call(e, "world.bake_hlod", Json::object({{"entity", "block"}, {"out", "assets/wall.glb"}, {"ratio", 1.0}}));
+    auto g = read_gltf_mesh("assets/wall.glb");
+    REQUIRE_MESSAGE(g.ok(), (g.ok() ? std::string() : g.error().message));
+    // The wall is a cube of 1 m with half a metre on every face, scaled by 2: 2 m to each side.
+    CHECK(g.value().data.bmin.x == doctest::Approx(-2.0f).epsilon(0.02));
+    CHECK(g.value().data.bmin.z == doctest::Approx(-2.0f).epsilon(0.02));
 }

@@ -3,6 +3,7 @@
 #include "fa/core/fs.h"
 #include "fa/scene/mesh_cluster_file.h"
 #include "fa/scene/mesh_cluster_model.h"
+#include "fa/scene/mesh_displacement.h"
 
 #include <algorithm>
 #include <array>
@@ -68,7 +69,12 @@ ClusterTables read_tables(const std::string& model, const ImportLimits& limits, 
                           std::int64_t& usedTime) {
     // An export packs the file beside its model, which it may have packed in another form: no key to compare there.
     std::string file = model + clusters::kClusterExtension;
-    if (!fs::exists(file)) {
+    // A displaced mesh (M129.5a) has one file, which its bake job made: nothing is built here.
+    if (displacement::is_name(model)) {
+        file = displacement::packed_path(model);
+        if (!fs::exists(file)) file = displacement::cache_path(model);
+        if (!fs::exists(file)) return no_tables("its cluster file is gone", "Save its displacement map again.");
+    } else if (!fs::exists(file)) {
         const auto made = clusters::cluster_model(model, clusters::Mode::On, limits, {}, clusters::Make::Cached);
         if (!made) return no_tables(made.error().message, made.error().hint);
         if (made->file.empty()) return no_tables(made->why, made->fix);

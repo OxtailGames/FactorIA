@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "fa/scene/components.h"
+#include "fa/scene/mesh_relief.h"
 #include "fa/scene/mesh_store.h"
 
 namespace fa::editor {
@@ -48,7 +49,10 @@ SurfaceScene collect_surface_scene(World& world, Entity root, std::size_t maxIte
             scene.truncated = true;
             return;
         }
-        auto loaded = load_mesh_surface(world.meshes(), mr->mesh, limits);
+        // A click answers with what the entity is, so the relief is waited for.
+        Result<std::shared_ptr<const MeshSurface>> loaded =
+            displacement::relief_surface(world, *mr, displacement::Wait::Block);
+        if (!loaded.value()) loaded = load_mesh_surface(world.meshes(), mr->mesh, limits);
         if (!loaded.ok()) scene.skipped = true;
         if (!loaded.ok() || !loaded.value() || loaded.value()->positions.empty() || loaded.value()->indices.size() < 3)
             return;

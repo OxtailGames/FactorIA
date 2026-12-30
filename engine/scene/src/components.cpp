@@ -2894,6 +2894,28 @@ static void register_meshes_and_lights(TypeRegistry& r) {
         .field("receiveShadows", &MeshRenderer::receiveShadows, "Receive shadows from shadow-casting lights.")
         .field("uvScale", &MeshRenderer::uvScale, "Texture tiling [u, v]; 2 repeats the texture twice.")
         .asset_field(
+            "displacementMap", &MeshRenderer::displacementMap, "texture",
+            "Height map that builds real geometry: project path of an image (a 16-bit PNG keeps its 16 bits), or \"\" "
+            "(default) for none. A static mesh is subdivided where the map has detail and its surface moves along the "
+            "smooth normal by (value - displacementMiddle) * displacementScale, so the silhouette, the shadows and ray "
+            "tracing show the relief. Read with the uv and uvScale of `texture`. Not for skinned or morphed models nor "
+            "for a `material` with vertex(). docs/assets/ASSETS_DISPLACEMENT.md.")
+        .enum_field("displacementChannel", &MeshRenderer::displacementChannel, {"r", "g", "b", "a"},
+                    "The channel of displacementMap that holds the height. A greyscale picture has it in r, g and b.")
+        .field("displacementScale", &MeshRenderer::displacementScale,
+               "Metres of the model (before Transform scale) between the values 0 and 1 of displacementMap. Negative "
+               "digs where the map is bright; 0 = no displacement.")
+        .range(-100, 100)
+        .field(
+            "displacementMiddle", &MeshRenderer::displacementMiddle,
+            "The value of displacementMap that leaves the surface where it is: 0.5 (default) moves both ways, 0 only "
+            "outwards.")
+        .range(0, 1)
+        .field("displacementError", &MeshRenderer::displacementError,
+               "How far the built geometry may be from the map, in metres of the model. 0 (default): a hundredth of "
+               "displacementScale. Lower makes more triangles, up to the project's render.displacementTriangles.")
+        .range(0, 100)
+        .asset_field(
             "material", &MeshRenderer::material, "material",
             "Project-relative path of a custom material, a *.material.json file (e.g. "
             "\"materials/water.material.json\"), "
@@ -4766,6 +4788,12 @@ static void register_physics3d(TypeRegistry& r) {
             "scenes and prefabs give a meshError; one set only by a script has it in a desktop export with "
             "render.meshClusters true. When the cut cannot be made the source mesh collides and a warning says why.")
         .range(0, 1000)
+        .field("displaced", &Collider3D::displaced,
+               "convex / mesh shapes: true collides with what the displacementMap of the entity's MeshRenderer draws, "
+               "the same on every platform and within meshError of that geometry. meshError 0 takes a quarter of "
+               "displacementScale, from 0.005 to 0.05, and at most 200000 triangles. A `mesh` given here that is not "
+               "the MeshRenderer's wins, with a warning. false (default) collides with the mesh without the relief. "
+               "When the geometry cannot be made the plain mesh collides and a warning says why.")
         .field(
             "offset", &Collider3D::offset,
             "Shape center offset [x, y, z] from the entity origin, scaled and rotated with the entity (for convex and "

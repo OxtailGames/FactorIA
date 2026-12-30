@@ -79,11 +79,12 @@ TEST_CASE("snapshot members: every piece of physics state is known to the snapsh
                   "joint referenceAngle restLength seen shape tuning type");
     check_members(
         "Physics3D", three,
-        "awakeStale_ bodies_ bpDirty_ bp_ bruteQueries_ chainsMarked_ frozenDirty_ frozenLayout_ frozen_ "
-        "ignored_ impacts_ index_ jointOrder_ joints_ lastDt_ lastGravity_ lastWorld_ layoutGen_ navOrder_ navs_ "
-        "nextSeq_ rows_ sc_ settings_ shapesLimitsGen_ shapes_ skipped_ stepCounter_ syncCounter_ "
-        "touchingNext_ touching_ voxelRevision_ voxelShapes_ voxelTerrainWarned_ warm_ wheelByEntity_ "
-        "wheelInput_ wheelNear_ wheelSeen_ wheelStates_ wheeledBodies_ wheelsHanded_ wheels_");
+        "awakeStale_ bodies_ bpDirty_ bp_ bruteQueries_ chainsMarked_ flatReliefs_ frozenDirty_ frozenLayout_ "
+        "frozen_ idleReliefs_ ignored_ impacts_ index_ jointOrder_ joints_ lastDt_ lastGravity_ lastWorld_ "
+        "layoutGen_ navOrder_ navs_ nextSeq_ otherMeshReliefs_ reliefNames_ rows_ sc_ settings_ shapesLimitsGen_ "
+        "shapes_ skipped_ stepCounter_ stepped_ syncCounter_ touchingNext_ touching_ voxelRevision_ voxelShapes_ "
+        "voxelTerrainWarned_ warm_ warnedReliefStep_ wheelByEntity_ wheelInput_ wheelNear_ wheelSeen_ "
+        "wheelStates_ wheeledBodies_ wheelsHanded_ wheels_");
     check_members("Physics3D::Body", body_of(three, "Body"),
                   "angDamping angVel applyWeight asleep ax boxStale carriedByPlatforms carry center chainDrag charMass "
                   "character comW damping data doll dollPart e enabled force friction gravityScale group gscale half "
@@ -153,7 +154,10 @@ TEST_CASE("snapshot members: every piece of physics state is known to the snapsh
     check_copied("Physics2D", two, source2d, "void Physics2D::capture(", "Result<void> Physics2D::restore(",
                  {"settings_", "inited_", "tasks_", "keys_"});
     check_copied("Physics3D", three, source3d, "void Physics3D::capture(", "void Physics3D::restore(",
-                 {"settings_", "bruteQueries_", "sc_", "touchingNext_", "impacts_", "wheelNear_"});
+                 // The relief members keep or name shapes, which are the same however often they are made, or say a
+                 // warning once.
+                 {"settings_", "bruteQueries_", "sc_", "touchingNext_", "impacts_", "wheelNear_", "flatReliefs_",
+                  "idleReliefs_", "reliefNames_", "otherMeshReliefs_", "stepped_", "warnedReliefStep_"});
     check_copied("NavState", body_of(three, "NavState"), source3d, "void assign_nav(", "void assign_nav(", {});
 }
 
