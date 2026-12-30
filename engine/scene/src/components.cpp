@@ -3845,8 +3845,9 @@ static void register_lighting3d(TypeRegistry& r) {
                "Culling mask, the deny list: no probes are placed around an entity with one of these tags (or a parent "
                "that has); it still blocks and bounces light. Default [].")
         .elements("string")
-        .field("showGizmo", &ProbeVolumeComponent::showGizmo,
-               "For the editor's drawing of the volume, which does not exist yet: nothing reads it. Default true.")
+        .field(
+            "showGizmo", &ProbeVolumeComponent::showGizmo,
+            "Draws the bricks of the baked volume in the editor's Scene view. The game never draws them. Default true.")
         .field("hours", &ProbeVolumeComponent::hours,
                "Hours of the day, numbers from 0 to under 24, at most 12, for example [6, 9, 12, 17, 20, 0]: the bake "
                "stores one set of light for each, with the scene's TimeOfDay put at that hour. Empty (default): one "
