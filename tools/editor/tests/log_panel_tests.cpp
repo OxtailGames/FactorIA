@@ -239,7 +239,11 @@ TEST_CASE("the Log panel: the filter's text and level list what matches, and the
 
     window.click_row("alpha loaded");
     CHECK(window.panel.selection().size() == 1);
+#if defined(__APPLE__)
     window.press(UiKey::C, toolui::mods::kSuper);
+#else
+    window.press(UiKey::C, toolui::mods::kCtrl);
+#endif
     CHECK(window.board.text.find("alpha loaded") != std::string::npos);
     CHECK(window.board.text.find("gamma loaded") == std::string::npos);
     window.board.text.clear();

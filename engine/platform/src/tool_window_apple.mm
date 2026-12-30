@@ -771,13 +771,4 @@ std::unique_ptr<ToolWindowSystem> native_tool_windows(std::string& why) {
 }  // namespace detail
 }  // namespace fa
 
-#else
-
-namespace fa::detail {
-std::unique_ptr<ToolWindowSystem> native_tool_windows(std::string& why) {
-    why = "Panels stay docked here: windows of their own are for macOS and Windows.";
-    return nullptr;
-}
-}  // namespace fa::detail
-
-#endif
+#endif  // iOS and visionOS: tool_window.cpp says they have none

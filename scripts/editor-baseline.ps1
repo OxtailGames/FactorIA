@@ -37,6 +37,11 @@ New-Item -ItemType Directory -Force (Split-Path -Parent $Out) | Out-Null
 $work = Join-Path ([IO.Path]::GetTempPath()) ("fa-editor-baseline-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 $userDir = Join-Path $work "home"
 New-Item -ItemType Directory -Force $userDir | Out-Null
+# What this script sets for the editors it starts, put back at the end: the console that ran it stays as it was.
+$saved = @{}
+foreach ($name in "FACTORIA_HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "FA_EDITOR_AUTOTEST", "FA_EDITOR_PROBE") {
+    $saved[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
+}
 $env:FACTORIA_HOME = Join-Path $userDir ".factoria"
 $env:USERPROFILE = $userDir
 $env:APPDATA = Join-Path $userDir "AppData\Roaming"
@@ -224,6 +229,7 @@ try {
     $json = $result | ConvertTo-Json -Depth 6
     [IO.File]::WriteAllText($Out, $json + "`n", (New-Object Text.UTF8Encoding $false))
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], "Process") }
 }
 Write-Output $json
 Write-Output "editor-baseline: written to $Out"
