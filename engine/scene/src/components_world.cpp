@@ -828,6 +828,11 @@ static void register_terrain_components(TypeRegistry& r) {
                "Collider3D; an entity that has its own Collider3D keeps that one. A RigidBody3D that is not static "
                "on the entity is refused. false = visual only. The collider copies the heights as 32-bit floats: "
                "67 MB at 4097 x 4097 samples.")
+        .field("displacedCollision", &Terrain3D::displacedCollision,
+               "true: the collider's samples (and so what a body rests on and a ray hits) include the relief of the "
+               "layers' displacementMap, with heightBlend. It has the heightmap's resolution: each map is averaged to "
+               "the spacing of the samples, so detail smaller than that is not there. The same on every platform. "
+               "The relief is added whether displacement is on or not; false (default) = the heightmap alone.")
         .field("weatherResponse", &Terrain3D::weatherResponse,
                "0..1: how much the Weather's look shows on the ground (default 1): the layers darken and get shiny "
                "when wet (Weather wetness) and snow whitens the slopes that look up (snowCover, the same smooth ramp "

@@ -120,9 +120,10 @@ struct Terrain3D {
         holes;  // greyscale PNG that cuts holes (surface, shadow, collider) where its pixel is 128 or more ("" = none)
     float lodQuality = 1.0f;  // multiplier of the mesh density and of the distances at which the terrain coarsens
     bool castShadows = true;
-    bool collision = true;           // an automatic Heightfield3D collider on this entity (static, holes included)
-    float weatherResponse = 1.0f;    // M109: 0..1, how much the Weather's wet and snowy look shows on the terrain
-    std::int32_t lightChannels = 1;  // M127.3: MeshRenderer.lightChannels for the ground
+    bool collision = true;            // an automatic Heightfield3D collider on this entity (static, holes included)
+    bool displacedCollision = false;  // the collider's samples include the layers' relief
+    float weatherResponse = 1.0f;     // M109: 0..1, how much the Weather's wet and snowy look shows on the terrain
+    std::int32_t lightChannels = 1;   // M127.3: MeshRenderer.lightChannels for the ground
     GroundTextureMode groundTexture = GroundTextureMode::Off;  // M128.3
     float groundTexelsPerMetre = 32.0f;                        // M128.3: the finest level of the ground texture
     bool displacement = false;           // M129.5b: the layers' displacementMap moves the ground near the camera

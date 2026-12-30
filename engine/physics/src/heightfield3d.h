@@ -14,15 +14,18 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "fa/core/math.h"
 #include "fa/scene/components.h"
 #include "fa/scene/terrain.h"
+#include "fa/scene/terrain_relief.h"
 
 namespace fa::detail {
 
@@ -66,17 +69,26 @@ struct HeightfieldShape {
     std::uint64_t revision = 0;  // grows with every change (signatures of what was baked from the field)
     std::uint64_t stamp = 0;     // next_content_stamp() of the last update that did anything (snapshot)
 
+    // Terrain.displacedCollision: the layers' relief added to every sample. The maps are read when `reliefKey` changes.
+    std::shared_ptr<const fa::TerrainReliefMaps> relief;  // null = none
+    fa::TerrainReliefLayers reliefLayers;
+    float heightBlend = 0.0f;
+    std::uint64_t reliefKey = 0;  // what `relief` was read from (0 = nothing)
+
     // What the arrays and numbers were when the copy was last brought in line (or the last attempt failed).
     struct Source {
         std::int32_t rows = 0, cols = 0;
         float dx = 0.0f, dz = 0.0f, scale = 0.0f, offset = 0.0f;
         std::uint64_t hId = 0, hVer = 0, oId = 0, oVer = 0;
+        std::uint64_t reliefKey = 0;           // Terrain.displacedCollision: maps, numbers and files
+        std::array<std::uint64_t, 4> splat{};  // and the two splat maps: serial, version, each
         // Floats compare by bits, so a NaN spacing or scale equals itself and a component that cannot be built is
         // not tried again every frame (0.0 and -0.0 differ: harmless, the build is just redone).
         static bool same(float a, float b) { return std::memcmp(&a, &b, sizeof(float)) == 0; }
         bool operator==(const Source& o) const {
             return rows == o.rows && cols == o.cols && same(dx, o.dx) && same(dz, o.dz) && same(scale, o.scale) &&
-                   same(offset, o.offset) && hId == o.hId && hVer == o.hVer && oId == o.oId && oVer == o.oVer;
+                   same(offset, o.offset) && hId == o.hId && hVer == o.hVer && oId == o.oId && oVer == o.oVer &&
+                   reliefKey == o.reliefKey && splat == o.splat;
         }
     };
     Source built, tried;

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <format>
 
+#include "fa/core/det_math.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/core/ktx2_file.h"
@@ -256,7 +257,7 @@ float terrain_relief_height(const TerrainReliefMaps& maps, const TerrainReliefLa
         if (!((maps.mask >> i) & 1u) || !(w[i] > 0.0f)) continue;
         const TerrainReliefLayer& l = layers.layer[std::size_t(i)];
         const float texel = l.tileSize / float(maps.size);
-        const float lod = spacing > texel ? std::log2(spacing / texel) : 0.0f;
+        const float lod = spacing > texel ? det::log2(spacing / texel) : 0.0f;
         height[i] = maps.sample(i, localX / l.tileSize, localZ / l.tileSize, lod);
         value[i] = (height[i] - l.middle) * l.scale;
     }

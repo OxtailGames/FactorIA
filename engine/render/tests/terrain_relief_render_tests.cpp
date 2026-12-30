@@ -92,10 +92,8 @@ Entity add_ground(World& w, const std::string& heights, float side, const std::s
     t.size = {side, side};
     t.heightScale = 40.0f;
     t.layers = Json::array();
-    t.layers.push_back(Json{{"tileSize", tile},
-                            {"displacementMap", map},
-                            {"displacementScale", scale},
-                            {"displacementMiddle", middle}});
+    t.layers.push_back(Json{
+        {"tileSize", tile}, {"displacementMap", map}, {"displacementScale", scale}, {"displacementMiddle", middle}});
     t.displacement = true;
     return e;
 }
@@ -159,8 +157,8 @@ TEST_CASE("terrain relief: the drawn silhouette follows the CPU height within a 
     REQUIRE(g.ok);
     // An 8 m terrain with one wave of the map every 4 m along x: the far edge is the top of the picture.
     const std::string flat = write_heights("relief_edge.png", 33, [](int, int) { return 0.1; });
-    const std::string map =
-        write_picture("relief_wave.png", 64, [](int x, int) { return 0.5 + 0.5 * std::sin(6.283185307 * (x + 0.5) / 64); });
+    const std::string map = write_picture(
+        "relief_wave.png", 64, [](int x, int) { return 0.5 + 0.5 * std::sin(6.283185307 * (x + 0.5) / 64); });
     World w;
     const float pitch = -10.0f, camZ = 3.5f, camY = kGround + 1.3f, halfHeight = 1.5f;
     add_camera(w, {0, camY, camZ}, pitch, halfHeight);

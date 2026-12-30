@@ -4,8 +4,13 @@
 #include "heightfield3d.h"
 
 #include <algorithm>
+#include <bit>
 #include <format>
 #include <limits>
+
+#include "fa/core/fs.h"
+#include "fa/core/ktx2_file.h"
+#include "fa/core/log.h"
 
 namespace fa::detail {
 
@@ -263,6 +268,34 @@ std::string update_heightfield(HeightfieldShape& f, const std::string& who, Heig
     return {};
 }
 
+namespace {
+
+// What the relief of a terrain's collider is read from: the layers' keys and their files as they are now (0 = no relief).
+std::uint64_t relief_key(const fa::TerrainReliefLayers& layers, float heightBlend) {
+    if (layers.mask() == 0 || !(layers.amplitude() > 0.0f)) return 0;
+    std::uint64_t key = 0xcbf29ce484222325ull;
+    auto mix = [&](std::uint64_t v) { key = (key ^ v) * 0x100000001b3ull; };
+    mix(std::bit_cast<std::uint32_t>(heightBlend));
+    mix(std::uint64_t(layers.count));
+    for (int i = 0; i < layers.count; ++i) {
+        const fa::TerrainReliefLayer& l = layers.layer[std::size_t(i)];
+        if (l.map.empty()) {
+            mix(0);
+            continue;
+        }
+        for (const char ch : l.map) mix(std::uint64_t(static_cast<unsigned char>(ch)) + 1u);
+        mix(std::uint64_t(l.channel));
+        for (const float v : {l.scale, l.middle, l.tileSize}) mix(std::bit_cast<std::uint32_t>(v));
+        const std::string file = picture_file(l.map);
+        const bool there = fs::exists(file);
+        mix(std::uint64_t(there ? fs::file_size(file) : -1));
+        mix(std::uint64_t(there ? fs::modified_time(file) : -1));
+    }
+    return key == 0 ? 1 : key;
+}
+
+}  // namespace
+
 std::string update_heightfield(HeightfieldShape& f, const std::string& who, const Terrain3D& t,
                                const TerrainHeights& th, HeightfieldEdit& edit) {
     edit = HeightfieldEdit{};
@@ -270,8 +303,15 @@ std::string update_heightfield(HeightfieldShape& f, const std::string& who, cons
     const float cells = float(std::max(n - 1, 1));
     const float dx = std::max(t.size.x, 0.001f) / cells, dz = std::max(t.size.y, 0.001f) / cells;
     // (oId / oVer: the holes mask of the terrain follows its own version)
-    const HeightfieldShape::Source now{
+    HeightfieldShape::Source now{
         n, n, dx, dz, t.heightScale, t.heightOffset, th.id, th.version, th.id, th.holesVersion};
+    fa::TerrainReliefLayers layers;
+    if (t.displacedCollision) {
+        layers = fa::terrain_relief_layers(t);
+        now.reliefKey = relief_key(layers, t.heightBlend);
+        if (now.reliefKey != 0 && layers.count > 1)
+            now.splat = {th.splat[0].serial, th.splat[0].version, th.splat[1].serial, th.splat[1].version};
+    }
     if (f.attempted && now == f.tried) return f.problem;
     f.attempted = true;
     f.tried = now;
@@ -288,11 +328,31 @@ std::string update_heightfield(HeightfieldShape& f, const std::string& who, cons
     }
     // The same expression as the vertex shader and TerrainGrid::y_of: the collider is the surface that is drawn.
     const float scale = t.heightScale * (1.0f / float(fa::kTerrainRawMax)), offset = t.heightOffset;
-    auto height_of = [&](std::uint16_t raw) { return offset + scale * float(raw); };
+    if (now.reliefKey != f.reliefKey) {
+        f.reliefKey = now.reliefKey;
+        f.relief.reset();
+        if (now.reliefKey != 0) {
+            auto maps = std::make_shared<fa::TerrainReliefMaps>(fa::load_terrain_relief_maps(layers, ImportLimits{}));
+            for (const std::string& problem : maps->problems)
+                FA_WARN("physics", "entity '{}': {} in the collider either.", who, problem);
+            if (maps->mask != 0) f.relief = std::move(maps);
+        }
+    }
+    f.reliefLayers = layers;
+    f.heightBlend = t.heightBlend;
     const std::size_t cols = std::size_t(n), samples = cols * cols;
     const bool sameShape = !f.h.empty() && f.built.rows == now.rows && f.built.cols == now.cols &&
                            f.built.dx == now.dx && f.built.dz == now.dz && f.built.scale == now.scale &&
-                           f.built.offset == now.offset && f.built.hId == now.hId;
+                           f.built.offset == now.offset && f.built.hId == now.hId && f.built.reliefKey == now.reliefKey;
+    // Sample (r, c) in model y: the terrain's height, plus the layers' relief there, filtered at the sample spacing.
+    const float spacing = std::max(dx, dz), last = float(std::max(n - 1, 1));
+    auto height_at = [&](int r, int c) {
+        const float y = offset + scale * float(th.data[std::size_t(r) * std::size_t(n) + std::size_t(c)]);
+        if (!f.relief) return y;
+        const float x = -0.5f * float(n - 1) * dx + float(c) * dx, z = -0.5f * float(n - 1) * dz + float(r) * dz;
+        return y + fa::terrain_relief_height(*f.relief, f.reliefLayers, th, f.heightBlend, float(c) / last,
+                                             float(r) / last, x, z, spacing);
+    };
     if (!sameShape) {
         f.rows = f.cols = n;
         f.dx = dx;
@@ -302,7 +362,8 @@ std::string update_heightfield(HeightfieldShape& f, const std::string& who, cons
         f.x0 = -0.5f * float(n - 1) * dx;
         f.z0 = -0.5f * float(n - 1) * dz;
         f.h.resize(samples);
-        for (std::size_t i = 0; i < samples; ++i) f.h[i] = height_of(th.data[i]);
+        for (int r = 0; r < n; ++r)
+            for (int cc = 0; cc < n; ++cc) f.h[std::size_t(r) * cols + std::size_t(cc)] = height_at(r, cc);
         f.holes.clear();
         if (th.holes.size() == std::size_t(n - 1) * std::size_t(n - 1)) f.holes = th.holes;  // (0 or 1 per cell)
         f.brows = f.bcols = (n - 1 + HeightfieldShape::kBlock - 1) / HeightfieldShape::kBlock;
@@ -318,11 +379,36 @@ std::string update_heightfield(HeightfieldShape& f, const std::string& who, cons
         edit.r1 = edit.c1 = n - 2;
         edit.yLo = f.minH;
         edit.yHi = f.maxH;
-    } else if (f.built.hVer != now.hVer) {
+    } else if (f.built.hVer != now.hVer || f.built.splat != now.splat) {
         // Only the rectangle written since the version this copy was taken from (physics keeps its own last-seen version, so another
         // reader of the heights can neither hide an edit from it nor lose one), and in it only the samples whose value differs.
-        fa::TerrainRect rect;
-        if (!th.dirty_since(f.built.hVer, rect)) rect = fa::TerrainRect{0, 0, n - 1, n - 1};
+        const fa::TerrainRect all{0, 0, n - 1, n - 1};
+        fa::TerrainRect rect{n, n, -1, -1};  // empty
+        auto take = [&](const fa::TerrainRect& r) {
+            if (r.c1 < r.c0 || r.r1 < r.r0) return;
+            rect = fa::TerrainRect{std::min(rect.c0, r.c0), std::min(rect.r0, r.r0), std::max(rect.c1, r.c1),
+                                   std::max(rect.r1, r.r1)};
+        };
+        if (f.built.hVer != now.hVer) {
+            fa::TerrainRect r;
+            take(th.dirty_since(f.built.hVer, r) ? r : all);
+        }
+        // Painting moves the relief: the samples under the texels written (bilinear: one texel around them).
+        for (std::size_t k = 0; k < 2; ++k) {
+            const std::uint64_t serial = now.splat[2 * k], version = now.splat[2 * k + 1];
+            if (f.built.splat[2 * k] == serial && f.built.splat[2 * k + 1] == version) continue;
+            const fa::TerrainSplat& map = th.splat[k];
+            fa::TerrainRect r;
+            if (f.built.splat[2 * k] != serial || map.size <= 0 || !map.dirty_since(f.built.splat[2 * k + 1], r)) {
+                take(all);
+                continue;
+            }
+            if (r.c1 < r.c0 || r.r1 < r.r0) continue;
+            const float per = float(n - 1) / float(map.size);
+            take(fa::TerrainRect{
+                int(std::floor((float(r.c0) - 0.5f) * per)), int(std::floor((float(r.r0) - 0.5f) * per)),
+                int(std::ceil((float(r.c1) + 1.5f) * per)), int(std::ceil((float(r.r1) + 1.5f) * per))});
+        }
         rect.c0 = std::max(rect.c0, 0);
         rect.r0 = std::max(rect.r0, 0);
         rect.c1 = std::min(rect.c1, n - 1);
@@ -333,7 +419,7 @@ std::string update_heightfield(HeightfieldShape& f, const std::string& who, cons
             for (int r = rect.r0; r <= rect.r1; ++r)
                 for (int c = rect.c0; c <= rect.c1; ++c) {
                     const std::size_t i = std::size_t(r) * cols + std::size_t(c);
-                    if (height_of(th.data[i]) != f.h[i]) fn(r, c, i);
+                    if (height_at(r, c) != f.h[i]) fn(r, c, i);
                 }
         };
         each_changed([&](int r, int c, std::size_t) {
@@ -353,7 +439,7 @@ std::string update_heightfield(HeightfieldShape& f, const std::string& who, cons
             const float oldMin = f.minH, oldMax = f.maxH;
             f.blist.clear();
             each_changed([&](int r, int c, std::size_t i) {
-                f.h[i] = height_of(th.data[i]);
+                f.h[i] = height_at(r, c);
                 mark_blocks(f, std::max(r - 1, 0), std::min(r, n - 2), std::max(c - 1, 0), std::min(c, n - 2));
             });
             for (const std::uint32_t b : f.blist) {

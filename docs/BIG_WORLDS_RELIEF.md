@@ -49,6 +49,15 @@ Entities that are not foliage keep their transforms. Decals are projected on the
 as the relief), and what is composed into the [ground texture](rendering/RENDERING_GROUND.md) follows it. Motion vectors, the depth
 prepass and the shadow passes run the same vertex shader.
 
+**Collision.** By default the collider is the heightmap's surface, flat where the picture is not.
+`Terrain.displacedCollision` adds the layers' relief to the collider's samples (with `heightBlend`, and whether
+`displacement` is on or not): what a body rests on and a physics ray hits. The limit is the heightmap's resolution: each
+map is averaged to the spacing of the samples (`size` / (samples - 1)), and between samples the collider is flat
+triangles, so bumps smaller than about two samples are not there. With 1 m samples and a 2 m tile almost nothing is left.
+The sum is the same on every platform. A painted or sculpted rectangle is computed again; turning the field on reads the
+maps and goes over every sample once (seconds for a 4097 x 4097 map). The other height queries (`terrain_height_at`,
+scattering) read the heightmap alone.
+
 **Budget.** `render.terrainDisplacementTriangles` in the project file (default 500000, 0 to 4000000) is the most triangles
 the finer grids draw for one terrain, counted for the worst place of the camera. Over it the finest grid gets coarser, the
 same everywhere, so the picture does not depend on where the camera looks. 0 turns the relief off.

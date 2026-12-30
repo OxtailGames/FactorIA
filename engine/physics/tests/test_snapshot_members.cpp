@@ -137,8 +137,8 @@ TEST_CASE("snapshot members: every piece of physics state is known to the snapsh
     check_members("ShapeData", body_of(code_of("src/shape3d.h"), "ShapeData"),
                   "geometry hull hullMoments nodes order parts revision");
     check_members("HeightfieldShape", body_of(code_of("src/heightfield3d.h"), "HeightfieldShape"),
-                  "attempted bcols bflag blist bmax bmin brows built cols dx dz h holes maxH minH offset problem "
-                  "revision rows scale stamp tried valid x0 z0");
+                  "attempted bcols bflag blist bmax bmin brows built cols dx dz h heightBlend holes maxH minH offset "
+                  "problem relief reliefKey reliefLayers revision rows scale stamp tried valid x0 z0");
     // (a NavGrid member that changes after the build also has to give the grid a new version_: nav_grid.cpp)
     check_members("NavGrid", body_of(code_of("src/nav_grid.h"), "NavGrid"),
                   "cellFirst_ cellMark_ dirty_ dynFree_ dynHead_ dynLive_ dyn_ edistNow_ edistStamp_ edist_ linkFirst_ "
