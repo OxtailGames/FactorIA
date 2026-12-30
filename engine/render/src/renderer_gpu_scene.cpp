@@ -1671,6 +1671,8 @@ bool GpuScene::plan_cuts(Gpu& gpu, Job& job, const std::vector<GpuCullView>& vie
             c.sway = v.sway;
             c.viewProj = of.viewProj;
             c.shadow = shadow;
+            // The lists the depth prepass draws: the camera's, and with a pyramid the late half's too.
+            c.indices = i < camera.indices.size() && camera.indices[i] && !shadow && (view == 0 || late);
             c.occlude = job.occlusion && !shadow && view != 0;
             c.pixelsPerUnit = cut.pixelsPerUnit;
             c.eye = {camera.position.x, camera.position.y, camera.position.z, camera.perspective ? 1.0f : 0.0f};
@@ -1698,6 +1700,7 @@ bool GpuScene::lay_out_cuts(Gpu& gpu, Job& job, std::uint64_t frameSerial) {
     Gpu_& g = *buffers_;
     if (job.cuts.empty()) return true;
     if (listCap_) job.passes.set_list_cap(listCap_);
+    if (indexCap_) job.passes.set_index_cap(indexCap_);
     const ClusterCopy copy = [&](const void* data, std::size_t bytes, gpu::Buffer dst,
                                  std::span<const ClusterSegment> pieces) {
         return g.copy(gpu, frameSerial, data, bytes, dst, pieces);
@@ -2765,6 +2768,27 @@ bool GpuScene::read_cluster_list(Gpu& gpu, std::vector<std::vector<std::array<st
     return !parts.empty();
 }
 
+bool GpuScene::read_compacted_draws(Gpu& gpu, std::uint32_t& compacted, std::uint32_t& sequential) const {
+    compacted = sequential = 0;
+    const Job* job = nullptr;
+    for (const auto& j : buffers_->jobs)
+        if (!j->cuts.empty() && (!job || j->used > job->used)) job = j.get();
+    if (!job) return false;
+    for (const ClusterCut& cut : job->cuts) {
+        if (!cut.triCapacity) continue;
+        for (std::size_t p = 0; p < cut.model->parts.size(); ++p) {
+            std::vector<std::uint8_t> bytes;
+            const std::size_t at = (std::size_t(cut.drawsBase) + p * 10 + 5) * 4;
+            if (!gpu.device().read_buffer(job->passes.draws(), at, 12, bytes).ok()) return false;
+            std::uint32_t args[3];  // indices, instances, first index
+            std::memcpy(args, bytes.data(), sizeof(args));
+            if (!args[0] || !args[1]) continue;
+            ++(args[2] >= kClusterSequential ? compacted : sequential);
+        }
+    }
+    return true;
+}
+
 GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32_t view, std::size_t part) const {
     const std::uint32_t step = batchGpu >> kStepShift;
     batchGpu &= kBucketMask;
@@ -2813,7 +2837,12 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
         d.b[1] = int(cut.model->base + cp.rootsOffset);
         d.b[2] = int(cp.rootsCount);
         s.args = job.passes.draws();
-        s.argsOffset = (std::size_t(cut.drawsBase) + std::size_t(of) * 5) * 4;
+        s.argsOffset = (std::size_t(cut.drawsBase) + std::size_t(of) * 10) * 4;
+        d.bucket = cut.bucket;
+        if (cut.triCapacity) {
+            d.indices = job.passes.index_buffer();
+            d.indexedArgsOffset = s.argsOffset + 5 * 4;
+        }
     }
     return s;
 }

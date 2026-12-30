@@ -17,7 +17,8 @@ namespace fa::render {
 
 namespace {
 
-constexpr std::uint32_t kCtrlWords = 4 + kClusterMaxParts;  // runs, clusters tested, triangles, unused, one a part
+// Runs, clusters tested, triangles, unused; then the chosen clusters of each part and the triangles of each part.
+constexpr std::uint32_t kCtrlWords = 4 + 2 * kClusterMaxParts;
 // All the lists of chosen clusters of one camera together; past it every list gets less room.
 constexpr std::uint64_t kRunEntries = 4u << 20;
 
@@ -154,6 +155,19 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
     }
     const std::vector<std::uint32_t> listShare = share_lists(listWants, kClusterListEntries);
     const std::vector<std::uint32_t> runShare = share_lists(runWants, kRunEntries);
+    std::vector<ListWant> triWants;
+    std::uint64_t triMost = 0;
+    for (std::size_t i = 0; i < cuts.size(); ++i) {
+        const ListWant& w = listWants[i];
+        triWants.push_back({cuts[i].indices ? w.each * kClusterTriangles : 0, w.parts, w.camera});
+        triMost += triWants.back().each * w.parts;
+    }
+    // Where they do not all fit, the lists of what the depth pyramid's second look finds, nearly empty, ask for less.
+    if (triMost > indexCap_)
+        for (std::size_t i = 0; i < cuts.size(); ++i)
+            if (cuts[i].occlude) triWants[i].each /= 4;
+    const std::vector<std::uint32_t> triShare = share_lists(triWants, indexCap_);
+    std::uint64_t triangles = 0;
     std::uint32_t lists = 0, runs = 0, draws = 0, index = 0;
     for (ClusterCut& cut : cuts) {
         cut.listCapacity = listShare[index];
@@ -163,9 +177,17 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
         cut.runsBase = runs;
         cut.drawsBase = draws;
         cut.dispatchAt = index * 3;
+        // No room for one whole cluster, or none left (each list has one entry at least): without indices.
+        const std::uint64_t parts = cut.model->parts.size();
+        std::uint64_t each = triShare[index];
+        if (each < kClusterTriangles || triangles + each * parts > indexCap_) each = 0;
+        if (!cut.indices) each = 0;
+        cut.triBase = std::uint32_t(triangles);
+        cut.triCapacity = std::uint32_t(each);
+        triangles += each * parts;
         lists += cut.listCapacity * std::uint32_t(cut.model->parts.size());
         runs += cut.runsCapacity;
-        draws += std::uint32_t(cut.model->parts.size()) * 5;
+        draws += std::uint32_t(cut.model->parts.size()) * 10;  // two indexed draws a part (cluster_finish)
         ++index;
     }
     // The wants of each model, after the counters: one word a page of its file, whatever view writes it.
@@ -204,6 +226,10 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
     gpu::BufferUsage arguments{};
     arguments.storageBuffer = true;
     arguments.indirect = true;
+    arguments.copySrc = true;  // tests read the draws back
+    gpu::BufferUsage indices{};
+    indices.storageBuffer = true;
+    indices.indexBuffer = true;
     gpu::Device& device = gpu.device();
     const std::size_t ctrlBytes = ctrlWords_ * 4;
     if (!fit(device, ctrl_, ctrlBytes, counted, "cluster-ctrl") ||
@@ -212,6 +238,13 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
         !fit(device, draws_, std::size_t(draws) * 4, arguments, "cluster-draws") ||
         !fit(device, dispatch_, std::size_t(index) * 12, arguments, "cluster-dispatch"))
         return false;
+    if (!fit(device, index_, (std::size_t(kClusterSequential) + std::size_t(triangles) * 3) * 4, indices,
+             "cluster-indices")) {
+        // No memory for them: the clusters are drawn without, from now on (asking again would fail in every frame).
+        indexCap_ = 0;
+        for (ClusterCut& cut : cuts) cut.triBase = cut.triCapacity = 0;
+        if (!fit(device, index_, std::size_t(kClusterSequential) * 4, indices, "cluster-indices")) return false;
+    }
     layout.push_back(ctrl_.buffer.id);
     laidOut_ = std::move(layout);
     zero_.assign(ctrlWords_, 0);
@@ -265,6 +298,8 @@ void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vect
         u.mc_model_i[0] = int(cut.model->base);
         u.mc_model_i[1] = int(cut.wantBase);
         u.mc_model_i[2] = std::bit_cast<std::int32_t>(cut.sway);
+        u.mc_index_i[0] = int(cut.triBase);
+        u.mc_index_i[1] = int(cut.triCapacity);
         u.pyramid[0] = in.pyramidSize[0];
         u.pyramid[1] = in.pyramidSize[1];
         u.pyramid[2] = in.pyramidSize[2];
@@ -314,6 +349,7 @@ void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vect
             b.views[VIEW_cluster_cull_mc_ctrl_buf] = ctrl_.view;
             b.views[VIEW_cluster_cull_mc_dispatch_buf] = dispatch_.view;
             b.views[VIEW_cluster_cull_mc_draws_buf] = draws_.view;
+            b.views[VIEW_cluster_cull_mc_sequential_buf] = index_.view;
             cl.set_bindings(b);
             uniforms(i, mode);
             cl.dispatch(1, 1, 1);
@@ -331,6 +367,7 @@ void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vect
         b.views[VIEW_cluster_cull_mc_runs_buf] = runs_.view;
         b.views[VIEW_cluster_cull_mc_ctrl_buf] = ctrl_.view;
         b.views[VIEW_cluster_cull_mc_list_buf] = list_.view;
+        b.views[VIEW_cluster_cull_mc_indices_buf] = index_.view;
         b.views[VIEW_cluster_cull_mc_pyramid_buf] = in.pyramid;
         cl.set_bindings(b);
         uniforms(i, 0);
@@ -467,7 +504,7 @@ void ClusterPasses::destroy(Gpu& gpu) {
     reading_ = gathered_ = false;
     stamp_ = askedStamp_ = takenStamp_ = 0;
     rested_ = false;
-    for (Store* s : {&ctrl_, &runs_, &list_, &draws_, &dispatch_}) {
+    for (Store* s : {&ctrl_, &runs_, &list_, &draws_, &dispatch_, &index_}) {
         if (s->view.id) device.destroy_view(s->view);
         if (s->buffer.id) device.destroy_buffer(s->buffer);
         *s = {};
@@ -475,19 +512,23 @@ void ClusterPasses::destroy(Gpu& gpu) {
 }
 
 std::size_t ClusterPasses::bytes() const {
-    return ctrl_.bytes + runs_.bytes + list_.bytes + draws_.bytes + dispatch_.bytes;
+    return ctrl_.bytes + runs_.bytes + list_.bytes + draws_.bytes + dispatch_.bytes + index_.bytes;
 }
 
 // ---------------------------------------------------------------- the draws
 
 // The highest binding of the cluster programs is what kClusterGlBindings says (render_features.h).
 static_assert(VIEW_mesh_cluster_fa_mc_prev_buf < kClusterGlBindings);
+static_assert(kClusterSequential == std::uint32_t(kClusterIndices));
+static_assert(kClusterTriangles == clusters::kMaxClusterTriangles);
+// cluster_cull.glsl packs a vertex of a cluster in 7 bits of a compacted index.
+static_assert(clusters::kMaxClusterVertices <= 128);
 static_assert(VIEW_cluster_cull_mc_draws_buf < kClusterStorageBuffers);
 
-void bind_cluster(Gpu& gpu, gpu::Bindings& b, const GpuClusterDraw& d, bool prevs) {
+void bind_cluster(Gpu& gpu, gpu::Bindings& b, const GpuClusterDraw& d, bool prevs, bool compacted) {
     for (gpu::Buffer& buffer : b.vertexBuffers) buffer = {};
     for (int& offset : b.vertexBufferOffsets) offset = 0;
-    b.indexBuffer = gpu.cluster_indices();
+    b.indexBuffer = compacted ? d.indices : gpu.cluster_indices();
     b.indexBufferOffset = 0;
     b.views[VIEW_mesh_cluster_fa_mc_data_buf] = d.data;
     b.views[VIEW_mesh_cluster_fa_mc_list_buf] = d.list;

@@ -103,6 +103,9 @@ struct RendererTestAccess {
     // GeometryCache: the limits on decoded frames, the frames asked from files and the track uploads so far, and the box
     // of what is on screen for an entity (false when nothing is).
     static void geo_cache_limits(Renderer& r, std::uint64_t perCache, std::uint64_t total);
+    // Mesh clusters: draw the depth prepass with compacted indices (the default) or not, and how many draws have so far.
+    static void set_cluster_compaction(Renderer& r, bool on);
+    static std::uint64_t cluster_compacted_draws(Renderer& r);
     static std::uint64_t geo_cache_reads(Renderer& r);
     static std::uint64_t geo_cache_uploads(Renderer& r);
     static std::uint64_t geo_cache_animations(Renderer& r);  // tracks with every frame on the GPU

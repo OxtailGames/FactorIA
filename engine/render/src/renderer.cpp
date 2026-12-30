@@ -1888,6 +1888,12 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // ---------------------------------------------------------------------------
 // render_world
 // ---------------------------------------------------------------------------
+void RendererTestAccess::set_cluster_compaction(Renderer& r, bool on) {
+    if (r.impl_) r.impl_->clusterCompaction = on;
+}
+std::uint64_t RendererTestAccess::cluster_compacted_draws(Renderer& r) {
+    return r.impl_ ? r.impl_->clusterCompactedDraws : 0;
+}
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
 render::GpuScene* RendererTestAccess::gpu_scene(Renderer& r) { return r.impl_ ? &r.impl_->gpuScene : nullptr; }
 render::VisibilityBuffer* RendererTestAccess::visibility(Renderer& r) {

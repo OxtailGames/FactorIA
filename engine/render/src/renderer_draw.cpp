@@ -1692,7 +1692,12 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         // the velocity is asked before the cull (M76-P5b); the reactive mask of the particles here (M76-P1d)
         ctx.postPlan.request_reactive();
     }
-    if (mesh3d_on()) plan_prepass(ctx);
+    if (mesh3d_on()) {
+        plan_prepass(ctx);
+        // The prepass of this frame says again (prepass_pass).
+        std::vector<std::uint8_t>& compacted = compactionJobs[ctx.plan.name];
+        std::fill(compacted.begin(), compacted.end(), std::uint8_t(0));
+    }
     // The pyramid needs the prepass: a frame that has none culls the records by the frustum alone.
     if (ctx.gpuJob && !ctx.doPrepass && renderScene.gpu_scene()->occluding(*ctx.gpuJob)) {
         if (!renderScene.gpu_scene()->without_occlusion(gpu, *ctx.gpuJob, frameSerial)) ctx.gpuJob = nullptr;
@@ -3747,6 +3752,10 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     cc.nearPlane = camera ? std::max(1e-3f, camera->nearPlane) : 0.1f;  // as camera_geometry.cpp builds the projection
     cc.forward = ctx.fr.cam.forward;
     cc.nearFirst = nearToFar;
+    // The models this job's prepass drew a part of with compacted indices last frame: a wrong guess (the buckets are
+    // numbered again when the scene changes) costs the indices or their gain, never the picture.
+    const auto compaction = compactionJobs.find(ctx.plan.name);
+    if (clusterCompaction && compaction != compactionJobs.end()) cc.indices = compaction->second;
     if (ctx.plantsKept) cc.plants = &ctx.plants;
     // A camera the depth pyramid culls (ctx.hiz) culls the records against this frame's own depth, between two halves of
     // its prepass.
@@ -7376,7 +7385,22 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                     if (!pd0.clip) own.mat = nullptr;
                     gpu::Bindings b;
                     bind_textures(ctx, b, own, of, inputs, true);
-                    render::bind_cluster(gpu, b, culled.cluster, true);
+                    // Compacted indices shade a vertex once (cluster_cull.glsl). Only where the prepass samples no
+                    // texture: Apple GPUs take the derivatives of shared vertices a little differently, so a clip mask,
+                    // a normal map or the ground's atlas would not give the pixels of the sequential draw.
+                    const bool shares = !pd0.clip && !pd0.normal && !pd0.groundBlend;
+                    if (shares) {
+                        std::vector<std::uint8_t>& share = compactionJobs[ctx.plan.name];
+                        const std::size_t at = culled.cluster.bucket;
+                        if (share.size() <= at) share.resize(at + 1);
+                        share[at] = 1;
+                    }
+                    const bool compacted = shares && culled.cluster.indices.valid();
+                    if (compacted) {
+                        culled.argsOffset = culled.cluster.indexedArgsOffset;
+                        ++clusterCompactedDraws;
+                    }
+                    render::bind_cluster(gpu, b, culled.cluster, true, compacted);
                     cl.set_bindings(b);
                     apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
                     if (of->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
