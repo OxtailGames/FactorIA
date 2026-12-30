@@ -1692,7 +1692,10 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         // the velocity is asked before the cull (M76-P5b); the reactive mask of the particles here (M76-P1d)
         ctx.postPlan.request_reactive();
     }
-    if (mesh3d_on()) plan_prepass(ctx);
+    if (mesh3d_on()) {
+        plan_prepass(ctx);
+        compactionJobs[ctx.plan.name] = false;  // the prepass of this frame says again (prepass_pass)
+    }
     // The pyramid needs the prepass: a frame that has none culls the records by the frustum alone.
     if (ctx.gpuJob && !ctx.doPrepass && renderScene.gpu_scene()->occluding(*ctx.gpuJob)) {
         if (!renderScene.gpu_scene()->without_occlusion(gpu, *ctx.gpuJob, frameSerial)) ctx.gpuJob = nullptr;
@@ -3747,6 +3750,10 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     cc.nearPlane = camera ? std::max(1e-3f, camera->nearPlane) : 0.1f;  // as camera_geometry.cpp builds the projection
     cc.forward = ctx.fr.cam.forward;
     cc.nearFirst = nearToFar;
+    // Whether this job's prepass drew a part with compacted indices last frame: a wrong guess costs the indices or
+    // their gain, never the picture.
+    const auto compaction = compactionJobs.find(ctx.plan.name);
+    cc.indices = clusterCompaction && compaction != compactionJobs.end() && compaction->second;
     if (ctx.plantsKept) cc.plants = &ctx.plants;
     // A camera the depth pyramid culls (ctx.hiz) culls the records against this frame's own depth, between two halves of
     // its prepass.
@@ -7376,7 +7383,17 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                     if (!pd0.clip) own.mat = nullptr;
                     gpu::Bindings b;
                     bind_textures(ctx, b, own, of, inputs, true);
-                    render::bind_cluster(gpu, b, culled.cluster, true);
+                    // Compacted indices shade a vertex once (cluster_cull.glsl). Only where the prepass samples no
+                    // texture: Apple GPUs take the derivatives of shared vertices a little differently, so a clip mask,
+                    // a normal map or the ground's atlas would not give the pixels of the sequential draw.
+                    const bool shares = !pd0.clip && !pd0.normal && !pd0.groundBlend;
+                    if (shares) compactionJobs[ctx.plan.name] = true;
+                    const bool compacted = shares && culled.cluster.indices.valid();
+                    if (compacted) {
+                        culled.argsOffset = culled.cluster.indexedArgsOffset;
+                        ++clusterCompactedDraws;
+                    }
+                    render::bind_cluster(gpu, b, culled.cluster, true, compacted);
                     cl.set_bindings(b);
                     apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
                     if (of->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
@@ -8818,11 +8835,8 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
         }
     }
     if (visDraws.empty()) return;
-    const auto vis_program = [](const VisDraw& d) {
-        return d.slice.cluster.indices.valid() ? render::ClusterProgram::VisIndexed : render::ClusterProgram::Vis;
-    };
-    bool built = gpu.cluster_program(render::ClusterProgram::Resolve, false) != nullptr;
-    for (const VisDraw& d : visDraws) built = built && gpu.cluster_program(vis_program(d), false);
+    bool built = gpu.cluster_program(render::ClusterProgram::Vis, false) &&
+                 gpu.cluster_program(render::ClusterProgram::Resolve, false);
     // A backend can take a shader and refuse the pipeline made of it (Metal's compiler on the resolve as MoltenVK
     // writes it): the clusters are then drawn forward, not lost. The failure stays cached, so it is tried once.
     built = built && gpu.device().state(gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve,
@@ -8833,8 +8847,9 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
     if (built) {
         vp = visibility.pass(mp.depth, mp.format.depth);
         for (const VisDraw& d : visDraws)
-            built = built && gpu.device().state(gpu.cluster_pipeline(vp.format, vis_program(d), false, d.doubleSided,
-                                                                     false)) == gpu::ResourceState::Valid;
+            built =
+                built && gpu.device().state(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, false,
+                                                                 d.doubleSided, false)) == gpu::ResourceState::Valid;
     }
     if (!built) {
         if (!clusterVisibilityWarned)
@@ -8855,10 +8870,9 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
         const VisDraw& d = visDraws[slot];
         const MeshItem& mi = ctx.opaque[d.batch->rep];
         const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
-        cl.set_pipeline(gpu.cluster_pipeline(vp.format, vis_program(d), false, d.doubleSided, false));
+        cl.set_pipeline(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, false, d.doubleSided, false));
         gpu::Bindings b;
         render::bind_cluster(gpu, b, d.slice.cluster, false);
-        if (d.slice.cluster.indices.valid()) b.views[VIEW_mesh_visbuf_fa_vis_tri_buf] = d.slice.cluster.tris;
         cl.set_bindings(b);
         render::apply_cluster(cl, d.slice.cluster, int(slot) + 1);
         camera.fa_vis_wind_a[3] =

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
 #include "fa/core/log.h"
 #include "gpu/sokol_shaders.h"
@@ -157,11 +156,12 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
     const std::vector<std::uint32_t> listShare = share_lists(listWants, kClusterListEntries);
     const std::vector<std::uint32_t> runShare = share_lists(runWants, kRunEntries);
     std::vector<ListWant> triWants;
-    for (const ListWant& w : listWants) triWants.push_back({w.each * kClusterTriangles, w.parts, w.camera});
-    const std::vector<std::uint32_t> triShare = share_lists(triWants, kClusterIndexTriangles);
+    for (std::size_t i = 0; i < cuts.size(); ++i) {
+        const ListWant& w = listWants[i];
+        triWants.push_back({cuts[i].indices ? w.each * kClusterTriangles : 0, w.parts, w.camera});
+    }
+    const std::vector<std::uint32_t> triShare = share_lists(triWants, indexCap_);
     std::uint64_t triangles = 0;
-    const char* m = std::getenv("FA_M_COMPACT");  // TEMPORARY (measure)
-    const int compactMask = m ? std::atoi(m) : 3;
     std::uint32_t lists = 0, runs = 0, draws = 0, index = 0;
     for (ClusterCut& cut : cuts) {
         cut.listCapacity = listShare[index];
@@ -174,14 +174,14 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
         // No room for one whole cluster, or none left (each list has one entry at least): without indices.
         const std::uint64_t parts = cut.model->parts.size();
         std::uint64_t each = triShare[index];
-        if (each < kClusterTriangles || triangles + each * parts > kClusterIndexTriangles) each = 0;
-        if (!(compactMask & (cut.shadow ? 2 : 1))) each = 0;
+        if (each < kClusterTriangles || triangles + each * parts > indexCap_) each = 0;
+        if (!cut.indices) each = 0;
         cut.triBase = std::uint32_t(triangles);
         cut.triCapacity = std::uint32_t(each);
         triangles += each * parts;
         lists += cut.listCapacity * std::uint32_t(cut.model->parts.size());
         runs += cut.runsCapacity;
-        draws += std::uint32_t(cut.model->parts.size()) * 5;
+        draws += std::uint32_t(cut.model->parts.size()) * 10;  // two indexed draws a part (cluster_finish)
         ++index;
     }
     // The wants of each model, after the counters: one word a page of its file, whatever view writes it.
@@ -223,7 +223,6 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
     gpu::BufferUsage indices{};
     indices.storageBuffer = true;
     indices.indexBuffer = true;
-    triStart_ = kClusterSequential + std::uint32_t(triangles) * 3u;
     gpu::Device& device = gpu.device();
     const std::size_t ctrlBytes = ctrlWords_ * 4;
     if (!fit(device, ctrl_, ctrlBytes, counted, "cluster-ctrl") ||
@@ -231,7 +230,8 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
         !fit(device, list_, std::size_t(lists) * 8, copied, "cluster-list") ||
         !fit(device, draws_, std::size_t(draws) * 4, arguments, "cluster-draws") ||
         !fit(device, dispatch_, std::size_t(index) * 12, arguments, "cluster-dispatch") ||
-        !fit(device, index_, (std::size_t(triStart_) + std::size_t(triangles)) * 4, indices, "cluster-indices"))
+        !fit(device, index_, (std::size_t(kClusterSequential) + std::size_t(triangles) * 3) * 4, indices,
+             "cluster-indices"))
         return false;
     layout.push_back(ctrl_.buffer.id);
     laidOut_ = std::move(layout);
@@ -288,7 +288,6 @@ void ClusterPasses::run(Gpu& gpu, const ClusterShaders& shaders, const std::vect
         u.mc_model_i[2] = std::bit_cast<std::int32_t>(cut.sway);
         u.mc_index_i[0] = int(cut.triBase);
         u.mc_index_i[1] = int(cut.triCapacity);
-        u.mc_index_i[2] = int(triStart_);
         u.pyramid[0] = in.pyramidSize[0];
         u.pyramid[1] = in.pyramidSize[1];
         u.pyramid[2] = in.pyramidSize[2];
@@ -510,12 +509,14 @@ std::size_t ClusterPasses::bytes() const {
 static_assert(VIEW_mesh_cluster_fa_mc_prev_buf < kClusterGlBindings);
 static_assert(kClusterSequential == std::uint32_t(kClusterIndices));
 static_assert(kClusterTriangles == clusters::kMaxClusterTriangles);
+// cluster_cull.glsl packs a vertex of a cluster in 7 bits of a compacted index.
+static_assert(clusters::kMaxClusterVertices <= 128);
 static_assert(VIEW_cluster_cull_mc_draws_buf < kClusterStorageBuffers);
 
-void bind_cluster(Gpu& gpu, gpu::Bindings& b, const GpuClusterDraw& d, bool prevs) {
+void bind_cluster(Gpu& gpu, gpu::Bindings& b, const GpuClusterDraw& d, bool prevs, bool compacted) {
     for (gpu::Buffer& buffer : b.vertexBuffers) buffer = {};
     for (int& offset : b.vertexBufferOffsets) offset = 0;
-    b.indexBuffer = d.indices.valid() ? d.indices : gpu.cluster_indices();
+    b.indexBuffer = compacted ? d.indices : gpu.cluster_indices();
     b.indexBufferOffset = 0;
     b.views[VIEW_mesh_cluster_fa_mc_data_buf] = d.data;
     b.views[VIEW_mesh_cluster_fa_mc_list_buf] = d.list;
@@ -538,7 +539,6 @@ void apply_cluster(gpu::CommandList& list, const GpuClusterDraw& d, int colours)
     u.fa_mc_mi[0] = int(d.base);
     u.fa_mc_mi[1] = std::bit_cast<std::int32_t>(d.perPixel);
     u.fa_mc_mi[2] = d.perspective ? 1 : 0;
-    u.fa_mc_mi[3] = int(d.triStart);
     list.set_uniforms(UB_mesh_cluster_fa_mc_draw, gpu::Range{&u, sizeof u});
 }
 

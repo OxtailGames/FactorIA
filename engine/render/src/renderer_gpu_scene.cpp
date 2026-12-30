@@ -1670,6 +1670,8 @@ bool GpuScene::plan_cuts(Gpu& gpu, Job& job, const std::vector<GpuCullView>& vie
             c.sway = v.sway;
             c.viewProj = of.viewProj;
             c.shadow = shadow;
+            // The lists the depth prepass draws: the camera's, and with a pyramid the late half's too.
+            c.indices = camera.indices && !shadow && (view == 0 || late);
             c.occlude = job.occlusion && !shadow && view != 0;
             c.pixelsPerUnit = cut.pixelsPerUnit;
             c.eye = {camera.position.x, camera.position.y, camera.position.z, camera.perspective ? 1.0f : 0.0f};
@@ -1697,6 +1699,7 @@ bool GpuScene::lay_out_cuts(Gpu& gpu, Job& job, std::uint64_t frameSerial) {
     Gpu_& g = *buffers_;
     if (job.cuts.empty()) return true;
     if (listCap_) job.passes.set_list_cap(listCap_);
+    if (indexCap_) job.passes.set_index_cap(indexCap_);
     const ClusterCopy copy = [&](const void* data, std::size_t bytes, gpu::Buffer dst,
                                  std::span<const ClusterSegment> pieces) {
         return g.copy(gpu, frameSerial, data, bytes, dst, pieces);
@@ -2811,13 +2814,12 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
         d.b[0] = int(cut.prevBase);
         d.b[1] = int(cut.model->base + cp.rootsOffset);
         d.b[2] = int(cp.rootsCount);
+        s.args = job.passes.draws();
+        s.argsOffset = (std::size_t(cut.drawsBase) + std::size_t(of) * 10) * 4;
         if (cut.triCapacity) {
             d.indices = job.passes.index_buffer();
-            d.tris = job.passes.index_view();
-            d.triStart = job.passes.tri_start() + cut.triBase + std::uint32_t(of) * cut.triCapacity;
+            d.indexedArgsOffset = s.argsOffset + 5 * 4;
         }
-        s.args = job.passes.draws();
-        s.argsOffset = (std::size_t(cut.drawsBase) + std::size_t(of) * 5) * 4;
     }
     return s;
 }

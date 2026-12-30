@@ -28,8 +28,8 @@ inline constexpr std::uint32_t kClusterListCap = 1u << 18;
 // And of all the lists of one set of cuts together: what they take beyond it is shared out (share_lists).
 inline constexpr std::uint64_t kClusterListEntries = 4u << 20;
 // The triangles the compacted indices of one set of cuts hold at most (cluster_cull.glsl): with the 384 sequential indices
-// in front, three indices and one id a triangle, 32 MB of words. A part of a view that chooses more is drawn that frame
-// without them, one instance of 384 indices a cluster, so nothing is missing.
+// in front, three words a triangle, 24 MB. A part of a view that chooses more is drawn that frame without them, one
+// instance of 384 indices a cluster, so nothing is missing.
 inline constexpr std::uint64_t kClusterIndexTriangles = (1u << 21) - 96;
 // Of a cluster: the triangles it has at most, and the indices of a draw without compaction (the shaders' 384).
 inline constexpr std::uint32_t kClusterTriangles = 128, kClusterSequential = kClusterTriangles * 3;
@@ -72,6 +72,7 @@ struct ClusterCut {
     // Set by ClusterPasses::lay_out.
     std::uint32_t ctrlBase = 0, runsBase = 0, runsCapacity = 0, listBase = 0, listCapacity = 0, drawsBase = 0,
                   dispatchAt = 0, wantBase = 0;
+    bool indices = false;  // the depth prepass draws this list: ask for compacted indices
     // The room of the cut's compacted indices: its first triangle and how many each part holds (0: drawn without).
     std::uint32_t triBase = 0, triCapacity = 0;
     std::uint64_t listMost = 0, runsMost = 0;  // what the list and the runs could ever be asked to hold
@@ -136,10 +137,8 @@ public:
     void destroy(Gpu& gpu);
 
     gpu::Buffer draws() const { return draws_.buffer; }
-    // The index buffer of the cuts that have compacted indices, its storage view, and the word their triangle ids start at.
+    // The index buffer of the cuts that have compacted indices.
     gpu::Buffer index_buffer() const { return index_.buffer; }
-    gpu::View index_view() const { return index_.view; }
-    std::uint32_t tri_start() const { return triStart_; }
     gpu::View list() const { return list_.view; }
     gpu::View ctrl() const { return ctrl_.view; }
     gpu::Buffer list_buffer() const { return list_.buffer; }
@@ -149,6 +148,7 @@ public:
     float error_scale() const { return errorScale_; }
     // A smaller cap of the lists (tests of what happens when they do not fit).
     void set_list_cap(std::uint32_t cap) { listCap_ = cap; }
+    void set_index_cap(std::uint32_t triangles) { indexCap_ = triangles; }  // of compacted indices
 
     struct Store {
         gpu::Buffer buffer{};
@@ -165,7 +165,6 @@ private:
     static void give(const std::vector<Wants>& layout, const std::vector<std::uint8_t>& bytes, const WantSink& sink);
 
     Store ctrl_, runs_, list_, draws_, dispatch_, index_;
-    std::uint32_t triStart_ = 0;
     std::vector<Wants> wants_, readWants_;  // of the last lay_out, and of the read in flight
     std::size_t ctrlWords_ = 0;
     // What the counters are laid out for, at the last lay_out and at the last read_back. A read queued in a frame may
@@ -186,6 +185,7 @@ private:
     ClusterCounts counts_;
     float errorScale_ = 1;
     std::uint32_t listCap_ = kClusterListCap;
+    std::uint64_t indexCap_ = kClusterIndexTriangles;
     // unread(): the stamp of the last read_back, of the read in flight and of the last one taken that was asked for in a
     // second frame alike; the frames in a row the stamp changed, or stayed with nothing taken, and the changes of
     // errorScale_ under one stamp.
@@ -198,7 +198,7 @@ private:
 
 // The bindings of a draw of mesh clusters: no vertex buffers, the shared indices and the buffers of the cut. `prevs`: its
 // program reads the previous matrices (the prepass and the G-buffer).
-void bind_cluster(Gpu& gpu, gpu::Bindings& b, const GpuClusterDraw& d, bool prevs);
+void bind_cluster(Gpu& gpu, gpu::Bindings& b, const GpuClusterDraw& d, bool prevs, bool compacted = false);
 // Its uniform block (fa_mc_draw). `colours`: 1 one per cluster, 2 one per level (the debug views), 0 the mesh's own.
 void apply_cluster(gpu::CommandList& list, const GpuClusterDraw& d, int colours);
 

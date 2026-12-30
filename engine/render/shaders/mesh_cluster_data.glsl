@@ -13,7 +13,6 @@ layout(binding=5) uniform fa_mc_draw {
     ivec4 fa_mc_bi;  // x = first previous row, y = first word of the part's root clusters, z = root clusters, w = debug colours
     ivec4 fa_mc_mi;  // x = the word the model's tables start at, in the pool that holds every model's
                      // y = (float bits) the camera's pixels per unit over the error allowed, z = 1: perspective
-                     // w = the word of the index buffer the draw's triangle ids start at (mesh_visbuf.glsl)
 };
 #define fa_mc_a uvec4(fa_mc_ai)
 #define fa_mc_b uvec4(fa_mc_bi)

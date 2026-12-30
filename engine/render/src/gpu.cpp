@@ -1301,30 +1301,11 @@ gpu::ShaderDesc with_vertex_stage(gpu::ShaderDesc d, const gpu::ShaderDesc& vert
 
 namespace {
 int cluster_slot(ClusterProgram which, bool skinned) { return int(which) + (skinned ? int(ClusterProgram::Count) : 0); }
-
-// The fragment stage of the visibility buffer for compacted indices on Metal (mesh_visbuf.glsl, vis_idx_fs): the shader
-// compiler makes MSL 2.1, which has no [[primitive_id]] on macOS; the library sokol compiles has it. `buffer`: the slot
-// of the triangle ids. The same varyings as the generated vertex stage (user(locn0), user(locn1)).
-std::string metal_vis_indexed_fragment(int buffer) {
-    return "#include <metal_stdlib>\nusing namespace metal;\n"
-           "struct fa_vis_out { uint id [[color(0)]]; };\n"
-           "struct fa_vis_in { uint id [[user(locn0)]]; uint base [[user(locn1)]]; };\n"
-           "fragment fa_vis_out main0(fa_vis_in in [[stage_in]], uint primitive [[primitive_id]],\n"
-           "                         const device uint* triangles [[buffer(" +
-           std::to_string(buffer) +
-           ")]]) {\n"
-           "    fa_vis_out out;\n"
-           "    out.id = in.base == 0u ? in.id : (in.id | triangles[in.base - 1u + primitive]);\n"
-           "    return out;\n"
-           "}\n";
-}
 }  // namespace
 
 const MaterialProgram* Gpu::cluster_program(ClusterProgram which, bool skinned,
                                             gpu::ShaderDesc (*clipFragment)(const gpu::Device&, ClusterProgram)) {
-    const bool visibility =
-        which == ClusterProgram::Vis || which == ClusterProgram::VisIndexed || which == ClusterProgram::Resolve;
-    if (skinned && visibility) return nullptr;
+    if (skinned && (which == ClusterProgram::Vis || which == ClusterProgram::Resolve)) return nullptr;
     MaterialProgram& out = clusterPrograms_[cluster_slot(which, skinned)];
     const std::uint32_t bit = 1u << cluster_slot(which, skinned);
     if (clusterTried_ & bit) return out.shader.id ? &out : nullptr;
@@ -1352,7 +1333,6 @@ const MaterialProgram* Gpu::cluster_program(ClusterProgram which, bool skinned,
         case ClusterProgram::Debug: vertexOf = mesh_cluster_color_shader_desc; break;
         case ClusterProgram::Vis: vertexOf = mesh_visbuf_vis_shader_desc; break;
         case ClusterProgram::Resolve: vertexOf = mesh_visbuf_resolve_shader_desc; break;
-        case ClusterProgram::VisIndexed: vertexOf = mesh_visbuf_vis_idx_shader_desc; break;
         case ClusterProgram::Counting:
             vertexOf = mesh_cluster_prepass_shader_desc;
             fragmentOf = mesh_debugview_shader_desc;
@@ -1371,15 +1351,7 @@ const MaterialProgram* Gpu::cluster_program(ClusterProgram which, bool skinned,
     }
     const gpu::ShaderDesc vertex = gpu::generated_shader_desc(*device_, vertexOf);
     gpu::ShaderDesc d = vertex;
-    std::string handWritten;
-    if (which == ClusterProgram::VisIndexed && device_->backend() == gpu::Backend::Metal) {
-        handWritten = metal_vis_indexed_fragment(
-            d.views[VIEW_mesh_visbuf_fa_vis_tri_buf].storageBuffer.binding.mslIndex);
-        d.fragmentFunc.source = handWritten.c_str();
-        d.fragmentFunc.bytecode = {};
-        d.fragmentFunc.entry = "main0";
-    }
-    if (which != ClusterProgram::Debug && !visibility)
+    if (which != ClusterProgram::Debug && which != ClusterProgram::Vis && which != ClusterProgram::Resolve)
         d = with_vertex_stage(
             fragmentOf ? gpu::generated_shader_desc(*device_, fragmentOf) : clipFragment(*device_, which), vertex);
     d.label = "mesh-cluster";
@@ -1387,7 +1359,7 @@ const MaterialProgram* Gpu::cluster_program(ClusterProgram which, bool skinned,
     const gpu::Shader shader = make_shader(*device_, d, "mesh-cluster");
     if (!shader_valid(shader)) {
         if (shader.id) device_->destroy_shader(shader);
-        if (visibility)
+        if (which == ClusterProgram::Vis || which == ClusterProgram::Resolve)
             FA_ERROR("render",
                      "render.clusterVisibility: a shader of the visibility buffer failed to compile for this graphics "
                      "backend (see the log lines above), so the clusters draw forward.");

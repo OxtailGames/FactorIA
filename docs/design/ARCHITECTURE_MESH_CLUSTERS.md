@@ -150,6 +150,53 @@ file was missing, damaged or stale, when the file in the cache changes (looked a
 empties the store. In a package, and on web and mobile, only `<model>.fclu` is read: without it nothing is loaded and
 nothing is said.
 
+### Compacted indices in the depth prepass
+
+A draw of one cluster an instance has 384 sequential indices: the vertex stage runs three times a triangle and a short
+cluster draws degenerate ones. For the depth prepass of a camera, the cull kernel also writes one 32-bit index per corner
+(384 + 128 x the cluster's place in the list + the vertex in the cluster), so the hardware's vertex cache shades a shared
+vertex once, and `cluster_finish` writes a second draw for each part (10 words a part: the sequential arguments, then
+these). `fa_mc_fetch_at` tells them apart by the index: below 384 it is a corner of a sequential draw.
+
+- **Room.** The cuts of a job share 2,097,056 triangles (`kClusterIndexTriangles`, a 24 MB buffer). A part whose
+  triangles do not fit, whose list overflowed, or with more than 131,068 clusters (an index past 2^24 - 1, more than
+  every Vulkan device reads) gets the sequential arguments again in the second draw, in the same frame: nothing is missing.
+- **Which parts.** Those whose prepass samples no texture: not an alpha-masked part, not one with a normal map and not
+  one with `groundBlend`. The others draw their sequential arguments, because of the texture difference below.
+- **When.** The camera's lists (and occlusion's late ones) ask for indices when the last prepass of the job drew such a
+  part (`GpuCullCamera::indices`), so a first frame draws sequentially; a wrong guess costs the indices or their gain,
+  never the picture. Shadow maps and frames without a prepass ask for none. A job with parts of both kinds writes the
+  indices of all of them.
+- **Backends.** A storage buffer that is also an index buffer is taken by Metal, Vulkan, Direct3D 11 and 12 and OpenGL,
+  every backend that draws clusters (they need compute shaders), so there is no rule to fall back by.
+- **The same picture.** Depth, normals and motion vectors are then the sequential draw's to the bit (a test compares
+  the pictures that read them). A debug view draws on the CPU path, so it shows neither draw.
+
+Measured on an Apple M5 (Metal, Release, every frame waited for, the two ways alternated, medians), the prepass alone at
+320 x 180 so that vertices are most of its time, meshes without texture maps:
+
+| Scene | 0.3 px: before, after | 0.15 px: before, after |
+|---|---|---|
+| 100 instances of the 1,000,000 triangle mesh | 0.74, 0.66 ms | 1.73, 0.87 ms |
+| Spheres, three layers | 0.92, 0.68 ms | 1.50, 0.85 ms |
+
+**What stays sequential, and why.**
+
+| Where | Result of compacted indices |
+|---|---|
+| Prepass of a part with a normal map | not the same picture: normals off by up to 33/255 in some dozens of pixels of a 320 x 180 picture |
+| Visibility pass (ids) | no gain: 1.24 to 1.13, 1.71 to 1.74, 1.07 to 1.18 and 1.63 to 1.71 ms in the scenes above at 320 x 180 |
+| Shadow maps | no gain: 2.33 to 2.45, 3.78 to 3.86, 3.24 to 3.20 and 4.79 to 4.69 ms |
+| Forward main pass at 1920 x 1080 | 17 to 23 % less frame time (23.4 to 19.5, 27.0 to 20.8, 37.6 to 28.8 ms: one layer, three layers, 100 instances), but not the same picture: Apple GPUs take the texture derivatives of an indexed draw that reuses vertices a little differently (a whole indexed mesh does too), a few hundred pixels of a textured picture off by more than 8/255, not the same from frame to frame |
+
+A mesh shader path (object and mesh functions on Metal reading the same lists, one meshlet a cluster) was measured in the
+forward main pass against both: 20.4, 22.6 and 29.3 ms in the three scenes, against 19.8, 23.3 and 30.0 ms of the
+compacted indices and 24.1, 28.9 and 39.2 ms of the sequential draws. It does not beat compaction by 10 % and has the same
+texture difference, so it is not built. On Vulkan (`VK_EXT_mesh_shader`) and Direct3D 12 (mesh pipelines) it would need:
+the extension or feature in `render.supports`, task or amplification and mesh stages in the shader tool's output (it
+writes vertex, fragment and compute only), a pipeline kind and an indirect dispatch for them in the backend, and the
+lists and pool bound to those stages.
+
 ## Skinned models
 
 A skinned model is cut from its bind pose. A vertex keeps its four joints and weights (16 bytes more, the attribute bit
@@ -389,7 +436,6 @@ level the deltas of vertices it does not have. A skinned model with more than fo
 joints is not clustered either. The visibility buffer and the rays do not read skinned clusters, and collision geometry
 is the model's own (`meshError` refuses a skinned model).
 
-The fixed count of 384 sequential indices gives no vertex reuse: the vertex stage runs three times a triangle. A
-compacted index buffer written by a kernel reuses a cluster's vertices and was faster in a standalone Metal test, but
-it needs an index buffer per view with a bound and an overflow path of its own, so it is not built. The visibility
+Only the depth prepass reuses a cluster's vertices, and only for some parts (above): the other passes draw 384 sequential indices a cluster,
+three runs of the vertex stage a triangle. The visibility
 buffer is measured and used on Metal only, and takes no alpha-masked part.

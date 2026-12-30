@@ -170,6 +170,7 @@ struct GpuCullCamera {
     Vec3 forward{0.0f, 0.0f, -1.0f};       // the way the camera looks
     bool nearFirst = true;                 // the camera's lists are written near to far (96 bins of view depth)
     const GpuPlantView* plants = nullptr;  // the Foliage records it draws (null: none)
+    bool indices = false;                  // the prepass of these lists can draw compacted indices: write them
 };
 
 // The camera whose levels of detail the structures rays walk hold.
@@ -221,11 +222,10 @@ struct GpuClusterDraw {
     // A skinned model's (cluster_store.h, joints): its programs blend the palettes of the records, now and the frame before.
     bool skinned = false;
     gpu::View palette{}, prevPalette{};
-    // Compacted indices (cluster_cull.glsl): the cut's index buffer (invalid: the shared 0 .. 383), its storage view and
-    // the word the triangle ids of this part's draw start at.
+    // Compacted indices (cluster_cull.glsl): the cut's index buffer and where its draw's arguments are in the slice's
+    // `args`. Invalid: the lists of this view have none.
     gpu::Buffer indices{};
-    gpu::View tris{};
-    std::uint32_t triStart = 0;
+    std::size_t indexedArgsOffset = 0;
 };
 
 // Where one indirect draw of a bucket reads.
@@ -292,6 +292,8 @@ public:
     std::uint64_t cluster_budget() const;
     // Tests: a smaller cap of the lists of clusters (what happens when one does not fit).
     void set_cluster_list_cap(std::uint32_t cap) { listCap_ = cap; }
+    // Triangles of compacted indices a job's cuts share (cluster_cull.glsl).
+    void set_cluster_index_cap(std::uint32_t triangles) { indexCap_ = triangles; }
     // Off: as on a device that cannot read a buffer back without waiting (tests).
     void set_cluster_read_back(bool on) { clusterReadBack_ = on; }
     // Tests: the (instance row, cluster) pairs the newest cut of a main view listed, one vector for each part of each
@@ -413,6 +415,7 @@ public:
 private:
     bool stage_pending(Gpu& gpu, std::size_t first);
     std::uint32_t listCap_ = 0;  // 0: the passes' own
+    std::uint32_t indexCap_ = 0;
     struct Variant {
         bool live = false;
         std::size_t hash = 0;

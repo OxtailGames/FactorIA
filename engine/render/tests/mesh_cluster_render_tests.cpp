@@ -12,6 +12,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <numbers>
@@ -23,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "fa/core/engine_version.h"
 #include "fa/core/image.h"
 #include "fa/core/log.h"
 #include "fa/core/pack.h"
@@ -3180,5 +3182,235 @@ TEST_CASE("mesh clusters: a skinned mesh in clusters is in the thin G-buffer and
         for (std::size_t i = 0; i < images[0][which].size(); ++i)
             differ += std::abs(images[0][which][i] - images[1][which][i]) > 0.05f ? 1 : 0;
         CHECK(differ < width * height / 100);
+    }
+}
+
+// The depth prepass draws cluster lists with compacted indices (cluster_cull.glsl), so a vertex that two triangles of a
+// cluster share is shaded once. What it writes is what one draw of 384 indices a cluster writes, to the bit: each scene
+// below is drawn both ways, and a counter says which way ran.
+namespace {
+
+struct CompactionBack {
+    ~CompactionBack() {
+        Renderer& r = gfx().renderer;
+        RendererTestAccess::set_cluster_compaction(r, true);
+        RendererTestAccess::gpu_scene(r)->set_cluster_list_cap(render::kClusterListCap);
+        RendererTestAccess::gpu_scene(r)->set_cluster_index_cap(std::uint32_t(render::kClusterIndexTriangles));
+    }
+};
+
+// The fixture "post_depth" (a custom pass that paints the depth and the normal of the prepass) in the project.
+void install_depth_material() {
+    namespace sfs = std::filesystem;
+    const sfs::path src = fs::path_from_utf8(FA_RENDER_DATA_DIR) / "materials";
+    for (const auto& e : sfs::recursive_directory_iterator(src)) {
+        if (!e.is_regular_file() || e.path().filename().string().rfind("post_depth.", 0) != 0) continue;
+        std::ifstream in(e.path(), std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (e.path().extension() == ".shader") {
+            Json twin = Json::parse(bytes);
+            twin["engine"] = FA_ENGINE_VERSION;
+            bytes = twin.dump();
+        }
+        REQUIRE(fs::write_bytes(sfs::relative(e.path(), src).generic_string(), bytes.data(), bytes.size()).ok());
+    }
+}
+
+// A magenta sky, and the entity whose PostProcess shoot() sets.
+Entity stage(World& w) {
+    install_depth_material();
+    w.settings().skyColor = w.settings().horizonColor = Color{1, 0, 1, 1};
+    const Entity e = make(w, "post");
+    w.add<PostProcess>(e);
+    return e;
+}
+
+// The pictures that read the prepass: its depth and normals as they are, the ambient occlusion, and with `step` (which
+// moves the world between frames) the motion blur of its velocities. A debug view would not do: it draws on the CPU path.
+void shoot(Gfx& g, World& w, Entity post, std::vector<Image>& out, const std::function<void()>& step = {}) {
+    for (int look = 0; look < (step ? 3 : 2); ++look) {
+        PostProcess& p = *w.get<PostProcess>(post);
+        p = PostProcess{};
+        if (look == 0)
+            p.customPasses = Json::array(
+                {Json::object({{"material", "materials/post_depth.material.json"}, {"position", "after:filmGrain"}})});
+        p.ssaoEnabled = look == 1;
+        p.motionBlurEnabled = look == 2;
+        p.motionBlurIntensity = 1.0f;
+        Image img;
+        for (int i = 0; i < 3; ++i) {
+            if (step) step();
+            img = g.render(w);
+        }
+        out.push_back(std::move(img));
+    }
+}
+
+void both_ways(Gfx& g, const std::function<std::vector<Image>()>& scene) {
+    std::vector<Image> got[2];
+    for (const bool compacted : {true, false}) {
+        CAPTURE(compacted);
+        RendererTestAccess::set_cluster_compaction(g.renderer, compacted);
+        g.renderer.clear_asset_cache();
+        const std::uint64_t before = RendererTestAccess::cluster_compacted_draws(g.renderer);
+        got[compacted] = scene();
+        const std::uint64_t ran = RendererTestAccess::cluster_compacted_draws(g.renderer) - before;
+        if (compacted)
+            CHECK(ran > 0);
+        else
+            CHECK(ran == 0);
+    }
+    REQUIRE(got[0].size() == got[1].size());
+    for (std::size_t k = 0; k < got[0].size(); ++k) {
+        CAPTURE(k);
+        CHECK(covered(got[1][k]) > 0);
+        const ImageDiff d = diff_images(got[0][k], got[1][k], 0.0f);
+        CAPTURE(d.differingPixels);
+        CHECK(d.maxError == 0.0);
+    }
+}
+
+}  // namespace
+
+TEST_CASE("mesh clusters: the prepass of compacted indices writes what a draw of each cluster writes, to the bit") {
+    Gfx& g = gfx();
+    REQUIRE_MESSAGE(g.ok, g.error);
+    if (!able(g)) return;
+    const ClustersOff restore;
+    const CompactionBack back;
+    Shape mixed;
+    mixed.twoParts = true;    // a clip part, which draws each cluster as before
+    mixed.attributes = true;  // and a normal map: that part too (a texture read in the prepass)
+    const std::string two = write_model("mc_pre_mixed", mixed);
+    const std::string one = write_model("mc_pre_one", Shape{});
+
+    SUBCASE("opaque, clip, both faces, mirrored and two materials") {
+        both_ways(g, [&] {
+            World w;
+            add_camera(w, {0, 0.4f, 4.6f});
+            add_sun(w, {-30, 40, 0});
+            const Entity post = stage(w);
+            add_mesh(w, two, {-1.3f, 0, 0});
+            const Entity mirrored = add_mesh(w, two, {1.3f, 0, 0});
+            w.get<Transform>(mirrored)->scale = {-1.0f, 1.0f, 1.0f};
+            add_mesh(w, one, {0, 0, -1.5f}, 1.4f);
+            std::vector<Image> out;
+            clustered(g, w, 0.001f);
+            shoot(g, w, post, out);
+            clustered(g, w, 1.0f);
+            shoot(g, w, post, out);
+            CHECK(g.renderer.stats().clusterInstances == 3);
+            return out;
+        });
+    }
+    SUBCASE("a list, or the indices, past their room: that frame without them, and no hole") {
+        for (const bool indices : {false, true}) {
+            CAPTURE(indices);
+            both_ways(g, [&] {
+                World w;
+                add_camera(w, {0, 0, 4});
+                add_sun(w);
+                const Entity post = stage(w);
+                add_mesh(w, one, {-1.1f, 0, 0});
+                add_mesh(w, two, {1.1f, 0, 0});
+                const Image coarsest = clustered(g, w, 100000.0f);
+                if (indices)
+                    RendererTestAccess::gpu_scene(g.renderer)->set_cluster_index_cap(1024);
+                else
+                    RendererTestAccess::gpu_scene(g.renderer)->set_cluster_list_cap(8);
+                const Image got = clustered(g, w, 0.001f);
+                // Reach 2: half of one of its spheres is a clip mask. Past the room of the indices only the prepass
+                // changes its draw.
+                if (!indices) CHECK(holes(coarsest, got, 2) == 0);
+                std::vector<Image> out;
+                shoot(g, w, post, out);
+                RendererTestAccess::gpu_scene(g.renderer)->set_cluster_list_cap(render::kClusterListCap);
+                RendererTestAccess::gpu_scene(g.renderer)
+                    ->set_cluster_index_cap(std::uint32_t(render::kClusterIndexTriangles));
+                return out;
+            });
+        }
+    }
+    SUBCASE("wind, moving: the motion vectors too") {
+        Shape swaying;
+        swaying.wind = true;
+        both_ways(g, [&] {
+            WindScene s("mc_pre_wind", swaying);
+            const Entity post = stage(s.w);
+            clustered(g, s.w);
+            std::vector<Image> out;
+            shoot(g, s.w, post, out, [&] { s.w.advance_clock(0.15); });
+            CHECK(g.renderer.stats().clusterInstances == 4);
+            return out;
+        });
+    }
+    SUBCASE("skinned, moving") {
+        write_arm();
+        both_ways(g, [&] {
+            World w;
+            build_arm(w, false, {0, 1.4f, 4.5f}, false);
+            const Entity post = stage(w);
+            update_animators(w, 0.01f);
+            clustered(g, w, 0.05f);
+            std::vector<Image> out;
+            shoot(g, w, post, out, [&] { update_animators(w, 0.09f); });
+            CHECK(g.renderer.stats().clusterInstances == 1);
+            return out;
+        });
+    }
+    SUBCASE("occlusion's early and late lists, at a camera cut and after") {
+        both_ways(g, [&] {
+            World w;
+            w.settings().occlusionMode = OcclusionMode::Gpu;
+            const Entity cam = add_camera(w, {0, 0, 5});
+            add_sun(w);
+            const Entity post = stage(w);
+            add_mesh(w, one, {0, 0, 0}, 1.6f);
+            add_mesh(w, one, {0, 0, -4}, 1.0f);  // hidden by the first one
+            for (int i = 0; i < 3; ++i) add_mesh(w, one, {float(i - 1) * 2.5f, 0, -30}, 1.0f);
+            std::vector<Image> out;
+            clustered(g, w);
+            shoot(g, w, post, out);
+            w.get<Transform>(cam)->position = {0, 0, -40};
+            w.get<Transform>(cam)->rotation = {0, 180, 0};
+            out.push_back(g.render(w));  // the frame of the cut: most of it is the late list
+            shoot(g, w, post, out);
+            return out;
+        });
+    }
+    SUBCASE("pages arriving on a dolly") {
+        both_ways(g, [&] {
+            World w;
+            const Entity cam = add_camera(w, {0, 0, 40});
+            add_sun(w);
+            const Entity post = stage(w);
+            add_mesh(w, one, {-1.1f, 0, 0});
+            add_mesh(w, two, {1.1f, 0, 0});
+            std::vector<Image> out;
+            clustered(g, w);
+            for (const float z : {40.0f, 9.0f, 3.0f}) {
+                w.get<Transform>(cam)->position = {0, 0, z};
+                served(g, w);
+                shoot(g, w, post, out);
+            }
+            return out;
+        });
+    }
+    SUBCASE("a split screen: a prepass for each camera") {
+        both_ways(g, [&] {
+            World w;
+            const Entity cam = add_camera(w, {0, 0, 4});
+            add_sun(w);
+            const Entity post = stage(w);
+            add_mesh(w, one, {-1.1f, 0, 0});
+            add_mesh(w, two, {1.1f, 0, 0});
+            const Entity second = add_camera(w, {0.5f, 0.3f, 6});
+            w.get<Camera>(cam)->viewport = Rect{0, 0, 0.5f, 1};
+            w.get<Camera>(second)->viewport = Rect{0.5f, 0, 0.5f, 1};
+            std::vector<Image> out;
+            clustered(g, w);
+            shoot(g, w, post, out);
+            return out;
+        });
     }
 }

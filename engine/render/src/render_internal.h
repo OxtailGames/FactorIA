@@ -2345,7 +2345,6 @@ enum class ClusterProgram : int {
     Debug,
     Vis,
     Resolve,
-    VisIndexed,  // Vis of a cut with compacted indices: the fragment stage adds the primitive (mesh_visbuf.glsl)
     Counting,  // the counting debug views: the prepass's vertex stage with mesh.glsl's debug_fs (Gpu::cluster_count_pipeline)
     Count
 };

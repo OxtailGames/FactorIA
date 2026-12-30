@@ -36,8 +36,7 @@ layout(binding=0) uniform mc_cut {
     vec4 depth_size;  // xy = the depth image in pixels
     ivec4 mc_model_i;      // x = the word the model's tables start at, in the pool that holds every model's, y = its wants in mc_ctrl
                            // z = (float bits) how far the wind can move a vertex of weight 1 of this draw, in world units
-    ivec4 mc_index_i;      // x = the first triangle of the cut's indices, y = triangles a part (0: no indices are written),
-                           // z = the word the triangle ids start at
+    ivec4 mc_index_i;      // x = the first triangle of the cut's indices, y = triangles a part (0: no indices are written)
 };
 // Uniform blocks hold float and int only.
 #define slot uvec4(mc_slot_i)
@@ -365,7 +364,6 @@ void main() {
         mc_indices.w[o].v = value + (corners & 127u);
         mc_indices.w[o + 1u].v = value + ((corners >> 8) & 127u);
         mc_indices.w[o + 2u].v = value + ((corners >> 16) & 127u);
-        mc_indices.w[uint(mc_index_i.z) + tri_base + t].v = (index << 7) | t;
     }
 }
 @end
@@ -411,14 +409,22 @@ void main() {
         uint chosen = mc_ctrl.w[lists.x + 4u + p].v;
         bool overflow = chosen > lists.z || runs > slot.w;
         uint roots = mc_data.w[MODEL + 16u + p * 4u + 1u].v;
-        uint at = outputs.z + p * 5u;
+        uint drawn = overflow ? instances * roots : chosen;
+        // Two draws a part: one instance of 384 indices a cluster, then the compacted one. The second is the first again
+        // when the part's triangles did not fit, or its indices could pass 2^24 - 1 (what every Vulkan device reads).
+        uint at = outputs.z + p * 10u;
         uint triangles = capacity != 0u ? mc_ctrl.w[lists.x + 36u + p].v : 0u;
-        bool indexed = capacity != 0u && !overflow && triangles <= capacity;
-        mc_draws.w[at].v = indexed ? triangles * 3u : 384u;
-        mc_draws.w[at + 1u].v = indexed ? 1u : (overflow ? instances * roots : chosen);
-        mc_draws.w[at + 2u].v = indexed ? 384u + (uint(mc_index_i.x) + p * capacity) * 3u : 0u;
+        bool indexed = capacity != 0u && !overflow && triangles <= capacity && chosen <= 131068u;
+        mc_draws.w[at].v = 384u;
+        mc_draws.w[at + 1u].v = drawn;
+        mc_draws.w[at + 2u].v = 0u;
         mc_draws.w[at + 3u].v = 0u;
         mc_draws.w[at + 4u].v = 0u;
+        mc_draws.w[at + 5u].v = indexed ? triangles * 3u : 384u;
+        mc_draws.w[at + 6u].v = indexed ? 1u : drawn;
+        mc_draws.w[at + 7u].v = indexed ? 384u + (uint(mc_index_i.x) + p * capacity) * 3u : 0u;
+        mc_draws.w[at + 8u].v = 0u;
+        mc_draws.w[at + 9u].v = 0u;
         if (overflow) mc_ctrl.w[lists.x + 4u + p].v = lists.z + 1u;  // the vertex stage draws the roots
     }
 }
