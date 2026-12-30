@@ -207,11 +207,13 @@ and the worst by 110/255: single pixels over the textured surfaces, more where a
   built, its cost not measured.
 - Against the truth (16 samples a pixel; the mean error over the pixels the meshes cover) a compacted frame is 0.1 to
   0.7 % worse than a sequential one, with the same largest error. It stays out because it is not still, not because it
-  is further from the truth. Alpha-masked parts read their mask with those derivatives, so they stay out too.
+  is further from the truth. Alpha-masked parts read their mask with those derivatives, so they stay out too (not
+  measured on their own).
 
-On macOS the visibility buffer is the default, so the forward pass draws only the clusters it leaves (alpha-masked and
-skinned ones) unless it is off. Vulkan and Direct3D, where it is not the default, may not have this effect: neither the
-picture nor the gain is measured there.
+On macOS the visibility buffer is the default, so the forward pass draws clusters only for what that buffer does not
+take ([The visibility buffer](#the-visibility-buffer): alpha masks, skinned models, MSAA cameras and a few more) or
+with it off. Vulkan and Direct3D, where it is not the default, may not have this effect: neither the picture nor the
+gain is measured there.
 
 A mesh shader path (object and mesh functions on Metal reading the same lists, one meshlet a cluster) was measured in
 the forward main pass against both: 20.4, 22.6 and 29.3 ms in the three scenes, against 19.8, 23.3 and 30.0 ms of the
