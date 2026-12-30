@@ -1,42 +1,49 @@
-Part of [EDITOR.md](../EDITOR.md): The Voxel panel and the Level panel, the editor's two modeling documents.
+Part of [EDITOR.md](../EDITOR.md): The Voxel panel and the Blockout panel, the editor's two modeling documents.
 
-# Editor: Voxel and level panels
+# Editor: Voxel and Blockout panels
 
 ## Voxel panel
 
-View > Voxel opens a voxel document (`*.voxel.json`, [MODELING_VOXELS.md](../modeling/MODELING_VOXELS.md)): type its path and press Open, or
-double click it in the Project panel. The panel shows, from the top:
+Panels > Voxel opens a voxel document (`*.voxel.json`, [MODELING_VOXELS.md](../modeling/MODELING_VOXELS.md)): type its path and press Open,
+or double click it in the Project panel. **Reload** reads the file again. Under the path are the size in cells, `voxelSize`, the pivot and
+the number of layers and frames, and a **Bake** button that runs `voxel.bake` (a `.glb` with a palette picture, LODs and a collider hint).
+A bake is not an undo step: it writes new files and the document stays as it was. It runs in a child `factoria` process on a worker thread
+(the one the Project panel's actions use), so the window keeps drawing: **Bake** is off while it runs, **Cancel bake** shows beside it, and
+the Project panel lists the files when it ends. It reads the document when it starts: an edit made while it runs may not be in the model
+(bake again). The editor needs the `factoria` executable next to it; without one the editor shows the error.
 
-- **Info**: the path, the size in cells, `voxelSize`, the pivot and the number of layers and frames, and a **Bake** button that runs
-  `voxel.bake` (a `.glb` with a palette picture, LODs and a collider hint). A bake is not an undo step: it writes new files and the
-  document stays as it was. It runs in a child `factoria` process on a worker thread (the one the Project panel's actions use), so
-  the window keeps drawing: the panel says "Baking..." with a **Cancel bake** button, and the Project panel lists the files when it
-  ends. It reads the document when it starts: an edit made while it runs may not be in the model (bake again). The editor needs the
-  `factoria` executable next to it; without one the panel shows the error.
+Below come a column of foldable sections and the slice. A panel too narrow for the two side by side puts the slice first and scrolls all of
+it as one.
+
 - **Palette**: one swatch per colour (index 1 up; index 0 is "no cell"). Click a swatch to pick the index the left button paints.
-  The colour picker and the Roughness, Metalness, Emissive and Transparent sliders change that entry when you let go of them
-  (`voxel.set_palette`: one step per change, not one per frame of the drag). `+ Colour` adds a grey entry at the end.
-- **Layers**: a checkbox shows or hides a layer, a click selects it, `+ Layer` adds one (`voxel.add_layer`), `Remove` takes the
-  selected one out of every frame (`voxel.remove_layer`), and the Name field renames it. A layer cannot be locked: the document has no such setting.
-- **Frames**: a click selects a frame, `+ Frame` adds an empty one, `Duplicate` copies the selected one (`voxel.add_frame`), `Remove`
-  deletes it, and Duration changes its length in seconds.
-- **Slice**: the cells of one Y layer of the selected layer and frame as a grid of x (columns) by z (rows, z = 0 at the top). The Y
-  slider picks the slice and Zoom the size of a cell. The other visible layers show dimmed under the selected one (the ghost is kept per
-  document, frame, layer and Y; on a big slice, more than 2^18 cells read for one Y, it is not drawn while the Y thumb is held and
-  appears when you let go). Hold the left
-  button and drag to paint the picked palette index, hold the right button to erase (Esc cancels the stroke). The stroke is
-  drawn at once but written when you let go: **one `voxel.set` and one undo step** however many cells it crossed.
+  The **Colour** field and the Roughness, Metalness, Emissive and Transparent sliders change that entry when you let go of them
+  (`voxel.set_palette`: one step per change, not one per frame of the drag). **Add a colour** adds a grey entry at the end.
+- **Layers**: a list with a **Visible** box on each row; a click selects a layer. **Add a layer** (`voxel.add_layer`), **Remove** takes the
+  selected one out of every frame (`voxel.remove_layer`), and the Name field renames it. A layer cannot be locked: the document has no
+  such setting.
+- **Frames**: a click selects a frame, **Add a frame** adds an empty one, **Duplicate** copies the selected one (`voxel.add_frame`),
+  **Remove** deletes it, and **Duration (s)** changes its length.
+- **Brush in the viewport**: the tools of the next section and **Show the model in the viewport**.
+- **The slice**: the cells of one Y layer of the selected layer and frame as a grid of x (columns) by z (rows, z = 0 at the top).
+  **Layer Y** picks the slice. **Zoom** sets the size of a cell, the mouse wheel and a pinch zoom at the pointer (two fingers on a trackpad
+  move the slice, and zoom with Ctrl or Cmd held), a drag with the middle button, or with Space held, moves it, and **Fit** shows it all.
+  The other visible layers show dimmed under the selected one (the ghost is kept per document, frame, layer and Y; on a big slice, more
+  than 2^18 cells read for one Y, it is not drawn while the Y slider is held and appears when you let go). Hold the left button and drag
+  to paint the picked palette index, hold the right button to erase (Esc cancels the stroke, and so does the window losing the focus).
+  The stroke is drawn at once but written when you let go: **one `voxel.set` and one undo step** however many cells it crossed.
 
 The panel never writes the file itself, so it has no unsaved state: closing the editor or the project asks nothing about it. Every
 edit is a `voxel.*` command (the Console and the AI can make the same one), and the undo entry of an edit is the `restore` the command
-returned, run as its own command (`voxel.restore`, or `voxel.set_layer`, `voxel.set_frame` and `voxel.set_info` with the old values), so Redo works too. Layers and frames are edited with `voxel.set_layer`, `voxel.set_frame`, `voxel.remove_layer` and `voxel.remove_frame`, each one step. When a command
-says `restoreSkipped` (it could not keep the previous file) the edit is done but cannot be undone, and the panel says so in yellow.
+returned, run as its own command (`voxel.restore`, or `voxel.set_layer`, `voxel.set_frame` and `voxel.set_info` with the old values), so
+Redo works too. Layers and frames are edited with `voxel.set_layer`, `voxel.set_frame`, `voxel.remove_layer` and `voxel.remove_frame`,
+each one step. When a command says `restoreSkipped` (it could not keep the previous file) the edit is done but cannot be undone, and the
+editor says so, in a message and under the path.
 The file is looked at about every 0.3 s of the editor's clock, so an edit from the Console or the AI shows at once. While the game runs
 the panel and the viewport tools are read only.
 
 ### Viewport tools
 
-The **Viewport tool** section of the panel (or the keys 1 to 5 while the viewport is hovered or focused) picks what the left button does in the
+The **Brush in the viewport** section of the panel (or the keys 1 to 5 while the viewport is hovered or focused) picks what the left button does in the
 3D viewport while the panel has a document open. **Off** (the default) leaves the viewport as it is: it selects entities. The other
 modes swallow the left click over the viewport and never select or move an entity:
 
@@ -48,8 +55,8 @@ modes swallow the left click over the viewport and never select or move an entit
 | **Box** (4) | press on one cell, release on another: fills the box between them (`voxel.box`, a "W x H x D" label shows its size) | carves it (colour 0) |
 | **Extrude** (5) | click a face: pushes it out one layer (`voxel.extrude_face`) | pushes it in one layer |
 
-The keys work while the viewport is hovered or focused, also while the mode is Off. The tool works only while the Voxel window is visible (not
-in a background tab), the game is not running and no bake runs (it reads the file). On a hidden selected layer it does nothing and says so.
+The keys work while the viewport is hovered or focused, also while the mode is Off. The tool works only while the Voxel panel is shown (not
+behind another tab), the game is not running and no bake runs (it reads the file). On a hidden selected layer it does nothing and says so.
 
 Alt+click picks the colour of the voxel under the mouse (it becomes the palette index the tools write), `[` and `]` step that index,
 and Esc takes an open stroke back. Edits go to the **selected layer and frame**, with the selected palette index.
@@ -72,42 +79,54 @@ entity would be saved into it. So the model has no depth test against the scene 
 triangles, or a grid of more than about four million cells, only the document's box is drawn. The cell the mouse points at is outlined
 and a Box or Extrude shows what it will do. None of it is saved.
 
-## Level panel
+## Blockout panel
 
-View > Level opens a level document (`*.level.json`, [MODELING_LEVELS.md](../modeling/MODELING_LEVELS.md)): type its path and press Open,
-double click it in the Project panel, or select a `LevelGeometry` entity and press **From selected entity**. **New** makes an empty
+Panels > Blockout opens a level document (`*.level.json`, [MODELING_LEVELS.md](../modeling/MODELING_LEVELS.md)): type its path and press
+Open, double click it in the Project panel, or select a `LevelGeometry` entity and press **From selected entity**. **New** makes an empty
 document at the path (`level.create`, which never overwrites a file) and **Add to scene** spawns an entity whose `LevelGeometry` shows
 the open document (one Undo step of the scene). The panel never writes the file: every button runs a `level.*` command, so the file,
 the live level in the viewport and Undo are one path, and an AI or the Console makes the same edit. **Every edit is one Undo step**
 (Ctrl+Z puts the file back byte for byte with `level.restore`, Ctrl+Shift+Z does it again); an edit that cannot be undone (the old
 file was too big to keep) says so under the path and clears the redo steps. The panel reads the file again when its time or size
-changes, and a file under 256 KB is read again and compared on every check (a rewrite in the same second and of the same size still shows), so an edit by the Console shows at once; a file that fails to load keeps the message
-"press Reload" under the path and is read again by itself. While the game plays the buttons are off. From the top:
+changes, and a file under 256 KB is read again and compared on every check (a rewrite in the same second and of the same size still
+shows), so an edit by the Console shows at once; a file that fails to load keeps the message "press Reload" under the path and is read
+again by itself. While the game plays the buttons are off.
 
+**Big documents are written in the background.** An edit of a level file over 16 KB, or of a voxel model over 16 KB or of 262,144 cells
+(64 x 64 x 64) and more, runs on a thread, so the release of a stroke or a press such as a brush's Lock does not wait for the file: the
+panel and the viewport show the result a moment later. Its Undo step is there from the press, a refused edit is told then and leaves no
+step, and whatever must see the file (the next press or key, Undo, Play, Save, a command from the Console or an AI, closing) waits for the
+write first. Undo and Redo of these edits still write in the press.
+
+From the top, in foldable sections:
+
+- **Viewport tool**: the modes of the Level tool as buttons (see below) and the operation, add or subtract, of a new brush.
 - **Grid and guides**: the grid size in metres (0.001 to 100; saved in the document, one Undo step) is the step the Level tool
-  snaps to (Ctrl held turns snapping off, or on if the **Snap to the grid** checkbox is off). **Character guides** below it are
+  snaps to (Ctrl held turns snapping off, or on if the **Snap to the grid** box is off). The **Character guides** are under it,
   described in their own section further down.
-- **Brushes**: **Add brush** adds a brush of the chosen kind and operation (add or subtract) at the origin, **Delete** removes the
-  selected ones (`level.remove_brush`). The table lists each brush's name and id, kind, operation, group, a **Lock** checkbox
+- **Check**: **Check level** and its findings, also described further down.
+- **Brushes**: **Add brush** adds a brush of the chosen kind and operation at the origin, **Delete** removes the
+  selected ones (`level.remove_brush`). The table lists each brush's name (or id), kind, operation, group, a **Lock** box
   (`level.set_brush`) and whether its group is hidden. A click selects the brush and every brush of its group, Alt+click only the
-  brush, Ctrl+click adds or removes one. A locked brush, or one in a hidden group, is not picked by the Level tool.
-- **Groups**: a round button chooses a group, its name is edited in place, **Visible** off makes the Level tool draw no outline for its brushes and never pick them, and **Locked**
-  stops the tool from editing them (the built level, the game and the collision still have every brush; `level.group`). **Group selection** puts the selected brushes in
-  a new group named in the field, **Ungroup** dissolves the chosen one and its brushes move to its parent.
-- **Materials**: one row per slot with its colour (`#rrggbb` or `#rrggbbaa`), texture path, `*.material.json` path and metres per
-  tile, each applied when you leave the field (`level.set_materials`). **Assign to selection** gives the selected brushes the chosen
-  slot on every face (`level.set_material`), **Add slot** and **Remove slot** (the faces fall back to `default`) change the table.
+  brush, Ctrl or Cmd+click adds or removes one. A locked brush, or one in a hidden group, is not picked by the Level tool.
+- **Groups**: a click chooses a group, its name is edited below the list, **Visible** off makes the Level tool draw no outline for its
+  brushes and never pick them, and **Locked** stops the tool from editing them (the built level, the game and the collision still have
+  every brush; `level.group`). **Group selection** puts the selected brushes in a new group named in the field, **Ungroup** dissolves the
+  chosen one and its brushes move to its parent.
+- **Materials**: a list of the slots, and for the chosen one its colour (`#rrggbb` or `#rrggbbaa`), texture path, `*.material.json` path
+  and metres per tile, each applied when you leave the field (`level.set_materials`). **Assign to selection** gives the selected brushes
+  that slot on every face (`level.set_material`), **Add slot** and **Remove slot** (the faces fall back to `default`) change the table.
 - **Edit the selection**: **Hollow** turns the one selected box or cylinder into a room with walls of the given thickness, optionally
-  open at the top (`level.hollow`); **Mirror** mirrors the selection across the plane `axis = at`, keeping the original or, with Keep original off,
-  mirroring it in place (`level.mirror`); **Array** adds copies, each one a step further (`level.array`); **Clip** cuts the one selected brush with the plane
-  `dot(normal, p) = offset` of the level's space and keeps the part below, above or both (`level.clip`).
+  open at the top (`level.hollow`); **Mirror** mirrors the selection across the plane `axis = at`, keeping the original or, with Keep
+  original off, mirroring it in place (`level.mirror`); **Array** adds copies, each one a step further (`level.array`); **Clip** cuts the
+  one selected brush with the plane `dot(normal, p) = offset` of the level's space and keeps the part below, above or both (`level.clip`).
 
 ## Level tool
 
-The **Viewport tool** section of the Level panel (and the number keys over the viewport) chooses what the mouse does in the viewport of the
+The **Viewport tool** section of the Blockout panel (and the number keys over the viewport) chooses what the mouse does in the viewport of the
 open document: **1 Select**, **2 Draw box**, **3 Draw polygon**, **4 Face**, **5 Edge**, **6 Vertex**, **7 Move**, **8 Rotate**,
 **9 Clip**, **0 Hollow**. W, E, R and Q hand the viewport back (mode Off), as does pressing the active mode button again; the tool is only
-on while the Level panel shows a document, the game is stopped and the document's `LevelGeometry` entity is in the scene. Where the
+on while the Blockout panel is shown with a document, the game is stopped and the document's `LevelGeometry` entity is in the scene. Where the
 Voxel tool is available the number keys belong to it. The tool draws with the overlay only (a grid on the working plane, the sharp edges
 of every visible brush, the handles of the selection, a preview of the gesture) and shows its hint and any error at the top left of the
 viewport.
@@ -146,7 +165,7 @@ without a window; the autotest sections L1 and L2 drive the panel and the tool i
 
 ## Character guides, Check and Play from here
 
-The **Grid and guides** header of the Level panel holds six numbers of the character the level is made for: height, radius, step
+The **Grid and guides** section of the Blockout panel holds six numbers of the character the level is made for: height, radius, step
 height, slope limit, jump height and reach. A number the document sets (`guides` in the file) wins; one it leaves out comes from the
 `CharacterController3D` of the entity the `LevelGeometry` names in `guideEntity`, then from the first `CharacterController3D` of the
 scene (scaled by its Transform), then from the defaults; each row says which. Editing a number writes the document (one Undo step, a
@@ -174,7 +193,7 @@ Autotest section L5 drives the body, the capsule cast, Check, Focus, the stale m
 
 ## Painting on a model
 
-**Paint**, a checkbox over the picture of the Model panel (View > Model, [Model panel](EDITOR_ANIMATION.md#model-panel)), turns the panel into a brush for the open
+**Paint**, a checkbox over the picture of the Model panel (Panels > Model, [Model panel](EDITOR_ANIMATION.md#model-panel)), turns the panel into a brush for the open
 model. It paints through the `model.paint.*` commands ([MODELING_EDITING.md](../modeling/MODELING_EDITING.md), "Painting"), so an AI and a person can paint the same
 model in turns.
 
@@ -204,30 +223,33 @@ painted layer, an image document or the model was changed since by something els
 
 ### Painting in the scene
 
-**View > Model paint** (a tab next to Inspector) paints the selected entity's model in the viewport, among the lights and neighbours of the scene. The entity needs a
-`MeshRenderer` whose `.glb` was baked from a model document (`model.create`, then `model.bake`); for anything else the window says what to do. The brush, channels,
-layers, stencil, symmetry and **Replace foreign file** are those of the Model panel's **Paint**, with the same settings, the same `model.paint.stroke` and the same
-Undo steps. There is one brush: opening the window turns **Paint** off in the Model panel, and turning it on there closes the window.
+**Paint in the viewport**, in the **Model paint** section of the Inspector, paints the selected entity's model in the viewport, among the lights and neighbours of the
+scene. Every entity with a `MeshRenderer` has the section, folded, below its components; **Panels > Model paint** opens it and arms the brush. The `.glb` must be
+baked from a model document (`model.create`, then `model.bake`); for anything else the section says what to do. The brush, channels, layers, stencil, symmetry and
+**Replace foreign file** are those of the Model panel's **Paint**, with the same settings, the same `model.paint.stroke` and the same Undo steps; they show while the
+brush is armed. There is one brush: arming it turns **Paint** off in the Model panel, and turning it on there gives it up.
 
-- **The mouse.** A left drag on the model paints; Alt+click, the pickers, **Place** and Escape work as in the Model panel. A click on another entity selects that one.
-  While the window is behind another tab (the Inspector, say) the brush is off and the gizmos work.
-- **The view.** The viewport is the game's camera: it does not orbit. To reach another side, turn the entity or move the camera with the window behind another tab,
+- **The mouse.** A left drag on the model paints; Alt+click, the pickers, **Place** and Escape work as in the Model panel. A click on another entity selects that one
+  and gives the brush up.
+- **Giving it up.** Another selection, Play, closing the Inspector, another viewport tool or Escape give the brush up (a first Escape lets go of **Pick value** or
+  **Place**, and one during a stroke only takes the stroke back). Another tab in front of the Inspector does not.
+- **The view.** The viewport is the game's camera: it does not orbit. To reach another side, turn the entity or move the camera (with the brush given up, the gizmos work),
   or paint that side in the Model panel, which orbits.
-- **What hides the brush.** Another mesh or a `Terrain3D` in front of the model: the window says which one, and nothing is painted through it. Sprites, particles,
+- **What hides the brush.** Another mesh or a `Terrain3D` in front of the model: the section says which one, and nothing is painted through it. Sprites, particles,
   voxels and UI are not considered. A drag that passes behind something goes straight on from the last point to the next.
 - **Scale.** The radius is in metres of the model, not of the world: on a scaled entity (or under a scaled parent) the brush
   covers as much more or less, and on an uneven scale the ring is stretched with the model. A mirrored entity (a negative
   scale) is drawn and painted from outside like any other: the ring under the mouse is the mirror image of the one on the
   plain model. A scale of zero has nothing to paint.
-- **What is shown.** `MeshRenderer.texture` and `material` draw instead of the model's textures, and `color` and `tint` multiply them: the window warns. An animated
+- **What is shown.** `MeshRenderer.texture` and `material` draw instead of the model's textures, and `color` and `tint` multiply them: the section warns. An animated
   model is painted at its rest pose. The layers of every entity that shows the same `.glb` change together.
-- **Play.** The brush is off while the game runs; a stroke already let go is written after **Stop**.
+- **Play.** Play gives the brush up; a stroke already let go is written after **Stop**.
 
 While the button is down the model shows no paint yet in the viewport, only the brush; letting go writes the stroke and the renderer reads the `.glb` again.
 
 ## Drawing an outline
 
-**Draw**, a checkbox next to Paint in the Model panel (View > Model, [Model panel](EDITOR_ANIMATION.md#model-panel)), makes and edits `outline` nodes by hand: a closed
+**Draw**, a checkbox next to Paint in the Model panel (Panels > Model, [Model panel](EDITOR_ANIMATION.md#model-panel)), makes and edits `outline` nodes by hand: a closed
 shape, with holes, that becomes a solid whose surface rises from the border ([Outlines](../modeling/MODELING_SHAPES.md#outlines-outline-and-modelfrom_outline)).
 Picking `outline` next to **Add** and pressing Add turns Draw on too, and so does **Edit in the view** next to the `points` or `holes` of a picked node. Draw and
 Paint are never on together.

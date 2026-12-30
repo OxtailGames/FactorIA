@@ -1,0 +1,51 @@
+{
+    "editor": {
+        "ai_memory_model": {
+            "say": {
+                "theCommandFailed": "The command failed.",
+                "justNow": "just now",
+                "minAgo": "{age} min ago",
+                "hAgo": "{age} h ago",
+                "nothingToStoreTheTextIs": "Nothing to store: the text is empty (text inside <private> is never stored).",
+                "tooLongBytesAtMostOne": "Too long: {bytes} bytes, at most {kMemoryMaxTextBytes}. One entry is one short statement.",
+                "cannotReadTheProjectMemory": "Cannot read the project memory: {why}{hint}",
+                "tidyIsRunningWaitForIt": "Tidy is running: wait for it to finish.",
+                "addedWithoutThePrivateText": "Added {id} without the <private> text.",
+                "thereIsNoEntryAnyMore": "There is no entry {id} any more (it was removed outside this window).",
+                "savedWithoutThePrivateText": "Saved {id} without the <private> text.",
+                "editOf": "edit of {id}",
+                "deletedItIsUnderRecentlyRemoved": "Deleted {id}. It is under Recently removed.",
+                "deleteOf": "delete of {id}",
+                "restoredItsLinksToOtherEntries": "Restored {id} (its links to other entries do not come back).",
+                "cannotUndoTheIsAlreadyBack": "Cannot undo the {label}: {id} is already back. Nothing was changed.",
+                "undidThe": "Undid the {label}.",
+                "tidyFailed": "Tidy failed: {error}",
+                "tidiedTheOldFileIsMemory": "Tidied: {result}. The old file is memory.json.bak.",
+                "facts": "Facts",
+                "decisions": "Decisions",
+                "preferences": "Preferences",
+                "daysAgo": {
+                    "one": "{count} day ago",
+                    "other": "{count} days ago"
+                },
+                "cannotAddTheEntry": "Cannot add the entry",
+                "cannotSave": "Cannot save {id}",
+                "cannotDelete": "Cannot delete {id}",
+                "cannotRestore": "Cannot restore {id}",
+                "added": "Added {id}.",
+                "adding": "adding {id}",
+                "saved": "Saved {id}.",
+                "cannotUndoThe": "Cannot undo the {label}",
+                "whatWhy": "{what}: {why}",
+                "itsLinksDidNotComeBack": "Its links to other entries did not come back.",
+                "mergeInto": "Merge {removed} into {kept}: {reason}",
+                "dropLine": "Drop {id} ({kind}): {reason}",
+                "linkLine": "Link {a} and {b}: {reason}",
+                "ignoredLine": "Ignored ({what}): {why}",
+                "noteLine": "Note: {note}",
+                "cannotUndoIsGone": "Cannot undo the {label}: {id} is gone (it was removed outside this window). Nothing was changed.",
+                "cannotUndoWasChanged": "Cannot undo the {label}: {id} was changed since (by the assistant or another program). Nothing was changed."
+            }
+        }
+    }
+}

@@ -20,7 +20,7 @@ scene.permanent = true;
 // ... one add() for each panel
 
 LayoutStore store(panels, layout_file(userFolder, projectFolder));
-const LayoutLoad loaded = store.load(imguiIniFile);  // loaded.message says what happened to a damaged file
+const LayoutLoad loaded = store.load(oldLayoutFile);  // loaded.message says what happened to a damaged file
 
 // In every build of the window:
 DockProps props;
@@ -35,7 +35,8 @@ if (const auto seconds = store.tick(ui.now())) ui.wake_in(*seconds);
 `PanelDef` is what the registry knows of one:
 
 - `id` (kept in the layout file; UTF-8 without `/`, `%` or `@`), `name` (a key of the strings), `icon`, `group` (always
-  there, with a file, to publish, settings and help, the person's own).
+  there, with a file, to publish, settings and help,
+  the person's own, of the selection, of the level).
 - `place`, where it opens when it was not open: the centre, beside it, left, right, right below, bottom. A panel joins
   the group that is already there.
 - `openByDefault`, `permanent` (the centre's own panel: not closed, not moved), `perFile` (one for each file: the tab is
@@ -66,7 +67,8 @@ panel is, so a scroll, a selection or an open section moves with it.
   Escape during a drag puts every size back.
 - **A window made smaller** keeps the sizes chosen: what is shown is squeezed, the centre last, and groups that no
   longer fit are shown as tabs of one. Made larger again, everything is where it was.
-- **Tabs that do not fit** in their row are in a menu at its end ("+3").
+- **Tabs that do not fit** in their row: the ones behind show their icon alone first (all of them when the names of
+  buttons are hidden), and what still does not fit is in a menu at its end ("+3").
 
 With the keyboard: F6 and Shift+F6 go to the next and the previous group; Ctrl+Tab and Ctrl+Shift+Tab to the next and
 the previous panel of the group (from nowhere, F6 begins at the first group and Shift+F6 at the last); on a tab the
@@ -94,8 +96,8 @@ named layouts (`save_as`, `apply`, `remove`; `reset` is the default again) and t
 - A file that is not a layout, or of a newer version, is renamed to `.damaged` (`.damaged-2`...) and the default is
   used. One that cannot be read or renamed is never written over.
 - Inside a layout, a part that makes no sense is left out and the rest is read.
-- With no file yet, the default is made with each panel open or closed as the ImGui editor had it
-  (`[FactorIAEditor][Panels]` of its ini), once, and its switches go to `settings`: `drawOnDemand`, `aiInputHeight`,
+- With no file yet, the default is made with each panel open or closed as the editor before the toolkit had it
+  (`[FactorIAEditor][Panels]` of its ini file), once, and its switches go to `settings`: `drawOnDemand`, `aiInputHeight`,
   `viewportView`, `rewind`.
 
 Limits: 256 panels open, 64 groups, 16 levels of splits, 8 windows, a file of 1 MiB, 32 named layouts.

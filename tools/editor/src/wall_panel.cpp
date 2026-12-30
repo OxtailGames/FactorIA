@@ -1,32 +1,39 @@
 // The "My games" tab of the start window: one tile per project with its cover picture, name and the time it was last opened; a
 // click on the picture opens the project, the Play button opens it and starts Play. The model is project_wall.h (pure, tested
-// in tools/editor/tests/project_wall_tests.cpp); this file draws it and keeps the tiles' textures.
+// in tools/editor/tests/project_wall_tests.cpp); this file declares it and keeps the tiles' textures.
 #include <algorithm>
-#include <cfloat>
+#include <cmath>
 #include <ctime>
 #include <filesystem>
 
+#include "app_dialogs.h"
 #include "editor_internal.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
-#include "imgui_internal.h"
+#include "fa/toolui/canvas.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/layout.h"
 #include "recent_projects.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
+
+using toolui::operator""_k;
 
 namespace {
 
 constexpr std::size_t kWallMax = 36;  // tiles at most: the recent list (24) and the folders found by the scan
 constexpr int kLoadsPerFrame = 1;     // pictures decoded and uploaded in one frame: the window opens without a hitch
 constexpr int kPlayAfterOpenFrames = 3600;  // a project that never becomes ready (about a minute) is given up on
+constexpr float kTileW = 180.0f, kPictureH = 101.0f;  // a tile's picture, 16:9
 
 }  // namespace
 
+// The pictures go to the retired ones: what the last build drew may still name them.
 void Editor::wall_release_textures() {
     for (auto& [dir, t] : wallTiles_) {
         (void)dir;
-        if (t.tex.view || t.tex.image) ui::destroy_texture(t.tex.image, t.tex.view);
+        if (t.tex.view || t.tex.image) retiredTextures_.push_back({uiFrame_, t.tex.image, t.tex.view});
     }
     wallTiles_.clear();
     wallStale_ = true;
@@ -35,8 +42,10 @@ void Editor::wall_release_textures() {
 void Editor::wall_forget_tile(const std::string& dir) {
     auto it = wallTiles_.find(dir);
     if (it == wallTiles_.end()) return;
-    if (it->second.tex.view || it->second.tex.image) ui::destroy_texture(it->second.tex.image, it->second.tex.view);
+    if (it->second.tex.view || it->second.tex.image)
+        retiredTextures_.push_back({uiFrame_, it->second.tex.image, it->second.tex.view});
     wallTiles_.erase(it);
+    if (shell_) shell_->ui().invalidate();
 }
 
 void Editor::rebuild_wall() {
@@ -49,7 +58,8 @@ void Editor::rebuild_wall() {
             ++it;
             continue;
         }
-        if (it->second.tex.view || it->second.tex.image) ui::destroy_texture(it->second.tex.image, it->second.tex.view);
+        if (it->second.tex.view || it->second.tex.image)
+            retiredTextures_.push_back({uiFrame_, it->second.tex.image, it->second.tex.view});
         it = wallTiles_.erase(it);
     }
 }
@@ -88,20 +98,13 @@ void Editor::poll_play_after_open() {
     play();
 }
 
-void Editor::draw_wall_tab() {
+void Editor::declare_wall_tab() {
     if (wallStale_) rebuild_wall();
+    toolui::Ui& ui = shell_->ui();
     if (wall_.empty()) {
-        ImGui::TextWrapped(
-            "The games you open or create appear here, each with a picture of where you left it. Open a project "
-            "folder or create one in the Projects tab, or start from an example in the Examples tab.");
-        at_track("wall:empty");
+        name_node("wall:empty", dialog_line(ui, "wall-empty", "editor.app.wall.empty"_k));
         return;
     }
-    constexpr float kTileW = 180.0f, kPicH = kTileW * 9.0f / 16.0f, kGap = 8.0f;
-    const float lineH = ImGui::GetTextLineHeight();
-    const float playW = ImGui::CalcTextSize("Play").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-    const std::int64_t now = std::int64_t(std::time(nullptr));
-    int loadsLeft = kLoadsPerFrame;
     // The picture of a tile: the first of cover, icon and session picture that decodes (a damaged one gives way to the next
     // kind), else none, and the generated tile is drawn.
     auto load_tile = [](const std::string& dir, WallTile& t) {
@@ -120,81 +123,145 @@ void Editor::draw_wall_tab() {
         }
     };
 
-    ImGui::BeginChild("##wall", ImVec2(0, 330), ImGuiChildFlags_Borders);
-    const float avail = ImGui::GetContentRegionAvail().x;
-    const int cols = std::max(1, int((avail + kGap) / (kTileW + kGap)));
+    toolui::ScrollAreaProps area;
+    area.name = "editor.app.wall.list"_k;
+    area.layout.height = 330.0f;
+    const std::string areaId = ui.child_id("wall-list");
+    const Rect seen = ui.last_rect(areaId);
+    toolui::scroll_area_begin(ui, "wall-list", area);
+    toolui::NodeDesc grid;
+    grid.layout.direction = toolui::Direction::Row;
+    grid.layout.wrap = true;
+    grid.layout.gap = toolui::Space::X8;
+    grid.layout.shrink = 0.0f;
+    ui.open("tiles", grid);
+    const std::int64_t now = std::int64_t(std::time(nullptr));
     const std::string openDir = engine_ && !projectDir_.empty() ? normalize_project_path(projectDir_) : std::string();
+    const float scale = std::max(ui.scale(), 0.01f);
+    int loadsLeft = kLoadsPerFrame;
+    bool waiting = false;  // a picture in sight is still to be looked for
+    if (const float at = ui.scroll_offset(areaId).y; at != wallScroll_) {
+        wallScroll_ = at;  // the places below are those of before it moved
+        waiting = true;
+    }
+    std::string chosen;
+    bool start = false;
     for (std::size_t i = 0; i < wall_.size(); ++i) {
         const WallEntry& e = wall_[i];
-        if (i % std::size_t(cols) != 0) ImGui::SameLine(0.0f, kGap);
-        ImGui::PushID(int(i));
-        ImGui::BeginGroup();
-        const ImVec2 p0 = ImGui::GetCursorScreenPos();
-        const ImVec2 p1(p0.x + kTileW, p0.y + kPicH);
         const std::string folder = fs::path_to_utf8(fs::path_from_utf8(e.dir).filename());
         const bool isOpen = e.dir == openDir;
+        toolui::NodeDesc tile;
+        tile.layout.direction = toolui::Direction::Column;
+        tile.layout.gap = toolui::Space::X2;
+        tile.layout.width = kTileW;
+        tile.layout.shrink = 0.0f;
+        ui.open(std::to_string(i) + ":" + folder, tile);  // a path has slashes, which an id cannot
 
-        const bool clicked = ImGui::InvisibleButton("##open", ImVec2(kTileW, kPicH));
-        at_track("wall:tile:" + folder);
-        const bool hovered = ImGui::IsItemHovered();
-        ImGui::SetItemTooltip("%s\n%s", e.dir.c_str(), isOpen ? "Open now." : "Click to open this game.");
-
-        WallTile& tile = wallTiles_[e.dir];
-        if (!tile.resolved && loadsLeft > 0 && ImGui::IsRectVisible(p0, p1)) {
-            --loadsLeft;
-            load_tile(e.dir, tile);
-        }
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        if (tile.tex.view) {
-            dl->AddImage(ImTextureRef(ImTextureID(ui::texture_from_view(tile.tex.view, true))), p0, p1);
-        } else {
-            const GeneratedTile g = generated_tile(e.name);
-            dl->AddRectFilled(p0, p1, IM_COL32(g.r, g.g, g.b, 255), 3.0f);
-            const float size = ImGui::GetFontSize() * 2.6f;
-            const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.0f, g.initials.c_str());
-            dl->AddText(ImGui::GetFont(), size, ImVec2(p0.x + (kTileW - ts.x) * 0.5f, p0.y + (kPicH - ts.y) * 0.5f),
-                        IM_COL32(255, 255, 255, 230), g.initials.c_str());
-        }
-        dl->AddRect(p0, p1, hovered ? IM_COL32(120, 170, 255, 255) : IM_COL32(90, 90, 100, 255), 3.0f, 0,
-                    hovered ? 2.0f : 1.0f);
-
-        const float y = p0.y + kPicH + 3.0f;
-        ImGui::SetCursorScreenPos(ImVec2(p0.x, y));
-        ImGui::PushClipRect(ImVec2(p0.x, y), ImVec2(p0.x + kTileW, y + lineH), true);
-        ImGui::TextUnformatted(e.name.c_str());
-        ImGui::PopClipRect();
-        ImGui::SetCursorScreenPos(ImVec2(p0.x, y + lineH + 1.0f));
-        const std::string age = isOpen ? std::string("open now") : wall_age_text(now, e.lastOpened);
-        ImGui::TextDisabled("%s", age.c_str());
-        ImGui::SetCursorScreenPos(ImVec2(p0.x + kTileW - playW, y + lineH + 1.0f));
-        const bool play = ImGui::SmallButton("Play");
-        at_track("wall:play:" + folder);
-        ImGui::SetItemTooltip("Open this game and start it.");
-        ImGui::SetCursorScreenPos(ImVec2(p0.x, y + 2.0f * lineH + 4.0f));
-        ImGui::Dummy(ImVec2(kTileW, 4.0f));  // the group ends below the text lines
-        ImGui::EndGroup();
-        ImGui::PopID();
-
-        if (clicked || play) {
-            dlgOpenPath_ = e.dir;
-            dlgError_.clear();
-            if (isOpen) {  // already open: no reload (it would drop unsaved work), just close the window and play
-                showProjectDialog_ = false;
-                dlgScanned_ = false;
-                if (play) this->play();
+        const std::string pictureId = ui.child_id("open");
+        const toolui::Response pressed = ui.response(pictureId);
+        const Rect last = ui.last_rect(pictureId);
+        WallTile& held = wallTiles_[e.dir];
+        const bool inSight = last.w > 0.0f && last.y < seen.y + seen.h && last.y + last.h > seen.y;
+        if (!held.resolved && inSight) {
+            if (loadsLeft > 0) {
+                --loadsLeft;
+                load_tile(e.dir, held);
             } else {
-                if (play) {
-                    playAfterOpen_ = e.dir;
-                    playAfterOpenFrames_ = 0;
-                } else {
-                    playAfterOpen_.clear();
-                }
-                open_project(e.dir);
+                waiting = true;
             }
         }
+        if (last.w <= 0.0f && !held.resolved) waiting = true;  // its place is known after this build
+
+        const float w = last.w > 0.0f ? last.w : std::round(kTileW * scale);
+        const float h = last.h > 0.0f ? last.h : std::round(kPictureH * scale);
+        auto picture = std::make_shared<toolui::Canvas>();
+        picture->width = w;
+        picture->height = h;
+        GeneratedTile generated;
+        if (held.tex.view) {
+            toolui::CanvasImage image;
+            image.rect = Rect{0.0f, 0.0f, w, h};
+            image.view = held.tex.view;
+            picture->images.push_back(image);
+        } else {
+            generated = generated_tile(e.name);
+            picture->under.push_back(
+                {Rect{0.0f, 0.0f, w, h}, Color::rgba8(generated.r, generated.g, generated.b), 3.0f * scale});
+        }
+        if (pressed.hovered)
+            for (const Rect& edge : {Rect{0.0f, 0.0f, w, scale}, Rect{0.0f, h - scale, w, scale},
+                                     Rect{0.0f, 0.0f, scale, h}, Rect{w - scale, 0.0f, scale, h}})
+                picture->over.push_back({edge, ui.theme().color(toolui::ColorRole::Text), 0.0f});
+
+        toolui::NodeDesc open;
+        open.role = toolui::Role::Button;
+        open.name = toolui::literal_text(e.name);
+        open.input.click = open.input.focus = open.input.hover = true;
+        open.decor.ring = true;
+        open.tooltip = toolui::Text(isOpen ? "editor.app.wall.openNowTip"_k : "editor.app.wall.openTip"_k,
+                                    Json::object({{"dir", e.dir}}));
+        open.layout.direction = toolui::Direction::Column;
+        open.layout.width = kTileW;
+        open.layout.height = kPictureH;
+        open.layout.align = toolui::Align::Center;
+        open.layout.justify = toolui::Justify::Center;
+        open.canvas = std::move(picture);
+        const toolui::NodeIndex node = ui.open("open", open);
+        if (!held.tex.view) {
+            toolui::TextLook look;
+            look.font = toolui::FontStep::Display;
+            look.bold = true;
+            ui.text("initials", toolui::literal_text(generated.initials), look);
+        }
+        ui.close();
+        name_node("wall:tile:" + folder, node);
+
+        toolui::LabelProps name;
+        name.text = toolui::literal_text(e.name);
+        toolui::label(ui, "name", name);
+        open_row(ui, "foot");
+        toolui::LabelProps age;
+        age.text =
+            isOpen ? toolui::Text("editor.app.wall.openNow"_k) : toolui::literal_text(wall_age_text(now, e.lastOpened));
+        age.dim = true;
+        age.layout.grow = 1.0f;
+        toolui::label(ui, "age", age);
+        toolui::ButtonProps play;
+        play.name = "editor.app.wall.play"_k;
+        play.tooltip = "editor.app.wall.playTip"_k;
+        const toolui::ToggleResult played = toolui::button(ui, "play", play);
+        name_node("wall:play:" + folder, played.node);
+        ui.close();  // foot
+        ui.close();  // the tile
+        if (pressed.clicks > 0 || played.clicked) {
+            chosen = e.dir;
+            start = played.clicked;
+        }
     }
-    ImGui::EndChild();
-    ImGui::TextDisabled("Click a game to open it. Play opens it and starts it.");
+    ui.close();  // tiles
+    toolui::scroll_area_end(ui);
+    dialog_line(ui, "wall-footer", "editor.app.wall.footer"_k, toolui::ColorRole::TextDim);
+    if (waiting) {  // one picture a frame: the next one takes the next
+        ui.invalidate();
+        wake_in(0.0, "panels");
+    }
+    if (chosen.empty()) return;
+    dlgOpenPath_ = chosen;
+    dlgError_ = {};
+    if (chosen == openDir) {  // already open: no reload (it would drop unsaved work), just close the window and play
+        showProjectDialog_ = false;
+        dlgScanned_ = false;
+        if (start) this->play();
+    } else {
+        if (start) {
+            playAfterOpen_ = chosen;
+            playAfterOpenFrames_ = 0;
+        } else {
+            playAfterOpen_.clear();
+        }
+        open_project(chosen);
+    }
+    ui.invalidate();
 }
 
 }  // namespace fa::editor

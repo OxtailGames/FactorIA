@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <span>
 #include <sstream>
 
@@ -55,6 +56,7 @@
 #include "fa/scene/timeline.h"
 #include "fa/scene/ui_rect.h"
 #include "fa/scene/xr_interaction.h"
+#include "fa/scene/real_world.h"
 #include "fa/scene/xr_origin.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/autotile.h"
@@ -2485,9 +2487,11 @@ NATIVE(renderCapture) {  // (width, height, stretch) -> [id, width, height, plac
     if (Renderer* r = I->host->renderer(); r && r->initialized()) {
         std::string err;
         Image full;
-        const double cpu0 = ScriptSystem::Impl::thread_cpu_seconds();
-        const bool captured = I->host->capture_frame(full, &err);
-        I->credit_engine_cpu(ScriptSystem::Impl::thread_cpu_seconds() - cpu0);  // the frame it drew is not the script's
+        bool captured = false;
+        {
+            const ScriptSystem::Impl::EngineWork work(*I);  // the frame it draws is not the script's
+            captured = I->host->capture_frame(full, &err);
+        }
         if (!captured) return throw_err(ctx, "render.captureTexture: " + err);
         img = arg_bool(ctx, argc, argv, 2) ? resize_image(full, w, h) : cover_image(full, w, h);
     } else {  // no graphics (headless run, test without a GPU): a flat picture of the size asked, so the game's code runs on
@@ -4106,6 +4110,87 @@ NATIVE(xrState) {
     SETUP;
     const std::string_view state = xr::to_string(I->host->input().xr_tracking().state);
     return JS_NewStringLen(ctx, state.data(), state.size());
+}
+
+NATIVE(xrWantRoom) {  // the game listens for the room: the headset is asked for it
+    SETUP;
+    I->host->input().want_room();
+    return JS_UNDEFINED;
+}
+
+NATIVE(xrRoom) {  // the pieces of the player's room as this step knows them, or null
+    SETUP;
+    I->host->input().want_room();
+    const real_room::RoomPtr& room = I->host->input().xr_room();
+    if (!room) return JS_NULL;
+    const XrSpaceOfWorld space = xr_space(W, I->host->input().xr_tracking());
+    std::map<std::string, std::string> entities;  // piece id -> entity id
+    for (Entity e : std::as_const(W).entities_with<RealPiece>())
+        if (std::as_const(W).info(e).streamedProxy && !W.pending_destroy(e))
+            entities.emplace(std::as_const(W).get<RealPiece>(e)->piece, W.id_of(e));
+    Json pieces = Json::array();
+    for (const real_room::PiecePtr& p : room->pieces) {
+        const Quat q = normalize(space.turn * p->orientation);
+        const auto it = entities.find(p->id);
+        pieces.push_back({{"id", p->id},
+                          {"label", std::string(real_room::to_string(p->label))},
+                          {"position", xr_vec(space.place.transform_point(p->position))},
+                          {"rotation", xr_vec(q.to_euler_deg())},
+                          {"size", xr_vec(real_room::extents(*p))},
+                          {"entity", it != entities.end() ? Json(it->second) : Json()}});
+    }
+    return I->from_json(pieces);
+}
+
+NATIVE(xrAnchors) {  // the game's anchors as this step knows them, in the world
+    SETUP;
+    const anchors::SetPtr& set = I->host->input().xr_anchors();
+    Json out = Json::array();
+    if (!set) return I->from_json(out);
+    const XrSpaceOfWorld space = xr_space(W, I->host->input().xr_tracking());
+    for (const anchors::Anchor& a : set->anchors) {
+        Json entity;
+        for (Entity e : std::as_const(W).entities_with<RealAnchor>())
+            if (!W.pending_destroy(e) && std::as_const(W).get<RealAnchor>(e)->anchor == a.name) {
+                entity = W.id_of(e);
+                break;
+            }
+        out.push_back({{"name", a.name},
+                       {"state", std::string(anchors::to_string(a.state))},
+                       {"position", xr_vec(space.place.transform_point(a.position))},
+                       {"rotation", xr_vec(normalize(space.turn * a.orientation).to_euler_deg())},
+                       {"saved", !a.saved.empty()},
+                       {"error", a.error.empty() ? Json() : Json(a.error)},
+                       {"entity", entity}});
+    }
+    return I->from_json(out);
+}
+
+// (kind 0 create, 1 load, 2 save, 3 remove; name; position x, y, z; rotation x, y, z; saved id): false with no headset.
+NATIVE(xrAnchorRequest) {
+    SETUP;
+    const xr::Tracking& t = I->host->input().xr_tracking();
+    if (t.state == xr::SessionState::Off || t.state == xr::SessionState::Lost || t.state == xr::SessionState::Error)
+        return JS_FALSE;
+    anchors::Request r;
+    const int kind = static_cast<int>(std::clamp(arg_num(ctx, argc, argv, 0, 0), 0.0, 3.0));
+    r.kind = static_cast<anchors::Request::Kind>(kind);
+    r.name = arg_str(ctx, argc, argv, 1);
+    if (r.kind == anchors::Request::Kind::Create) {
+        const auto n = [&](int i) { return static_cast<float>(std::clamp(arg_num(ctx, argc, argv, i, 0), -1e6, 1e6)); };
+        const XrSpaceOfWorld space = xr_space(W, t);
+        r.position = space.place.inverse().transform_point(Vec3{n(2), n(3), n(4)});
+        r.orientation = normalize(space.turn.conjugate() * Quat::from_euler_deg({n(5), n(6), n(7)}));
+    }
+    if (r.kind != anchors::Request::Kind::Create) r.id = arg_str(ctx, argc, argv, 8);
+    I->host->input().anchor_request(std::move(r));
+    return JS_TRUE;
+}
+
+NATIVE(xrPermission) {  // (xr::Need) where the player's permission stands, as this step knows it
+    SETUP;
+    const auto need = static_cast<std::size_t>(std::clamp(arg_num(ctx, argc, argv, 0, 0), 0.0, 1.0));
+    return I->from_json(std::string(xr::to_string(I->host->input().xr_tracking().access[need])));
 }
 
 NATIVE(xrPose) {  // (0 head, 1 gaze)
@@ -6100,6 +6185,13 @@ NATIVE(storageClear) {
     return JS_UNDEFINED;
 }
 
+// fa.progress: to whoever called the command this code runs inside of (command.h, CommandProgressSink).
+NATIVE(reportProgress) {
+    SETUP;
+    report_command_progress(arg_str(ctx, argc, argv, 0));
+    return JS_UNDEFINED;
+}
+
 NATIVE(callCommand) {
     SETUP;
     std::string name = arg_str(ctx, argc, argv, 0);
@@ -6950,10 +7042,11 @@ NATIVE(testScreenshot) {
                          std::string::npos) {  // no code writes what decides what an AI tool may run
         return JS_NewString(ctx, ("game.screenshot(): " + w.error().message + ". " + w.error().hint).c_str());
     }
-    const double cpu0 = ScriptSystem::Impl::thread_cpu_seconds();
-    const bool shot =
-        I->host->screenshot_simulated(path, arg_num(ctx, argc, argv, 1, 1.0), arg_str(ctx, argc, argv, 2), &err);
-    I->credit_engine_cpu(ScriptSystem::Impl::thread_cpu_seconds() - cpu0);  // the frame it drew is not the script's
+    bool shot = false;
+    {
+        const ScriptSystem::Impl::EngineWork work(*I);  // the frame it draws is not the script's
+        shot = I->host->screenshot_simulated(path, arg_num(ctx, argc, argv, 1, 1.0), arg_str(ctx, argc, argv, 2), &err);
+    }
     if (!shot) return JS_NewString(ctx, err.empty() ? "screenshot failed" : err.c_str());
     return JS_NewString(ctx, "");
 }
@@ -7131,6 +7224,11 @@ const Reg kRegs[] = {
     R(inHaptic, 4),
     R(inStopHaptics, 1),
     R(xrState, 0),
+    R(xrRoom, 0),
+    R(xrWantRoom, 0),
+    R(xrAnchors, 0),
+    R(xrAnchorRequest, 9),
+    R(xrPermission, 1),
     R(xrPose, 1),
     R(xrHand, 1),
     R(xrGrabber, 1),
@@ -7314,6 +7412,7 @@ const Reg kRegs[] = {
     R(storageResetProtection, 1),
     R(testStorageText, 1),
     R(callCommand, 2),
+    R(reportProgress, 1),
     R(commands, 0),
     R(capabilitiesCheck, 2),
     R(testCapabilities, 1),

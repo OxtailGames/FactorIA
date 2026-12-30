@@ -59,7 +59,9 @@ std::vector<UiCanvasPointer> xr_canvas_pointers(World& world, const Input& input
         UiCanvasPointer pointer;
         pointer.name = side == 0 ? "left" : "right";
         xr::Pose aim, tip;
-        if (xr_tracked_pose(tracking, track, XrPoint::Aim, aim))
+        // A hand whose system says when it pinches has no ray before it does: nothing hovers from a distance.
+        const bool noRay = (state.pinch & xr::kPinchSystem) != 0 && (state.pinch & xr::kPinchRay) == 0;
+        if (!noRay && xr_tracked_pose(tracking, track, XrPoint::Aim, aim))
             pointer.ray = world_ray(world, physics, space, aim, own);
         if (xr_tracked_pose(tracking, track, XrPoint::Poke, tip)) pointer.tip = space.transform_point(tip.position);
         const float pull = state.controls.trigger;

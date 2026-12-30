@@ -1,14 +1,16 @@
-// The Export window's logic (File > Export Game..., Export Game in the menu bar): the platforms it offers, the fa::ExportOptions a
+// The Export panel's logic (File > Export Game..., Export Game in the menu bar): the platforms it offers, the fa::ExportOptions a
 // button builds, what each platform's row says before an export, and the export itself on a worker thread.
 //
-// Everything here is plain logic over fa/tooling/export.h: no ImGui, no Editor, no window. export_panel.cpp only draws
+// Everything here is plain logic over fa/tooling/export.h: no Editor, no window. export_panel.cpp only draws
 // it, and tests call it directly. The editor never packages a game its own way: a row is fa::plan_export (the checks
 // export_project runs before it writes anything) and a button press is fa::export_project, the function behind
 // `factoria export` and the project.export command.
 #pragma once
 
 #include <atomic>
+#include "fa/toolui/text.h"
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -30,11 +32,11 @@ const std::vector<ExportTarget>& export_targets();
 const ExportTarget* find_export_target(const std::string& platform);
 // What an export of this kind produces, in one line (shown under the platform's button). `format` is the project's
 // export.android.format ("apk", "aab", "gradle"; "" = apk): Android's note says what the export builds.
-std::string export_target_note(const ExportTarget& target, const std::string& format = "");
+toolui::Text export_target_note(const ExportTarget& target, const std::string& format = "");
 // "APK", "AAB" or "Gradle project" for an Android format; "" for anything else.
 std::string export_format_label(const std::string& format);
 
-// What the Export window lets the user choose.
+// What the Export panel lets the user choose.
 struct ExportSettings {
     std::string outDir;    // parent folder of the export; relative = to the project; "" = <project>/build/export
     bool release = false;  // changes the build commands in nextSteps and the iOS script
@@ -66,11 +68,15 @@ struct ExportOutcome {
     std::string error, hint;  // when not
     bool cancelled = false;   // the user pressed Cancel and the export stopped (the error just says "cancelled")
     double seconds = 0;
+    std::uint64_t bytes = 0;          // when ok: of the files of the report, together
+    std::uint64_t artifactBytes = 0;  // when ok: of the .apk, .aab, .AppImage, .msix or .zip; 0 = none
 };
+// "12.3 MB", "4 KB", "10 B".
+std::string export_size_text(std::uint64_t bytes);
 ExportOutcome run_export(const ExportOptions& options);
 // One line for the toast and the log: "Exported macOS to <dir>" / "Export for Windows failed: <message>" /
 // "Export for Android cancelled".
-std::string export_summary(const ExportOutcome& outcome);
+toolui::Text export_summary(const ExportOutcome& outcome);
 // The whole report as plain text (Copy report): output folder, format, artifact, mode, warnings, numbered next steps; or the
 // error and hint.
 std::string export_report_text(const ExportOutcome& outcome);
@@ -79,7 +85,7 @@ std::string export_report_text(const ExportOutcome& outcome);
 // "Models:" lines of the CLI), sorted by bytes saved, the most first, ties by file name; a model that shipped as it was has none (it is
 // in ExportReport::geometry and the JSON report). The load times are CPU time on this machine, not a promise for another one.
 struct ExportGeometryRow {
-    std::string text, notes;
+    toolui::Text text, notes;
 };
 std::vector<ExportGeometryRow> export_geometry_rows(const ExportReport& report);
 // An export error without the "export: " every message of export_project starts with.
@@ -95,6 +101,9 @@ public:
     ExportJob(const ExportJob&) = delete;
     ExportJob& operator=(const ExportJob&) = delete;
     ~ExportJob() { wait(); }
+
+    // What the thread runs in place of run_export (tests: an export that waits). Set while none runs.
+    std::function<ExportOutcome(const ExportOptions&)> run;
 
     bool start(ExportOptions options);  // false while an export runs
     bool running() const { return running_.load(); }

@@ -3,12 +3,16 @@
 #include "image_model.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
+#include "fa/core/fs.h"
 #include "fa/core/palette.h"
 #include "fa/core/strings.h"
 #include "fa/scene/autotile.h"
@@ -326,6 +330,7 @@ std::optional<std::string> read_bytes(const stdfs::path& p) {
 bool write_bytes(const stdfs::path& p, const std::string& data) {
     std::error_code ec;
     stdfs::create_directories(p.parent_path(), ec);
+    fa::fs::note_write(p);
     std::ofstream out(p, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.write(data.data(), std::streamsize(data.size()));
@@ -396,7 +401,8 @@ void ImageModel::close() {
     picture_ = Image{};
     below_ = Image{};
     belowKey_.clear();
-    pictureDirty_ = true;
+    stackKeyFor_.clear();
+    mark_dirty();
     stamp_ = 0;
 }
 
@@ -407,7 +413,7 @@ bool ImageModel::load_from_disk() {
     std::vector<ImageIssue> issues;
     auto parsed = load_image_document(projectDir_, rel_, &issues);
     ++docRev_;
-    pictureDirty_ = true;
+    mark_dirty();
     belowKey_.clear();
     if (!parsed.ok()) {
         valid_ = false;
@@ -426,8 +432,13 @@ bool ImageModel::load_from_disk() {
     if (!selected_.empty() && !layer(selected_)) selected_.clear();
     refresh_selection();
     // the stamp is made last: it lists the files the document names
+    stamp_ = files_stamp(tracked_paths(json_));
+    return true;
+}
+
+std::uint64_t ImageModel::files_stamp(const std::set<std::string>& paths) const {
     std::uint64_t h = 1469598103934665603ULL;
-    for (const std::string& p : tracked_paths(json_)) {
+    for (const std::string& p : paths) {
         auto abs = resolve_project_path(projectDir_, p);
         std::error_code ec;
         if (!abs.ok() || !stdfs::is_regular_file(*abs, ec)) continue;
@@ -435,8 +446,7 @@ bool ImageModel::load_from_disk() {
         h = mix(h, std::uint64_t(stdfs::file_size(*abs, ec)));
         h = mix(h, std::uint64_t(stdfs::last_write_time(*abs, ec).time_since_epoch().count()));
     }
-    stamp_ = h;
-    return true;
+    return h;
 }
 
 bool ImageModel::reload() {
@@ -446,23 +456,13 @@ bool ImageModel::reload() {
 
 bool ImageModel::poll_external() {
     if (!is_open() || live_.kind != Live::Kind::None || previewing()) return false;
-    std::uint64_t h = 1469598103934665603ULL;
-    const std::string was = error_;
     // the same hash as load_from_disk: the document may not load, then only the document file counts
     std::set<std::string> paths;
     if (valid_)
         paths = tracked_paths(json_);
     else
         paths.insert(rel_);
-    for (const std::string& p : paths) {
-        auto abs = resolve_project_path(projectDir_, p);
-        std::error_code ec;
-        if (!abs.ok() || !stdfs::is_regular_file(*abs, ec)) continue;
-        for (char c : p) h = mix(h, std::uint64_t(static_cast<unsigned char>(c)));
-        h = mix(h, std::uint64_t(stdfs::file_size(*abs, ec)));
-        h = mix(h, std::uint64_t(stdfs::last_write_time(*abs, ec).time_since_epoch().count()));
-    }
-    if (h == stamp_) return false;
+    if (files_stamp(paths) == stamp_) return false;
     load_from_disk();
     return true;
 }
@@ -474,64 +474,22 @@ const Image& ImageModel::picture() {
     return picture_;
 }
 
-const Image& ImageModel::lit_picture(const std::string& normalLayer, const NormalLight& light, int maxSide,
-                                     std::string* why) {
-    auto fail = [&](const std::string& text) -> const Image& {
-        if (why) *why = text;
-        if (!litOut_.empty()) {
-            litOut_ = Image{};
-            litOutKey_.clear();
-            ++litRev_;
-        }
-        return litOut_;
-    };
-    if (!valid_) return fail("The document does not load.");
-    const ImageLayer* src = layer(normalLayer);
-    if (!src) return fail("Pick the layer that holds the normal map.");
-    const Image& base = picture();  // a stroke in progress is in it
-    if (base.empty()) return fail("The picture is empty.");
-
-    // The normal layer alone: a copy of it, shown, opaque, normal blend, at its place on the canvas. Drawn again only when the document,
-    // the frame or the layer changes (a stroke in progress is not in the document yet).
-    const std::string nkey = std::to_string(docRev_) + ":" + normalLayer + ":" + std::to_string(frame_);
-    if (nkey != litNormalKey_) {
-        litNormalKey_ = nkey;
-        litNormalError_.clear();
-        litNormal_ = Image{};
-        ImageDocument one = doc_;
-        ImageLayer copy = *src;
-        const auto parent = parent_offset(normalLayer);
-        copy.visible = true;
-        copy.opacity = 1;
-        copy.blend = ImageBlend::Normal;
-        copy.clip = false;
-        copy.x += parent.first;
-        copy.y += parent.second;
-        copy.pointer = "/layers/0";
-        one.layers.assign(1, copy);
-        ImageRenderOptions options;
-        options.projectDir = projectDir_;
-        options.frame = std::min(frame_, std::max(0, image_frame_count(one) - 1));
-        auto r = composite_image_document(one, options);
-        if (r.ok())
-            litNormal_ = std::move(r->image);
-        else
-            litNormalError_ = r.error().message;
-    }
-    if (litNormal_.empty()) return fail(litNormalError_.empty() ? "The normal layer does not draw." : litNormalError_);
-
-    const std::string okey = std::to_string(pictureRev_) + "|" + nkey + "|" + std::to_string(light.point) + "|" +
-                             std::to_string(light.x) + "," + std::to_string(light.y) + "," +
-                             std::to_string(light.height) + "|" + std::to_string(light.azimuth) + "," +
-                             std::to_string(light.elevation) + "|" + std::to_string(light.intensity) + "|" +
-                             std::to_string(light.flipGreen) + "|" + std::to_string(maxSide);
-    if (okey != litOutKey_) {
-        litOut_ = light_with_normal_map(base, litNormal_, light, maxSide);
-        litOutKey_ = okey;
-        ++litRev_;
-    }
-    if (why) why->clear();
-    return litOut_;
+ImageDocument ImageModel::layer_alone(const std::string& path) const {
+    ImageDocument one = doc_;
+    one.layers.clear();
+    const ImageLayer* src = find_in(doc_.layers, split_path(path));
+    if (!src) return one;
+    ImageLayer copy = *src;
+    const auto parent = parent_offset(path);
+    copy.visible = true;
+    copy.opacity = 1;
+    copy.blend = ImageBlend::Normal;
+    copy.clip = false;
+    copy.x += parent.first;
+    copy.y += parent.second;
+    copy.pointer = "/layers/0";
+    one.layers.push_back(std::move(copy));
+    return one;
 }
 
 void ImageModel::set_frame(int frame) {
@@ -736,6 +694,8 @@ void ImageModel::update_live() {
 
 void ImageModel::recomposite() {
     pictureDirty_ = false;
+    shownSerial_ = serial_;
+    pictureBase_ = surroundings();
     if (!valid_) {
         picture_ = Image{};
         ++pictureRev_;
@@ -761,20 +721,7 @@ void ImageModel::recomposite() {
         tmp = doc_;
         haveTmp = true;
     }
-    if (live) {
-        if (ImageLayer* l = find_in_mut(tmp.layers, editedPath)) {
-            auto parent = parent_offset(live_.layer);
-            if (live_.kind == Live::Kind::Move && live_.wholeLayer) {
-                l->x = live_.layerX0 + live_.moveDx;
-                l->y = live_.layerY0 + live_.moveDy;
-            } else if (live_.indexed) {
-                place_cel(*l, frame_, true, "", index_grid_rows(live_.grid), live_.gridX - parent.first,
-                          live_.gridY - parent.second);
-            } else {
-                place_cel(*l, frame_, false, "$live", {}, live_.base.ox - parent.first, live_.base.oy - parent.second);
-            }
-        }
-    }
+    if (live) apply_live(tmp);
 
     // The layers under the one being edited do not change while it is edited: draw them once (belowKey_) and stand a picture for them.
     const ImageDocument* src = haveTmp ? &tmp : &doc_;
@@ -782,17 +729,7 @@ void ImageModel::recomposite() {
     int editedTop = editedPath.empty() ? -1 : editedPath.front();
     const bool useBelow = editedTop > 0 && !onion_ && std::size_t(editedTop) < src->layers.size() &&
                           !src->layers[std::size_t(editedTop)].clip;
-    ImageRenderOptions options;
-    options.projectDir = projectDir_;
-    options.frame = std::min(frame_, std::max(0, image_frame_count(*src) - 1));
-    if (onion_ && image_frame_count(*src) > 1) {
-        ImageOnionSkin skin;
-        skin.before = onionSettings_.before;
-        skin.after = onionSettings_.after;
-        skin.opacity = onionSettings_.opacity;
-        skin.loop = onionSettings_.loop;
-        options.onion = skin;
-    }
+    ImageRenderOptions options = render_options(*src);
     if (useBelow) {
         const std::string key =
             std::to_string(docRev_) + ":" + std::to_string(editedTop) + ":" + std::to_string(frame_);
@@ -836,6 +773,261 @@ void ImageModel::recomposite() {
     ++pictureRev_;
     ++composites_;
     compositeMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+void ImageModel::apply_live(ImageDocument& doc) const {
+    if (live_.kind == Live::Kind::None) return;
+    ImageLayer* l = find_in_mut(doc.layers, split_path(live_.layer));
+    if (!l) return;
+    const auto parent = parent_offset(live_.layer);
+    if (live_.kind == Live::Kind::Move && live_.wholeLayer) {
+        l->x = live_.layerX0 + live_.moveDx;
+        l->y = live_.layerY0 + live_.moveDy;
+    } else if (live_.indexed) {
+        place_cel(*l, frame_, true, "", index_grid_rows(live_.grid), live_.gridX - parent.first,
+                  live_.gridY - parent.second);
+    } else {
+        place_cel(*l, frame_, false, "$live", {}, live_.base.ox - parent.first, live_.base.oy - parent.second);
+    }
+}
+
+ImageRenderOptions ImageModel::render_options(const ImageDocument& doc) const {
+    ImageRenderOptions options;
+    options.projectDir = projectDir_;
+    // A worker may compose only while the project root is this project: it cannot set the root for itself (the
+    // compose thread and the thumbnails' take such jobs; ImageComposer runs any other where it is asked for).
+    std::error_code ec;
+    options.keepProjectRoot = !projectDir_.empty() && std::filesystem::equivalent(projectDir_, fs::project_root(), ec);
+    options.frame = std::min(frame_, std::max(0, image_frame_count(doc) - 1));
+    if (onion_ && image_frame_count(doc) > 1) {
+        ImageOnionSkin skin;
+        skin.before = onionSettings_.before;
+        skin.after = onionSettings_.after;
+        skin.opacity = onionSettings_.opacity;
+        skin.loop = onionSettings_.loop;
+        options.onion = skin;
+    }
+    return options;
+}
+
+ImagePictureJob ImageModel::picture_job() {
+    ImagePictureJob job;
+    job.serial = serial_;
+    job.base = surroundings();
+    if (!valid_) return job;
+    if (live_.kind != Live::Kind::None && live_.stale) update_live();
+    if (!(previewing() && apply_preview_json(job.doc))) job.doc = doc_;
+    apply_live(job.doc);
+    if (live_.kind != Live::Kind::None && !live_.indexed && !live_.work.empty()) job.pictures["$live"] = live_.work;
+    job.options = render_options(job.doc);
+    return job;
+}
+
+std::string ImageModel::surroundings() const {
+    std::string out = std::to_string(docRev_) + ":" + std::to_string(frame_) + (previewing() ? ":p" : "");
+    if (onion_) {
+        const OnionSettings& o = onionSettings_;
+        out += ":o" + std::to_string(o.before) + "," + std::to_string(o.after) + "," + std::to_string(o.opacity) +
+               (o.loop ? ",l" : "");
+    }
+    return out;
+}
+
+bool ImageModel::adopt_picture(std::uint64_t serial, std::string base, Image picture) {
+    if (serial < shownSerial_) return false;
+    shownSerial_ = serial;
+    pictureBase_ = std::move(base);
+    picture_ = std::move(picture);
+    if (serial == serial_) pictureDirty_ = false;
+    ++pictureRev_;
+    ++composites_;
+    return true;
+}
+
+namespace {
+// Plain: what a change inside it leaves alone outside the changed rectangle.
+bool plain_layer(const ImageLayer& l) {
+    return l.visible && !l.clip && l.adjustments.empty() && l.effects.empty() && l.masks.empty();
+}
+}  // namespace
+
+std::string ImageModel::stack_key() {
+    if (!valid_ || onion_ || previewing() || selected_.empty()) return {};
+    const std::string asked = std::to_string(docRev_) + ":" + selected_ + ":" + std::to_string(frame_);
+    if (asked == stackKeyFor_) return stackKey_;
+    stackKeyFor_ = asked;
+    stackKey_.clear();
+    // can the layer be composed live? every group holding it plain and unmoved, and everything over it a normal layer
+    const std::vector<ImageLayer>* list = &doc_.layers;
+    const std::vector<int> path = split_path(selected_);
+    for (std::size_t d = 0; d < path.size(); ++d) {
+        const std::size_t i = std::size_t(path[d]);
+        if (i >= list->size()) return stackKey_;
+        const ImageLayer& l = (*list)[i];
+        if (!plain_layer(l)) return stackKey_;
+        if (i + 1 < list->size() && (*list)[i + 1].clip) return stackKey_;
+        for (std::size_t k = i + 1; k < list->size(); ++k) {
+            const ImageLayer& over = (*list)[k];
+            if (over.visible && (over.blend != ImageBlend::Normal || over.kind == ImageLayerKind::Adjustment))
+                return stackKey_;
+        }
+        if (d + 1 == path.size()) {
+            if (l.kind != ImageLayerKind::Pixels && l.kind != ImageLayerKind::Indexed) return stackKey_;
+        } else {
+            if (l.kind != ImageLayerKind::Group || l.x != 0 || l.y != 0) return stackKey_;
+            list = &l.children;
+        }
+    }
+    // What surrounds the layer is what the document and its files say without it: a stroke on it leaves the stack as it is.
+    Json rest = json_;
+    Json* jl = rest.contains("layers") ? &rest["layers"] : nullptr;
+    for (std::size_t d = 0; d < path.size(); ++d) {
+        if (!jl || !jl->is_array() || std::size_t(path[d]) >= jl->size()) return stackKey_;
+        if (d + 1 == path.size()) {
+            (*jl)[std::size_t(path[d])] = Json();
+        } else {
+            Json& g = (*jl)[std::size_t(path[d])];
+            jl = g.contains("layers") ? &g["layers"] : nullptr;
+        }
+    }
+    if (fileMarksRev_ != docRev_) fileMarks_.clear();
+    fileMarksRev_ = docRev_;
+    std::string files;
+    for (const std::string& p : tracked_paths(rest)) {
+        const auto [mark, fresh] = fileMarks_.try_emplace(p, 0);
+        if (fresh) mark->second = files_stamp({p});
+        files += std::to_string(mark->second) + ',';
+    }
+    stackKey_ = rel_ + ":" + selected_ + ":" + std::to_string(frame_) + ":" +
+                std::to_string(std::hash<std::string>{}(files + rest.dump()));
+    return stackKey_;
+}
+
+std::optional<ImageStackPlan> ImageModel::stack_plan() {
+    ImageStackPlan plan;
+    plan.key = stack_key();
+    if (plan.key.empty()) return std::nullopt;
+    plan.options = render_options(doc_);
+    const std::vector<ImageLayer>* list = &doc_.layers;
+    const std::vector<int> path = split_path(selected_);
+    for (std::size_t d = 0; d < path.size(); ++d) {
+        const std::size_t i = std::size_t(path[d]);
+        const ImageLayer& l = (*list)[i];
+        ImageStackPlan::Level level;
+        level.opacity = l.opacity * image_layer_cel(l, frame_).opacity;
+        level.blend = l.blend;
+        auto shell = [&] {
+            ImageDocument doc = doc_;
+            doc.layers.clear();
+            return doc;
+        };
+        level.below = shell();
+        level.above = shell();
+        level.below.layers.assign(list->begin(), list->begin() + std::ptrdiff_t(i));
+        level.above.layers.assign(list->begin() + std::ptrdiff_t(i) + 1, list->end());
+        level.above.background.reset();
+        if (d > 0) level.below.background.reset();  // the background is under the outermost group
+        plan.levels.insert(plan.levels.begin(), std::move(level));
+        list = &l.children;
+    }
+    return plan;
+}
+
+std::vector<ImagePixelRect> ImageModel::advance_live() {
+    std::vector<ImagePixelRect> out;
+    Live& L = live_;
+    if (L.kind == Live::Kind::Stroke && L.indexed) {
+        if (L.painted >= L.points.size()) return out;
+        // The palette as texels: an index outside it (or none) is transparent.
+        const std::size_t colors = doc_.palette.entries.size();
+        std::vector<std::array<std::uint8_t, 4>> texels(colors + 1);
+        for (std::size_t i = 0; i < colors; ++i) {
+            std::copy_n(doc_.palette.entries[i].rgb.data(), 3, texels[i + 1].data());
+            texels[i + 1][3] = 255;
+        }
+        auto fill = [&](const ImagePixelRect& r) {
+            for (int y = r.y; y < r.y + r.h; ++y)
+                for (int x = r.x; x < r.x + r.w; ++x) {
+                    const int index = L.grid.at(x, y);
+                    const std::size_t at = index < 0 || std::size_t(index) >= colors ? 0 : std::size_t(index) + 1;
+                    std::memcpy(&L.work.rgba[(std::size_t(y) * L.grid.w + x) * 4], texels[at].data(), 4);
+                }
+        };
+        // The whole layer at first: the canvas blends one box per tile, which reaches past the segments painted since.
+        if (L.work.width != L.grid.w || L.work.height != L.grid.h) {
+            L.work.width = L.grid.w;
+            L.work.height = L.grid.h;
+            L.work.rgba.resize(std::size_t(L.grid.w) * L.grid.h * 4);
+            fill({0, 0, L.grid.w, L.grid.h});
+        }
+        const int reach = std::max(1, int(std::lround(L.brush.size))) / 2 + 2;
+        for (std::size_t i = L.painted; i < L.points.size(); ++i) {
+            const auto& a = L.points[i == 0 ? 0 : i - 1];
+            const auto& b = L.points[i];
+            const int x0 = int(std::floor(std::min(a.first, b.first))) - reach - L.gridX;
+            const int y0 = int(std::floor(std::min(a.second, b.second))) - reach - L.gridY;
+            const int x1 = int(std::floor(std::max(a.first, b.first))) + reach - L.gridX;
+            const int y1 = int(std::floor(std::max(a.second, b.second))) + reach - L.gridY;
+            const ImagePixelRect r = ImagePixelRect{x0, y0, x1 - x0 + 1, y1 - y0 + 1}.clipped(L.grid.w, L.grid.h);
+            if (r.empty()) continue;
+            fill(r);
+            out.push_back({r.x + L.gridX, r.y + L.gridY, r.w, r.h});
+        }
+        L.painted = L.points.size();
+    } else if (L.kind == Live::Kind::Stroke) {
+        if (!L.raster) {
+            L.work = L.base.img;
+            L.tiles = tile_grid_of(json_);
+            ImageBrush b;
+            b.size = L.brush.size;
+            b.hardness = L.brush.hardness;
+            b.opacity = L.brush.opacity;
+            b.color = L.brush.color;
+            b.erase = L.erase;
+            L.raster = std::make_unique<ImageStrokeRaster>(L.base.img, L.base.ox, L.base.oy, b,
+                                                           L.sel ? &*L.sel : nullptr, &L.tiles);
+            L.painted = 0;
+        }
+        for (std::size_t i = L.painted; i < L.points.size(); ++i) {
+            const ImagePixelRect r = L.raster->add(&L.points[i], 1, L.work);
+            if (!r.empty()) out.push_back({r.x + L.base.ox, r.y + L.base.oy, r.w, r.h});
+        }
+        L.painted = L.points.size();
+        L.stale = false;
+    } else if (L.kind == Live::Kind::Move || L.kind == Live::Kind::Transform) {
+        if (!L.stale) return out;
+        if (L.wholeLayer) {
+            out.push_back({0, 0, doc_.width, doc_.height});  // composed whole: it has no live_source()
+            L.stale = false;
+            return out;
+        }
+        if (L.drawn.empty()) L.drawn = {L.patch.x, L.patch.y, L.patch.img.width, L.patch.img.height};
+        update_live();
+        ImagePixelRect now{L.patch.x + L.moveDx, L.patch.y + L.moveDy, L.patch.img.width, L.patch.img.height};
+        if (L.kind == Live::Kind::Transform) {
+            const TransformState& t = L.tf;
+            const double radians = t.rotate * 3.14159265358979323846 / 180.0;
+            const double c = std::abs(std::cos(radians)), sn = std::abs(std::sin(radians));
+            const double w = t.boxW * t.scaleX, h = t.boxH * t.scaleY;
+            const int rw = int(std::ceil(w * c + h * sn)) + 4, rh = int(std::ceil(w * sn + h * c)) + 4;
+            now = {int(std::floor(t.pivotX + t.dx - rw / 2.0)), int(std::floor(t.pivotY + t.dy - rh / 2.0)), rw + 1,
+                   rh + 1};
+        }
+        ImagePixelRect changed = L.drawn;
+        changed.unite(now);
+        L.drawn = now;
+        if (tile_grid_of(json_).on) changed = {0, 0, doc_.width, doc_.height};
+        out.push_back(changed);
+    }
+    return out;
+}
+
+std::optional<ImageModel::LiveSource> ImageModel::live_source() const {
+    const Live& L = live_;
+    if (L.kind == Live::Kind::None || L.wholeLayer || (L.indexed && L.kind != Live::Kind::Stroke)) return std::nullopt;
+    if (L.work.empty()) return std::nullopt;
+    if (L.indexed) return LiveSource{&L.work, L.gridX, L.gridY};
+    return LiveSource{&L.work, L.base.ox, L.base.oy};
 }
 
 // ---- reading the document --------------------------------------------------------------------------------------------------
@@ -1023,6 +1215,7 @@ bool ImageModel::restore(const ImageFileSet& files) {
             return false;
         }
         std::error_code ec;
+        fa::fs::note_write(*abs);
         if (!blob) {
             stdfs::remove(*abs, ec);
         } else if (!write_bytes(*abs, *blob)) {
@@ -1084,6 +1277,8 @@ ImageEditOutcome ImageModel::run(const std::string& label, Calls calls, const Pr
         if (name != "image.select" && name != "image.clean_edges" && name != "image.remove_background")
             a["bake"] = false;
         if (frameAware && animated()) a["frame"] = frame_;
+        // the panel draws the document itself, in the background: nobody reads what the command would compare
+        const ImageComparisonOff off;
         CommandResult r = call_(name, a);
         if (!r.ok) return fail(label + ": " + command_error_text(r.error));
         out.result = r.result;
@@ -1687,29 +1882,13 @@ const ImageLayer* find_tileset(const std::vector<ImageLayer>& layers, int& ox, i
     }
     return nullptr;
 }
-}  // namespace
-
-const ImageLayer* ImageModel::tileset_layer() const {
-    int ox = 0, oy = 0;
-    return find_tileset(doc_.layers, ox, oy);
-}
-
-Image ImageModel::terrain_preview(const std::vector<std::string>& pattern) {
+// The map painted with a tileset's terrain: `sheet` holds its sheet from the top-left corner on.
+Image terrain_map(const TilesetSpec& spec, const Image& sheet, const std::vector<std::string>& pattern) {
     Image out;
-    const ImageLayer* l = tileset_layer();
-    if (!l || !valid_ || pattern.empty()) return out;
-    const TilesetSpec& spec = l->tileset;
     AutotileMode mode = AutotileMode::Blob47;
     autotile_mode_from_name(spec.mode, mode);
     const TilesetLayout lay = tileset_layout(spec);
-    if (lay.tileWidth <= 0 || lay.tileHeight <= 0 || lay.columns <= 0) return out;
-    const Image& sheet = picture();
-    if (sheet.empty()) return out;
-    // where the sheet's top-left corner is on the canvas
-    int ox = 0, oy = 0;
-    find_tileset(doc_.layers, ox, oy);
-    ox += l->x;
-    oy += l->y;
+    if (lay.tileWidth <= 0 || lay.tileHeight <= 0 || lay.columns <= 0 || sheet.empty()) return out;
     int rows = int(pattern.size()), cols = 0;
     for (const std::string& r : pattern) cols = std::max(cols, int(r.size()));
     out.width = cols * lay.tileWidth;
@@ -1735,7 +1914,7 @@ Image ImageModel::terrain_preview(const std::vector<std::string>& pattern) {
             const int variation =
                 lay.variations > 1 ? int(autotile_hash(spec.seed, c, r) % std::uint32_t(lay.variations)) : 0;
             const int tile = lay.tile_index(slot, variation);
-            const int sx = ox + (tile % lay.columns) * lay.tileWidth, sy = oy + (tile / lay.columns) * lay.tileHeight;
+            const int sx = (tile % lay.columns) * lay.tileWidth, sy = (tile / lay.columns) * lay.tileHeight;
             for (int y = 0; y < lay.tileHeight; ++y)
                 for (int x = 0; x < lay.tileWidth; ++x) {
                     if (sx + x < 0 || sy + y < 0 || sx + x >= sheet.width || sy + y >= sheet.height) continue;
@@ -1747,6 +1926,34 @@ Image ImageModel::terrain_preview(const std::vector<std::string>& pattern) {
                 }
         }
     return out;
+}
+}  // namespace
+
+const ImageLayer* ImageModel::tileset_layer() const {
+    int ox = 0, oy = 0;
+    return find_tileset(doc_.layers, ox, oy);
+}
+
+std::function<Image()> ImageModel::terrain_task(std::vector<std::string> pattern, const Image& shown) const {
+    int ox = 0, oy = 0;
+    const ImageLayer* l = find_tileset(doc_.layers, ox, oy);
+    if (!l || !valid_ || pattern.empty() || shown.empty()) return nullptr;
+    ox += l->x;
+    oy += l->y;
+    // the sheet's part of the canvas, copied for the thread
+    Image sheet;
+    const TilesetLayout lay = tileset_layout(l->tileset);
+    sheet.width = std::clamp(lay.columns * lay.tileWidth, 0, kImageDocMaxSide);
+    sheet.height = std::clamp(std::min(shown.height - oy, lay.height()), 0, kImageDocMaxSide);
+    if (sheet.width == 0 || sheet.height == 0) return nullptr;
+    sheet.rgba.assign(std::size_t(sheet.width) * sheet.height * 4, 0);
+    const int x0 = std::max(0, -ox), x1 = std::min(sheet.width, shown.width - ox);
+    for (int y = std::max(0, -oy); y < sheet.height && x0 < x1; ++y)
+        std::copy_n(&shown.rgba[(std::size_t(oy + y) * shown.width + ox + x0) * 4], std::size_t(x1 - x0) * 4,
+                    &sheet.rgba[(std::size_t(y) * sheet.width + x0) * 4]);
+    return [spec = l->tileset, sheet = std::move(sheet), pattern = std::move(pattern)] {
+        return terrain_map(spec, sheet, pattern);
+    };
 }
 
 ImageEditOutcome ImageModel::save() {

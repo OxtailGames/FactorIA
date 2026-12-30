@@ -1,4 +1,4 @@
-// The geometry of the 3D joint overlay of the viewport (docs/EDITOR.md, "3D joints"), without ImGui: the points of a
+// The geometry of the 3D joint overlay of the viewport (docs/EDITOR.md, "3D joints"), without widgets: the points of a
 // hinge's arc, a ball's cone and twist fan, a slider's rail and a distance joint's lengths, from the frames
 // Physics::joint_frame3d gives, and what a drag of a handle makes of the mouse. Angles in degrees.
 #pragma once

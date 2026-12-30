@@ -42,6 +42,7 @@
 #include "fa/core/math.h"
 #include "fa/platform/app.h"
 #include "fa/platform/hdr_output.h"
+#include "fa/platform/real_sense.h"
 #include "fa/render/gpu_info.h"
 #include "fa/render/graphics_preset.h"
 #include "fa/render/ui_painter.h"
@@ -49,6 +50,7 @@
 #include "fa/render/latency.h"
 #include "fa/render/lowres.h"
 #include "fa/render/raytracing.h"
+#include "fa/render/still_work.h"
 #include "fa/render/screen.h"
 #include "fa/render/upscaler.h"
 #include "fa/render/view_camera.h"
@@ -59,7 +61,8 @@
 
 namespace fa::xr {
 struct PageLayer;  // fa/platform/xr.h
-}
+struct EyeImages;
+}  // namespace fa::xr
 
 namespace fa::gpu {
 struct AdapterRequest;  // what a headset runtime asks of the device (RendererDesc::gpuAdapter)
@@ -110,7 +113,7 @@ enum class DebugView : std::uint8_t {
 };
 
 // The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None
-// ("none", the game picture) first. The editor's View > Viewport view menu, render.debug_view and the environment variable all read it.
+// ("none", the game picture) first. The editor's View button > Viewport view menu, render.debug_view and the environment variable all read it.
 struct DebugViewInfo {
     DebugView view;
     const char* name;   // "none", "depth", "normals", ... "uvDensity"
@@ -485,6 +488,28 @@ struct StereoEye {
 // The depth of the eyes for a headset's runtime: none, the one the frame's effects have it draw anyway (the depth
 // prepass), or that prepass drawn for it.
 enum class EyeDepth : std::uint8_t { None, IfThere, Prepass };
+
+// What stands for the real world in the window's picture of a stereo frame the player sees through: nothing (black: a
+// headset shows the real one by itself), a test pattern, one colour or a picture (xr.simulate).
+enum class RealWorld { None, Pattern, Color, Picture };
+
+// Seeing the real world through the eyes' pictures (XROrigin.background, RealSurface; docs/XR_MIXED_REALITY.md).
+struct SeeThrough {
+    bool on = false;          // the eyes' alpha says how much they cover of the real world (premultiplied)
+    bool background = false;  // nothing is painted behind the scene: no sky, a transparent clear
+    RealWorld realWorld = RealWorld::None;
+    Vec4 color{0, 0, 0, 1};  // RealWorld::Color, display values
+    std::string picture;     // RealWorld::Picture, a project texture
+    // What the headset, browser or phone measures of the surroundings (fa/platform/real_sense.h). With a picture in
+    // `depth`, real things hide what the scene draws behind them; its views' poses are from the head, in the head's
+    // axes and in world units.
+    real_depth::Frame depth;
+    float depthScale = 1.0f;  // world units per measured metre (the player's size)
+    // The room's light in place of the scene's own, by lightWeight (0: the scene's). light.toMain is in the world.
+    real_light::Estimate light;
+    float lightWeight = 0.0f;
+};
+
 struct StereoView {
     Entity head = kNullEntity;  // the camera the two eyes are (XROrigin.camera); perspective
     int width = 0, height = 0;  // of one eye, in pixels (the render scale applies to it)
@@ -514,6 +539,7 @@ struct StereoView {
     // in the head camera's axes; unset, each eye's lens straight ahead.
     int foveation = 0;
     std::optional<Vec3> gaze;
+    SeeThrough seeThrough;
 };
 }  // namespace render
 
@@ -552,7 +578,7 @@ public:
     // needed; also fine while one exists (the commit is noted). False when no context is open (nothing is drawn). The
     // player's error screen uses it with red.
     static bool present_clear(const GfxSwapchain& swapchain, Color color = Color{0, 0, 0, 1});
-    // A pass into the window for a client that draws into it itself (the editor's ImGui): clears the swapchain to
+    // A pass into the window for a client that draws into it itself (the editor): clears the swapchain to
     // `clear`, and the caller draws and calls end_window_pass(). Needs an open context (sg_isvalid); no renderer.
     // present_clear is these two and a commit. Not for the game's picture: present() draws that.
     static void begin_window_pass(const GfxSwapchain& swapchain, Color clear);
@@ -639,6 +665,10 @@ public:
     // A browser's headset (WebGL only): the two eyes of the last frame into the parts of the page layer's framebuffer
     // that are theirs. After end_frame() and before present(); nothing without two eyes drawn or on another backend.
     void present_layer(const xr::PageLayer& layer);
+    // A headset whose compositor takes the eyes from the engine (xr::Session::takes_eye_images; Metal): ends the frame,
+    // which is not presented to a window, and hands out the textures of the last stereo frame's eyes and, when kept,
+    // their depth. After end_frame(), instead of present(). False without two eyes drawn (the frame still ends).
+    bool eye_images(xr::EyeImages& out);
     bool stereo() const;
     // "" when this renderer's GPU layer can shade a picture at a coarser rate away from a point (StereoView::foveation);
     // else why not.
@@ -707,6 +737,10 @@ public:
     void set_path_tracer(const render::PathTracerSettings& settings);
     const render::PathTracerSettings& path_tracer() const;
     render::PathTracerStatus path_tracer_status() const;
+    // What the last drawn frame has left to do if the world stays as it is, technique by technique (fa/render/still_work.h).
+    // A host that draws only on change asks right after the first frame of a change and draws that many more. Call it from
+    // the thread that draws.
+    render::StillWork still_work() const;
     // M79-P2a-3: the point, spot and area lights of the last whole frame: how many asked for a shadow (`candidates`, the lights the shadow maps were
     // planned for) and how many of them the rays shadowed (`traced`, at most the cap `render::kRtLocalShadowMaxLights` (raytracing.h); the rest kept their maps).
     // 0 and 0 while ray tracing is off, no camera traced them or the device refused the kernel. Thread-safe.
@@ -978,7 +1012,7 @@ public:
     // when asked for (about 40 strings), so a caller that reads the counters of every frame passes false.
     RenderStats stats(bool passTimes = true) const;
 
-    // The picture the editor viewport shows, as the ids UiPainter and the editor's ImGui take (UiTexture::image is the memory, ::view
+    // The picture the editor viewport shows, as the ids UiPainter takes (UiTexture::image is the memory, ::view
     // what a UiDrawCommand names; both 0 until there is one): the finished game image (after the colour filter) in a gamma scene. In a linear scene that image holds linear light, which would be
     // too dark on screen: once set_editor_view(true) was called these are an 8-bit copy encoded to sRGB, made after each frame and
     // freed when the scene goes back to gamma (0 until the first frame of a linear scene made it). The same copy clamps a picture
@@ -1180,7 +1214,7 @@ public:
     // What the window shows now (the `render.output` command): the last answer of update_output(), any thread.
     HdrOutputInfo output_info() const;
 
-    // The editor's A/B switch of the Post-processing panel: true draws every following frame as if no camera had a post-processing
+    // The editor's A/B switch of the Post-processing section: true draws every following frame as if no camera had a post-processing
     // stack (no PostProcess), without touching any data; false (the default) draws
     // them. Not saved and not part of a scene: a game never sets it. Takes effect on the next frame. While it is on it applies to every
     // capture too (game.screenshot, render.inspect, what an AI asks to see), not only to the window.

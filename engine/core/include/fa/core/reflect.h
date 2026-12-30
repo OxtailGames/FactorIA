@@ -77,10 +77,17 @@ struct FieldInfo {
     std::vector<std::pair<std::string, std::string>> enumHints;
     std::string
         assetType;  // Asset: "texture" | "mesh" | "audio" | "video" | "font" | "script" | "scene" | "prefab" | "hdri" | "palette" | "any"
+    // Json fields that hold a list or a map: what one element (one value of the map) is: "bool", "integer", "number",
+    // "string", "vec2", "vec3", "color", "list" or "object"; "" when they may be anything. A hint for editors (the
+    // element "Add" makes) and for the JSON Schema of scene files; loading does not check it.
+    std::string element;
     float minValue = 0.0f;  // UI/validation hint; minValue == maxValue means unbounded
     float maxValue = 0.0f;
     bool serialized = true;  // false = runtime-only state (not saved to scenes)
     bool readOnly = false;   // scripts/tools may read but not write
+    // Color fields that multiply a colour instead of being one (a gain, a gamma): an array is read as it is written, so
+    // [1.05, 1, 0.94] is a little more red. Other colours with a channel over 1 are read as 0..255.
+    bool multiplier = false;
 
     void* ptr(void* object) const { return static_cast<char*>(object) + offset; }
     const void* ptr(const void* object) const { return static_cast<const char*>(object) + offset; }
@@ -122,12 +129,26 @@ private:
     void* p_;
 };
 
+// The value of a Color field from JSON, with the scale the field asks for (FieldInfo::multiplier). False: `err` says why.
+bool color_field_from_json(const FieldInfo& f, const Json& value, Color& out, std::string* err = nullptr);
+
 // Generic field access (no entity references resolution — fa_scene handles Entity fields).
 Json field_to_json(const FieldInfo& f, const void* object);
 // Writes a JSON value into the field. Accepts the lenient forms from json.h and
 // enum names. On failure returns an Error whose message names the field and the
 // expected form. Entity fields are rejected here (resolve them in fa_scene).
 Result<void> field_from_json(const FieldInfo& f, void* object, const Json& value);
+// A part of an array field (a typed array, or a Json field that holds a list): the elements [from, from + count), cut at
+// the end, as field_to_json writes them, and how many the field has. It costs what it reads, not the array. A field that
+// holds no list: no elements, total 0.
+struct FieldRange {
+    Json elements = Json::array();
+    std::size_t total = 0;
+};
+FieldRange field_range(const FieldInfo& f, const void* object, std::size_t from, std::size_t count);
+// Writes element `index` of an array field alone, checked as field_from_json checks a whole array; nothing else of the
+// array is read or written. An index past the end is refused (this never changes the size).
+Result<void> field_element_from_json(const FieldInfo& f, void* object, std::size_t index, const Json& value);
 // The field's range() check on its own (ok when the field has no range): the error field_from_json gives for a number
 // outside it, for writers that do not go through JSON (script property writes).
 Result<void> check_range(const FieldInfo& f, double value);
@@ -298,6 +319,11 @@ public:
     }
 
     // Modifiers apply to the most recently added field.
+    // A Json list or map: what one element or value of it is (FieldInfo::element).
+    TypeBuilder& elements(const char* kind) {
+        last().element = kind;
+        return *this;
+    }
     TypeBuilder& range(float lo, float hi) {
         last().minValue = lo;
         last().maxValue = hi;
@@ -309,6 +335,10 @@ public:
     }
     TypeBuilder& read_only() {
         last().readOnly = true;
+        return *this;
+    }
+    TypeBuilder& multiplier() {
+        last().multiplier = true;
         return *this;
     }
 

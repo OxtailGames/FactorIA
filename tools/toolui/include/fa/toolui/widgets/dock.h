@@ -38,6 +38,8 @@ struct DockResult : WidgetResult {
     // "Open in its own window" was chosen: the host says where and calls layout.float_panel().
     std::optional<PanelTab> floatAsked;
     std::string focusedPanel, focusedFile;  // the panel the keyboard is in or on the tab of, "": none
+    // The panel a press since the last build landed in, on its body or its tab (not on a menu or a pop-up), "": none.
+    std::string pressedPanel, pressedFile;
     // The work this build did that one with nothing changed does not: runs of solve_dock() and keys of tabs made.
     int solves = 0, keys = 0;
 };

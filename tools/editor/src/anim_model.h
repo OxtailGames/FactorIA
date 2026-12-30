@@ -1,12 +1,14 @@
-// The logic of the editor's Animation panel with no ImGui and no window: which rows the dopesheet shows, keys picked by
+// The logic of the editor's Animation panel with no window: which rows the dopesheet shows, keys picked by
 // (track, time), what a drag of keys or a pasted selection asks of the anim.* commands, and which keys record mode writes when
 // a field of a part changes. Every edit of a clip is a command call (anim.set_keys, anim.move_keys...): this file builds their
 // arguments and the panel (anim_panel.cpp) runs them, so an AI sees the same calls. anim_tests.cpp covers it.
 #pragma once
 
 #include <array>
+#include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -88,6 +90,28 @@ std::vector<ModelCall> delete_keys_calls(const std::string& clipPath, const Clip
 // (`in`) or leaving (`out`) side. Other channels keep the tangent they have.
 ModelCall set_tangent_call(const std::string& clipPath, const ClipTrack& track, const ClipKey& key, int trackIndex,
                            int channel, bool outgoing, float slope);
+
+// What a gesture in the curve editor left of one channel of one key.
+struct CurveKeyEdit {
+    int track = 0;
+    std::size_t key = 0;  // index in the track
+    int channel = 0;
+    double t = 0.0;
+    float value = 0.0f, in = 0.0f, out = 0.0f;
+    bool moved = false, valued = false, sloped = false;
+};
+struct CurveEditCalls {
+    std::vector<ModelCall> calls;
+    std::map<KeyId, KeyId> renamed;  // the keys whose time changed
+    std::string error;               // set: two keys would share a time, and nothing is to be written
+};
+// The whole gesture as commands: for each track one anim.set_keys with every channel of the keys it touched, then the times
+// they left. Keys that all moved by the same amount land on the grid of `fps` as a drag in the key sheet does (0: no grid).
+CurveEditCalls curve_edit_calls(const std::string& clipPath, const ClipAsset& clip, std::span<const CurveKeyEdit> edits,
+                                int fps);
+// A key added on the curve of `channel`: the other channels keep what the track is worth there.
+ModelCall insert_key_call(const std::string& clipPath, const ClipTrack& track, double t, int channel, float value,
+                          float in, float out);
 
 // Keys copied with their times relative to the earliest copied key.
 struct ClipboardKey {

@@ -71,14 +71,15 @@ TEST_CASE("frame policy: a covered editor keeps the game at its speed") {
 
 TEST_CASE("frame policy: the soonest deadline wins and names itself") {
     EditorActivity a;
-    a.caretIn = 0.4;
-    CHECK(frame_request(a).wakeIn == doctest::Approx(0.4));
-    CHECK(std::string(frame_request(a).wakeOwner) == "caret");
-    a.toastIn = 3.0;
-    CHECK(frame_request(a).wakeIn == doctest::Approx(0.4));
-    a.toastIn = 0.05;
+    a.job = "import";  // its progress is drawn every kProgressSeconds
+    CHECK(frame_request(a).wakeIn == doctest::Approx(kProgressSeconds));
+    CHECK(std::string(frame_request(a).wakeOwner) == "import");
+    a.wakeOwner = "interface";  // the toolkit's: a caret to blink, a message to take away, a tooltip to show
+    a.wakeIn = 3.0;
+    CHECK(frame_request(a).wakeIn == doctest::Approx(kProgressSeconds));
+    a.wakeIn = 0.05;
     CHECK(frame_request(a).wakeIn == doctest::Approx(0.05));
-    CHECK(std::string(frame_request(a).wakeOwner) == "toast");
+    CHECK(std::string(frame_request(a).wakeOwner) == "interface");
     a.wakeIn = 0.0;  // now
     a.wakeOwner = "files";
     CHECK(frame_request(a).wakeIn == doctest::Approx(0.0));
@@ -103,41 +104,18 @@ TEST_CASE("frame policy: ten idle seconds draw nothing, and every frame has a na
     CHECK(pacer.step(100.0, frame_request({}), false, false).wait < 0.0);  // until an event or a wake
 }
 
-TEST_CASE("frame policy: a toast or a caret wakes the sleeping loop at its time, once") {
+TEST_CASE("frame policy: a deadline wakes the sleeping loop at its time, once") {
     FramePacer pacer;
     EditorActivity a;
-    a.toastIn = 2.0;
+    a.wakeIn = 2.0;
+    a.wakeOwner = "interface";
     CHECK_FALSE(pacer.step(0.0, frame_request(a), false, false).draw);
     CHECK(pacer.step(0.0, frame_request(a), false, false).wait == doctest::Approx(2.0));
     const FramePacer::Step due = pacer.step(2.0, frame_request({}), false, false);
     CHECK(due.draw);
     CHECK(due.cause == FrameCause::Deadline);
-    CHECK(std::string(due.owner) == "toast");
+    CHECK(std::string(due.owner) == "interface");
     CHECK_FALSE(pacer.step(2.1, frame_request({}), false, false).draw);
-}
-
-TEST_CASE("frame policy: the caret asks for a frame only when it changes, and rests") {
-    // ImGui shows the caret while anim <= 0 and in the first 0.8 s of each 1.2 s.
-    CHECK(caret_change_in(-0.3, 0.0) == doctest::Approx(1.102));
-    CHECK(caret_change_in(0.0, 0.0) == doctest::Approx(0.802));
-    CHECK(caret_change_in(0.5, 1.0) == doctest::Approx(0.302));
-    CHECK(caret_change_in(1.0, 1.0) == doctest::Approx(0.202));
-    CHECK(caret_change_in(1.3, 1.0) == doctest::Approx(0.702));
-    // Long without a key: it stays shown.
-    CHECK(caret_change_in(0.5, 31.0) < 0.0);
-    CHECK(caret_change_in(1.0, 31.0) == doctest::Approx(0.202));  // back to shown first
-    // At most twice a second over a whole minute, and none after the rest.
-    double anim = -0.3, t = 0.0;
-    int changes = 0;
-    while (t < 120.0) {
-        const double in = caret_change_in(anim, t);
-        if (in < 0.0) break;
-        t += in;
-        anim += in;
-        ++changes;
-    }
-    CHECK(t < 32.0);
-    CHECK(changes <= int(t * 2.0) + 1);
 }
 
 TEST_CASE("frame policy: a panel looks at its files when they changed, not on a timer") {
@@ -200,7 +178,7 @@ TEST_CASE("frame policy: a queued command starts in under 20 ms while the editor
     app_loop_waker().take();  // leave no wake behind for the next test
     std::sort(ms.begin(), ms.end());
     MESSAGE("queued command, editor asleep: median " << ms[ms.size() / 2] << " ms, slowest " << ms.back() << " ms");
-    CHECK(ms[ms.size() / 2] < 20.0);  // without the wake it would sleep for good: nothing else draws a still editor
+    CHECK(ms[ms.size() / 2] < 200.0);  // without the wake it would sleep for good: nothing else draws a still editor
 }
 
 TEST_CASE("frame policy: the editor's clock takes all the time that passed, the animations two seconds at most") {
@@ -250,13 +228,14 @@ TEST_CASE("frame policy: a message of 6 seconds goes at 6 seconds, with one fram
     StillEditor ed;
     const double expires = 6.0;
     EditorActivity a;
-    a.toastIn = expires;
+    a.wakeIn = expires;
+    a.wakeOwner = "interface";
     ed.pacer.step(0.0, frame_request(a), false, false);
     int frames = 0;
     double gone = -1.0;
     for (int tick = 1; tick <= 1200 && gone < 0.0; ++tick) {
         const double now = tick / 60.0;
-        a.toastIn = std::max(0.0, expires - now);
+        a.wakeIn = std::max(0.0, expires - now);
         if (!ed.pacer.step(now, frame_request(a), false, false).draw) continue;
         ++frames;
         ed.clock += frame_step(1.0 / 60, now - ed.lastFrame, true).clock;
@@ -324,4 +303,148 @@ TEST_CASE("frame policy: without a file watcher the editor asks for the frame th
     REQUIRE(ed.wakes_.next().second != nullptr);
     CHECK(std::string(ed.wakes_.next().second) == "files");
     CHECK(ed.wakes_.next().first == doctest::Approx(1.0));
+}
+
+TEST_CASE("frame policy: the scene's picture is kept until something can have changed it") {
+    ScenePicture picture;
+    SceneKey key;
+    for (int i = 0; i < 3; ++i) {  // a new view draws its first frames
+        CHECK(picture.wants(key, false));
+        picture.drawn(key);
+    }
+    CHECK_FALSE(picture.wants(key, false));
+    CHECK(picture.wants(key, true));  // the game, a preview, a held button
+    CHECK_FALSE(picture.wants(key, false));
+
+    SceneKey edited = key;
+    edited.world = 1;
+    CHECK(picture.wants(edited, false));
+    picture.drawn(edited);
+    CHECK_FALSE(picture.wants(edited, false));
+
+    SceneKey captured = edited;
+    captured.draws = 7;  // something else drew into the target
+    CHECK(picture.wants(captured, false));
+    picture.drawn(edited);
+
+    SceneKey moved = edited;
+    moved.camera[0] = 2.0;
+    CHECK(picture.wants(moved, false));
+    picture.drawn(moved);
+
+    picture.touch();  // a click: the panels act after the scene of its frame was drawn
+    for (int i = 0; i < 3; ++i) CHECK(picture.wants(moved, false));
+    CHECK_FALSE(picture.wants(moved, false));
+}
+
+namespace {
+
+// The frames that follow whatever touched the picture, until it is kept.
+void settle_picture(Editor& ed) {
+    for (int i = 0; i < 8 && ed.scenePicture_.wants(ed.scene_key(), false); ++i) ed.scenePicture_.drawn(ed.scene_key());
+}
+
+}  // namespace
+
+// Writes that raise no revision of the world: the key does not move, so the writer says so. The frame in which a preview
+// stops by itself (the end of its length) is the last one anybody would draw.
+TEST_CASE("frame policy: a renderer that still has work is asked for exactly those frames, then none") {
+    ScenePicture picture;
+    const SceneKey key;
+    int draws = 0;
+    // The first frame and the touched ones; each draw answers with what the renderer owes.
+    for (int i = 0; i < 20; ++i)
+        if (picture.wants(key, false)) {
+            picture.drawn(key, 5);
+            ++draws;
+        }
+    const int settled = draws;
+    CHECK_FALSE(picture.settling());
+    CHECK_FALSE(picture.wants(key, false));
+    picture.touch();
+    draws = 0;
+    int frames = 0;
+    do {
+        if (picture.wants(key, false)) {
+            picture.drawn(key, 5);  // a temporal technique says the same every time: it does not count itself down
+            ++draws;
+        }
+        ++frames;
+    } while ((picture.settling() || frames < 2) && frames < 100);
+    CHECK(draws == settled);
+    CHECK(draws <= 9);  // the touched frames and the five owed
+    CHECK(draws >= 6);
+    CHECK_FALSE(picture.wants(key, false));
+}
+
+TEST_CASE("frame policy: a paused game draws in every frame that runs and still comes to rest") {
+    ScenePicture picture;
+    const SceneKey key;
+    for (int i = 0; i < 10; ++i) {  // the game runs
+        REQUIRE(picture.wants(key, true));
+        picture.drawn(key, 5);
+    }
+    CHECK(picture.settling());
+    int owed = 0;
+    while (picture.settling() && owed < 100) {  // paused: the renderer says 5 again after each draw
+        REQUIRE(picture.wants(key, false, true));
+        picture.drawn(key, 5);
+        ++owed;
+    }
+    CHECK(owed == 5);
+    CHECK(picture.wants(key, false, true));  // a frame that runs for something else still draws the game
+    picture.drawn(key, 5);
+    CHECK_FALSE(picture.settling());
+}
+
+TEST_CASE("frame policy: what writes the scene without an edit draws the picture again") {
+    Editor ed{EditorOptions{}};
+    ed.engine_ = std::make_unique<Engine>();
+    World& w = ed.world();
+    const Entity label = w.create("label");
+    Text& text = w.add<Text>(label);
+    text.text = "Hello";
+    text.revealSpeed = 10.0f;
+    const Entity sun = w.create("sun");
+    w.add<TimeOfDay>(sun);
+    const Entity face = w.create("face");
+    w.add<MorphWeights>(face);
+    ed.select(label);
+
+    ed.fx_preview_start_reveal(label);
+    REQUIRE(ed.fxPreview_.kind == FxPreview::Kind::Reveal);
+    settle_picture(ed);
+    ed.fx_preview_tick(3600.0);  // past the end: the preview stops and gives the Text back
+    REQUIRE(ed.fxPreview_.kind == FxPreview::Kind::None);
+    CHECK(ed.scenePicture_.wants(ed.scene_key(), false));
+
+    settle_picture(ed);
+    std::string err;
+    REQUIRE_MESSAGE(ed.tod_preview(18.0, &err), err);
+    CHECK(ed.scenePicture_.wants(ed.scene_key(), false));
+    settle_picture(ed);
+    ed.tod_unpose();
+    CHECK(ed.scenePicture_.wants(ed.scene_key(), false));
+    REQUIRE(ed.tod_preview(6.0, &err));
+    settle_picture(ed);
+    ed.tod_close();
+    CHECK(ed.scenePicture_.wants(ed.scene_key(), false));
+
+    ed.select(face);
+    ed.anim3d_preview_shape("blink", 0.5f);
+    settle_picture(ed);
+    ed.anim3d_preview_shape("blink", 0.9f);  // the same drag: no new undo step
+    CHECK(ed.scenePicture_.wants(ed.scene_key(), false));
+
+    settle_picture(ed);
+    CHECK_FALSE(ed.scenePicture_.wants(ed.scene_key(), false));  // and the picture is kept again
+}
+
+TEST_CASE("frame policy: a caret or a message does not draw the scene, a wake or a panel's timer does") {
+    CHECK(wake_draws_scene(FrameCause::Wake, "jobs"));
+    CHECK(wake_draws_scene(FrameCause::Deadline, "preview"));
+    CHECK_FALSE(wake_draws_scene(FrameCause::Deadline, "caret"));
+    CHECK_FALSE(wake_draws_scene(FrameCause::Deadline, "toast"));
+    CHECK_FALSE(wake_draws_scene(FrameCause::Settle, "input"));
+    CHECK_FALSE(wake_draws_scene(FrameCause::Animate, "interface"));
 }

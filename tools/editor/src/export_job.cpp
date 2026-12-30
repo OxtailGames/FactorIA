@@ -1,14 +1,18 @@
-// The Export window's logic (export_job.h): rows from fa::plan_export, exports with fa::export_project.
+// The Export panel's logic (export_job.h): rows from fa::plan_export, exports with fa::export_project.
 #include "export_job.h"
+#include "editor_strings.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include "fa/core/fs.h"
 #include "fa/platform/app.h"
 
 namespace fa::editor {
+
+using toolui::operator""_k;
 
 namespace stdfs = std::filesystem;
 
@@ -35,28 +39,18 @@ std::string export_format_label(const std::string& format) {
     return "";
 }
 
-std::string export_target_note(const ExportTarget& target, const std::string& format) {
+toolui::Text export_target_note(const ExportTarget& target, const std::string& format) {
     const std::string p = target.platform;
     if (p == "android") {
-        if (format == "aab")
-            return "Builds a Google Play bundle (.aab) with Gradle, next to the Gradle project it writes.";
-        if (format == "gradle")
-            return "A Gradle project only: nothing is built (open it in Android Studio, or the next steps say how).";
-        return "Builds the APK with Gradle (the first build downloads Gradle and the Android plugin), next to the "
-               "Gradle project it writes.";
+        if (format == "aab") return toolui::Text("editor.export_job.say.noteBuildsAGooglePlayBundle"_k);
+        if (format == "gradle") return toolui::Text("editor.export_job.say.noteAGradleProjectOnlyNothing"_k);
+        return toolui::Text("editor.export_job.say.noteBuildsTheApkWithGradle"_k);
     }
-    if (p == "ios")
-        return "An Xcode project and build_ios.sh: build it on a Mac with Xcode afterwards (the next steps say how).";
-    if (p == "web")
-        return "A folder with index.html, the web player and game.pak, and a .zip of it to upload to itch.io as an "
-               "HTML5 game. "
-               "Serve the folder over http to try it (the next steps say how), or tick One HTML file for one page that "
-               "opens from a double click.";
-    if (p == "macos") return "An .app with the game and its player, ready to run and share.";
-    if (p == "windows" && format == "msix")
-        return "A folder with the game and its player, and an .msix next to it: the package of the Microsoft Store "
-               "(unsigned: the Store signs it).";
-    return "A folder with the game and its player, ready to run and share.";
+    if (p == "ios") return toolui::Text("editor.export_job.say.noteAnXcodeProjectAndBuildiossh"_k);
+    if (p == "web") return toolui::Text("editor.export_job.say.noteAFolderWithIndexhtmlThe"_k);
+    if (p == "macos") return toolui::Text("editor.export_job.say.noteAnAppWithTheGame"_k);
+    if (p == "windows" && format == "msix") return toolui::Text("editor.export_job.say.noteAFolderWithTheGame"_k);
+    return toolui::Text("editor.export_job.say.noteAFolderWithTheGame"_k);
 }
 
 std::string export_parent_dir(const std::string& projectDir, const ExportSettings& settings) {
@@ -88,8 +82,8 @@ bool export_needs_player(const std::string& platform) {
 ExportStatus check_export(const ExportOptions& options) {
     ExportStatus s;
     ExportOptions planned = options;
-    // The window plans every platform every two seconds: the scripts are read at most every ten seconds (and again at once
-    // after a save, a reload or an export: forget_script_check), never once per platform.
+    // The panel plans every platform again as often as every two seconds: the scripts are read at most every ten
+    // seconds (and again at once after a save, a reload or an export: forget_script_check), never once per platform.
     planned.scriptCheckMaxAgeMs = 10000;
     auto plan = plan_export(planned);
     if (plan.ok()) {
@@ -102,12 +96,29 @@ ExportStatus check_export(const ExportOptions& options) {
     return s;
 }
 
+namespace {
+
+// Adds up what the export wrote. A file that cannot be asked counts as nothing.
+void measure_export(const ExportReport& report, ExportOutcome& out) {
+    const stdfs::path dir = fs::path_from_utf8(report.outputDir);
+    auto size_of = [](const stdfs::path& file) -> std::uint64_t {
+        std::error_code ec;
+        const std::uintmax_t size = stdfs::file_size(file, ec);
+        return ec ? 0 : std::uint64_t(size);
+    };
+    for (const std::string& f : report.files) out.bytes += size_of(dir / fs::path_from_utf8(f));
+    if (!report.artifact.empty()) out.artifactBytes = size_of(fs::path_from_utf8(report.artifact));
+}
+
+}  // namespace
+
 ExportOutcome run_export(const ExportOptions& options) {
     ExportOutcome out;
     out.platform = normalize_export_platform(options.platform);
     if (out.platform.empty()) out.platform = options.platform;
     const auto t0 = std::chrono::steady_clock::now();
     auto r = export_project(options);
+    if (r.ok()) measure_export(r.value(), out);  // here: the disk is read on the export's thread
     out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     if (r.ok()) {
         out.ok = true;
@@ -132,28 +143,34 @@ static std::string label_of(const std::string& platform) {
     return t ? t->label : platform;
 }
 
-std::string export_summary(const ExportOutcome& outcome) {
-    if (outcome.cancelled) return "Export for " + label_of(outcome.platform) + " cancelled";
-    if (!outcome.ok) return "Export for " + label_of(outcome.platform) + " failed: " + export_error_text(outcome.error);
+toolui::Text export_summary(const ExportOutcome& outcome) {
+    const std::string platform = label_of(outcome.platform);
+    if (outcome.cancelled) return toolui::Text("editor.export_job.say.cancelled"_k, Json{{"platform", platform}});
+    if (!outcome.ok)
+        return toolui::Text("editor.export_job.say.failed"_k,
+                            Json{{"platform", platform}, {"why", export_error_text(outcome.error)}});
     const std::string format = export_format_label(outcome.report.format);
-    std::string s = "Exported " + label_of(outcome.platform) + (format.empty() ? "" : " " + format) + " to " +
-                    outcome.report.outputDir;
-    if (const size_t n = outcome.report.warnings.size())
-        s += " (" + std::to_string(n) + " warning" + (n == 1 ? ")" : "s)");
-    return s;
+    const std::string made = format.empty() ? platform : platform + " " + format;  // both are names
+    const std::size_t warnings = outcome.report.warnings.size();
+    if (!warnings)
+        return toolui::Text("editor.export_job.say.exported"_k,
+                            Json{{"what", made}, {"folder", outcome.report.outputDir}});
+    return toolui::Text("editor.export_job.say.exportedWarnings"_k,
+                        Json{{"what", made}, {"folder", outcome.report.outputDir}, {"count", warnings}});
+}
+
+std::string export_size_text(std::uint64_t b) {
+    char buf[32];
+    if (b >= 1024ull * 1024)
+        std::snprintf(buf, sizeof buf, "%.1f MB", double(b) / (1024.0 * 1024.0));
+    else if (b >= 1024)
+        std::snprintf(buf, sizeof buf, "%.0f KB", double(b) / 1024.0);
+    else
+        std::snprintf(buf, sizeof buf, "%llu B", static_cast<unsigned long long>(b));
+    return buf;
 }
 
 std::vector<ExportGeometryRow> export_geometry_rows(const ExportReport& report) {
-    auto bytes = [](std::uint64_t b) {
-        char buf[32];
-        if (b >= 1024ull * 1024)
-            std::snprintf(buf, sizeof buf, "%.1f MB", double(b) / (1024.0 * 1024.0));
-        else if (b >= 1024)
-            std::snprintf(buf, sizeof buf, "%.0f KB", double(b) / 1024.0);
-        else
-            std::snprintf(buf, sizeof buf, "%llu B", static_cast<unsigned long long>(b));
-        return std::string(buf);
-    };
     auto ms = [](double v) {
         char buf[32];
         std::snprintf(buf, sizeof buf, "%.1f ms", v);
@@ -173,9 +190,15 @@ std::vector<ExportGeometryRow> export_geometry_rows(const ExportReport& report) 
             g->bytesBefore
                 ? int(std::lround(100.0 * (double(g->bytesAfter) - double(g->bytesBefore)) / double(g->bytesBefore)))
                 : 0;
-        r.text = g->file + ": " + bytes(g->bytesBefore) + " -> " + bytes(g->bytesAfter) + " (" + std::to_string(pct) +
-                 "%), load " + ms(g->loadMsBefore) + " -> " + ms(g->loadMsAfter) + " on this machine";
-        for (const std::string& n : g->notes) r.notes += (r.notes.empty() ? "" : "\n") + n;
+        r.text = toolui::Text("editor.export_job.say.geometryRow"_k, Json{{"file", g->file},
+                                                                          {"before", export_size_text(g->bytesBefore)},
+                                                                          {"after", export_size_text(g->bytesAfter)},
+                                                                          {"percent", pct},
+                                                                          {"loadBefore", ms(g->loadMsBefore)},
+                                                                          {"loadAfter", ms(g->loadMsAfter)}});
+        std::string notes;  // what the exporter said of the model, shown as it is
+        for (const std::string& n : g->notes) notes += (notes.empty() ? "" : "\n") + n;
+        if (!notes.empty()) r.notes = toolui::literal_text(notes);
         rows.push_back(std::move(r));
     }
     return rows;
@@ -193,10 +216,12 @@ std::string export_report_text(const ExportOutcome& outcome) {
     t = "Export for " + label_of(outcome.platform) + "\nOutput folder: " + r.outputDir + "\n";
     if (!r.format.empty()) t += "Format: " + export_format_label(r.format) + "\n";
     if (!r.artifact.empty()) t += "Artifact: " + r.artifact + "\n";
+    if (outcome.bytes)
+        t += "Size: " + export_size_text(outcome.bytes) + " in " + std::to_string(r.files.size()) + " files\n";
     if (!r.mode.empty()) t += "Mode: " + r.mode + "\n";
     if (const auto geometry = export_geometry_rows(r); !geometry.empty()) {
         t += "Models:\n";
-        for (const ExportGeometryRow& g : geometry) t += "- " + g.text + "\n";
+        for (const ExportGeometryRow& g : geometry) t += "- " + english_of(g.text) + "\n";
     }
     if (!r.warnings.empty()) {
         t += "Warnings:\n";
@@ -228,9 +253,17 @@ bool ExportJob::start(ExportOptions options) {
     };
     platform_ = normalize_export_platform(options.platform);
     running_ = true;
-    thread_ = std::thread([this, o = std::move(options)] {
+    thread_ = std::thread([this, o = std::move(options), own = run] {
         const AppWakeOnExit wake("export");
-        ExportOutcome out = run_export(o);
+        ExportOutcome out;
+        try {
+            out = own ? own(o) : run_export(o);
+        } catch (const std::exception& e) {  // nothing may end a thread of its own: it would end the editor
+            out = {};
+            out.platform = normalize_export_platform(o.platform);
+            out.error = std::string("export: stopped by an error: ") + e.what();
+            out.hint = "Close other programs if the computer is out of memory, and export again.";
+        }
         {
             std::lock_guard<std::mutex> lock(mu_);
             result_ = std::move(out);

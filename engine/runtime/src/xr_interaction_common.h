@@ -50,6 +50,7 @@ struct Hand {
     Vec3 velocity{}, angular{};  // m/s, rad/s
     bool velocityValid = false;
     bool down = false;  // the grab control is held
+    bool far = true;    // it has a ray: false for a hand that points at nothing until it pinches (visionOS)
 };
 
 struct Frame {

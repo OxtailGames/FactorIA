@@ -48,7 +48,7 @@ Result<VisionModel> make_vision_model(const AiConfig& cfg, const TextModelOption
     if (!pc)
         return make_error("The \"" + roleName + "\" role names the provider '" + rc.provider + "', which " + where +
                               " does not define.",
-                          "Pick a provider in the editor (AI settings > Roles) or see docs/AI_PROVIDERS.md.");
+                          "Pick a provider in the editor (Settings > AI > Roles) or see docs/AI_PROVIDERS.md.");
     if (info) {
         info->role = roleName;
         info->provider = pc->name;

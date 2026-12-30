@@ -8,6 +8,10 @@
 #include <vector>
 
 #include "dock_test_support.h"
+#include "fa/platform/app.h"
+#include "fa/toolui/drag.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/fields.h"
 #include "fa/toolui/widgets/dock.h"
 #include "widgets_test_support.h"
 
@@ -228,6 +232,24 @@ TEST_CASE("dock widget: tabs activate, show one panel alone and close") {
     d.stage.frame();
     d.settle();
     CHECK_FALSE(d.layout.contains("profiler"));
+}
+
+TEST_CASE("dock widget: where a press takes no keyboard, a tab clicked gives it to its panel") {
+    Docked d;
+    InputSettings settings = d.stage.ui.input_settings();
+    settings.pressTakesKeyboard = false;
+    d.stage.ui.set_input_settings(settings);
+    d.click(Docked::tab("hierarchy"));
+    CHECK(d.stage.ui.focus() == "test/" + Docked::body("hierarchy"));
+    d.press(UiKey::Delete);  // the host's: nothing is closed
+    CHECK(d.layout.contains("hierarchy"));
+    // A tab that has the keyboard (by Tab) keeps it through Enter, and Delete there closes.
+    d.stage.ui.set_focus("test/" + Docked::tab("hierarchy"));
+    d.settle();
+    d.press(UiKey::Enter);
+    CHECK(d.stage.ui.focus() == "test/" + Docked::tab("hierarchy"));
+    d.press(UiKey::Delete);
+    CHECK_FALSE(d.layout.contains("hierarchy"));
 }
 
 TEST_CASE("dock widget: a panel with work to save is not closed, the host is told") {
@@ -491,6 +513,46 @@ TEST_CASE("dock widget: tabs that do not fit are in a menu, and cost the same ho
         }
     }
     CHECK(nodes[0] == nodes[1]);
+}
+
+TEST_CASE("dock widget: names that do not fit leave the tabs behind with their icon, then a menu takes the rest") {
+    Docked d;
+    const std::vector<std::string> ids{"first", "second", "third", "fourth", "fifth"};
+    for (const std::string& id : ids) {
+        REQUIRE(d.panels.add(dock_test::panel(id + " panel with a long name", DockPlace::Bottom)));
+        d.layout.open(d.panels, id + " panel with a long name");
+    }
+    const auto full = [](const std::string& id) { return Docked::tab(id + " panel with a long name"); };
+    d.stage.width = 1600;
+    d.settle();
+    // Room for all: every tab is as wide as its name asks.
+    for (const std::string& id : ids) CHECK(d.rect(full(id)).w > 100.0f);
+
+    const auto narrow_and_apart = [&](int behind) {
+        float right = -1.0f;
+        for (const std::string& id : ids) {
+            const Rect r = d.rect(full(id));
+            CHECK(r.x >= right - 0.5f);
+            right = r.x + r.w;
+        }
+        CHECK(right <= float(d.stage.width) + 0.5f);
+        CHECK(d.rect(full(ids[std::size_t(behind)])).w < 70.0f);
+    };
+    d.stage.width = 520;
+    d.settle();
+    narrow_and_apart(0);
+    CHECK(d.rect(full("fifth")).w > d.rect(full("first")).w);  // the one in front keeps its name
+
+    d.stage.ui.set_button_names(false);
+    d.stage.width = 1600;
+    d.settle();
+    narrow_and_apart(0);
+    narrow_and_apart(4);
+
+    d.stage.width = 120;
+    d.settle();
+    CHECK(d.has(full("fifth")));
+    CHECK_FALSE(d.has(full("first")));
 }
 
 TEST_CASE("dock widget: a body that changes the layout does not break the build") {
@@ -797,4 +859,53 @@ TEST_CASE("dock widget: a panel shown alone goes back among the others when its 
     d.drag("console", to);
     CHECK_FALSE(d.layout.maximized());
     CHECK(d.group("console") == d.group("hierarchy"));
+}
+
+TEST_CASE("dock widget: the pointer's shape says what is under it") {
+    Docked d;
+    d.inside = [](Ui& ui, const PanelTab& tab) {
+        if (tab.panel != "hierarchy") return;
+        TextFieldProps field;
+        field.name = literal_text("Filter");
+        text_field(ui, "filter", field);
+        LabelProps link;
+        link.text = literal_text("Open the guide");
+        link.link = true;
+        label(ui, "guide", link);
+        LabelProps source;
+        source.text = literal_text("Drag me");
+        source.selectable = true;  // it is dragged over (to select), so it can start a drag
+        if (ui.response(ui.child_id("source")).dragStarted) ui.start_drag(ui.child_id("source"), {.kind = "thing"});
+        label(ui, "source", source);
+        LabelProps wall;
+        wall.text = literal_text("Not here");
+        wall.link = true;
+        label(ui, "wall", wall);
+        if (ui.drop_target(ui.child_id("wall")).data) ui.drop_verdict(drop_refuse(literal_text("Nothing goes here")));
+    };
+    d.settle();
+    const auto over = [&](Vec2 at) {
+        d.stage.ui.feed(InputEvent::move(at.x, at.y));
+        d.stage.frame();
+        return d.stage.ui.cursor();
+    };
+    const std::string splitter = d.column_splitter(false);
+    REQUIRE_FALSE(splitter.empty());
+    const Vec2 handle = middle(d.stage, splitter);
+    CHECK(over(handle) == AppCursor::ColumnResize);
+    // Held, it keeps its shape away from the handle.
+    d.hold(handle, {handle.x + 200, handle.y + 100}, 10.0);
+    CHECK(d.stage.ui.cursor() == AppCursor::ColumnResize);
+    d.let_go({handle.x + 200, handle.y + 100}, 10.0);
+    CHECK(over(middle(d.stage, Docked::tab("hierarchy"))) == AppCursor::Arrow);
+    CHECK(over(middle(d.stage, Docked::body("hierarchy") + "/filter")) == AppCursor::Text);
+    CHECK(over(middle(d.stage, Docked::body("hierarchy") + "/guide")) == AppCursor::Pointer);
+    d.stage.ui.feed(InputEvent::leave(20.0));
+    CHECK_FALSE(d.stage.ui.cursor());
+    // Something dragged over a place that refuses it.
+    const Vec2 from = middle(d.stage, Docked::body("hierarchy") + "/source");
+    d.hold(from, middle(d.stage, Docked::body("hierarchy") + "/wall"), 30.0);
+    d.stage.frame();
+    CHECK(d.stage.ui.cursor() == AppCursor::NotAllowed);
+    d.let_go(middle(d.stage, Docked::body("hierarchy") + "/wall"), 30.0);
 }

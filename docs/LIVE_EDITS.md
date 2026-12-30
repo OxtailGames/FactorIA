@@ -13,7 +13,7 @@ iOS and one for this computer (Windows, macOS, Linux).
 Connect an Android phone with USB debugging on, or an iPhone that trusts this computer, or start an emulator or an iOS
 simulator yourself. Then either:
 
-- in the editor, **View > Devices** and **Run on this device** (docs/EDITOR.md, "Devices"); or
+- in the editor, **Panels > Devices** and **Run on this device** (docs/EDITOR.md, "Devices"); or
 - one command, in a FactorIA process that stays alive (the editor, `factoria mcp` or `factoria session`):
 
   ```
@@ -186,9 +186,10 @@ with the same arguments, the same result (plus `device`) and the same errors.
 
 The commands: `audio.log`, `game.click`, `game.input`, `game.logs`, `game.pause`, `game.render_stats`, `game.resume`,
 `game.screenshot`, `game.state`, `game.state_hash`, `game.step`, `net.info`, `net.stats`, `play.auto`,
-`render.frame_graph`, `render.output`, `render.supports`, `scene.destroy`, `scene.get_entity`, `scene.list_entities`, `scene.set_component`, `scene.spawn`,
-`script.errors`, `script.eval`, `ui.state` and `world.stream_status`. None of them writes a project file, and the device
-runs no other name, whatever the computer asks. What they change lives in the running game only.
+`render.frame_graph`, `render.output`, `render.supports`, `scene.destroy`, `scene.get_entity`, `scene.list_entities`,
+`scene.set_component`, `scene.set_components`, `scene.set_element`, `scene.spawn`, `script.errors`, `script.eval`, `ui.state` and
+`world.stream_status`. None of them writes a project file, and the device runs no other name, whatever the computer
+asks. What they change lives in the running game only.
 
 The caller needs the capabilities the command needs on this computer. A command waits 15 s for the game to run a frame
 and take it (an app in the background or stopped in a native debugger runs none), then 60 s for the answer, more for

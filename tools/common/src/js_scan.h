@@ -35,6 +35,33 @@ using Masked = fa::MaskedJs;
 
 Masked mask_source(const std::string& t);
 
+// Every string literal of `code` (mask_source's: comments blanked) that is plain text: no escape and no ${}. `on(start, len)`
+// gets the text between the quotes; false stops. An unterminated literal ends the walk.
+template <class F>
+void for_each_plain_literal(const std::string& code, F&& on) {
+    for (std::size_t i = 0; i < code.size(); ++i) {
+        const char q = code[i];
+        if (q != '"' && q != '\'' && q != '`') continue;
+        std::size_t j = i + 1;
+        bool plain = true;
+        while (j < code.size() && code[j] != q) {
+            if (code[j] == '\\') {
+                plain = false;
+                ++j;
+            } else if (code[j] == '\n' && q != '`') {
+                break;
+            } else if (q == '`' && code[j] == '$' && j + 1 < code.size() && code[j + 1] == '{') {
+                plain = false;
+            }
+            ++j;
+        }
+        if (j >= code.size() || code[j] != q) return;  // unterminated: stop
+        const std::size_t start = i + 1;
+        i = j;
+        if (plain && !on(start, j - start)) return;
+    }
+}
+
 // 1-based line and column of byte `offset` in `text` (a UTF-8 byte order mark at the start is not counted).
 struct SourcePos {
     int line = 1;

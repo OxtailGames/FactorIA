@@ -1,0 +1,48 @@
+{
+  "editor": {
+    "feedback_share": {
+      "say": {
+        "feedbackEntriesCouldNotBe": "Feedback entries could not be queued for sharing yet: {error}",
+        "feedbackSharingAlwaysEntriesWith": "Feedback sharing: always. Entries with a share text go to the engine developers as they are written.",
+        "feedbackSharingForAlways": "Feedback sharing for {name}: always.",
+        "feedbackSharingForYouAre": "Feedback sharing for {name}: you are asked before anything is sent.",
+        "feedbackSharingIsOffFor": "Feedback sharing is off for {name}. Nothing more of this project leaves this computer.{running}",
+        "feedbackSharingYouAreAsked": "Feedback sharing: you are asked before anything is sent (Send feedback in Help > Engine Feedback).",
+        "sharingIsOffTurnIt": "Sharing is off. Turn it on in File > Feedback Settings to send feedback."
+      }
+    },
+    "feedbackShare": {
+      "button": {
+        "review": "Review"
+      },
+      "say": {
+        "declined": {
+          "one": "{count} feedback entry was rejected by the engine developers. Tick \"closed\" in Engine Feedback to read why.",
+          "other": "{count} feedback entries were rejected by the engine developers. Tick \"closed\" in Engine Feedback to read why."
+        },
+        "off": "Feedback sharing is off. Nothing more leaves this computer.",
+        "offUploading": "Feedback sharing is off. Nothing more leaves this computer. A batch that is already being uploaded finishes.",
+        "rejectedExisting": {
+          "one": "Rejected {ids}: the engine already has what it says is missing. The reason is in Help > Engine Feedback (tick \"closed\").",
+          "other": "Rejected {ids}: the engine already has what they say is missing. The reason is in Help > Engine Feedback (tick \"closed\")."
+        },
+        "restored": {
+          "one": "{count} rejected feedback entry is open again: the engine developers took the rejection back.",
+          "other": "{count} rejected feedback entries are open again: the engine developers took the rejection back."
+        },
+        "shared": {
+          "one": "Shared {count} feedback entry with the engine developers. Thank you.",
+          "other": "Shared {count} feedback entries with the engine developers. Thank you."
+        },
+        "textsNotAccepted": {
+          "one": "{count} share text was not accepted by the sanitizer. Help > Engine Feedback says why.",
+          "other": "{count} share texts were not accepted by the sanitizer. Help > Engine Feedback says why."
+        },
+        "waiting": {
+          "one": "{count} feedback entry waits for your answer before anything is sent.",
+          "other": "{count} feedback entries wait for your answer before anything is sent."
+        }
+      }
+    }
+  }
+}

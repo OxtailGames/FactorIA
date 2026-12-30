@@ -1,10 +1,10 @@
-<!-- follows README.md sha256:95690f37328fa59d -->
+<!-- follows README.md sha256:5418e099a8928e2f -->
 # FactorIA
 
 [English](README.md) | **Español**
 
 > La versión en inglés es la referencia: si esta traducción difiere de ella, prevalece la versión en inglés. Traducción
-> del [README en inglés](README.md), al día en la versión 0.81.
+> del [README en inglés](README.md), al día en la versión 0.84.
 
 Motor de juegos 2D/3D en C++20, hecho para que las IAs puedan crear juegos.
 
@@ -32,7 +32,7 @@ Se compila para Windows, macOS, Linux, iOS y Android desde un único código fue
 
 ## Estado
 
-Versión 0.81 (CHANGELOG.md dice qué añadió cada versión). Los módulos del motor, la CLI `factoria`, el servidor MCP, el
+Versión 0.84 (CHANGELOG.md dice qué añadió cada versión). Los módulos del motor, la CLI `factoria`, el servidor MCP, el
 centro de IA y el editor funcionan, y los 13 juegos de ejemplo de `examples/` (contados el 2026-12-25) los crearon agentes
 de IA a través de la interfaz pública; sus tests se ejecutan con la batería de tests en una compilación Release
 (`ctest -L example`). Seis son juegos de referencia: Lantern Keep (un plataformas 2D con menús, ranuras de guardado,
@@ -176,7 +176,7 @@ Temas, una página cada uno:
 - Texto y menús: [docs/TEXT.md](docs/TEXT.md) (fuentes, fuentes de reserva, composición tipográfica, texto de derecha a izquierda, tamaño del texto), [docs/LOCALIZATION.md](docs/LOCALIZATION.md) (tablas de textos, campos `key`, la API `i18n`), [docs/MENUS.md](docs/MENUS.md) (menú principal, opciones, créditos, pantalla de carga, pausa), [docs/UI.md](docs/UI.md) (movimiento declarado de la interfaz: aparecer, irse, pasar el cursor, pulsar, sin código de tweens).
 - Flotar en el agua: [docs/WATER_PHYSICS.md](docs/WATER_PHYSICS.md) (un RigidBody3D con un Buoyancy flota sobre Water: puntos de flotación, empuje, resistencia, la corriente).
 - Vehículos: [docs/VEHICLES.md](docs/VEHICLES.md) (componentes `Vehicle` y `Wheel`, neumáticos y superficies del terreno).
-- Visores (VR/AR): [docs/XR.md](docs/XR.md) (el runtime de OpenXR y `xr.info`; qué funciona en cada plataforma, por ahora solo probado con un runtime simulado; todavía no se dibuja nada en un visor).
+- Visores (VR/AR): [docs/XR.md](docs/XR.md) (el runtime de OpenXR y `xr.info`; qué funciona en cada plataforma, por ahora solo probado con un runtime simulado; todavía no se dibuja nada en un visor). Realidad mixta: [docs/XR_MIXED_REALITY.md](docs/XR_MIXED_REALITY.md).
 - Cuerpos blandos en 2D: [docs/SOFT_BODIES_2D.md](docs/SOFT_BODIES_2D.md) (`SoftBody2D`: gelatina, baba, globos y neumáticos que se aplastan, empujan y son empujados).
 - Exteriores: [docs/OUTDOORS.md](docs/OUTDOORS.md) (la hora del día: sol, luna y estrellas según un reloj, curvas `*.daycycle.json` a lo largo de las horas, eventos por hora; un único viento de escena para follaje, sprites, partículas, pelo y nubes; estados del tiempo que se funden a lo largo del día: lluvia, tormenta, nieve, niebla).
 - Diálogos y datos: [docs/DIALOGUE.md](docs/DIALOGUE.md) (conversaciones escritas como un guion: nodos, elecciones, condiciones, identificadores de línea, localización, voz; el lenguaje de expresiones), [docs/DATA_TABLES.md](docs/DATA_TABLES.md) (tablas tipadas de datos del juego en `*.table.json`, con columnas calculadas y CSV).
@@ -194,6 +194,8 @@ Temas, una página cada uno:
 ### Usar el editor
 
 - [docs/EDITOR.md](docs/EDITOR.md): el editor visual pensado para la IA: viewport, chat con la IA, selección, registro de audio.
+- [docs/PROJECT_WINDOWS.md](docs/PROJECT_WINDOWS.md): ventanas del editor que un proyecto hace en JavaScript (`tools/windows/<id>.js`).
+- [docs/EXTENDING_EDITOR.md](docs/EXTENDING_EDITOR.md): controles propios de un proyecto en el Inspector, acciones en los menús, dibujos y pinceles en la escena, y editores de sus propios tipos de archivo.
 - [docs/AI_PROVIDERS.md](docs/AI_PROVIDERS.md): proveedores de IA (Claude Code, Codex, claves de API) y roles.
 - [docs/AI_COSTS.md](docs/AI_COSTS.md): cuánto cuesta hacer un juego con IA (medido en un juego real), de qué depende, cómo ponerle tope y comprobarlo.
 - Los tutoriales de arriba ([docs/FIRST_GAME_WITH_AI.md](docs/FIRST_GAME_WITH_AI.md)), [docs/HOOKS.md](docs/HOOKS.md) y [docs/SKILLS.md](docs/SKILLS.md) también sirven para quien usa el editor.

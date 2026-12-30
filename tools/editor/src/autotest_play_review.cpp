@@ -1,5 +1,5 @@
 // Autotest sections R3, A3, T2, S3 and R4: the Level generator, paid asset calls, Play on phone, Play sessions and the
-// Review window.
+// Review sheets.
 // Split from autotest_tools.cpp: each section is an Editor::at_section_<id>(AtScript&) that adds its steps to the script,
 // called by at_build_tools_script in the order of the full run (autotest_sections.h).
 #include <algorithm>
@@ -11,6 +11,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <atomic>
 #include <thread>
 
@@ -19,6 +20,8 @@
 #include "autotest_common.h"
 #include "autotest_sections.h"
 #include "editor_internal.h"
+#include "reports_panel.h"
+#include "shell.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
 #include "fa/ai/savers.h"
@@ -27,9 +30,9 @@
 #include "fa/tooling/feedback_share.h"
 #include "fa/tooling/net.h"
 #include "fa/tooling/play_auto.h"
+#include "ai_editor.h"
 #include "fa/tooling/qr.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -45,7 +48,7 @@ namespace stdfs = std::filesystem;
 void Editor::at_section_R3(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     // ----------------------------------------------------------------------------------------- R3. Level generator
-    // View > Level generator (docs/EDITOR.md, "Level generator"): a drawn level is the sample, Generate makes a level, Next / Previous seed
+    // Panels > Level generator (docs/EDITOR.md, "Level generator"): a drawn level is the sample, Generate makes a level, Next / Previous seed
     // walk the seeds (the same seed gives the same rows again), Keep builds the preview in the open scene as ONE undo step, Save writes a
     // level file. Every wait is a state, not a number of frames.
     {
@@ -62,13 +65,13 @@ void Editor::at_section_R3(AtScript& at) {
             step(1, [this] {
                 atWaitCount_ = 0;
                 atWaitUntil_ = [this] {
-                    return levelGen_.state() == LevelGenSession::State::Ready ||
-                           levelGen_.state() == LevelGenSession::State::Failed;
+                    return levelGenUi_.session.state() == LevelGenSession::State::Ready ||
+                           levelGenUi_.session.state() == LevelGenSession::State::Failed;
                 };
             });
             step(1, [this] {
-                at_check(levelGen_.state() == LevelGenSession::State::Ready,
-                         "the generation ended with a level (" + levelGen_.error() + ")");
+                at_check(levelGenUi_.session.state() == LevelGenSession::State::Ready,
+                         "the generation ended with a level (" + levelGenUi_.session.error() + ")");
             });
         };
         step(2, [this] {
@@ -78,58 +81,73 @@ void Editor::at_section_R3(AtScript& at) {
                              "\"....#.......\",\"............\"],\"legend\":{\"#\":0},\"entity\":\"at_sample\","
                              "\"tilemap\":{\"tileSize\":[16,16],\"solidTiles\":[0]}}");
         });
-        click("menu:view");
-        step(3, [] {});
-        click("menu:levelgen");
+        open_panel_by_name("Level generator");
         step(4, [this] {
-            at_check(showLevelGen_, "View > Level generator shows the Level generator window");
-            pendingFocus_ = "Level generator";
-            levelGenKeepName_ = "at_generated";
-            levelGenSavePath_ = "levels/at-generated.json";
-            levelGenOpt_.width = 20;
-            levelGenOpt_.height = 12;
-            levelGenOpt_.seed = 1;
-            levelGenOpt_.n = 2;
+            at_check(levelGenUi_.sectionOpen && level_selected(),
+                     "Panels > Level generator opens the section of the level's row");
+            pendingFocus_ = "Inspector";
+            levelGenUi_.keepName = "at_generated";
+            levelGenUi_.savePath = "levels/at-generated.json";
+            levelGenUi_.options.width = 20;
+            levelGenUi_.options.height = 12;
+            levelGenUi_.options.seed = 1;
+            levelGenUi_.options.n = 2;
             select_id("at_sample");
         });
+        // A long section: on a small display the person maximizes the Inspector and scrolls.
+        step(3, [this] { shell_->layout().maximize("inspector"); });
+        scroll_to("levelgen:use-selected", "Inspector");
         step(3, [this] {
             at_check(at_enabled("levelgen:use-selected") && at_shown("levelgen:use-selected"),
                      "the sample button is on and on screen with a Tilemap selected");
         });
         click("levelgen:use-selected");
         step(3, [this] {
-            at_check(levelGenOpt_.sampleEntity == "at_sample",
-                     "Use the selected Tilemap makes the selected level the sample (" + levelGenOpt_.sampleEntity +
-                         ")");
+            at_check(levelGenUi_.options.sampleEntity == "at_sample",
+                     "Use the selected Tilemap makes the selected level the sample (" +
+                         levelGenUi_.options.sampleEntity + ")");
         });
+        scroll_to("levelgen:generate", "Inspector");
         click("levelgen:generate");
         wait_ready();
+        scroll_to("levelgen:preview", "Inspector");
         step(3, [this, ps] {
-            const LevelGenPreview& p = levelGen_.preview();
+            const LevelGenPreview& p = levelGenUi_.session.preview();
             at_check(p.valid && p.width == 20 && p.height == 12 && p.rows.size() == 12,
                      "Generate fills the preview: a 20 x 12 level");
             at_check(p.cells.size() == 240, "...with a table of its 240 cells, built once when the generation ended");
-            at_check(p.seed == 1, "...for the seed in the window");
+            at_check(p.seed == 1, "...for the seed in the section");
             ps->first = p.rows;
             ps->firstSeed = p.seed;
-            at_check(at_shown("levelgen:stats") && at_shown("levelgen:preview"),
-                     "...the numbers and the plan are on screen");
+            at_check(at_shown("levelgen:preview") && levelGenUi_.picture.view != 0,
+                     "...the plan is on screen, drawn from one picture");
         });
         snap("editor_level_generator.png");
+        // Still: with a level shown and nothing changing, neither the section nor its picture is made again.
+        auto seen = std::make_shared<std::pair<std::size_t, std::uint64_t>>();
+        step(30, [this, seen] { *seen = {levelGenUi_.shown, static_cast<std::uint64_t>(levelGenUi_.picture.view)}; });
+        step(60, [this, seen] {
+            at_check(levelGenUi_.shown == seen->first && levelGenUi_.picture.view == seen->second,
+                     "with a level shown and nothing changing, the section finds nothing to build again");
+        });
+        scroll_to("levelgen:next", "Inspector");
         click("levelgen:next");
         wait_ready();
         step(3, [this] {
-            at_check(levelGenOpt_.seed == 2 && levelGen_.preview().seed == 2,
+            at_check(levelGenUi_.options.seed == 2 && levelGenUi_.session.preview().seed == 2,
                      "Next seed generates the level of seed 2 at once");
-            at_check(levelGen_.tries().size() >= 2, "...and the history keeps both seeds");
+            at_check(levelGenUi_.session.tries().size() >= 2, "...and the history keeps both seeds");
         });
+        scroll_to("levelgen:prev", "Inspector");
         click("levelgen:prev");
         wait_ready();
         step(3, [this, ps] {
-            at_check(levelGen_.preview().seed == ps->firstSeed && levelGen_.preview().rows == ps->first,
+            at_check(levelGenUi_.session.preview().seed == ps->firstSeed &&
+                         levelGenUi_.session.preview().rows == ps->first,
                      "Previous seed brings the first level back, row by row");
             ps->undo = undo_depth();
         });
+        scroll_to("levelgen:keep", "Inspector");
         click("levelgen:keep");
         step(4, [this, ps] {
             Entity kept = world().find_by_id("at_generated");
@@ -141,6 +159,7 @@ void Editor::at_section_R3(AtScript& at) {
             at_check(undo_depth() == ps->undo + 1 && dirty(), "...as one undo step, and the scene is marked changed");
             at_check(selected_id() == "at_generated", "...selected");
         });
+        scroll_to("levelgen:save", "Inspector");
         click("levelgen:save");
         step(4, [this, project_file, ps] {
             ps->saved = read_file(project_file("levels/at-generated.json"));
@@ -148,16 +167,22 @@ void Editor::at_section_R3(AtScript& at) {
             const Json doc = parsed.ok() ? parsed.value() : Json();
             at_check(doc.is_object() && doc.contains("rows") && doc["rows"].size() == 12 && doc.contains("legend"),
                      "Save level file writes the rows and the legend to levels/at-generated.json");
-            at_check(!levelGenMessageBad_ && levelGenMessage_.find("at-generated.json") != std::string::npos,
+            at_check(!levelGenUi_.messageBad &&
+                         english(levelGenUi_.message).find("at-generated.json") != std::string::npos,
                      "...and says so");
             at_check(!at_shown("levelgen:replace"), "...a new file is written without asking");
             undo();
             at_check(world().find_by_id("at_generated").is_null(), "Ctrl+Z takes the kept level away");
         });
+        // The undo took the selected entity away, and its section with it: the person opens the generator again.
+        open_panel_by_name("Level generator");
+        step(3, [this] { shell_->layout().maximize("inspector"); });
         // The file exists now: Save asks before it replaces it.
+        scroll_to("levelgen:next", "Inspector");
         click("levelgen:next");
         wait_ready();
         step(3, [] {});
+        scroll_to("levelgen:save", "Inspector");
         click("levelgen:save");
         step(4, [this, project_file, ps] {
             at_check(at_shown("levelgen:replace") && at_shown("levelgen:replace-cancel"),
@@ -171,6 +196,7 @@ void Editor::at_section_R3(AtScript& at) {
             at_check(read_file(project_file("levels/at-generated.json")) == ps->saved,
                      "...and leaves the file as it was");
         });
+        scroll_to("levelgen:save", "Inspector");
         click("levelgen:save");
         step(4, [this] { at_check(at_shown("levelgen:replace"), "Save asks again"); });
         click("levelgen:replace");
@@ -179,15 +205,16 @@ void Editor::at_section_R3(AtScript& at) {
             at_check(now != ps->saved, "Replace writes the new level over the file");
             Result<Json> parsed = parse_json(now, "levels/at-generated.json");
             at_check(parsed.ok() && parsed.value().contains("rows") &&
-                         parsed.value()["rows"] == Json(levelGen_.preview().rows),
-                     "...the rows shown in the window");
-            at_check(!levelGenMessageBad_ && levelGenMessage_.find("Wrote") == 0, "...and says so");
+                         parsed.value()["rows"] == Json(levelGenUi_.session.preview().rows),
+                     "...the rows shown in the section");
+            at_check(!levelGenUi_.messageBad && english(levelGenUi_.message).find("Wrote") == 0, "...and says so");
             at_check(!at_shown("levelgen:replace"), "...and the popup is gone");
         });
         // ---- leave the editor as the other sections expect it
         step(2, [this, project_file] {
-            showLevelGen_ = false;
-            levelGen_.clear(level_gen_caller());
+            shell_->layout().restore();
+            levelGenUi_.session.clear(level_gen_caller());
+            levelGenUi_.sectionOpen = false;
             std::error_code ec;
             stdfs::remove(project_file("levels/at-generated.json"), ec);
         });
@@ -442,7 +469,7 @@ void Editor::at_section_T2(AtScript& at) {
         };
         step(2, [this] {
             web_server().stop();
-            // A stand-in for the web player: the two files the export copies. No build fingerprint, so the window is told to accept it.
+            // A stand-in for the web player: the two files the export copies. No build fingerprint, so the panel is told to accept it.
             const std::string dir = atOutDir_ + "/phone-player";
             std::error_code ec;
             stdfs::create_directories(dir, ec);
@@ -460,11 +487,12 @@ void Editor::at_section_T2(AtScript& at) {
         step(3, [] {});
         click("menu:play-phone");
         step(4, [this] {
-            at_check(showPhone_, "File > Play on Phone... opens the Play on phone window");
-            at_check(at_shown("phone:start") && at_enabled("phone:start"), "...with a Start button on screen");
-            at_check(!at_visible("phone:stop") && !at_visible("phone:qr"),
+            at_check(showDevices_ && shell_ && shell_->shown("devices"),
+                     "File > Play on Phone... opens the Devices panel at its phone part");
+            at_check(at_shown("dev:phone:start") && at_enabled("dev:phone:start"), "...with a Start button on screen");
+            at_check(!at_visible("dev:phone:stop") && !at_visible("dev:phone:qr"),
                      "...and no Stop button or code before it starts");
-            at_check(at_visible("phone:help"), "...and the checklist for a phone that cannot connect");
+            at_check(at_visible("dev:phone:help"), "...and the checklist for a phone that cannot connect");
             const std::vector<std::string>& help = phone_help_lines();
             auto mentions = [&help](const char* word) {
                 return std::any_of(help.begin(), help.end(),
@@ -474,7 +502,7 @@ void Editor::at_section_T2(AtScript& at) {
                          mentions("Guest Wi-Fi") + mentions("guest Wi-Fi") > 0,
                      "...which names the same Wi-Fi, the firewall prompt on Windows and macOS and guest networks");
         });
-        click("phone:start");
+        click("dev:phone:start");
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] { return !phone_.busy() && !phoneError_.empty(); };
@@ -482,13 +510,13 @@ void Editor::at_section_T2(AtScript& at) {
         step(3, [this] {
             at_check(!web_server().running(), "Start without a web player does not start a server");
             at_check(phoneError_.find("not found") != std::string::npos,
-                     "...and the window says why (" + phoneError_ + ")");
+                     "...and the panel says why (" + phoneError_ + ")");
             at_check(phoneHint_.find("factoria_player") != std::string::npos,
                      "...and how to fix it (" + phoneHint_ + ")");
-            at_check(at_shown("phone:start"), "...Start stays available");
+            at_check(at_shown("dev:phone:start"), "...Start stays available");
             phonePlayer_ = atOutDir_ + "/phone-player";
         });
-        click("phone:start");
+        click("dev:phone:start");
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [] {
@@ -499,8 +527,8 @@ void Editor::at_section_T2(AtScript& at) {
             const ServeWebStatus st = web_server().status();
             at_check(st.running && st.state == "ready",
                      "Start with a player exports the web build and serves it (" + st.state + " " + st.error + ")");
-            at_check(phoneError_.empty() && at_shown("phone:stop") && !at_visible("phone:start"),
-                     "...the window offers Stop now");
+            at_check(phoneError_.empty() && at_shown("dev:phone:stop") && !at_visible("dev:phone:start"),
+                     "...the panel offers Stop now");
             at_check(st.lan && st.localUrl.rfind("http://127.0.0.1:", 0) == 0,
                      "...for the Wi-Fi, with a token in the address");
             ps->port = st.port;
@@ -509,19 +537,19 @@ void Editor::at_section_T2(AtScript& at) {
             if (!st.lanUrls.empty()) {
                 const std::string url = st.lanUrls.front();
                 auto expect = qr_encode(url, QrEcc::Medium);
-                at_check(phoneQr_.has_value() && expect.ok() && phoneQr_->size == expect->size &&
-                             phoneQr_->modules == expect->modules && phoneQrUrl_ == url,
+                at_check(devicesPanel_.qr() && expect.ok() && devicesPanel_.qr()->size == expect->size &&
+                             devicesPanel_.qr()->modules == expect->modules && devicesPanel_.qr_url() == url,
                          "...the LAN address is drawn as its QR code");
-                at_check(at_shown("phone:qr") && at_shown("phone:url") && at_shown("phone:copy"),
+                at_check(at_shown("dev:phone:qr") && at_shown("dev:phone:url") && at_shown("dev:phone:copy"),
                          "...with the address and Copy address on screen");
-                at_check(phoneQr_.has_value() && phoneQr_->version <= 6,
+                at_check(devicesPanel_.qr() && devicesPanel_.qr()->version <= 6,
                          "...a code a phone camera reads at a glance (version " +
-                             std::to_string(phoneQr_ ? phoneQr_->version : 0) + ")");
+                             std::to_string(devicesPanel_.qr() ? devicesPanel_.qr()->version : 0) + ")");
             } else {
-                at_check(at_visible("phone:no-lan") && !phoneQr_.has_value(),
-                         "No Wi-Fi address on this computer: the window says so instead of drawing a code");
+                at_check(at_visible("dev:phone:no-lan") && !devicesPanel_.qr(),
+                         "No Wi-Fi address on this computer: the panel says so instead of drawing a code");
             }
-            at_check(at_shown("phone:open") && at_visible("phone:state"),
+            at_check(at_shown("dev:phone:open") && at_visible("dev:phone:state"),
                      "...Open on this computer and the state line are there");
         });
         snap("editor_play_phone.png");
@@ -552,7 +580,7 @@ void Editor::at_section_T2(AtScript& at) {
                 if (e.category == "phone" && e.message == "T2 phone says hello" && e.level == LogLevel::Error)
                     found = true;
             at_check(found, "...and comes back to the console as an error of category \"phone\"");
-            at_check(web_server().status().phoneLogLines >= 1, "...and is counted in the window");
+            at_check(web_server().status().phoneLogLines >= 1, "...and is counted in the panel");
         });
         // A changed file: exported again, the version moves (what makes the page reload).
         step(2, [this] {
@@ -575,7 +603,7 @@ void Editor::at_section_T2(AtScript& at) {
             at_check(pak.rfind("HTTP/1.1 200", 0) == 0 && pak.find("application/octet-stream") != std::string::npos,
                      "...and the new build is served");
         });
-        click("phone:stop");
+        click("dev:phone:stop");
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] { return !phone_.busy() && !web_server().running(); };
@@ -589,20 +617,20 @@ void Editor::at_section_T2(AtScript& at) {
             // new state a few frames after the server stopped, so wait for the frames instead of counting them.
             atWaitCount_ = 0;
             atWaitUntil_ = [this] {
-                return at_shown("phone:start") && !at_visible("phone:stop") && !at_visible("phone:qr");
+                return at_shown("dev:phone:start") && !at_visible("dev:phone:stop") && !at_visible("dev:phone:qr");
             };
-            atWaitWhat_ = "the Phone window to offer Start again and no code after Stop";
+            atWaitWhat_ = "the panel to offer Start again and no code after Stop";
         });
         step(1, [this] {
             const auto yn = [](bool b) { return b ? "yes" : "no"; };
-            at_check(at_shown("phone:start") && !at_visible("phone:stop") && !at_visible("phone:qr"),
-                     std::string("...the window offers Start again and no code (start shown ") +
-                         yn(at_shown("phone:start")) + ", stop visible " + yn(at_visible("phone:stop")) +
-                         ", code visible " + yn(at_visible("phone:qr")) + ", busy " + yn(phone_.busy()) + ")");
+            at_check(at_shown("dev:phone:start") && !at_visible("dev:phone:stop") && !at_visible("dev:phone:qr"),
+                     std::string("...the panel offers Start again and no code (start shown ") +
+                         yn(at_shown("dev:phone:start")) + ", stop visible " + yn(at_visible("dev:phone:stop")) +
+                         ", code visible " + yn(at_visible("dev:phone:qr")) + ", busy " + yn(phone_.busy()) + ")");
         });
         // ---- leave the editor as the other sections expect it
         step(2, [this] {
-            showPhone_ = false;
+            showDevices_ = false;
             phonePlayer_.clear();
             phoneAllowMismatch_ = false;
             std::error_code ec;
@@ -639,9 +667,16 @@ void Editor::at_section_S3(AtScript& at) {
             return project_file(".factoria/sessions/" + name);
         };
         auto row_of = [this](const std::string& name) -> const PlaySessionRow* {
-            for (const PlaySessionRow& r : playSessionRows_)
+            for (const PlaySessionRow& r : reports_panel().sessions())
                 if (r.name == name) return &r;
             return nullptr;
+        };
+        // The list, a report and what "Attach last play session" takes are read off this thread.
+        auto wait_reports = [this, &step](std::function<bool()> ready) {
+            step(1, [this, ready] {
+                atWaitCount_ = 0;
+                atWaitUntil_ = [this, ready] { return !reports_panel().busy() && ready(); };
+            });
         };
         step(2, [this, as, sessions_dir] {
             as->exe = !auto_play_executable().empty();
@@ -663,8 +698,10 @@ void Editor::at_section_S3(AtScript& at) {
         click("menu:play");
         step(3, [] {});
         click("menu:play-sessions");
+        wait_reports([this, row_of, as] { return row_of(as->bot) != nullptr && reports_panel().report() != nullptr; });
         step(4, [this, as, row_of] {
-            at_check(showPlaySessions_, "Play > Play Sessions opens the Play sessions window");
+            at_check(shell_->shown("reports") && reports_panel().tab() == "sessions",
+                     "Play > Play Sessions opens the Reports panel on the play sessions");
             const PlaySessionRow* p = row_of(as->person);
             const PlaySessionRow* b = row_of(as->bot);
             at_check(p && !p->isAuto && p->marks == 1, "the list has the session you played, not marked as the AI's");
@@ -673,25 +710,32 @@ void Editor::at_section_S3(AtScript& at) {
             at_check(b && play_session_label(*b).find("AI") != std::string::npos && p &&
                          play_session_label(*p).find("you") != std::string::npos,
                      "...the rows say who played");
-            at_check(at_shown("playsessions:row:" + as->person) && at_shown("playsessions:row:" + as->bot) &&
-                         at_shown("playsessions:run"),
+            at_check(at_shown("rep:row:" + as->person) && at_shown("rep:row:" + as->bot) && at_shown("rep:run"),
                      "...the rows and the Let the AI play button are on screen");
         });
-        click("playsessions:row:" + as->bot);
+        click("rep:row:" + as->bot);
+        wait_reports(
+            [this, as] { return reports_panel().report() != nullptr && reports_panel().report()->name == as->bot; });
         step(3, [this, as] {
-            at_check(playSessionsPick_ == as->bot, "a click on a row picks it");
-            at_check(at_shown("playsessions:ended") && at_shown("playsessions:attach"),
-                     "...its report shows how the bot's run ended, and the Attach button");
-            at_check(playSessionDoc_.is_object() &&
-                         playSessionDoc_.value("endedWhy", std::string()) == "fake bot stuck",
-                     "...read from its session.json");
+            at_check(reports_panel().picked() == as->bot, "a click on a row picks it");
+            at_check(at_shown("rep:attach"), "...its report has the Attach button");
+        });
+        // A small window in a long language has it below the fold, in a band a full wheel step jumps over.
+        scroll_to("rep:ended", "Reports", -2);
+        step(3, [this, as] {
+            at_check(at_shown("rep:ended"), "...and shows how the bot's run ended");
+            const SessionReport* r = reports_panel().report();
+            at_check(r && r->endedWhy == "fake bot stuck", "...read from its session.json");
         });
         snap("editor_play_sessions.png");
         // ---- "Attach last play session" is the person's, even when the bot's session is newer
-        step(2, [this, as] {
+        step(2, [this] {
             ai_sync_chats();
             chat_.current().input.clear();
             ai_attach_last_session();
+        });
+        wait_reports([] { return true; });
+        step(2, [this, as] {
             const std::string in = chat_.current().input;
             at_check(in.find("fake person mark") != std::string::npos,
                      "Attach last play session puts in the session you played...");
@@ -700,21 +744,25 @@ void Editor::at_section_S3(AtScript& at) {
             chat_.current().input.clear();
             std::error_code ec;
             stdfs::remove_all(stdfs::path(projectDir_ + "/.factoria/sessions/" + as->person), ec);
-            playSessionsDirty_ = true;
+            reports_panel().sessions_changed();
         });
-        step(3, [this, as] {
+        step(3, [this] {
             toasts_.clear();
             ai_attach_last_session();
+        });
+        wait_reports([] { return true; });
+        step(2, [this, as] {
             const std::string in = chat_.current().input;
             at_check(in.find("played with play.auto, not one the user played") != std::string::npos,
                      "with none of your own, the bot's session is attached and the text says whose play it was");
             at_check(in.find("fake bot problem") != std::string::npos, "...with its problems");
-            at_check(!toasts_.empty() && toasts_.back().text.find("no play session of your own") != std::string::npos,
+            at_check(!toasts_.empty() &&
+                         english(toasts_.back().text).find("no play session of your own") != std::string::npos,
                      "...and a toast says so");
             chat_.current().input.clear();
             std::error_code ec;
             stdfs::remove_all(stdfs::path(projectDir_ + "/.factoria/sessions/" + as->bot), ec);
-            playSessionsDirty_ = true;
+            reports_panel().sessions_changed();
         });
         // ---- a real run. The script is built before anything runs, so what depends on this machine (is there a factoria next to the
         // editor?) is decided inside the steps.
@@ -732,18 +780,24 @@ void Editor::at_section_S3(AtScript& at) {
                     atWaitUntil_ = [this] { return !autoPlay_.running() && autoPlayLast_.has_value(); };
                 });
         };
+        wait_reports([row_of, as] { return row_of(as->bot) == nullptr; });
         step(3, [this, as, row_of] {
             at_check(row_of(as->bot) == nullptr, "the list follows the folder: a removed session is gone");
             as->frames0 = atFramesDrawn_;
             autoPlayLast_.reset();
         });
-        click("playsessions:run");
+        click("rep:run");
         // A quick run (a tiny project gets stuck at once) can end between two frames: then it is neither running nor collected yet
         // (poll_auto_play takes the result on a later frame), so a finished result that waits counts as started too.
         step(1, [this, as] {
             as->sawRunning = autoPlay_.running() || autoPlay_.has_result() || autoPlayLast_.has_value();
         });
         wait_run_ends();
+        wait_reports([this, as, row_of] {
+            return !as->exe || !autoPlayLast_ || !autoPlayLast_->ok ||
+                   (row_of(autoPlayLast_->session) != nullptr && reports_panel().report() != nullptr);
+        });
+        scroll_to("rep:ended", "Reports", 2);  // the detail keeps how far down the report before it was read
         step(4, [this, as, row_of] {
             at_check(as->sawRunning, "Let the AI play starts the run at once (the button does not wait for the bot)");
             at_check(autoPlayLast_.has_value(), "the run ended");
@@ -753,14 +807,14 @@ void Editor::at_section_S3(AtScript& at) {
                          "...with a session (" + autoPlayLast_->error + " " + autoPlayLast_->hint + ")");
                 at_check(atFramesDrawn_ - as->frames0 >= 5, "the window kept drawing frames while the bot played");
                 as->realSession = autoPlayLast_->session;
-                at_check(!as->realSession.empty() && playSessionsPick_ == as->realSession,
+                at_check(!as->realSession.empty() && reports_panel().picked() == as->realSession,
                          "the finished run's session is picked in the list");
                 const PlaySessionRow* r = row_of(as->realSession);
                 at_check(r && r->isAuto, "...marked as the AI's");
                 at_check(r && !r->ended.empty(), "...with how the run ended (" + (r ? r->ended : std::string()) + ")");
-                at_check(at_shown("playsessions:ended"), "...and its report is open");
+                at_check(at_shown("rep:ended"), "...and its report is open");
                 at_check(std::any_of(toasts_.begin(), toasts_.end(),
-                                     [](const Toast& t) { return t.text.find("The AI played") == 0; }),
+                                     [this](const Toast& t) { return english(t.text).find("The AI played") == 0; }),
                          "...and a toast says how it went");
             } else {
                 atLog_.push_back("NOTE no factoria next to the editor and no FA_FACTORIA_EXE: the run's error path was "
@@ -768,7 +822,7 @@ void Editor::at_section_S3(AtScript& at) {
                 at_check(!autoPlayLast_->ok && autoPlayLast_->error.find("not found") != std::string::npos &&
                              !autoPlayLast_->hint.empty(),
                          "with no factoria tool the run says what is missing and how to fix it");
-                at_check(at_shown("playsessions:error"), "...under the button");
+                at_check(at_shown("rep:error"), "...under the button");
             }
         });
         // ---- Cancel: the child is stopped and no session is written
@@ -795,7 +849,7 @@ void Editor::at_section_S3(AtScript& at) {
             set_env("FA_FACTORIA_EXE", as->sleeper);
             at_check(!auto_play_executable().empty(), "the sleeping stand-in is the factoria of this run");
         });
-        click("playsessions:run");
+        click("rep:run");
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] { return autoPlay_.running() || autoPlayLast_.has_value(); };
@@ -803,30 +857,30 @@ void Editor::at_section_S3(AtScript& at) {
         step(3, [this, as] {
             as->sawRunning = autoPlay_.running();
             at_check(as->sawRunning, "the run with the sleeping stand-in is going");
-            at_check(at_shown("playsessions:cancel") && at_shown("playsessions:running"),
-                     "while the bot plays the window shows its progress and Cancel");
+            at_check(at_shown("rep:cancel") && at_shown("rep:running"),
+                     "while the bot plays the panel shows its progress and Cancel");
         });
         // The first run's toast ("Open report") is drawn at the top in the middle of the window and takes clicks: on a 1024 px
         // wide screen (the macOS runner) it lies over Cancel, and a toast with a button stays while the mouse is over it.
         step(1, [this] { toasts_.clear(); });
         step(2, [this] {
-            if (autoPlay_.running() && at_shown("playsessions:cancel"))
-                inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("playsessions:cancel"));
+            if (autoPlay_.running() && at_shown("rep:cancel"))
+                inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("rep:cancel"));
         });
         step(2, [this] {
-            if (autoPlay_.running() && at_shown("playsessions:cancel"))
-                inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget("playsessions:cancel"));
+            if (autoPlay_.running() && at_shown("rep:cancel"))
+                inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget("rep:cancel"));
         });
         step(4, [this] {
-            if (autoPlay_.running() && at_shown("playsessions:cancel"))
-                inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget("playsessions:cancel"));
+            if (autoPlay_.running() && at_shown("rep:cancel"))
+                inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget("rep:cancel"));
         });
         wait_run_ends();
         step(3, [this, as, sessions_count] {
             at_check(autoPlayLast_.has_value() && autoPlayLast_->cancelled, "Cancel ends the run as cancelled");
             at_check(!autoPlay_.running(), "...the child is stopped");
             at_check(sessions_count() == as->frames0, "...and a cancelled run writes no session");
-            at_check(!at_shown("playsessions:error"), "...and shows no error");
+            at_check(!at_shown("rep:error"), "...and shows no error");
         });
         // ---- leave the editor as the other sections expect it
         step(2, [this, as, set_env] {
@@ -850,7 +904,7 @@ void Editor::at_section_S3(AtScript& at) {
 
 void Editor::at_section_R4(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // View > Review (docs/EDITOR.md, "Review window"): a sheet of four pictures made by a command (the way the AI makes one) is offered
+    // AI > Review... (docs/EDITOR.md, "Review sheets"): a sheet of four pictures made by a command (the way the AI makes one) is offered
     // in a toast without taking the focus; its button opens the window on that sheet. The digit 3 selects number 3, the arrows move,
     // Compare shows 1 and 2 side by side, Enter and the confirmation pick it through review.pick (the other three files move to the
     // drop folder), History shows the pick, and the Level generator's "Sheet of seeds" makes a sheet of its seeds in a child factoria
@@ -916,22 +970,22 @@ void Editor::at_section_R4(AtScript& at) {
             at_check(std::any_of(toasts_.begin(), toasts_.end(),
                                  [&](const Toast& t) {
                                      return t.actionId == "review:open-announced" &&
-                                            t.text.find(rv->sheet) != std::string::npos;
+                                            english(t.text).find(rv->sheet) != std::string::npos;
                                  }),
-                     "...a toast offers to open " + rv->sheet + " in the Review window");
+                     "...a toast offers to open " + rv->sheet + " in the review sheets view");
         });
         click("review:open-announced");
         wait_for(sheet_ready);
         step(3, [this, rv] {
             at_check(review_.show && review_.sheetId == rv->sheet,
-                     "the toast's button opens the Review window on the sheet");
+                     "the toast's button opens the review sheets view on the sheet");
             at_check(review_.sheet && review_.sheet->items.size() == 4 && !review_.sheet->is_picked(),
                      "...four numbers, waiting for an answer");
-            at_check(
-                review_.textures.count("sheet") && review_.textures.at("sheet").tex.view,
-                "...the sheet's picture is on the GPU (" +
-                    (review_.textures.count("sheet") ? review_.textures.at("sheet").error : std::string("no slot")) +
-                    ")");
+            at_check(review_.textures.count("sheet") && review_.textures.at("sheet").tex.view,
+                     "...the sheet's picture is on the GPU (" +
+                         (review_.textures.count("sheet") ? english(review_.textures.at("sheet").error)
+                                                          : std::string("no slot")) +
+                         ")");
             at_check(at_shown("review:picture") && at_shown("review:item:1") && at_shown("review:item:4") &&
                          at_shown("review:pick"),
                      "...the picture, its numbered thumbnails and the Pick button are on screen at this window size");
@@ -939,12 +993,44 @@ void Editor::at_section_R4(AtScript& at) {
             at_check(review_.rows.size() == 1 && review_.rows[0].picked == 0,
                      "...as the one sheet waiting for an answer");
         });
-        // View > Review closes and opens it again on the same sheet.
-        click("menu:view");
+        // The chat whose run made a sheet shows it as a block of numbered thumbnails; a number asks to pick it.
+        step(2, [this, rv] {
+            close_review();  // back to the conversation
+            open_panel("ai");
+            review_announce_sheet(rv->sheet, "Which hero?", std::string(), "The AI", chat_.current().id);
+        });
+        auto in_chat = [this, rv] {
+            const std::vector<ChatItem>& items = chat_.current().items;
+            return std::any_of(items.begin(), items.end(), [&](const ChatItem& c) { return c.sheet == rv->sheet; });
+        };
+        wait_for(in_chat);
+        step(4, [this, rv, in_chat] {
+            at_check(in_chat() && at_shown("ai:sheet:" + rv->sheet + ":2"),
+                     "the conversation shows the sheet's numbered thumbnails");
+        });
+        snap("editor_ai_sheet_block.png");
+        step(3, [this, rv] {
+            const std::string name = "ai:sheet:" + rv->sheet + ":2";
+            if (aiDock_ && shell_)
+                for (const auto& [known, id] : aiDock_->panel.transcript().tracked())
+                    if (known == name) shell_->ui().set_focus(id);
+            if (shell_) shell_->ui().invalidate();
+        });
+        key(SAPP_KEYCODE_2);
+        wait_for([this] { return review_.confirmOpen; });
+        step(3, [this, rv] {
+            at_check(review_.show && review_.sheetId == rv->sheet && review_.confirmOpen && review_.confirmN == 2,
+                     "the key 2 on the block opens the sheet and asks before it picks number 2");
+        });
+        key(SAPP_KEYCODE_ESCAPE);
+        step(3, [this] { at_check(!review_.confirmOpen && !review_.sheet->is_picked(), "Escape picks nothing"); });
+        step(2, [] {});
+        // AI > Review... closes and opens it again on the same sheet.
+        click("menu:ai");
         step(3, [] {});
         click("menu:review");
-        step(3, [this] { at_check(!review_.show, "View > Review closes the window"); });
-        click("menu:view");
+        step(3, [this] { at_check(!review_.show, "AI > Review... goes back to the conversation"); });
+        click("menu:ai");
         step(3, [] {});
         click("menu:review");
         wait_for(sheet_ready);
@@ -1012,14 +1098,14 @@ void Editor::at_section_R4(AtScript& at) {
             if (!rv->exe) {
                 atLog_.push_back("NOTE no factoria next to the editor and no FA_FACTORIA_EXE: the pick's error path "
                                  "was tested instead");
-                at_check(review_.pickBad && review_.pickMessage.find("not found") != std::string::npos,
+                at_check(review_.pickBad && english(review_.pickMessage).find("not found") != std::string::npos,
                          "with no factoria tool the pick says what is missing");
                 return;
             }
             Result<Json> m =
                 parse_json(read_file(project_file(".factoria/review/" + rv->sheet + "/manifest.json")), "manifest");
             const Json n = m.ok() ? json_at(m.value(), "/picked/n") : Json();
-            at_check(!review_.pickBad, "the pick worked (" + review_.pickMessage + ")");
+            at_check(!review_.pickBad, "the pick worked (" + english(review_.pickMessage) + ")");
             at_check(n.is_number_integer() && n.get<int>() == 3, "...the manifest records number 3");
             std::error_code ec;
             const bool movedAway = !stdfs::exists(stdfs::path(project_file("art/at_review_1.png")), ec) &&
@@ -1078,19 +1164,22 @@ void Editor::at_section_R4(AtScript& at) {
             write_file(
                 project_file("levels/at_review_sample.json"),
                 R"({"rows":["............","..####..##..","..#..#..##..","..#..#......","..####..#...","..........#.","....#.......","............"],"legend":{"#":0}})");
-            showLevelGen_ = true;
-            levelGenOpt_ = LevelGenOptions{};
-            levelGenOpt_.sampleFile = "levels/at_review_sample.json";
-            levelGenOpt_.width = 16;
-            levelGenOpt_.height = 10;
-            levelGenOpt_.n = 2;
-            levelGenOpt_.seed = 5;
+            levelGenUi_.options = LevelGenOptions{};
+            levelGenUi_.options.sampleFile = "levels/at_review_sample.json";
+            levelGenUi_.options.width = 16;
+            levelGenUi_.options.height = 10;
+            levelGenUi_.options.n = 2;
+            levelGenUi_.options.seed = 5;
             review_.seedsCount = 3;
-            focus_window("Level generator");
+            review_.show = false;  // the new sheet shows the sheets again
+            open_level_section("levelGen");
         });
+        // Under a small display's Inspector the buttons are below: the person maximizes it.
+        step(3, [this] { shell_->layout().maximize("inspector"); });
+        scroll_to("levelgen:seeds-sheet", "Inspector");
         step(3, [this] {
             at_check(at_shown("levelgen:seeds-sheet") && at_enabled("levelgen:seeds-sheet"),
-                     "the Level generator has a Sheet of seeds button");
+                     "the Level generator section has a Sheet of seeds button");
         });
         click("levelgen:seeds-sheet");
         wait_for([this] { return !reviewSeedsJob_.running(); },
@@ -1099,11 +1188,11 @@ void Editor::at_section_R4(AtScript& at) {
             if (!rv->exe) {
                 atLog_.push_back("NOTE no factoria next to the editor and no FA_FACTORIA_EXE: the sheet of seeds' "
                                  "error path was tested instead");
-                at_check(levelGenMessageBad_ && levelGenMessage_.find("not found") != std::string::npos,
+                at_check(levelGenUi_.messageBad && english(levelGenUi_.message).find("not found") != std::string::npos,
                          "with no factoria tool the button says what is missing");
                 return;
             }
-            at_check(!levelGenMessageBad_, "the sheet of seeds was made (" + levelGenMessage_ + ")");
+            at_check(!levelGenUi_.messageBad, "the sheet of seeds was made (" + english(levelGenUi_.message) + ")");
             rv->seedsSheet = review_.sheetId;
         });
         wait_for([this, rv] {
@@ -1113,7 +1202,7 @@ void Editor::at_section_R4(AtScript& at) {
             if (!rv->exe) return;
             at_check(review_.show && review_.sheet && review_.sheet->kind == "levelSeeds" &&
                          review_.sheet->items.size() == 3,
-                     "...and opens in the Review window: three levels");
+                     "...and opens in the review sheets view: three levels");
             at_check(review_.tab == 0, "...on its Sheet tab");
             rv->seedsSheet = review_.sheetId;
             review_.focus = true;
@@ -1143,19 +1232,21 @@ void Editor::at_section_R4(AtScript& at) {
                 if (!rv->exe) return true;
                 if (reviewPickJob_.running() || review_.pickSheet || review_.pickPending)
                     return false;  // the pick runs in a child factoria
-                return levelGen_.state() == LevelGenSession::State::Ready ||
-                       levelGen_.state() == LevelGenSession::State::Failed || review_.pickBad;
+                return levelGenUi_.session.state() == LevelGenSession::State::Ready ||
+                       levelGenUi_.session.state() == LevelGenSession::State::Failed || review_.pickBad;
             },
             2);
         step(3, [this, rv] {
             if (!rv->exe) return;
-            at_check(!review_.pickBad, "the level is picked (" + review_.pickMessage + ")");
-            at_check(levelGenOpt_.seed == 6 && levelGenOpt_.sampleFile == "levels/at_review_sample.json" &&
-                         levelGenOpt_.width == 16,
+            at_check(!review_.pickBad, "the level is picked (" + english(review_.pickMessage) + ")");
+            at_check(levelGenUi_.options.seed == 6 &&
+                         levelGenUi_.options.sampleFile == "levels/at_review_sample.json" &&
+                         levelGenUi_.options.width == 16,
                      "...the Level generator takes its seed (6), sample and size");
-            at_check(showLevelGen_ && levelGen_.state() == LevelGenSession::State::Ready &&
-                         levelGen_.preview().seed == 6,
-                     "...and shows that level (" + levelGen_.error() + ")");
+            at_check(levelGenUi_.sectionOpen && levelGenUi_.session.state() == LevelGenSession::State::Ready &&
+                         levelGenUi_.session.preview().seed == 6,
+                     "...and shows that level (" + levelGenUi_.session.error() + ")");
+            shell_->layout().restore();
         });
         // ---- a sheet of asset candidates: assets.generate_image with count 2 and the offline fake provider, called through a run's proxy
         // registry as an AI calls it (an AI module command: it runs on the caller's thread, not through the queue), is offered in a toast
@@ -1187,8 +1278,8 @@ void Editor::at_section_R4(AtScript& at) {
             at_check(std::any_of(toasts_.begin(), toasts_.end(),
                                  [&](const Toast& t) {
                                      return t.actionId == "review:open-announced" &&
-                                            t.text.find(rv->candSheet) != std::string::npos &&
-                                            t.text.find("assets/at_review/gem.png") != std::string::npos;
+                                            english(t.text).find(rv->candSheet) != std::string::npos &&
+                                            english(t.text).find("assets/at_review/gem.png") != std::string::npos;
                                  }),
                      "...a toast offers the sheet of candidates and names the slot");
         });
@@ -1207,7 +1298,7 @@ void Editor::at_section_R4(AtScript& at) {
             at_check(review_.sheet && review_superseded_by(review_.superseded, *review_.sheet).empty(),
                      "...the newest sheet of its slot");
             review_.focus = true;
-            review_.tabSet = 0;
+            review_.tab = 0;
         });
         step(3, [this] { review_.focus = true; });
         key(SAPP_KEYCODE_2);
@@ -1231,12 +1322,13 @@ void Editor::at_section_R4(AtScript& at) {
         wait_for([this] { return !reviewPickJob_.running() && !review_.pickSheet && !review_.pickPending; }, 2);
         step(3, [this, rv, project_file] {
             if (!rv->exe) {
-                at_check(review_.pickBad && review_.pickMessage.find("not found") != std::string::npos,
+                at_check(review_.pickBad && english(review_.pickMessage).find("not found") != std::string::npos,
                          "with no factoria tool the candidate pick says what is missing");
                 return;
             }
-            at_check(!review_.pickBad && review_.pickMessage.find("assets/at_review/gem.png") != std::string::npos,
-                     "the candidate is picked and the window names the slot (" + review_.pickMessage + ")");
+            at_check(!review_.pickBad &&
+                         english(review_.pickMessage).find("assets/at_review/gem.png") != std::string::npos,
+                     "the candidate is picked and the window names the slot (" + english(review_.pickMessage) + ")");
             at_check(read_file(project_file("assets/at_review/gem.png")) == rv->cand2,
                      "...the slot's file is the second candidate's picture");
             std::error_code ec;
@@ -1251,8 +1343,8 @@ void Editor::at_section_R4(AtScript& at) {
         // ---- leave the editor as the other sections expect it
         step(2, [this, rv, project_file] {
             reset_review_state();
-            showLevelGen_ = false;
-            levelGen_.clear(level_gen_caller());
+            levelGenUi_.session.clear(level_gen_caller());
+            levelGenUi_.sectionOpen = false;
             std::error_code ec;
             stdfs::remove_all(stdfs::path(project_file(".factoria/review")), ec);
             for (int i = 1; i <= 4; ++i)

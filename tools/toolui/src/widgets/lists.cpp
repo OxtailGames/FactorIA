@@ -1,6 +1,7 @@
 // The views of many rows and what they share (fa/toolui/widgets/lists.h): only the lines that are seen are declared, so
 // a model of 100,000 rows costs what a screen of them costs.
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <utility>
 
@@ -22,6 +23,55 @@ std::optional<std::size_t> VectorModel::index_of(std::string_view key) const {
     const auto it = index_.find(std::string(key));
     if (it == index_.end() || it->second >= items.size()) return std::nullopt;
     return it->second;
+}
+
+bool KeySet::Rows::holds(std::string_view key) const {
+    if (keys.empty()) return false;
+    const std::hash<std::string_view> hash;
+    if (index.empty()) {
+        std::size_t slots = 16;
+        while (slots < keys.size() * 2) slots *= 2;
+        index.assign(slots, 0);
+        for (std::size_t i = 0; i < keys.size(); ++i) {
+            std::size_t at = hash(keys[i]) & (slots - 1);
+            while (index[at] != 0) at = (at + 1) & (slots - 1);
+            index[at] = static_cast<std::uint32_t>(i + 1);
+        }
+    }
+    for (std::size_t at = hash(key) & (index.size() - 1); index[at] != 0; at = (at + 1) & (index.size() - 1)) {
+        if (keys[index[at] - 1] == key) return true;
+    }
+    return false;
+}
+
+bool KeySet::insert(const std::string& key) {
+    if (contains(key)) return false;
+    if (rows_) {
+        const auto it = removed_.find(key);
+        if (it != removed_.end()) {
+            removed_.erase(it);
+            return true;
+        }
+    }
+    set_.insert(key);
+    return true;
+}
+
+std::size_t KeySet::erase(std::string_view key) {
+    const auto it = set_.find(key);
+    if (it != set_.end()) {
+        set_.erase(it);
+        return 1;
+    }
+    if (!rows_ || !rows_->holds(key)) return 0;
+    return removed_.emplace(key).second ? 1 : 0;
+}
+
+bool KeySet::operator==(const KeySet& other) const {
+    if (size() != other.size()) return false;
+    if (rows_ == other.rows_ && set_ == other.set_ && removed_ == other.removed_) return true;
+    if (whole() && other.whole() && rows_->keys == other.rows_->keys) return true;
+    return std::all_of(begin(), end(), [&](const std::string& key) { return other.contains(key); });
 }
 
 namespace lists {
@@ -87,7 +137,10 @@ std::string row_id(std::string_view prefix, std::string_view key) {
 View::View(Ui& ui, std::string_view key, ViewSpec spec, const ListModel* model, ListResult& out)
     : ui_(ui), key_(key), spec_(std::move(spec)), model_(model), out_(out), id_(ui.child_id(key)),
       viewId_(id_ + "/view"), bodyId_(viewId_ + "/rows"), barId_(viewId_ + "/bar"), mem_(ui.state<ViewState>(id_)),
-      selection_(spec_.selection ? spec_.selection : &mem_.own) {}
+      selection_(spec_.selection ? spec_.selection : &mem_.own) {
+    // A rename of a row of another object is given up.
+    if (ui_.edit_retarget(id_) && !mem_.renaming.empty()) cancel_rename();
+}
 
 float View::line_height() const { return ui_.theme().size(Size::Control); }
 float View::body_width() const { return ui_.theme().size(Size::Field); }
@@ -194,9 +247,12 @@ void View::show(std::size_t row) {
 
 // ---- The selection ----------------------------------------------------------------------------------------------------
 
-std::optional<std::size_t> View::cursor_index() const {
-    if (!model_ || selection_->cursor.empty()) return std::nullopt;
-    return model_->index_of(selection_->cursor);
+std::optional<std::size_t> View::cursor_index() const { return position_of(selection_->cursor, mem_.cursorRow); }
+
+std::optional<std::size_t> View::position_of(std::string_view key, std::size_t last) const {
+    if (!model_ || key.empty()) return std::nullopt;
+    if (last < model_->count() && model_->key(last) == key) return last;  // count(): a callback may have cut rows
+    return model_->index_of(key);
 }
 
 std::optional<std::size_t> View::find_row(std::string_view key) const {
@@ -208,7 +264,17 @@ std::optional<std::size_t> View::find_row(std::string_view key) const {
     return std::nullopt;
 }
 
+const KeySet::Rows* View::range_shown() const {
+    const KeySet& keys = selection_->keys;
+    const KeySet::Rows* rows = keys.whole() ? keys.rows() : nullptr;
+    return rows && rows->model == model_ && !rows->life.expired() && rows->revision == model_->revision() &&
+                   rows->count == count_
+               ? rows
+               : nullptr;
+}
+
 std::vector<std::string> View::selected_in_order() const {
+    if (const KeySet::Rows* rows = range_shown()) return rows->keys;  // already in the order shown
     std::vector<std::pair<std::size_t, const std::string*>> at;
     if (model_) {
         at.reserve(selection_->keys.size());
@@ -233,10 +299,30 @@ void View::select_only(const std::string& key) {
 
 void View::select_range(std::size_t from, std::size_t to, bool add) {
     Selection& s = *selection_;
-    std::set<std::string, std::less<>> keys;
-    if (add) keys = s.keys;
-    for (std::size_t i = std::min(from, to); i <= std::max(from, to) && i < count_; ++i) keys.insert(model_->key(i));
-    if (keys != s.keys) {
+    const std::size_t first = std::min(from, to), end = std::min(std::max(from, to) + 1, count_);
+    if (first >= end) return;
+    KeySet keys;
+    if (end - first < kManyRows) {
+        if (add) keys = s.keys;
+        for (std::size_t i = first; i < end; ++i) keys.insert(model_->key(i));
+    } else {
+        auto rows = std::make_shared<KeySet::Rows>();
+        rows->model = model_;
+        rows->life = model_->watch();
+        rows->revision = model_->revision();
+        rows->count = count_;
+        rows->first = first;
+        rows->keys.reserve(end - first);
+        for (std::size_t i = first; i < end; ++i) rows->keys.push_back(model_->key(i));
+        KeySet::Set others;
+        if (add)
+            for (const std::string& key : s.keys) {
+                const auto i = model_->index_of(key);
+                if (!i || *i < first || *i >= end) others.insert(key);
+            }
+        keys = KeySet(std::move(rows), std::move(others));
+    }
+    if (!(keys == s.keys)) {
         s.keys = std::move(keys);
         out_.changed = true;
     }
@@ -248,17 +334,20 @@ void View::click(std::size_t row, std::uint8_t modifiers) {
     const std::string key = model_->key(row);
     const bool add = (modifiers & primary) != 0;
     if (spec_.multiple && (modifiers & mods::kShift) != 0) {
-        std::optional<std::size_t> from = s.anchor.empty() ? std::nullopt : model_->index_of(s.anchor);
+        std::optional<std::size_t> from = position_of(s.anchor, mem_.anchorRow);
         if (!from) from = cursor_index();
         if (!from) from = row;
         s.anchor = model_->key(*from);
+        mem_.anchorRow = *from;
         select_range(*from, row, add);
     } else if (spec_.multiple && add) {
         if (!s.keys.erase(key)) s.keys.insert(key);
         s.anchor = key;
+        mem_.anchorRow = row;
         out_.changed = true;
     } else {
         select_only(key);
+        mem_.anchorRow = row;
     }
     s.cursor = key;
     mem_.cursorRow = row;
@@ -271,13 +360,15 @@ void View::move(std::size_t row, std::uint8_t modifiers) {
     const std::string key = model_->key(row);
     const bool add = (modifiers & primary) != 0;
     if (spec_.multiple && (modifiers & mods::kShift) != 0) {
-        std::optional<std::size_t> from = s.anchor.empty() ? std::nullopt : model_->index_of(s.anchor);
+        std::optional<std::size_t> from = position_of(s.anchor, mem_.anchorRow);
         if (!from) from = cursor_index();
         if (!from) from = row;
         s.anchor = model_->key(*from);
+        mem_.anchorRow = *from;
         select_range(*from, row, add);
     } else if (!(spec_.multiple && add)) {
         select_only(key);
+        mem_.anchorRow = row;
     }
     s.cursor = key;
     mem_.cursorRow = row;
@@ -290,9 +381,13 @@ bool View::keys_shown() const { return ui_.focus() == id_ && ui_.focus_visible()
 
 void View::wheel_and_bar() {
     const Response body = ui_.response(bodyId_);
-    if (body.wheel.y != 0.0f && std::isfinite(body.wheel.y))
-        mem_.offset += double(body.preciseWheel ? body.wheel.y : body.wheel.y * ui_.input_settings().wheelStep);
     const Response bar = ui_.response(barId_);
+    const auto roll = [this](const Response& r) {
+        if (r.wheel.y != 0.0f && std::isfinite(r.wheel.y))
+            mem_.offset += double(r.preciseWheel ? r.wheel.y : r.wheel.y * ui_.input_settings().wheelStep);
+    };
+    roll(body);
+    roll(bar);  // over the scroll bar it is the view's too
     const float height = ui_.last_rect(barId_).h / scale_;
     const double most = total() - view_;
     if ((bar.pressed || bar.clicked()) && most > 0.0 && height > 0.0f) {
@@ -312,7 +407,7 @@ void View::wheel_and_bar() {
 
 void View::pointer_input() {
     for (const Declared& row : mem_.rows) {
-        const auto i = model_ ? model_->index_of(row.key) : std::nullopt;
+        const auto i = position_of(row.key, row.at);
         if (!i) continue;
         row_input(*i, row);
         const Response r = ui_.response(row.id);
@@ -325,11 +420,14 @@ void View::pointer_input() {
         if (r.context) {
             if (!selection_->contains(row.key)) select_only(row.key);
             selection_->cursor = row.key;
+            mem_.cursorRow = *i;
             out_.context = row.key;
         }
     }
     const Response body = ui_.response(bodyId_);
-    if (body.clicked() && !selection_->keys.empty()) {
+    // With Shift or Cmd/Ctrl held the click is a miss while selecting more: it takes nothing away.
+    const std::uint8_t adding = mods::kShift | (ui_.input_settings().mac ? mods::kSuper : mods::kCtrl);
+    if (body.clicked() && (body.modifiers & adding) == 0 && !selection_->keys.empty()) {
         selection_->keys.clear();
         out_.changed = true;
     }
@@ -379,23 +477,48 @@ void View::type_to_find(const std::string& text) {
     bool same = mem_.find.size() % one == 0;
     for (std::size_t i = one; same && i < mem_.find.size(); i += one)
         same = mem_.find.compare(i, one, mem_.find, 0, one) == 0;
-    const std::string needle = same ? mem_.find.substr(0, one) : mem_.find;
+    std::string needle = same ? mem_.find.substr(0, one) : mem_.find;
     const auto cursor = cursor_index();
     const std::size_t start = cursor ? *cursor + (same ? 1 : 0) : 0;
-    for (std::size_t k = 0; k < count_; ++k) {
-        const std::size_t i = (start + k) % count_;
-        if (starts_with(model_->text(i), needle)) {
+    // A longer name of the same search goes on where it was: what does not start with the shorter does not with it.
+    const bool on = !mem_.seek.empty() && start == mem_.seekFrom && starts_with(needle, mem_.seek);
+    if (!on) mem_.sought = 0;
+    mem_.seek = std::move(needle);
+    mem_.seekFrom = start;
+    mem_.seekCursor = selection_->cursor;
+    mem_.seekStamp = {count_, model_->revision()};
+    seek_more();
+}
+
+void View::seek_more() {
+    if (mem_.seek.empty() || soughtNow_ >= kFindRows) return;
+    if (!model_ || count_ == 0 || selection_->cursor != mem_.seekCursor) {  // the user went elsewhere
+        mem_.seek.clear();
+        return;
+    }
+    if (const Stamp now{count_, model_->revision()}; !(now == mem_.seekStamp)) {
+        mem_.seekStamp = now;
+        mem_.sought = 0;
+    }
+    for (; soughtNow_ < kFindRows && mem_.sought < count_; ++soughtNow_, ++mem_.sought) {
+        const std::size_t i = (mem_.seekFrom + mem_.sought) % count_;
+        if (starts_with(model_->text(i), mem_.seek)) {
+            mem_.seek.clear();
             move(i, 0);
             return;
         }
     }
+    if (mem_.sought >= count_) mem_.seek.clear();
 }
 
-void View::begin_rename(std::size_t row) {
+void View::begin_rename(std::size_t row, std::optional<std::string> typed) {
     if (!spec_.renamable || row >= count_ || !can_rename(row)) return;
     mem_.renaming = model_->key(row);
     mem_.renameColumn = rename_column();
     mem_.renameValue = mem_.renameText = rename_value(row, mem_.renameColumn);
+    mem_.renameStart = std::move(typed);
+    if (mem_.renameStart) mem_.renameText = *mem_.renameStart;
+    mem_.renameSelect = mem_.renameColumn.empty() ? model_->edit_select(row) : 0;
     mem_.renameNew = true;
     mem_.renameStamp = source_stamp();
     show(row);
@@ -416,8 +539,15 @@ void View::end_rename() {
     mem_.renaming.clear();
     mem_.renameColumn.clear();
     mem_.renameText.clear();
+    mem_.renameStart.reset();
     mem_.renameNew = false;
     ui_.invalidate();
+}
+
+bool View::leave_upwards() {
+    if (!spec_.above || !*spec_.above) return false;
+    (*spec_.above)();
+    return true;
 }
 
 void View::key(const FieldInput& input) {
@@ -442,7 +572,10 @@ void View::key(const FieldInput& input) {
         return std::min(*cursor + step, last);
     };
     switch (input.key) {
-        case UiKey::Up: move(back(cols_), input.modifiers); break;
+        case UiKey::Up:
+            if (input.modifiers == 0 && cursor && *cursor < cols_ && leave_upwards()) break;
+            move(back(cols_), input.modifiers);
+            break;
         case UiKey::Down: move(on(cols_), input.modifiers); break;
         case UiKey::Left:
             if (cols_ > 1) move(back(1), input.modifiers);
@@ -452,7 +585,10 @@ void View::key(const FieldInput& input) {
             break;
         case UiKey::PageUp: move(back(page), input.modifiers); break;
         case UiKey::PageDown: move(on(page), input.modifiers); break;
-        case UiKey::Home: move(0, input.modifiers); break;
+        case UiKey::Home:
+            if (input.modifiers == 0 && leave_upwards()) break;
+            move(0, input.modifiers);
+            break;
         case UiKey::End: move(last, input.modifiers); break;
         case UiKey::Space: {
             const bool typing = ui_.now() - mem_.findAt <= kFindSeconds && !mem_.find.empty();
@@ -493,7 +629,7 @@ void View::set_from(const Json& value) {
     } else {
         return;
     }
-    std::set<std::string, std::less<>> present;
+    KeySet::Set present;
     std::string first;
     for (const std::string& key : keys) {
         if (!model_->index_of(key)) continue;
@@ -501,7 +637,7 @@ void View::set_from(const Json& value) {
         present.insert(key);
         if (!spec_.multiple) break;
     }
-    if (present != selection_->keys) {
+    if (const KeySet given(present); !(given == selection_->keys)) {
         selection_->keys = std::move(present);
         out_.changed = true;
     }
@@ -521,9 +657,12 @@ void View::keyboard(const Response& own) {
         }
     }
     for (const FieldInput& input : own.input) {
-        if (!mem_.renaming.empty()) break;  // the rest of this input was for the field
+        if (!mem_.renaming.empty()) {  // the rest of this input was for the field
+            if (!pending_input(input)) break;
+            continue;
+        }
         if (input.kind != FieldInput::Kind::Key) {
-            type_to_find(input.text);
+            if (!text_input(input.text) && spec_.typeToFind) type_to_find(input.text);
             continue;
         }
         if (!key_input(input)) key(input);
@@ -544,7 +683,8 @@ DropPlace View::place_at(double x, double y) const {
     const std::size_t line = *i / cols_;
     const double part = (y - line_top(line)) / std::max(1.0, line_size(line));
     const bool middle = part >= 0.25 && part <= 0.75;
-    if (spec_.dropInto && (!spec_.dropBetween || middle))
+    const bool into = spec_.dropInto && (!spec_.dropsInto || !*spec_.dropsInto || (*spec_.dropsInto)(model_->key(*i)));
+    if (into && (!spec_.dropBetween || middle))
         out = {model_->key(*i), DropSide::Into};
     else if (spec_.dropBetween)
         out = {model_->key(*i), part < 0.5 ? DropSide::Before : DropSide::After};
@@ -604,11 +744,18 @@ RowInfo View::row_desc(std::size_t row, NodeDesc& desc) const {
     info.row = row;
     info.key = model_->key(row);
     info.text = model_->text(row);
-    info.selected = selection_->contains(info.key);
-    info.cursor = info.key == selection_->cursor;
+    // With a range of these rows held, its place says it: looking a key up would make the index of all of them.
+    const KeySet::Rows* range = range_shown();
+    info.selected =
+        range ? row >= range->first && row - range->first < range->keys.size() : selection_->keys.contains(info.key);
+    info.cursor = info.key == selection_->cursor && cursor_index() == row;  // one of those with the key
     desc.kind = "row";
     desc.role = spec_.rowRole;
     desc.name = literal_text(clipped(info.text, kMaxRowName));
+    if (const std::string tip = model_->tip(row); !tip.empty()) {
+        desc.tooltip = literal_text(clipped(tip, kMaxRowName));
+        desc.input.hover = true;
+    }
     desc.selected = info.selected;
     desc.decor.skin = Skin::Row;
     desc.decor.cursor = info.cursor && keys_shown();
@@ -619,30 +766,48 @@ RowInfo View::row_desc(std::size_t row, NodeDesc& desc) const {
     return info;
 }
 
+Text View::rename_problem(const std::string& key, const std::string& column, const std::string& value,
+                          const std::string& typed) const {
+    if (!spec_.renameCheck || !*spec_.renameCheck || typed == value) return {};
+    return (*spec_.renameCheck)(Rename{key, typed, column});
+}
+
 bool View::rename_field(const std::string& key, const std::string& column, const std::string& value) {
     if (mem_.renaming != key || mem_.renameColumn != column) return false;
     TextFieldProps props;
     props.name = "toolui.lists.rename"_k;
     props.value = value;
+    props.selectBytes = mem_.renameSelect;
+    if (mem_.renameStart) props.value = *mem_.renameStart, props.caretAtEnd = true;
+    props.error = rename_problem(key, column, value, mem_.renameText);
+    props.errorFloats = true;
     props.layout.grow = 1.0f;
     props.layout.minWidth = 0.0f;
+    field_props(props);
     const std::string field = ui_.child_id("rename");
     const TextFieldResult r = text_field(ui_, "rename", props);
     fieldSeen_ = true;
     mem_.renameValue = value;
+    if (spec_.renameCheck && r.value != mem_.renameText) ui_.invalidate();  // why not shows at the next build
     mem_.renameText = r.value;
     const bool left = !mem_.renameNew && ui_.focus() != field;
     mem_.renameNew = false;
-    if (r.submitted || r.cancelled || left) {
-        if (!r.cancelled && r.value != value) out_.renamed = Rename{key, r.value, column};
-        if (r.submitted || r.cancelled) ui_.set_focus(id_);
+    bool commit = true;
+    const bool done = field_done(field, left, commit);
+    if (r.submitted || r.cancelled || left || done) {
+        const bool cancelled = r.cancelled || !commit;
+        const bool wrong = !cancelled && !rename_problem(key, column, value, r.value).empty();
+        if (wrong && !left) return true;  // Enter on a name that is not one: the field stays, with the reason
+        if (!cancelled && !wrong && r.value != value) out_.renamed = Rename{key, r.value, column};
+        if (r.submitted || r.cancelled || (done && !left)) ui_.set_focus(id_);
         end_rename();
     }
     return true;
 }
 
 void View::row_content(std::size_t row, const RowInfo& info) {
-    if (rename_field(info.key, "", info.text)) return;
+    // The field starts with what is edited of the row, which need not be all that is shown.
+    if (mem_.renaming == info.key && rename_field(info.key, "", rename_value(row, mem_.renameColumn))) return;
     if (spec_.content && *spec_.content) {
         (*spec_.content)(ui_, info);
         return;
@@ -715,6 +880,10 @@ void View::declare_bar() {
     bar.kind = "scrollBar";
     bar.input.click = true;
     bar.input.drag = true;
+    bar.input.wheel = true;
+    bar.input.wheelAxes = ScrollAxis::Y;
+    bar.input.wheelAtStart = mem_.offset <= 0.5;
+    bar.input.wheelAtEnd = mem_.offset >= most - 0.5;
     bar.layout.width = barWidth;
     bar.layout.shrink = 0.0f;
     bar.layout.scroll = ScrollAxis::Y;
@@ -750,6 +919,7 @@ void View::declare() {
     root.input.context = true;
     root.input.set = true;
     root.input.drag = draggable();
+    root.input.panelKeys = spec_.panelKeys;
     widget::apply_common(root, spec_);
     if (root.layout.minWidth == kAuto) root.layout.minWidth = 0.0f;
     if (root.layout.minHeight == kAuto) root.layout.minHeight = 0.0f;
@@ -778,13 +948,15 @@ void View::declare() {
     const bool down = measured_ && total() - view_ > 0.5, across = wheel_wanted();
     body.input.wheel = down || across;
     body.input.wheelAxes = down && across ? ScrollAxis::Both : across ? ScrollAxis::X : ScrollAxis::Y;
+    body.input.wheelAtStart = down && mem_.offset <= 0.5;
+    body.input.wheelAtEnd = down && mem_.offset >= total() - view_ - 0.5;
     body_desc(body);
     ui_.open("rows", body);
 
     mem_.rows.clear();
     std::size_t first = 0, end = 0;
     if (count_ == 0) {
-        if (!spec_.placeholder.empty()) {
+        if (!spec_.placeholder.empty() && settled()) {
             NodeDesc hint;
             hint.kind = "text";
             hint.role = Role::Text;
@@ -801,12 +973,22 @@ void View::declare() {
         end = std::min(lines_, line_at(mem_.offset + view_) + 1 + kOverscan);
         const std::size_t from = first * cols_, to = std::min(count_, end * cols_);
         mem_.rows.reserve(to - from);
+        bool doubled = false;  // said once, however many there are
         // Until a callback changes the model (or a drop's check did): the places of its rows are not these any more.
         for (std::size_t i = from; i < to && !ui_.full() && !changed(); ++i) {
-            if (capped_ && row_lost(i)) continue;
+            if ((capped_ || stale()) && row_lost(i)) continue;
             const std::string key = model_->key(i);
-            const std::string nodeKey = row_node_key(key);
-            mem_.rows.push_back({key, row_id(bodyId_, key)});
+            std::string nodeKey = row_node_key(key);
+            if (const auto found = model_->index_of(key); found && *found != i) {
+                // Another row has the key. This one gets a node of its own, so that a press on it is a press on it.
+                if (!std::exchange(doubled, true))
+                    ui_.error("~keys",
+                              "more than one row of '" + id_ + "' has the key '" + clipped(key, 128) +
+                                  "': what is done to one is done to all of them",
+                              "Give every row its own key.");
+                nodeKey = row_node_key(key + "~~" + std::to_string(i));
+            }
+            mem_.rows.push_back({key, row_id(bodyId_, nodeKey), i});
             declare_row(i, nodeKey);
         }
         out_.first = from;
@@ -894,6 +1076,8 @@ void View::run() {
     if (refresh()) measure();
     ui_.set_virtual_rows(bodyId_, id_, row_check());
     follow();
+    // Rows came in under a view that was at its end: it goes on with them, before what this build's input scrolls.
+    if (spec_.followEnd && mem_.atEnd && measured_ && !scrolled_) mem_.offset = std::max(0.0, total() - view_);
     const double before = mem_.offset;
     wheel_and_bar();
     scrolled_ = scrolled_ || mem_.offset != before;
@@ -909,16 +1093,26 @@ void View::run() {
             }
     }
     keyboard(own);
+    seek_more();
     if (refresh()) measure();
+    if (spec_.rename)
+        if (const auto i = find_row(*spec_.rename)) begin_rename(*i);
     if (!mem_.renaming.empty() && (!model_ || !model_->index_of(mem_.renaming))) cancel_rename();  // its row went away
-    if (std::optional<std::string> asked = ui_.take_reveal(id_)) mem_.reveal = std::move(asked);
+    if (std::optional<std::string> asked = ui_.take_reveal(id_)) {
+        mem_.reveal = std::move(asked);
+        mem_.revealed = false;
+    }
     if (mem_.reveal && measured_) {
         const std::optional<std::size_t> i = find_row(*mem_.reveal);
-        mem_.reveal.reset();
-        if (i) {
+        // Rows whose order is still being made move when it is done: the row is shown again then, unless the user
+        // scrolled meanwhile.
+        const bool left = mem_.revealed && scrolled_;
+        if (i && !left) {
             show(*i);
             scrolled_ = true;  // asked for: a rename does not hold the view
         }
+        mem_.revealed = i.has_value();
+        if (left || settled()) mem_.reveal.reset(), mem_.revealed = false;
     }
     clamp();
     start_drag();
@@ -944,6 +1138,8 @@ void View::run() {
     } else {
         mem_.anchorKey.clear();
     }
+    if (measured_) mem_.atEnd = mem_.offset >= total() - view_ - 1.0;
+    out_.atEnd = mem_.atEnd;
     declare();
     mem_.renameStamp = stamp_;
     // A callback changed the model: the rows are read again, and another build shows them. Not for ever: one that
@@ -960,15 +1156,24 @@ void View::run() {
     // change of the model left undeclared: the Ui commits the edit of a field that is not there.)
     if (!mem_.renaming.empty() && !fieldSeen_) {
         if (const auto i = model_->index_of(mem_.renaming))
-            if (mem_.renameText != rename_value(*i, mem_.renameColumn))
+            if (mem_.renameText != rename_value(*i, mem_.renameColumn) &&
+                rename_problem(mem_.renaming, mem_.renameColumn, rename_value(*i, mem_.renameColumn), mem_.renameText)
+                    .empty())
                 out_.renamed = Rename{mem_.renaming, mem_.renameText, mem_.renameColumn};
         if (ui_.focus() == rename_id()) ui_.set_focus(id_);
         end_rename();
     }
     out_.focused = out_.focused || (!mem_.renaming.empty());
+    if (!mem_.renaming.empty()) out_.renameField = rename_id();
+    out_.settled = settled() && mem_.seek.empty();
+    if (!out_.settled) ui_.invalidate();
 }
 
 }  // namespace lists
+
+std::string view_row_id(std::string_view viewId, std::string_view key) {
+    return lists::row_id(std::string(viewId) + "/view/rows", key);
+}
 
 ListResult list(Ui& ui, std::string_view key, const ListProps& props) {
     ListResult out;
@@ -977,6 +1182,11 @@ ListResult list(Ui& ui, std::string_view key, const ListProps& props) {
     spec.selection = props.selection;
     spec.multiple = props.multiple;
     spec.renamable = props.renamable;
+    spec.renameCheck = &props.renameCheck;
+    spec.typeToFind = props.typeToFind;
+    spec.followEnd = props.followEnd;
+    spec.panelKeys = props.panelKeys;
+    if (props.rename) spec.rename = &*props.rename;
     spec.dropBetween = props.dropBetween;
     spec.dropInto = props.dropInto;
     spec.name = props.name;
@@ -985,6 +1195,7 @@ ListResult list(Ui& ui, std::string_view key, const ListProps& props) {
     spec.accept = &props.accept;
     spec.content = &props.content;
     spec.tail = &props.tail;
+    spec.above = &props.above;
     spec.tooltip = props.tooltip;
     spec.reason = props.reason;
     spec.enabled = props.enabled;
@@ -998,16 +1209,49 @@ ListResult list(Ui& ui, std::string_view key, const ListProps& props) {
 
 namespace {
 
+constexpr std::size_t kMaxDataCount = 10'000'000;  // of a list that holds only some of its rows
+constexpr std::size_t kRangeMargin = 100, kRangeMost = 1000;
+
+// The rows of a list that was given its "count": row `i` is called by its number; only those of `items` have a text.
+class RangeModel final : public ListModel {
+public:
+    const VectorModel* held = nullptr;
+    std::size_t total = 0, first = 0;
+
+    std::size_t count() const override { return total; }
+    std::string key(std::size_t row) const override { return std::to_string(row); }
+    std::optional<std::size_t> index_of(std::string_view key) const override {
+        std::size_t row = 0;
+        const auto [end, error] = std::from_chars(key.data(), key.data() + key.size(), row);
+        if (error != std::errc() || end != key.data() + key.size() || row >= total) return std::nullopt;
+        return row;
+    }
+    std::string text(std::size_t row) const override { return has(row) ? held->text(row - first) : std::string(); }
+    std::optional<Icon> icon(std::size_t row) const override {
+        return has(row) ? held->icon(row - first) : std::nullopt;
+    }
+    bool can_rename(std::size_t) const override { return false; }
+    std::uint64_t revision() const override { return revision_; }
+    void changed() { ++revision_; }
+
+private:
+    bool has(std::size_t row) const { return row >= first && row - first < held->count(); }
+    std::uint64_t revision_ = 0;
+};
+
 void declare_list(DataNode& node) {
     struct Held {
         DataSeen seen;
         VectorModel model;
+        RangeModel range;
         Selection selection;
         std::string value;
         bool filled = false;
+        std::size_t askedFirst = 0, askedCount = 0;  // the last rows asked for
     };
     const std::string id = node.ui.child_id(node.key);
     Held& held = node.ui.state<Held>(id);
+    bool refilled = false;
     if (node.changed(held.seen, "items")) {
         std::vector<VectorModel::Item> items;
         const auto given = node.props.find("items");
@@ -1029,6 +1273,26 @@ void declare_list(DataNode& node) {
         }
         held.model.items = std::move(items);
         held.model.changed();
+        refilled = true;
+    }
+    const auto number = [&](const char* name) -> std::optional<std::size_t> {
+        const auto it = node.props.find(name);
+        if (it == node.props.end() || !it->is_number()) return std::nullopt;
+        return std::size_t(std::clamp(it->get<double>(), 0.0, double(kMaxDataCount)));
+    };
+    const std::optional<std::size_t> total = number("count");
+    if (total) {
+        const std::size_t first = std::min(number("first").value_or(0), *total);
+        if (refilled || held.range.total != *total || held.range.first != first || !held.range.held) {
+            // Rows from where the last request began, of the same list, are its answer: one with fewer rows than were
+            // asked is all there is, and asking again would bring the same for ever. Any other rows start anew.
+            const bool answer = held.range.held && held.range.total == *total && first == held.askedFirst;
+            held.range.held = &held.model;
+            held.range.total = *total;
+            held.range.first = first;
+            held.range.changed();
+            if (!answer) held.askedCount = 0;
+        }
     }
     const std::string value = widget::text_prop(node.props, "value");
     if (!held.filled || value != held.value) {
@@ -1040,20 +1304,33 @@ void declare_list(DataNode& node) {
 
     ListProps props;
     props.name = node.name;
-    props.model = &held.model;
+    props.model = total ? static_cast<const ListModel*>(&held.range) : &held.model;
     props.selection = &held.selection;
-    props.multiple = widget::bool_prop(node.props, "multiple", false);
+    props.multiple = !total && widget::bool_prop(node.props, "multiple", false);
+    props.typeToFind = !total;  // most of the rows are not here to be searched
     props.placeholder = widget::text_value(node.props, "placeholder");
+    props.panelKeys = true;  // where a press takes no keyboard, a press on a row of a tree from data still gives it one
     widget::common_from_data(props, node);
     const auto chosen = [&] {
         if (!props.multiple) return held.selection.keys.empty() ? Json("") : Json(*held.selection.keys.begin());
+        std::vector<std::string> keys(held.selection.keys.begin(), held.selection.keys.end());
+        std::sort(keys.begin(), keys.end());  // the same whatever the set holds them as
         Json out = Json::array();
-        for (const std::string& key : held.selection.keys) out.push_back(key);
+        for (const std::string& key : keys) out.push_back(key);
         return out;
     };
     const Json before = chosen();
     const ListResult result = list(node.ui, node.key, props);
     if (result.changed) node.ui.edit_set(id, before, chosen());
+    if (!total || result.declared == 0) return;
+    const std::size_t from = result.first, to = std::min(from + result.declared, *total);
+    if (from >= held.range.first && to <= held.range.first + held.model.count()) return;
+    const std::size_t first = from - std::min(from, kRangeMargin);
+    const std::size_t count = std::min({to - first + kRangeMargin, kRangeMost, *total - first});
+    if (held.askedCount != 0 && from >= held.askedFirst && to <= held.askedFirst + held.askedCount) return;
+    held.askedFirst = first;
+    held.askedCount = count;
+    node.ui.note_range(id, first, count);
 }
 
 }  // namespace
@@ -1063,6 +1340,10 @@ void register_lists_kinds(KindTable& table) {
         "list", Role::List, false,
         {{"items", PropType::Rows, 0, 0, "", "", "The rows, 5,000 at most: ids, or {\"id\", \"name\", \"icon\"}."},
          {"value", PropType::String, 0, 0, "", "", "The id of the selected row."},
+         {"count", PropType::Integer, 0, 10'000'000, "", "",
+          "How many rows there are when \"items\" holds only some: a row's id is then its number, from 0, and the "
+          "event \"range\" asks for the rows that are needed."},
+         {"first", PropType::Integer, 0, 10'000'000, "", "0", "With \"count\": the number of the first row of items."},
          {"multiple", PropType::Bool, 0, 0, "", "false", "Shift and Cmd/Ctrl select more than one."},
          {"placeholder", PropType::Text, 0, 0, "", "", "Shown while there are no rows."}},
         "A list of rows of text, called by its \"name\".", declare_list));

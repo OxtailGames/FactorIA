@@ -153,11 +153,28 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [UiMeter](components/ui.md#uimeter): A display-only bar (health, energy, progress) with a trailing segment: the engine animates it, a game needs no tween code (docs/UI.md, "Meters"). _Since 0.60.0._
 - [UiMotion](components/ui.md#uimotion): Declared transitions of a UI element: the engine plays them, a game needs no tweens. _Since 0.60.0._
 - [Video](components/ui.md#video): A video on the screen (docs/menus/MENUS_RECIPES.md, "A studio intro"): plays an .mpg file (MPEG-1 video with MP2 sound, the same decoder on every platform) in this entity's rectangle, the way an image fills a widget. _Since 0.3.0._
+- [VirtualKeyboard](components/ui.md#virtualkeyboard): An on-screen keyboard that types into a TextField: the keys are built below this entity, which is a WorldCanvas or a Panel. _Since 0.82.0._
+- [WorldCanvas](components/ui.md#worldcanvas): A rectangle in the world that shows the UI widgets below this entity (Panel, Button, Slider, ...): a menu on a wall, a watch, a computer screen. _Since 0.82.0._
 
 ### [World](components/world.md)
 
 - [StreamedWorld](components/world.md#streamedworld): Turns this scene into a streamed world: `world` names an index file (<name>.world.json: the cell size and, for each cell, its bounds and its scene file). _Since 0.35.0._
 - [StreamingAnchor](components/world.md#streaminganchor): Makes the world around this entity load and unload as it moves: a streamed scene is cut into cells (the `world.cells` command lists them), and the cells nearer than loadRadius to any enabled anchor are loaded, those farther than unloadRadius from all of them are unloaded. _Since 0.35.0._
+
+### [XR](components/xr.md)
+
+- [RealAnchor](components/xr.md#realanchor): Puts the entity where an anchor is (game.xr.anchors.create or load): it takes the anchor's position and rotation while the headset tracks it, so it stays on the same spot of the real room when the headset corrects itself, and keeps its last pose while it does not. _Since 0.82.0._
+- [RealPiece](components/xr.md#realpiece): Written by the engine on the entity of one piece of the player's room (RealRoom): read it, do not set it. _Since 0.82.0._
+- [RealRoom](components/xr.md#realroom): On the XROrigin: makes an entity under the origin for every piece of the player's real room (floor, walls, table, ...; a headset that knows the room, or xr.simulate {room}), moves it when the device corrects itself and destroys it when the piece is gone. _Since 0.82.0._
+- [RealSurface](components/xr.md#realsurface): Shows the real world where this entity's mesh is, for a headset that can see through (or xr.simulate): the mesh of its MeshRenderer is used as a shape only, its material is not seen. _Since 0.82.0._
+- [XRGrabbable](components/xr.md#xrgrabbable): A thing that XRGrabber hands can take. _Since 0.82.0._
+- [XRGrabber](components/xr.md#xrgrabber): Lets this entity grab XRGrabbable and XRMechanism things: on a hand of the headset (an XRTracked or XRHand child of the XROrigin) or, in a flat game, on a camera or player with a mouse or forward ray. _Since 0.82.0._
+- [XRHand](components/xr.md#xrhand): Shows a hand of the headset's player: give it to a child of the XROrigin, one for each hand. _Since 0.82.0._
+- [XRLocomotion](components/xr.md#xrlocomotion): Moving the player, on the XROrigin entity: teleport, smooth movement, snap or smooth turn, climbing and the comfort vignette. _Since 0.82.0._
+- [XRMechanism](components/xr.md#xrmechanism): A lever, wheel, slider, door, push button or dial that hands move within real limits: put it on a body with a Joint3D (hinge for lever, wheel, door and dial; slider for slider and button). _Since 0.82.0._
+- [XROrigin](components/xr.md#xrorigin): Where the player of a headset stands: the entity's place is the headset's tracking origin, and its Transform (and its parents') moves, turns and scales the player (the same number in x, y, z: 10 makes a giant, whose eyes are also ten times as far apart). _Since 0.82.0._
+- [XRSocket](components/xr.md#xrsocket): A place that takes a thing: a holster, a slot, a lock for a key. _Since 0.82.0._
+- [XRTracked](components/xr.md#xrtracked): Keeps this entity at a hand (or the gaze) of the headset's player: give it to a child of the XROrigin and put a controller model, a tool or a pointer on it. _Since 0.82.0._
 
 ## Commands
 
@@ -294,6 +311,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`assets.import_gif`](commands/assets.md#assetsimport_gif-modifies-state): Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept. _Since 0.51.0._
 - [`assets.inspect`](commands/assets.md#assetsinspect): Say how a picture was made (the recipe inside a baked PNG, compared with assets.json), or what a .fageo geometry cache holds. _Since 0.51.0._
 - [`assets.list`](commands/assets.md#assetslist): List project asset files with type and size. Types: texture, audio, font, mesh, script, scene, prefab, material, vfx, hdri, other (by file name).
+- [`assets.move`](commands/assets.md#assetsmove-modifies-state): Rename or move files and folders, rewriting every reference to them _Since 0.84.0._
 - [`assets.optimize_report`](commands/assets.md#assetsoptimize_report): Report what the project's textures and meshes cost on each platform (disk and video memory), what to change and how much each change saves, against per-platform budgets; optionally estimate one scene's GPU memory. _Since 0.54.0._
 - [`assets.optimize_skin`](commands/assets.md#assetsoptimize_skin-modifies-state): Make a .glb or .gltf's skin cost less: keep each vertex's heaviest joints (maxInfluences) and drop the joints no vertex follows and nothing names (pruneJoints), with a report of what stays and why. _Since 0.78.0._
 - [`assets.pack_atlas`](commands/assets.md#assetspack_atlas-modifies-state): Pack a folder of images into one atlas PNG and write the frame table (rect and pivot per frame) that a Sprite's `region` reads. _Since 0.3.0._
@@ -821,8 +839,14 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`project.info`](commands/project.md#projectinfo): Show the project settings, input actions, current scene, scenes and scripts.
 - [`project.keys`](commands/project.md#projectkeys-modifies-state): The release keys of this project (pack key and pack-signing key): where they are, make the missing ones, write them as CI variables. _Since 0.43.0._
 - [`project.live`](commands/project.md#projectlive-modifies-state): Send changed scripts, scenes and assets to a game that is running in a development player, without restarting it. _Since 0.76.0._
+- [`project.new_action`](commands/project.md#projectnew_action-modifies-state): Write a new menu action of the editor (tools/actions/<name>.js) from a template. _Since 0.84.0._
 - [`project.new_ci_workflow`](commands/project.md#projectnew_ci_workflow-modifies-state): Write a GitHub Actions workflow that validates, tests and exports the game on every push. _Since 0.2.0._
+- [`project.new_control`](commands/project.md#projectnew_control-modifies-state): Write a new Inspector control of the project (tools/inspector/<name>.js) from a template. _Since 0.84.0._
+- [`project.new_editor`](commands/project.md#projectnew_editor-modifies-state): Write a new file editor of the project (tools/editors/<name>.js) from a template. _Since 0.84.0._
 - [`project.new_plugin`](commands/project.md#projectnew_plugin-modifies-state): Create a native plugin (C/C++) for this game and declare it in factoria.json. _Since 0.1.6._
+- [`project.new_scene`](commands/project.md#projectnew_scene-modifies-state): Write a new drawing or brush of the scene view (tools/scene/<name>.js) from a template. _Since 0.84.0._
+- [`project.new_tool`](commands/project.md#projectnew_tool-modifies-state): Write a new command of the project (tools/<name>.js) from a template. _Since 0.84.0._
+- [`project.new_window`](commands/project.md#projectnew_window-modifies-state): Write a new window of the editor (tools/windows/<name>.js) from a template. _Since 0.84.0._
 - [`project.package_examples`](commands/project.md#projectpackage_examples-modifies-state): Zip every example game of examples/ and write examples-manifest.json, the files a release publishes. _Since 0.30.0._
 - [`project.protect_player`](commands/project.md#projectprotect_player-modifies-state): Put this project's release keys into the player slot of an Android libfactoria_player*.so. _Since 0.43.0._
 - [`project.serve_web`](commands/project.md#projectserve_web-modifies-state): Serve the game's web build on this computer, or on the Wi-Fi to try it on a phone; it reloads when the project changes. _Since 0.18.0._
@@ -831,6 +855,12 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`project.trust_status`](commands/project.md#projecttrust_status): Say whether this project may run its native plugins, tools and tests, and what changed since you accepted it. _Since 0.40.0._
 - [`project.upgrade_check`](commands/project.md#projectupgrade_check): List what changes for this game when it moves to a newer engine version (read-only). _Since 0.55.0._
 - [`project.validate`](commands/project.md#projectvalidate): Check the whole project for errors: project file, scenes, assets, input bindings, scripts, feedback file.
+- [`window_test.close`](commands/project.md#window_testclose-modifies-state): Close a window opened with window_test.open. _Since 0.84.0._
+- [`window_test.open`](commands/project.md#window_testopen-modifies-state): Open a window of the project (tools/windows/<id>.js) without the editor. _Since 0.84.0._
+- [`window_test.press`](commands/project.md#window_testpress-modifies-state): Press a widget of a window opened with window_test.open. _Since 0.84.0._
+- [`window_test.read`](commands/project.md#window_testread-modifies-state): The tree of a window opened with window_test.open: what a person sees, by role and name. _Since 0.84.0._
+- [`window_test.set`](commands/project.md#window_testset-modifies-state): Give a value to a widget of a window opened with window_test.open. _Since 0.84.0._
+- [`window_test.type`](commands/project.md#window_testtype-modifies-state): Type a text into a field of a window opened with window_test.open. _Since 0.84.0._
 
 ### [publish](commands/publish.md)
 
@@ -949,6 +979,8 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`scene.remove_component`](commands/scene.md#sceneremove_component-modifies-state): Remove a component from an entity.
 - [`scene.save`](commands/scene.md#scenesave-modifies-state): Save the running world to a scene file (current scene path by default).
 - [`scene.set_component`](commands/scene.md#sceneset_component-modifies-state): Add a component to an entity (if missing) and set the given fields.
+- [`scene.set_components`](commands/scene.md#sceneset_components-modifies-state): Set fields of one component on several entities at once, all of them or none. _Since 0.84.0._
+- [`scene.set_element`](commands/scene.md#sceneset_element-modifies-state): Set one element of an array field of a component. _Since 0.84.0._
 - [`scene.set_parent`](commands/scene.md#sceneset_parent-modifies-state): Move an entity under another entity, or to the top level of the scene. _Since 0.2.0._
 - [`scene.spawn`](commands/scene.md#scenespawn-modifies-state): Create an entity from entity JSON, or instantiate a prefab at a position.
 - [`skin.auto_weights`](commands/scene.md#skinauto_weights-modifies-state): Write the skin's automatic weights out as explicit ones, to paint over with skin.set_weights. _Since 0.7.0._
@@ -1097,4 +1129,13 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`world.rebase`](commands/world.md#worldrebase-modifies-state): Move the floating origin now, shifting every entity so the camera is near (0, 0, 0) again. _Since 0.35.0._
 - [`world.split_cells`](commands/world.md#worldsplit_cells-modifies-state): Cut a scene into a streamed world: an index, one scene per cell and a persistent scene. _Since 0.35.0._
 - [`world.stream_status`](commands/world.md#worldstream_status): Read what the world streaming is doing: loads in flight, budget, cells loaded. _Since 0.35.0._
+
+### [xr](commands/xr.md)
+
+- [`xr.anchor`](commands/xr.md#xranchor-modifies-state): The game's anchors: list them, or create, save, load and remove one. _Since 0.82.0._
+- [`xr.info`](commands/xr.md#xrinfo): Whether a headset runtime (OpenXR) is installed, what it and the headset offer, and the game's session. _Since 0.82.0._
+- [`xr.recenter`](commands/xr.md#xrrecenter-modifies-state): Make where the player stands and looks the centre. _Since 0.82.0._
+- [`xr.simulate`](commands/xr.md#xrsimulate-modifies-state): A headset without a headset: put its head somewhere, walk it, change its state. _Since 0.82.0._
+- [`xr.start`](commands/xr.md#xrstart-modifies-state): Start a session with the machine's headset. _Since 0.82.0._
+- [`xr.stop`](commands/xr.md#xrstop-modifies-state): End the headset session (real or simulated). _Since 0.82.0._
 

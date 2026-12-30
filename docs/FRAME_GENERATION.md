@@ -113,7 +113,7 @@ resized window swapchain and the end of a pause.
 | `renderedFrames`, `generatedFrames` | since the controller started or was reset |
 | `reason` | why nothing runs, or why generation is paused; empty while active |
 
-The editor's Profiler window shows the same line. In a run with no window (a headless `perf.profile`, an automatic run) the block says
+The editor's Performance panel shows the same line. In a run with no window (a headless `perf.profile`, an automatic run) the block says
 `state: "off"` or `"refused"` and why, with zero frames; nothing is invented.
 
 `render.supports` has the rows `dlssFrameGen`, `fsrFrameGen` and `xessFrameGen` with their Direct3D 12 and Vulkan keys (XeSS: Direct3D 12
@@ -121,12 +121,12 @@ only); a row is false with the provider's reason while no provider is there or t
 
 ## In the editor and the menu kit
 
-- **Editor.** View > Graphics has a **Frame generation** group: the **Mode** combo (off, auto, dlss, fsr, xess; a mode whose
+- **Editor.** File > Graphics Settings... (the Graphics page of the Settings window) has a **Frame generation** group: the **Mode** combo (off, auto, dlss, fsr, xess; a mode whose
   `render.supports` row is false is greyed out and its reason is the tooltip), the **Minimum base fps** slider (greyed out while the
   mode is off) and Save / Revert of `render.frameGeneration` in `factoria.json`. Under them it says what the mode does here, advises
   a low-latency mode when generation is on and `render.latency` is off (for `dlss` it says that DLSS-G turns Reflex on itself), and
   shows the profiler's state of the editor ("Now, in the editor"). The editor's own viewport never generates, so that line reads off
-  or refused there; a run of the game is what generates ([the editor page](editor/EDITOR_PANELS_WORLD.md#graphics-settings-window)).
+  or refused there; a run of the game is what generates ([the editor page](editor/EDITOR_PANELS_WORLD.md#graphics-settings-page)).
 - **Menu kit.** The Graphics tab of the options page has a fourth page, **Frame generation** (opened from the low-latency page): a
   button per mode, the minimum base fps slider and a note with the unsupported modes and their reasons, the state the engine reports
   (refused, measuring, paused below the minimum, active) and the latency advice. The choice is applied with `render.frame_generation`,

@@ -11,7 +11,6 @@ namespace fa::xr {
 
 namespace {
 
-constexpr int kPalm = 0, kWrist = 1, kThumbTip = 5, kIndexProximal = 7, kIndexTip = 10;
 constexpr float kPinchClosed = 0.015f, kPinchOpen = 0.05f;  // metres between the two tips
 constexpr float kStraight = 0.85f, kFolded = 0.45f;         // a finger's end-to-end length over its bones' length
 
@@ -24,6 +23,8 @@ struct Gate {
 constexpr Gate kPinchGate{0.45f, 0.6f, 0.85f};  // the tips 3.4, 2.9 and 2 cm apart
 constexpr Gate kGrabGate{0.35f, 0.55f, 0.8f};
 constexpr float kTouchLeave = 0.45f, kTouchEnter = 0.6f;  // of the pinch
+// A hand whose system says when it presses: its trigger otherwise stays under the release of every control.
+constexpr float kBelowSystemPress = 0.39f;
 
 // The control a strength makes: 0 relaxed, and 0.5 (what presses an action) or more only while the gesture is held.
 float gated(const Gate& gate, float strength, bool& held) {
@@ -201,12 +202,18 @@ HandJoints make_hand(Hand side, const Pose& grip, Gesture gesture, float amount)
 void complete_hand(HandState& hand, Hand side, bool asControllers, HandGestures& gestures) {
     if (hand.source != HandSource::Hand || !asControllers) gestures = {};
     if (hand.source != HandSource::Hand) return;
+    const bool system = (hand.pinch & kPinchSystem) != 0, held = (hand.pinch & kPinchHeld) != 0;
     hand.controls = ControllerState{};
     if (asControllers) {
         const float pinch = pinch_strength(hand.joints, 1);
         hand.controls.trigger = gated(kPinchGate, pinch, gestures.pinching);
+        if (system) {
+            // The joints only say how near the pinch is, below what presses and what keeps a panel pressed.
+            gestures.pinching = false;
+            hand.controls.trigger = held ? 1.0f : kBelowSystemPress * unit(pinch);
+        }
         hand.controls.grip = gated(kGrabGate, grab_strength(hand.joints), gestures.grabbing);
-        gestures.touching = pinch >= (gestures.touching ? kTouchLeave : kTouchEnter);
+        gestures.touching = held || pinch >= (gestures.touching ? kTouchLeave : kTouchEnter);
         if (gestures.touching) hand.controls.buttons |= button_bit(Button::TriggerTouch);
     }
     if (!hand.grip.pose.positionValid && hand.joints.active) {

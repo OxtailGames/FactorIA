@@ -4,6 +4,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../src/widgets/canvas_core.h"
@@ -241,6 +242,70 @@ TEST_CASE("canvas: the index finds what a full search finds, looking at a part o
     std::vector<std::uint32_t> none;
     index.query({0, 0, 10, 10}, none);
     CHECK(none.empty());
+}
+
+TEST_CASE("canvas: the index is built again when what moved has left its groups large") {
+    std::vector<CanvasRect> rects;
+    std::uint32_t seed = 11;
+    const auto next = [&seed](std::uint32_t most) {
+        seed = seed * 1103515245u + 12345u;
+        return double((seed >> 8) % most);
+    };
+    for (int i = 0; i < 4000; ++i) rects.push_back({next(10000), next(10000), 1 + next(80), 1 + next(80)});
+    canvasui::BoxIndex index;
+    index.build(rects);
+    const auto moved_all = [&](std::uint32_t items) {  // each of the first `items` somewhere else
+        for (std::uint32_t i = 0; i < items; ++i) {
+            rects[i].x = next(10000);
+            rects[i].y = next(10000);
+            index.set(i, rects[i]);
+        }
+        index.refit();
+    };
+    const auto same_as_searched = [&] {
+        for (int k = 0; k < 20; ++k) {
+            const CanvasRect area{next(10000), next(10000), next(700), next(700)};
+            std::vector<std::uint32_t> found, all;
+            index.query(area, found);
+            for (std::uint32_t i = 0; i < rects.size(); ++i)
+                if (rects[i].overlaps(area)) all.push_back(i);
+            CHECK(found == all);
+            CHECK(index.looked() < 1000);
+        }
+    };
+    for (int round = 0; round < 3; ++round) {
+        moved_all(4000);
+        same_as_searched();
+    }
+}
+
+TEST_CASE("canvas: the index is built again when what moved has left its groups large") {
+    std::vector<CanvasRect> rects;
+    std::uint32_t seed = 11;
+    const auto next = [&seed](std::uint32_t most) {
+        seed = seed * 1103515245u + 12345u;
+        return double((seed >> 8) % most);
+    };
+    for (int i = 0; i < 4000; ++i) rects.push_back({next(10000), next(10000), 1 + next(80), 1 + next(80)});
+    canvasui::BoxIndex index;
+    index.build(rects);
+    for (int round = 0; round < 3; ++round) {
+        for (std::uint32_t i = 0; i < rects.size(); ++i) {  // each somewhere else
+            rects[i].x = next(10000);
+            rects[i].y = next(10000);
+            index.set(i, rects[i]);
+        }
+        index.refit();
+        for (int k = 0; k < 20; ++k) {
+            const CanvasRect area{next(10000), next(10000), next(700), next(700)};
+            std::vector<std::uint32_t> found, all;
+            index.query(area, found);
+            for (std::uint32_t i = 0; i < rects.size(); ++i)
+                if (rects[i].overlaps(area)) all.push_back(i);
+            CHECK(found == all);
+            CHECK(index.looked() < 1000);
+        }
+    }
 }
 
 TEST_CASE("canvas: what is off screen costs nothing, and a still canvas asks for no frame") {
@@ -538,7 +603,8 @@ TEST_CASE("canvas: a model that says which rects moved has only those read") {
     // A reader too far behind reads everything, and no more than that.
     for (int k = 0; k < 2; ++k)
         for (std::size_t i = 0; i < board.model.items.size(); ++i) board.model.moved(i);
-    CHECK(work() == unchanged + 5000);
+    // And the key that is selected now, compared in every build by a host that gives no revision.
+    CHECK(work() == unchanged + 5000 + 1);
 }
 
 TEST_CASE("canvas: a box that shrinks gives up what it no longer touches") {
@@ -652,4 +718,108 @@ TEST_CASE("canvas: a box over items that change says what it holds once, not at 
     CHECK(board.keys().empty());
     CHECK(board.last.changed);
     board.release(board.px(150, 90));
+}
+
+TEST_CASE("canvas: a picture and the squares behind it go under every shape") {
+    Board board(grid_model(1, 1));
+    int frames = 0;
+    board.props.underlay = [&](CanvasPainter& paint) {
+        ++frames;
+        paint.px_box({0.0f, 0.0f, 10.0f, 10.0f}, Color{1, 0, 0, 1});
+        paint.px_checker({5.0f, 6.0f, 100.0f, 50.0f}, 12.0f, Color{1, 1, 1, 1}, Color{0, 0, 0, 1});
+        paint.px_image({{5.0f, 6.0f, 100.0f, 50.0f}, 7u});
+        // nothing to show, nothing kept
+        paint.px_checker({0.0f, 0.0f, 0.0f, 10.0f}, 12.0f, {}, {});
+        paint.px_image({{0.0f, 0.0f, 10.0f, 10.0f}, 0u});
+    };
+    Stage& stage = board.start();
+    const std::shared_ptr<const Canvas> picture = stage.at("board").canvas;
+    REQUIRE(picture);
+    CHECK(frames > 0);
+    const Canvas* under = picture->below ? picture->below.get() : picture.get();
+    REQUIRE(under->checkers.size() == 1);
+    CHECK(under->checkers[0].rect.w == doctest::Approx(100.0f));
+    CHECK(under->checkers[0].cell == doctest::Approx(12.0f));
+    REQUIRE(under->images.size() == 1);
+    CHECK(under->images[0].view == 7u);
+    CHECK(under->images[0].rect.x == doctest::Approx(5.0f));
+}
+
+TEST_CASE("canvas: a tool is told the modifiers held before each movement of its press") {
+    struct Recorder final : CanvasTool {
+        std::vector<int> held;  // of each drag(): the bits holding() gave, -1 when it gave none
+        int last = -1;
+        bool press(CanvasPoint, std::uint8_t, int) override { return true; }
+        void holding(std::uint8_t modifiers) override { last = modifiers; }
+        void drag(CanvasPoint, bool, bool) override { held.push_back(std::exchange(last, -1)); }
+    } tool;
+    Board board(grid_model(1, 1));
+    board.props.tool = &tool;
+    board.start();
+    board.hold(board.px(200, 200), board.px(260, 220), mods::kShift);
+    REQUIRE(!tool.held.empty());
+    CHECK(tool.held.back() == int(mods::kShift));
+    board.release(board.px(260, 220));
+    for (int bits : tool.held) CHECK(bits >= 0);
+}
+
+TEST_CASE("canvas: a tool that waits to be confirmed is given Enter from under the pointer") {
+    struct Path final : CanvasTool {
+        bool open = false;
+        int enters = 0;
+        bool press(CanvasPoint, std::uint8_t, int) override { return true; }
+        void drag(CanvasPoint, bool, bool) override {}
+        bool wants_confirm() const override { return open; }
+        bool key(const FieldInput& in) override {
+            if (in.kind != FieldInput::Kind::Key || in.key != UiKey::Enter) return false;
+            ++enters;
+            return true;
+        }
+    } tool;
+    Board board(grid_model(1, 1));
+    board.props.tool = &tool;
+    board.start();
+    // as in the editor's window: a press gives the canvas no keyboard
+    InputSettings settings = board.stage->ui.input_settings();
+    settings.pressTakesKeyboard = false;
+    board.stage->ui.set_input_settings(settings);
+    board.click(board.px(200, 200));
+    board.stage->press(UiKey::Enter);
+    CHECK(tool.enters == 0);
+    tool.open = true;
+    board.stage->ui.invalidate();
+    board.stage->frame();
+    board.stage->press(UiKey::Enter);
+    CHECK(tool.enters == 1);
+}
+
+TEST_CASE("canvas: one that lets the wheel pass keeps only the wheel with the command key") {
+    Board board(grid_model(3, 3));
+    board.props.wheelPasses = true;
+    Stage& s = board.start();
+    const Vec2 at = board.px(100, 80);
+    board.feed(InputEvent::move(at.x, at.y));
+    board.feed(InputEvent::wheel(at.x, at.y, 0, -1));
+    board.feed(InputEvent::wheel(at.x, at.y, 30, 20, true));
+    s.frame();
+    CHECK(board.view.zoomX == 1.0);
+    CHECK(board.view.x == 0.0);
+    CHECK(board.view.y == 0.0);
+    board.feed(InputEvent::wheel(at.x, at.y, 0, -1, false, 0.0, s.mod()));
+    s.frame();
+    CHECK(board.view.zoomX == doctest::Approx(1.15));
+}
+
+TEST_CASE("canvas: one that does not take the wheel leaves what is seen to whoever holds it") {
+    Board board(grid_model(3, 3));
+    board.props.takesWheel = false;
+    Stage& s = board.start();
+    const Vec2 at = board.px(100, 80);
+    board.feed(InputEvent::move(at.x, at.y));
+    board.feed(InputEvent::wheel(at.x, at.y, 0, -1));
+    board.feed(InputEvent::wheel(at.x, at.y, 30, 20, true));
+    s.frame();
+    CHECK(board.view.zoomX == 1.0);
+    CHECK(board.view.x == 0.0);
+    CHECK(board.view.y == 0.0);
 }

@@ -3,6 +3,12 @@ fa_add_module(physics
     PRIVATE_DEPS fa_ext_box2d)
 # src/b2_image.cpp reads Box2D's world through its internal headers (snapshot prototype).
 target_include_directories(fa_physics PRIVATE ${FA_ROOT}/external/box2d/src)
+# Box2D's own headers read as C, with the standard Box2D is built with and without our warnings.
+if(MSVC)
+    set_source_files_properties(src/b2_joint_sizes.c PROPERTIES COMPILE_OPTIONS "/std:c17;/w")
+else()
+    set_source_files_properties(src/b2_joint_sizes.c PROPERTIES COMPILE_OPTIONS "-w")
+endif()
 fa_add_tests(physics)
 # The cross-platform replay hash on its own, so CI prints it: `ctest -R physics_determinism -V` (test_determinism.cpp).
 if(TARGET fa_test_physics)

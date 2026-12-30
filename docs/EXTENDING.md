@@ -9,6 +9,7 @@ The examples use the APIs of this build and were checked against it. The referen
 | You want to add | Put it in | It becomes |
 |---|---|---|
 | A tool for one game | `tools/<name>.js` in the game project | command `project.<name>`, MCP tool `project_<name>` |
+| The editor's own handling of one game (an Inspector control, a menu action) | `tools/inspector/<name>.js`, `tools/actions/<name>.js` ([EXTENDING_EDITOR.md](EXTENDING_EDITOR.md)) | a drawer in the Inspector, a menu entry |
 | Native code for one game (an SDK, a platform service) | a native plugin: `factoria call project.new_plugin` (section G) | `plugins.<name>.<function>()` in scripts, commands `<name>.<verb>` |
 | A command for the running game | C++ `CommandRegistry::add`, in `engine/runtime/src/` | MCP tool, `factoria call`, editor command, `fa.call` |
 | A command for project tooling | C++ `CommandRegistry::add`, in `tools/common/src/` | the same surfaces |
@@ -19,6 +20,9 @@ The examples use the APIs of this build and were checked against it. The referen
 Every capability is registered once as a command. The same registry feeds MCP, the built-in agent, the CLI, the editor console and scripts. Do not add a one-off CLI flag for a capability that tools or AIs should use.
 
 ## A. Project tools (`tools/*.js`)
+
+The files under `tools/windows/` are not command tools: each one is a window of the editor made by the project
+([Windows of the project](PROJECT_WINDOWS.md), `factoria docs project-windows`).
 
 A project tool is a JavaScript module in the game's `tools/` folder. The file name is the tool name, so `tools/spawn_wave.js` becomes `project.spawn_wave` (CLI and `fa.call`) and MCP tool `project_spawn_wave`. This is the contract in `docs/SCRIPTING.md`.
 
@@ -43,7 +47,7 @@ export default {
 };
 ```
 
-- **Schema keywords** the validator checks: `type`, `properties`, `required`, `additionalProperties`, `default`, `enum`, `const`, `minimum`, `maximum`, `minLength`, `pattern`, `items`, `anyOf`, `oneOf`. Invalid arguments are refused before `run` is called. The error names the field and gives a hint, such as the allowed values.
+- **Schema keywords** the validator checks: `type`, `properties`, `required`, `additionalProperties`, `default`, `enum`, `const`, `minimum`, `maximum`, `multipleOf`, `minLength`, `maxLength`, `pattern`, `items`, `minItems`, `maxItems`, `anyOf`, `oneOf`. Invalid arguments are refused before `run` is called. The error names the field and gives a hint, such as the allowed values.
 - **Closed by default.** A key that `input` (or a nested object with `properties`) does not declare is an error, not an ignored extra: `invalid_arguments`, `/crates: unknown property 'crates'`, with a "did you mean" and the accepted keys in the hint. So declare every key `run` reads, with a `description`. A tool without `input`, or with `properties: {}`, takes no arguments. If the keys really are open-ended (a free-form map), say so: `additionalProperties: true` on that object accepts any key, and `additionalProperties: { type: "number" }` accepts any key whose value matches the schema. A project from before 0.13.0 whose tools or scripts pass extra keys now gets this error: add the missing properties to `input` (or drop the key from the call).
 - **Capabilities.** `capabilities` is an optional array of names saying what the tool can do outside the engine's memory: `read`, `state` (changes the running game in memory), `writeProject`, `writeAnywhere`, `network`, `process`, `spend`, `publish` (docs/design/ARCHITECTURE_COMMANDS.md, "Commands", "Capabilities"; repository only, not in the binary). A caller that was not granted all of them (a game script gets `read` and `state`) is refused with `capability_denied`. Without the key the set follows `readOnly`: `["read"]` when it is true, `["read", "state", "writeProject"]` otherwise, so a tool that only changes the world in memory should declare `["read", "state"]` and one that talks to a server `["read", "network"]`. A tool with `capabilities` also gets `readOnly: true` only when the set is exactly `["read"]`. A tool that declares more than `["read", "state"]` (or nothing, without `readOnly: true`) is evaluated only in a project the user trusted (see G.5, "Project trust"): in any other project its file is not run and the tool is listed as skipped. A name that does not exist (`"writeProjct"`) is a script error with the file, the position in the array and a "did you mean"; the tool is not registered until it is fixed.
 - **Hot reload.** Saving the file reloads the tool. MCP clients receive `notifications/tools/list_changed`.
@@ -52,6 +56,8 @@ export default {
   - Any other exception is a script bug. The caller gets code `failed`, the message with `file:line`, and the error is also recorded as a script error.
   - Arguments that break the `input` schema are refused before `run` is called, with a message that names the field.
 - **Calling.** MCP: `project_<name>`. CLI: `factoria call project.<name> '<json>'`. Scripts: `fa.call("project.<name>", {...})`.
+- **In the editor** every tool has a panel with a form made from `input`, with nothing to write ([Windows of the project](PROJECT_WINDOWS.md), "A panel for every tool").
+- **Progress.** A long tool says how far it is with `fa.progress("120 of 400 scenes")`: `factoria call` prints it to stderr, MCP sends it to a client that asked for progress, and the tool's panel lists the last ones with the result.
 
 ### A.1 Level generator: writes a scene file
 

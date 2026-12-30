@@ -57,6 +57,7 @@
 #include "renderer_dof.h"
 #include "renderer_fog.h"
 #include "renderer_underwater.h"
+#include "renderer_see_through.h"
 #include "renderer_volumetric.h"
 #include "renderer_subsurface.h"
 #include "renderer_custom_post.h"
@@ -122,6 +123,17 @@ inline bool is_counting_view(DebugView v) {
 }
 // The highest count of their RGBA8 image (a GPU that cannot blend half floats): one count = 8/255, so 31 counts = 248/255.
 constexpr int kDebugViewByteCap = 31;
+
+// The cameras of a frame drawn for two eyes. Not inside Impl: Clang with libstdc++ finds no default constructor for a nested
+// type with member initializers, and optional::emplace() needs it.
+struct StereoFrame {
+    CameraInfo head;                 // as build_camera made it
+    CameraInfo cull;                 // one frustum that holds both eyes: the gather and the shadows use it
+    std::array<CameraInfo, 2> eyes;  // eyes[0] is also the camera whose bloom and colour filter the frame gets
+    // Both eyes in one pass (decided by the first eye's job): its main pass draws them side by side into stereoWide, and
+    // each eye's job takes its half from there before its own effects, which so never read across the middle.
+    bool onePass = false;
+};
 
 // Renderer::Impl
 // ---------------------------------------------------------------------------
@@ -751,6 +763,10 @@ struct Renderer::Impl {
 
     DebugDraw debug;
     RenderStats stats;
+    // What the last frame left to do (Renderer::still_work): filled while it is planned. The two counts beside it are the
+    // denoiser's and the custom history's passes when it started, so still_work() sees whether it declared any.
+    render::StillWork stillWork;
+    std::uint64_t stillDenoiserPasses = 0, stillCustomPasses = 0;
     // The custom materials already counted in stats.materials this frame (a material drawn by two cameras or two passes
     // counts once).
     std::vector<const MaterialAsset*> materialsCounted;
@@ -1184,19 +1200,20 @@ struct Renderer::Impl {
     // What set_stereo asked for. While set, the images of the game target are one eye's size times the render scale;
     // targetW / targetH stay the window's design size (queries, input and the screen-space items are the window's).
     std::optional<render::StereoView> stereoView;
-    struct StereoFrame {
-        CameraInfo head;                 // as build_camera made it
-        CameraInfo cull;                 // one frustum that holds both eyes: the gather and the shadows use it
-        std::array<CameraInfo, 2> eyes;  // eyes[0] is also the camera whose bloom and colour filter the frame gets
-        // Both eyes in one pass (decided by the first eye's job): its main pass draws them side by side into stereoWide, and
-        // each eye's job takes its half from there before its own effects, which so never read across the middle.
-        bool onePass = false;
-    };
     std::optional<StereoFrame> stereoFrame;  // this frame's, while it draws two eyes
     std::array<Target, 2> eyeImage;          // what each eye shows, display values
     Target stereoWide;  // one pass: the scene of both eyes side by side, as the game target but twice as wide
     static constexpr int kStereoWideIdleFrames = 60;  // two-eye frames without one pass before stereoWide is freed
     int stereoWideIdle = 0;
+    // One pass draws every mesh once over each half of the wide image (two draws with a viewport each) instead of one draw of
+    // twice the instances cut at the middle by a clip distance. Direct3D 11's software device left out parts of the right eye's
+    // large triangles with the clip distance (docs/design/XR.md); a test sets it on any backend.
+    int eyesByHalf = -1;  // -1 = as the backend says
+    bool eyes_by_half() const {
+        if (eyesByHalf >= 0) return eyesByHalf != 0;
+        const gpu::Backend b = gpu.device().info().backend;
+        return b == gpu::Backend::D3d11 || b == gpu::Backend::D3d12;
+    }
     // This frame draws both eyes in one pass. A build without XR folds it to false and drops what only one pass reaches.
     bool one_pass_frame() const { return player_features().has(Feature::XR) && stereoFrame && stereoFrame->onePass; }
     bool warnedStereoPerEye = false;  // one note: a material that one pass draws once per eye
@@ -1246,6 +1263,12 @@ struct Renderer::Impl {
     void hud_picture(DrawContext& ctx, const Target& into);  // the items alone, over transparent, filling `into`
     // The screen-space items of `hud` as a layer on the panel. False: they stay in the eyes, panelWhy says why.
     bool plan_panel_layer(DrawContext& hud, const HudFacts& facts, const std::vector<ResourceId>& reads);
+    // panelImage at the size the panel's flat picture has; false when it cannot be made.
+    bool make_panel_image(const HudFacts& facts);
+    // Declares the passes that add the panel the eyes show to their depth (eyeDepth): `toClip` takes the panel's
+    // picture, -1..1, into each eye's clip space.
+    void plan_panel_depth(DrawContext& hud, const HudFacts& facts, const std::array<Mat4, 2>& toClip,
+                          const std::vector<ResourceId>& reads);
     bool eyesDrawn = false;        // eyeImage holds pictures
     std::uint64_t eyesSerial = 0;  // grows with each frame drawn in two eyes (RendererDeviceAccess)
     bool mirrorActive = false;     // the finished picture of the frame is mirrorImage
@@ -1274,9 +1297,32 @@ struct Renderer::Impl {
     bool make_stereo_images(int mirrorW, int mirrorH);
     void free_stereo_images();
     // `decode`: `dst` is an sRGB format, which encodes what it is given; `premultiplied` (with it): `src` holds display
-    // values premultiplied by its alpha, and `dst` gets them premultiplied in linear light.
+    // values premultiplied by its alpha, and `dst` gets them premultiplied in linear light. `texelForTexel`: the two have
+    // one size, and each texel is copied unfiltered.
     void blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label, bool decode = false,
-                   bool premultiplied = false);
+                   bool premultiplied = false, bool texelForTexel = false);
+
+    // ---- Seeing the real world (renderer_see_through.cpp; design/XR.md, "Seeing through") ----
+    SeeThroughFx seeThroughFx;
+    bool see_through() const { return player_features().has(Feature::XR) && stereoView && stereoView->seeThrough.on; }
+    // How much of the room's light (SeeThrough::light) lights what eye `eye` draws; 0 for every other camera.
+    float room_light_weight(int eye) const {
+        if (eye < 0 || !see_through() || !stereoView->seeThrough.background) return 0.0f;
+        return std::clamp(stereoView->seeThrough.lightWeight, 0.0f, 1.0f);
+    }
+    // The room's light over the scene's: its ambient colour, and its main direction, colour and strength in the sun of
+    // `lights` (the shadow caster, else the brightest directional light, else one of its own). `shadowDir` follows the
+    // sun where it is the one that casts the shadows.
+    Color room_ambient(const Color& scene, float weight, bool linear) const;
+    void room_sun(std::vector<LightData>& lights, Vec3& shadowDir, float weight, bool linear) const;
+    // The RealSurfaces among `items`, drawn for `cam` into the pass that is open.
+    void see_through_surfaces(World& world, const std::vector<MeshItem>& items, const SeeThroughShadows& shadows,
+                              const TargetFormat& format, const CameraInfo& cam);
+    // Keeps the alpha of eye `eye`'s scene, which the effects after the main pass do not.
+    void see_through_cover(int eye);
+    // Real things nearer than what an eye drew hide it, where their depth is measured (SeeThrough::depth).
+    void see_through_unpack();  // a headset's own depth image into what see_through_depth reads; outside any pass
+    void see_through_depth(const TargetFormat& format, int eye, const CameraInfo& cam);
     // The screen-space items of `ctx` over `into`, in a pass of their own: flat, or on the plane `panel` (clip space from
     // the panel's own plane), which has no clip rectangles.
     // `clear`: over a transparent picture instead of what `into` holds.

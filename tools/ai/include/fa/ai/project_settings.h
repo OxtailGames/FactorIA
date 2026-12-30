@@ -144,7 +144,7 @@ struct ProjectSettingsFile {
 ProjectSettingsFile read_project_settings_file(std::string_view projectDir);
 
 // Checks a project's file against the user's config: no key that is not allowed in a project file (the error names the JSON
-// pointer, says the key belongs in ~/.factoria/ai.json and where in the AI settings), no unknown role, provider, server,
+// pointer, says the key belongs in ~/.factoria/ai.json and where in Settings), no unknown role, provider, server,
 // extension or asset kind ("did you mean"), the types and ranges of the schema. `source` names the file in the messages.
 Result<void> validate_project_settings(const Json& file, const AiConfig& user, std::string_view source);
 
@@ -158,11 +158,15 @@ Json project_overrides_from(const AiConfig& wanted, const AiConfig& inherited);
 // replacement with retry (fa::fs).
 // `recordTrust` false (the default): the new file is NOT accepted: it applies only after accept_project_settings, like any file
 // the user did not review. True records the acceptance of exactly what was written, so the edit applies at once: pass it ONLY
-// from code that saves what the user just chose on this computer (the editor's AI settings window). NO COMMAND OR TOOL MAY PASS
+// from code that saves what the user just chose on this computer (the editor's AI pages of Settings). NO COMMAND OR TOOL MAY PASS
 // TRUE: a command that wrote and applied a file in one step would let an AI grant itself settings the user never accepted.
+// `expectedHash` (not null) is ProjectSettingsFile::hash of the file the caller's draft was made from ("" = there was none).
+// The file is read again under the lock of the write, and one that says something else now is left alone: `*changed` is set
+// and the error says so.
 Result<void> save_project_settings(std::string_view projectDir, const Json& overrides,
                                    std::string_view aiConfigPath = {}, const EnvLookup& env = system_env(),
-                                   bool recordTrust = false);
+                                   bool recordTrust = false, const std::string* expectedHash = nullptr,
+                                   bool* changed = nullptr);
 // Removes one override from the project's file ("/roles/artist/enabled", or a whole branch: "/roles/artist", "/limits",
 // "/roles"), so the value goes back to the user's. Resetting a role's or asset route's provider also resets its model, effort
 // and voice (they belong to that provider). Not a save of new content: when the file was not accepted before, it stays not

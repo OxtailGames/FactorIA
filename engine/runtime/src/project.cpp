@@ -787,15 +787,19 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
 
     if (auto it = j.find("xr"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/xr", "an object like {\"start\": \"auto\"}", *it);
-        const std::vector<std::string> keys = {"start",    "pauseUnfocused", "handsAsControllers", "eyeGaze",
-                                               "stereo",   "msaa",           "renderScale",        "refreshRate",
-                                               "cpuLevel", "gpuLevel",       "foveation",          "depthLayer"};
+        const std::vector<std::string> keys = {"start",     "pauseUnfocused", "handsAsControllers",
+                                               "eyeGaze",   "stereo",         "room",
+                                               "anchors",   "depth",          "light",
+                                               "msaa",      "renderScale",    "refreshRate",
+                                               "cpuLevel",  "gpuLevel",       "foveation",
+                                               "depthLayer"};
         for (auto e = it->begin(); e != it->end(); ++e)
             if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
                 return make_error(at("/xr/" + e.key()) + ": there is no setting '" + e.key() + "'",
                                   did_you_mean(e.key(), keys) +
-                                      " It takes start, pauseUnfocused, handsAsControllers, eyeGaze, stereo, msaa, "
-                                      "renderScale, refreshRate, cpuLevel, gpuLevel, foveation and depthLayer.");
+                                      " It takes start, pauseUnfocused, handsAsControllers, eyeGaze, stereo, room, "
+                                      "anchors, depth, light, msaa, renderScale, refreshRate, cpuLevel, gpuLevel, "
+                                      "foveation and depthLayer.");
         if (auto st = it->find("start"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"off", "auto", "required"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
@@ -809,6 +813,10 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         FA_TRY(read_bool(*it, "pauseUnfocused", "/xr", s.xr.pauseUnfocused));
         FA_TRY(read_bool(*it, "handsAsControllers", "/xr", s.xr.handsAsControllers));
         FA_TRY(read_bool(*it, "eyeGaze", "/xr", s.xr.eyeGaze));
+        FA_TRY(read_bool(*it, "room", "/xr", s.xr.room));
+        FA_TRY(read_bool(*it, "anchors", "/xr", s.xr.anchors));
+        FA_TRY(read_bool(*it, "depth", "/xr", s.xr.depth));
+        FA_TRY(read_bool(*it, "light", "/xr", s.xr.light));
         if (auto st = it->find("stereo"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"auto", "onePass", "twoPass"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
@@ -1372,6 +1380,22 @@ constexpr const char* kSchemaText =
           "type": "boolean",
           "description": "Default false. Follow where the eyes look, on a headset that can. Stores and Android ask the player for this permission and the game for a reason, so only a game that uses the gaze sets it. The gaze is personal data: recordings do not keep it."
         },
+        "room": {
+          "type": "boolean",
+          "description": "Default false. The game uses the player's room (the RealRoom component): a headset is asked for its planes and a browser for plane and mesh detection, and the system may ask the player. The room stays on the device."
+        },
+        "anchors": {
+          "type": "boolean",
+          "description": "Default false. The game keeps anchors (game.xr.anchors): a headset or browser is asked for them, and the system may ask the player. Without it only xr.simulate keeps anchors."
+        },
+        "depth": {
+          "type": "boolean",
+          "description": "Default false. Real things hide virtual ones in mixed reality (XROrigin.realOcclusion): a headset or browser is asked for the depth of the surroundings, and the system may ask the player. The depth stays on the device. Without it only xr.simulate measures any."
+        },
+        "light": {
+          "type": "boolean",
+          "description": "Default false. The light of the player's room lights the scene in mixed reality (XROrigin.lightEstimation): a browser is asked for its estimate. Without it only xr.simulate gives one."
+        },
         "stereo": {
           "type": "string",
           "enum": ["auto", "onePass", "twoPass"],
@@ -1414,6 +1438,41 @@ constexpr const char* kSchemaText =
         }
       },
       "additionalProperties": false
+    },
+)JSON"
+    R"JSON(    "editor": {
+      "type": "object",
+      "description": "Settings of the editor that travel with the project. An exported game does not read them.",
+      "additionalProperties": false,
+      "properties": {
+        "chosenExtensions": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Which file of tools/ answers what two of them have, by the file's name without .js; with no entry the first by name is used. The editor writes it when a \"Use <name>\" button is pressed. docs/EXTENDING_EDITOR.md.",
+          "properties": {
+            "inspector": {
+              "type": "object",
+              "additionalProperties": {"type": "string"},
+              "description": "From a text of `for` (a component, a field, a script, a property) to a file of tools/inspector, such as {\"scripts/enemy.js#patrol\": \"route\"}."
+            },
+            "actions": {
+              "type": "object",
+              "additionalProperties": {"type": "string"},
+              "description": "From a title to a file of tools/actions, such as {\"Polish\": \"polish\"}."
+            },
+            "scene": {
+              "type": "object",
+              "additionalProperties": {"type": "string"},
+              "description": "From a title to a file of tools/scene, such as {\"Reach\": \"reach\"}."
+            },
+            "editors": {
+              "type": "object",
+              "additionalProperties": {"type": "string"},
+              "description": "From an ending to a file of tools/editors, such as {\".recipe.json\": \"recipes\"}."
+            }
+          }
+        }
+      }
     },
     "ui": {
       "type": "object",
@@ -2108,7 +2167,7 @@ constexpr const char* kSchemaText =
     },
     "icon": {
       "type": "string",
-      "description": "Game icon: the project-relative path of a square PNG or JPG image, e.g. \"assets/icon.png\" (forward slashes, inside the project folder). 1024x1024 recommended; it should be at least 512x512 (smaller or non-square images give a warning, a non-square one is centered on a transparent square). Every export generates what its platform needs from this one image: the .icns of a macOS app, the exe icon on Windows, the launcher icons of Android, the App Store icon of iOS, the PNG of a Linux build. Each platform can use another image through export.<platform>.icon. No icon at all means the platform's default icon plus a warning on export. On Windows and Linux the same image is also the icon of the game window at run time. Edited by the editor's Platform settings window."
+      "description": "Game icon: the project-relative path of a square PNG or JPG image, e.g. \"assets/icon.png\" (forward slashes, inside the project folder). 1024x1024 recommended; it should be at least 512x512 (smaller or non-square images give a warning, a non-square one is centered on a transparent square). Every export generates what its platform needs from this one image: the .icns of a macOS app, the exe icon on Windows, the launcher icons of Android, the App Store icon of iOS, the PNG of a Linux build. Each platform can use another image through export.<platform>.icon. No icon at all means the platform's default icon plus a warning on export. On Windows and Linux the same image is also the icon of the game window at run time. Edited in the editor's Settings window."
     },
     "plugins": {
       "type": "object",
@@ -3135,7 +3194,7 @@ constexpr const char* kSchemaText =
     "export": {
       "type": "object",
 )JSON"
-    R"JSON(      "description": "Per-platform export settings, committed with the game. Every field is optional and defaults are applied; a field equal to its default is best left out. Unknown keys inside a platform object only give a warning (with a \"did you mean\"). Edited by the editor's Platform settings window; machine-specific settings (Android SDK and JDK folders, keystore passwords) are never stored here but in ~/.factoria/export.json. See docs/EXPORTING.md, \"Platform settings\".",
+    R"JSON(      "description": "Per-platform export settings, committed with the game. Every field is optional and defaults are applied; a field equal to its default is best left out. Unknown keys inside a platform object only give a warning (with a \"did you mean\"). Edited in the editor's Settings window; machine-specific settings (Android SDK and JDK folders, keystore passwords) are never stored here but in ~/.factoria/export.json. See docs/EXPORTING.md, \"Platform settings\".",
       "properties": {
         "scriptBytecode": {
           "type": "boolean",
@@ -3311,7 +3370,7 @@ constexpr const char* kSchemaText =
                 "mode": {
                   "type": "string",
                   "enum": ["vr", "ar"],
-                  "description": "\"vr\" (the default): an immersive-vr session. \"ar\": an immersive-ar session. The background is not see-through yet: the game still covers it."
+                  "description": "\"vr\" (the default): an immersive-vr session. \"ar\": an immersive-ar session, where XROrigin.background \"passthrough\" shows the player's surroundings (docs/XR_MIXED_REALITY.md)."
                 },
                 "button": {
                   "type": "object",
@@ -3657,6 +3716,33 @@ constexpr const char* kSchemaText =
                   }
                 }
               }
+            }
+          }
+        },
+        "visionos": {
+          "type": "object",
+          "description": "Apple Vision Pro export (factoria export --platform visionos), edited here in factoria.json. The export also takes export.ios's iconBackground, teamId, buildNumber, usesNonExemptEncryption and privacy. See docs/EXPORTING.md, \"Apple Vision Pro\".",
+          "properties": {
+            "immersion": {
+              "type": "string",
+              "enum": ["full", "mixed"],
+              "default": "full",
+              "description": "Immersion style of a game for the headset (xr.start not \"off\"). full: the game is all the player sees. mixed: the real room shows where the game draws no opaque surface and no screen UI; with xr.depthLayer \"off\" the picture covers the whole view and the room is never seen."
+            },
+            "handsPurpose": {
+              "type": "string",
+              "minLength": 1,
+              "description": "What the system's sheet says when it asks the player for their hands (NSHandsTrackingUsageDescription); without it, a sentence in English. Used when the game reads hands: xr.handsAsControllers, a XRHand or game.xr.hand."
+            },
+            "roomPurpose": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The same for the room (NSWorldSensingUsageDescription): asked with xr.room, xr.anchors or xr.light."
+            },
+            "controllersPurpose": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The same for spatial controllers (NSAccessoryTrackingUsageDescription): asked once one is connected."
             }
           }
         }

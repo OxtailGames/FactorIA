@@ -20,6 +20,7 @@
 #include "fa/script/module_path.h"
 #include "fa/tooling/project_trust.h"
 #include "js_scan.h"
+#include "json_scan.h"
 #include "project_refs.h"
 #include "util.h"
 
@@ -32,22 +33,10 @@ namespace {
 constexpr std::uintmax_t kMaxJsonBytes = 32u << 20;
 constexpr std::uintmax_t kMaxDomBytes =
     4u << 20;  // a JSON document over this is scanned as text: no document tree for a data dump
-constexpr std::size_t kMaxEdgesPerFile = 20000;
-constexpr int kMaxJsonDepth = 128;
+using tooling_detail::kMaxJsonDepth;
+using tooling_detail::pointer_escape;
+using tooling_detail::scan_json_text;
 constexpr std::size_t kMaxListed = 200;
-
-std::string pointer_escape(const std::string& key) {
-    std::string out;
-    for (char c : key) {
-        if (c == '~')
-            out += "~0";
-        else if (c == '/')
-            out += "~1";
-        else
-            out += c;
-    }
-    return out;
-}
 
 bool is_under(const std::string& path, const std::string& folder) {
     return path == folder ||
@@ -127,65 +116,13 @@ std::string mtl_texture_name(std::string_view line) {
     return name;
 }
 
-// A JSON text read as tokens, no document tree: every string with its JSON pointer, keys included (`isKey`). Nesting deeper than
-// kMaxJsonDepth ends the scan. Not a validator: it reads what a valid document says and skips what it cannot make sense of.
-template <class F>
-void scan_json_text(const std::string& t, const std::atomic<bool>* cancel, F&& on) {
-    struct Frame {
-        bool array = false;
-        int index = 0;
-        std::string key;
-    };
-    std::vector<Frame> stack;
-    auto pointer = [&] {
-        std::string p;
-        for (const Frame& f : stack) p += "/" + (f.array ? std::to_string(f.index) : pointer_escape(f.key));
-        return p;
-    };
-    for (std::size_t i = 0; i < t.size(); ++i) {
-        if ((i & 0xFFFFF) == 0 && cancel && cancel->load()) return;
-        const char c = t[i];
-        if (c == '{' || c == '[') {
-            if (int(stack.size()) >= kMaxJsonDepth) return;
-            Frame f;
-            f.array = c == '[';
-            stack.push_back(std::move(f));
-            // An object's first string is a key; a key is set when it is read.
-            if (c == '{') stack.back().key.clear();
-        } else if (c == '}' || c == ']') {
-            if (!stack.empty()) stack.pop_back();
-        } else if (c == ',') {
-            if (!stack.empty() && stack.back().array) ++stack.back().index;
-        } else if (c == '"') {
-            std::size_t j = i + 1;
-            bool escaped = false;
-            while (j < t.size() && t[j] != '"') j += t[j] == '\\' ? (escaped = true, 2) : 1;
-            if (j >= t.size()) return;  // unterminated
-            std::string value = t.substr(i + 1, j - i - 1);
-            if (escaped) {
-                auto parsed = Json::parse(t.substr(i, j - i + 1), nullptr, false);
-                if (!parsed.is_string()) {
-                    i = j;
-                    continue;
-                }
-                value = parsed.get<std::string>();
-            }
-            std::size_t k = j + 1;
-            while (k < t.size() && (t[k] == ' ' || t[k] == '\t' || t[k] == '\r' || t[k] == '\n')) ++k;
-            const bool isKey = k < t.size() && t[k] == ':' && !stack.empty() && !stack.back().array;
-            if (isKey) stack.back().key = value;
-            if (!on(value, isKey, pointer)) return;
-            i = j;
-        }
-    }
-}
-
 struct Builder {
     const std::atomic<bool>* cancel = nullptr;
     bool cancelled() const { return cancel && cancel->load(); }
     std::string dir;
     ProjectGraph g;
     std::set<std::string> fileSet;
+    std::size_t maxEdges = kMaxGraphEdgesPerFile;             // of one file
     std::map<std::string, std::vector<std::string>> byLower;  // lower-case path -> the files that have it
 
     // `written` -> the project file it names: exact match, else the only file that matches ignoring case.
@@ -204,7 +141,11 @@ struct Builder {
     }
 
     void add(GraphEdge e, std::size_t& perFile) {
-        if (perFile >= kMaxEdgesPerFile) return;
+        if (perFile >= maxEdges) {  // the first reference that does not fit marks the file, and the walks stop there
+            if (g.cut.empty()) g.cut = e.from;
+            perFile = maxEdges + 1;
+            return;
+        }
         ++perFile;
         g.edges.push_back(std::move(e));
     }
@@ -224,7 +165,7 @@ struct Builder {
         e.line = line;
         e.weak = weak;
         e.relative = relative;
-        if (relative) e.spec = spec;
+        e.spec = spec;
         if (resolve(written, to, caseOnly)) {
             if (to == from) return false;
             e.to = to;
@@ -271,7 +212,7 @@ struct Builder {
     // Every string of a document that names a project file (and, with `keys`, every key too).
     void walk_strings(const std::string& from, const Json& j, const std::string& pointer, const std::string& kind,
                       bool weak, bool keys, const std::set<std::string>& done, int depth, std::size_t& perFile) {
-        if (depth > kMaxJsonDepth || perFile >= kMaxEdgesPerFile) return;
+        if (depth > kMaxJsonDepth || perFile > maxEdges) return;
         if (j.is_string()) {
             const std::string& s = j.get_ref<const std::string&>();
             if (s.size() >= 3 && s.size() <= 512 && s.find('.') != std::string::npos && !done.count(pointer))
@@ -417,14 +358,15 @@ struct Builder {
             const bool manifest = rel == assets::kManifestFile;
             std::string kind = rel == kProjectFileName ? "project" : manifest ? "manifest" : json_kind(lower);
             if (ends_with(lower, ".scene.json") || ends_with(lower, ".prefab.json")) kind = "string";
-            scan_json_text(*text, cancel, [&](const std::string& s, bool isKey, const auto& pointer) {
-                if (perFile >= kMaxEdgesPerFile) return false;
-                if (isKey ? !(manifest && s.find('.') != std::string::npos)
-                          : !(s.size() >= 3 && s.size() <= 512 && s.find('.') != std::string::npos))
-                    return true;
-                reference(rel, s, kind, pointer(), 0, manifest, false, perFile);
-                return true;
-            });
+            scan_json_text(*text, cancel,
+                           [&](const std::string& s, bool isKey, const auto& pointer, std::size_t, std::size_t) {
+                               if (perFile > maxEdges) return false;
+                               if (isKey ? !(manifest && s.find('.') != std::string::npos)
+                                         : !(s.size() >= 3 && s.size() <= 512 && s.find('.') != std::string::npos))
+                                   return true;
+                               reference(rel, s, kind, pointer(), 0, manifest, false, perFile);
+                               return true;
+                           });
             return;
         }
         auto parsed = parse_json(*text, rel);
@@ -592,7 +534,7 @@ struct Builder {
         const std::string folder = fs::parent(rel);
         int lineNo = 0;
         std::size_t at = 0;
-        while (at < text->size() && perFile < kMaxEdgesPerFile) {
+        while (at < text->size() && perFile <= maxEdges) {
             ++lineNo;
             if ((lineNo & 0xFFFF) == 0 && cancelled()) return;
             std::size_t end = text->find('\n', at);
@@ -691,43 +633,26 @@ struct Builder {
         const tooling_detail::Masked m = tooling_detail::mask_source(*text);
         const std::string& code = m.code;
         const std::string parentDir = fs::parent(rel);
-        for (std::size_t i = 0; i < code.size() && perFile < kMaxEdgesPerFile; ++i) {
-            const char q = code[i];
-            if (q != '"' && q != '\'' && q != '`') continue;
-            std::size_t j = i + 1;
-            bool plain = true;
-            while (j < code.size() && code[j] != q) {
-                if (code[j] == '\\') {
-                    plain = false;
-                    ++j;
-                } else if (code[j] == '\n' && q != '`') {
-                    break;
-                } else if (q == '`' && code[j] == '$' && j + 1 < code.size() && code[j + 1] == '{') {
-                    plain = false;
-                }
-                ++j;
-            }
-            if (j >= code.size() || code[j] != q) break;  // unterminated: stop
-            const std::size_t start = i + 1;
-            const std::size_t len = j - start;
-            i = j;
-            if (!plain || len < 3 || len > 512) continue;
+        tooling_detail::for_each_plain_literal(code, [&](std::size_t start, std::size_t len) {
+            if (perFile > maxEdges) return false;
+            if (len < 3 || len > 512) return true;
             std::string s = code.substr(start, len);
-            if (s.find('.') == std::string::npos || s.find('\n') != std::string::npos) continue;
+            if (s.find('.') == std::string::npos || s.find('\n') != std::string::npos) return true;
             const bool relative = starts_with(s, "./") || starts_with(s, "../");
             const std::string spec = s;  // as written, before it is joined with the script's folder
             if (relative) {
                 auto n = fs::normalize_checked(parentDir.empty() ? s : parentDir + "/" + s);
-                if (!n) continue;
+                if (!n) return true;
                 s = *n;
             }
             std::string to;
             bool caseOnly = false;
-            if (!resolve(s, to, caseOnly) || to == rel) continue;
+            if (!resolve(s, to, caseOnly) || to == rel) return true;
             const int line = lines.at(start);  // counted once the literal is known to name a file
-            if (importLines.count({to, line})) continue;
+            if (importLines.count({to, line})) return true;
             reference(rel, s, "literal", "", line, false, false, perFile, relative, spec);
-        }
+            return true;
+        });
     }
 };
 
@@ -845,9 +770,11 @@ std::string at_text(const GraphEdge& e) {
 
 }  // namespace
 
-Result<ProjectGraph> build_project_graph(const std::string& projectDir, const std::atomic<bool>* cancel) {
+Result<ProjectGraph> build_project_graph(const std::string& projectDir, const std::atomic<bool>* cancel,
+                                         std::size_t maxEdgesPerFile) {
     Builder b;
     b.dir = projectDir;
+    b.maxEdges = maxEdgesPerFile;
     std::error_code ec;
     if (!stdfs::is_directory(fs::os_path(fs::path_from_utf8(projectDir)), ec))
         return make_error("'" + projectDir + "' is not a folder.",
@@ -882,8 +809,8 @@ std::vector<std::string> graph_root_descriptions() {
         "every script (*.js): scripts load files by name and run as tools, tests and plugins, so what they name counts "
         "as used",
         "everything under store/ (the store listing)",
-        "every *.worldmap.json: the world map panel and terrain.from_map read them by path, so the pictures and biomes "
-        "they name count as used"};
+        "every *.worldmap.json: the World Map section and terrain.from_map read them by path, so the pictures and "
+        "biomes they name count as used"};
 }
 
 std::vector<std::string> graph_unused_files(const ProjectGraph& graph) {
@@ -1032,12 +959,9 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
         "of a "
         "script (or of a folder with scripts) also lists, with kind \"outgoing\", the script's own relative imports "
         "and "
-        "\"./x\" literals that the move to another folder stops resolving (`names` is the file they reached). No "
-        "command moves "
-        "a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference "
-        "listed "
-        "(scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how "
-        "many).";
+        "\"./x\" literals that the move to another folder stops resolving (`names` is the file they reached). "
+        "To rename or move, call assets.move: it rewrites these references. Lists are cut at 200 entries (`total` "
+        "says how many).";
     info.inputSchema = Json::parse(R"({"type":"object","properties":{
         "path":{"type":"string","description":"A project file (\"assets/hero.png\"): returns what it uses and what uses it."},
         "unused":{"type":"boolean","description":"true: list the files no root reaches (roots in the result)."},
@@ -1082,6 +1006,9 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
         if (g.truncated)
             warnings.push_back("The project has more than " + std::to_string(kMaxGraphFiles) +
                                " files: the rest are not in the graph.");
+        if (!g.cut.empty())
+            warnings.push_back("'" + g.cut + "' names more than " + std::to_string(kMaxGraphEdgesPerFile) +
+                               " files or paths: the rest of its references are not in the graph.");
         for (const std::string& s : g.skipped) warnings.push_back("Skipped " + s + ".");
         auto list_json = [](const std::vector<GraphEdge>& edges, bool otherIsFrom) {
             Json all = Json::array();
@@ -1171,11 +1098,10 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
             out["lines"] = strings_json(graph_break_lines(breaks));
             out["fixes"] = capped(fixes);
             out["toExists"] = toExists;
-            out["fixedByCommand"] = false;
-            out["note"] = "No command renames or moves a file and updates the references to it today. Each entry of "
-                          "`breaks` names the "
-                          "file and the pointer or line to edit (scene.set_component or fs.edit); run project.validate "
-                          "afterwards.";
+            out["fixedByCommand"] = true;
+            out["note"] =
+                "assets.move {from, to} renames or moves and rewrites these references; its dryRun lists what "
+                "it would write and what it cannot (a path built in code, a comment).";
             if (toExists && !caseOnlyRename)
                 warnings.push_back("'" + target + "' already exists in the project: a move would overwrite it.");
             if (caseOnlyRename)

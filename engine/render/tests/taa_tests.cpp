@@ -282,6 +282,9 @@ TEST_CASE("temporal antialiasing: the jitter and the passes exist only while the
         CHECK(std::fabs(j[0].y) <= 0.5f);
     }
     CHECK(jittered);
+    // What a host that draws on demand is asked for: the history at the camera's feedback, 0 without the effect.
+    CHECK(own.r.still_work().antialiasing == render::still_frames(0.9f));
+    CHECK(own.r.still_work().frames() == 47);
     const std::vector<std::string> names = own.order();
     INFO(joined(names));
     CHECK(has_pass(names, "taa-resolve"));
@@ -296,6 +299,7 @@ TEST_CASE("temporal antialiasing: the jitter and the passes exist only while the
     CHECK(output == resolve + 1);
     s.taa(false);
     own.frame(s.w);
+    CHECK(own.r.still_work().frames() == 0);
     for (const Vec2& j : RendererTestAccess::last_jitter(own.r)) {
         CHECK(j.x == 0.0f);
         CHECK(j.y == 0.0f);

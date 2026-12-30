@@ -424,7 +424,7 @@ void check_color_array(Ctx& c, const std::string& file, const std::string& point
                    color_text(bytes, v.size()) +
                    " (0..1), almost black. A colour in 0..1 cannot be brighter than white." + glow,
                "Write every channel in 0..1 ([1, 1, 1, 1]) or every channel in 0..255 ([255, 255, 255, 255]), or use "
-               "\"#rrggbbaa\".");
+               "\"#rrggbbaa\". A colour brighter than white is an object: {\"r\": 2, \"g\": 2, \"b\": 2, \"a\": 1}.");
         return;
     }
     if (over && !small && !mayExceedWhite) {  // [255, 128, 0]
@@ -556,7 +556,7 @@ void check_component_assets(Ctx& c, const std::string& file, const std::string& 
     const TypeInfo* t = TypeRegistry::global().find(typeName);
     if (!t || !fields.is_object()) return;
     for (const FieldInfo& f : t->fields)
-        if (f.kind == FieldKind::Color && fields.contains(f.name))
+        if (f.kind == FieldKind::Color && !f.multiplier && fields.contains(f.name))
             check_color_array(c, file, pointer + "/" + f.name, fields[f.name],
                               f.name == "emissive" && has_field(*t, "emissiveStrength") ? typeName + ".emissiveStrength"
                                                                                         : std::string(),

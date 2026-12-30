@@ -4,7 +4,7 @@
 // project folder (a downloaded project could ship the answer): one small file per project in the folder of the trust
 // record (editor-trust-asked/ next to project-trust.json), named by the SHA-256 of the project's trust key. A file per
 // project has no read-modify-write to lock, and the UI thread reads or writes one tiny file. Pure functions of the
-// folder, so tools/editor/tests/trust_prompt_state_tests.cpp runs them on a temp dir. No ImGui.
+// folder, so tools/editor/tests/trust_prompt_state_tests.cpp runs them on a temp dir. No window.
 #pragma once
 
 #include <string>

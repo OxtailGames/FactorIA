@@ -285,7 +285,7 @@ A frame over the budget does two things, and neither changes what the game compu
 and replays are the same: the warning is left out of the `recentLogs` of `game.state`, because it carries measured
 milliseconds):
 
-- With the profiler on (`perf.profile`, `play.report`'s `profile`, the editor's Profiler panel) the frame is recorded in
+- With the profiler on (`perf.profile`, `play.report`'s `profile`, the editor's Performance panel) the frame is recorded in
   `profile.overBudget`: `[{name: "scripts", limitMs, frames, maxMs}]`, the number of frames of the run that went over and
   the worst one. An empty list means no frame went over.
 - A `warn` log in the category `script.budget`, with the profiler on or off: the frame number, the time, the budget, the

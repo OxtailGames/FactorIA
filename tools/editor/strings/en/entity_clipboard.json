@@ -1,0 +1,17 @@
+{
+  "editor": {
+    "entity_clipboard": {
+      "say": {
+        "couldNotCopy": "Could not copy: {error}",
+        "couldNotCopyTheCopy": "Could not copy: the copy of {sizeT} is {text} KB of text and the clipboard holds {kClipboardBytes} KB at most. Copy fewer entities, or use scene.copy_entities from a script or the MCP tools. Nothing was cut.",
+        "couldNotDuplicateTheEntity": "Could not duplicate the entity: {error}",
+        "couldNotDuplicateTheEntity2": "Could not duplicate the entity: {err}",
+        "couldNotPaste": "Could not paste: {err}",
+        "cutPastePutsThemBack": "Cut {what}. Paste puts them back.",
+        "nothingToPasteCopySome": "Nothing to paste: copy some entities first (Ctrl+C in the Hierarchy or the Viewport).",
+        "pasted": "Pasted {sizeT}.{result}",
+        "theClipboardHoldsNoCopied": "The clipboard holds no copied entities: select some in the Hierarchy and copy them (Ctrl+C) first."
+      }
+    }
+  }
+}

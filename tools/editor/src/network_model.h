@@ -1,6 +1,6 @@
-// What the Profiler's Network tab shows (docs/editor/EDITOR_REVIEW.md, "View > Profiler"): rates made from what
+// What the Profiler's Network tab shows (docs/editor/EDITOR_REVIEW.md, "Network"): rates made from what
 // `net.info` and `net.stats` answer, of this editor's game or of a linked device's, so that an agent that calls the
-// two commands reads the same numbers. No ImGui.
+// two commands reads the same numbers. No window.
 #pragma once
 
 #include <cstddef>
@@ -97,6 +97,7 @@ private:
         std::map<std::uint32_t, Entity> entities;  // by net id
         double corrections = 0, rollbacks = 0, stalls = 0;
         bool hasCorrections = false, hasRollbacks = false;
+        bool counted = false;  // net.stats was asked too: the sample has the connections' traffic
     };
 
     // The oldest reading of the window and the newest one; nullptr, nullptr without two.
@@ -116,8 +117,9 @@ public:
     // Sends one command without arguments; the call may be done already (this editor's own engine).
     using Ask = std::function<std::shared_ptr<DeviceCall>(const std::string& command)>;
 
-    // `seconds` as in NetworkModel::add.
-    void tick(double seconds, const Ask& ask, NetworkModel& model);
+    // `seconds` as in NetworkModel::add. Without `stats` only net.info is asked (whether there is a session); the first
+    // tick that wants net.stats after one that did not asks at once.
+    void tick(double seconds, const Ask& ask, NetworkModel& model, bool stats = true);
     // Seconds from `seconds` until tick() has something to do: the next look for an answer, or the next question.
     double until_next(double seconds) const;
     // Forgets a call that is waited for (another source is chosen).
@@ -128,6 +130,7 @@ public:
 private:
     std::shared_ptr<DeviceCall> info_, stats_;
     double asked_ = 0, next_ = 0;
+    bool stats_wanted_ = false;  // by the last question
     std::string error_;
 };
 

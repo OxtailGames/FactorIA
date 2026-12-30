@@ -40,10 +40,10 @@ name that matches no command at all gets "did you mean" when one command is clos
 (`<plugin>.<verb>`, for each plugin `factoria.json` declares) count as the player's. Only a string literal is checked
 (`fa.call("scene.format")`, in either quote style): a name built at run time (`fa.call(name)`, `fa.call(prefix + ".format")`) or a
 call inside a comment or a string is not, and it still fails in the game if the player lacks it. `factoria validate` reports the same
-calls as warnings, in the scripts the export ships, so you see them before you export. The editor's Export window plans every
-platform every two seconds without reading the scripts each time: it keeps the last result for ten seconds, and drops it
+calls as warnings, in the scripts the export ships, so you see them before you export. The editor's Export panel plans every
+platform again as you work (at most every two seconds) without reading the scripts each time: it keeps the last result for ten seconds, and drops it
 at once on a save, a project reload, an export or a changed `factoria.json`, so a script edited outside the editor shows up
-within ten seconds or when the window is opened again (an export, `dryRun` and `factoria serve` always read the scripts).
+within ten seconds or when the panel is opened again (an export, `dryRun` and `factoria serve` always read the scripts).
 
 **Dot-folders never ship** (`.git`, `.factoria`, `.github`, `.vscode`, a `.cache` of your own): anything whose name starts with a dot is
 left out at every depth, so a game must not keep data it loads in a folder like `.data/`. Rename the folder
@@ -83,7 +83,7 @@ key must never end up in the assets of an APK.
 Textures are the one thing an export changes instead of copying (import settings `compression` and `atlas` in
 `assets.json`; [ASSETS.md](../assets/ASSETS_IMPORT.md#textures) has the details):
 
-- **Android and iOS exports** compress every PNG to a GPU-ready KTX2 file (UASTC, Basis Universal): the export ships
+- **Android, iOS and visionOS exports** compress every PNG to a GPU-ready KTX2 file (UASTC, Basis Universal): the export ships
   `assets/hero.png.ktx2` in place of `assets/hero.png`, and the game, which keeps asking for `assets/hero.png`, loads the
   twin and uploads it to ASTC, ETC2 or BC7 depending on the device, falling back to RGBA8 when needed. Video memory
   for textures drops to a quarter. **Desktop exports** ship PNGs (set `"compression": "uastc"` in
@@ -132,7 +132,7 @@ reader of this engine (and gltfpack's tools) understands. Both steps are `auto`,
   CPU time of the exporting thread and not the wall clock, so another machine gives other numbers, and a model that decodes
   faster than the clock's step reads `0`; the text says "on this machine" next to them. A measurement that failed is made again
   by the next export. The `Models:` line adds the total and one line per REWRITTEN file, the most bytes saved first
-  (`assets/models/rock.glb: 1.2 MB -> 410 KB (-66%), load 3.1 ms -> 1.4 ms on this machine`); the editor's Export window and its
+  (`assets/models/rock.glb: 1.2 MB -> 410 KB (-66%), load 3.1 ms -> 1.4 ms on this machine`); the editor's Export panel and its
   "Copy report" list the same rewritten files under "Models" (the notes of a row are its tooltip), and a model the export left as
   it was has a row in `geometry.files` of the JSON only. The measured numbers are kept with the cached file, so a second export does not measure again.
   The shipped file is cached by the source's content in `.factoria/export-cache/<platform>/` (the platform is part of the
@@ -292,7 +292,7 @@ Any other file or folder of that name stops the export before anything is writte
 hint says how to go on: choose another output folder, or move or delete that folder yourself if nothing in it is
 needed. A folder exported by a factoria older than the license notices has neither file: delete it once and export
 again; from then on every export replaces it on its own. The check is part of the plan (`fa::plan_export`), so the
-editor's Export window shows it on each platform's row and `project_export {"dryRun":true}` returns it as its error.
+editor's Export panel shows it on each platform's row and `project_export {"dryRun":true}` returns it as its error.
 
 **A game running from the folder (Windows).** Windows does not delete a file a program holds open, and a game that runs
 from an export holds its exe, its libraries and `game.pak` (when it is memory-mapped, the default on 64-bit) open for as
@@ -345,8 +345,8 @@ none carries neither the files nor the texts. The report lists them as `builtinF
 
 Keep it in what you distribute (zip, installer, store build). You may also show it on a credits or licenses screen;
 nothing else is required. `factoria docs licenses` prints the full list, including what only the developer tools
-contain (Dear ImGui, in the editor, and the Gradle wrapper, Apache-2.0, which an Android export writes into its Gradle
-project and which is not part of the game).
+contain (the Gradle wrapper, Apache-2.0, which an Android export writes into its Gradle project and which is not part
+of the game).
 
 ## AI content disclosure
 

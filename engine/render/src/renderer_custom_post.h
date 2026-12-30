@@ -179,6 +179,8 @@ public:
     // Tests: the budget of the history images in bytes (0 = the default), whether the GPU refuses them, and how many
     // times a slot was asked of the GPU (a slot over the budget is not asked).
     void set_history_budget(std::uint64_t bytes) { historyBudget_ = bytes; }
+    // Passes declared with a history since this was made: a frame that raised it has a picture that depends on the last.
+    std::uint64_t history_passes() const { return historyPasses_; }
     void set_history_refused(bool refuse) { refuseHistory_ = refuse; }
     int history_attempts() const { return historyAttempts_; }
 
@@ -218,6 +220,7 @@ private:
     bool warnedHistory_ = false;
     std::uint64_t historyBudget_ = 0;
     bool refuseHistory_ = false;
+    std::uint64_t historyPasses_ = 0;
     int historyAttempts_ = 0;
     std::uint64_t history_budget() const;
     // The device of the last add_passes: the history images are made, counted and destroyed on it (none before the first one).

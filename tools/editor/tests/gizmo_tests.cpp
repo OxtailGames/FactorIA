@@ -1,6 +1,6 @@
 // The gizmo math (gizmo_model.h): handle layout and hit testing, drag distances through an orthographic and a perspective
 // projection, snapping, a child of a rotated and scaled parent, rotation across 180 degrees, euler composition, scale clamping.
-// No window, renderer or ImGui: the projections are built here from the engine's own Mat4.
+// No window or renderer: the projections are built here from the engine's own Mat4.
 #include <cmath>
 
 #include "doctest.h"

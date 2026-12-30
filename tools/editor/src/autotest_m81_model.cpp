@@ -32,7 +32,7 @@ void Editor::at_section_M6(AtScript& at) {
     // The Model panel's knobs (docs/editor/EDITOR_ANIMATION.md, "Model panel"): a document with a `width` knob that the base's size takes; the
     // knob's slider is dragged (the view follows while the mouse is down, one model.edit and one undo step when it is let go), Undo and Redo
     // walk it through the editor's stack, a node's bound parameter shows the knob and Unbind writes a plain value (one undo step), and the
-    // Variants form draws three variants (model.variants in a child factoria, then review.sheet) that open in the Review window. The child
+    // Variants form draws three variants (model.variants in a child factoria, then review.sheet) that open in the review sheets view. The child
     // runs only when a factoria executable is next to the editor or FA_FACTORIA_EXE names one; without it the panel's message says so, and
     // that is what is checked. Every wait is a condition, not a frame count.
     struct Ks {
@@ -63,8 +63,8 @@ void Editor::at_section_M6(AtScript& at) {
     };
     auto settled = [this] {
         const ModelerModel* m = modeler_.model.get();
-        return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.picture.view != 0 &&
-               !m->has_live();
+        return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.hasPicture &&
+               !modeler_drawing() && !m->has_live();
     };
     auto extent_x = [this]() -> double {
         const ModelerBuildPtr b = modeler_.model ? modeler_.model->build() : nullptr;
@@ -256,7 +256,7 @@ void Editor::at_section_M6(AtScript& at) {
             for (int i = 1; i <= 3; ++i)
                 at_check(stdfs::exists(projectDir_ + "/" + dir + "/kit.v" + std::to_string(i) + ".model.json"),
                          "...variant " + std::to_string(i) + " is a document of its own");
-            at_check(review_.show && !review_.sheetId.empty(), "...and the sheet opened in the Review window");
+            at_check(review_.show && !review_.sheetId.empty(), "...and the sheet opened in the review sheets view");
         } else {
             at_check(modeler_.variantsBad && !modeler_.variantsMessage.empty(),
                      "with no factoria executable the form says so: " + modeler_.variantsMessage);
@@ -271,8 +271,7 @@ void Editor::at_section_M6(AtScript& at) {
     // (the command's teaching message). The command runs in a child factoria like the variants; without one the message is checked.
     step(2, [this, ks, dir, doc] {
         ks->undo = undo_depth();
-        // The Variants run opened the sheet in the Review window, which sits over the Model panel and takes the clicks meant
-        // for the Compare form (with no factoria executable no sheet opens, which is why it passed there).
+        // The Variants run opened the sheet in the assistant's panel: closed before the Compare form is driven.
         review_.show = false;
         const ModelerBuildPtr b = modeler_.model ? modeler_.model->build() : nullptr;
         at_check(b != nullptr, "the kit has a mesh to draw a reference from");
@@ -304,6 +303,8 @@ void Editor::at_section_M6(AtScript& at) {
         const std::vector<std::uint8_t> png = encode_png(ref);
         write_file(projectDir_ + "/" + dir + "/ref.png", std::string(png.begin(), png.end()));
         modeler_.compareOpen = true;
+        // The review sheets took part of the window: a narrow Model panel keeps its side column behind the Tools button.
+        modeler_.sideOpen = true;
         ModelerUi::CompareChoice& choice = modeler_.compareChoice[doc];
         choice.image = dir + "/ref.png";
         choice.view = 0;
@@ -332,7 +333,8 @@ void Editor::at_section_M6(AtScript& at) {
                      "...with outline distances");
             at_check(r.contains("regions") && r["regions"].is_array() && r["regions"].size() == 4,
                      "...and its four bands");
-            at_check(modeler_.comparePic.view != 0, "...and the difference picture is a texture");
+            at_check(modeler_.compareDiff && at_visible("mod:compare:picture"),
+                     "...and the difference picture is a texture");
             // The table's rows are built from these numbers (at_visible of a row does not tell: a clipped row keeps its last rect).
             at_check(r.contains("silhouette") && r["silhouette"].is_object() && r["silhouette"].contains("modelOnly") &&
                          r["silhouette"].contains("referenceOnly") && r.contains("contour") &&
@@ -605,8 +607,8 @@ void Editor::at_section_M6(AtScript& at) {
     const std::string layer = dir + "/crate.paint.png";
     auto paint_ready = [this] {
         return modeler_.paint && modeler_.paint->ready() && modeler_.model &&
-               modeler_.paint->session()->path() == modeler_.model->path() && modeler_.picture.view != 0 &&
-               !modeler_.paint->pending();
+               modeler_.paint->session()->path() == modeler_.model->path() && modeler_.hasPicture &&
+               !modeler_drawing() && !modeler_.paint->pending();
     };
     step(2, [this, pt, crate] {
         write_file(projectDir_ + "/" + crate, R"({
@@ -697,12 +699,11 @@ void Editor::at_section_M6(AtScript& at) {
         modeler_.figure = pt->figure;
     });
 
-    // ---- paint in the scene viewport (View > Model paint; docs/editor/EDITOR_MODELING.md, "Painting in the scene"): the same
+    // ---- paint in the scene viewport (Panels > Model paint; docs/editor/EDITOR_MODELING.md, "Painting in the scene"): the same
     // brush on the selected entity, whose transform and neighbours it respects
     struct ScenePaint {
         std::string scene, before;
         std::size_t undo = 0;
-        bool tabs = false;
     };
     auto sp = std::make_shared<ScenePaint>();
     auto on_screen = [this](Vec3 world) {
@@ -730,25 +731,14 @@ void Editor::at_section_M6(AtScript& at) {
 ]})");
         reload_scene_from_disk();
         select_id("sp_box");
-        showScenePaint_ = true;
-        pendingFocus_ = "Model paint";
         dirty_ = false;
     });
-    step(4, [this] { pendingFocus_ = "Model paint"; });
-    step(3, [this] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Model paint");
-        at_check(w != nullptr, "View > Model paint opens its window");
-        if (!w || w->DockId != 0 || w->DockNode != nullptr) return;
-        const bool over = w->Pos.x < vpImageMin_.x + vpImageSize_.x && w->Pos.x + w->Size.x > vpImageMin_.x &&
-                          w->Pos.y < vpImageMin_.y + vpImageSize_.y && w->Pos.y + w->Size.y > vpImageMin_.y;
-        if (!over) return;
-        ImGui::SetWindowPos(w, ImVec2(8, 28));
-        ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(340.0f, vpImageMin_.x - 16.0f)), 520));
-    });
+    step(2, [this] { open_tool_section("scenePaint"); });
+    step(4, [this] { at_check(scenePaint_.armed, "Panels > Model paint opens the section and arms the brush"); });
     wait_until(scene_ready, 4);
     step(2, [this, on_screen] {
-        at_check(at_visible("scenepaint:target") && at_visible("mod:paint:radius"),
-                 "the window names the model and shows the brush");
+        at_check(at_shown("scenepaint:target") && at_shown("mod:paint:radius"),
+                 "the section names the model and shows the brush's controls");
         modeler_.paint->settings.radius = 0.12f;
         inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, on_screen({0.6f, 0.1f, 0.5f}));
     });
@@ -798,8 +788,10 @@ void Editor::at_section_M6(AtScript& at) {
         at_check(!modeler_.paint->stroking() && undo_depth() == sp->undo &&
                      read_file(project_file(dir + "/crate.layer_scratches.png")) == sp->before,
                  "selecting another entity mid-drag drops the stroke");
+        at_check(!scenePaint_.armed, "...and gives the brush up");
         select_id("sp_box");
     });
+    step(2, [this] { open_tool_section("scenePaint"); });
     wait_until(scene_ready, 4);
     // something in front: no brush there, and the click selects it
     step(15, [this] {
@@ -814,34 +806,30 @@ void Editor::at_section_M6(AtScript& at) {
     });
     step(2, [this, on_screen] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, on_screen({0, 0, 2.15f})); });
     step(3, [this, on_screen] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, on_screen({0, 0, 2.15f})); });
-    step(3, [this, sp] {
-        at_check(selected() == world().find_by_id("sp_block") && !modeler_.paint->stroking(),
-                 "a click on it selects it and paints nothing");
+    step(3, [this] {
+        at_check(selected() == world().find_by_id("sp_block") && !modeler_.paint->stroking() && !scenePaint_.armed,
+                 "a click on it selects it, paints nothing and gives the brush up");
         select_id("sp_box");
     });
-    // behind the Inspector's tab the gizmos have the mouse again
-    step(3, [this, sp] {
-        const ImGuiWindow* paint = ImGui::FindWindowByName("Model paint");
-        const ImGuiWindow* inspector = ImGui::FindWindowByName("Inspector");
-        sp->tabs = paint && inspector && paint->DockId != 0 && paint->DockId == inspector->DockId;
-        if (sp->tabs) pendingFocus_ = "Inspector";
-    });
-    step(4, [this, sp] {
-        if (!sp->tabs) return;
-        at_check(!scene_paint_active(), "the brush is off behind another tab");
-        pendingFocus_ = "Model paint";
-    });
-    step(4, [this] { at_check(scene_paint_active(), "...and on again with its window in front"); });
+    step(2, [this] { open_tool_section("scenePaint"); });
+    wait_until(scene_ready, 4);
+    step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ESCAPE); });
+    step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE); });
+    step(3, [this] { at_check(!scenePaint_.armed && !scene_paint_active(), "Escape gives the brush up"); });
+    step(2, [this] { open_tool_section("scenePaint"); });
+    wait_until(scene_ready, 4);
     step(3, [this] { play(); });
-    step(3, [this] { at_check(!scene_paint_active(), "the brush is off while the game runs"); });
+    step(3, [this] { at_check(!scenePaint_.armed && !scene_paint_active(), "Play gives the brush up"); });
     step(3, [this] { stop(); });
+    step(2, [this] { open_tool_section("scenePaint"); });
+    wait_until(scene_ready, 4);
     step(4, [this] { modeler_.painting = true; });
     step(4, [this] {
-        at_check(!showScenePaint_, "turning Paint on in the Model panel closes the window: one brush");
+        at_check(!scenePaint_.armed, "turning Paint on in the Model panel gives the brush up: one brush");
         modeler_.painting = false;
     });
     step(4, [this, sp, project_file] {
-        at_check(!modeler_.paint->session(), "a closed window lets go of the model");
+        at_check(!modeler_.paint->session(), "a brush given up lets go of the model");
         write_file(project_file(scenePath_), sp->scene);
         reload_scene_from_disk();
         dirty_ = false;
@@ -851,6 +839,7 @@ void Editor::at_section_M6(AtScript& at) {
     step(2, [this, dir, drop_tree_files] {
         modeler_cancel_compare();
         modeler_.compareOpen = false;
+        modeler_.sideOpen = false;
         modeler_.compareChoice.clear();
         modeler_cancel_variants();
         modeler_cancel_tree();

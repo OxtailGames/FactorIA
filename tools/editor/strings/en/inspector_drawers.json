@@ -1,0 +1,15 @@
+{
+  "editor": {
+    "inspector_drawers": {
+      "say": {
+        "emptyPalette": "(empty: default palette {palette})",
+        "layer": "Layer {bit} ({on}): {tip}",
+        "noFilesOfType": "No {type} files in the project.",
+        "pickFileOfType": "Pick one of the project's {type} files",
+        "pickPalette": "Pick a built-in palette or one of the project's palette files. Empty is not \"no palette\": it means the default palette, {palette}",
+        "theDrawerOfFailedThe": "The drawer of {path} failed: {failure}. The plain value is shown.",
+        "thisFieldTakesFiles": "This field takes {type} files"
+      }
+    }
+  }
+}

@@ -610,6 +610,11 @@ file: settle_tests.cpp
 case: game.screenshot: region and zoom give round(w * zoom) x round(h * zoom), sharp up to 4x and blocky above
 case: game.screenshot: without path the picture is temporary, with path it is kept, and an old one is pruned at init
 case: game.screenshot: a filmstrip steps the game and lays the captures out in a labelled grid
+# view_camera_tests.cpp: a cube seen from above (Feature::Mesh3D), and game.screenshot is a development command
+case: view camera: rays of a perspective view and of a top view of a 3D scene
+case: game.screenshot view: the picture is taken from there and nothing of the game moves
+case: game.screenshot view: a 3D scene from another side, and the errors name the place
+case: game.screenshot view: a script that captures the frame between the tiles of a filmstrip gets one
 case: render.inspect: a luminance profile along a line lists the hard steps
 case: render.gi_grid: empty without a RealtimeGI, lists a grid with its probes and says no renderer
 case: render.probes: empty without probes, lists a ReflectionProbe with its tile, and says no renderer
@@ -695,6 +700,7 @@ file: vehicle_tracks_tests.cpp
 # xr_commands_tests.cpp: a playable has no xr.info (Feature::XR)
 case: xr commands: xr.info says what the runtime and the headset offer, and leaves nothing open
 case: xr commands: xr.info says why a runtime cannot be used
+case: xr commands: xr.info says how old the poses are when a frame is seen, where the runtime converts the clock
 # xr_origin_tests.cpp: the XROrigin, xr.simulate and the headset session are Feature::XR, which a playable has not
 file: xr_origin_tests.cpp
 # xr_stereo_tests.cpp: the two eyes of a headset are Feature::XR and Feature::Mesh3D, which a playable has not
@@ -713,3 +719,29 @@ case: virtual keyboard: two hands type on it by touching it, in the world
 case: virtual keyboard: a ray types too, and a recording of it replays to the same state
 case: virtual keyboard: hands type into a field of a modal dialog
 case: virtual keyboard: a headset's own keyboard comes up where no keyboard of the game serves the field
+# xr_interaction_tests.cpp, xr_interaction_edges_tests.cpp: grabbing, sockets and moving with a headset are Feature::XR, which a
+# playable has not
+file: xr_interaction_tests.cpp
+file: xr_interaction_edges_tests.cpp
+# xr_depth_tests.cpp, xr_layers_tests.cpp: what a headset is sent is Feature::XR, which a playable has not
+file: xr_depth_tests.cpp
+file: xr_layers_tests.cpp
+# xr_timing_tests.cpp: the cases that start a headset (the arithmetic of the pace runs)
+case: xr timing: the frame graph's budget is the headset's period, and nothing without a headset
+case: xr timing: a simulated headset's dynamic foveation follows the GPU times it is given
+case: xr info: foveation says how it is done, or why it is not
+case: xr: what moves at a constant speed is drawn at a constant speed on a 72, 90 or 120 Hz headset
+case: xr: the dynamic resolution of a headset's eyes holds the headset's budget, and settles
+# xr_passthrough_tests.cpp: seeing the real world is a headset's, Feature::XR, which a playable has not
+file: xr_passthrough_tests.cpp
+# xr_room_tests.cpp: the room of a headset (RealRoom), Feature::XR
+file: xr_room_tests.cpp
+# xr_anchor_tests.cpp: the anchors of a headset (RealAnchor, xr.simulate), Feature::XR
+file: xr_anchor_tests.cpp
+# xr_permission_tests.cpp: what a headset asks the player for, Feature::XR
+file: xr_permission_tests.cpp
+# xr_real_depth_tests.cpp, xr_compositor_play_tests.cpp: the measured depth of the room and the Apple headset's frames, Feature::XR
+file: xr_real_depth_tests.cpp
+file: xr_compositor_play_tests.cpp
+# xr_vision_play_tests.cpp: the Apple headset's pinch over the interaction kit, Feature::XR
+file: xr_vision_play_tests.cpp

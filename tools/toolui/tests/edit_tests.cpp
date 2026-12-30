@@ -104,8 +104,11 @@ TEST_CASE("toolui events: what the nodes of a tree from data did") {
         desc.input.click = desc.input.focus = desc.input.set = desc.input.context = true;
     };
     kinds.add(press);
+    press.name = "pick";
+    press.role = Role::ListItem;
+    kinds.add(press);
     const Json tree = Json::parse(R"({"kind": "column", "id": "panel", "children": [
-        {"kind": "push", "id": "save"}, {"kind": "push", "id": "load"}]})");
+        {"kind": "push", "id": "save"}, {"kind": "push", "id": "load"}, {"kind": "pick", "id": "row"}]})");
     Window w;
     const auto declare = [&](Ui& ui) {
         build_from_data(ui, tree, kinds);
@@ -122,6 +125,16 @@ TEST_CASE("toolui events: what the nodes of a tree from data did") {
           R"([{"id":"test/panel/load","event":"press"},{"id":"test/panel/save","event":"set","value":3},)"
           R"({"id":"test/panel/save","event":"begin","value":1},{"id":"test/panel/save","event":"commit","value":2}])");
     CHECK(w.ui.take_events().empty());
+    // A double click on a button is its two presses; on anything else it is said too.
+    click(w, "panel/load", 1.5);
+    click(w, "panel/load", 1.6);
+    CHECK(events_json(w.ui.take_events()).dump() ==
+          R"([{"id":"test/panel/load","event":"press"},{"id":"test/panel/load","event":"press"}])");
+    CHECK(w.ui.response("test/panel/load").doubleClicked);
+    w.build(declare);
+    click(w, "panel/row", 4.0);
+    click(w, "panel/row", 4.1);
+    CHECK(events_json(w.ui.take_events()).dump().find(R"("event":"doubleClick")") != std::string::npos);
     // A queue nobody empties does not grow without end.
     for (int i = 0; i < 5000; ++i) click(w, "panel/load", 2.0 + i);
     CHECK(w.ui.take_events().size() == 4096);

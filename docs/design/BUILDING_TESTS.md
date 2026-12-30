@@ -212,7 +212,7 @@ every race of the run and fails the test with its exit code.
   in our own code (engine, tools, player, tests) is fixed, never listed, with the doctest case that catches it. A finding inside
   `external/`, which is never edited, may be suppressed by file pattern, one entry each with the reason above it
   (`ubsan_ignorelist.txt` is a Clang `-fsanitize-ignorelist` that compiles the listed files without the check, because the UBSan
-  runtime ignores its suppression file in a `-fno-sanitize-recover` build: Dear ImGui casts a NaN table width to an integer, and
+  runtime ignores its suppression file in a `-fno-sanitize-recover` build:
   tinysoundfont and xatlas call a function through a pointer of another function type, which `-fsanitize=function` aborts).
   `asan.supp` names an Apple system library whose own code ASan flags (CoreGraphics' PDF parser, reached from the editor
   window's controls); LeakSanitizer suppressions name system libraries we cannot free (Mesa, X11, ALSA). A suppression you add
@@ -264,6 +264,7 @@ cmake -S . -B build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_CO
 cmake --build build/fuzz --target fa_fuzz_all
 tools/fuzz/run.sh build/fuzz 60            # every target, 60 s each
 tools/fuzz/run.sh build/fuzz 600 pak json  # two targets, ten minutes each
+FA_FUZZ_JOBS=4 tools/fuzz/run.sh build/fuzz 60  # four targets at once (CI does this)
 ```
 
 `FA_FUZZ` builds the whole tree with AddressSanitizer, UndefinedBehaviorSanitizer (a finding aborts) and coverage

@@ -117,7 +117,11 @@ void form_row_begin(Ui& ui, std::string_view key, const FormRowProps& props) {
     name.decor.ink = ColorRole::TextDim;
     name.decor.tip = true;
     name.tooltip = props.tooltip;
-    name.input.hover = widget::says_something(props);
+    name.input.hover = props.menu || widget::says_something(props);
+    if (props.menu) {
+        name.input.context = name.input.focus = true;
+        name.decor.ring = true;
+    }
     name.layout.width = column.width;
     name.layout.height = ui.theme().size(Size::Control);
     name.layout.shrink = 1.0f;
@@ -290,6 +294,7 @@ WidgetResult scroll_area_begin(Ui& ui, std::string_view key, const ScrollAreaPro
         desc.input.focus = desc.input.arrows = desc.input.click = true;
         desc.decor.ring = true;
     }
+    desc.input.hover = desc.input.hover || widget::says_something(props);  // else its tooltip never shows
     widget::apply_common(desc, props);
     out.node = ui.open(key, desc);
     return out;

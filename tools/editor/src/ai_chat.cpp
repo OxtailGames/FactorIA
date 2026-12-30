@@ -135,12 +135,14 @@ Json ChatItem::to_json() const {
     if (depth) j["depth"] = depth;
     if (!role.empty()) j["role"] = role;
     if (!images.empty()) j["images"] = images;
+    if (!sheet.empty()) j["sheet"] = sheet;
     if (!checkpointId.empty()) j["checkpoint"] = checkpointId;
     if (!modified.empty()) j["modified"] = modified;
     if (!added.empty()) j["added"] = added;
     if (!deleted.empty()) j["deleted"] = deleted;
     if (omitted) j["omitted"] = omitted;
     if (sceneChanged) j["sceneChanged"] = true;
+    if (sceneOthers) j["sceneOthers"] = true;
     if (startedAt) j["startedAt"] = startedAt;
     if (endedAt) j["endedAt"] = endedAt;
     if (!scenePath.empty()) j["scenePath"] = scenePath;
@@ -163,6 +165,7 @@ ChatItem ChatItem::from_json(const Json& j) {
     c.isError = j.value("isError", false);
     c.depth = j.value("depth", 0);
     c.role = str_of(j, "role");
+    c.sheet = str_of(j, "sheet");
     if (j.contains("images") && j["images"].is_array()) {
         for (const auto& i : j["images"]) {
             if (i.is_string()) c.images.push_back(i.get<std::string>());
@@ -180,6 +183,7 @@ ChatItem ChatItem::from_json(const Json& j) {
     c.checkpointId = str_of(j, "checkpoint");
     c.omitted = j.value("omitted", 0);
     c.sceneChanged = j.value("sceneChanged", false);
+    c.sceneOthers = j.value("sceneOthers", false);
     c.startedAt = static_cast<i64>(num_of(j, "startedAt"));
     c.endedAt = static_cast<i64>(num_of(j, "endedAt"));
     c.scenePath = str_of(j, "scenePath");

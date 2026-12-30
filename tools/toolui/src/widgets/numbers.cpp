@@ -144,6 +144,7 @@ struct Box {
     bool settable = false;     // takes a value of its own from the registry
     bool focusable = true;     // the keyboard stops on it
     bool startTyping = false;  // what holds it asks for the text field
+    bool limitsTyped = true;   // NumberFieldProps::limitsTyped
     std::string returnTo;      // where the keyboard goes when Enter or Escape ends the typing
 };
 
@@ -152,6 +153,10 @@ NumberStep number_box(Ui& ui, std::string_view key, const Box& box, NodeDesc roo
     const std::string id = ui.child_id(key);
     const std::string editId = id + "/edit";
     BoxState& s = ui.state_while_declared<BoxState>(id);  // a drag or a typing ends with the node
+    if (ui.edit_retarget(id)) {
+        if (s.typing && ui.focus() == editId) ui.set_focus(box.returnTo);
+        s = {};
+    }
     const Response response = ui.response(id);
     result.clicked = result.clicked || response.clicked();
     result.hovered = result.hovered || response.hovered;
@@ -162,8 +167,8 @@ NumberStep number_box(Ui& ui, std::string_view key, const Box& box, NodeDesc roo
     NumberStep out;
     out.value = box.value;
     out.mixed = out.beforeMixed = mixed;
-    const auto apply = [&](double to) {
-        to = scale.clamped(to);
+    const auto apply = [&](double to, bool limit = true) {
+        if (limit) to = scale.clamped(to);
         if (!std::isfinite(to) || (!out.mixed && to == out.value)) return;
         if (!out.set) {
             out.before = out.value;
@@ -243,7 +248,7 @@ NumberStep number_box(Ui& ui, std::string_view key, const Box& box, NodeDesc roo
         if (given.is_number()) to = given.get<double>();
         if (given.is_string()) to = typed_number(given.get_ref<const std::string&>(), *box.unit);
         if (to) {
-            apply(*to);
+            apply(*to, box.limitsTyped);
             s.typing = false;
         }
     }
@@ -288,7 +293,7 @@ NumberStep number_box(Ui& ui, std::string_view key, const Box& box, NodeDesc roo
             if (s.typed == s.seed || s.typed.empty()) {
                 done = back = true;
             } else if (number) {
-                apply(*number);
+                apply(*number, box.limitsTyped);
                 done = back = true;
             } else {
                 s.error = true;
@@ -297,7 +302,7 @@ NumberStep number_box(Ui& ui, std::string_view key, const Box& box, NodeDesc roo
         } else if (escape || typed.cancelled) {
             done = back = true;
         } else if (!typed.focused && !std::exchange(s.entering, false)) {
-            if (s.typed != s.seed && number) apply(*number);
+            if (s.typed != s.seed && number) apply(*number, box.limitsTyped);
             done = true;
         }
         if (typed.focused) s.entering = false;
@@ -385,6 +390,7 @@ NumberFieldResult number_field(Ui& ui, std::string_view key, const NumberFieldPr
     box.unit = &props.unit;
     box.enabled = props.enabled;
     box.settable = true;
+    box.limitsTyped = props.limitsTyped;
     box.returnTo = id;
     NodeDesc root = number_root("numberField", Role::TextField, props, ui.theme().size(Size::Field));
     const NumberStep step = number_box(ui, key, box, std::move(root), out);
@@ -401,6 +407,7 @@ NumberFieldResult slider(Ui& ui, std::string_view key, const SliderProps& props)
     const std::string id = ui.child_id(key);
     const std::string trackId = id + "/track";
     SliderState& s = ui.state_while_declared<SliderState>(id);
+    if (ui.edit_retarget(id)) s = {};
     const Response response = ui.response(id);
     const Response track = ui.response(trackId);
     widget::note_response(out, response);
@@ -540,6 +547,7 @@ NumberFieldResult slider(Ui& ui, std::string_view key, const SliderProps& props)
     box.scale = scale;
     box.unit = &props.unit;
     box.enabled = props.enabled;
+    box.limitsTyped = props.limitsTyped;
     box.focusable = false;  // one stop for the keyboard: Enter on the slider types
     box.startTyping = startTyping;
     box.returnTo = id;
@@ -572,6 +580,7 @@ VectorFieldResult vector_field(Ui& ui, std::string_view key, const VectorFieldPr
     const int count = std::clamp(props.count, 2, 4);
     const Scale scale = scale_of(props.min, props.max, props.step, props.decimals);
     VectorState& s = ui.state_while_declared<VectorState>(id);
+    if (ui.edit_retarget(id)) s = {};
     const Response response = ui.response(id);
     widget::note_response(out, response);
 
@@ -599,7 +608,7 @@ VectorFieldResult vector_field(Ui& ui, std::string_view key, const VectorFieldPr
         for (int i = 0; i < count; ++i) {
             const Json& given = (*response.setValue)[std::size_t(i)];
             if (!given.is_number()) continue;
-            const double to = scale.clamped(given.get<double>());
+            const double to = props.limitsTyped ? scale.clamped(given.get<double>()) : given.get<double>();
             if (!std::isfinite(to)) continue;
             out.values[std::size_t(i)] = to;
             mixed = std::uint8_t(mixed & ~(1u << i));
@@ -617,7 +626,8 @@ VectorFieldResult vector_field(Ui& ui, std::string_view key, const VectorFieldPr
     widget::apply_common(root, props);
     // Each component needs room for a few figures.
     const float each = ui.theme().size(Size::Field) * 0.375f;
-    if (root.layout.width == kAuto)
+    // One that grows takes the room there is: a column narrower than the natural width does not shrink a width.
+    if (root.layout.width == kAuto && root.layout.grow <= 0.0f)
         root.layout.width = std::max(ui.theme().size(Size::Field),
                                      each * float(count) + (props.linkable ? ui.theme().size(Size::Control) : 0.0f));
     if (root.layout.minWidth == kAuto) root.layout.minWidth = 0.0f;
@@ -648,12 +658,13 @@ VectorFieldResult vector_field(Ui& ui, std::string_view key, const VectorFieldPr
         box.scale = scale;
         box.unit = &props.unit;
         box.enabled = props.enabled;
+        box.limitsTyped = props.limitsTyped;
         box.returnTo = id + "/" + std::string(kAxisKeys[at]);
         NodeDesc number;
         number.kind = "vectorNumber";
         number.role = Role::TextField;
         number.name = box.name;
-        number.layout.width = 0.0f;
+        number.layout.width = each;  // what it would like: in less room every component gives up the same
         number.layout.grow = 1.0f;
         number.layout.minWidth = 0.0f;
         const std::array<double, 4> before = out.values;

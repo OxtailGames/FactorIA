@@ -1007,6 +1007,7 @@ DenoiseOutput RtDenoiser::add_passes(FrameGraph& graph, TransientTargets& target
     out.width = w;
     out.height = h;
     out.passes = declared;
+    ++passes_;
     return out;
 }
 #if defined(_MSC_VER)

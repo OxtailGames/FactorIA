@@ -1,0 +1,52 @@
+{
+    "editor": {
+        "hierarchy": {
+            "say": {
+                "couldNotAttachIt": "Could not attach it: {err}",
+                "couldNotChangeActive": "Could not change Active: {err}",
+                "couldNotCreateTheEntity": "Could not create the entity: {err}",
+                "couldNotDeleteTheEntity": "Could not delete the entity: {failure}",
+                "couldNotMoveTheEntity": "Could not move the entity: {err}",
+                "couldNotMoveTop": "Could not move '{id}' to the top level: {error}",
+                "couldNotMoveUnder": "Could not move '{id}' under '{parent}': {error}",
+                "couldNotRename": "Could not rename: {err}",
+                "thisEditCannotBeUndone": "This edit cannot be undone: {name} made something Undo cannot restore (for example a prefab nested more than 64 levels). Save the scene before editing on, or reload it to revert.",
+                "softJelly": "Jelly",
+                "softSlime": "Slime",
+                "softBalloon": "Balloon",
+                "softTyre": "Tyre",
+                "kitPlayer": "XR player",
+                "kitBox": "Grabbable box",
+                "kitLever": "Lever",
+                "kitWheel": "Wheel",
+                "kitDrawer": "Drawer",
+                "kitDoor": "Door",
+                "kitButton": "Push button",
+                "kitDial": "Dial",
+                "createSoftBody": "Create soft body",
+                "createInteraction": "Create interaction",
+                "createWorldPanel": "Create world panel",
+                "worldPanelTip": "Widgets on a rectangle of the world, that a mouse, a ray or a finger can press",
+                "createEmptyEntity": "Create empty entity",
+                "createGeometryCache": "Create geometry cache",
+                "createEmptyChild": "Create empty child",
+                "paste": "Paste",
+                "rename": "Rename...",
+                "active": "Active",
+                "attachToBone": "Attach to bone...",
+                "moveToTheTopLevel": "Move to the top level",
+                "geometryCacheTip": "An entity with a GeometryCache: choose its .fageo in the Inspector",
+                "kitSocket": "Socket",
+                "duplicate": "Duplicate",
+                "duplicateMany": "Duplicate ({selected})",
+                "copy": "Copy",
+                "copyMany": "Copy ({selected})",
+                "cut": "Cut",
+                "cutMany": "Cut ({selected})",
+                "delete": "Delete",
+                "deleteMany": "Delete ({selected})",
+                "clipboardHoldsNoText": "The clipboard holds no text: copy entities first."
+            }
+        }
+    }
+}

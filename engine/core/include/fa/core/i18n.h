@@ -123,6 +123,10 @@ public:
     std::vector<Problem> load_tables();
     // Adds or replaces a table (tests, tools). The language must be one of configure()'s.
     Result<void> add_table(StringTable table);
+    // Adds the entries of `table` to those of its language, without copying what is there; a language configure() did not
+    // name is added to the list. A key the language has already is an error that changes nothing (tools that keep the
+    // strings of a language in several files).
+    Result<void> merge_table(StringTable table);
 
     const std::vector<std::string>& languages() const { return languages_; }
     const std::string& default_language() const { return default_; }

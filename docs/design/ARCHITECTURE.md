@@ -95,12 +95,12 @@ engine/            runtime modules (ship inside every game)
 player/            factoria_player — minimal runtime for exported games; it links fa_runtime and never fa_authoring or fa_live (the configure fails otherwise). factoria_player_dev is the same player plus the live link (player/live/, docs/LIVE_EDITS.md)
 tools/             developer tools (desktop only)
   authoring/       fa_authoring the commands only developer tools use (the scene file commands `prefab.save` and `scene.format`; `anim.*`, `skin.*` and `bones.*` editing and viewing (`anim.pose`, `anim.filmstrip`, `anim.list`); the vfx review commands `vfx.check`, `vfx.budget`, `vfx.filmstrip`; the `mesh.*` tools including `mesh.save`; `scene.import_ascii` and `scene.ascii_edit`); registered into every Engine by `fa::authoring::install()` (the CLI, editor and tests call it), not in the player
-  toolui/          fa_toolui   the tools' own interface: the tree of a window, its layout, input, texts and registry, drawing helpers over render::UiPainter, the theme as data, outline icons; it uses fa_core, fa_platform and fa_render only, never ImGui, a World or the editor, and players never link it (the configure fails otherwise)
+  toolui/          fa_toolui   the tools' own interface: the tree of a window, its layout, input, texts and registry, drawing helpers over render::UiPainter, the theme as data, outline icons; it uses fa_core, fa_platform and fa_render only, never a World or the editor, and players never link it (the configure fails otherwise)
   common/          fa_tooling  scaffolding, validation, ENGINE_FEEDBACK, embedded docs, API export, export (platform settings, icons, exe icon patcher, texture compression with the Basis Universal encoder, atlas packing), setup (one-click install of the JDK, Android SDK, players, CMake), palette lock, AI-content disclosure, the server of the live link (`project.live`: the only listener of the link; loopback unless asked, both sides prove a per-project token, every message authenticated) and putting the development app on a phone, emulator or simulator (`devices.deploy`: export, install, pairing and launch through `adb`, `simctl` and `devicectl`)
   mcp/             fa_mcp      Model Context Protocol server (stdio; loopback HTTP for the editor)
   dap/             fa_dap      Debug Adapter Protocol server of the script debugger (framing, launch validation, DapServer); `factoria dap` runs it
   ai/              fa_ai       AI providers (API keys + Claude Code / Codex CLIs), agent loop, roles; asset providers (images, sounds, 3D models) and the assets.generate_* commands
-  editor/          fa_editor   Dear ImGui editor with AI assistant panel
+  editor/          fa_editor   the editor, on fa_toolui, with its AI assistant panel
   cli/             factoria    the single developer binary
   vscode/          the VS Code extension of the script debugger (plain JS, no build step): embedded in fa_tooling and installed by `factoria setup vscode`; it starts `factoria dap` (docs/DEBUGGING.md)
   bench/           fa_bench    the engine's microbenchmarks (ECS queries, hierarchy, physics, render gather, command dispatch, script bridge, audio mix) with a baseline per machine kind (docs/PERFORMANCE.md, "Microbenchmarks")
@@ -113,7 +113,7 @@ skills/            the engine's AI skills (one SKILL.md per folder), baked into 
 schemas/           JSON Schemas (project, feedback, AI config); scene schema is generated
 docs/              documentation in English (embedded into the binary); translations in docs/i18n/<lang>/ (some are behind the English text: each says so at its top)
 examples/          sample games (also used as integration tests: the `example_*` ctest tests, run in Release builds)
-platforms/         android/ (Gradle), ios/, web/ and plugins/ (the store and ads backend plugins) packaging; windows/ (installer script) and linux/ (AppImage files) for the downloads
+platforms/         android/ (Gradle), ios/, visionos/ (plist and Swift app), web/ and plugins/ (the store and ads backend plugins) packaging; windows/ (installer script) and linux/ (AppImage files) for the downloads
 cmake/             CMake functions, platform selection and toolchain files
 scripts/           build, test, CI and packaging scripts for each operating system (docs/design/BUILDING.md)
 feedback/          how the feedback of the examples is collected and triaged (the roadmap is kept outside the repository, in `private/` of a maintainer's checkout)
@@ -232,6 +232,8 @@ becomes the engine roadmap.
   doctest executable has them; doctest's own `--source-file` would match the raw `__FILE__`, which has slashes on
   Ninja and backslashes under MSBuild). The ctest entry `tooling_split_check` (`cmake/fa_doctest_split_check.cmake`,
   plain CMake) fails unless the entries together list exactly the test cases of the whole executable, each once.
+  `fa_test_runtime` is `runtime_1` ... `runtime_4` (label `runtime`), a quarter of its files each: `fa_add_tests(<module>
+  PARTS <n>)` splits any module this way.
   Entries run at the same time, so two test cases never share a fixed name outside their process: temp folders come
   from `fa::fs::make_temp_dir` (they carry the process id) and servers bind port 0. The one shared name is the
   container of `sign.macos`'s sandboxed app in `~/Library/Containers`: that test case takes one of 16 slot ids

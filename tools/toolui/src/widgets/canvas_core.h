@@ -23,14 +23,16 @@ inline constexpr double kPreciseZoom = 0.005;  // per logical unit of a trackpad
 inline constexpr double kKeyZoom = 1.25;
 
 // Which rectangles of many touch one, without looking at them all: a static tree over them (sort, tile, group by 16),
-// made again when they change.
+// made again when they change, and by refit() when the rects said by set() have left the groups large.
 class BoxIndex {
 public:
     void build(std::span<const CanvasRect> rects);
     // Appends the indices of those that overlap `area`, in rising order.
     void query(const CanvasRect& area, std::vector<std::uint32_t>& out) const;
     void clear();
-    // The rect of item `i` is another one; refit() once they are all said. The groups stay as they were built.
+    // The rect of item `i` is another one; refit() once they are all said. The groups stay as they were built, until
+    // many have moved and the boxes of the groups are three times as large as they were: then refit() builds it again
+    // (an index of up to 32,768).
     void set(std::uint32_t i, const CanvasRect& r);
     void refit();
     std::optional<CanvasRect> bounds() const;  // of all of them
@@ -44,14 +46,17 @@ private:
     std::vector<CanvasRect> leaves_;
     std::vector<std::uint32_t> order_;  // leaves_[k] is the rectangle order_[k]
     std::vector<Level> levels_;
-    std::vector<std::uint32_t> slot_;   // of item i in leaves_, made at the first set()
-    std::vector<std::uint32_t> dirty_;  // the groups of the first level that a set() touched
-    std::vector<std::uint8_t> marked_;  // which those are
+    std::vector<std::uint32_t> slot_;          // of item i in leaves_, made at the first set()
+    std::vector<std::uint32_t> dirty_;         // the groups of the first level that a set() touched
+    std::vector<std::uint8_t> marked_;         // which those are
+    double spread_ = 0.0, built_ = 0.0;        // widths plus heights of the first level's boxes, now and at build()
+    std::size_t strayed_ = 0;                  // calls of set() since build()
+    mutable std::vector<std::uint64_t> bits_;  // of a query that found many: which
     mutable std::size_t looked_ = 0;
 };
 
 // Makes `have` hold what `want` holds, allocating only for what differs. True: it held something else.
-bool match_keys(std::set<std::string, std::less<>>& have, const std::set<std::string, std::less<>>& want);
+bool match_keys(KeySet& have, const KeySet& want);
 
 }  // namespace canvasui
 

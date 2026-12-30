@@ -32,6 +32,18 @@ struct TextFieldProps {
     Layout layout;
     bool reportsEdits = true;  // false: what is typed in it is no edit (a search): take_edits() hears nothing
     bool holdsEscape = false;  // Escape is always the field's, not what closes the popup or dialog around it
+    // When the keyboard comes to it, only the first this many bytes are selected (a file's name without its
+    // extension); 0: all of it.
+    std::size_t selectBytes = 0;
+    // Another number: the field takes `value` again, with the caret at its end, even while it is being typed in (a
+    // command line that brings back what was typed before).
+    std::uint64_t reset = 0;
+    // Tab comes to the field, which does nothing with it: the host reads it from Ui::response (a completion). Shift+Tab
+    // still moves the keyboard back.
+    bool takesTab = false;
+    bool takesBackTab = false;  // with takesTab: Shift+Tab comes to the field too
+    bool caretAtEnd = false;    // when the keyboard comes to it nothing is selected and the caret is at the end
+    bool errorFloats = false;   // `error` floats under the field instead of taking room (a field in a row)
 };
 struct TextFieldResult : WidgetResult {
     std::string value;       // what it holds after this build's input
@@ -62,6 +74,9 @@ struct NumberFieldProps {
     bool shown = true;
     Layout layout;             // as wide as a text field unless a width is given
     bool reportsEdits = true;  // false: a part of a bigger widget, which reports the edit: take_edits() is silent
+    // False: a typed or set number beyond min..max is given as it is, for a host that refuses it and says why. A drag
+    // and the keys still keep to the limits.
+    bool limitsTyped = true;
 };
 struct NumberFieldResult : WidgetResult {
     double value = 0.0;
@@ -86,6 +101,7 @@ struct SliderProps {
     Text reason;
     bool shown = true;
     Layout layout;
+    bool limitsTyped = true;  // as of a number field: false lets a typed or set number go past the track's ends
 };
 // A track with its number beside it, which is a number field (drag it, or click to type). A press on the track goes
 // there and a drag follows (Shift: ten times finer); arrows, Page, Home and End as in a number field; Enter types.
@@ -108,6 +124,7 @@ struct VectorFieldProps {
     Text reason;
     bool shown = true;
     Layout layout;
+    bool limitsTyped = true;  // as NumberFieldProps::limitsTyped
 };
 struct VectorFieldResult : WidgetResult {
     std::array<double, 4> values{};

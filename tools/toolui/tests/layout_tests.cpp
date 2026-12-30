@@ -40,6 +40,24 @@ TEST_CASE("toolui layout: a column places its children with padding and gap") {
     CHECK_RECT(w.ui.nodes()[0].rect, 0, 0, 800, 600);
 }
 
+TEST_CASE("toolui layout: in a narrow column a width with a smaller minimum gives way, a plain one is kept") {
+    Window w;
+    w.build([](Ui& ui) {
+        ui.column("c", sized(100, 100));
+        NodeDesc yields = box(160, 20);
+        yields.layout.minWidth = 40;
+        ui.leaf("yields", yields);
+        ui.leaf("kept", box(160, 20));
+        NodeDesc least = box(160, 20);
+        least.layout.minWidth = 120;
+        ui.leaf("least", least);
+        ui.close();
+    });
+    CHECK(w.at("c/yields").rect.w == 100);
+    CHECK(w.at("c/kept").rect.w == 160);
+    CHECK(w.at("c/least").rect.w == 120);
+}
+
 TEST_CASE("toolui layout: free space is shared by grow, to the pixel") {
     for (const float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
         Window w;
@@ -661,4 +679,29 @@ TEST_CASE("toolui layout: what 5,000 nodes cost") {
     MESSAGE("5,002 nodes: first build " << first << " ms (shapes every text), then " << best << " ms");
     CHECK(w.ui.nodes().size() == 5002);
     CHECK(w.ui.errors().empty());
+}
+
+TEST_CASE("toolui layout: a line of a wrapping row does not shrink one that does not shrink") {
+    Window w;
+    w.width = 400;
+    w.build([](Ui& ui) {
+        Layout row;
+        row.wrap = true;
+        row.height = kAuto;
+        ui.row("r", row);
+        Layout area;
+        area.width = 300;
+        ui.scroll("a", area);
+        for (int i = 0; i < 100; ++i) ui.leaf(std::to_string(i), box(80, 20));
+        ui.close();
+        area.shrink = 0;
+        ui.scroll("b", area);
+        ui.leaf("t", box(80, 200));
+        ui.close();
+        ui.close();
+        ui.leaf("foot", box(kAuto, 100));
+    });
+    CHECK(w.at("r").rect.h == 500);
+    CHECK(w.at("r/b").rect.h == 200);
+    CHECK(w.at("r/a").rect.h == 300);
 }

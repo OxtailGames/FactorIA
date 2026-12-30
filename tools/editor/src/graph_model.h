@@ -1,6 +1,7 @@
-// The logic of the editor's Graph panel with no ImGui and no window: the material being edited (a *.material.json with
+// The logic of the editor's Graph panel with no window: the material being edited (a *.material.json with
 // a "graph", docs/SHADERS.md "Node graphs"), the graph as the user is changing it, what the checker says about it, and
-// the undo steps. graph_panel.cpp draws it; graph_preview.h renders it; graph_tests.cpp and the autotest drive it.
+// the undo steps. material_graph_panel*.cpp draw it; graph_preview.h renders it; graph_tests.cpp,
+// material_graph_panel_tests.cpp and the autotest drive it.
 //
 // ONE SET OF CODE. The graph is checked by check_material_document (the code behind `material.graph.validate`) and
 // saved by `material.graph.generate` with the graph as the `graph` argument, so the file and the snippet the editor
@@ -15,6 +16,7 @@
 // message and the graph stays as it was.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -26,15 +28,19 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/tooling/material_graph.h"
+#include "fa/toolui/text.h"
 
 namespace fa::editor {
+
+// The most groups of a graph the editor reads.
+inline constexpr std::size_t kGraphMaxGroups = 200;
 
 using GraphCommandFn = std::function<CommandResult(const std::string& name, const Json& args)>;
 
 struct GraphStep {
     int id = 0;
     std::string rel;  // the material the edit was made on
-    std::string label;
+    toolui::Text label;
     Json before, after;  // the "graph" object
     // A step that set the default of a param ("Set as default"): the param and its default before and after. It touches
     // the file, not the graph (before and after are null).
@@ -55,14 +61,14 @@ struct GraphStep {
 
 struct GraphEditOutcome {
     bool ok = true;
-    std::string error;               // what is wrong, with the checker's hint
+    toolui::Text error;              // what is wrong, with the checker's hint
     int step = 0;                    // the undo step recorded (0 = nothing changed, or a gesture is open)
     std::string id;                  // add_node / paste: the id of the (first) node made
     std::vector<std::string> nodes;  // delete_entry refused because nodes read it: their ids
     // A param or texture command that went through but left something the user has to know (the snippet it had to write
     // again was not written, or still names the old identifier): the sentences of the command, also in status(). Empty
     // when all is well.
-    std::string note;
+    toolui::Text note;
 };
 
 struct GraphSaveOutcome {
@@ -73,7 +79,7 @@ struct GraphSaveOutcome {
     bool externalChange = false;
     bool written = false;  // the snippet or the material file changed on disk
     std::string state;     // the snippet's state before the save ("missing", "graph_changed", "hand_edited"...)
-    std::string error;
+    toolui::Text error;
 };
 
 // What the checker said about one node or link (or the graph as a whole).
@@ -127,15 +133,17 @@ public:
     bool is_open() const { return !rel_.empty(); }
     const std::string& path() const { return rel_; }
     std::string title() const;
-    const std::string& error() const { return error_; }
-    const std::string& status() const { return status_; }
-    void set_status(const std::string& s) { status_ = s; }
+    const toolui::Text& error() const { return error_; }
+    const toolui::Text& status() const { return status_; }
+    void set_status(const toolui::Text& s) { status_ = s; }
     const std::string& project_dir() const { return projectDir_; }
 
     // ---- the graph and what the checker says ---------------------------------------------------------------------
     const Json& graph() const { return graph_; }
     const Json& material_json() const { return doc_; }  // the file with the graph as edited
     std::uint64_t revision() const { return revision_; }
+    // Moves only when something that is not a position changed: what the pictures depend on.
+    std::uint64_t content_revision() const { return contentRevision_; }
     bool dirty() const;  // the graph is not the one in the file
     // The material as it is in the file: the graph as last saved (or read from disk), the params as they are. Null when
     // the graph was never saved. saved_revision() changes whenever that document does (a save, a reload, a param
@@ -156,6 +164,8 @@ public:
     std::string node_id(int index) const;
     const GraphNodeType* node_type(const std::string& id) const;
     Vec2 node_pos(const std::string& id) const;
+    // The place a node of graph()["nodes"] gives: what reads every node takes it from here, without a search each.
+    static Vec2 position_of(const Json& node);
     // Errors and warnings whose pointer is inside node `id` (/graph/nodes/N...) or link `index` (/graph/links/N...),
     // and the rest ("/graph/nodes", "/params/gn_x"...).
     std::vector<GraphIssue> node_issues(const std::string& id) const;
@@ -185,12 +195,23 @@ public:
     void clear_selection() { selected_.clear(); }
     void select_all();
 
+    // ---- comments and groups --------------------------------------------------------------------------------------
+    // Both live in "editor" objects, which the generator ignores: a group in the graph's ("groups": [{id, title,
+    // rect: [x, y, w, h]}]), a comment in its node's ("comment"). Entries of another shape are skipped, and no more
+    // than kGraphMaxGroups are read.
+    struct Group {
+        std::string id, title;
+        double x = 0, y = 0, w = 0, h = 0;
+    };
+    std::vector<Group> groups() const;
+    std::string node_comment(const std::string& id) const;
+
     // ---- edits: one undo step each (or one per gesture) -----------------------------------------------------------
     // A node of `type` at `pos`. A param or texture node names the first param or texture of the material when `ref` is
     // empty.
     GraphEditOutcome add_node(const std::string& type, Vec2 pos, const std::string& ref = "");
-    // The nodes and the links of them. The output node stays.
-    GraphEditOutcome remove_nodes(const std::set<std::string>& ids);
+    // The nodes, the links of them and the groups `groupIds` (not what is inside them). The output node stays.
+    GraphEditOutcome remove_nodes(const std::set<std::string>& ids, const std::set<std::string>& groupIds = {});
     GraphEditOutcome move_nodes(const std::set<std::string>& ids, float dx, float dy);
     // "node.port" ends. A link into an input that has one replaces it. Refused when the checker would find a new error.
     GraphEditOutcome connect(const std::string& from, const std::string& to);
@@ -198,6 +219,18 @@ public:
     GraphEditOutcome remove_link(int index);
     // A constant of an input (a number or an array of numbers); null removes it (the input is then its default).
     GraphEditOutcome set_input(const std::string& id, const std::string& port, const Json& value);
+    // The same while a gesture is open (a value being dragged or typed), with no check until the gesture ends.
+    GraphEditOutcome set_input_live(const std::string& id, const std::string& port, const Json& value);
+    // Puts nodes and groups where they are told (whole numbers), one step. The check of the graph is kept: where
+    // things are is nothing to it.
+    GraphEditOutcome set_layout(const std::map<std::string, Vec2>& positions,
+                                const std::map<std::string, std::array<double, 4>>& groupRects,
+                                const toolui::Text& label);
+    // A new group over a rectangle of the canvas; GraphEditOutcome::id is its id.
+    GraphEditOutcome add_group(const std::string& title, const std::array<double, 4>& rect);
+    GraphEditOutcome rename_group(const std::string& id, const std::string& title);
+    // An empty text takes the comment away.
+    GraphEditOutcome set_comment(const std::string& id, const std::string& text);
     // The param or texture a param/texture node reads.
     GraphEditOutcome set_ref(const std::string& id, const std::string& name);
     // Writes `value` (a number, or an array of numbers) as the default of param `name` in the FILE
@@ -226,7 +259,7 @@ public:
 
     // A drag: live edits made between begin and end make one step labelled `label` (none when nothing changed).
     void begin_gesture();
-    GraphEditOutcome end_gesture(const std::string& label);
+    GraphEditOutcome end_gesture(const toolui::Text& label);
     bool gesture_open() const { return gesture_; }
     void cancel_gesture();  // back to the graph at begin_gesture
 
@@ -289,10 +322,12 @@ private:
     }
     // Replaces the graph with `next`: strict = refuse when the check finds an error the graph had not; records the
     // step.
-    GraphEditOutcome commit(Json next, const std::string& label, bool strict);
-    GraphEditOutcome fail(const std::string& message) const;
+    GraphEditOutcome commit(Json next, const toolui::Text& label, bool strict);
+    GraphEditOutcome fail(const toolui::Text& message) const;
     void touch();
     static bool same_graph(const Json& a, const Json& b);
+    // The groups of the graph as a list to change, made when there is none.
+    static Json& groups_of(Json& graph);
     static std::string unique_id(const Json& list, const std::string& base);
     Json graph_for_save() const;
     // The default of param `name` as the file has it now (the parsed one when the file gives none); null when there is
@@ -300,23 +335,24 @@ private:
     Json current_param_default(const std::string& name) const;
     // Calls material.param.set_default and takes the new default into doc_ (the file's stamp too). Returns "" or what
     // went wrong.
-    std::string write_param_default(const std::string& name, const Json& value, Json* previous, bool* written);
+    toolui::Text write_param_default(const std::string& name, const Json& value, Json* previous, bool* written);
     // One of the six param/texture commands with the graph held here; on success takes the file's params, textures and
     // hash (and the graph the command changed) into the document. Returns "" or what went wrong (readers: the nodes
     // that kept it from being deleted). lastNote_ gets what the command said that the user must know (snippet.error,
     // warnings); the callers copy it to the outcome and to status().
-    std::string run_entry_command(const std::string& op, bool texture, const Json& args, Json* result,
-                                  std::vector<std::string>* readers);
+    toolui::Text run_entry_command(const std::string& op, bool texture, const Json& args, Json* result,
+                                   std::vector<std::string>* readers);
     // `externalPending`: the file already differed from stamp_ before our write (an outside change not polled yet):
     // stamp_ stays, so the next poll finds it. Otherwise stamp_ takes the stamp of the file as read here, when no one
     // wrote it between the two stats around the read.
     void take_entries_from_file(const Json* newGraph, bool externalPending);
     bool external_pending() const { return is_open() && stamp() != stamp_; }
-    std::string apply_entry_step(const GraphStep& s, bool forward);
+    toolui::Text apply_entry_step(const GraphStep& s, bool forward);
 
     std::string projectDir_;
     GraphCommandFn call_;
-    std::string rel_, error_, status_;
+    std::string rel_;
+    toolui::Text error_, status_;
     std::vector<std::string>
         strayTmp_;  // temporary files of create() that could not be removed (a virus scanner holds them): tried again
     Json doc_;      // the file, with doc_["graph"] == graph_ (kept in step)
@@ -327,9 +363,10 @@ private:
     std::string snippetError_;  // validate's snippet.error of an "unreadable" snippet
     std::set<std::string> selected_;
     std::uint64_t revision_ = 1;
+    std::uint64_t contentRevision_ = 1;
     std::uint64_t savedRevision_ = 1;
     Stamp stamp_;
-    std::string lastNote_;
+    toolui::Text lastNote_;
     bool conflict_ = false;
     bool gesture_ = false;
     Json gestureBefore_;

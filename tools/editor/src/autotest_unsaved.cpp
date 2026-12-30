@@ -2,8 +2,8 @@
 // Editor::at_section_UW(AtScript&) adds its steps to the script, called by at_build_tools_script in the order of the full run
 // (autotest_sections.h).
 //
-// The switch question is the modal "Unsaved changes##project" with the buttons "Save and open", "Discard and open" and
-// "Cancel": the script presses them by their labels, so they are items of the modal window itself (no PushID, no child window).
+// The switch question is a dialog with the buttons "Save and open", "Discard and open" and "Cancel", which the script
+// clicks by their recorded names (switch:save, switch:discard, switch:cancel).
 // The quit dialog's buttons are not pressed here: "Save and quit" and "Discard and quit" would end the whole run.
 #include <filesystem>
 #include <memory>
@@ -14,7 +14,6 @@
 #include "autotest_common.h"
 #include "editor_internal.h"
 #include "fa/tooling/scaffold.h"
-#include "imgui_internal.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -33,7 +32,6 @@ struct UwWorld {
     std::string factoriaJson;  // A's factoria.json as the section found it
 };
 
-constexpr const char* kSwitchModal = "Unsaved changes##project";
 constexpr const char* kOtherScene = "scenes/unsaved-other.scene.json";
 constexpr const char* kMaterial = "assets/at-unsaved/plain.material.json";
 constexpr const char* kDialogue = "dialogue/at-unsaved.dialogue";
@@ -57,15 +55,6 @@ constexpr const char* kMaterialJson = R"({
 constexpr const char* kDialogueText = "== greeting\nelder: Hello there. #id:a1a1a1\n-> end\n";
 constexpr const char* kDialogueEdited = "== greeting\nelder: Hello again, traveller. #id:a1a1a1\n-> end\n";
 
-// The window of the popup `name` when it is open, else null.
-ImGuiWindow* open_popup(const char* name) {
-    ImGuiWindow* w = ImGui::FindWindowByName(name);
-    if (!w) return nullptr;
-    for (const ImGuiPopupData& p : GImGui->OpenPopupStack)
-        if (p.Window == w) return (w->Active || w->WasActive) ? w : nullptr;
-    return nullptr;
-}
-
 }  // namespace
 
 void Editor::at_section_UW(AtScript& at) {
@@ -77,11 +66,13 @@ void Editor::at_section_UW(AtScript& at) {
         return engine_ && stdfs::equivalent(projectDir_, dir, ec);
     };
     auto has_entity = [this](const char* name) { return engine_ && bool(world().find(name)); };
-    // Presses the button `label` of the open popup `popup` (the next frame acts on it).
-    auto press = [this](const char* popup, const char* label) {
-        ImGuiWindow* win = open_popup(popup);
-        at_check(win != nullptr, std::string("the popup ") + popup + " is open to press \"" + label + "\"");
-        if (win) ImGui::ActivateItemByID(win->GetID(label));
+    // How many dialogs are in sight.
+    auto questions = [this] {
+        int n = 0;
+        if (shell_)
+            for (const toolui::Node& node : shell_->ui().nodes())
+                if (node.shown && node.role == toolui::Role::Dialog) ++n;
+        return n;
     };
     // An edit of the open scene, as a user makes one: one more entity that is not in the file.
     auto mark = [this, has_entity] {
@@ -91,7 +82,7 @@ void Editor::at_section_UW(AtScript& at) {
         at_check(has_entity(kMark) && dirty() && has_unsaved_work(), "precondition: the scene has an unsaved entity");
     };
     auto asks = [this, w, in_project](const std::string& when) {
-        at_check(open_popup(kSwitchModal) != nullptr, when + ": the question \"Unsaved changes\" is shown");
+        at_check(at_visible("switch:discard"), when + ": the question \"Unsaved changes\" is shown");
         at_check(in_project(w->a), when + ": the first project is still the open one");
     };
     auto wait_for_project = [this, &step, w, in_project](bool first) {
@@ -107,7 +98,6 @@ void Editor::at_section_UW(AtScript& at) {
     // Back to the first project, on the clean fixture, whatever the check before left open: every check starts the same way.
     auto back_to_first = [this, &step, w, in_project, wait_for_project] {
         step(3, [this, w, in_project] {
-            if (GImGui->OpenPopupStack.Size > 0) ImGui::ClosePopupToLevel(0, false);
             showReloadConfirm_ = false;
             pendingScene_.clear();
             pendingOpen_.clear();
@@ -117,10 +107,9 @@ void Editor::at_section_UW(AtScript& at) {
             showDialogue_ = false;
             graph_close_document();
             graph_release_textures();
-            graph_ = GraphUi{};
             showGraph_ = false;
             platformSettings_.clear();
-            showPlatformSettings_ = platformCloseAsk_ = false;
+            platformCloseAsk_ = false;
             dirty_ = false;
             if (!in_project(w->a)) pendingOpen_ = w->a;
         });
@@ -160,11 +149,11 @@ void Editor::at_section_UW(AtScript& at) {
         at_check(has_entity(kMark) && dirty(), "...and the unsaved entity is still there");
         at_check(!pendingOpen_.empty(), "...and the switch waits for the answer");
     });
-    step(4, [press] { press(kSwitchModal, "Cancel"); });
-    step(3, [this, w, in_project, has_entity] {
+    click("switch:cancel");
+    step(3, [this, w, in_project, has_entity, questions] {
         at_check(in_project(w->a) && pendingOpen_.empty() && !pendingWelcome_, "Cancel drops the pending switch");
         at_check(has_entity(kMark) && dirty(), "...and keeps the unsaved entity");
-        at_check(open_popup(kSwitchModal) == nullptr, "...and closes the question");
+        at_check(questions() == 0, "...and closes the question");
     });
 
     // ---- Discard and open
@@ -173,10 +162,8 @@ void Editor::at_section_UW(AtScript& at) {
         mark();
         open_project(w->b);
     });
-    step(4, [asks, press] {
-        asks("before Discard and open");
-        press(kSwitchModal, "Discard and open");
-    });
+    step(4, [asks] { asks("before Discard and open"); });
+    click("switch:discard");
     step(6, [this, w, in_project] {
         at_check(in_project(w->b) && pendingOpen_.empty(), "Discard and open opens the second project");
         at_check(!has_unsaved_work(), "...with nothing unsaved");
@@ -190,10 +177,8 @@ void Editor::at_section_UW(AtScript& at) {
         mark();
         open_project(w->b);
     });
-    step(4, [asks, press] {
-        asks("before Save and open");
-        press(kSwitchModal, "Save and open");
-    });
+    step(4, [asks] { asks("before Save and open"); });
+    click("switch:save");
     step(6, [this, w, in_project] {
         at_check(in_project(w->b) && pendingOpen_.empty(), "Save and open opens the second project");
         at_check(read_file(w->a + "/" + w->scene).find(kMark) != std::string::npos,
@@ -212,10 +197,8 @@ void Editor::at_section_UW(AtScript& at) {
         at_check(!save_scene_now() && dirty(), "precondition: saving the scene fails");
         open_project(w->b);
     });
-    step(4, [asks, press] {
-        asks("before a Save and open that fails");
-        press(kSwitchModal, "Save and open");
-    });
+    step(4, [asks] { asks("before a Save and open that fails"); });
+    click("switch:save");
     step(6, [this, w, in_project, has_entity] {
         at_check(in_project(w->a), "a failed save keeps the first project open");
         at_check(has_entity(kMark) && dirty(), "...with the unsaved entity, still unsaved");
@@ -234,12 +217,12 @@ void Editor::at_section_UW(AtScript& at) {
         atReopenIn_ = 10;
         close_project();
     });
-    step(4, [this, asks, has_entity, press] {
+    step(4, [this, asks, has_entity] {
         at_check(atReopenIn_ == 10, "closing the project with a dirty scene does not reach the welcome screen");
         asks("closing the project with a dirty scene");
         at_check(has_entity(kMark), "...and the unsaved entity is still there");
-        press(kSwitchModal, "Cancel");
     });
+    click("switch:cancel");
     step(4, [this, w, in_project] {
         at_check(in_project(w->a) && !pendingWelcome_, "Cancel stays in the project");
         atReopenIn_ = 0;
@@ -257,16 +240,14 @@ void Editor::at_section_UW(AtScript& at) {
         focus_window("Graph");
     });
     step(4, [this, w] {
-        if (!graph_.model || !graph_.model->is_open()) return at_check(false, "the Graph panel has the material");
-        graph_edited(graph_.model->set_input("out", "roughness", Json(0.2)));
-        at_check(graph_.model->dirty() && !has_unsaved_scene(), "precondition: only the material has edits");
+        if (!graph_ || !graph_->is_open()) return at_check(false, "the Graph panel has the material");
+        graph_edited(graph_->set_input("out", "roughness", Json(0.2)));
+        at_check(graph_->dirty() && !has_unsaved_scene(), "precondition: only the material has edits");
         at_check(has_unsaved_work(), "an edited Graph material counts as unsaved work (quit asks about it)");
         open_project(w->b);
     });
-    step(4, [asks, press] {
-        asks("switching with an edited material");
-        press(kSwitchModal, "Save and open");
-    });
+    step(4, [asks] { asks("switching with an edited material"); });
+    click("switch:save");
     step(6, [this, w, in_project] {
         at_check(in_project(w->b), "Save and open opens the second project");
         auto material = parse_json(read_file(w->a + "/" + kMaterial));
@@ -285,10 +266,8 @@ void Editor::at_section_UW(AtScript& at) {
         at_check(has_unsaved_work(), "unsaved platform settings count as unsaved work (quit asks about them)");
         open_project(w->b);
     });
-    step(4, [asks, press] {
-        asks("switching with unsaved platform settings");
-        press(kSwitchModal, "Save and open");
-    });
+    step(4, [asks] { asks("switching with unsaved platform settings"); });
+    click("switch:save");
     step(6, [this, w, in_project] {
         at_check(in_project(w->b), "Save and open opens the second project");
         auto project = parse_json(read_file(w->a + "/factoria.json"));
@@ -313,12 +292,11 @@ void Editor::at_section_UW(AtScript& at) {
         at_check(has_unsaved_dialogue() && has_unsaved_scene(), "precondition: the scene and a dialogue have edits");
         open_project(w->b);
     });
-    step(4, [this, asks, press] {
+    step(4, [this, asks, questions] {
         asks("switching with a dirty scene and a dirty dialogue");
-        at_check(GImGui->OpenPopupStack.Size == 1,
-                 "...and it is the only question open (" + std::to_string(GImGui->OpenPopupStack.Size) + " popups)");
-        press(kSwitchModal, "Save and open");
+        at_check(questions() == 1, "...and it is the only question open (" + std::to_string(questions()) + " dialogs)");
     });
+    click("switch:save");
     step(6, [this, w, in_project] {
         at_check(in_project(w->b), "one Save and open is enough to open the second project");
         at_check(read_file(w->a + "/" + w->scene).find(kMark) != std::string::npos, "...with the scene saved");
@@ -405,9 +383,9 @@ void Editor::at_section_UW(AtScript& at) {
         mark();
         showReloadConfirm_ = true;
     });
-    step(4, [press] { press("Reload scene##confirm", "Reload"); });
-    step(4, [this, has_entity] {
-        at_check(!has_entity(kMark) && !dirty() && GImGui->OpenPopupStack.Size == 0,
+    click("reload:reload");
+    step(4, [this, has_entity, questions] {
+        at_check(!has_entity(kMark) && !dirty() && questions() == 0,
                  "Reload in the editor's own question reloads at once");
     });
     back_to_first();
@@ -415,9 +393,9 @@ void Editor::at_section_UW(AtScript& at) {
         mark();
         pendingScene_ = kOtherScene;
     });
-    step(4, [press] { press("Unsaved changes##open", "Discard changes"); });
-    step(4, [this, has_entity] {
-        at_check(has_entity("Other Marker") && !has_entity(kMark) && GImGui->OpenPopupStack.Size == 0,
+    click("scene:discard");
+    step(4, [this, has_entity, questions] {
+        at_check(has_entity("Other Marker") && !has_entity(kMark) && questions() == 0,
                  "Discard changes in the editor's own question opens the other scene at once");
     });
 

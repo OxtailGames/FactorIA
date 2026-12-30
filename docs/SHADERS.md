@@ -433,7 +433,7 @@ A material can be built from nodes instead of GLSL. Add a `"graph"` to the `.mat
 writes the snippet named by `shader` from it, so a graph and the code stay one document: the generated GLSL is plain, readable
 text (one line per node, with a comment naming the node id) that compiles through the same path as a hand-written snippet
 (`shader.compile`, `factoria validate`, hot reload, export). A graph needs no editor: an AI or a person writes the JSON, and
-the editor's Graph panel (View > Graph, [EDITOR.md](EDITOR.md)) edits the same JSON with the same commands.
+the editor's Graph panel (Panels > Graph, [EDITOR.md](EDITOR.md)) edits the same JSON with the same commands.
 
 ```json
 "graph": {
@@ -602,7 +602,7 @@ scene.set_component {"component": "SceneSettings", "fields": {"skyMaterial": "ma
 scene.set_component {"component": "SceneSettings", "fields": {"skyMaterialParams": {"sunGlow": 0.6}}, "merge": true}
 ```
 
-`SceneSettings` has no entity, so the command takes no `id`. In the editor, View > Scene settings does the same: it lists
+`SceneSettings` has no entity, so the command takes no `id`. In the editor, the Scene settings of the level (Panels > Scene settings) do the same: it lists
 the settings, a sky material's params appear typed by `material.info` with a Reset each, and every change is one undo
 step.
 
@@ -676,7 +676,7 @@ void sky(in SkyInput i, inout SkySurface s) {
 }
 ```
 
-Put `"skyMaterial": "materials/sky-dusk.material.json"` in the scene's settings (the command above, or View > Scene
+Put `"skyMaterial": "materials/sky-dusk.material.json"` in the scene's settings (the command above, or Panels > Scene
 settings in the editor) and look with `factoria run --headless --frames 60 --screenshot-at 59` (the camera must be a
 perspective one).
 

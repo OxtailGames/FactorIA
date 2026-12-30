@@ -2,92 +2,138 @@
 
 The editor shows these notes when it offers an update, and each release on GitHub uses its section. Newest first.
 
-Older versions, one file per minor version with its patch releases: [0.80](changelog/0.80.md), [0.79](changelog/0.79.md), [0.78](changelog/0.78.md), [0.77](changelog/0.77.md), [0.76](changelog/0.76.md), [0.75](changelog/0.75.md), [0.74](changelog/0.74.md), [0.73](changelog/0.73.md), [0.72](changelog/0.72.md), [0.71](changelog/0.71.md), [0.70](changelog/0.70.md), [0.69](changelog/0.69.md), [0.68](changelog/0.68.md), [0.67](changelog/0.67.md), [0.66](changelog/0.66.md), [0.65](changelog/0.65.md), [0.64](changelog/0.64.md), [0.63](changelog/0.63.md), [0.62](changelog/0.62.md), [0.61](changelog/0.61.md), [0.60](changelog/0.60.md), [0.59](changelog/0.59.md), [0.58](changelog/0.58.md), [0.57](changelog/0.57.md), [0.56](changelog/0.56.md), [0.55](changelog/0.55.md), [0.54](changelog/0.54.md), [0.53](changelog/0.53.md), [0.52](changelog/0.52.md), [0.51](changelog/0.51.md), [0.50](changelog/0.50.md), [0.49](changelog/0.49.md), [0.48](changelog/0.48.md), [0.47](changelog/0.47.md), [0.46](changelog/0.46.md), [0.45](changelog/0.45.md), [0.44](changelog/0.44.md), [0.43](changelog/0.43.md), [0.42](changelog/0.42.md), [0.41](changelog/0.41.md), [0.40](changelog/0.40.md), [0.39](changelog/0.39.md), [0.38](changelog/0.38.md), [0.37](changelog/0.37.md), [0.36](changelog/0.36.md), [0.35](changelog/0.35.md), [0.34](changelog/0.34.md), [0.33](changelog/0.33.md), [0.32](changelog/0.32.md), [0.31](changelog/0.31.md), [0.30](changelog/0.30.md), [0.29](changelog/0.29.md), [0.28](changelog/0.28.md), [0.27](changelog/0.27.md), [0.26](changelog/0.26.md), [0.25](changelog/0.25.md), [0.24](changelog/0.24.md), [0.23](changelog/0.23.md), [0.22](changelog/0.22.md), [0.21](changelog/0.21.md), [0.20](changelog/0.20.md), [0.19](changelog/0.19.md), [0.18](changelog/0.18.md), [0.17](changelog/0.17.md), [0.16](changelog/0.16.md), [0.15](changelog/0.15.md), [0.14](changelog/0.14.md), [0.13](changelog/0.13.md), [0.12](changelog/0.12.md), [0.11](changelog/0.11.md), [0.10](changelog/0.10.md), [0.9](changelog/0.9.md), [0.8](changelog/0.8.md), [0.7](changelog/0.7.md), [0.6](changelog/0.6.md), [0.5](changelog/0.5.md), [0.4](changelog/0.4.md), [0.3](changelog/0.3.md), [0.2](changelog/0.2.md), [0.1](changelog/0.1.md).
+Older versions, one file per minor version with its patch releases: [0.83](changelog/0.83.md), [0.82](changelog/0.82.md), [0.81](changelog/0.81.md), [0.80](changelog/0.80.md), [0.79](changelog/0.79.md), [0.78](changelog/0.78.md), [0.77](changelog/0.77.md), [0.76](changelog/0.76.md), [0.75](changelog/0.75.md), [0.74](changelog/0.74.md), [0.73](changelog/0.73.md), [0.72](changelog/0.72.md), [0.71](changelog/0.71.md), [0.70](changelog/0.70.md), [0.69](changelog/0.69.md), [0.68](changelog/0.68.md), [0.67](changelog/0.67.md), [0.66](changelog/0.66.md), [0.65](changelog/0.65.md), [0.64](changelog/0.64.md), [0.63](changelog/0.63.md), [0.62](changelog/0.62.md), [0.61](changelog/0.61.md), [0.60](changelog/0.60.md), [0.59](changelog/0.59.md), [0.58](changelog/0.58.md), [0.57](changelog/0.57.md), [0.56](changelog/0.56.md), [0.55](changelog/0.55.md), [0.54](changelog/0.54.md), [0.53](changelog/0.53.md), [0.52](changelog/0.52.md), [0.51](changelog/0.51.md), [0.50](changelog/0.50.md), [0.49](changelog/0.49.md), [0.48](changelog/0.48.md), [0.47](changelog/0.47.md), [0.46](changelog/0.46.md), [0.45](changelog/0.45.md), [0.44](changelog/0.44.md), [0.43](changelog/0.43.md), [0.42](changelog/0.42.md), [0.41](changelog/0.41.md), [0.40](changelog/0.40.md), [0.39](changelog/0.39.md), [0.38](changelog/0.38.md), [0.37](changelog/0.37.md), [0.36](changelog/0.36.md), [0.35](changelog/0.35.md), [0.34](changelog/0.34.md), [0.33](changelog/0.33.md), [0.32](changelog/0.32.md), [0.31](changelog/0.31.md), [0.30](changelog/0.30.md), [0.29](changelog/0.29.md), [0.28](changelog/0.28.md), [0.27](changelog/0.27.md), [0.26](changelog/0.26.md), [0.25](changelog/0.25.md), [0.24](changelog/0.24.md), [0.23](changelog/0.23.md), [0.22](changelog/0.22.md), [0.21](changelog/0.21.md), [0.20](changelog/0.20.md), [0.19](changelog/0.19.md), [0.18](changelog/0.18.md), [0.17](changelog/0.17.md), [0.16](changelog/0.16.md), [0.15](changelog/0.15.md), [0.14](changelog/0.14.md), [0.13](changelog/0.13.md), [0.12](changelog/0.12.md), [0.11](changelog/0.11.md), [0.10](changelog/0.10.md), [0.9](changelog/0.9.md), [0.8](changelog/0.8.md), [0.7](changelog/0.7.md), [0.6](changelog/0.6.md), [0.5](changelog/0.5.md), [0.4](changelog/0.4.md), [0.3](changelog/0.3.md), [0.2](changelog/0.2.md), [0.1](changelog/0.1.md).
 
 ## Unreleased
 
-## 0.81.0
+## 0.84.0
 
-Play together, and turn back time. Games made of scripts can host and join over the internet, the local network or a
-relay with room codes, with prediction, rollback or lockstep, lobbies and a dedicated server. A running game can also be
-taken back to any of its last seconds, by commands, by scripts and with a time bar in the editor.
+The editor has an interface of its own, drawn by the engine, in place of Dear ImGui. It looks different, draws only
+when something changes, stays usable with large projects, and a project can add its own windows, tools, Inspector
+controls, scene drawings and file editors to it. AI assistants can now use what is on screen, as a person does.
 
-- **Multiplayer for games made of scripts** (`docs/MULTIPLAYER.md`). The `Networked` component picks which components
-  and fields of an entity travel; one machine is the server and owns the world, the others load its scene and follow it,
-  with spawns and destroys, ownership, interest by distance or team, late join and smooth movement. The `factoria`
-  module has `net`: `net.host`, `net.join`, `net.leave`, who this machine is (`net.role`, `net.isServer`,
-  `net.localPeer`, `net.peers`), ownership (`this.isMine`, `net.setOwner`) and remote calls (`static calls`,
-  `this.call`, `net.call` with `net.on`) that the receiver checks for who may call, how often and how large. `static
-  runsOn = "server" | "owner"` narrows where a class runs. One code base plays alone, hosted and joined. The commands
-  `net.host`, `net.join`, `net.leave`, `net.info`, `net.call` and `net.set_owner` do the same for agents.
-- **Client prediction.** `"predict": true` in `Networked` runs a player's character or vehicle on that player's machine
-  the moment the key is pressed, with the same script and physics as on the server, which corrects it where they differ;
-  what a predicted behaviour spawns appears at once. No netcode in the script: `input.*` answers with the input of the
-  entity's owner on the server too. `"rewindHits": true` makes a player's raycasts and overlaps on the server see an
-  entity where that player's machine drew it, up to 0.4 s back. `factoria.json` `"network"` takes `prediction` (the web,
-  Android and iOS need `true`; an export writes it when a scene or prefab has `predict`) and `predictionHistoryMB`.
-- **Rollback and lockstep** ("Games that run the same on every machine"). `net.host` with `mode: "rollback"` or
-  `"lockstep"` makes every machine run the whole game, and only inputs and commands travel, for 2 to 4 players. A game
-  written for several players at one keyboard with `input.player(n)` plays over the network with no change in its
-  scripts. Machines compare their state as they play; a difference ends the match naming the step, the entity, the
-  component and the field, and `net.sync_test` finds, on one machine, what in a game would make two disagree. Spectators
-  join a match at any time, and `net.replay_save` saves it as an input replay. A match does not depend on the machine:
-  every step sees one screen size, language and text scale, `time.scale` starts at 1, and `game.today()` throws inside a
-  step. `dropSeconds` is how long a player who went silent is waited for.
-- **Ways in.** `net.host` can open a room on a relay (`relay`, `token`, `code`) and answer the local network (`lan`),
-  `net.join` takes `{relay, room}`, and `net.discover` lists the games of the local network. A client that loses its
-  connection is waited for (`reconnectSeconds`) and comes back by itself with its peer number and its entities. Lobbies
-  and quick match (`net.lobby`, `net.quickMatch`): create, list, join by code, data, ready, chat, kick and start.
-- **A relay of your own** (`factoria relay`, `net.serve_relay`): host and players behind routers meet there by room
-  code, over UDP or WebSocket. It passes on sealed packets, unreadable to it when the client pins the server's key, has
-  limits on rooms, peers, bytes and idle time, and runs the lobbies with `--lobbies`. Over UDP the two ends also try to
-  reach each other directly.
-- **Dedicated server.** `factoria export --server` (`project.export {"server": true}`, Linux, Windows and macOS) writes
-  the game as a server with no window, graphics or sound that hosts by itself (`"net": {"server"}` in `factoria.json`),
-  logs to standard output and ends cleanly on Ctrl+C or SIGTERM. `net.server.keep` names what it ships whole.
-  `factoria_player <project> --server` runs one from a project folder. It keeps the cells of a streamed world loaded
-  around every player.
-- **The transport.** Encrypted connections over UDP, WebSocket and, for web players, a WebRTC data channel (unordered,
-  without retransmission, and back to WebSocket when it does not open or stops carrying): reliable, unreliable and
-  sequenced messages, congestion control, limits against a hostile peer, and no external library
-  (`docs/NETWORKING_REALTIME.md`). `net.stats` measures connections and `net.simulate` adds delay, jitter and loss on
-  purpose, the same way every run. The two ends of a WebRTC channel learn each other's IP address, also behind a relay;
-  `"network": {"webrtc": "off"}` leaves the channel out, and `iceServers` names STUN servers (none by default).
-- **Games of the local network** ask for what they need: with `"network": {"lan": true}` an export adds the Android
-  permissions, the iOS and macOS prompt text (`network.lanPurpose`) and the iOS multicast entitlement, which Apple has
-  to grant (`lanIosMulticast: false` leaves it out). `sign.macos` with `distribution: "appStore"` gives the sandbox its
-  network entitlements, for `network.hosts` as well.
-- **When the host leaves** another player can take its place, with the world it last received, and the rest join it,
-  through a relay room or directly: `"network": {"migration": "known"}` or `"full"`, or `net.host({migration})`. Scripts
-  hear `netHost`, and `net.leave({end: true})` finishes the session for everybody. Off by default: it changes who a
-  player trusts. For `replicate` games, not for rollback or lockstep.
-- **Lobbies of the platform.** The Steam plugin offers the same `net.lobby` over Steam's matchmaking, with rich presence
-  and invitations (`net.lobby.invite()`, `net.lobby.join({invite})`, the `netInvite` event, `+connect_lobby <id>` or
-  `+net_invite <invite>` on the player's command line); any backend plugin can (plugin ABI 7, older plugins load as
-  before). Tried against a mock of Steam's library only.
-- **Trying it with several players on one machine.** `play.auto` takes `clients` (with `mode` and `net`, a bad network):
-  it plays the server and its clients in one process, with one bot per player, and answers with what differs between
-  their worlds. Tests have `net.testSession`. The Profiler has a Network tab (bytes, round trip, loss, corrections and
-  rollbacks, per peer, entity and field), also for a linked device, where `net.info` and `net.stats` run too.
-  `net.check` reads the project and such a session, and lists what will break or cost too much, each with its fix.
-- **Turn back time in a running game** (`docs/REWIND.md`). `play.snapshot`, `play.restore`, `play.snapshots`,
-  `play.rename` and `play.forget` keep a moment of the game in memory and go back to it, with entities, physics,
-  scripts, timers and input. With `runtime.rewind` in the project the game also records its recent past, so
-  `play.restore` can go to any step or `secondsAgo` of it, and forward again with `keepLater`. Scripts have
-  `game.snapshot`, `game.restore`, `game.rewind(seconds)`, the `restored` event and `static keepOnRestore` for what must
-  survive a restore. Some things do not go back (the page lists them), and it is refused while a network session runs.
-- **A time bar in the editor**, next to Play, Pause, Step and Stop: drag it to see any moment still kept, press Play to
-  go on from there, keep moments under a name and press F8 for one step back. The editor keeps the last 10 seconds
-  without any change to the project (Play > Keep the past while playing). A hot reload drops what was kept, and going
-  back ends the recording of input of that play session (`inputEnds`).
-- New project setting `runtime.scriptClock`: `"fixed"` advances script timers and tweens with the fixed step, so they
-  fire at the same step at any frame rate. The default, `"frame"`, behaves as before.
-- New examples: `gem-scrum`, where one to four players collect gems and shove each other, from a lobby, hosted or
-  on a dedicated server; and `push-duel`, where two push each other at one keyboard or over the network with rollback.
-- C++: `Physics::set_query_past` asks queries about poses of the past; `RaycastOptions` has `only` and `without`;
-  `fa::crypto` has X25519; `fa/scene/world_snapshot.h` copies, restores and hashes a running world.
-- On desktop the script heap lives in a memory block of the engine's own, at no cost in the script benchmarks, and the
-  2D physics visits its bodies in one fixed order.
-- Fixed: importing, from a behaviour, a name a module does not export no longer makes the engine abort when it closes.
-- Fixed: two engines in one process: the second is refused with a reason, where it used to draw with a graphics context
-  that died with the first.
+Measured against 0.83.0 on a MacBook Air M5 (Release builds, runs in turn; docs/design/TOOLUI_BASELINE.md):
+
+| | 0.83.0 | 0.84.0 |
+|---|---|---|
+| Frames drawn while nothing changes | 59.8 per second | 0 |
+| CPU while nothing changes, empty scene / example | 6.9 % / 10.4 % | 0 % / 0 % |
+| Memory after a minute, empty scene / example | 229 / 242 MB | 174 / 178 MB |
+| Memory after ten minutes | 260 MB | 199 MB |
+| CPU per input event with 100,000 entities (median) | 26-27 ms | 0.72-0.78 ms |
+| CPU per input event, empty scene and example (median) | 0.49-0.80 ms | 0.70-1.01 ms |
+| First gesture after a rest, slowest event | 4 ms | 10-12 ms |
+| Size of the editor program | 149.1 MB | 165.3 MB |
+
+### The new look and the window
+
+- **A new frame** (docs/editor/EDITOR_WINDOW.md): a thin toolbar (project and level, Select, Move, Turn, Size, Panels,
+  Export, Play), docked panels that you move by their tabs, and a status line. A project that is new to the layout
+  starts with the scene, Hierarchy and Inspector. Double click a tab to show that panel alone.
+- **Panels** lists every panel by group, with a search box. The **View** button over the scene has the view switches.
+- **A field at the bottom** (Ctrl+K, Cmd+K) finds panels, actions, objects of the open scene and files of the project,
+  or passes your text to the AI Assistant, which sends it only when you press Enter there.
+- **Interface settings** (File menu, Ctrl+, or Cmd+,): dark, light or system theme, scale from 75 % to 200 %, names
+  beside icons, reduce motion, whether Play takes the whole window, and draw only when needed.
+- **A still editor draws nothing**: no frames and next to no CPU until something changes. The audio device opens at
+  the first sound and closes after a few seconds of silence.
+- Text fields take input methods and dead keys, and the editor follows a change of the display's scale while it runs.
+- `factoria run` and the editor learn of changed files from the system instead of scanning the folders.
+
+### Panels
+
+Every panel was rebuilt. Long lists, trees and tables build only what is in sight, work from the keyboard and say why
+a button is off.
+
+- **Hierarchy**: made for 100,000 entities, with rename in the row, and a first row for the level itself.
+- **Project**: lists up to 50,000 files (was 20,000), read in the background. Drag an entity onto a folder to make a
+  prefab. Rename or move files and folders (F2 or drag): references in scenes, prefabs, documents, scripts and
+  `factoria.json` are rewritten, mentions that cannot be rewritten are listed, and one Undo takes it back.
+- **Inspector**: folding components, a search box for fields, lists with add, remove and reorder, "Edit as JSON", and
+  an eyedropper on colour pickers. A number out of range is refused with a message instead of clamped.
+- **Console**: keeps 200,000 lines (64 MB), filters by level, category and text, and shows the code a line names.
+- **AI Assistant**: select and copy text across messages, search the history, see each change of a run with its value
+  before and after, keep or undo them one by one, and compare the scene with how it was when the run started.
+- **Settings** is one window with a search over every setting: platform, graphics, interface, computer setup, project
+  trust, AI, memory, tool servers and feedback. It also opens from the start screen.
+- **Help** (F1): the documentation, with search and back and forward, and Engine Feedback.
+- **Performance** (new): frame graph that holds still when clicked, two frames compared, network when there is one.
+- **Reports** (new): every play session and AI review of the project, with pictures and comparison of two sessions.
+- **Animation graph**: Find state, Add state by typing, and Align for the selected states.
+- **Table** works like a spreadsheet. **Export** is a docked panel, and checking the platforms no longer stops the
+  window (it did for about 70 ms every two seconds while open). Play on Phone is part of **Devices**.
+- **Vector**: with a drawing of 20,000 paths, a frame went from about a second to a few milliseconds while you scroll,
+  zoom or drag, and costs nothing while still.
+
+### Your project can extend the editor
+
+The files go in `tools/`, agents can use them, and none goes into an exported game (docs/PROJECT_WINDOWS.md,
+docs/EXTENDING_EDITOR.md).
+
+- **Windows** (`tools/windows/<id>.js`): a panel made of the editor's widgets. Saving the file reloads it.
+- **A panel for every tool**: each `tools/<name>.js` gets a form made from its `input`, with Run as one Undo step, the
+  result and the last 20 runs. Tools report progress with `fa.progress("...")`.
+- **Inspector controls** (`tools/inspector/`) and **actions** (`tools/actions/`, in the menus and the search field).
+- **Scene drawings** (`tools/scene/`): shapes, draggable handles and brushes over the scene.
+- **File editors** (`tools/editors/`): your own kind of file (quests, recipes, waves) with its tab, Undo and schema
+  errors.
+- **New window...** in Panels, or `project.new_window`, `new_tool`, `new_control`, `new_action`, `new_scene` and
+  `new_editor`, writes a working one to start from. `factoria api --dts` types them.
+- **Settings > Project > Editor extensions** lists them with their state, and you can turn each off.
+- What an extension may do follows project trust: an untrusted project's gets at most `read` and `state`. A file that
+  changes and asks for more than an agent gets waits for your **Allow**.
+- `examples/gem-roller` uses each kind.
+
+### For AI agents
+
+- `editor.ui.list`, `press`, `type`, `set`, `wait` and `screenshot` use the editor's interface from its AI chats and
+  the agents they run (docs/editor/EDITOR_AGENT_INTERFACE.md). Money, trust, installing, publishing, discarding and
+  sending stay with the person; secrets are never read, typed or pictured; a chat's clicks are in its change list.
+- `assets.move` renames or moves files with their references (`dryRun` to preview).
+- `scene.set_element` writes one element of an array field; `scene.set_components` writes one component of many
+  entities, all or none.
+- `window_test.open`, `read`, `press`, `type`, `set` and `close` try a project's window without the editor.
+- `editor.extensions` lists the project's extensions; `editor.frames` counts drawn frames by cause.
+- Command tools can report progress (CLI stderr, MCP progress), and argument checks enforce `maxLength` and
+  `multipleOf`.
+
+### Fixes
+
+- **The "cinematic" look no longer turns the picture almost black.** A gain or a gamma of the colour grading written as
+  `[1.05, 1, 0.94]` was read as a colour in 0..255 and divided by 255, in the looks of `postprocess.apply_preset`, in
+  scene files, in animation clips and in commands. Both fields are now read as they are written. A scene saved after
+  that look was applied holds a gain of about 0.004: apply the look again, or set `colorGradingGain` to `[1, 1, 1]`.
+- A colour brighter than white (emissive, light, gradient key) survives a save. It is now written as
+  `{"r": 2, "g": 1, "b": 1, "a": 1}`. One already saved as `[2, 1, 1, 1]` still reads as 0..255: set it again.
+- Play and Step in the editor start with the scripts and `.json` modules that are on disk, not an older copy.
+- The Stamp button of the Model panel's Paint works.
+
+### What changed that you should know
+
+- **Where things went.** Terrain, foliage, tilemap, spline, bone, vehicle, soft body, dress-up and model paint tools
+  are sections of the Inspector of the selected object. Scene settings and Lightmap show when you select the level's
+  row; Post-processing, Cells, Level generator and World map are sections too. Their Panels entries take you there.
+- Profiler and Network are now **Performance**; Audio and Validation are tabs of the Console; the **Level** panel is
+  called **Blockout** (files and commands unchanged); Model compare is the Before and after view of Model; Auto-rig is
+  in Animation and Art check in Image.
+- The View menu is the **View** button over the scene. Validate Project and Save Screenshot are in the File menu, and
+  Step in the Play menu.
+- **Your layout.** Which panels were open is taken over once from the earlier version, not where they were. Each
+  project keeps its own layout in `~/.factoria/layouts/`.
+- **Play takes the whole window** by default. Turn it off in the Play menu.
+- With several entities selected, a value that one of them refuses now changes none.
+- Limits: collider outlines stop at 30,000 lines (the scene says so); in a Vector drawing of more than 600 elements or
+  128 KB a drag shows outlines and applies on release; the path tracer stops at 1024 samples in the edit view when
+  `maxSamples` sets no end; a project window has 5 s of CPU per event, 128 MB and 5,000 nodes.
+- The editor is in English.
+
+### For engine users
+
+- `external/imgui` and its backend are gone, and `factoria docs licenses` no longer lists Dear ImGui.
+- `tools/toolui` (`fa_toolui`) is the interface library for developer tools; players never link it
+  (docs/design/TOOLUI.md).
+- Text without a `World`: `fa/render/text_layout.h` and `glyph_atlas.h`. The `TextField` editing model is now in
+  `fa/core/text_edit.h`.
+- Tool windows: `AppDesc::needs_frame`, `app_wake()`, `app_system_dark_mode()`, `app_set_cursor()`.
+- `Engine::keep_picture` keeps the last picture through a paused frame; `Renderer::still_work()` says how many more
+  frames a still world needs.

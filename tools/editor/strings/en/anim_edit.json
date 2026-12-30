@@ -1,0 +1,9 @@
+{
+  "editor": {
+    "anim_edit": {
+      "say": {
+        "couldNotTheClipEdit": "Could not {forward} the clip edit: {error}"
+      }
+    }
+  }
+}

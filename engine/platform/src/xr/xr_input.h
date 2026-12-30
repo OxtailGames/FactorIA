@@ -90,6 +90,9 @@ private:
 // declares and the app does not have yet. The answer counts from the next session on where the runtime reads it at the
 // session's start.
 void ask_headset_permissions(bool hands, bool eyes);
+// The same for the room or the anchors: asks the first time and says where the answer stands, read about once a second.
+// Refused is the player's "no", or no answer for a minute; a later grant in the system's settings is still seen.
+Access headset_access(Need need);
 #endif
 
 }  // namespace fa::xr

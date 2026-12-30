@@ -24,7 +24,7 @@ constexpr double kMaxSize = 100000.0;           // logical units
 constexpr std::size_t kMaxDataSamples = 20000;  // of a series of a plot
 constexpr std::size_t kMaxLanguages = 32;
 
-constexpr std::array<PropSpec, 14> kCommonProps{{
+constexpr std::array<PropSpec, 15> kCommonProps{{
     {"width", PropType::Number, 0, kMaxSize, "", "", "Width in logical units; the content's when not given."},
     {"height", PropType::Number, 0, kMaxSize, "", "", "Height in logical units; the content's when not given."},
     {"minWidth", PropType::Number, 0, kMaxSize, "", "", "The smallest width; as small as the content allows."},
@@ -40,6 +40,8 @@ constexpr std::array<PropSpec, 14> kCommonProps{{
     {"tooltip", PropType::Text, 0, 0, "", "", "What its tooltip says."},
     {"shown", PropType::Bool, 0, 0, "", "true", "false leaves it out of the layout."},
     {"selected", PropType::Bool, 0, 0, "", "false", "Marked as the chosen one."},
+    {"target", PropType::String, 0, 0, "", "",
+     "What it and its children edit (an entity, a file): another one cancels what was being done."},
 }};
 
 constexpr std::array<PropSpec, 7> kContainerProps{{
@@ -505,13 +507,20 @@ struct CheckedLists {
     std::vector<One> lists;
 };
 
+// Where a node is in the tree. Its pointer is written out only for an error: a node is declared in every frame.
+struct Where {
+    const Where* up = nullptr;
+    std::size_t child = 0;
+    std::string pointer() const { return up ? up->pointer() + "/children/" + std::to_string(child) : std::string(); }
+};
+
 struct Builder {
     Ui& ui;
     const KindTable& kinds;
     std::uint64_t revision = 0;
 
     // As check_value. A list may be long: in a tree with a revision it is gone through only when that changes.
-    std::optional<Problem> check(const PropSpec& property, const Json& value, const std::string& key) {
+    std::optional<Problem> check(const PropSpec& property, const Json& value, std::string_view key) {
         if (property.type != PropType::Choices && property.type != PropType::Options &&
             property.type != PropType::Rows && property.type != PropType::MenuItems &&
             property.type != PropType::Series)
@@ -534,20 +543,22 @@ struct Builder {
         return problem;
     }
 
-    void build(const Json& node, const std::string& pointer, std::size_t ordinal) {
-        const std::string byPlace = "#" + std::to_string(ordinal);
+    void build(const Json& node, const Where& where, std::size_t ordinal) {
+        const auto byPlace = [ordinal] { return "#" + std::to_string(ordinal); };
         if (!node.is_object()) {
-            ui.error(byPlace, std::string("a node must be an object, got ") + node.type_name(),
-                     "Write {\"kind\": \"text\", \"id\": \"title\", \"props\": {\"text\": \"Hello\"}}.", pointer);
+            ui.error(byPlace(), std::string("a node must be an object, got ") + node.type_name(),
+                     "Write {\"kind\": \"text\", \"id\": \"title\", \"props\": {\"text\": \"Hello\"}}.",
+                     where.pointer());
             return;
         }
         // The id first: the error of a node that has one stands under it.
         const Json* id = member(node, "id");
         const bool hasId = id && id->is_string() && !id->get_ref<const std::string&>().empty() &&
                            id->get_ref<const std::string&>().size() <= kMaxKeyBytes;
-        const std::string key = hasId ? id->get<std::string>() : byPlace;
+        const std::string placed = hasId ? std::string() : byPlace();
+        const std::string_view key = hasId ? std::string_view(id->get_ref<const std::string&>()) : placed;
         const auto fail = [&](const std::string& message, const std::string& hint, const std::string& at) {
-            ui.error(key, message, hint, pointer + at);
+            ui.error(key, message, hint, where.pointer() + at);
         };
         if (!hasId)
             return fail("a node needs an \"id\": a text of 1 to " + std::to_string(kMaxKeyBytes) + " bytes",
@@ -563,10 +574,11 @@ struct Builder {
         const Json* kindName = member(node, "kind");
         if (!kindName || !kindName->is_string())
             return fail("a node needs a \"kind\"", did_you_mean("", kinds.names()), "/kind");
-        const std::string written = clipped(kindName->get_ref<const std::string&>(), 64);
-        const KindSpec* spec = kinds.find(written);
-        if (!spec)
+        const KindSpec* spec = kinds.find(kindName->get_ref<const std::string&>());
+        if (!spec) {
+            const std::string written = clipped(kindName->get_ref<const std::string&>(), 64);
             return fail("there is no kind of node '" + written + "'", did_you_mean(written, kinds.names()), "/kind");
+        }
 
         NodeDesc desc;
         desc.kind = spec->name;
@@ -603,11 +615,22 @@ struct Builder {
                         "Write \"children\": [ ... ].", "/children");
 
         common(*spec, given, desc);
+        // What this node and those in it are of, for as long as they are declared.
+        const Json* target = member(given, "target");
+        const bool targets = target && target->is_string() && find_prop(*spec, "target");
+        const std::string outer(targets ? ui.edit_target() : std::string_view());
+        if (targets) ui.edit_target(target->get_ref<const std::string&>());
+        declare(*spec, given, desc, key, children, where);
+        if (targets) ui.edit_target(outer);
+    }
+
+    void declare(const KindSpec& kindSpec, const Props& given, NodeDesc& desc, std::string_view key,
+                 const Json* children, const Where& where) {
+        const KindSpec* spec = &kindSpec;
         if (spec->declare) {
             const std::size_t count = children ? children->size() : 0;
             DataNode data{ui, key, desc.name, given, desc, count, {}, revision};
-            const std::string under = pointer + "/children/";
-            data.child = [&](std::size_t i) { build((*children)[i], under + std::to_string(i), i); };
+            data.child = [&](std::size_t i) { build((*children)[i], Where{&where, i}, i); };
             const bool before = ui.declaring_data();
             ui.set_declaring_data(true);
             spec->declare(data);
@@ -622,9 +645,7 @@ struct Builder {
             return;
         }
         if (ui.open(key, desc) != kNoNode && children) {
-            const std::string under = pointer + "/children/";
-            for (std::size_t i = 0; i < children->size() && !ui.full(); ++i)
-                build((*children)[i], under + std::to_string(i), i);
+            for (std::size_t i = 0; i < children->size() && !ui.full(); ++i) build((*children)[i], Where{&where, i}, i);
         }
         ui.close();
     }
@@ -646,30 +667,51 @@ struct Builder {
     }
 
     // The properties every kind has. One that the kind redefines is the kind's own: only its `apply` reads it.
+    // Only what is written is looked at: a node is declared in every frame that draws it, and most say none of these.
     static void common(const KindSpec& spec, const Props& given, NodeDesc& desc) {
-        static const Props kNone = Json::object();
-        const auto from = [&](std::string_view name) -> const Props& {
-            const bool own =
-                std::any_of(spec.props.begin(), spec.props.end(), [&](const PropSpec& p) { return p.name == name; });
-            return own ? kNone : given;
-        };
         Layout& layout = desc.layout;
-        layout.width = number(from("width"), "width", kAuto);
-        layout.height = number(from("height"), "height", kAuto);
-        layout.minWidth = number(from("minWidth"), "minWidth", kAuto);
-        layout.minHeight = number(from("minHeight"), "minHeight", kAuto);
-        layout.maxWidth = number(from("maxWidth"), "maxWidth", kAuto);
-        layout.maxHeight = number(from("maxHeight"), "maxHeight", kAuto);
-        layout.grow = number(from("grow"), "grow", 0.0f);
-        layout.shrink = number(from("shrink"), "shrink", 1.0f);
-        constexpr std::array<Align, 5> kAligns{Align::Auto, Align::Start, Align::Center, Align::End, Align::Stretch};
-        layout.alignSelf =
-            kAligns[std::size_t(choice(from("alignSelf"), "alignSelf", "auto|start|center|end|stretch", 0))];
-        desc.enabled = flag(from("enabled"), "enabled", true);
-        if (const Json* reason = member(from("reason"), "reason")) desc.reason = text_of(*reason);
-        if (const Json* tooltip = member(from("tooltip"), "tooltip")) desc.tooltip = text_of(*tooltip);
-        desc.shown = flag(from("shown"), "shown", true);
-        desc.selected = flag(from("selected"), "selected", false);
+        layout.width = layout.height = layout.minWidth = layout.minHeight = kAuto;
+        layout.maxWidth = layout.maxHeight = kAuto;
+        layout.grow = 0.0f;
+        layout.shrink = 1.0f;
+        layout.alignSelf = Align::Auto;
+        desc.enabled = desc.shown = true;
+        desc.selected = false;
+        for (const auto& item : given.items()) {
+            const std::string_view name = item.key();
+            if (std::any_of(spec.props.begin(), spec.props.end(), [&](const PropSpec& p) { return p.name == name; }))
+                continue;
+            if (name == "width")
+                layout.width = number(given, name, kAuto);
+            else if (name == "height")
+                layout.height = number(given, name, kAuto);
+            else if (name == "minWidth")
+                layout.minWidth = number(given, name, kAuto);
+            else if (name == "minHeight")
+                layout.minHeight = number(given, name, kAuto);
+            else if (name == "maxWidth")
+                layout.maxWidth = number(given, name, kAuto);
+            else if (name == "maxHeight")
+                layout.maxHeight = number(given, name, kAuto);
+            else if (name == "grow")
+                layout.grow = number(given, name, 0.0f);
+            else if (name == "shrink")
+                layout.shrink = number(given, name, 1.0f);
+            else if (name == "alignSelf") {
+                constexpr std::array<Align, 5> kAligns{Align::Auto, Align::Start, Align::Center, Align::End,
+                                                       Align::Stretch};
+                layout.alignSelf = kAligns[std::size_t(choice(given, name, "auto|start|center|end|stretch", 0))];
+            } else if (name == "enabled")
+                desc.enabled = flag(given, name, true);
+            else if (name == "reason")
+                desc.reason = text_of(item.value());
+            else if (name == "tooltip")
+                desc.tooltip = text_of(item.value());
+            else if (name == "shown")
+                desc.shown = flag(given, name, true);
+            else if (name == "selected")
+                desc.selected = flag(given, name, false);
+        }
     }
 };
 
@@ -779,7 +821,7 @@ bool DataNode::changed(DataSeen& seen, std::string_view prop) const {
 
 void build_from_data(Ui& ui, const Json& tree, const KindTable& kinds, std::uint64_t revision) {
     Builder builder{ui, kinds, revision};
-    builder.build(tree, "", 0);
+    builder.build(tree, Where{}, 0);
 }
 
 }  // namespace fa::toolui

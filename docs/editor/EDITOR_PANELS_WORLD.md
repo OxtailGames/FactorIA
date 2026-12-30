@@ -3,9 +3,18 @@ panels are on [Editor: panels](EDITOR_PANELS.md).
 
 # Editor: world panels
 
-## Lightmap panel
+## The level's row and its sections
 
-View > Lightmap bakes the open scene's lightmaps: the same bake as the `lightmap.bake_start`, `lightmap.bake_status` and
+The first row of the Hierarchy is the level itself: the scene's name, with `*` while it has unsaved changes. It is not
+an entity (no drag, rename, delete or menu, not part of a selection of several) and it is there with an empty scene and
+while a filter is typed. Press it (or press Up on the first entity, or Home) and the entity selection is cleared: the
+Inspector shows the level's two sections, [Scene settings](#scene-settings-section) and
+[Lightmap](#lightmap-section). Selecting an entity leaves it. Down goes back to the first entity. **Panels > Scene
+settings** and **Panels > Lightmap** (and the palette's entries) select that row and scroll to the section.
+
+## Lightmap section
+
+The Lightmap section bakes the open scene's lightmaps: the same bake as the `lightmap.bake_start`, `lightmap.bake_status` and
 `lightmap.bake_cancel` commands (docs/rendering/RENDERING_LIGHTING.md, "Baking"), on a job thread, so the editor keeps
 drawing and you can keep working.
 
@@ -29,23 +38,26 @@ drawing and you can keep working.
   how many probes there are and how many lie inside geometry (ignored). **Show probes** draws them in the 3D viewport: a
   sphere per probe coloured by the light it baked (grey before the first bake or after the group was edited, a red cross
   for a probe inside geometry); `LightProbeGroup.showGizmo` hides one group (docs/rendering/RENDERING_LIGHT_PROBES.md).
-  View > Show light probes is the same switch. At most 2048 probes are drawn in all (a stride over every group, so a big
-  scene shows a sample) and probes behind the camera are not drawn. When groups were edited after the bake, the panel
-  shows an orange line "N light probe groups changed since the last bake" (the same groups are grey in the viewport):
+  View button > Show light probes is the same switch. At most 2048 probes are drawn in all (a stride over every group, so a big
+  scene shows a sample) and probes behind the camera are not drawn. When groups were edited after the bake, the section
+  shows a warning line "N light probe groups changed since the last bake" (the same groups are grey in the viewport):
   bake again to refresh them.
-- **The scene.** The panel starts the bake without `apply` and then sets `SceneSettings.lightmaps` through the editor's
+- **The scene.** The section starts the bake without `apply` and then sets `SceneSettings.lightmaps` through the editor's
   own edit path: one undo step, the scene marked as changed (Save keeps it). It does not set it when another scene was
-  opened meanwhile or the game is running; the panel says so and where the files are.
+  opened meanwhile or the game is running; the section says so and where the files are.
 - **Errors.** A refused start (no mesh to light, a bad option, a manifest outside the project, a bake already running)
-  or a failed one (a file that is open in another program cannot be replaced on Windows) is shown in the panel with what
+  or a failed one (a file that is open in another program cannot be replaced on Windows) is shown in the section with what
   to change; nothing is half written.
 
 ## Terrain tool
 
-View > Terrain tool opens a panel (a tab next to Inspector) and, while one of its three modes is on and an entity with a
-`Terrain` component is selected, the viewport paints on the terrain instead of selecting and moving: the gizmo is off
-and a click and drag is a brush stroke. Click the mode again to leave it. It works in edit mode only (the brush changes
-the scene; Stop the game first). The tool is the editor's face of `terrain.sculpt`, `terrain.paint` and `terrain.holes`
+The tool is a section of the Inspector, **Terrain tool**, above the components whenever ONE entity with a `Terrain`
+component is selected. Panels > Terrain tool (and the quick open) shows the Inspector, brings the section into view and
+arms the mode used last; with something else selected it selects the only terrain, or says what to select. While one of
+its three modes is on the viewport paints on the terrain instead of selecting and moving: the gizmo is off, a click and
+drag is a brush stroke, and a line over the viewport says which tool has the mouse. A mode is given up by clicking it
+again, by another selection, by Escape (during a stroke Escape only takes the stroke back), by Play, by closing the
+Inspector and by another viewport tool (a stroke in progress is taken back when the editor window loses the focus). It works in edit mode only (the brush changes the scene; Stop the game first). The tool is the editor's face of `terrain.sculpt`, `terrain.paint` and `terrain.holes`
 (docs/BIG_WORLDS_TERRAIN.md, "Terrain"): every stroke is those commands, so a script or the AI can do the same.
 
 - **Sculpt.** Raise, Lower, Smooth, Flatten. Raise and Lower take an `amount` in metres (the change at the middle of the
@@ -61,8 +73,9 @@ the scene; Stop the game first). The tool is the editor's face of `terrain.sculp
   again.
 - **Brush.** Radius in metres (never more than half the terrain or about 900 texels of the plane the mode edits: the
   heights and holes for Sculpt and Holes, the splat map for Paint, which can be finer), strength 0 to 1 and falloff 0 to
-  1 (1 fades from the middle to the edge, 0 is a hard edge). With the mouse over the viewport: `[` and `]` make the
-  radius smaller and bigger, Shift+`[` and Shift+`]` change the strength, Esc takes the stroke you are drawing back.
+  1 (1 fades from the middle to the edge, 0 is a hard edge). With the mouse over the viewport, or after a
+  press in the section (never while a number is typed): `[` and `]` make the radius smaller and bigger, Shift+`[` and
+  Shift+`]` change the strength, Esc takes the stroke you are drawing back.
 - **The cursor.** A ring of the brush's radius lies on the terrain under the mouse, following its relief (yellow for
   sculpt, blue for paint, red for holes); a second, fainter ring inside it shows where the effect is at full strength
   (radius times one minus falloff).
@@ -96,15 +109,21 @@ The brush itself (settings, stamps along the mouse path, the ring, the ray to th
 
 ## Spline tool
 
-View > Spline tool opens a panel and turns on the viewport editing of the selected entity's `Spline` component (`fa/scene/spline.h`;
-the maths is `tools/editor/src/spline_tool_model.h`, the viewport and the panel `spline_tool.cpp`). It works in 2D (orthographic
+The tool is a section of the Inspector, **Spline tool**, above the components whenever ONE entity is selected that has a
+`Spline`, a `SplineMesh` or a `SplineJunction` component (`fa/scene/spline.h`; the maths is
+`tools/editor/src/spline_tool_model.h`, the viewport `spline_tool.cpp`, the section `spline_section.cpp`). Panels > Spline
+tool (and the quick open) shows the Inspector, brings the section into view and turns on **Edit points in the viewport**;
+without a selected spline it says what to select. An entity that only follows splines (a mesh along another entity's
+spline, a junction) has a button for each of them, which selects it. The tool is given up when the selection changes, on
+Escape, on Play, by closing the Inspector and when another tool is turned on (a drag is taken back when the editor window
+loses the focus). It works in 2D (orthographic
 camera, `space: "2d"`: points drag in x and y, positions keep two numbers) and in 3D (a point drags on the plane through it that
-faces the camera). Everything is written with `scene.set_component` on `Spline.points` (or `closed` / `space`) through the editor's
-command path, so the Inspector, the Console and the AI see the same values, the scene is marked dirty and Save writes them. The tool
-edits only in Edit mode (stop the game first: the panel says so); while the game is paused the curves are still drawn but no handle
+faces the camera). Edits of the points are written with `scene.set_components` on `Spline.points`, and `closed` and `space` with
+`scene.set_component`, through the editor's command path (a hook that watches spline edits names both commands), so the Inspector, the Console and the AI see the same values, the scene is marked dirty and Save writes them. The tool
+edits only in Edit mode (stop the game first: the section says so); while the game is paused the curves are still drawn but no handle
 can be grabbed, and while it plays nothing is drawn.
 
-What is drawn (Edit and Paused, View > Overlays on): the curve of every `Spline` entity as a thin blue line, the selected ones in
+What is drawn (Edit and Paused, View button > Overlays on): the curve of every `Spline` entity as a thin blue line, the selected ones in
 orange and the primary in yellow with its **width** as two side lines (the frame's right in 3D, the clockwise in-plane normal in 2D), small arrows
 for the **direction**, a green dot at the start and a red one at the end of an open curve, and for a closed one a magenta tick at the
 **seam** (point 0) and the closing piece back to it. With the tool on, the primary's points are markers (a circle for `smooth`, a
@@ -120,63 +139,81 @@ not drawn.
 | Ctrl+click elsewhere | Adds a smooth point after the last one, on the plane through it that faces the camera (2D: the z of the plane). |
 | Delete or Backspace | Removes the picked point; a spline keeps at least two points (a notice says so). |
 | M | Cycles the picked point's mode smooth, bezier, corner. To bezier the handles it had are written; leaving bezier removes `tangentIn` / `tangentOut`, which the other modes ignore. |
-| Esc | While dragging: puts the start back with no undo step. Otherwise lets go of the picked point. |
-| P | Turns the viewport editing off and on (the panel's "Edit points in the viewport" box); W, E, R or Q turn it off and give the viewport to the transform gizmos. |
+| Esc | While dragging: puts the start back with no undo step. Otherwise lets go of the picked point, and pressed again gives the tool up. |
+| P | Turns the viewport editing off and on (the section's "Edit points in the viewport" box); W, E, R or Q turn it off and give the viewport to the transform gizmos. |
+
+The keys work with the mouse over the viewport and after a press on the section, never while a field is being typed.
 
 A drag is ONE undo step however many mouse moves it takes; an insert, a delete, a mode change and a point added at the end are one step
 each. A click that is not on a handle (or Ctrl+click) does what a click does anywhere in the viewport: it selects what is under the
 cursor, which includes a Spline by its curve, or starts a marquee.
 
-The panel shows the point count, the length and whether the curve is closed, a **Closed** box and a 3D / 2D combo (each one undo step),
-the list of points (click a row to pick it) and, for the picked point, its position, **Mode**, the two handles (bezier only), **Roll**
-(3D, degrees) and **Width** (metres), and a Delete button. Edits of one field in a row (a drag in the panel) merge into one undo step. A `Spline.points` list with an
-entry that has no position, or more than 1024 entries, is not edited here (the panel says so): fix it in the Inspector.
+The section shows the point count, the length and whether the curve is closed, a **Closed** box and a 3D / 2D switch (each
+one undo step), the table of points (only the rows in view are drawn; a click picks a point, and picking one in the viewport
+brings its row into view) and, for the picked point, its position, **Mode**, the two handles (bezier only), **Roll** (3D,
+degrees) and **Width** (metres), and **Delete point**. The numbers drag and type like the Inspector's; one gesture is one
+undo step, and what is typed goes to the point and spline it was typed for, even if another is picked before it is
+accepted. A `Spline.points` list with an entry that has no position, or more than 1024 entries, is not edited here (the
+section says so): fix it in the component's own fields. Agents find the controls by names that start with `spl:`.
 
-## World Map panel
+## World Map section
 
-View > World Map paints a world on a picture and builds the terrain from it: you edit a `*.worldmap.json` (elevation, rainfall and a
-hand-sculpt layer) and the target `Terrain` follows, rebuilding only the 128-sample tiles a stroke touched, on a worker. The panel
-has the map (Open, Create, Save), the target terrain, the brush (layer Elevation, Rainfall or Sculpt; tool Raise, Lower, Smooth or
-Set; radius, strength, falloff, amount or value, widgets `wm:*`), a 96 x 96 cell 2D view with rain, biome, river and lake overlays,
-and the status (strokes, undo depth, tiles pending, the last rebuild in milliseconds). Drag in the 2D view to paint, or drag over
-the built terrain in the viewport with "Paint in the viewport" on (the click then paints and does not select; the ring follows the
-mouse; `[` `]` change the radius; Esc takes a stroke back).
+The **World map** section of the Inspector paints a world on a picture and builds the terrain from it: you edit a
+`*.worldmap.json` (elevation, rainfall and a hand-sculpt layer) and the target `Terrain` follows, rebuilding only the
+128-sample tiles a stroke touched, on a worker. It is there for the level's row of the [Hierarchy](../EDITOR.md) and for a
+`Terrain3D` entity, under its components; Panels > World map goes to it and opens it (it starts folded). It has the map
+file (Open, the Maps list, "New map..." with Create, Save), the target terrain (with "Fit the terrain to the map" when its
+size or range does not hold the map), Build with a progress bar and Cancel, the brush (layer Elevation, Rainfall or Sculpt;
+Raise, Lower, Smooth or Set; radius, strength, falloff, amount or value, "Paint in the viewport"), the map itself with rain,
+biome, river and lake overlays, Undo and Redo, the status (strokes, undo depth, tiles pending, the last rebuild in
+milliseconds) and "Generate full world...". Agents find the controls by names that start with `wm:`; Create over existing
+files (`wm:create:replace`) and the Yes of a question (`wm:confirm:yes`) are the person's.
 
+- **Painting.** Drag on the map to paint, or drag over the built terrain in the viewport with "Paint in the viewport" on
+  (the click then paints and does not select; the ring follows the mouse). `[` `]` change the radius, `Shift+[` `Shift+]`
+  the strength, and Escape takes a stroke back. A build turns the viewport brush on; another selection, another viewport
+  tool, Escape, Play or closing the Inspector turn it off.
+- **The map's view.** Ctrl or Cmd with the wheel (or a pinch) zooms, a drag with the middle button or Space pans, Home shows
+  the whole map; the wheel alone scrolls the Inspector. Only the part in view is drawn, in tiles made on a worker.
 - **Undo.** A stroke is one entry of the editor's undo stack: Ctrl+Z restores the painted pixels of the map (the model's own
-  history) and rebuilds the rectangle, so the file you save and the terrain agree. It is not `terrain.undo`, which never reverts the
-  painting. **Build** (replace every height with the map) asks first and is a step of the terrain's own history (Console:
-  `terrain.undo`), not of Ctrl+Z.
-- **Terrain range.** `terrain.create` centres the height range on 0 (about -200..200 for a scale of 400), which cuts a map of 0..400
-  m. The panel warns when the terrain's size or range does not fit the map and "Fit the terrain to the map" sets size,
-  `heightOffset` 0 and `heightScale` in one undo step: what `terrain.from_map` sets, so the panel's heights and the command's
-  are the same bytes (rivers carved by the command aside).
-- **Generate full world** saves the map and runs `terrain.from_map` (asks first): heights, biome paint, rivers, lakes and scatter.
-  Ctrl+Z removes the entities it made; the heights are the terrain's data, taken back with `terrain.undo`.
+  history) and rebuilds the rectangle, so the file you save and the terrain agree. It is not `terrain.undo`, which never
+  reverts the painting. **Build** (replace every height with the map) asks first and is a step of the terrain's own history
+  (Console: `terrain.undo`), not of Ctrl+Z.
+- **Terrain range.** `terrain.create` centres the height range on 0 (about -200..200 for a scale of 400), which cuts a map of
+  0..400 m. The section warns when the terrain's size or range does not fit the map and "Fit the terrain to the map" sets
+  size, `heightOffset` 0 and `heightScale` in one undo step: what `terrain.from_map` sets, so the section's heights and the
+  command's are the same bytes (rivers carved by the command aside).
+- **Generate full world** saves the map and runs `terrain.from_map` (asks first): heights, biome paint, rivers, lakes and
+  scatter. Ctrl+Z removes the entities it made; the heights are the terrain's data, taken back with `terrain.undo`.
 - **Unsaved work.** An unsaved map counts like an unsaved terrain: the quit dialog and a project switch ask about it with the
   rest of the [unsaved work](../EDITOR.md#unsaved-work). Saving from there writes the layers that changed and the document.
 
-The details of the model and the files are in [Big worlds: the world map](../BIG_WORLDS_WORLDMAP.md#the-world-map-panel).
+The details of the model and the files are in [Big worlds: the world map](../BIG_WORLDS_WORLDMAP.md#the-world-map-section).
 
-## Cells panel
+## Cells section
 
-View > Cells edits the cells of a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world"). It works
-when the open scene has a `StreamedWorld` whose index can be read, in Edit mode: while the game plays it only says so.
+The **Cells** section of the Inspector edits the cells of a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a
+streamed world"). It is there while the level's row of the [Hierarchy](../EDITOR.md) is selected, and also for the
+`StreamedWorld` entity and for an entity in a loaded cell, under its components; Panels > Cells goes to it and opens it
+(it starts folded). It works when the open scene has a `StreamedWorld` whose index can be read, in Edit mode: while the
+game plays it only says so.
 
 - **Nothing streams in Edit mode.** The engine is paused, so no anchor loads or unloads a cell: a cell is in the scene
   only when you load it, and an edited cell is never lost by the distance to the camera. The editor has no free camera,
   so "around the view" means around the scene's camera (the one the viewport draws through).
 - **The list** shows every loaded cell and the nearest ones of the index (at most 200 rows, nearest first): the cell,
   its state (not loaded, loaded with its entity count, unsaved, "(new)" when Save will add it to the index) and the
-  distance to it. Load puts the cell in the scene under its root entity `cell_<i>_<j>`; Unload removes it (a cell with
+  distance to it, with a button to load a cell, or to unload it and to select its root. Enter or a double click on a row
+  loads or selects, Delete unloads. Load puts the cell in the scene under its root entity `cell_<i>_<j>`; Unload removes it (a cell with
   unsaved changes asks: Save and unload, Discard changes and unload, Cancel); Select selects the root, which the
   Hierarchy and Inspector then show and the grid draws thicker.
-- **Load around the view** loads the cells within N cells of the camera (the drag box, 0 to 8; 0 is the cell under the
+- **Load around the view** loads the cells within N cells of the camera ("Cells out", 0 to 8; 0 is the cell under the
   camera), nearest first. One click loads at most 64 cells and says how many more were in range; at most 256 cells are
   loaded at once. **Unload clean** unloads every loaded cell without unsaved changes. **Read the index again** reads the
   index file again (a tool changed it); the loaded cells stay loaded. With the [free camera](EDITOR_CAMERA.md) on, "the
   camera" is the middle of its view, and **Follow the view** (off by default) does this each time the view stops moving.
 - **Save cells** writes each unsaved cell to its own file, and the index only when a cell was added or a saved cell's
-  height range (3D: follows its entities, up or down) or listed `sizeBytes` changed; the toolbar's Save and Ctrl+S do
+  height range (3D: follows its entities, up or down) or listed `sizeBytes` changed; File > Save and Ctrl+S do
   the same, together with the open scene. Deleting the root of a cell with unsaved changes keeps it unsaved and empty
   ("root deleted" in the list): Save writes it with no entities, Undo brings it back. An entity whose position is now in
   another cell is written into that cell (see "Editing a streamed world": no command is needed for it). A failure (a
@@ -184,7 +221,7 @@ when the open scene has a `StreamedWorld` whose index can be read, in Edit mode:
   the index file again just before it writes it and keeps the `hlod` entries it finds there (what
   `world.bake_cell_hlods` wrote while the cells were open); when that file cannot be read, the editor's copy is written
   over it and the report says so in a note.
-- **Show the grid** draws the cells in the viewport on the plane of the world: green loaded, orange with unsaved changes
+- **Show the grid** draws the cells in the viewport, while the section is open and on screen, on the plane of the world: green loaded, orange with unsaved changes
   (the label gets a `*`), grey not loaded; the selected entity's cell is thicker. The Inspector says "Cell i,j" for an
   entity in a loaded cell, with the unsaved mark, and "Save moves it there" when its position is in another cell.
 - **Undo** works across cells: the editor's snapshots include the loaded cells, and undoing back to the saved state
@@ -196,24 +233,25 @@ that nothing else streams, edits an entity (only its cell turns unsaved), saves 
 index), moves an entity across the border and saves (it moves to the other cell's file), plays (the game streams by
 distance) and stops (the same cells are back, clean).
 
-## Scene settings panel
+## Scene settings section
 
-View > Scene settings opens a window with the settings of the open scene, the ones the file keeps under `settings` and
-the Inspector never shows because they belong to no entity (`SceneSettings`, listed by `docs.components`). The fields
+The Scene settings section holds the settings of the open scene, the ones the file keeps under `settings` and which
+belong to no entity (`SceneSettings`, listed by `docs.components`). The fields
 come from the component's reflection, in groups (Sky, Fog, Lighting, Physics, Music, Output; a field added to
 `SceneSettings` later lands in "Other" and is never hidden), each with its doc as a tooltip, drawn by the same widgets
 as the Inspector.
 
-- **Sky material.** `skyMaterial` is a picker of the project's `*.material.json` files. Under it the panel says what the
+- **Sky material.** `skyMaterial` is a picker of the project's `*.material.json` files. Under it the section says what the
   material is (a sky one, another kind that cannot draw the sky, a file that cannot be read, a build error the renderer
   reported) and, for a sky material, shows one control per param typed by `material.info`, each with a Reset that
   removes its override ([SHADERS.md](../SHADERS.md), "Sky materials"). The reflections and the ambient light of the
   meshes keep following `skyColor` and `horizonColor`.
-- **Time of day.** When the scene has a `TimeOfDay`, the window starts with a **Time of day** section: an **Hour**
+- **Time of day.** When the scene has a `TimeOfDay`, the section starts with a **Time of day** fold: an **Hour**
   slider (0 to 24) with the hour as text, **Play the day** with a speed (game hours per real second), **Set as start
   time** and **Stop preview**. Moving the hour poses the sun, the moon, the sky, the ambient light, the fog and the 2D
   tint of the viewport WITHOUT changing the scene (no unsaved-changes mark, no undo step, no hour event for scripts);
-  the authored values come back before a save, a scene edit, an undo, Play and when the section or the window closes.
+  the authored values come back before a save, a scene edit, an undo, Play, when another scene is opened and when the
+  fold is closed, the level is left or the Inspector is closed.
   **Set as start time** writes the previewed hour into `TimeOfDay.time` as one undo step. The commands
   `editor.timeofday.preview {time}` and `editor.timeofday.stop` do the same for an AI ([OUTDOORS.md](../OUTDOORS.md),
   "Previewing the day in the editor").
@@ -223,24 +261,25 @@ as the Inspector.
   and a refused value (a wrong type, an unknown setting) changes nothing and leaves no step. An AI or a script calls the
   same command.
 
-**Autotest.** Section Q3 of `fa_editor_autotest` (at 1024x642 too) opens the panel from the menu, picks a sky material,
+**Autotest.** Section Q3 of `fa_editor_autotest` (at 1024x642 too) opens the section from the menu, picks a sky material,
 sees its params typed, sets one and takes it back with the param's Reset, takes the material back with the field's
 Reset, walks the four steps back with Undo and forward with Redo, and checks that a refused value leaves no step; then
 it adds a sun, a moon and a `TimeOfDay`, previews midnight (the sun moves, the scene stays unchanged), sets the start
-time and undoes it, calls the two commands and checks that the authored sun comes back exactly. The panel's rules
+time and undoes it, calls the two commands and checks that the authored sun comes back exactly. The section's rules
 (`scene_settings_model.*`) have unit tests in `scene_settings_tests.cpp`.
 
-## Graphics settings window
+## Graphics settings page
 
-View > Graphics opens a window with the graphics settings a run of the project starts with, the keys
+File > Graphics Settings... opens the **Graphics** page of the Settings window
+([The Settings window](EDITOR_SETUP.md#the-settings-window)), with the graphics settings a run of the project starts with, the keys
 `render.graphicsPreset`, `render.upscaler` (`mode`, `quality`, `sharpness`), `render.dynamicResolution` (`enabled`,
 `targetMs`, `minScale`, `maxScale`), `render.latency` (`mode`, `boost`) and `render.frameGeneration` (`mode`,
 `minBaseFps`), `render.rayTracing` and `render.pathTracer` of `factoria.json` ([UPSCALING.md](../UPSCALING.md),
 "Graphics presets"; [LATENCY.md](../LATENCY.md); [FRAME_GENERATION.md](../FRAME_GENERATION.md);
-[RAY_TRACING.md](../RAY_TRACING.md)). It is a form over a working copy, like Platform settings: **Preset** and the
+[RAY_TRACING.md](../RAY_TRACING.md)). It is a form over a working copy, like the platform pages: **Preset** and the
 upscaler's **Mode** and **Quality** are combos of the engine's own names, **Sharpness** a slider (greyed out while the
 mode is `stretch`), each with its doc as a tooltip. The **Dynamic resolution** group is a checkbox (**Enabled**), a
-**Target (ms)** drag (0 shows "display refresh") and the **Min scale** and **Max scale** sliders, greyed out while it is
+**Target (ms)** number (0 shows "display refresh") and the **Min scale** and **Max scale** sliders, greyed out while it is
 off; the editor's own viewport never uses it, only a run of the game does. The **Low latency** group is the **Mode**
 combo (off, auto, reflex, antilag2, xell) and a **Boost** checkbox; a mode the renderer's `render.supports` table says
 cannot run on this machine is greyed out in the combo with its reason as the tooltip, **Boost** is greyed out for the
@@ -263,7 +302,7 @@ renderer's reason and says that `graphics.backend` chooses a backend that traces
 window cannot show the effect but the settings are saved in `factoria.json`. The **Path tracer** group has the
 **Enabled** switch, **Samples per frame** and **Max samples** (0 = never stops), editable the same way. Every tooltip is
 the field's own doc string (the schema of `project.graphics`), and the values go through the same checks as the rest of
-the window. The `render.supports` table is read again when the window opens, on Revert and at most every 10 seconds, not
+the page. The `render.supports` table is read again when the page opens, on Revert and at most every 10 seconds, not
 on every frame.
 
 - **Low resolution and Display screen.** The **Low resolution** group (`render.lowRes`, [UPSCALING.md](../UPSCALING.md),
@@ -272,14 +311,16 @@ on every frame.
   the **Pixel aspect** and the **HUD** (low or native). The **Display screen** group (`render.screen`,
   [RENDERING_SCREENS.md](../rendering/RENDERING_SCREENS.md)) is the **Mode** combo (none, crt, lcd, composite, vhs,
   text) and below it only the settings of the chosen mode; a mode the `render.supports` table says this renderer cannot
-  draw gets a note, and both groups stay editable, like the ray tracing ones. Like the rest of the window they edit the
+  draw gets a note, and both groups stay editable, like the ray tracing ones. Like the rest of the page they edit the
   working copy: Save writes only the keys that differ from their defaults.
 - **Checks.** The values go through the code that loads the project and the `render.upscaler` and `graphics.preset`
   commands, so a wrong one is marked in red with its JSON pointer (`/render/upscaler/mode`,
   `/render/dynamicResolution/minScale`) and the engine's sentence with a "did you mean", and **Save** stays disabled. A
-  `factoria.json` whose values are wrong when the window opens shows the error at the top.
+  `factoria.json` whose values are wrong when the page opens shows the error at the top.
 - **Save / Revert.** **Save** writes only the keys of these groups (the text of the file is patched: every other key,
-  the order and the formatting stay); a value at its default (`custom`, `stretch`/`native`/0.5, latency `off` with no
+  the order and the formatting stay). When something else writes `factoria.json` while the page is open, the page takes
+  the file's values; with edits not saved yet it keeps them and says so (Save would put them on top, Revert takes the
+  file's). A value at its default (`custom`, `stretch`/`native`/0.5, latency `off` with no
   boost, frame generation `off` at 60, ray tracing and path tracer at their defaults) removes its key and an empty
   `render` object goes with; a block that differs writes only the keys that differ from their defaults (`"rayTracing":
   {"enabled": true, "ao": true}`), so the file says what the project changed them. **Revert** reads the file again. If
@@ -288,7 +329,7 @@ on every frame.
   see them. The player's own choice at run time is the menu kit's Graphics tab ([MENUS.md](../MENUS.md), the Graphics
   tab).
 
-**Autotest.** Section Q4 of `fa_editor_autotest` opens the window from the menu, picks a mode and a preset with real
+**Autotest.** Section Q4 of `fa_editor_autotest` opens the page from the menu, picks a mode and a preset with real
 clicks on the combos, Saves and reads `factoria.json` back with the engine's own reader, turns the dynamic resolution
 on, picks the Low latency mode (on a fixed `render.supports` table: the modes that cannot run are greyed out and a click
 on one is refused, auto and its boost are saved, off removes the key again), picks a Frame generation mode and a minimum
@@ -304,141 +345,84 @@ The rules (`fa/tooling/graphics_settings.h`, shared with the command `project.gr
 
 ## Graph panel
 
-View > Graph opens the Graph panel, which edits the node graph of ONE `*.material.json` ([SHADERS.md](../SHADERS.md),
+Panels > Graph opens the Graph panel, which edits the node graph of ONE `*.material.json` ([SHADERS.md](../SHADERS.md),
 "Node graphs"). Open a material in it by double-clicking a `.material.json` that has a `graph` in the Project panel, by
-**Edit graph** under a material field of the Inspector, or with the file menu in its toolbar. **New graph material**
-writes `assets/materials/graph.material.json` (or the next free `graphN`) with an empty graph (just the output node),
-and a material with no graph offers **Start a graph in this material**. The panel reads and writes the same JSON an AI
-writes, and **Save** runs the command an AI would call (`material.graph.generate`: it writes the graph and the shader
-snippet, with `graphHash`), so a person and an AI can take turns on one file. Nothing is written before Save; the
-toolbar's status line says when there are unsaved edits and what state the snippet is in (in sync, the graph changed,
-edited by hand, unreadable with the reason as its tooltip, ...). Switching to another material with unsaved edits asks
-first ("Discard the graph changes?"). A file that someone else changed on disk (an AI, a script, another editor) is
-looked at again when you press Save: the panel does not replace it but asks "The file changed on disk" with
-**Overwrite** (the graph as edited replaces the file), **Reload** (the file as it is, your edits gone) and **Cancel**
-(nothing is written, the unsaved graph stays). **New graph material** makes the material file whole or not at all: it is
-written under a temporary name and published only if the name is still free, and when the snippet cannot be written the
-material file it made is removed again, so a failed New leaves nothing behind and never replaces a file made meanwhile
-(on a volume with hard links; on one without, a look and a rename leave a very small window). If the name of the snippet
-the material would get (`shaders/<name>.surface.glsl`) is already taken by a hand-written file, the next free name is
-used for both. Closing the material (or opening another) clears the Params and Textures forms and their messages. The
-combo next to **New graph material** picks the kind: `mesh` (the default), `sprite` (a 2D item:
-`assets/materials/sprite_graph.material.json`, `"kind": "sprite"`, the snippet `shaders/sprite_graph.fragment.glsl`; the
-output has `color`, `rgb`, `alpha` and `vertexOffset` and starts with a colour) or `post` (a full-screen pass:
-`assets/materials/post_graph.material.json`, `"kind": "post"`, the snippet `shaders/post_graph.post.glsl`; the output
-has `color` and `rgb`, and the graph starts as `post.scene` linked into `rgb`, the picture unchanged). The kind of an
-open material is the file's `kind`: a sprite or post graph's palette leaves out the nodes of the other kinds (a sprite
-lacks `fresnel`, `triplanar`, `parallax`, `texture.normal`, `normal.world`, `view.dir`, `position.view`, `vertex.color`,
-`position.world`; a post pass has the `post.*` nodes instead), and a search that matches a node of another kind (by
-name, category or description) says what to use instead.
+**Edit graph** under a material field of the Inspector, or with the **Material** list at the top of the panel. **New graph
+material** writes `assets/materials/graph.material.json` (or the next free `graphN`) with an empty graph (just the
+output node); the list beside it picks the kind (mesh, sprite or post). A material with no graph offers **Start a graph
+in this material**. The panel reads and writes the same JSON an AI writes, and **Save** (Ctrl/Cmd+S) runs the command
+an AI would call (`material.graph.generate`: it writes the graph and the shader snippet, with `graphHash`), so a person
+and an AI can take turns on one file. Nothing is written before Save. The status line counts nodes and links and says
+when there are unsaved edits and what state the snippet is in (in sync, not saved yet, edited by hand, unreadable).
 
-- **Canvas.** Nodes are boxes with their input ports on the left and output ports on the right, coloured by type (float,
-  vec2, vec3, vec4). Drag a node to move it (all the selected ones move together; the position is saved as the node's
-  `pos`). Press on a port and drag to another port to link them; dragging from an input that is already linked picks
-  that link up and moves it, and dropping on empty canvas removes it. A link that would add a problem
-  `material.graph.validate` reports (a cycle, a type that does not fit) is not made and the checker's sentence is shown.
-  Click a link to select it (Delete removes it). Drag on empty canvas to select with a rectangle, Shift or Ctrl/Cmd
-  click to add to the selection. The mouse wheel zooms around the pointer (30 % to 250 %); right-drag or middle-drag
-  pans. **Fit** (or F) frames the graph.
-- **Add nodes.** A right click on empty canvas opens the **palette**: every node of the library (`material.graph.nodes`)
-  with a search box (it has the keyboard when it opens; type and press Enter) and each node's doc as a tooltip. The node
-  appears where you clicked. **Add node** in the toolbar does the same at the centre of the view.
-- **Keys** (while the canvas is hovered): Delete or Backspace removes the selection (the output node cannot be removed),
-  Ctrl/Cmd+A selects all, C, X and V copy, cut and paste nodes with the links between them (the text goes on the system
-  clipboard, so it pastes into another material), D duplicates, S saves.
-- **Inspector** (the right side, under the preview). For the selected node: its type and doc, a combo for `param` and
-  `texture` nodes that lists the material's own params and textures (a new one made in the Params or Textures list below
-  is offered at once), the constant of each unlinked input (a number, a vector or a colour), shown dimmed with the
-  default when the node does not set it, **Cut** for a linked input, and **Delete node** and **Duplicate**. A selected
-  link shows its ends and **Cut link**. A drag on a number is one undo step.
-- **Problems.** The list `material.graph.validate` gives for the document as it is now, each with its JSON pointer and
-  the fix; a click selects the node or link it names.
-- **Preview.** A lit sphere, cube or quad drawn with the material the graph would generate (what is being edited, not
-  what is saved), using the engine's renderer. After an edit it waits a fraction of a second, then compiles on a worker
-  thread and shows the picture, so dragging a slider never freezes the editor. **Animate** turns the shape so the
-  lighting and `time` change. The preview compiles through sokol-shdc ([SHADERS.md](../SHADERS.md), "Compiler"): without
-  it the panel says so and the rest still works. The files it writes (the material and snippet it compiles and the
-  copies the renderer loads) are in `.factoria/material-preview/`, which a new project's `.gitignore` leaves out with
-  the rest of `.factoria/`; deleting the folder is safe, the next edit makes it again. Each preview (the one on the
-  canvas and the saved copy for Compare) stages its compile in files of its own (`stage-<id>.*`), and changing project
-  or quitting the editor waits at most two seconds for a compile in flight before it lets the worker finish alone
-  (closing the panel does not destroy the preview). Files a worker left behind when the editor quit (`stage-*`,
-  `saved-stage-*`) are deleted by the next preview once they are a few minutes old, and the errors of a compile name the
-  material or the snippet, not the stage file. The shader compile is cached in `.factoria/shader-cache`; when that
-  result cannot be saved (a full disk, a read-only folder) the preview shows an error and does not compile on the
-  editor's thread.
-  - **Params.** Each param of the material (`params`; the ones the generator adds itself are left out) has a slider, a
-    drag box or a colour editor under the preview. Moving one changes the PREVIEW only (`MeshRenderer.materialParams` of
-    the scratch entity): the file is not touched, nothing compiles again, the name turns amber with "(preview only)",
-    and **Reset** puts that one back. **Reset values** resets all. The values go away when another material is opened or
-    the param is removed. **Set as default** writes the value as the param's `default` in the material file
-    (`material.param.set_default`, one set of code with the Console and an AI) at once, without saving the graph's other
-    unsaved edits, and is one undo step (Undo writes the old default back; it refuses when the file's default is not the
-    one the step expects).
-  - **Making, renaming and deleting params and textures.** **+ Param** and **+ Texture** open a small form (name; type,
-    default and optional range, or the sampler; a doc line) and **Create** writes the entry into the material file at
-    once through `material.param.create` / `material.texture.create`, the commands an AI calls, so the same checks apply
-    (a name the material already has, a GLSL word, `fa_` or the `gn_` prefix of the graph's helper functions, a default
-    outside the range: the sentence appears in the form and nothing is written). Every row has **Rename** and
-    **Delete**. Rename (`material.param.rename`, `material.texture.rename`) writes the new name into the file and points
-    the nodes that read the old name at the new one, saved or not; scenes and prefabs that set a param by name in
-    `MeshRenderer.materialParams` are NOT changed. Delete (`material.param.delete`, `material.texture.delete`) is
-    refused while a node of the graph as it is now reads the entry: the message names the nodes and the panel selects
-    them, so you point them at another entry or delete them first. The commands themselves can also remove those nodes
-    (`force: true`, for an AI that means it); the panel never does, because a click that deletes nodes nobody chose is
-    not what the button says. A file whose shader snippet is the one the graph generated (state "in sync") gets its
-    snippet generated again, so it never names a param that is gone; a hand-edited snippet is left alone (the toolbar
-    keeps saying so). Each of the three is ONE undo step, in order with the graph's own edits (Undo and Redo run the
-    inverse command: they write the file again, and refuse with the command's sentence when it cannot run, e.g. the name
-    was taken or removed by an AI meanwhile). The preview compiles again once the edits stop, because a new or removed
-    param changes the material's uniforms. When the command says something the panel would otherwise hide (the snippet
-    was not written again and why, or a hand-written snippet that still uses the old name), the sentence is shown in
-    amber under the list instead of being dropped. Undo of a delete puts the entry back at the place it had (the `index`
-    the command returned), not at the end.
-  - **Kinds.** The preview draws the three kinds a graph can be made for, each its own way. A `mesh` material is drawn
-    on the sphere, cube or quad. A `sprite` material is drawn on a flat 2D quad (a `Sprite` with the material and its
-    params, on the material's first default texture or a grey checker), and the shape buttons are replaced by a note. A
-    `post` material is drawn as the only entry of `PostProcess.customPasses` of a camera over a small scene (a floor and
-    four lit shapes at different depths, over a sky), four frames in a row so `post.history` has a frame before it; the
-    project's own post effects are not applied. Its shape buttons are replaced by a note and the **Try on scene camera**
-    button (enabled once the material is saved), which adds the material to the `customPasses` of the camera that draws
-    the scene as one undo step. A `sky` or `compute` material is not drawn, and the panel says why (a sky needs the
-    scene around it, a compute material draws nothing) instead of drawing something wrong. The autotest section G3 draws
-    the mesh, the sprite and the post preview (a post graph with a node added must change the picture) and tries the
-    material on the scene camera.
-  - **Compare.** The **Compare** check box draws the last SAVED version of the graph (the file as it was read or saved)
-    next to the current one, with the same shape and the same param values, so you see what the edits changed. The saved
-    version compiles on its own worker. A graph that was never saved (a draft) says so. A save, a reload and a new
-    default make a new saved version.
-  - **Errors.** A graph with problems, or a compiler error, keeps the last picture and shows the message. The generator
-    keeps a map from every line of the snippet to the node that wrote it, so when the compiler complains about such a
-    line (its message names the line of the generated snippet) that node is painted red on the canvas with the message
-    under it (and in its tooltip); a line no node wrote (a helper, a brace) or an error of the material file stays only
-    in the panel, whole.
-- **Save and the hand-edit rule.** If the snippet on disk is not what the graph last wrote (edited by hand, or never
-  generated), Save asks "Overwrite the shader snippet?": **Overwrite** passes `force`, **Cancel** changes nothing. If
-  the file changed on disk after the panel read it, Save says so before it overwrites it.
-- **Undo.** Every edit that is kept (a node added, moved or removed, a link, a constant, a paste) is ONE step of the
-  editor's Undo and Redo, in order with the other panels' edits. Undo changes the open graph, not the file: Save writes
-  it. (The params and textures steps and "Set as default" are the exception: they are written to the file at once, and
-  so are their undo and redo.) A link dropped on the input it already feeds, a drag that ends where it began, and a
-  rename to the same name make no step. While a node or link is being dragged the checker does not run again for every
-  mouse move: the problems list and the red marks are those of the graph as it was when the drag began, and update when
-  the mouse is released.
-- **The file changed behind the panel.** The panel looks at the file every few frames. A change with nothing unsaved is
-  read again ("The file changed on disk and was read again"); with unsaved edits the toolbar says so and **Reload**
-  takes the file. A file that lost its `graph` (its shader became hand-written) is said ONCE, and the panel keeps its
-  graph as a draft (Save writes it back into the file) instead of reading the file again at every look.
+- **Never replacing someone's work unasked.** Opening another material with unsaved edits asks first. A file that
+  someone else changed on disk (an AI, a script, another editor) shows a banner with **Reload**, and Save asks "The file
+  changed on disk" with **Overwrite** (the graph as edited replaces the file), **Reload** (the file as it is, your edits
+  gone) and **Cancel**. A snippet that is not what the graph last wrote (edited by hand, or never generated) asks
+  "Overwrite the shader snippet?" first. New graph material makes the material file whole or not at all: a failed New
+  leaves nothing behind and never replaces a file made meanwhile. These buttons are a person's: an agent cannot press
+  them ([The interface for agents](EDITOR_AGENT_INTERFACE.md)).
+- **Kinds.** The kind of an open material is the file's `kind`: a sprite or post graph's node list leaves out the nodes
+  of the other kinds, and a search that matches one says what to use instead.
 
-**Autotest.** Section G3 of `fa_editor_autotest` (at 1024x642 too) writes a dissolve material with a one-node graph,
-opens it, adds three nodes from the palette (a right click and the search box), drags four links with the mouse, sets
-two constants, waits for the preview and checks that it drew pixels (a skip when there is no renderer or no sokol-shdc,
-unless `FA_REQUIRE_SHDC=1`), checks that a sky material is not drawn (the reason is shown), that a param override
-redraws the preview without touching the file or compiling again, that **Set as default** writes the file as one undo
-step (and Undo and Redo write it back and forth) and that **Compare** draws the saved version beside the current one,
-checks that a link the checker refuses gives its sentence, saves (the material and the snippet exist), edits the snippet
-by hand and checks that Save asks, that Cancel changes nothing and that Overwrite writes it, then undoes and redoes
-every step. The model (`graph_model.*`) has its own unit tests (`graph_tests.cpp`).
+**Canvas.** Nodes are boxes with their inputs on the left and outputs on the right, coloured by type (float, vec2, vec3,
+vec4). The value of an unlinked input is typed, ticked or picked in the node itself, and `param` and `texture` nodes
+choose their entry there.
+
+- Drag a title to move the node (all the selected ones move together, one undo step; the place is saved as the node's
+  `pos`). Drag from a port to another one to link them; dragging from a linked input picks that link up, and dropping it
+  on empty canvas removes it. A link that would add a problem `material.graph.validate` reports (a cycle, a type that
+  does not fit) is not made and the checker's sentence is shown.
+- Click a node or a link to select it; drag on empty canvas to select with a rectangle. Escape, or a window that loses
+  the focus, puts back what a drag was changing.
+- The wheel zooms around the pointer (30 % to 250 %); a middle drag, or Space and a drag, pans. **Fit** (or F) frames
+  the graph, never closer than 100 %; Shift+F frames the selection.
+- **Node pictures** (on by default) draws under each node in sight a small picture of what it gives, made one per frame
+  and only when what feeds it changes.
+- **Add node**, a right click on empty canvas, or a wire dropped on empty canvas opens the **node list**: every node of
+  the library (`material.graph.nodes`) by category, with a search box that has the keyboard when it opens (Enter adds the
+  first match) and each node's doc as a tooltip. A node made from a dropped wire comes already linked.
+- The buttons over the canvas, the right click menu of a node and the keys do the same things: **Duplicate**
+  (Ctrl/Cmd+D), **Copy**, **Cut**, **Paste** (Ctrl/Cmd+C, X, V, with the links between the nodes; the text goes on the
+  system clipboard, so it pastes into another material), **Group** (Ctrl/Cmd+G, a titled frame), **Comment** (a note on
+  one node), **Align** (left, centres, right, top, middles, bottom, or spaced evenly) and **Delete** (Delete or
+  Backspace; the output node cannot be removed). Ctrl/Cmd+A selects all. Groups and comments are kept in the graph's
+  `editor` object, which the generator never reads.
+
+**Side panel** (the **Side panel** button shows and hides it).
+
+- **Preview.** A lit sphere, cube, plane or **Model** (any `.gltf` or `.glb` of the project) drawn with the material the
+  graph would generate (what is being edited, not what is saved), using the engine's renderer. After an edit it waits a
+  fraction of a second, then compiles on a worker thread. **Animate** turns the shape and draws again every few frames,
+  so lighting and `time` move; it stops when the panel is not shown. A `sprite` material is drawn on a flat square (with
+  its first default texture or a grey checker), a `post` material as the only pass of a camera over a small 3D scene,
+  and **Try on the scene's camera** (once saved) adds it to the `customPasses` of the camera of the open scene as one
+  undo step. A `sky` or `compute` material has no preview, and the panel says why. **Compare** draws the last saved
+  version beside the current one with the same shape and values. The preview compiles through sokol-shdc
+  ([SHADERS.md](../SHADERS.md), "Compiler"): without it the panel says so and the rest still works. Its files are in
+  `.factoria/material-preview/` (safe to delete) and its compiles are cached in `.factoria/shader-cache`.
+- **Selection.** The selected node's type, doc and problems, its inputs with their values (**Reset** puts the node's
+  default back) or what feeds them (**Cut link**), and **Duplicate** and **Delete**. A selected link shows its ends and
+  **Cut link**.
+- **Parameters.** Each param of the material (`params`; the generator's own are left out) with a value you can change.
+  Changing it changes the PREVIEW only: the file is not touched and nothing compiles again; the name says "(preview
+  only)", **Reset** puts that one back and **Reset values** all of them. **Set as default** writes the value as the
+  param's `default` in the file (`material.param.set_default`) at once, without saving the graph's other edits, as one
+  undo step.
+- **New parameter** and **New texture** open a form (name; type, default and optional range, or the sampling; a
+  description) and **Create** writes the entry through `material.param.create` / `material.texture.create`, so the same
+  checks apply and the refusal is shown in the form. **Rename** (`material.param.rename`, `material.texture.rename`)
+  writes the new name and points the nodes that read the old one at it; scenes and prefabs that set a param by name in
+  `MeshRenderer.materialParams` are NOT changed. **Delete** is refused while a node reads the entry: the message names
+  the nodes and the panel selects them (the commands take `force: true`; the panel never does). A snippet that was in
+  sync is generated again, so it never names a param that is gone; a hand-edited one is left alone. Each is ONE undo
+  step, in order with the graph's own edits, and when a command has something to say (the snippet was not written and
+  why) it is shown under the list.
+- **Problems.** What `material.graph.validate` gives for the document as it is now, each with its fix as a tooltip; a
+  click selects the node or link it names. The nodes with problems are marked on the canvas. The generator keeps which
+  node wrote each line of the snippet, so a compiler error marks that node too; an error on a line no node wrote stays
+  in the preview's message.
+- **Generated code.** The snippet as Save would write it, read only.
 
 ## Billboards in the viewport
 
@@ -451,16 +435,16 @@ clickable too. The outline is the quad's four corners with a dot at the entity's
 perspective view the outline and the marquee need every corner in front of the camera: a billboard with a corner behind it
 is neither outlined nor marquee-selected (the click still hits it).
 
-## Vehicle window
+## Vehicle section
 
-View > Vehicle shows what a [vehicle](../VEHICLES.md) does and tunes it. It follows the selection (a vehicle or one of
-its parts); the list at the top picks another.
+With a [vehicle](../VEHICLES.md) or one of its wheels selected, the Inspector has a **Vehicle** section that shows what it
+does and tunes it. Panels > Vehicle selects the only vehicle of the scene when nothing fits, and scrolls to the section.
 
-While the game runs, the window records the shown vehicle (the last 30 s) and stops its own recording when it is
-closed or shows another one. A vehicle that `vehicle.telemetry` is already recording is read from that recording. After
-Stop the last run stays on screen.
+While the game runs, the section records the shown vehicle (the last 30 s), at most ten redraws a second. It records
+only while it is in sight and one of Graphs, Wheels or Curves is open, and then stops its own recording. A vehicle that
+`vehicle.telemetry` is already recording is read from that recording. After Stop the last run stays on screen.
 
-| Tab | What it shows |
+| Fold | What it shows |
 |---|---|
 | Graphs | speed, engine rpm, gear, pedals, steering and g over a window of 2 to 30 s, and one of load, slip ratio, slip angle or travel for every wheel |
 | Wheels | the vehicle from above: each wheel's load, the surface under it and the share of its grip in use |
@@ -468,12 +452,12 @@ Stop the last run stays on screen.
 | Tune | the values of the `Vehicle` and of the wheels of each axle |
 | Report | **Check vehicle** runs [`vehicle.tune_report`](../VEHICLES.md#tune-report) and lists its findings and measurements |
 
-**Tuning.** In Edit mode a change on the Tune tab is an ordinary undo step. While the game runs it changes the running
-vehicle at once, and Stop throws the played scene away as usual, so the window remembers what was changed: **Apply to
-scene (n)** writes those values into the scene as one undo step, and **Discard...** forgets them after asking. The
-changes of another scene wait until it is open again, and closing the project asks about them like any unsaved work.
-Values of entities a script spawned are not remembered.
+**Tuning.** In Edit mode a change in the Tune fold is an ordinary undo step, one per drag or typed value. While the game
+runs it changes the running vehicle at once, and Stop throws the played scene away as usual, so the editor remembers
+what was changed: the section lists it, **Apply to scene (n)** writes those values into the scene as one undo step, and
+**Discard...** forgets them after asking. The changes of another scene wait until it is open again, and closing the
+project asks about them like any unsaved work. Values of entities a script spawned are not remembered.
 
-**Viewport.** With View > Show colliders on, the viewport also draws each active vehicle's suspension rays,
+**Viewport.** With View button > Show colliders on, the viewport also draws each active vehicle's suspension rays,
 centre of mass and, when steered, the circle its steering asks for (the tyres slip, so it runs a little wide of it).
 While the game runs it adds the contact points, the load on each and the force the tyre pushes with.

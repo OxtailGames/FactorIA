@@ -612,3 +612,61 @@ TEST_CASE("toolui numbers: a linked vector keeps what a proportion cannot give a
     CHECK(t.props.values[1] == 1e10);  // 1e10 times 1e299 is no number
     CHECK(t.props.values[2] == doctest::Approx(2e299));
 }
+
+TEST_CASE("toolui numbers: a host that refuses values out of range itself gets what was typed") {
+    Number n;
+    n.props.min = 0.0;
+    n.props.max = 10.0;
+    n.props.limitsTyped = false;
+    Stage s([&](Ui& ui) { n.declare(ui, "n"); });
+    s.focus("n");
+    s.press(UiKey::Enter);
+    s.frame();
+    s.type("-5");
+    s.press(UiKey::Enter);
+    s.frame();
+    CHECK(n.value == -5.0);
+    CHECK(n.commits == 1);
+    // A drag still keeps to the limits.
+    drag_by(s, "n", 4000.0f);
+    CHECK(n.value == 10.0);
+}
+
+TEST_CASE("toolui numbers: a slider that takes what is typed past its track") {
+    Slide k;
+    k.props.max = 1.0;
+    k.props.limitsTyped = false;
+    Stage s([&](Ui& ui) { k.declare(ui, "v"); });
+    s.focus("v");
+    s.press(UiKey::Enter);
+    s.frame();
+    s.type("-0.5");
+    s.press(UiKey::Enter);
+    s.frame();
+    CHECK(k.value == -0.5);
+    CHECK(k.commits == 1);
+    s.press(UiKey::End);  // a key still keeps to the track
+    CHECK(k.value == 1.0);
+}
+
+TEST_CASE("toolui numbers: a vector that grows fits a column narrower than its natural width") {
+    for (const float room : {120.0f, 400.0f}) {
+        INFO(room);
+        VectorFieldProps props;
+        props.name = literal_text("Scale");
+        props.layout.grow = 1.0f;
+        props.layout.minWidth = 0.0f;
+        Stage s([&](Ui& ui) {
+            Layout column;
+            column.width = room;
+            ui.column("c", column);
+            vector_field(ui, "v", props);
+            ui.close();
+        });
+        const Node& x = s.at("c/v/x");
+        const Node& z = s.at("c/v/z");
+        CHECK(z.rect.x + z.rect.w <= s.at("c").rect.x + room * s.scale + 0.5f);
+        CHECK(std::abs(x.rect.w - z.rect.w) <= 1.0f);
+        if (room > 300.0f) CHECK(z.rect.x + z.rect.w >= s.at("c").rect.x + room * s.scale - 1.5f);
+    }
+}

@@ -112,8 +112,8 @@ Result<AssetTarget> resolve_asset_target(const AiConfig& cfg, MediaKind kind, co
         return make_error(
             "No provider is configured for " + name + " generation",
             "Generation costs money, so there is no default. The user can choose a provider for " + name +
-                " in the editor's AI settings (menu AI > AI Settings..., Assets tab), or you can add this to " + where +
-                ": {\"assets\": {\"" + name + "\": " + example_route(kind) +
+                " in the editor (Settings > AI > Assets), or you can add this to " + where + ": {\"assets\": {\"" +
+                name + "\": " + example_route(kind) +
                 "}}. To try the pipeline offline and for free, use the fake provider: "
                 "{\"assets\": {\"" +
                 name + "\": {\"provider\": \"fake\"}}}. Or pass `provider` to the command." +

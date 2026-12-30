@@ -169,6 +169,9 @@ TEST_CASE("validate scripts: a colour that mixes 0..1 and 0..255 warns with the 
         Json::parse(R"({"id": "b", "components": {"Shape2D": {"size": [1, 1], "color": [255, 128, 0, 255]}}})"));
     (*scene)["entities"].push_back(
         Json::parse(R"({"id": "c", "components": {"Shape2D": {"size": [1, 1], "color": [1, 0.5, 0, 1]}}})"));
+    // A gain is a multiplier, not a colour: 1.05 is a normal value and nothing is mixed.
+    (*scene)["entities"].push_back(Json::parse(
+        R"({"id": "d", "components": {"PostProcess": {"colorGradingEnabled": true, "colorGradingGain": [1.05, 1, 0.94, 1]}}})"));
     REQUIRE(save_scene_json_file(dir + "/scenes/main.scene.json", *scene).ok());
     const ValidationReport r = validate_project(dir);
     int mixed = 0;

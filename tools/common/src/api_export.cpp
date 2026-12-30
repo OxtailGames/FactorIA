@@ -20,6 +20,7 @@
 #include "fa/scene/components.h"
 #include "fa/script/script.h"
 #include "fa/tooling/bundle.h"
+#include "fa/tooling/window_typings.h"
 #include "util.h"
 
 namespace fa {
@@ -93,7 +94,8 @@ std::string components_preamble() {
            "In scene JSON a component is `\"Name\": { field: value, ... }` "
            "(omitted fields keep their defaults); in scripts use `entity.get(\"Name\")`. Vectors accept `[x, y]` or "
            "`{x, y}`; "
-           "colors accept `[r, g, b, a]` (0..1) or `\"#rrggbb\"`.\n\n";
+           "colors accept `[r, g, b, a]` (0..1) or `\"#rrggbb\"`; one brighter than white is written "
+           "`{\"r\": 2, \"g\": 1, \"b\": 1, \"a\": 1}`, because an array with a channel over 1 is read as 0..255.\n\n";
 }
 std::string commands_preamble() {
     return "Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots become underscores) and a "
@@ -279,7 +281,7 @@ std::string export_typescript(const ScriptSystem& scripts, const std::string& pr
     std::string text = export_typescript(scripts);
     if (projectDir.empty()) return text;
     tooling_detail::ProjectRootScope scope(projectDir);
-    return text + table_typings();
+    return text + window_typings() + table_typings();
 }
 
 std::string export_components_markdown() {

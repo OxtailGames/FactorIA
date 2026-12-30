@@ -1,4 +1,4 @@
-// The state of the foliage tool (foliage_tool.cpp; View > Foliage tool): the mode and brush the user picked, the cursor under the
+// The state of the foliage tool (foliage_tool.cpp; Panels > Foliage tool): the mode and brush the user picked, the cursor under the
 // mouse and the stroke being drawn. The brush itself (settings, stamps, ring, ray) is in brush.h and is shared with the terrain
 // tool; this file only adds what is the foliage's: the arguments of a foliage.paint piece and how often a piece may be sent.
 // Lives inside the Editor.
@@ -12,6 +12,7 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/scene/foliage.h"
+#include "fa/scene/world.h"
 
 namespace fa::editor {
 
@@ -26,8 +27,9 @@ inline constexpr double kFoliageMinPieceSeconds = 0.2;
 inline constexpr double kFoliageMaxPieceSeconds = 3.0;
 
 struct FoliageUi {
-    // ---- what the user picked (the panel)
+    // ---- what the user picked (the section)
     FoliageMode mode = FoliageMode::Off;
+    FoliageMode lastMode = FoliageMode::Add;  // what the menu entry and the shortcut arm
     BrushSettings brush{8.0f, 0.5f, 1.0f};
     float density = 0.5f;  // instances per square metre of an add stroke...
     bool ruleDensity =
@@ -43,8 +45,7 @@ struct FoliageUi {
     std::string strokeEntity;   // id of the Foliage the stroke edits
     BrushSettings strokeBrush;  // the settings at the press: a change of the panel mid-stroke does not change it
     FoliageMode strokeMode = FoliageMode::Add;
-    bool strokeInvert =
-        false;  // Ctrl (Cmd on a Mac: ImGui's io.KeyCtrl) held at the press: add removes and remove adds
+    bool strokeInvert = false;  // Ctrl (Cmd on a Mac: the toolkit's Mod) held at the press: add removes and remove adds
     float strokeDensity = 0.5f;
     bool strokeRuleDensity = true;
     double strokeCellDensity = 0.1;  // the density the stroke plants at (the slider's, or the rule's): sizes the pieces
@@ -91,5 +92,11 @@ double foliage_max_radius(double density);
 // Seconds that must pass after a piece before the next one goes: kFoliageMinPieceSeconds, or twice what the last call took when
 // that is more (never above kFoliageMaxPieceSeconds). Pure.
 double foliage_piece_interval(double lastCostSeconds);
+
+// The Terrain the Foliage `e` grows on, null when there is none: the rule's own `terrain`, else the entity itself, else its
+// parent (the order foliage.scatter looks in).
+Entity foliage_ground(const World& w, Entity e);
+// The largest brush radius in metres on that ground.
+float foliage_max_brush(const Terrain3D& ground);
 
 }  // namespace fa::editor

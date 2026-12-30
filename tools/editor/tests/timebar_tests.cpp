@@ -1,4 +1,4 @@
-// The time bar's model (timebar_model.h): no window, no ImGui.
+// The time bar's model (timebar_model.h): no window, no window.
 #include "doctest.h"
 
 #include "timebar_model.h"

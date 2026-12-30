@@ -1,6 +1,11 @@
 {
   "$name": "English",
   "toolui": {
+    "markdown": {
+      "copy": "Copy",
+      "copyCode": "Copy this code",
+      "cut": "The rest of this document is not shown: it is too large."
+    },
     "ok": "OK",
     "cancel": "Cancel",
     "close": "Close",
@@ -13,12 +18,23 @@
     "notNumber": "Not a number",
     "link": "Link values",
     "moreTabs": "{count} more",
+    "moreToasts": "{count} more",
     "unsaved": "Unsaved changes",
     "search": "Search",
     "noResults": "No results",
+    "isOpen": "Open",
     "recent": "Recent",
     "splitter": "Split",
     "dock": {
+      "group": {
+        "always": "Always at hand",
+        "file": "Open with their file",
+        "publish": "Try and publish",
+        "help": "Settings and help",
+        "own": "Of this project",
+        "selection": "Tools for the selection",
+        "level": "The level"
+      },
       "panels": "Panels",
       "panel": "Panel",
       "unsaved": "Unsaved changes",
@@ -40,7 +56,8 @@
       "rename": "Rename",
       "open": "Expand",
       "close": "Collapse",
-      "resize": "Column width"
+      "resize": "Column width",
+      "cell": "Cell"
     },
     "error": {
       "title": "Something here could not be shown",
@@ -66,6 +83,25 @@
       "changing": "The text kept changing: nothing was changed",
       "stopped": "This search costs too much: nothing was changed",
       "tooMany": "Too many matches: nothing was changed"
+    },
+    "curves": {
+        "time": "Time",
+        "value": "Value",
+        "in": "In",
+        "out": "Out",
+        "mode": "Key mode",
+        "auto": "Auto",
+        "free": "Free",
+        "broken": "Broken",
+        "linear": "Linear",
+        "step": "Step",
+        "smooth": "Smooth",
+        "none": "No key selected",
+        "several": { "one": "{count} key", "other": "{count} keys" },
+        "one_only": "Several keys are selected: they have no one time",
+        "locked": "This curve cannot be edited",
+        "no_slopes": "Only a bezier segment has a slope",
+        "mode_off": "This curve has no keys of this kind"
     },
     "color": {
       "color": "Colour",

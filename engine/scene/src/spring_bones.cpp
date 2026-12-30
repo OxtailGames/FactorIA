@@ -313,6 +313,7 @@ static void register_spring_bones3d(TypeRegistry& r) {
             "`radius` (model units, default 0) is how far from a collider a bone's tail stays. An empty array = "
             "every chain the skeleton marks, with the component's values. A chain not listed does not spring when "
             "the array has entries.")
+        .elements("object")
         .field(
             "colliders", &SpringBones::colliders,
             "Spheres and capsules the chains stay out of, so hair does not go through the head or a skirt through "
@@ -320,6 +321,7 @@ static void register_spring_bones3d(TypeRegistry& r) {
             "rig.bake name), its centre `offset` ([x, y, z], model units, in the bone's own frame) from the bone's "
             "head, `radius` in model units (default 0.05). With `tail` (like `offset`) it is a capsule from `offset` "
             "to `tail`; without it, a sphere.")
+        .elements("object")
         .field("status", &SpringBones::status,
                "Runtime state: one object per simulated chain, {name, bones, active}. Empty while there is no skinned "
                "model or the skeleton marks no chain.")
@@ -362,6 +364,7 @@ static void register_spring_bones2d(TypeRegistry& r) {
                "Circles the chain stays out of, so a scarf does not go through the head. An array of objects {entity, "
                "offset, radius}: the circle is fixed to the entity (name or id), its centre `offset` ([x, y], in the "
                "entity's own frame) from its origin, `radius` in the entity's world units (default 8).")
+        .elements("object")
         .field("status", &SpringBones2D::status,
                "Runtime state: {bones, active}: how many Bone2D entities the chain has and whether it is springing.")
         .runtime_only()

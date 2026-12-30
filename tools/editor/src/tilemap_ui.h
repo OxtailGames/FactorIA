@@ -1,4 +1,4 @@
-// The state of the Tilemap tool (tilemap_tool.cpp; View > Tilemap tool): the mode, the tile and the brush the user picked, the cell
+// The state of the Tilemap tool (tilemap_tool.cpp; Panels > Tilemap tool): the mode, the tile and the brush the user picked, the cell
 // under the mouse and the stroke being drawn. This file also declares the pure parts the tool is made of (the cells of a brush, a
 // line, a rectangle and a flood fill, the stamp turned and flipped, the picking of a cell in an orthogonal or isometric map and the
 // ONE command a finished stroke becomes), which tools/editor/tests/tilemap_tool_tests.cpp tests without a window. Lives inside the
@@ -86,8 +86,9 @@ struct TilemapPaletteMarks {
 };
 
 struct TilemapUi {
-    // ---- what the user picked (the panel)
+    // ---- what the user picked (the section)
     TilemapMode mode = TilemapMode::Off;
+    TilemapMode lastMode = TilemapMode::Brush;  // what the menu entry and the shortcut arm
     int tile = 0;            // the current tile's value: tileset index plus flip bits (kTileFlipX...)
     int logicValue = 1;      // the current logic value 0..65535
     bool editLogic = false;  // paint the logic layer instead of the tiles
@@ -230,7 +231,7 @@ int tilemap_animation_frame(const TileAnimation& a, double ms);
 // Reads the animations, shapes, solid tiles and terrains of `tm` into `marks` when their Json changed since the last call.
 void tilemap_palette_marks_update(TilemapPaletteMarks& marks, const Tilemap& tm);
 
-// The colour (IM_COL32 packed ABGR) a logic value is drawn with, in the viewport and in the palette.
+// The colour (packed ABGR) a logic value is drawn with, in the viewport and in the palette.
 std::uint32_t tilemap_logic_colour(int value, int alpha);
 
 // The ONE command a finished stroke becomes (its arguments are what edit_command takes): tilemap.set_tiles for a brush, an eraser,

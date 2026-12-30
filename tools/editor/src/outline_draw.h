@@ -1,7 +1,7 @@
 #pragma once
 // Drawing and editing an `outline` node in the Modeler's view (docs/editor/EDITOR_MODELING.md, "Drawing an outline"),
-// without ImGui: what a press, a drag, a release, Enter, Backspace and Escape do, and the one model.edit each finished
-// gesture asks for. The panel is modeler_outline_panel.cpp; tests: tools/editor/tests/outline_draw_tests.cpp.
+// without widgets: what a press, a drag, a release, Enter, Backspace and Escape do, and the one model.edit each finished
+// gesture asks for. The panel is modeler_panel_view.cpp; tests: tools/editor/tests/outline_draw_tests.cpp.
 #include <cstddef>
 #include <cstdint>
 #include <optional>

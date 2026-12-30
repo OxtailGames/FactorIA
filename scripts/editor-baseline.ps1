@@ -3,13 +3,20 @@
 # milliseconds a frame and why those frames ran, resident memory after a minute, size of the program). See docs/design/TOOLUI_BASELINE.md.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\editor-baseline.ps1 [-Factoria PATH] [-Example NAME] [-Out FILE]
+#       [-InputLatency [-Entities N]]
+#
+# -InputLatency measures input latency instead: the editor gives its own window pointer and wheel events (the pointer
+# over a panel, a splitter dragged, a tab moved, the Hierarchy scrolled) and times each to the submitted frame, with an
+# empty scene, with the example game and with a scene of N entities (100000). Milliseconds as median, 99th percentile and worst.
 #
 # Without -Factoria it builds factoria in Release into build\editor-baseline (from a prompt with MSVC loaded). It opens
 # editor windows (about five minutes in all) with a user folder of its own.
 param(
     [string]$Factoria = "",
     [string]$Example = "sky-hopper",
-    [string]$Out = ""
+    [string]$Out = "",
+    [switch]$InputLatency,
+    [int]$Entities = 100000
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -30,6 +37,11 @@ New-Item -ItemType Directory -Force (Split-Path -Parent $Out) | Out-Null
 $work = Join-Path ([IO.Path]::GetTempPath()) ("fa-editor-baseline-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 $userDir = Join-Path $work "home"
 New-Item -ItemType Directory -Force $userDir | Out-Null
+# What this script sets for the editors it starts, put back at the end: the console that ran it stays as it was.
+$saved = @{}
+foreach ($name in "FACTORIA_HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "FA_EDITOR_AUTOTEST", "FA_EDITOR_PROBE") {
+    $saved[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
+}
 $env:FACTORIA_HOME = Join-Path $userDir ".factoria"
 $env:USERPROFILE = $userDir
 $env:APPDATA = Join-Path $userDir "AppData\Roaming"
@@ -82,6 +94,47 @@ function Get-Project([string]$name) {
         Copy-Item -Recurse $exampleDir $path
     }
     return $path
+}
+
+function Get-LargeProject {
+    $path = Join-Path $work "large"
+    & $Factoria new $path --template 2d-empty | Out-Null
+    if ($LASTEXITCODE) { throw "editor-baseline: factoria new failed" }
+    $scene = Join-Path $path "scenes\main.scene.json"
+    $data = Get-Content -Raw -Encoding UTF8 $scene | ConvertFrom-Json
+    # The entities are written as text: ConvertTo-Json takes minutes for this many objects.
+    $all = New-Object Collections.Generic.List[string]
+    foreach ($e in $data.entities) { $all.Add((ConvertTo-Json -InputObject $e -Depth 8 -Compress)) }
+    for ($i = 0; $i -lt $Entities; $i++) {
+        $all.Add("{""id"":""e$i"",""name"":""Entity $i"",""components"":{""Transform"":{""position"":" +
+            "[$($i % 500),$([Math]::Floor($i / 500)),0]}}}")
+    }
+    $text = "{""format"":""$($data.format)"",""entities"":[" + [string]::Join(",", $all) + "]}"
+    [IO.File]::WriteAllText($scene, $text, (New-Object Text.UTF8Encoding $false))
+    return $path
+}
+
+# The editor feeds itself the events; we wait until it says it is done.
+function Measure-Input([string]$name, [string]$path) {
+    $env:FA_EDITOR_PROBE_INPUT = "15"
+    $editor = Start-Editor $path $name
+    Remove-Item Env:\FA_EDITOR_PROBE_INPUT
+    try {
+        $state = $null
+        $end = (Get-Date).AddSeconds(1800)
+        while ((Get-Date) -lt $end -and -not $editor.process.HasExited) {
+            Start-Sleep -Seconds 1
+            $read = Get-Snapshot $editor.probe
+            if ($read) { $state = $read }
+            if ($state -and $state.input.done) {
+                return [ordered]@{ name = $name; scenarios = $state.input.scenarios; hidden = $state.hidden
+                    width = $state.width; height = $state.height; dpiScale = $state.dpiScale }
+            }
+        }
+        return [ordered]@{ name = $name; note = "the events were not all drawn (the editor ended, or no desktop)" }
+    } finally {
+        Stop-Editor $editor
+    }
 }
 
 function Measure-Scene([string]$name, [string]$path) {
@@ -146,13 +199,23 @@ try {
     $result.programStartMs = [Math]::Round($clock.Elapsed.TotalMilliseconds)
     $empty = Get-Project "empty"
     $starts = @()
-    for ($i = 0; $i -lt 4; $i++) {  # the first one warms the system's caches and is not counted
+    $runs = 4
+    if ($InputLatency) {
+        $result.entities = $Entities
+        $result.input = @((Measure-Input "empty" $empty), (Measure-Input "example" (Get-Project "example")),
+            (Measure-Input "large" (Get-LargeProject)))
+        $result.example = $Example
+        $runs = 0
+    }
+    for ($i = 0; $i -lt $runs; $i++) {  # the first one warms the system's caches and is not counted
         $editor = Start-Editor $empty "start$i"
         try { $state = Wait-FirstFrame $editor } finally { Stop-Editor $editor }
         if (-not $state) { break }
         if ($i) { $starts += $state.firstFrameUnixMs - $editor.launched }
     }
-    if ($starts.Count) {
+    if ($InputLatency) {
+        # Only the latency was asked for.
+    } elseif ($starts.Count) {
         $median = ($starts | Sort-Object)[[int][Math]::Floor($starts.Count / 2)]
         $result.firstFrameMs = [ordered]@{ runs = $starts; median = $median }
         $result.scenes = @((Measure-Scene "empty" $empty), (Measure-Scene "example" (Get-Project "example")))
@@ -166,6 +229,7 @@ try {
     $json = $result | ConvertTo-Json -Depth 6
     [IO.File]::WriteAllText($Out, $json + "`n", (New-Object Text.UTF8Encoding $false))
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], "Process") }
 }
 Write-Output $json
 Write-Output "editor-baseline: written to $Out"

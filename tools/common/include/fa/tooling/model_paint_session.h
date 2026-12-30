@@ -58,6 +58,8 @@ public:
     Vec3
     origin_offset() const;  // what the bake moves the mesh by (gameReady.origin): where the .glb has a point of mesh()
     int size() const;       // of the atlas
+    // compose() of a rectangle costs what the rectangle does; false: it composes the whole picture and copies it.
+    bool composes_by_rect() const;
     bool textured() const;  // the texture's image document exists
     const MeshData& mesh() const;
     const PaintCanvas& canvas() const;

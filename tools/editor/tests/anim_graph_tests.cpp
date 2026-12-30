@@ -287,6 +287,33 @@ TEST_CASE("animation graph edits: one command, one undo, the revision goes along
     CHECK(o.project.file() == after);
 }
 
+TEST_CASE("animation graph edits: a move writes the places and does not read the graph again") {
+    Opened o;
+    const std::string revision = o.model.revision();
+    const std::size_t before = o.project.names().size();
+    const AnimGraphEdit e = o.model.move_nodes({{"idle", Vec2{12.345f, -8}}});
+    REQUIRE_MESSAGE(e.ok, e.error);
+    CHECK_FALSE(e.undo.is_null());
+    const std::vector<std::string> names = o.project.names();
+    CHECK(std::vector<std::string>(names.begin() + std::ptrdiff_t(before), names.end()) ==
+          std::vector<std::string>{"animator.set_layout"});
+    // What is held is what the file says now.
+    const CommandResult r = o.project.engine.commands().call("animator.get", Json{{"graph", "a.animgraph.json"}});
+    REQUIRE(r.ok);
+    CHECK(o.model.doc()["layout"] == r.result["layout"]);
+    CHECK(o.model.revision() == revision);
+    CHECK(o.model.revision() == r.result.value("revision", ""));
+    const AnimView& v = o.model.view();
+    CHECK(v.nodes[std::size_t(v.find("idle"))].x == doctest::Approx(12.34).epsilon(0.001));
+
+    // A refused move reads it again and changes nothing.
+    const std::string file = o.project.file();
+    o.project.refuse = "animator.set_layout";
+    CHECK_FALSE(o.model.move_nodes({{"idle", Vec2{1, 1}}}).ok);
+    CHECK(o.project.file() == file);
+    CHECK(v.nodes.size() == o.model.view().nodes.size());
+}
+
 TEST_CASE("animation graph edits: undo of merged moves, and undo after somebody else wrote the file") {
     Opened o;
     const std::string before = o.project.file();

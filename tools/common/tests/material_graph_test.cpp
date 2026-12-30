@@ -2161,3 +2161,51 @@ TEST_CASE("graph eval: broken, hostile and costly graphs are refused") {
     stdfs::remove(p.dir.path / "assets/t.png");
     CHECK(error_of(p.load(textured)).find("assets/t.png") != std::string::npos);
 }
+
+TEST_CASE("graph node previews: every node on its own, at a fixed time, and why one has no picture") {
+    EvalProject p;
+    const Json graph =
+        graph_of(Json::array({{{"id", "n"}, {"type", "const.float"}, {"inputs", {{"value", 0.5}}}},
+                              {{"id", "c"}, {"type", "const.color"}, {"inputs", {{"rgba", {1.0, 0.0, 0.0, 1.0}}}}},
+                              {{"id", "u"}, {"type", "uv"}},
+                              {{"id", "t"}, {"type", "time"}},
+                              {{"id", "s"}, {"type", "math.add"}},
+                              {{"id", "tex"}, {"type", "texture"}, {"texture", "pic"}},
+                              {{"id", "out"}, {"type", "output"}}}),
+                 {{"t.time", "s.a"}, {"c.rgb", "out.albedo"}});
+    const Json doc = {{"format", "factoria.material/1"},
+                      {"shader", "shaders/g.surface.glsl"},
+                      {"textures", {{"pic", {{"default", "assets/t.png"}, {"doc", "P."}}}}},
+                      {"graph", graph}};
+    const auto images = [&](const std::string& path) {
+        return load_image(fs::path_to_utf8(p.dir.path / fs::path_from_utf8(path)));
+    };
+    const auto previews = GraphNodePreviews::load(p.root(), "materials/m.material.json", doc, images);
+    REQUIRE_MESSAGE(previews.ok(), previews.error().message);
+    CHECK(previews->why_not("n").empty());
+    CHECK(previews->why_not("tex").empty());
+    CHECK(previews->why_not("t") == "Changes with time.");
+    CHECK(previews->why_not("s").find("\"t\"") != std::string::npos);  // fed by a node with none
+    CHECK_FALSE(previews->why_not("out").empty());
+    CHECK(previews->why_not("nowhere") == "No such node.");
+
+    const Image grey = previews->render("n", 4);
+    REQUIRE(grey.width == 4);
+    CHECK(grey.rgba[0] == 128);
+    CHECK(grey.rgba[1] == 128);
+    CHECK(grey.rgba[3] == 255);
+    const Image red = previews->render("c", 2);
+    CHECK(red.rgba[0] == 255);
+    CHECK(red.rgba[1] == 0);
+    const Image uv = previews->render("u", 4);  // red grows to the right, green downwards
+    CHECK(uv.rgba[0] < uv.rgba[3 * 4]);
+    CHECK(uv.rgba[1] < uv.rgba[(3 * 4) * 4 + 1]);
+    CHECK(previews->render("t", 4).empty());
+    CHECK(previews->render("n", 0).empty());
+    CHECK(previews->render("n", 257).empty());
+
+    // A graph with an error has no previews at all.
+    Json broken = doc;
+    broken["graph"]["links"].push_back({{"from", "gone.value"}, {"to", "s.b"}});
+    CHECK_FALSE(GraphNodePreviews::load(p.root(), "materials/m.material.json", broken, images).ok());
+}

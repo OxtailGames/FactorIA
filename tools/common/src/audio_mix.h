@@ -59,6 +59,10 @@ struct Spectrogram {
     float maxDb = -200.0f;  // the loudest cell
 };
 Spectrogram spectrogram(const DecodedAudio& audio, int columns, int rows);
+// The same for the frames [first, last) only, of `frames` interleaved frames read where they are (no copy): what a view of
+// part of a long sound computes. Column c is centred at first + (c + 0.5) / columns * (last - first).
+Spectrogram spectrogram_range(const float* samples, std::size_t frames, int channels, int rate, double first,
+                              double last, int columns, int rows);
 
 // The octave band that holds `hz`.
 int band_of(double hz);

@@ -20,6 +20,7 @@ struct FieldState {
     bool active = false;         // the keyboard was in it
     bool editing = false;        // typed in and neither committed nor cancelled
     bool keepSelection = false;  // the press that gave it the keyboard selects all: its click moves nothing
+    std::uint64_t reset = 0;     // TextFieldProps::reset as it was last seen
 };
 
 constexpr std::string_view kDot = "\xE2\x80\xA2";  // U+2022, what a password shows for each character
@@ -96,6 +97,7 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     TextFieldResult out;
     const std::string id = ui.child_id(key);
     const std::string textId = id + "/box/text";
+    if (ui.edit_retarget(id)) widget::forget_text_field(ui, id);  // nothing typed for another object goes to this one
     const Response response = ui.response(id);
     const Response clear = props.search ? ui.response(id + "/box/clear") : Response{};
     widget::note_response(out, response);
@@ -111,19 +113,33 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     edit.oneWord = props.password;
     // The Ui ended the edit while the field was away: what it held then is the caller's to say now.
     if (state.editing && props.reportsEdits && !ui.editing(id)) state.editing = state.active = false;
-    if (!state.active || (!state.editing && props.value != state.seen)) {
+    const bool again = props.reset != state.reset;
+    if (again && state.editing) {
+        state.editing = false;
+        if (props.reportsEdits) ui.edit_cancel(id);
+    }
+    if (!state.active || again || (!state.editing && props.value != state.seen)) {
         std::string fresh = text_edit::sanitize(props.value, true);
         if (fresh != edit.text) history.clear();
         edit.text = std::move(fresh);
         text_edit::normalize(edit);
     }
+    if (again) edit.caret = edit.anchor = text_edit::length(edit);
+    state.reset = props.reset;
     state.seen = props.value;
     const std::string atStart = edit.text;
 
     if ((response.focused || response.focusGained) && !state.active) {
         state.active = true;
         state.before = edit.text;
-        text_edit::select_all(edit);
+        if (!response.focusResumed && props.caretAtEnd) {
+            edit.caret = edit.anchor = text_edit::length(edit);
+        } else if (!response.focusResumed) {
+            text_edit::select_all(edit);
+            if (props.selectBytes && props.selectBytes < edit.text.size())
+                edit.caret = std::int32_t(std::count_if(
+                    edit.text.begin(), edit.text.begin() + std::ptrdiff_t(props.selectBytes), starts_character));
+        }
         state.keepSelection = response.pressed || response.clicked();
     }
 
@@ -353,6 +369,8 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     root.input.passRedo = !history.can_redo();
     root.input.text = root.input.focus = root.input.click = root.input.drag = root.input.set = true;
     root.input.hover = true;
+    root.input.tabs = props.takesTab;
+    root.input.tabsOnly = props.takesTab && !props.takesBackTab;
     root.input.escape = props.holdsEscape || (state.editing && edit.text != state.before);  // Escape first puts it back
     root.layout.gap = Space::X2;
     widget::apply_common(root, props);
@@ -420,6 +438,14 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
         error.look.font = FontStep::Small;
         error.look.wrap = true;
         error.decor.ink = ColorRole::Danger;
+        if (props.errorFloats) {
+            Overlay where;
+            where.anchor = id + "/box";
+            error.overlay = where;
+            error.decor.skin = Skin::Popup;
+            error.layout.paddingX = error.layout.paddingY = Space::X4;
+            error.layout.maxWidth = 320.0f;
+        }
         ui.leaf("error", error);
     }
     ui.close();

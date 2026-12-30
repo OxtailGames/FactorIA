@@ -292,7 +292,10 @@ struct Pass {
     // ---- Sizes that depend on the width -------------------------------------------------------------------------------
     int cross_width(const Node& parent, const Node& child, int available) const {
         const Node::Metrics& m = child.metrics;
-        if (child.layout.width >= 0) return m.prefWidth;
+        // A width asked for with a smaller minimum gives way across as it does along a row, instead of being cut.
+        if (child.layout.width >= 0 && child.layout.minWidth < 0) return m.prefWidth;
+        if (child.layout.width >= 0)
+            return std::clamp(std::min(m.prefWidth, available), m.explicitMinWidth, m.maxWidth);
         if (align_of(parent, child) == Align::Stretch) return std::clamp(available, m.explicitMinWidth, m.maxWidth);
         return std::clamp(std::min(m.prefWidth, available), m.explicitMinWidth, m.maxWidth);
     }
@@ -435,6 +438,8 @@ struct Pass {
             for (std::size_t k = a; k < b; ++k) {
                 const Item item = scratch.items[k];
                 line.min = std::max(line.min, min_height_at(item.node, item.size));
+                // One that does not shrink keeps the height of its content, and with it its line.
+                if (item.shrink == 0) line.min = std::max(line.min, height_at(item.node, item.size));
             }
             line.min = std::min(line.min, line.base);
             scratch.items.push_back(line);

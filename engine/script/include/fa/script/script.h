@@ -575,6 +575,13 @@ struct ScriptPlugin {
     std::vector<Function> functions;
 };
 
+// One tool of the project as it is loaded now (ScriptSystem::loaded_tools).
+struct LoadedTool {
+    std::string command;  // project.<name>
+    std::string file;     // tools/x.js
+    std::string hash;     // SHA-256 of the file's text that runs, first 16 hex digits
+};
+
 // A project tool (tools/*.js) that is not registered because it asks for more than {read, state} and the project is not
 // trusted. Two cases: the static scan of its text saw it ask for more, and the file was never evaluated (`evaluated` false: no
 // top-level code ran); or the scan was fooled, the file was evaluated with {read, state} at most (its top level could not use more)
@@ -608,7 +615,9 @@ public:
     // The hard cap on the clock for a callback blocked for good is this many times the limit (8 by default; never below 1).
     // The CPU limit is what stops a busy loop; a test of it makes the cap huge so that a machine too loaded to give the
     // script its CPU time (a CI VM) still gets the CPU message, not the clock one.
-    void set_wall_cap_factor(double factor);
+    // Work the engine does for the script (the frame of a capture) moves that cap too, by `maxEngineSeconds` at most in one
+    // callback, so a script that captures for ever is still stopped.
+    void set_wall_cap_factor(double factor, double maxEngineSeconds = 60.0);
     // The scripts run in an exported player (`factoria_player`, the mobile and web players): call before init(). Development
     // runs (`factoria test` / `run` / `mcp`, the editor) are the default. The difference: a development run gives `Entity`,
     // the namespaces of "factoria" (`input`, `world`, ...) and the `expect` matchers a read check (reading a member they do
@@ -640,6 +649,10 @@ public:
     void set_project_trusted(std::function<bool()> trusted);
     // The tools the last reload_tools left out because the project is not trusted (empty when it is).
     const std::vector<SkippedTool>& skipped_tools() const;
+    // The tools that are loaded now (the commands project.<name> their files registered), by name.
+    std::vector<LoadedTool> loaded_tools() const;
+    // Another number each time the tools are loaded again.
+    std::uint64_t tools_revision() const;
     // The trust record changed while this process runs (the editor's "Trust this version" / "Stop trusting", a grant in this
     // process): asks the host again and loads the tools again, so skipped tools become tools and tools become stubs at once.
     void project_trust_changed();
@@ -687,6 +700,14 @@ public:
     // The headset changed state or was recentred since the last frame (Input::take_xr_events): the game events
     // "app.xrState" {state, previous, closed} and "app.xrRecentred", which game.on() listens to. Once per frame.
     void dispatch_xr();
+    // Pieces of the player's room that came, changed or went (Input::take_room_events): the game events
+    // "app.roomAdded" / "app.roomChanged" / "app.roomRemoved" {id, label, entity}. Once per fixed step, after the room's
+    // entities were made.
+    void dispatch_room();
+    // What happened to the game's anchors (Input::take_anchor_events): the game events "app.anchorFound" ...
+    // "app.anchorRemoved" {name, entity, error}, and what the headset keeps is written to the save data. Once per
+    // fixed step, with dispatch_room.
+    void dispatch_anchors();
     // The engine holds the game while a headset is not focused (factoria.json "xr": {"pauseUnfocused"}): the game
     // clock stops like a pause, and the game's own time.scale is not touched.
     void set_xr_hold(bool held);

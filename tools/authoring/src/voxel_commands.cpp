@@ -610,7 +610,10 @@ Json cmd_boolean(const Json& a) {
     });
 }
 
-Json cmd_from_heightmap(const Json& a, Engine::Impl& I) {
+// An import reads other files: within the project's limits, the default ones without a world.
+ImportLimits limits_of(const World* world) { return world ? world->import_limits() : ImportLimits{}; }
+
+Json cmd_from_heightmap(const Json& a, const World* world) {
     return edit_grid(a, "voxel.from_heightmap", [&](VoxelDoc& doc, VoxelGrid& g, Json&) {
         const std::string imgPath = project_path(a, "image", "voxel.from_heightmap", "assets/maps/hill.png");
         const int maxHeight = int_arg(a, "maxHeight", 1, kVoxelMaxSide, g.sy);
@@ -624,7 +627,7 @@ Json cmd_from_heightmap(const Json& a, Engine::Impl& I) {
         } else {
             color = color_arg(a, "color", 1, 1);
         }
-        auto img = load_image(imgPath, I.world.import_limits());
+        auto img = load_image(imgPath, limits_of(world));
         if (!img.ok())
             bad("/image", img.error().message,
                 img.error().hint.empty() ? "Use a png, jpg, tga or bmp inside the project." : img.error().hint);
@@ -632,7 +635,7 @@ Json cmd_from_heightmap(const Json& a, Engine::Impl& I) {
     });
 }
 
-Json cmd_from_model(const Json& a, Engine::Impl& I) {
+Json cmd_from_model(const Json& a, const World* world) {
     const std::string path = doc_path(a, "voxel.from_model");
     const std::string modelPath = project_path(a, "model", "voxel.from_model", "assets/models/crate.glb");
     const std::string lower = to_lower(modelPath);
@@ -652,7 +655,7 @@ Json cmd_from_model(const Json& a, Engine::Impl& I) {
     if (fs::exists(path) && !overwrite)
         bad("/path", "'" + path + "' already exists.", "Pass overwrite: true to replace it, or choose another path.");
 
-    auto gltf = read_gltf_mesh(modelPath, I.world.import_limits());
+    auto gltf = read_gltf_mesh(modelPath, limits_of(world));
     if (!gltf.ok()) bad("/model", gltf.error().message, gltf.error().hint);
     MeshData mesh = std::move(gltf->data);
     for (const MeshSubmesh& sm : mesh.submeshes) {
@@ -666,7 +669,7 @@ Json cmd_from_model(const Json& a, Engine::Impl& I) {
     std::map<std::string, std::shared_ptr<const Image>> textures;
     Json warnings = Json::array();  // textures that did not load: their cells take the material colour instead
     for (const std::string& t : voxelize_texture_paths(mesh)) {
-        auto img = load_image(t, I.world.import_limits());
+        auto img = load_image(t, limits_of(world));
         if (img.ok())
             textures[t] = std::make_shared<const Image>(std::move(img.value()));
         else
@@ -683,7 +686,7 @@ Json cmd_from_model(const Json& a, Engine::Impl& I) {
         for (std::size_t s = 0; s < mesh.submeshes.size() && s < gltf->submeshMaterial.size(); ++s)
             if (gltf->submeshMaterial[s] == emb.material && mesh.submeshes[s].material.texture.empty()) used = true;
         if (!used) continue;
-        auto img = decode_image(emb.bytes.data(), emb.bytes.size(), I.world.import_limits());
+        auto img = decode_image(emb.bytes.data(), emb.bytes.size(), limits_of(world));
         if (!img.ok()) {
             warnings.push_back("The texture embedded in the model (image " + std::to_string(e) + ") was not decoded (" +
                                img.error().message + "); the cells that use it take the material's base colour.");
@@ -1278,11 +1281,10 @@ Json cmd_restore(const Json& a) {
 
 }  // namespace
 
-void register_voxel_commands(Engine& engine, Engine::Impl& I) {
-    (void)engine;
+void register_voxel_commands(CommandRegistry& registry, const World* world) {
     auto add = [&](const char* name, const char* summary, const char* description, const std::string& schema,
                    bool readOnly, std::function<Json(const Json&)> fn) {
-        I.commands.add({name, summary, description, parse_schema(schema.c_str()), readOnly, "scene"}, std::move(fn));
+        registry.add({name, summary, description, parse_schema(schema.c_str()), readOnly, "scene"}, std::move(fn));
     };
     const std::string colorProp =
         R"("color":{"type":"integer","minimum":0,"maximum":255,"description":"The palette index to write: 1 to 255 is the colour palette[index], 0 empties the cells."})";
@@ -1433,7 +1435,7 @@ void register_voxel_commands(Engine& engine, Engine::Impl& I) {
         schema_text(
             "\"path\",\"image\"",
             R"("image":{"type":"string","x-fa-path":"read","description":"The picture (png, jpg, tga, bmp), a project path."},"maxHeight":{"type":"integer","minimum":1,"maximum":1024,"description":"Cells of a white pixel. Default the grid's height."},"color":{"description":"A palette index 1 to 255 (default 1), or \"nearest\" for the palette colour nearest to each pixel."})"),
-        false, [&I](const Json& a) { return cmd_from_heightmap(a, I); });
+        false, [world](const Json& a) { return cmd_from_heightmap(a, world); });
     add("voxel.from_model", "Voxelise a glTF model into a new voxel document, with its colours.",
         "Reads a .glb or .gltf (vertex colours, material colours and base textures), fills the cells its triangles "
         "touch and, with `solid`, "
@@ -1455,7 +1457,7 @@ void register_voxel_commands(Engine& engine, Engine::Impl& I) {
            "maxColors":{"type":"integer","minimum":1,"maximum":255,"default":255,"description":"At most this many palette colours."},
            "overwrite":{"type":"boolean","default":false,"description":"Replace the file if it exists."},
            "dryRun":{"type":"boolean","default":false,"description":"Voxelise and report; write nothing."}}})",
-        false, [&I](const Json& a) { return cmd_from_model(a, I); });
+        false, [world](const Json& a) { return cmd_from_model(a, world); });
     add("voxel.set_palette",
         "Set palette colours and colour properties (emissive, roughness, metalness, transparency).",
         "`colors` maps a palette index (text \"1\" to \"255\") to \"#rrggbb\" or \"#rrggbbaa\"; `materials` maps an "
@@ -1569,30 +1571,30 @@ void register_voxel_commands(Engine& engine, Engine::Impl& I) {
 
     // Declared for what they do by default (a dry run, or the file's own checks); a call that writes a file asks for writeProject itself
     // (resolve_caller_project_path), so `dryRun` needs none.
-    declare_command_capabilities(I.commands, {{"voxel.create", capability_sets::changes_state()},
-                                              {"voxel.info", capability_sets::reads()},
-                                              {"voxel.check", capability_sets::reads()},
-                                              {"voxel.set", capability_sets::changes_state()},
-                                              {"voxel.replace_color", capability_sets::changes_state()},
-                                              {"voxel.box", capability_sets::changes_state()},
-                                              {"voxel.sphere", capability_sets::changes_state()},
-                                              {"voxel.fill", capability_sets::changes_state()},
-                                              {"voxel.extrude_face", capability_sets::changes_state()},
-                                              {"voxel.mirror", capability_sets::changes_state()},
-                                              {"voxel.paint", capability_sets::changes_state()},
-                                              {"voxel.boolean", capability_sets::changes_state()},
-                                              {"voxel.from_heightmap", capability_sets::changes_state()},
-                                              {"voxel.from_model", capability_sets::changes_state()},
-                                              {"voxel.set_palette", capability_sets::changes_state()},
-                                              {"voxel.add_layer", capability_sets::changes_state()},
-                                              {"voxel.add_frame", capability_sets::changes_state()},
-                                              {"voxel.resize", capability_sets::changes_state()},
-                                              {"voxel.set_layer", capability_sets::changes_state()},
-                                              {"voxel.set_frame", capability_sets::changes_state()},
-                                              {"voxel.remove_layer", capability_sets::changes_state()},
-                                              {"voxel.remove_frame", capability_sets::changes_state()},
-                                              {"voxel.set_info", capability_sets::changes_state()},
-                                              {"voxel.restore", capability_sets::changes_state()}});
+    declare_command_capabilities(registry, {{"voxel.create", capability_sets::changes_state()},
+                                            {"voxel.info", capability_sets::reads()},
+                                            {"voxel.check", capability_sets::reads()},
+                                            {"voxel.set", capability_sets::changes_state()},
+                                            {"voxel.replace_color", capability_sets::changes_state()},
+                                            {"voxel.box", capability_sets::changes_state()},
+                                            {"voxel.sphere", capability_sets::changes_state()},
+                                            {"voxel.fill", capability_sets::changes_state()},
+                                            {"voxel.extrude_face", capability_sets::changes_state()},
+                                            {"voxel.mirror", capability_sets::changes_state()},
+                                            {"voxel.paint", capability_sets::changes_state()},
+                                            {"voxel.boolean", capability_sets::changes_state()},
+                                            {"voxel.from_heightmap", capability_sets::changes_state()},
+                                            {"voxel.from_model", capability_sets::changes_state()},
+                                            {"voxel.set_palette", capability_sets::changes_state()},
+                                            {"voxel.add_layer", capability_sets::changes_state()},
+                                            {"voxel.add_frame", capability_sets::changes_state()},
+                                            {"voxel.resize", capability_sets::changes_state()},
+                                            {"voxel.set_layer", capability_sets::changes_state()},
+                                            {"voxel.set_frame", capability_sets::changes_state()},
+                                            {"voxel.remove_layer", capability_sets::changes_state()},
+                                            {"voxel.remove_frame", capability_sets::changes_state()},
+                                            {"voxel.set_info", capability_sets::changes_state()},
+                                            {"voxel.restore", capability_sets::changes_state()}});
 }
 
 }  // namespace fa

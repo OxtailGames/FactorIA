@@ -57,7 +57,7 @@ emulator, and Google Play refuses it. For release:
 1. Create a keystore once, outside the project folder and outside git:
    `keytool -genkeypair -v -keystore ~/keys/upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000`.
 2. In `factoria.json`: `"export": {"android": {"signing": {"keystore": "/Users/me/keys/upload.jks", "alias": "upload"}}}` (the
-   Platform settings window of the editor writes the same keys). The keystore is not copied into the app: a keystore inside
+   platform pages of the editor's Settings window write the same keys). The keystore is not copied into the app: a keystore inside
    the project is left out of the export, with a warning.
 3. Give the passwords to the export, never to a file of the project: the environment variables
    `FACTORIA_ANDROID_KEYSTORE_PASSWORD` and `FACTORIA_ANDROID_KEY_PASSWORD` (the second defaults to the first), or

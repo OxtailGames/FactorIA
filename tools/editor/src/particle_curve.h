@@ -1,4 +1,4 @@
-// The key edits of the Particle panel's curve and gradient editors, with no ImGui: add a key where the user clicked, move one (it stays between
+// The key edits of the Particle panel's curve and gradient editors, with no window: add a key where the user clicked, move one (it stays between
 // its neighbours, so the key list stays sorted and the key keeps its index while it is dragged), remove one. The data are fa::Curve and
 // fa::Gradient (fa/scene/curve.h), the same objects the renderer reads, so what the editor shows is what the emitter does.
 #pragma once

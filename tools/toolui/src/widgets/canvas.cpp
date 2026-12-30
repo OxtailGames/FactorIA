@@ -223,8 +223,14 @@ struct State {
     std::shared_ptr<CanvasItems> items;
 
     Gesture gesture = Gesture::None;
-    Vec2 pressAt;                     // logical units from the node's top left
+    std::string target;  // Ui::edit_target() when the gesture began
+    Vec2 pressAt;        // logical units from the node's top left
+    std::uint64_t selectionVersion = 1;
+    std::vector<std::uint8_t> picked;          // one per item: it is selected
+    std::shared_ptr<const Index> pickedIndex;  // the index and the selection `picked` was made for
+    std::uint64_t pickedVersion = 0;
     std::string narrow;               // a press on one of several selected: released without a drag, only it stays
+    std::string pick;                 // a plain press on an item: released without a drag, it is `picked`
     std::vector<std::string> moving;  // the keys of the drag
     std::vector<std::uint32_t> movingItems;  // where they are in the index, rising
     std::vector<std::uint8_t> movingBit;     // and by index, for what is drawn
@@ -233,19 +239,27 @@ struct State {
     double dx = 0.0, dy = 0.0;         // as last reported
     std::vector<double> snapX, snapY;  // the edges and middles of the items around, sorted
     std::optional<double> guideX, guideY;
-    std::set<std::string, std::less<>> before;  // selected when the box began, to add to or to put back
+    KeySet before;  // selected when the box began, to add to or to put back
     bool toggles = false;
     CanvasPoint boxFrom, boxTo;
     std::vector<std::uint32_t> boxed;  // what the box holds, rising: only what enters or leaves it is named
 
     CanvasTextMemory texts;
     std::shared_ptr<const Canvas> picture;
-    std::uint64_t stamp = 0;
+    std::shared_ptr<const Canvas> under;  // of a model that draws_over(): the grid, the underlay and the items
+    std::uint64_t stamp = 0, underStamp = 0;
     std::vector<std::uint32_t> visible, scratch;
+    // What `visible` was found for: the index, its moves and the area.
+    std::uint64_t indexVersion = 0, movingVersion = 0, visibleIndex = 0, visibleMoves = 0;
+    CanvasRect visibleArea;
+    // Of CanvasViewProps::selectionRevision, when the keys were last compared.
+    const Selection* seenSelection = nullptr;
+    std::uint64_t seenRevision = 0;
 };
 
 // Finds what is being dragged in the index: at the start of a drag and whenever the index is another.
 void mark_moving(State& state) {
+    ++state.movingVersion;
     state.movingItems.clear();
     state.movingBit.assign(state.index->count, 0);
     for (const std::string& key : state.moving)
@@ -305,6 +319,9 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     CanvasViewResult result;
     const std::string id = ui.child_id(key);
     State& state = ui.state<State>(id);
+    // Another object: a gesture on the one before is cancelled.
+    const bool retargeted = ui.edit_retarget(id);
+    if (state.gesture == Gesture::None) state.target.assign(ui.edit_target());
     const Response response = ui.response(id);
     CanvasView& view = props.view ? *props.view : state.view;
     Selection& selection = props.selection ? *props.selection : state.selection;
@@ -319,18 +336,19 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     how.axes = props.axes;
     how.limits = props.limits;
     how.yUp = yUp;
-    how.wheelZooms = props.wheelZooms;
+    how.wheelZooms = props.wheelZooms && !props.wheelPasses;
     const CanvasView was = view;
     canvas_sanitize(view, props.axes, props.limits);
 
     bool rebuilt = false;
-    std::optional<std::set<std::string, std::less<>>> wasSelected;  // before a box began again on other items
+    std::optional<KeySet> wasSelected;  // before a box began again on other items
     const auto refresh = [&] {
         if (state.index && state.index->fits(model)) {
             if (model) ui.note_work(reread(*state.index));
             return;
         }
         state.index = read(model);
+        ++state.indexVersion;
         ui.note_work(state.index->count);
         rebuilt = true;
         if (state.gesture == Gesture::Move) mark_moving(state);
@@ -399,6 +417,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             if (!model) continue;
             state.pressAt = in->at;
             state.narrow.clear();
+            state.pick.clear();
             const Vec2 at = in->at * scale;
             if (props.tool && props.enabled && props.tool->press(t.to_canvas(at), in->modifiers, in->presses)) {
                 state.gesture = Gesture::Tool;
@@ -421,14 +440,17 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
                 if (!selection.keys.erase(k)) selection.keys.insert(k);
                 result.changed = true;
             } else if (shift && props.multiple) {
-                if (selection.keys.insert(k).second) result.changed = true;
+                if (selection.keys.insert(k)) result.changed = true;
             } else if (!selection.contains(k)) {
                 select_only(k);
             } else if (selection.keys.size() > 1) {
                 state.narrow = k;
             }
             selection.cursor = k;
-            if (in->presses == 2) result.activated = k;
+            if (in->presses == 2)
+                result.activated = k;
+            else if (!mod && !shift)
+                state.pick = k;
             continue;
         }
         if (in->kind != FieldInput::Kind::Key) continue;
@@ -473,7 +495,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             if (const auto to = next_item(index(), from, point, seen, wayX, wayY, yUp)) {
                 const std::string& k = index().keys[*to];
                 if (shift && props.multiple) {
-                    if (selection.keys.insert(k).second) result.changed = true;
+                    if (selection.keys.insert(k)) result.changed = true;
                 } else {
                     select_only(k);
                 }
@@ -495,7 +517,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             case UiKey::A:
                 if (mod && props.multiple) {
                     for (const std::string& k : index().keys)
-                        if (selection.keys.insert(k).second) result.changed = true;
+                        if (selection.keys.insert(k)) result.changed = true;
                 }
                 break;
             case UiKey::Escape:
@@ -580,12 +602,14 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     const Vec2 dragged = (state.pressAt + response.dragTotal) * scale;
 
     if (state.gesture == Gesture::Tool && props.tool) {
-        const bool cancelled = response.dragCancelled;
+        const bool cancelled = response.dragCancelled || retargeted;
         // Over: the drag ended, or it was never one and the button is up.
         const bool ended =
             !cancelled && (response.dragEnded || (!response.pressed && !response.dragging && !response.dragStarted));
         const Vec2 at =
             response.dragging || response.dragStarted || response.dragEnded ? dragged : state.pressAt * scale;
+        props.tool->holding(response.dragging || response.dragStarted || response.dragEnded ? response.held
+                                                                                            : response.modifiers);
         props.tool->drag(t.to_canvas(at), ended, cancelled);
         if (ended || cancelled) state.gesture = Gesture::None;
         refresh();
@@ -652,7 +676,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
                 const std::string& k = index().keys[i];
                 const bool was = state.before.contains(k);
                 if (state.toggles ? was != inside : was || inside) {
-                    if (selection.keys.insert(k).second) changed = true;
+                    if (selection.keys.insert(k)) changed = true;
                 } else if (selection.keys.erase(k)) {
                     changed = true;
                 }
@@ -669,11 +693,11 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             }
             state.boxed = state.scratch;
         }
-        if (response.dragCancelled && selection.keys != state.before) {
+        if (response.dragCancelled && !(selection.keys == state.before)) {
             selection.keys = state.before;
             changed = true;
         }
-        if (wasSelected) changed = selection.keys != *wasSelected;
+        if (wasSelected) changed = !(selection.keys == *wasSelected);
         if (changed) result.changed = true;
         if (over || (!response.dragging && !response.dragStarted)) state.gesture = Gesture::None;
     }
@@ -682,6 +706,16 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
         select_only(state.narrow);
         state.narrow.clear();
     }
+    if (!state.pick.empty()) {
+        if (response.dragStarted || response.dragging || response.dragEnded || response.dragCancelled) {
+            state.pick.clear();
+        } else if (!response.pressed) {
+            result.picked = std::move(state.pick);
+            state.pick.clear();
+        }
+    }
+
+    if (result.move) result.move->target = state.target;
 
     // ---- Drops ----------------------------------------------------------------------------------------------------
     if (props.accept) {
@@ -704,62 +738,115 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     if (hot) result.hot = index().keys[*hot];
 
     // ---- The picture ----------------------------------------------------------------------------------------------
-    state.visible.clear();
     if (size.x > 0.0f && size.y > 0.0f) {
         const float margin = index().maxMinSize * scale + 2.0f * scale;
-        index().boxes.query(t.to_canvas(Rect{-margin, -margin, size.x + 2.0f * margin, size.y + 2.0f * margin}),
-                            state.visible);
+        const CanvasRect area = t.to_canvas(Rect{-margin, -margin, size.x + 2.0f * margin, size.y + 2.0f * margin});
+        // Found again only when the items, a rect of one or the area is another one: not for the pointer.
+        if (state.visibleIndex != state.indexVersion || state.visibleMoves != index().moves ||
+            !(state.visibleArea == area)) {
+            state.visible.clear();
+            index().boxes.query(area, state.visible);
+            state.visibleIndex = state.indexVersion;
+            state.visibleMoves = index().moves;
+            state.visibleArea = area;
+        }
+    } else {
+        state.visible.clear();
+        state.visibleIndex = 0;
     }
     result.visible = state.visible.size();
     ui.note_work(state.visible.size());
 
     const bool enabled = props.enabled;
     const bool ring = response.focused && ui.focus_visible();
+    const std::optional<std::uint32_t> at = ring ? index().find(selection.cursor) : std::nullopt;
     const auto item_state = [&](std::uint32_t i) {
-        const std::string& k = index().keys[i];
         CanvasItemState s;
-        s.selected = selection.contains(k);
+        s.selected = i < state.picked.size() && state.picked[i] != 0;
         s.hot = hot && *hot == i;
-        s.cursor = ring && selection.cursor == k;
+        s.cursor = at && *at == i;
         s.moving = state.gesture == Gesture::Move && i < state.movingBit.size() && state.movingBit[i] != 0;
         s.off = !enabled;
         return s;
     };
 
-    Stamp stamp;
-    stamp.add(std::uint64_t(reinterpret_cast<std::uintptr_t>(state.index.get()))).add(index().moves);
-    stamp.add(view.x).add(view.y).add(view.zoomX).add(view.zoomY);
-    stamp.add(double(size.x)).add(double(size.y)).theme(ui.theme(), scale);
-    stamp.add(std::uint64_t((props.grid ? 1 : 0) | (props.rulers ? 2 : 0) | (yUp ? 4 : 0) | (enabled ? 8 : 0)));
-    stamp.add(props.gridUnit).add(props.drawRevision).add(props.tool ? props.tool->drawn() : std::uint64_t(0));
-    for (const std::uint32_t i : state.visible) {
-        const CanvasItemState s = item_state(i);
-        stamp.add(std::uint64_t((s.selected ? 1 : 0) | (s.hot ? 2 : 0) | (s.cursor ? 4 : 0) | (s.moving ? 8 : 0)));
+    // The copy of the selection the registry reads; what changes in it is told to the tool, so that it need not look.
+    if (model) {
+        if (!state.items) state.items = std::make_shared<CanvasItems>();
+        CanvasItems& items = *state.items;
+        if (!items.selection) items.selection = std::make_shared<Selection>();
+        // With a revision, only when the host says the keys are others or this build changed them.
+        if (props.selectionRevision == 0 || props.selectionRevision != state.seenRevision ||
+            state.seenSelection != &selection || result.changed) {
+            // Counted as work also without a revision: a host that forgets it pays this in every build.
+            ui.note_work(selection.keys.size());
+            if (canvasui::match_keys(items.selection->keys, selection.keys)) ++state.selectionVersion;
+            state.seenRevision = props.selectionRevision;
+            state.seenSelection = &selection;
+        }
+        if (props.tool) props.tool->selection_is(state.selectionVersion);
+        // Looked up when one of the two changes, not for every item of every build.
+        if (state.pickedIndex != state.index || state.pickedVersion != state.selectionVersion) {
+            if (props.selectionRevision != 0) ui.note_work(items.selection->keys.size());
+            state.picked.assign(index().count, 0);
+            for (const std::string& k : items.selection->keys)
+                if (const auto i = index().find(k)) state.picked[*i] = 1;
+            state.pickedIndex = state.index;
+            state.pickedVersion = state.selectionVersion;
+        }
     }
+
+    // Scalars alone: nothing here is looked at item by item.
+    const bool layered = model && model->draws_over();
+    Stamp layerStamp;
+    layerStamp.add(state.indexVersion).add(index().moves).add(state.selectionVersion);
+    layerStamp.add(state.gesture == Gesture::Move ? state.movingVersion : std::uint64_t(0));
+    layerStamp.add(view.x).add(view.y).add(view.zoomX).add(view.zoomY);
+    layerStamp.add(double(size.x)).add(double(size.y)).theme(ui.theme(), scale);
+    layerStamp.add(std::uint64_t((props.grid ? 1 : 0) | (props.rulers ? 2 : 0) | (yUp ? 4 : 0) | (enabled ? 8 : 0)));
+    layerStamp.add(props.gridUnit).add(props.drawRevision).add(props.tool ? props.tool->drawn() : std::uint64_t(0));
+    Stamp stamp = layerStamp;
+    stamp.add(hot ? std::uint64_t(*hot) + 1 : std::uint64_t(0)).add(at ? std::uint64_t(*at) + 1 : std::uint64_t(0));
     if (state.gesture == Gesture::Box)
         stamp.add(state.boxFrom.x).add(state.boxFrom.y).add(state.boxTo.x).add(state.boxTo.y);
     stamp.add(state.guideX ? *state.guideX : 0.5).add(std::uint64_t(state.guideX ? 1 : 0));
     stamp.add(state.guideY ? *state.guideY : 0.5).add(std::uint64_t(state.guideY ? 1 : 0));
 
-    const bool always = (props.underlay || props.overlay) && props.drawRevision == 0;
-    if (!state.picture || always || state.texts.behind || state.stamp != stamp.value()) {
-        auto picture = std::make_shared<Canvas>();
-        picture->width = size.x;
-        picture->height = size.y;
+    const bool always =
+        ((props.underlay || props.overlay) && props.drawRevision == 0) || state.texts.behind || !state.picture;
+    const bool under = layered && (always || !state.under || state.underStamp != layerStamp.value());
+    if (!layered) state.under.reset();
+    if (always || under || state.stamp != stamp.value()) {
         state.texts.begin_frame();
-        if (size.x > 0.0f && size.y > 0.0f) {
-            CanvasPainter painter(ui, *picture, t, size, float(view.zoomX), &state.texts);
+        const bool sized = size.x > 0.0f && size.y > 0.0f;
+        const auto made = [&] {
+            auto out = std::make_shared<Canvas>();
+            out->width = size.x;
+            out->height = size.y;
+            return out;
+        };
+        // A callback that changed the model: what was found no longer names these items.
+        const auto fits = [&] {
+            if (model && !index().fits(model)) ui.invalidate();
+            return model && index().fits(model);
+        };
+        const auto draw = [&](CanvasPainter& painter, std::uint32_t i, const CanvasItemState& s) {
+            state.texts.draws(std::uint64_t(i) + 1);
+            model->draw(i, painter, s);
+        };
+        const auto below = [&](CanvasPainter& painter) {
             if (props.grid) painter.grid(true, true, props.gridUnit);
             if (props.underlay) props.underlay(painter);
-            // A callback that changed the model: what was found no longer names these items.
-            if (model && index().fits(model)) {
-                for (const std::uint32_t i : state.visible) {
-                    state.texts.draws(std::uint64_t(i) + 1);
-                    model->draw(i, painter, item_state(i));
-                }
-            } else if (model) {
-                ui.invalidate();
+            if (!fits()) return;
+            for (const std::uint32_t i : state.visible) {
+                // Under a picture of its own, the item under the pointer and the cursor are drawn with the one above.
+                if (model->quiet(i) && (layered || (hot != i && at != i))) continue;
+                CanvasItemState s = item_state(i);
+                if (layered) s.hot = s.cursor = false;
+                draw(painter, i, s);
             }
+        };
+        const auto above = [&](CanvasPainter& painter) {
             if (state.gesture == Gesture::Box) {
                 const Rect r = t.to_px(CanvasRect::between(state.boxFrom, state.boxTo));
                 painter.px_box(r, painter.color(ColorRole::Selected, 0.15f));
@@ -777,6 +864,30 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             state.texts.draws(~std::uint64_t(0));
             if (props.overlay) props.overlay(painter);
             if (props.rulers) canvasui::draw_rulers(painter, true, true);
+        };
+        if (under) {
+            auto picture = made();
+            if (sized) {
+                CanvasPainter painter(ui, *picture, t, size, float(view.zoomX), &state.texts);
+                below(painter);
+            }
+            state.under = std::move(picture);
+            state.underStamp = layerStamp.value();
+        }
+        auto picture = made();
+        picture->below = state.under;
+        if (sized) {
+            CanvasPainter painter(ui, *picture, t, size, float(view.zoomX), &state.texts);
+            if (!layered) {
+                below(painter);
+            } else if (fits()) {
+                // The cursor, then the item under the pointer: once when they are one.
+                // A canvas that is off shows neither, and a second coat of its half transparent ink would show: only
+                // what was left out under is drawn.
+                for (const std::optional<std::uint32_t>& i : {at, at == hot ? std::nullopt : hot})
+                    if (i && (enabled || model->quiet(*i))) draw(painter, *i, item_state(*i));
+            }
+            above(painter);
         }
         state.picture = std::move(picture);
         state.stamp = stamp.value();
@@ -786,7 +897,13 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     // ---- The node -------------------------------------------------------------------------------------------------
     NodeDesc desc = canvasui::canvas_node("canvas", props.name, props.layout, props.enabled, props.reason,
                                           props.tooltip, props.shown);
+    desc.input.wheel = props.takesWheel;
+    if (props.wheelPasses) {  // the node keeps the wheel with Mod only (input.cpp)
+        desc.input.wheelAxes = ScrollAxis::Y;
+        desc.input.wheelZooms = desc.input.wheelAtStart = desc.input.wheelAtEnd = true;
+    }
     desc.input.escape = response.focused && (!selection.keys.empty() || (props.tool && props.tool->wants_escape()));
+    desc.input.confirms = props.tool && props.enabled && props.tool->wants_confirm();
     desc.canvas = state.picture;
     if (!model || model->count() == 0) {
         desc.text = props.placeholder;
@@ -808,12 +925,9 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
 
     // ---- The registry ---------------------------------------------------------------------------------------------
     if (model) {
-        if (!state.items) state.items = std::make_shared<CanvasItems>();
         CanvasItems& items = *state.items;
         items.node = id;
         items.index = state.index;
-        if (!items.selection) items.selection = std::make_shared<Selection>();
-        canvasui::match_keys(items.selection->keys, selection.keys);
         items.transform = t;
         items.origin = {last.x, last.y};
         items.scale = scale;

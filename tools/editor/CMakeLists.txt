@@ -1,4 +1,4 @@
-# fa_editor: the visual editor (Dear ImGui docking + sokol). Entry point:
+# fa_editor: the visual editor (its own toolkit, tools/toolui, on the renderer's 2D painter). Entry point:
 # fa::run_editor() in <fa/editor/editor.h>, called by `factoria editor`.
 add_library(fa_editor STATIC)
 file(GLOB_RECURSE editor_srcs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
@@ -11,7 +11,7 @@ endif()
 target_sources(fa_editor PRIVATE ${editor_srcs})
 target_include_directories(fa_editor PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(fa_editor PUBLIC fa_tooling PRIVATE fa_warnings)
-target_link_libraries(fa_editor PUBLIC fa_ai fa_mcp PRIVATE fa_ext_imgui fa_ext_sokol)
+target_link_libraries(fa_editor PUBLIC fa_ai fa_mcp PRIVATE fa_ext_sokol)
 target_link_libraries(fa_editor PUBLIC fa_toolui)  # menu_model.h: the menus' data is shared with the tools' own interface
 target_link_libraries(fa_editor PRIVATE ${CMAKE_DL_LIBS} fa_live)  # device commands and device errors
 set_property(SOURCE src/update.cpp APPEND PROPERTY COMPILE_DEFINITIONS FA_UPDATE_REPO="${FA_UPDATE_REPO}")
@@ -19,10 +19,12 @@ if(WIN32)
     target_link_libraries(fa_editor PRIVATE ole32 shell32 uuid)  # folder_picker.cpp: IFileOpenDialog
 endif()
 
-# The editor UI font (DejaVu Sans) is embedded; header "editor_fonts.h", namespace fa_editor_fonts.
-fa_embed_files(fa_editor fa_editor_fonts editor_fonts
-    FILES ${FA_ROOT}/engine/render/assets/fonts/DejaVuSans.ttf
-    BASE ${FA_ROOT}/engine/render/assets/fonts)
+# The editor's texts, one folder per language (docs/design/TOOLUI.md, "Texts"); header "editor_strings_files.h",
+# namespace fa_editor_strings.
+file(GLOB editor_string_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/strings/*/*.json)
+fa_embed_files(fa_editor fa_editor_strings editor_strings_files
+    FILES ${editor_string_files}
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}/strings)
 
 # The FactorIA icon (window and Dock; tools/editor/icon/make_icons.py makes it); header "editor_icon.h", namespace
 # fa_editor_icon.
@@ -33,7 +35,7 @@ if(FA_BUILD_TESTS)
     file(GLOB editor_tests CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp)
     if(editor_tests)
         add_executable(fa_test_editor ${editor_tests} ${FA_ROOT}/cmake/doctest_main.cpp)
-        target_link_libraries(fa_test_editor PRIVATE fa_editor fa_ext_imgui fa_ext_sokol fa_ext_doctest fa_warnings)
+        target_link_libraries(fa_test_editor PRIVATE fa_editor fa_ext_sokol fa_ext_doctest fa_warnings)
         target_include_directories(fa_test_editor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
         target_include_directories(fa_test_editor PRIVATE ${FA_GENERATED_DIR})  # fa_test_paths.h: FA_REPO_ROOT
         add_test(NAME editor COMMAND fa_test_editor WORKING_DIRECTORY ${FA_ROOT})
@@ -58,14 +60,15 @@ if(FA_BUILD_TESTS)
         if(editor_autotest_runs)
             # The sections of the autotest (src/autotest_sections.h) in five ctest entries that ctest -j runs at the same time,
             # each in its own window, temp project and output folder (test-output/editor/<entry>, uploaded by CI on failure).
-            # Balanced by the frames each section draws (the table a run prints at the end: every entry stays under about 4500; the M102 run drew 2638, 4404, 3905, 3037 (with TM's 755 frames)
-            # and 4504; M104 added D3 to entry 2 and T5, 424 frames, to entry 4); E, F, M5 and N stay together in one entry only for that balance of frames. FA_EDITOR_AUTOTEST=1 alone still plays every section
+            # Balanced by the frames each section draws (the table a run prints at the end): every entry stays well under
+            # the 8,000 of atFrameBudget_ (editor_internal.h), at most about 6,700 of them;
+            # E, F, M5 and N stay together in one entry only for that balance of frames. FA_EDITOR_AUTOTEST=1 alone still plays every section
             # in one window, and FA_EDITOR_AUTOTEST_SECTIONS=K,M only those (docs/EDITOR.md).
             set(editor_autotest_entries
-                "1:I,I4,J,Q,R,U,X,Z,M3,P3,X2,X3,L4,T3,F3,U3,UW,UX,AG,TB,WC,CM,DR"
-                "2:S,A,G,G2,H,L,V,B2,C2,E2,G3,Q3,Q4,M8,D3,SP,VH"
-                "3:B,C,D,M,M4,O,P,W,E3,S2,R4,W2,T4,P5,D4,WM,SB,BA,J3"
-                "4:T,A2,A3,E,F,K,M5,N,Y,H2,K2,E4,P4,V2,TM,T5,V1"
+                "1:I,I4,J,Q,R,U,X,Z,M3,P3,X2,X3,L4,T3,F3,U3,UW,UX,WC,CM,DR,FR,EN,AU,PW,EX"
+                "2:S,A,G,G2,H,L,V,B2,C2,E2,G3,Q3,Q4,M8,D3,SP,VH,EY,EF,EZ"
+                "3:B,C,D,M,M4,O,P,W,E3,S2,R4,W2,T4,P5,D4,WM,SB,BA,J3,PF"
+                "4:T,A2,A3,E,F,K,M5,N,Y,H2,K2,E4,P4,V2,TM,T5,V1,AG,TB"
                 "5:D2,F2,I2,J2,K3,L3,N3,M6,M9,O3,MD,Q2,R2,R3,T2,S3,U2,M7,L1,L2,L5,DV")
             set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/autotest_sections.h)
             file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/src/autotest_sections.h editor_autotest_rows REGEX "^ *\\{\"[A-Z0-9]+\", ")

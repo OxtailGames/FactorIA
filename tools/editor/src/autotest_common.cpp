@@ -10,26 +10,10 @@
 #include "fa/core/jobs.h"
 #include "fa/tooling/feedback_share.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 
 namespace fa::editor::at_support {
 
 namespace stdfs = std::filesystem;
-
-// Sections U, E2 and E4: where a panel is now. Floating panels have no dock node; a docked one names its node.
-ImGuiWindow* panel_window(const char* name) { return ImGui::FindWindowByName(name); }
-bool panel_floating(const char* name) {
-    const ImGuiWindow* w = panel_window(name);
-    return w && !w->DockIsActive && w->DockNode == nullptr;
-}
-ImGuiID panel_node(const char* name) {
-    const ImGuiWindow* w = panel_window(name);
-    return w && w->DockNode ? w->DockNode->ID : 0;
-}
-float panel_width(const char* name) {
-    const ImGuiWindow* w = panel_window(name);
-    return w ? w->Size.x : 0.0f;
-}
 
 // The value at a JSON pointer of a file the test parsed, or null when the file is not an object or does not say it. (A const Json's
 // operator[] on a key that is missing is undefined: the checks of a file that may lack a section go through here.)

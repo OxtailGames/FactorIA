@@ -466,6 +466,8 @@ void key(Ui& ui, ViewState& s, const TextView& view, TextEditor& editor, const M
                 s.finder.cancel();
             } else if (!editor.collapse()) {
                 s.tabEscape = props.tabIndents;
+                // A chat's box has nothing else to give up: the keyboard goes back to the host's shortcuts.
+                if (props.submitOnEnter && !input.repeat) ui.set_focus({});
             }
             break;
         case UiKey::Tab:
@@ -1337,6 +1339,8 @@ TextAreaResult text_area(Ui& ui, std::string_view key, const TextAreaProps& prop
     AreaState& s = ui.state<AreaState>(id);
     ViewState& view = ui.state<ViewState>(id);
     AreaOwner owner(ui, id, s, out);
+    // Another object: the value is read again, and the undo steps of the one before go with it.
+    if (ui.edit_retarget(id)) s.editing = s.active = s.loaded = false;
     s.editor.options.maxLength = std::min(props.maxLength ? props.maxLength : kMaxAreaText, kMaxAreaText);
     // The Ui ended the edit while the field was away: what it held then is the caller's to say now.
     if (s.editing && !ui.editing(id)) s.editing = s.active = false;
@@ -1427,7 +1431,8 @@ void register_text_kinds(KindTable& table) {
          {"placeholder", PropType::Text, 0, 0, "", "", "Shown while it is empty."},
          {"readOnly", PropType::Bool, 0, 0, "", "false", "It can be selected and copied, not changed."},
          {"submitOnEnter", PropType::Bool, 0, 0, "", "false",
-          "Enter submits and Shift+Enter is a new line; off, Mod+Enter submits."},
+          "Enter submits, Shift+Enter is a new line and Escape with nothing to undo leaves the field; off, Mod+Enter "
+          "submits."},
          {"maxLength", PropType::Integer, 0, 65536, "", "0", "The most characters; 0 is 65536."},
          {"rows", PropType::Integer, 0, 200, "", "3", "The least height, in rows."},
          {"maxRows", PropType::Integer, 0, 200, "", "8", "It grows up to so many rows; 0 takes its layout's height."}},

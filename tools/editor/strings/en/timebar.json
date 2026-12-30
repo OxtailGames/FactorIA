@@ -1,0 +1,21 @@
+{
+  "editor": {
+    "timebar": {
+      "say": {
+        "backAtTheNewestMoment": "Back at the newest moment: the past is not kept any more.",
+        "clickToGoThereRight": "{name} ({second})\nClick to go there; right click to rename or forget it.",
+        "couldNotForgetIt": "Could not forget it: {error}",
+        "couldNotGoThere": "Could not go there: {error}",
+        "couldNotKeepThisMoment": "Could not keep this moment: {error}",
+        "couldNotRenameIt": "Could not rename it: {error}",
+        "dragToTakeTheGame": "{why}{empty}{reach}\nDrag to take the game back (F8: one step).",
+        "keptAs": "Kept as \"{name}\".",
+        "nothingOlder": "Nothing older is kept.",
+        "otherRun": "another run of events",
+        "takeTheRunningGameBack": "Take the running game back (F8: one step)\n{why}",
+        "thisMomentIsOfAnother": "This moment is of another run of events: there is no step before it here.",
+        "thisProjectSRuntimeRewind": "This project's runtime.rewind decides here: {seconds} s, {memoryMB} MB."
+      }
+    }
+  }
+}

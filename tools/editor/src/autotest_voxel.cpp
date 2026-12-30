@@ -1,10 +1,10 @@
-// Autotest section V1: the Voxel panel's viewport tool (View > Voxel, voxel_tool.cpp). A 4 x 4 x 4 document made by voxel.create and
+// Autotest section V1: the Voxel panel's viewport tool (Panels > Voxel, voxel_tool.cpp). A 4 x 4 x 4 document made by voxel.create and
 // opened in the panel. The tool is driven through its entry points with rays (voxel_tool_press / drag / release, the calls the mouse
 // handler of the viewport makes): an Add stroke over two ground cells, a Paint, a Remove, a Box and an Extrude, each ONE undo entry and
 // ONE command; the file is read again after each and compared with the cells the rays aim at. Undo and Redo give the same file back.
 // An open stroke that is cancelled sends nothing, nothing starts while the game plays, and a ray that points at nothing says why. The
 // ghost of the slice (the neighbouring layers) follows the document: a layer that is hidden leaves it (the 4a fix). Every mode is
-// drawn for a few frames, panel and viewport overlay, and the panel window is alive after them (an ImGui error aborts a Debug build).
+// drawn for a few frames, panel and viewport overlay, and the panel is still there after them.
 // The mouse itself is not injected: the rays are the ones the viewport would cast for those pixels.
 #include <algorithm>
 #include <memory>
@@ -13,9 +13,8 @@
 #include "autotest_common.h"
 #include "editor_internal.h"
 #include "fa/scene/voxel_doc.h"
-#include "imgui.h"
-#include "imgui_internal.h"
 #include "sokol_app.h"
+#include "voxel_panel.h"
 
 namespace fa::editor {
 
@@ -68,7 +67,7 @@ void Editor::at_section_V1(AtScript& at) {
         u.sel.color = color;
         const std::size_t before = undo_depth();
         at_check(!rays.empty() && voxel_tool_press(rays[0], kDown, opposite),
-                 std::string(what) + ": the press starts a stroke: " + u.toolStatus);
+                 std::string(what) + ": the press starts a stroke: " + english(u.toolStatus));
         at_check(u.tool.active(), std::string(what) + ": the stroke is open while the button is down");
         at_check(undo_depth() == before, std::string(what) + ": an open stroke is not an undo step yet");
         for (std::size_t i = 1; i < rays.size(); ++i) voxel_tool_drag(rays[i], kDown);
@@ -82,7 +81,7 @@ void Editor::at_section_V1(AtScript& at) {
     // ---- the document
     step(2, [this, m] {
         stop();
-        voxel_ = VoxelUi{};
+        voxel_forget_panel();
         const CommandResult c = engine_->commands().call(
             "voxel.create",
             Json::parse(std::string(R"({"path":")") + kVoxelPath +
@@ -97,16 +96,10 @@ void Editor::at_section_V1(AtScript& at) {
     });
     step(4, [this] { pendingFocus_ = "Voxel"; });
     step(3, [this] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Voxel");
-        at_check(w != nullptr && w->Active, "the Voxel window is drawn");
+        at_check(at_panel_rect("Voxel").has_value(), "the Voxel panel is drawn");
         at_check(voxel_.doc != nullptr && voxel_.doc->size.x == 4, "the panel holds the 4 x 4 x 4 document");
         at_check(!voxel_tool_active(),
                  "the tool is off until a mode is picked: the viewport selects entities as usual");
-        // The floating panel can sit over the viewport: it moves to the top-left, over the left column (as section WM does).
-        if (w && w->DockId == 0 && w->DockNode == nullptr) {
-            ImGui::SetWindowPos(w, ImVec2(8, 28));
-            ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(470.0f, vpImageMin_.x - 16.0f)), 600));
-        }
     });
     // The number keys pick the mode with the mouse over the viewport, also while the mode is Off (that is how the tool is turned on).
     step(3, [this] {
@@ -136,13 +129,17 @@ void Editor::at_section_V1(AtScript& at) {
                      Vec2{2, 2});  // away from the viewport: the rest drives the tool by rays
     });
     step(3, [this] {
-        // a panel nobody sees (a background tab) turns the tool off: the viewport selects entities again
         at_check(voxel_tool_active(), "Add is on");
-        voxel_.drawnFrame = uiFrame_ - 5;
-        at_check(!voxel_tool_active(),
-                 "a Voxel window not drawn for a few frames (a background tab) turns the tool off");
-        voxel_.drawnFrame = uiFrame_;
+        showLevel_ = true;  // another panel comes to the front, in the Voxel panel's place
+        pendingFocus_ = "Level";
     });
+    step(3, [this] {
+        // a panel nobody sees (a background tab) turns the tool off: the viewport selects entities again
+        at_check(!voxel_tool_active(), "a Voxel panel behind another tab turns the tool off");
+        showLevel_ = false;
+        pendingFocus_ = "Voxel";
+    });
+    step(3, [this] { at_check(voxel_tool_active(), "...and on again when the panel is back in front"); });
 
     // ---- Add: two ground cells in one drag, (1, 0, 1) and (2, 0, 1), the second reached twice
     step(2, [this, stroke, project_file] {
@@ -168,7 +165,7 @@ void Editor::at_section_V1(AtScript& at) {
         u.sel.color = 2;
         const std::size_t before = undo_depth();
         at_check(voxel_tool_press(side, Vec3{1, 0, 0}, false),
-                 "Paint: the press on a voxel starts a stroke: " + u.toolStatus);
+                 "Paint: the press on a voxel starts a stroke: " + english(u.toolStatus));
         at_check(voxel_tool_release() && undo_depth() == before + 1, "Paint: one command, one undo step");
         const auto d = read_doc(project_file(kVoxelPath));
         at_check(d && cell_at(*d, 1, 0, 1) == 2 && cell_at(*d, 2, 0, 1) == 1 && count_cells(*d) == 3,
@@ -220,10 +217,10 @@ void Editor::at_section_V1(AtScript& at) {
         at_check(!u.tool.active() && !voxel_tool_release() && undo_depth() == before,
                  "cancelling an open stroke sends nothing and adds no undo step");
         at_check(!voxel_tool_press(Vec3{50, 10, 50}, kDown, false) && !u.toolStatus.empty(),
-                 "a ray that points at nothing starts no stroke and the status says why: " + u.toolStatus);
+                 "a ray that points at nothing starts no stroke and the status says why: " + english(u.toolStatus));
         u.toolMode = VoxelToolMode::Remove;
         at_check(!voxel_tool_press(above(0, 3), kDown, false) && !u.toolStatus.empty() && undo_depth() == before,
-                 "Remove on the empty ground has no target: " + u.toolStatus);
+                 "Remove on the empty ground has no target: " + english(u.toolStatus));
         u.toolMode = VoxelToolMode::Add;
         play_ = PlayState::Playing;
         at_check(!voxel_tool_active() && !voxel_tool_press(above(0, 3), kDown, false),
@@ -284,8 +281,8 @@ void Editor::at_section_V1(AtScript& at) {
         voxel_.sel.layer = 1;
         voxel_.toolMode = VoxelToolMode::Add;
         at_check(!voxel_tool_press(above(0, 0), kDown, false) &&
-                     voxel_.toolStatus.find("hidden") != std::string::npos && !voxel_.tool.active(),
-                 "a hidden selected layer starts no stroke and the status says so: " + voxel_.toolStatus);
+                     english(voxel_.toolStatus).find("hidden") != std::string::npos && !voxel_.tool.active(),
+                 "a hidden selected layer starts no stroke and the status says so: " + english(voxel_.toolStatus));
         voxel_.sel.layer = 0;
         at_check(voxel_run("voxel.set_layer", voxel_set_layer_args(kVoxelPath, 1, "", 1)), "the layer is shown again");
     });
@@ -300,18 +297,27 @@ void Editor::at_section_V1(AtScript& at) {
                                VoxelToolMode::Extrude, VoxelToolMode::Off}) {
         step(3, [this, mode] {
             voxel_.toolMode = mode;
-            voxel_.toolStatus = mode == VoxelToolMode::Paint ? "a status line" : "";
+            voxel_.toolStatus = mode == VoxelToolMode::Paint ? toolui::literal_text("a status line") : toolui::Text();
             pendingFocus_ = "Voxel";
         });
     }
     step(3, [this] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Voxel");
-        at_check(w != nullptr && w->Active && !w->Hidden && !w->SkipItems,
-                 "the Voxel panel drew every mode without an ImGui error");
+        voxel_.toolMode = VoxelToolMode::Add;
+        voxel_.toolStatus = {};
+        pendingFocus_ = "Voxel";
+    });
+    snap("editor_voxel_panel.png");
+    step(3, [this] {
+        const VoxelPanel* panel = voxel_panel();
+        bool slice = false;
+        if (panel != nullptr && shell_->shown("voxel"))
+            for (const auto& [name, id] : panel->nodes())
+                slice = slice || (name == "vox:canvas" && shell_->ui().find(id) != nullptr);
+        at_check(slice, "the Voxel panel drew every mode");
         at_check(voxel_.preview.version == voxel_.docVersion || voxel_.preview.triangles() == 0 ||
                      voxel_.toolMode == VoxelToolMode::Off,
                  "the preview belongs to the document");
-        voxel_ = VoxelUi{};
+        voxel_forget_panel();
         showVoxel_ = false;
     });
 }

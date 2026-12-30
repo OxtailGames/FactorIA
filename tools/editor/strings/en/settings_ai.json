@@ -1,0 +1,10 @@
+{
+  "editor": {
+    "settings_ai": {
+      "say": {
+        "readingAiJson": "Reading ai.json...",
+        "savedButAiJsonNo": "Saved, but ai.json no longer loads: {error}"
+      }
+    }
+  }
+}

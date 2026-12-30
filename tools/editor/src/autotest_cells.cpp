@@ -1,4 +1,4 @@
-// Autotest section W2: editing a streamed world (View > Cells, cells_panel.cpp and cell_edit.cpp). A 2D world of three cells is written
+// Autotest section W2: editing a streamed world (the Cells section of the Inspector, cells_panel.cpp and cell_edit.cpp). A 2D world of three cells is written
 // into the project (the cell under the camera, the one to its right and one far away). The scene is opened in Edit mode: nothing streams.
 // "Load around the view" loads the cell under the camera and not the far one; an entity edited through a command marks its cell dirty;
 // Save writes that cell's file and neither the other cell's file nor the index; an entity moved across the border is written into the
@@ -13,6 +13,7 @@
 #include "editor_internal.h"
 #include "fa/core/fs.h"
 #include "fa/scene/components.h"
+#include "sokol_app.h"
 
 namespace fa::editor {
 
@@ -85,7 +86,6 @@ void Editor::at_section_W2(AtScript& at) {
     // The world: three cells on the plane of the 2D fixture, the first under the camera.
     step(2, [this, w] {
         stop();
-        showCells_ = false;
         cellsUi_ = CellsUi{};
         cells_.reset();
         remove_world_files(projectDir_);
@@ -131,45 +131,46 @@ void Editor::at_section_W2(AtScript& at) {
     });
     step(6, [this, w] {
         at_check(cells_.has_index(),
-                 "the editor finds the index of the scene's StreamedWorld (" + cells_.error() + ")");
+                 "the editor finds the index of the scene's StreamedWorld (" + english(cells_.error()) + ")");
         at_check(cells_.index().cells.size() == 3 && cells_.loaded_count() == 0,
                  "the index lists three cells and none is loaded");
         at_check(world().find_by_id("w2_a1").is_null() && world().find_by_id("w2_f1").is_null(),
                  "Edit mode streams nothing by distance, though an anchor stands in the first cell");
     });
 
-    click("menu:view");
-    step(3, [] {});
-    click("menu:cells");
+    open_panel_by_name("Cells");
     step(4, [this] {
-        at_check(showCells_, "View > Cells shows the Cells panel");
-        pendingFocus_ = "Cells";
+        at_check(level_selected() && cellsUi_.sectionOpen && at_visible("cells:section"),
+                 "Panels > Cells selects the level's row and opens its Cells section");
+        pendingFocus_ = "Inspector";
     });
+    scroll_to("cells:save", "Inspector");
     step(4, [this] {
         at_check(at_visible("cells:around") && at_visible("cells:save"),
-                 "the panel has Load around the view and Save cells");
+                 "the section has Load around the view and Save cells");
         at_check(!at_enabled("cells:save"), "Save cells is disabled while no cell has changes");
+        at_check(cellsUi_.inSight, "...and while it is in sight the grid is drawn in the viewport");
         cellsUi_.radiusCells = 1;
-        pendingFocus_ = "Cells";
+        pendingFocus_ = "Inspector";
     });
 
     // Load around the camera: the cell under it, not the far one.
     click("cells:around");
     step(4, [this, w] {
         at_check(cells_.is_loaded(w->ci, w->cj),
-                 "Load around the view loads the cell under the camera (" + cellsUi_.status + ")");
+                 "Load around the view loads the cell under the camera (" + english(cellsUi_.status) + ")");
         at_check(!cells_.is_loaded(w->ci + 6, w->cj), "...and not the far cell");
         at_check(!world().find_by_id("w2_a1").is_null() && world().find_by_id("w2_f1").is_null(),
                  "...its entities are in the scene, the far cell's are not");
         at_check(!cells_.any_dirty() && !dirty(), "...and loading is not an edit: no cell is marked");
-        std::string err;
-        at_check(cells_.load(world(), w->ci + 1, w->cj, &err), "the autotest loads the next cell: " + err);
-        pendingFocus_ = "Cells";
+        toolui::Text err;
+        at_check(cells_.load(world(), w->ci + 1, w->cj, &err), "the autotest loads the next cell: " + english(err));
+        pendingFocus_ = "Inspector";
     });
     step(3, [this, w] {
         const std::string root = "cell_" + std::to_string(w->ci) + "_" + std::to_string(w->cj);
         select_id(root);
-        pendingFocus_ = "Cells";
+        pendingFocus_ = "Inspector";
     });
     step(3, [this, w] {
         at_check(world().info(selected()).streamedCell,
@@ -194,8 +195,25 @@ void Editor::at_section_W2(AtScript& at) {
         at_check(cells_.is_dirty(w->ci, w->cj) && !cells_.is_dirty(w->ci + 1, w->cj),
                  "the edited cell is marked, the other is not");
         at_check(dirty() && at_enabled("cells:save"), "the editor shows unsaved changes and Save cells is enabled");
-        pendingFocus_ = "Cells";
+        pendingFocus_ = "Inspector";
     });
+    // Unload on the row of a changed cell asks first: Cancel leaves it loaded.
+    const auto row_button = [w](const char* what) {
+        return std::string("cells:") + what + ":" + std::to_string(w->ci) + "_" + std::to_string(w->cj);
+    };
+    scroll_to("cells:list", "Inspector");
+    step(2, [this, row_button] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget(row_button("unload"))); });
+    step(2, [this, row_button] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(row_button("unload"))); });
+    step(4, [this, row_button] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(row_button("unload"))); });
+    step(4, [this, w] {
+        at_check(cellsUi_.ask && at_visible("cells:ask_cancel"), "Unload of a cell with unsaved changes asks first");
+    });
+    click("cells:ask_cancel");
+    step(4, [this, w] {
+        at_check(!cellsUi_.ask && cells_.is_loaded(w->ci, w->cj) && cells_.is_dirty(w->ci, w->cj),
+                 "...and Cancel leaves it loaded and unsaved");
+    });
+    scroll_to("cells:save", "Inspector");
     click("cells:save");
     step(4, [this, w] {
         at_check(!cells_.any_dirty(), "Save cells clears the mark");
@@ -223,8 +241,9 @@ void Editor::at_section_W2(AtScript& at) {
         at_check(cells_.destination_of(world(), w->a2, ti, tj) && ti == w->ci + 1 && tj == w->cj,
                  "its destination is the second cell");
         at_check(cells_.is_dirty(w->ci, w->cj), "the cell it leaves is marked");
-        pendingFocus_ = "Cells";
+        pendingFocus_ = "Inspector";
     });
+    scroll_to("cells:save", "Inspector");
     click("cells:save");
     step(4, [this, w] {
         at_check(!cells_.any_dirty(), "Save cells clears the marks after a re-file");
@@ -248,27 +267,17 @@ void Editor::at_section_W2(AtScript& at) {
         const Entity plain = world().create("w2 plain", "w2_plain");
         (void)plain;
     });
-    // hierRows_ is filled only when the Hierarchy window is drawn: a docked-behind or collapsed panel would show no rows and fail the
-    // check below for the wrong reason, so wait (the script's own 60 s cap names it) until the panel was drawn with the new entity listed.
+    // The Hierarchy reads the scene only while it is on screen, and declares only the rows in view: wait (the script's own
+    // 60 s cap names it) until it was drawn and its tree has the new entity, then ask the tree which of the two it lists.
     step(1, [this] {
         atWaitCount_ = 0;
         atWaitWhat_ =
-            "the Hierarchy panel to be on screen and list the new entity (a collapsed or hidden panel draws no rows)";
-        atWaitUntil_ = [this] {
-            const auto listed = [](const std::vector<std::string>& rows) {
-                return std::find(rows.begin(), rows.end(), "w2_plain") != rows.end();
-            };
-            return at_visible("tree:filter") && (listed(hierRows_) || listed(hierRowsPrev_));
-        };
+            "the Hierarchy panel to be on screen and list the new entity (a collapsed or hidden panel reads nothing)";
+        atWaitUntil_ = [this] { return at_visible("tree:filter") && hierarchy_shows("w2_plain"); };
     });
     step(3, [this] {
-        bool proxyRow = false, plainRow = false;
-        for (const std::string& id : hierRows_) {
-            proxyRow = proxyRow || id == "w2_hlod_proxy";
-            plainRow = plainRow || id == "w2_plain";
-        }
-        at_check(plainRow, "an ordinary new entity is listed in the Hierarchy");
-        at_check(!proxyRow, "...and the streamer's HLOD proxy is not");
+        at_check(hierarchy_shows("w2_plain"), "an ordinary new entity is listed in the Hierarchy");
+        at_check(!hierarchy_shows("w2_hlod_proxy"), "...and the streamer's HLOD proxy is not");
         world().destroy(world().find_by_id("w2_hlod_proxy"));
         world().destroy(world().find_by_id("w2_plain"));
         world().flush();
@@ -303,13 +312,13 @@ void Editor::at_section_W2(AtScript& at) {
         cells_.unload_clean(world());
         for (const char* id : {"w2_streamer", "w2_anchor"})
             (void)engine_->commands().call("scene.destroy", Json::object({{"id", id}}));
-        showCells_ = false;
+        selection_.clear();
     });
     step(3, [this] {
         cells_.reset();
         cellsUi_ = CellsUi{};
         remove_world_files(projectDir_);
-        at_check(!at_visible("cells:around"), "closing the panel removes it");
+        at_check(!cellsUi_.inSight && !at_visible("cells:around"), "leaving the level's row removes the section");
     });
 }
 

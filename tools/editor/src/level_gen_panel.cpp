@@ -1,56 +1,84 @@
-// Level generator window (View > Level generator): make a level from an example you drew, try other seeds, keep one.
-// The sample is the selected entity's Tilemap or an ASCII level file; the window builds the arguments of `tilemap.generate`,
-// runs the generator in small pieces (`tilemap.generate_start` / `generate_step`, about 4 ms a frame, so the window keeps
-// drawing), shows the result as a plan of coloured cells and keeps it on request: Keep builds it in the open scene with
-// `scene.import_ascii` (one undo step; spawn points, coins and enemies of the sample become entities), Save writes an ASCII level
-// file `scene.ascii_edit` can edit. The model is level_gen_model.h; this file only draws it.
+// The Level generator section of the Inspector (Panels > Level generator; on the level's row and on a Tilemap): make a
+// level from an example you drew, try other seeds, keep one. The sample is the selected entity's Tilemap or an ASCII
+// level file; the section builds the arguments of `tilemap.generate`, runs the generator in small pieces
+// (`tilemap.generate_start` / `generate_step`, about 2 ms a frame, only while the section is on screen), shows the
+// result as a plan of coloured cells and keeps it on request: Keep builds it in the open scene with `scene.import_ascii`
+// (one undo step; spawn points, coins and enemies of the sample become entities), Save writes an ASCII level file
+// `scene.ascii_edit` can edit. The model is level_gen_model.h; this file draws it.
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <format>
 #include <string>
 
 #include "editor_internal.h"
+#include "fa/render/text_layout.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/feedback.h"
+#include "fa/toolui/widgets/fields.h"
+#include "fa/toolui/widgets/layout.h"
+#include "fa/toolui/widgets/menus.h"
+#include "fa/toolui/widgets/text.h"
+#include "inspector_drawers.h"
+#include "level_gen_ui.h"
+#include "panel_parts.h"
+#include "tool_parts.h"
+#include "ui_backend.h"
 
 namespace fa::editor {
 
+using toolui::literal_text;
+using toolui::Text;
+using toolui::operator""_k;
+
 namespace {
 
-constexpr double kFrameBudgetMs = 4.0;
+constexpr double kFrameBudgetMs = 2.0;
+constexpr float kPreviewHeight = 360.0f;  // the plan is never taller, logical units
+constexpr float kCellMost = 18.0f;
+constexpr float kGlyphFrom = 9.0f;  // a marker's glyph is written from this cell size
+constexpr std::size_t kMostGlyphs = 400;
+constexpr std::size_t kTriesShown = 8;
 
-ImU32 tile_colour(int tile, bool solid) {
-    if (tile < 0) return IM_COL32(24, 26, 32, 255);
-    // A hue per tile number, the golden-ratio step keeps neighbours apart; solid tiles are brighter.
-    const float hue = std::fmod(0.07f + float(tile) * 0.618034f, 1.0f);
-    float r, g, b;
-    ImGui::ColorConvertHSVtoRGB(hue, solid ? 0.55f : 0.35f, solid ? 0.95f : 0.62f, r, g, b);
-    return IM_COL32(int(r * 255), int(g * 255), int(b * 255), 255);
+void mix(std::size_t& into, std::size_t value) { into ^= value + 0x9E3779B9u + (into << 6) + (into >> 2); }
+
+// Hue, saturation and value (all 0..1) as three bytes.
+void hsv(float h, float s, float v, std::uint8_t* out) {
+    const float k = h * 6.0f;
+    const float f = k - std::floor(k);
+    const float p = v * (1.0f - s), q = v * (1.0f - s * f), t = v * (1.0f - s * (1.0f - f));
+    float r = v, g = t, b = p;
+    switch (static_cast<int>(k) % 6) {
+        case 1: r = q, g = v, b = p; break;
+        case 2: r = p, g = v, b = t; break;
+        case 3: r = p, g = q, b = v; break;
+        case 4: r = t, g = p, b = v; break;
+        case 5: r = v, g = p, b = q; break;
+        default: break;
+    }
+    out[0] = static_cast<std::uint8_t>(r * 255.0f);
+    out[1] = static_cast<std::uint8_t>(g * 255.0f);
+    out[2] = static_cast<std::uint8_t>(b * 255.0f);
 }
 
-// A tooltip for the widget just drawn that also shows while it is disabled (SetItemTooltip does not: it asks for the plain hover).
-// A disabled button is where the reason it is disabled belongs.
-void tooltip_even_when_disabled(const char* text) {
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
-        ImGui::SetTooltip("%s", text);
-}
-
-}  // namespace
-
-LevelGenCaller Editor::level_gen_caller() {
-    return [this](const std::string& name, const Json& args) {
-        return engine_ ? engine_->commands().call(name, args) : CommandResult{};
-    };
+// A hue per tile number (the golden-ratio step keeps neighbours apart); solid tiles are brighter.
+void tile_colour(int tile, bool solid, std::uint8_t* out) {
+    if (tile < 0) {
+        out[0] = 24, out[1] = 26, out[2] = 32;
+        return;
+    }
+    const float hue = std::fmod(0.07f + static_cast<float>(tile % 100000) * 0.618034f, 1.0f);
+    hsv(hue, solid ? 0.55f : 0.35f, solid ? 0.95f : 0.62f, out);
 }
 
 // The components of an entity as scene.get_entity reports them ({} when the entity does not exist).
-static Json entity_components_of(Engine& engine, const std::string& id) {
+Json entity_components_of(Engine& engine, const std::string& id) {
     if (id.empty()) return Json::object();
     CommandResult r = engine.commands().call("scene.get_entity", Json::object({{"id", id}}));
     if (!r.ok || !r.result.contains("components") || !r.result["components"].is_object()) return Json::object();
     return r.result["components"];
 }
 
-static std::string command_error_message(const CommandResult& r) {
+std::string command_error_message(const CommandResult& r) {
     if (r.error.is_object() && r.error.contains("message") && r.error["message"].is_string()) {
         std::string m = r.error["message"].get<std::string>();
         if (r.error.contains("hint") && r.error["hint"].is_string()) m += " " + r.error["hint"].get<std::string>();
@@ -59,8 +87,9 @@ static std::string command_error_message(const CommandResult& r) {
     return "the command failed";
 }
 
-// The Tilemap fields a kept level copies from the sample: its entity's Tilemap, or the "tilemap" object of its level file.
-static Json sample_tilemap_fields(Engine& engine, const LevelGenOptions& o) {
+// The Tilemap fields a kept level copies from the sample: its entity's Tilemap, or the "tilemap" object of its level
+// file.
+Json sample_tilemap_fields(Engine& engine, const LevelGenOptions& o) {
     if (o.sampleFile.empty()) {
         const Json comps = entity_components_of(engine, o.sampleEntity);
         return comps.contains("Tilemap") ? level_gen_tilemap_fields(comps["Tilemap"]) : Json::object();
@@ -73,39 +102,92 @@ static Json sample_tilemap_fields(Engine& engine, const LevelGenOptions& o) {
     return Json::object();
 }
 
+}  // namespace
+
+LevelGenPixels level_gen_pixels(const LevelGenPreview& p, const std::vector<int>& solidTiles) {
+    LevelGenPixels out;
+    if (!p.valid || p.width < 1 || p.height < 1 ||
+        p.cells.size() != static_cast<std::size_t>(p.width) * static_cast<std::size_t>(p.height))
+        return out;
+    const int longest = std::max(p.width, p.height);
+    out.skip = (longest + kLevelGenPictureSide - 1) / kLevelGenPictureSide;
+    const int cols = (p.width + out.skip - 1) / out.skip, rows = (p.height + out.skip - 1) / out.skip;
+    out.scale = std::clamp(kLevelGenPictureSide / std::max(cols, rows), 1, 8);
+    out.width = cols * out.scale;
+    out.height = rows * out.scale;
+    out.rgba.assign(static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height) * 4, 255);
+    const float radius = static_cast<float>(out.scale) * 0.4f;
+    for (int row = 0; row < rows; ++row) {
+        for (int col = 0; col < cols; ++col) {
+            const LevelGenCell& c =
+                p.cells[static_cast<std::size_t>(row * out.skip) * static_cast<std::size_t>(p.width) +
+                        static_cast<std::size_t>(col * out.skip)];
+            const bool solid =
+                c.tile >= 0 && std::find(solidTiles.begin(), solidTiles.end(), c.tile) != solidTiles.end();
+            std::uint8_t colour[3];
+            tile_colour(c.tile, solid, colour);
+            for (int y = 0; y < out.scale; ++y) {
+                for (int x = 0; x < out.scale; ++x) {
+                    const float dx = static_cast<float>(x) + 0.5f - static_cast<float>(out.scale) * 0.5f;
+                    const float dy = static_cast<float>(y) + 0.5f - static_cast<float>(out.scale) * 0.5f;
+                    const bool mark = c.marker && (out.scale < 3 || dx * dx + dy * dy <= radius * radius);
+                    std::uint8_t* at =
+                        &out.rgba[(static_cast<std::size_t>(row * out.scale + y) * static_cast<std::size_t>(out.width) +
+                                   static_cast<std::size_t>(col * out.scale + x)) *
+                                  4];
+                    at[0] = mark ? 255 : colour[0];
+                    at[1] = mark ? 214 : colour[1];
+                    at[2] = mark ? 64 : colour[2];
+                }
+            }
+        }
+    }
+    return out;
+}
+
+LevelGenCaller Editor::level_gen_caller() {
+    return [this](const std::string& name, const Json& args) {
+        return engine_ ? engine_->commands().call(name, args) : CommandResult{};
+    };
+}
+
+bool Editor::level_gen_fits(Entity e) { return engine_ && !e.is_null() && world().get<Tilemap>(e) != nullptr; }
+
 void Editor::level_gen_refresh_sample() {
     if (!engine_) return;
-    // The selection and the sample's Tilemap are read again when the selection changes, after a command that changed the project or
-    // the scene (after_command), an undo or a redo, or when this window changed its own sample: never on a timer, because
-    // scene.get_entity builds the whole component JSON of an entity.
-    if (selected_id() == levelGenSelId_ && !levelGenSampleStale_) return;
-    levelGenSelId_ = selected_id();
-    levelGenSampleStale_ = false;
-    levelGenSelTilemap_ = entity_components_of(*engine_, levelGenSelId_).contains("Tilemap");
-    levelGenSolid_.clear();
-    if (levelGenOpt_.sampleFile.empty() && levelGenOpt_.sampleEntity.empty()) return;
-    const Json fields = sample_tilemap_fields(*engine_, levelGenOpt_);
+    LevelGenUi& u = levelGenUi_;
+    // The selection and the sample's Tilemap are read again when the selection changes, after a command that changed the
+    // project or the scene (after_command), an undo or a redo, or when the section changed its own sample: never on a
+    // timer, because scene.get_entity builds the whole component JSON of an entity.
+    if (selected_id() == u.selId && !u.sampleStale) return;
+    u.selId = selected_id();
+    u.sampleStale = false;
+    u.selTilemap = level_gen_fits(selected());
+    u.solid.clear();
+    if (u.options.sampleFile.empty() && u.options.sampleEntity.empty()) return;
+    const Json fields = sample_tilemap_fields(*engine_, u.options);
     if (fields.contains("solidTiles") && fields["solidTiles"].is_array())
         for (const Json& t : fields["solidTiles"])
-            if (t.is_number_integer()) levelGenSolid_.push_back(t.get<int>());
+            if (t.is_number_integer()) u.solid.push_back(t.get<int>());
 }
 
 void Editor::level_gen_keep() {
-    levelGenMessage_.clear();
-    levelGenMessageBad_ = false;
-    const LevelGenPreview& p = levelGen_.preview();
+    LevelGenUi& u = levelGenUi_;
+    u.message = {};
+    u.messageBad = false;
+    const LevelGenPreview& p = u.session.preview();
     if (!p.valid || !engine_) return;
-    const std::string name = level_gen_safe_name(levelGenKeepName_);
+    const std::string name = level_gen_safe_name(u.keepName);
     if (name.empty()) {
-        levelGenMessage_ = "Give the kept level an entity id made of letters, digits, _ or -.";
-        levelGenMessageBad_ = true;
+        u.message = toolui::Text("editor.levelgen.say.badKeepName"_k);
+        u.messageBad = true;
         return;
     }
-    const Json fields = sample_tilemap_fields(*engine_, levelGenOpt_);
+    const Json fields = sample_tilemap_fields(*engine_, u.options);
     double x = 0, y = 0;
-    if (levelGenOpt_.sampleFile.empty()) {
+    if (u.options.sampleFile.empty()) {
         // To the right of the sample, level with it: both are visible in the viewport.
-        const Json comps = entity_components_of(*engine_, levelGenOpt_.sampleEntity);
+        const Json comps = entity_components_of(*engine_, u.options.sampleEntity);
         if (comps.contains("Transform") && comps["Transform"].contains("position") &&
             comps["Transform"]["position"].is_array() && comps["Transform"]["position"].size() >= 2) {
             x = comps["Transform"]["position"][0].get<double>();
@@ -122,414 +204,602 @@ void Editor::level_gen_keep() {
     const CommandResult r = edit_command("levelgen:keep:" + std::to_string(uiFrame_), "scene.import_ascii",
                                          level_gen_keep_arguments(p, name, fields, x, y), &error);
     if (!r.ok) {
-        levelGenMessage_ = "Keep failed: " + (error.empty() ? command_error_message(r) : error);
-        levelGenMessageBad_ = true;
+        u.message = toolui::Text("editor.levelgen.say.keepFailed"_k,
+                                 Json{{"why", error.empty() ? command_error_message(r) : error}});
+        u.messageBad = true;
         return;
     }
     const int spawned =
         r.result.contains("spawned") && r.result["spawned"].is_array() ? int(r.result["spawned"].size()) : 0;
-    levelGenMessage_ = "Kept as the entity '" + name + "' (seed " + std::to_string(p.seed) + ", " +
-                       std::to_string(spawned) + " object(s) placed). Ctrl+Z takes it back; keeping again replaces it.";
+    u.message = toolui::Text("editor.levelgen.say.keptAsEntity"_k,
+                             Json{{"name", name}, {"seed", std::to_string(p.seed)}, {"count", spawned}});
     select_id(name);
-    notify(levelGenMessage_);
+    notify(u.message);
 }
 
 void Editor::level_gen_save() {
-    levelGenMessage_.clear();
-    levelGenMessageBad_ = false;
-    const LevelGenPreview& p = levelGen_.preview();
+    LevelGenUi& u = levelGenUi_;
+    u.message = {};
+    u.messageBad = false;
+    const LevelGenPreview& p = u.session.preview();
     if (!p.valid || !engine_) return;
-    const std::string path = levelGenSavePath_;
+    const std::string path = u.savePath;
     if (path.size() < 6 || path.compare(path.size() - 5, 5, ".json") != 0 || path.find("..") != std::string::npos ||
         path.front() == '/' || path.front() == '\\' || path.find(':') != std::string::npos) {
-        levelGenMessage_ = "The level file must be a project-relative .json path, like levels/generated.json.";
-        levelGenMessageBad_ = true;
+        u.message = toolui::Text("editor.levelgen.say.badLevelPath"_k);
+        u.messageBad = true;
         return;
     }
-    levelGenSaveTarget_ = path;
-    levelGenSaveContent_ =
-        level_gen_file_text(p, level_gen_safe_name(levelGenKeepName_), sample_tilemap_fields(*engine_, levelGenOpt_));
+    u.saveTarget = path;
+    u.saveContent = level_gen_file_text(p, level_gen_safe_name(u.keepName), sample_tilemap_fields(*engine_, u.options));
     level_gen_write(false);
 }
 
-// Writes the level file Save asked about. Without `overwrite` an existing file is left alone and the "Replace" popup opens: Save must
-// never replace factoria.json, a scene, assets.json or the sample itself on a click.
+// Writes the level file Save asked about. Without `overwrite` an existing file is left alone and the "Replace" question
+// opens: Save must never replace factoria.json, a scene, assets.json or the sample itself on a click.
 void Editor::level_gen_write(bool overwrite) {
-    if (!engine_ || levelGenSaveTarget_.empty()) return;
-    const std::string path = levelGenSaveTarget_;
-    const LevelGenPreview& p = levelGen_.preview();
-    const Json args = Json::object({{"path", path}, {"content", levelGenSaveContent_}, {"overwrite", overwrite}});
+    LevelGenUi& u = levelGenUi_;
+    if (!engine_ || u.saveTarget.empty()) return;
+    const std::string path = u.saveTarget;
+    const LevelGenPreview& p = u.session.preview();
+    const Json args = Json::object({{"path", path}, {"content", u.saveContent}, {"overwrite", overwrite}});
     const CommandResult r = engine_->commands().call("fs.write", args);
     if (!r.ok && !overwrite && r.error.is_object() && r.error.value("code", std::string()) == "exists") {
-        levelGenReplaceOpen_ = true;
+        u.askReplace = true;
         return;
     }
     after_command("fs.write", args, r);  // the Project panel lists the new file
     if (!r.ok) {
-        levelGenMessage_ = "Could not write " + path + ": " + command_error_message(r);
-        levelGenMessageBad_ = true;
+        u.message = toolui::Text("editor.levelgen.say.couldNotWrite"_k,
+                                 Json{{"path", path}, {"why", command_error_message(r)}});
+        u.messageBad = true;
         return;
     }
-    levelGenMessage_ = "Wrote " + path + " (seed " + std::to_string(p.seed) + "). `factoria call scene.import_ascii @" +
-                       path + "` builds it, scene.ascii_edit edits it.";
-    notify(levelGenMessage_);
+    u.message =
+        toolui::Text("editor.levelgen.say.wroteLevel"_k, Json{{"path", path}, {"seed", std::to_string(p.seed)}});
+    notify(u.message);
 }
 
-void Editor::draw_level_gen_preview(float height) {
-    const LevelGenPreview& p = levelGen_.preview();
-    ImGui::BeginChild("##levelgenpreview", ImVec2(0, height), true, ImGuiWindowFlags_HorizontalScrollbar);
-    if (!p.valid) {
-        ImGui::TextDisabled("No level yet. Choose a sample and press Generate.");
-        ImGui::EndChild();
-        return;
-    }
-    if (p.width < 1 || p.height < 1 || p.cells.size() != std::size_t(p.width) * std::size_t(p.height)) {
-        ImGui::TextDisabled("The level has no cells to draw.");
-        ImGui::EndChild();
-        return;
-    }
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    // At most ~40000 rectangles a frame: a big level is drawn with one rectangle for several cells.
-    const int skip = std::max(1, int(std::ceil(std::sqrt(double(p.width) * double(p.height) / 40000.0))));
-    const float cell = std::clamp(std::min(avail.x / float(p.width), avail.y / float(p.height)), 2.0f, 18.0f);
-    const ImVec2 origin = ImGui::GetCursorScreenPos();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    // The tiles the sample marks as solid are brighter (what blocks the player).
-    const std::vector<int>& solid = levelGenSolid_;
-    const float drawn = cell * float(skip);
-    for (int row = 0; row < p.height; row += skip) {
-        for (int col = 0; col < p.width; col += skip) {
-            const LevelGenCell& c = p.cells[std::size_t(row) * std::size_t(p.width) + std::size_t(col)];
-            const bool isSolid = c.tile >= 0 && std::find(solid.begin(), solid.end(), c.tile) != solid.end();
-            const ImVec2 a(origin.x + float(col) * cell, origin.y + float(row) * cell);
-            const ImVec2 b(a.x + drawn, a.y + drawn);
-            dl->AddRectFilled(a, b, tile_colour(c.tile, isSolid));
-            if (c.marker) {
-                dl->AddCircleFilled(ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), std::max(1.5f, drawn * 0.36f),
-                                    IM_COL32(255, 214, 64, 255));
-                if (drawn >= 9.0f) {
-                    const std::string glyph = level_gen_glyph_text(c);
-                    dl->AddText(ImVec2(a.x + drawn * 0.28f, a.y + drawn * 0.08f), IM_COL32(20, 20, 20, 255),
-                                glyph.c_str());
-                }
-            }
-        }
-    }
-    ImGui::Dummy(ImVec2(cell * float(p.width), cell * float(p.height)));
-    at_track("levelgen:preview");
-    if (ImGui::IsItemHovered()) {
-        const ImVec2 m = ImGui::GetMousePos();
-        const int col = int((m.x - origin.x) / cell), row = int((m.y - origin.y) / cell);
-        if (col >= 0 && row >= 0 && col < p.width && row < p.height) {
-            const LevelGenCell c = level_gen_cell(p, col, row);
-            const std::string glyph = c.glyph == 0 || c.glyph == U' ' ? std::string("_") : level_gen_glyph_text(c);
-            ImGui::SetTooltip("cell (%d, %d)   glyph '%s'   %s%s", col, row, glyph.c_str(),
-                              c.tile < 0 ? "empty" : ("tile " + std::to_string(c.tile)).c_str(),
-                              c.marker ? "   marker (a prefab is placed here)" : "");
-        }
-    }
-    ImGui::EndChild();
+void Editor::level_gen_drop_picture() {
+    LevelGenPicture& picture = levelGenUi_.picture;
+    if (picture.view != 0) ui::destroy_texture(picture.image, picture.view);
+    picture = LevelGenPicture{};
 }
 
-void Editor::draw_level_gen_panel() {
-    first_floating_window(ImVec2(80, 40), ImVec2(640, 620));
-    if (!ImGui::Begin("Level generator", &showLevelGen_)) {
-        ImGui::End();
-        // Collapsed or a hidden tab: nothing ticks the job, so it must not stay in the engine holding its solver memory.
-        if (levelGen_.running()) levelGen_.cancel(level_gen_caller());
+// Another project (or none): the job belonged to the engine that is gone, so there is nothing to cancel.
+void Editor::level_gen_reset() {
+    LevelGenUi& u = levelGenUi_;
+    u.session.clear({});
+    u.options.sampleEntity.clear();
+    u.options.sampleFile.clear();
+    u.message = {};
+    u.messageBad = false;
+    u.askReplace = false;
+    u.selId.clear();
+    u.sampleStale = true;
+    u.selTilemap = false;
+    u.solid.clear();
+    level_gen_drop_picture();
+}
+
+void Editor::declare_level_gen_section(toolui::Ui& ui, InspectorHost& host) {
+    if (!engine_) return;
+    LevelGenUi& u = levelGenUi_;
+    LevelGenOptions& o = u.options;
+    const auto named = [&](std::string_view name, const std::string& node, bool enabled = true) {
+        host.named(std::string(name), node, enabled);
+    };
+    const auto mark = [&](std::string_view name, std::string_view key, bool enabled = true) {
+        named(name, ui.child_id(key), enabled);
+    };
+    const auto press = [&](std::string_view key, std::string_view agent, const Text& name, const Text& tip,
+                           bool enabled = true, const Text& reason = {}) {
+        toolui::ButtonProps p;
+        p.name = name;
+        p.tooltip = tip;
+        p.enabled = enabled;
+        p.reason = reason;
+        mark(agent, key, enabled);
+        return toolui::button(ui, key, p).clicked;
+    };
+    const auto integer = [&](std::string_view key, std::string_view agent, const Text& name, double value, double lo,
+                             double hi, const Text& tip) {
+        toolui::NumberFieldProps p;
+        p.name = name;
+        p.value = value;
+        p.min = lo;
+        p.max = hi;
+        p.step = 1.0;
+        p.decimals = 0;
+        p.tooltip = tip;
+        p.layout = tool_field_layout();
+        p.layout.minWidth = 56.0f;
+        mark(agent, key);
+        return toolui::number_field(ui, key, p);
+    };
+    const auto whole = [](double v, std::int64_t lo, std::int64_t hi) {
+        if (!std::isfinite(v)) return lo;
+        return std::clamp<std::int64_t>(std::llround(std::clamp(v, static_cast<double>(lo), static_cast<double>(hi))),
+                                        lo, hi);
+    };
+    const auto text = [&](std::string_view key, std::string_view agent, const Text& name, std::string& value,
+                          const Text& placeholder, const Text& tip) {
+        toolui::TextFieldProps p;
+        p.name = name;
+        p.value = value;
+        p.placeholder = placeholder;
+        p.tooltip = tip;
+        p.layout = tool_field_layout();
+        mark(agent, key);
+        const toolui::TextFieldResult r = toolui::text_field(ui, key, p);
+        if (r.value != value) {
+            value = r.value;
+            return true;
+        }
+        return false;
+    };
+
+    toolui::SectionProps head;
+    head.name = "editor.panel.levelGen"_k;
+    head.tooltip = "editor.levelgen.about"_k;
+    head.open = u.sectionOpen;
+    named("levelgen:section", ui.child_id("fold") + "/header");
+    const toolui::SectionResult section = toolui::section_begin(ui, "fold", head);
+    if (section.changed) u.sectionOpen = section.open, ui.invalidate();
+    if (!section.open) {
+        level_gen_drop_picture();
+        toolui::section_end(ui, section);
         return;
     }
-    LevelGenOptions& o = levelGenOpt_;
     const LevelGenCaller call = level_gen_caller();
     const bool editing = play_ == PlayState::Edit;
+    const bool running = u.session.running();
     bool regenerate = false;  // Previous / Next / Random / a tried seed / a typed seed show their level at once
 
     // --- the sample
-    ImGui::SeparatorText("Sample");
-    level_gen_refresh_sample();
-    const bool selHasTilemap = levelGenSelTilemap_;
     if (o.sampleFile.empty() && !o.sampleEntity.empty())
-        ImGui::Text("Learning from the Tilemap of '%s'.", o.sampleEntity.c_str());
+        panel_note(ui, "from", Text("editor.levelgen.from"_k, Json{{"id", o.sampleEntity}}));
     else if (!o.sampleFile.empty())
-        ImGui::Text("Learning from the level file '%s'.", o.sampleFile.c_str());
+        panel_note(ui, "from", Text("editor.levelgen.fromFile"_k, Json{{"file", o.sampleFile}}));
     else
-        ImGui::TextDisabled(
-            "Nothing to learn from yet: select a drawn level (an entity with a Tilemap) or name a level file.");
-    ImGui::BeginDisabled(!selHasTilemap);
-    if (ImGui::Button("Use the selected Tilemap")) {
+        panel_note(ui, "from", "editor.levelgen.noSample"_k);
+    if (press("use", "levelgen:use-selected", "editor.levelgen.use"_k, "editor.levelgen.useTip"_k, u.selTilemap,
+              "editor.levelgen.useNone"_k)) {
         o.sampleEntity = selected_id();
         o.sampleFile.clear();
-        levelGen_.clear(level_gen_caller());
-        levelGenSampleStale_ = true;  // read the sample's solid tiles now
+        u.session.clear(level_gen_caller());
+        u.sampleStale = true;  // read the sample's solid tiles now
+        ui.invalidate();
     }
-    ImGui::EndDisabled();
-    at_track("levelgen:use-selected", selHasTilemap);
-    tooltip_even_when_disabled(
-        selHasTilemap ? "The generated level is made only of the patterns of this Tilemap (and its legend of tiles)."
-                      : "Select an entity with a Tilemap in the Hierarchy or the Viewport first.");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputTextWithHint("##levelgenfile", "or a level file: levels/sample.json", &o.sampleFile)) {
-        levelGen_.clear(call);
-        levelGenSampleStale_ = true;
+    if (text("file", "levelgen:file", "editor.levelgen.file"_k, o.sampleFile, "editor.levelgen.fileHint"_k,
+             "editor.levelgen.fileTip"_k)) {
+        u.session.clear(call);
+        u.sampleStale = true;
+        ui.invalidate();
     }
-    at_track("levelgen:file");
-    ImGui::SetItemTooltip("A .json file in the format of scene.import_ascii: {\"rows\": [...], \"legend\": {...}}. "
-                          "With prefabs in the legend (spawn point,\n"
-                          "coins, enemies) the generated level carries those markers too, and Keep places them.");
 
     // --- the options
-    ImGui::SeparatorText("Level");
-    int size[2] = {o.width, o.height};
-    ImGui::SetNextItemWidth(150);
-    if (ImGui::InputInt2("Size", size)) {
-        o.width = std::clamp(size[0], 1, 2048);
-        o.height = std::clamp(size[1], 1, 2048);
+    tool_row(ui, "size", "editor.levelgen.size"_k);
+    {
+        const auto w =
+            integer("width", "levelgen:size", "editor.levelgen.width"_k, o.width, 1, 2048, "editor.levelgen.sizeTip"_k);
+        if (w.changed || w.cancelled) o.width = static_cast<int>(whole(w.value, 1, 2048));
+        const auto h = integer("height", "levelgen:size-h", "editor.levelgen.height"_k, o.height, 1, 2048,
+                               "editor.levelgen.sizeTip"_k);
+        if (h.changed || h.cancelled) o.height = static_cast<int>(whole(h.value, 1, 2048));
     }
-    ImGui::SetItemTooltip(
-        "Width and height of the new level in cells (1..2048). A few dozen cells generate in a blink.");
-    at_track("levelgen:size");
-    ImGui::SameLine();
-    int seed = int(std::min<std::int64_t>(o.seed, kLevelGenMaxSeed));
-    ImGui::SetNextItemWidth(150);
-    if (ImGui::InputInt("Seed", &seed, 1, 100,
-                        ImGuiInputTextFlags_EnterReturnsTrue)) {  // Enter or the +/- buttons, not every keystroke
-        o.seed = std::clamp<std::int64_t>(seed, 0, kLevelGenMaxSeed);
-        regenerate = true;
+    ui.close();
+    tool_row(ui, "seed-row", "editor.levelgen.seed"_k);
+    {
+        const auto r = integer("seed", "levelgen:seed", "editor.levelgen.seed"_k, static_cast<double>(o.seed), 0,
+                               static_cast<double>(kLevelGenMaxSeed), "editor.levelgen.seedTip"_k);
+        if (r.changed || r.cancelled) o.seed = whole(r.value, 0, kLevelGenMaxSeed);
+        if (r.committed) regenerate = true;
     }
-    ImGui::SetItemTooltip("Picks the level: the same sample, seed and options give the same level on every "
-                          "computer.\nPress Enter or use the + / - buttons to generate it.");
-    at_track("levelgen:seed");
-    if (ImGui::Button("Previous seed")) {
+    ui.close();
+    ui.row("seeds-step", panel_wrapping_row());
+    if (press("prev", "levelgen:prev", "editor.levelgen.prev"_k, "editor.levelgen.prevTip"_k)) {
         o.seed = o.seed > 0 ? o.seed - 1 : kLevelGenMaxSeed;
         regenerate = true;
     }
-    at_track("levelgen:prev");
-    ImGui::SetItemTooltip("Generate the level with the previous seed");
-    fit_same_line("Next seed");
-    if (ImGui::Button("Next seed")) {
+    if (press("next", "levelgen:next", "editor.levelgen.next"_k, "editor.levelgen.nextTip"_k)) {
         o.seed = o.seed < kLevelGenMaxSeed ? o.seed + 1 : 0;
         regenerate = true;
     }
-    at_track("levelgen:next");
-    ImGui::SetItemTooltip("Generate the level with the next seed");
-    fit_same_line("Random seed");
-    if (ImGui::Button("Random seed")) {
+    if (press("random", "levelgen:random", "editor.levelgen.random"_k, "editor.levelgen.randomTip"_k)) {
         // A new seed from the old one (a fixed mix, no clock): pressing it again walks a long, repeatable chain.
         o.seed = std::int64_t((std::uint64_t(o.seed) * 6364136223846793005ull + 1442695040888963407ull) >> 33) %
                  (kLevelGenMaxSeed + 1);
         regenerate = true;
     }
-    at_track("levelgen:random");
-    ImGui::SetItemTooltip("Try a seed far from this one");
-    ImGui::SetNextItemWidth(120);
-    if (ImGui::BeginCombo("Model", o.model.c_str())) {
-        for (const char* m : {"overlapping", "tiled"})
-            if (ImGui::Selectable(m, o.model == m)) o.model = m;
-        ImGui::EndCombo();
+    ui.close();
+    const auto drop = [&](std::string_view key, std::string_view agent, const Text& name,
+                          const std::vector<toolui::DropOption>& options, const std::string& value, const Text& tip) {
+        tool_row(ui, std::string(key) + "-row", name);
+        toolui::DropDownProps p;
+        p.name = name;
+        p.options = options;
+        p.value = value;
+        p.tooltip = tip;
+        p.layout = tool_field_layout();
+        mark(agent, key);
+        const toolui::DropDownResult r = toolui::drop_down(ui, key, p);
+        ui.close();
+        return r;
+    };
+    {
+        std::vector<toolui::DropOption> models;
+        for (const char* m : {"overlapping", "tiled"}) models.push_back({.key = m, .name = literal_text(m)});
+        const auto r =
+            drop("model", "levelgen:model", "editor.levelgen.model"_k, models, o.model, "editor.levelgen.modelTip"_k);
+        if (r.changed) o.model = r.value, ui.invalidate();
     }
-    ImGui::SetItemTooltip("overlapping learns the n x n windows of the sample; tiled reads which tiles may touch from "
-                          "the autotile rules of the\n"
-                          "sample's Tilemap (Tilemap.terrains).");
     if (o.model == "overlapping") {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(90);
-        ImGui::SliderInt("Window n", &o.n, 2, 5);
-        ImGui::SetItemTooltip("Side of the pieces copied from the sample. Bigger n repeats larger shapes of the "
-                              "sample; smaller n mixes them more freely.");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(60);
-        if (ImGui::BeginCombo("Symmetry", std::to_string(o.symmetry).c_str())) {
-            for (int sym : {1, 2, 4, 8})
-                if (ImGui::Selectable(std::to_string(sym).c_str(), o.symmetry == sym)) o.symmetry = sym;
-            ImGui::EndCombo();
-        }
-        ImGui::SetItemTooltip("1 as drawn, 2 adds mirror images, 4 adds turns, 8 both. Use 1 for anything with an up "
-                              "(platforms, stairs).");
+        tool_row(ui, "n-row", "editor.levelgen.n"_k);
+        const auto n = integer("n", "levelgen:n", "editor.levelgen.n"_k, o.n, 2, 5, "editor.levelgen.nTip"_k);
+        if (n.changed || n.cancelled) o.n = static_cast<int>(whole(n.value, 2, 5));
+        ui.close();
+        std::vector<toolui::DropOption> symmetries;
+        for (const char* s : {"1", "2", "4", "8"}) symmetries.push_back({.key = s, .name = literal_text(s)});
+        const auto r = drop("symmetry", "levelgen:symmetry", "editor.levelgen.symmetry"_k, symmetries,
+                            std::to_string(o.symmetry), "editor.levelgen.symmetryTip"_k);
+        if (r.changed) o.symmetry = r.value == "8" ? 8 : r.value == "4" ? 4 : r.value == "2" ? 2 : 1;
     }
-    ImGui::Checkbox("Wraps around its edges", &o.periodic);
-    if (ImGui::CollapsingHeader("More options (JSON)")) {
-        ImGui::TextDisabled("constraints, reachability, maxAttempts, maxWork... as in the command tilemap.generate; "
-                            "merged over the options above.");
-        ImGui::InputTextMultiline("##levelgenextra", &o.extra, ImVec2(-FLT_MIN, ImGui::GetTextLineHeight() * 5.0f));
-        at_track("levelgen:extra");
+    mark("levelgen:periodic", "periodic");
+    tool_check(ui, "periodic", "editor.levelgen.periodic"_k, o.periodic, "editor.levelgen.periodicTip"_k);
+    {
+        toolui::SectionProps more;
+        more.name = "editor.levelgen.more"_k;
+        more.tooltip = "editor.levelgen.moreTip"_k;
+        more.open = u.moreOpen;
+        named("levelgen:more", ui.child_id("more") + "/header");
+        const toolui::SectionResult m = toolui::section_begin(ui, "more", more);
+        if (m.changed) u.moreOpen = m.open, ui.invalidate();
+        if (m.open) {
+            if (u.extra.text() != o.extra) u.extra.set_text(o.extra);  // set elsewhere (a pick of a sheet of seeds)
+            toolui::TextEditorProps json;
+            json.name = "editor.levelgen.extra"_k;
+            json.lineNumbers = false;
+            json.find = false;
+            json.wrap = true;
+            json.rows = 4;
+            json.maxRows = 8;
+            named("levelgen:extra", ui.child_id("json") + "/view");
+            const toolui::TextEditorResult r = toolui::text_editor(ui, "json", u.extra, json);
+            if (r.changed) o.extra = u.extra.text();
+        }
+        toolui::section_end(ui, m);
     }
 
     // --- run
-    const bool running = levelGen_.running();
     if (running) {
-        if (ImGui::Button("Cancel")) levelGen_.cancel(call);
-        at_track("levelgen:cancel");
-        ImGui::SameLine();
-        ImGui::ProgressBar(float(levelGen_.progress()), ImVec2(-FLT_MIN, 0));
-    } else {
-        if (ImGui::Button("Generate")) regenerate = true;
-        at_track("levelgen:generate");
-        ImGui::SetItemTooltip("Generate a level with these options. Same options, same level.");
+        ui.row("run", panel_wrapping_row());
+        if (press("cancel", "levelgen:cancel", "editor.levelgen.cancel"_k, "editor.levelgen.cancelTip"_k))
+            u.session.cancel(call), ui.invalidate();
+        toolui::ProgressProps bar;
+        bar.name = "editor.levelgen.progress"_k;
+        bar.value = static_cast<float>(std::clamp(u.session.progress(), 0.0, 1.0));
+        bar.layout = tool_field_layout();
+        toolui::progress(ui, "progress", bar);
+        ui.close();
+    } else if (press("generate", "levelgen:generate", "editor.levelgen.generate"_k, "editor.levelgen.generateTip"_k)) {
+        regenerate = true;
     }
-    // A sheet of N seeds: the levels of this seed and the next ones side by side in the Review window; picking one comes back here.
-    // On the Generate row when the whole group fits (the window keeps its height at 1024x642), else on a line of its own; under the
-    // progress bar while a level is generated.
-    const ImGuiStyle& st = ImGui::GetStyle();
-    const bool seedsRunning = reviewSeedsJob_.running();
-    const std::string seedsText =
-        seedsRunning ? std::format("Making a sheet of {} seeds, it opens in the Review window... {:.0f} s",
-                                   review_.seedsCount, reviewSeedsJob_.elapsed_seconds())
-                     : std::string();
-    const float seedsCountW =
-        ImGui::CalcTextSize("000").x + ImGui::GetFrameHeight() * 2.0f + st.ItemInnerSpacing.x * 2.0f;
-    const float seedsGroupW = seedsRunning
-                                  ? ImGui::CalcTextSize("Cancel").x + st.FramePadding.x * 2 + st.ItemSpacing.x +
-                                        ImGui::CalcTextSize(seedsText.c_str()).x
-                                  : ImGui::CalcTextSize("Sheet of seeds").x + st.FramePadding.x * 2 + st.ItemSpacing.x +
-                                        seedsCountW + st.ItemInnerSpacing.x + ImGui::CalcTextSize("seeds").x;
-    if (!running && ImGui::GetItemRectMax().x + st.ItemSpacing.x * 3.0f + seedsGroupW <=
-                        ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
-        ImGui::SameLine(0, st.ItemSpacing.x * 3.0f);
-    if (seedsRunning) {
-        if (ImGui::Button("Cancel##seeds")) reviewSeedsJob_.cancel();
-        at_track("levelgen:seeds-cancel");
-        ImGui::SameLine();
-        ImGui::TextUnformatted(seedsText.c_str());
-        at_track("levelgen:seeds-running");
+    // A sheet of N seeds: the levels of this seed and the next ones side by side in the review sheets view; picking one
+    // comes back here.
+    ui.row("sheet", panel_wrapping_row());
+    if (reviewSeedsJob_.running()) {
+        if (press("seeds-cancel", "levelgen:seeds-cancel", "editor.levelgen.cancel"_k,
+                  "editor.levelgen.sheetCancelTip"_k))
+            reviewSeedsJob_.cancel();
+        mark("levelgen:seeds-running", "seeds-running");
+        const auto seconds = static_cast<int>(std::clamp(reviewSeedsJob_.elapsed_seconds(), 0.0, 1e9));
+        panel_note(ui, "seeds-running",
+                   Text("editor.levelgen.sheetRunning"_k, Json{{"count", review_.seedsCount}, {"seconds", seconds}}),
+                   false, true, false);
     } else {
         const bool haveSample = !o.sampleFile.empty() || !o.sampleEntity.empty();
-        ImGui::BeginDisabled(!haveSample);
-        if (ImGui::Button("Sheet of seeds")) start_level_seeds_sheet();
-        ImGui::EndDisabled();
-        at_track("levelgen:seeds-sheet", haveSample);
-        tooltip_even_when_disabled(haveSample ? "Make the levels of this seed and the next ones (same options) as one "
-                                                "numbered sheet and open it in the "
-                                                "Review window: pick the one you like and this window shows that seed."
-                                              : "Choose a sample first (a Tilemap or a level file).");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(seedsCountW);
-        if (ImGui::InputInt("seeds##seedscount", &review_.seedsCount))
-            review_.seedsCount = std::clamp(review_.seedsCount, kReviewSeedsMin, kReviewSeedsMax);
-        at_track("levelgen:seeds-count");
-        ImGui::SetItemTooltip("How many levels the sheet shows (%d to %d)", kReviewSeedsMin, kReviewSeedsMax);
+        if (press("seeds-sheet", "levelgen:seeds-sheet", "editor.levelgen.sheet"_k, "editor.levelgen.sheetTip"_k,
+                  haveSample, "editor.levelgen.sheetNone"_k))
+            start_level_seeds_sheet(), ui.invalidate();
+        const auto r = integer("seeds-count", "levelgen:seeds-count", "editor.levelgen.count"_k, review_.seedsCount,
+                               kReviewSeedsMin, kReviewSeedsMax, "editor.levelgen.countTip"_k);
+        if (r.changed || r.cancelled)
+            review_.seedsCount = static_cast<int>(whole(r.value, kReviewSeedsMin, kReviewSeedsMax));
     }
-    if (regenerate) levelGen_.start(o, call);
-    // About 4 ms of this frame per generation step: the window and the viewport keep drawing.
-    if (levelGen_.running()) {
-        levelGen_.tick(call, kFrameBudgetMs);
-        if (!levelGen_.running())
-            levelGenSampleStale_ = true;  // finished: refresh the solid tiles the preview colours with
+    ui.close();
+    if (regenerate) {
+        u.session.start(o, call);
+        ui.invalidate();
     }
-    if (!levelGen_.notice().empty()) {
-        ImGui::TextDisabled("%s", levelGen_.notice().c_str());
-        at_track("levelgen:notice");
+    if (!u.session.notice().empty()) {
+        mark("levelgen:notice", "notice");
+        panel_note(ui, "notice", literal_text(u.session.notice()));
     }
-
-    if (levelGen_.state() == LevelGenSession::State::Failed) {
-        ImGui::PushStyleColor(ImGuiCol_Text, kStatusFailed);
-        ImGui::TextWrapped("%s", levelGen_.error().c_str());
-        ImGui::PopStyleColor();
-        if (!levelGen_.hint().empty()) ImGui::TextWrapped("%s", levelGen_.hint().c_str());
-        at_track("levelgen:error");
+    if (u.session.state() == LevelGenSession::State::Failed) {
+        mark("levelgen:error", "error");
+        panel_note(ui, "error", literal_text(u.session.error()), true);
+        if (!u.session.hint().empty()) panel_note(ui, "hint", literal_text(u.session.hint()), false, true, false);
     }
 
     // --- the result
-    const LevelGenPreview& p = levelGen_.preview();
+    const LevelGenPreview& p = u.session.preview();
     if (p.valid) {
-        ImGui::Text("Seed %lld: %d x %d cells, %d attempt(s), %d dead end(s), %lld units of work",
-                    static_cast<long long>(p.seed), p.width, p.height, p.stats.value("attempts", 1),
-                    p.stats.value("contradictions", 0), static_cast<long long>(p.stats.value("work", 0LL)));
-        at_track("levelgen:stats");
-        for (const std::string& w : p.warnings) ImGui::TextDisabled("%s", w.c_str());
+        mark("levelgen:stats", "stats");
+        const auto stat = [&](const char* key, long long fallback) {
+            const auto found = p.stats.find(key);
+            return found != p.stats.end() && found->is_number_integer() ? found->get<long long>() : fallback;
+        };
+        panel_note(ui, "stats",
+                   Text("editor.levelgen.stats"_k, Json{{"seed", p.seed},
+                                                        {"width", p.width},
+                                                        {"height", p.height},
+                                                        {"attempts", stat("attempts", 1)},
+                                                        {"contradictions", stat("contradictions", 0)},
+                                                        {"work", stat("work", 0)}}),
+                   false, true, false);
+        std::size_t i = 0;
+        for (const std::string& w : p.warnings) panel_note(ui, "warning" + std::to_string(i++), literal_text(w));
     }
 
     // --- the seeds tried
-    if (!levelGen_.tries().empty()) {
-        ImGui::TextDisabled("Tried:");
-        const auto& tries = levelGen_.tries();
-        int shown = 0;
-        for (std::size_t i = tries.size(); i-- > 0 && shown < 8; ++shown) {
+    if (!u.session.tries().empty()) {
+        ui.row("tried", panel_wrapping_row());
+        panel_label(ui, "editor.levelgen.tried"_k, "label", 44.0f);
+        const auto& tries = u.session.tries();
+        std::int64_t again = -1;
+        std::size_t shown = 0;
+        for (std::size_t i = tries.size(); i-- > 0 && shown < kTriesShown; ++shown) {
             const LevelGenTry& t = tries[i];
-            char label[48];
-            std::snprintf(label, sizeof(label), "%lld%s##try%zu", static_cast<long long>(t.seed), t.ok ? "" : " x", i);
-            if (shown == 0)
-                ImGui::SameLine();
-            else
-                fit_same_line(label);
-            if (ImGui::SmallButton(label)) {
-                o.seed = t.seed;
-                levelGen_.start(o, call);
-            }
-            ImGui::SetItemTooltip("%s: %s. Click to generate this seed again.", t.ok ? "A level" : "No level",
-                                  t.note.c_str());
+            const std::string key = "try" + std::to_string(shown);
+            toolui::ButtonProps b;
+            b.name = literal_text(std::to_string(t.seed) + (t.ok ? "" : " x"));
+            b.bare = true;
+            b.tooltip = Text(t.ok ? "editor.levelgen.tryGood"_k : "editor.levelgen.tryBad"_k, Json{{"note", t.note}});
+            mark("levelgen:" + key, key);
+            if (toolui::button(ui, key, b).clicked) again = t.seed;
+        }
+        ui.close();
+        if (again >= 0) {
+            o.seed = again;
+            u.session.start(o, call);
+            ui.invalidate();
         }
     }
 
     // --- keep
-    ImGui::SeparatorText("Keep");
-    ImGui::SetNextItemWidth(130);
-    ImGui::InputText("Entity id", &levelGenKeepName_);
-    at_track("levelgen:name");
-    ImGui::SetItemTooltip(
-        "The Tilemap entity that Keep builds in the open scene. Keeping again replaces it and its objects.");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!p.valid || !editing || running);
-    if (ImGui::Button("Keep in the scene")) level_gen_keep();
-    at_track("levelgen:keep", p.valid && editing && !running);
-    ImGui::EndDisabled();
-    tooltip_even_when_disabled(
-        !editing  ? "Stop the game first: Keep edits the open scene."
-        : running ? "Wait for the generation to finish (or cancel it): there is no level to keep yet."
-        : !p.valid
-            ? "Generate a level first."
-            : "Build this level in the open scene with scene.import_ascii: the Tilemap, and an entity for every\n"
-              "spawn point, coin and enemy of the sample. One undo step.");
-    ImGui::SetNextItemWidth(220);
-    ImGui::InputText("Level file", &levelGenSavePath_);
-    ImGui::SetItemTooltip("Project-relative path of the ASCII level file Save writes.");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!p.valid || running);
-    if (ImGui::Button("Save level file")) level_gen_save();
-    at_track("levelgen:save", p.valid && !running);
-    ImGui::EndDisabled();
-    tooltip_even_when_disabled(running
-                                   ? "Wait for the generation to finish (or cancel it): there is no level to save yet."
-                               : !p.valid ? "Generate a level first."
-                                          : "Write the rows and legend as a level file: `factoria call "
-                                            "scene.import_ascii @<file>` builds it, scene.ascii_edit edits it.");
-    if (levelGenReplaceOpen_) {
-        ImGui::OpenPopup("Replace level file?##levelgen");
-        levelGenReplaceOpen_ = false;
+    panel_note(ui, "keep-title", "editor.levelgen.keepTitle"_k, false, false, false);
+    tool_row(ui, "name-row", "editor.levelgen.name"_k);
+    text("name", "levelgen:name", "editor.levelgen.name"_k, u.keepName, {}, "editor.levelgen.nameTip"_k);
+    ui.close();
+    const bool canKeep = p.valid && editing && !u.session.running();
+    if (press("keep", "levelgen:keep", "editor.levelgen.keep"_k, "editor.levelgen.keepTip"_k, canKeep,
+              !editing              ? "editor.levelgen.keepPlaying"_k
+              : u.session.running() ? "editor.levelgen.keepRunning"_k
+                                    : "editor.levelgen.none"_k)) {
+        level_gen_keep();
+        ui.invalidate();
     }
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("Replace level file?##levelgen", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
-        ImGui::Text("Replace %s?", levelGenSaveTarget_.c_str());
-        ImGui::TextWrapped("The file already exists; the level shown here would take its place.");
-        if (levelGenSaveTarget_ == o.sampleFile)
-            ImGui::TextColored(
-                kStatusFailed,
-                "It is the sample this window learns from: replacing it changes every level made from it.");
-        ImGui::PopTextWrapPos();
-        if (ImGui::Button("Replace")) {
-            level_gen_write(true);
-            ImGui::CloseCurrentPopup();
-        }
-        at_track("levelgen:replace");
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) {
-            levelGenMessage_ = "Kept the existing " + levelGenSaveTarget_ + "; nothing was written.";
-            ImGui::CloseCurrentPopup();
-        }
-        at_track("levelgen:replace-cancel");
-        ImGui::EndPopup();
+    tool_row(ui, "path-row", "editor.levelgen.path"_k);
+    text("path", "levelgen:path", "editor.levelgen.path"_k, u.savePath, {}, "editor.levelgen.pathTip"_k);
+    ui.close();
+    if (press("save", "levelgen:save", "editor.levelgen.save"_k, "editor.levelgen.saveTip"_k,
+              p.valid && !u.session.running(),
+              u.session.running() ? "editor.levelgen.saveRunning"_k : "editor.levelgen.none"_k)) {
+        level_gen_save();
+        ui.invalidate();
     }
-    if (!levelGenMessage_.empty()) {
-        if (levelGenMessageBad_) ImGui::PushStyleColor(ImGuiCol_Text, kStatusFailed);
-        ImGui::TextWrapped("%s", levelGenMessage_.c_str());
-        if (levelGenMessageBad_) ImGui::PopStyleColor();
-        at_track("levelgen:message");
+    if (!u.message.empty()) {
+        mark("levelgen:message", "message");
+        panel_note(ui, "message", u.message, u.messageBad, true, false);
     }
 
-    // --- the preview takes what is left
-    draw_level_gen_preview(std::max(100.0f, ImGui::GetContentRegionAvail().y - 4.0f));
-    ImGui::End();
+    declare_level_gen_plan(ui, host);
+
+    if (u.askReplace) {
+        toolui::DialogProps props;
+        props.title = "editor.levelgen.askTitle"_k;
+        props.message =
+            Text(u.saveTarget == o.sampleFile ? "editor.levelgen.askSample"_k : "editor.levelgen.askMessage"_k,
+                 Json{{"path", u.saveTarget}});
+        props.buttons = {{"cancel", "editor.levelgen.askCancel"_k, false, true},
+                         {"replace", "editor.levelgen.askReplace"_k, false, false, true}};
+        toolui::DialogResult result = toolui::dialog_begin(ui, "replace", props);
+        toolui::dialog_end(ui, props, result);
+        if (result.node != toolui::kNoNode) {
+            const auto nodes = ui.nodes();
+            for (std::size_t i = std::size_t(result.node); i < nodes.size(); ++i) {
+                if (nodes[i].id.ends_with("/buttons/cancel"))
+                    named("levelgen:replace-cancel", std::string(nodes[i].id));
+                if (nodes[i].id.ends_with("/buttons/replace")) named("levelgen:replace", std::string(nodes[i].id));
+            }
+        }
+        if (result.chosen == "replace") {
+            u.askReplace = false;
+            level_gen_write(true);
+            ui.invalidate();
+        } else if (result.chosen == "cancel") {
+            u.askReplace = false;
+            u.message = toolui::Text("editor.levelgen.say.keptExisting"_k, Json{{"path", u.saveTarget}});
+            u.messageBad = false;
+            ui.invalidate();
+        }
+    }
+    toolui::section_end(ui, section);
+}
+
+// The plan of the level: one picture of its cells, the glyphs of the markers when the cells are big enough, and a
+// tooltip with what the pointer is over.
+void Editor::declare_level_gen_plan(toolui::Ui& ui, InspectorHost& host) {
+    LevelGenUi& u = levelGenUi_;
+    const LevelGenPreview& p = u.session.preview();
+    if (!p.valid) {
+        panel_note(ui, "plan-note", "editor.levelgen.noLevel"_k);
+        return;
+    }
+    if (p.width < 1 || p.height < 1 ||
+        p.cells.size() != static_cast<std::size_t>(p.width) * static_cast<std::size_t>(p.height)) {
+        panel_note(ui, "plan-note", "editor.levelgen.noCells"_k);
+        return;
+    }
+    const std::string node = ui.child_id("plan");
+    u.planId = node;
+    const toolui::Response response = ui.response(node);
+    const Rect last = ui.last_rect(node);
+    const float scale = ui.scale();
+    const float width = last.w > 0.0f ? last.w / scale : 260.0f;
+    u.previewWidth = width;
+    const float cell =
+        std::min({width / static_cast<float>(p.width), kPreviewHeight / static_cast<float>(p.height), kCellMost});
+
+    std::size_t of = static_cast<std::size_t>(u.session.revision());
+    for (const int tile : u.solid) mix(of, static_cast<std::size_t>(tile));
+    if (u.picture.of != of || u.picture.view == 0) {
+        level_gen_drop_picture();
+        const LevelGenPixels pixels = level_gen_pixels(p, u.solid);
+        if (!pixels.rgba.empty() &&
+            ui::make_texture(pixels.width, pixels.height, pixels.rgba.data(), u.picture.image, u.picture.view)) {
+            u.picture.scale = pixels.scale;
+            u.picture.of = of;
+            u.picture.markers = static_cast<std::size_t>(
+                std::count_if(p.cells.begin(), p.cells.end(), [](const LevelGenCell& c) { return c.marker; }));
+        }
+    }
+
+    toolui::NodeDesc desc;
+    desc.kind = "canvas";
+    desc.role = toolui::Role::Canvas;
+    desc.name = "editor.levelgen.plan"_k;
+    desc.value = Json{{"width", p.width}, {"height", p.height}};
+    desc.layout.height = cell * static_cast<float>(p.height);
+    desc.layout.shrink = 0.0f;
+    desc.layout.minWidth = 0.0f;
+    desc.input.hover = true;
+    desc.input.motion = true;
+
+    auto canvas = std::make_shared<toolui::Canvas>();
+    canvas->width = last.w;
+    canvas->height = last.h;
+    const float side = cell * scale;
+    if (u.picture.view != 0) {
+        toolui::CanvasImage image;
+        image.rect = Rect{0.0f, 0.0f, side * static_cast<float>(p.width), side * static_cast<float>(p.height)};
+        image.view = u.picture.view;
+        image.nearest = side >= static_cast<float>(u.picture.scale);
+        canvas->images.push_back(image);
+    }
+    // (From this cell size on there are at most 40 rows of 30 cells in sight.)
+    if (cell >= kGlyphFrom && u.picture.markers <= kMostGlyphs) {
+        render::UiTextStyle style;
+        style.font = ui.mono_font();
+        style.size = side * 0.7f;
+        style.bold = true;
+        for (int row = 0; row < p.height; ++row) {
+            for (int col = 0; col < p.width; ++col) {
+                const LevelGenCell c = level_gen_cell(p, col, row);
+                if (!c.marker) continue;
+                canvas->texts.push_back(
+                    {ui.shape(level_gen_glyph_text(c), style),
+                     Vec2{(static_cast<float>(col) + 0.28f) * side, (static_cast<float>(row) + 0.08f) * side},
+                     Color{0.08f, 0.08f, 0.08f, 1.0f},
+                     {},
+                     {}});
+            }
+        }
+    }
+    int hoverCol = -1, hoverRow = -1;
+    if (response.hovered && cell > 0.0f) {
+        const float x = response.pointer.x / cell, y = response.pointer.y / cell;
+        if (x >= 0.0f && y >= 0.0f && x < static_cast<float>(p.width) && y < static_cast<float>(p.height)) {
+            hoverCol = static_cast<int>(x);
+            hoverRow = static_cast<int>(y);
+            const LevelGenCell c = level_gen_cell(p, hoverCol, hoverRow);
+            const std::string glyph = c.glyph == 0 || c.glyph == U' ' ? std::string("_") : level_gen_glyph_text(c);
+            const Text tile = c.tile < 0 ? Text("editor.levelgen.cellEmpty"_k)
+                                         : Text("editor.levelgen.cellTile"_k, Json{{"n", c.tile}});
+            desc.tooltip =
+                Text("editor.levelgen.cell"_k,
+                     Json{{"c", hoverCol},
+                          {"r", hoverRow},
+                          {"glyph", glyph},
+                          {"tile", ui.strings().resolve(tile)},
+                          {"marker", c.marker ? ui.strings().resolve("editor.levelgen.cellMarker"_k) : std::string()}});
+        }
+    }
+    if (hoverCol != u.hoverCol || hoverRow != u.hoverRow) {
+        u.hoverCol = hoverCol;
+        u.hoverRow = hoverRow;
+        ui.invalidate();
+    }
+    desc.canvas = std::move(canvas);
+    host.named("levelgen:preview", node, true);
+    ui.leaf("plan", desc);
+    if (last.w <= 0.0f) ui.invalidate();  // a canvas with no size yet is drawn at the next build
+}
+
+// Every frame: the generation moves on while the section is on screen, and what the section says builds it again when
+// it changed.
+void Editor::update_level_gen_section() {
+    if (!engine_ || !shell_) return;
+    LevelGenUi& u = levelGenUi_;
+    const bool shown = showInspector_ && shell_->shown("inspector");
+    const bool fits = level_selected() || (selection_.size() == 1 && level_gen_fits(selected()));
+    const bool inSight = u.sectionOpen && shown && fits;
+    toolui::Ui& ui = shell_->ui();
+    if (inSight != u.inSight) {
+        u.inSight = inSight;
+        if (!inSight) {
+            // Nothing runs it out of sight: the job must not stay in the engine holding its solver memory.
+            if (u.session.running()) u.session.cancel(level_gen_caller());
+            u.askReplace = false;
+        }
+        ui.invalidate();
+        wake_in(0.0, "inspector");
+    }
+    if (!shown) level_gen_drop_picture();
+    if (!inSight) return;
+    if (u.session.running()) {
+        u.session.tick(level_gen_caller(), kFrameBudgetMs);
+        if (!u.session.running()) u.sampleStale = true;  // finished: the solid tiles the plan colours with
+        wake_in(0.0, "inspector");
+    }
+    level_gen_refresh_sample();
+    if (reviewSeedsJob_.running()) wake_in(0.5, "inspector");
+
+    std::size_t said = 1;
+    const auto text = [&](const std::string& s) { mix(said, std::hash<std::string>{}(s)); };
+    mix(said, static_cast<std::size_t>(u.session.state()));
+    mix(said, static_cast<std::size_t>(u.session.revision()));
+    mix(said, static_cast<std::size_t>(std::clamp(u.session.progress(), 0.0, 1.0) * 1000.0));
+    mix(said, u.session.tries().size());
+    text(u.session.notice());
+    text(u.session.error());
+    mix(said, std::hash<std::string>{}(u.message.value()));
+    mix(said, std::hash<const void*>{}(&u.message.extra()));  // the address: a dump would allocate every frame
+    mix(said, static_cast<std::size_t>((u.messageBad ? 1 : 0) | (u.askReplace ? 2 : 0) | (u.selTilemap ? 4 : 0)));
+    text(u.options.sampleEntity);
+    text(u.options.sampleFile);
+    text(u.options.model);
+    text(u.options.extra);
+    text(u.keepName);
+    text(u.savePath);
+    mix(said, static_cast<std::size_t>(u.options.width));
+    mix(said, static_cast<std::size_t>(u.options.height));
+    mix(said, static_cast<std::size_t>(u.options.seed));
+    mix(said, static_cast<std::size_t>(u.options.n * 16 + u.options.symmetry * 2 + (u.options.periodic ? 1 : 0)));
+    mix(said, static_cast<std::size_t>(play_));
+    mix(said, static_cast<std::size_t>(review_.seedsCount));
+    if (reviewSeedsJob_.running())
+        mix(said, static_cast<std::size_t>(std::clamp(reviewSeedsJob_.elapsed_seconds(), 0.0, 1e9)) + 2);
+    // The plan is as wide as the Inspector: another width is another size of cell.
+    const float planWidth = ui.last_rect(u.planId).w / ui.scale();
+    if (planWidth > 0.0f && std::fabs(planWidth - u.previewWidth) > 0.5f) ui.invalidate(), wake_in(0.0, "inspector");
+    for (const int tile : u.solid) mix(said, static_cast<std::size_t>(tile));
+    if (said != u.shown) {
+        u.shown = said;
+        ui.invalidate();
+        wake_in(0.0, "inspector");
+    }
 }
 
 }  // namespace fa::editor

@@ -94,7 +94,7 @@ run every engine on the main thread. A second `Engine::init` of the same engine 
   Linux): keep big buffers on the heap.
 - **What it reports**: `jobs.info` (workers, mode, the setting and where it came from, jobs run and queued last frame,
   how busy each thread was, threads waiting now, this engine's unfinished jobs) and, with the profiler on, a `threads` section per thread in `perf.profile` and
-  `play.report` (docs/PERFORMANCE.md) and the Threads tab of the editor's Profiler panel.
+  `play.report` (docs/PERFORMANCE.md) and the Threads tab of the editor's Performance panel.
 - **Physics, navigation and audio on jobs (M70.2b)**: the results are the same inline and with any number
   of workers (tests hash a whole simulation with `inline`/1/2/8 threads; `game.state_hash` is the check for a game). All of
   it is skipped when the work is small (a job costs a few microseconds), by a count of items, never by the clock, so

@@ -265,21 +265,35 @@ namespace {
 constexpr int kWhiteSize = 4;
 }
 
-IconAtlas::IconAtlas(float lineWidth)
-    : lineWidth_(lineWidth), page_(std::size_t(kPageSize) * std::size_t(kPageSize) * 4, 0) {
+IconAtlas::IconAtlas(float lineWidth, bool keepPixels)
+    : lineWidth_(lineWidth), page_(keepPixels ? std::size_t(kPageSize) * std::size_t(kPageSize) * 4 : 0, 0) {
     clear();
+}
+
+void IconAtlas::queue(Cell cell) {
+    if (!page_.empty()) {
+        const std::size_t row = std::size_t(cell.width) * 4;
+        for (int y = 0; y < cell.height; ++y)
+            std::copy_n(cell.rgba.begin() + std::ptrdiff_t(std::size_t(y) * row), row,
+                        page_.begin() +
+                            std::ptrdiff_t((std::size_t(cell.y + y) * kPageSize + std::size_t(cell.x)) * 4));
+    }
+    pending_.push_back(std::move(cell));
 }
 
 void IconAtlas::clear() {
     std::fill(page_.begin(), page_.end(), std::uint8_t(0));
+    pending_.clear();
+    // The white square and the clear pixels around it that are inside the picture.
+    Cell white{0, 0, kWhiteSize + 1, kWhiteSize + 1, {}};
+    white.rgba.assign(std::size_t(white.width) * std::size_t(white.height) * 4, 0);
     for (int y = 0; y < kWhiteSize; ++y)
-        std::fill_n(page_.begin() + std::ptrdiff_t(y) * kPageSize * 4, kWhiteSize * 4, std::uint8_t(255));
+        std::fill_n(white.rgba.begin() + std::ptrdiff_t(y * white.width * 4), kWhiteSize * 4, std::uint8_t(255));
+    queue(std::move(white));
     slots_.clear();
     shelfX_ = kWhiteSize + 1;
     shelfY_ = 0;
     shelfHeight_ = kWhiteSize;
-    dirtyTop_ = 0;
-    dirtyBottom_ = kPageSize;
     full_ = false;
 }
 
@@ -310,25 +324,22 @@ IconSlot IconAtlas::slot(Icon icon, int side) {
         return {};
     }
     const std::vector<std::uint8_t> coverage = rasterize_icon(icon, size, lineWidth_);
+    // The icon with the clear pixel to its right and below, where those are inside the picture.
+    Cell cell{shelfX_, shelfY_, std::min(size + 1, kPageSize - shelfX_), std::min(size + 1, kPageSize - shelfY_), {}};
+    cell.rgba.assign(std::size_t(cell.width) * std::size_t(cell.height) * 4, 0);
     for (int y = 0; y < size; ++y) {
-        std::uint8_t* row = page_.data() + (std::size_t(shelfY_ + y) * kPageSize + std::size_t(shelfX_)) * 4;
+        std::uint8_t* row = cell.rgba.data() + std::size_t(y) * std::size_t(cell.width) * 4;
         for (int x = 0; x < size; ++x) {
             row[x * 4 + 0] = row[x * 4 + 1] = row[x * 4 + 2] = 255;
             row[x * 4 + 3] = coverage[std::size_t(y) * std::size_t(size) + std::size_t(x)];
         }
     }
+    queue(std::move(cell));
     IconSlot made;
     const float unit = 1.0f / float(kPageSize);
     made.uv0 = {float(shelfX_) * unit, float(shelfY_) * unit};
     made.uv1 = {float(shelfX_ + size) * unit, float(shelfY_ + size) * unit};
     made.pixels = size;
-    if (dirtyBottom_ <= dirtyTop_) {
-        dirtyTop_ = shelfY_;
-        dirtyBottom_ = shelfY_ + size;
-    } else {
-        dirtyTop_ = std::min(dirtyTop_, shelfY_);
-        dirtyBottom_ = std::max(dirtyBottom_, shelfY_ + size);
-    }
     shelfX_ += size + 1;
     shelfHeight_ = std::max(shelfHeight_, size);
     slots_.insert(found, {key, made});
@@ -349,17 +360,15 @@ bool IconAtlas::create(render::UiPainter& painter, std::string* error) {
     texture_ = painter.make_updatable_texture(kPageSize, kPageSize, error);
     if (!texture_.valid()) return false;
     view_ = texture_.view;
-    dirtyTop_ = 0;
-    dirtyBottom_ = kPageSize;
     return true;
 }
 
 bool IconAtlas::flush(render::UiPainter& painter, std::string* error) {
-    if (!texture_.valid() || dirtyBottom_ <= dirtyTop_) return true;
-    const std::uint8_t* rows = page_.data() + std::size_t(dirtyTop_) * kPageSize * 4;
-    if (!painter.update_texture(texture_, 0, dirtyTop_, kPageSize, dirtyBottom_ - dirtyTop_, rows, 0, error))
-        return false;
-    dirtyTop_ = dirtyBottom_ = 0;
+    if (!texture_.valid()) return true;
+    for (const Cell& cell : pending_)
+        if (!painter.update_texture(texture_, cell.x, cell.y, cell.width, cell.height, cell.rgba.data(), 0, error))
+            return false;
+    pending_ = {};  // the memory too: a tool rasterizes its icons once
     return true;
 }
 
@@ -371,8 +380,7 @@ void IconAtlas::release(render::UiPainter& painter) {
 void IconAtlas::device_lost() {
     texture_ = {};
     view_ = 0;
-    dirtyTop_ = 0;
-    dirtyBottom_ = kPageSize;
+    clear();
 }
 
 }  // namespace fa::toolui

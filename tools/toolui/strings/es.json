@@ -1,6 +1,11 @@
 {
   "$name": "Español",
   "toolui": {
+    "markdown": {
+      "copy": "Copiar",
+      "copyCode": "Copiar este código",
+      "cut": "El resto del documento no se muestra: es demasiado grande."
+    },
     "ok": "Aceptar",
     "cancel": "Cancelar",
     "close": "Cerrar",
@@ -13,12 +18,23 @@
     "notNumber": "No es un número",
     "link": "Vincular valores",
     "moreTabs": "{count} más",
+    "moreToasts": "{count} más",
     "unsaved": "Cambios sin guardar",
     "search": "Buscar",
     "noResults": "Sin resultados",
+    "isOpen": "Abierto",
     "recent": "Recientes",
     "splitter": "Separar",
     "dock": {
+      "group": {
+        "always": "Siempre a mano",
+        "file": "Se abren con su archivo",
+        "publish": "Probar y publicar",
+        "help": "Ajustes y ayuda",
+        "own": "De este proyecto",
+        "selection": "Herramientas de lo seleccionado",
+        "level": "El nivel"
+      },
       "panels": "Paneles",
       "panel": "Panel",
       "unsaved": "Cambios sin guardar",
@@ -40,7 +56,8 @@
       "rename": "Cambiar nombre",
       "open": "Desplegar",
       "close": "Plegar",
-      "resize": "Ancho de columna"
+      "resize": "Ancho de columna",
+      "cell": "Celda"
     },
     "error": {
       "title": "Aquí hay algo que no se ha podido mostrar",
@@ -66,6 +83,25 @@
       "changing": "El texto no ha dejado de cambiar: no se ha cambiado nada",
       "stopped": "Esta búsqueda cuesta demasiado: no se ha cambiado nada",
       "tooMany": "Demasiadas coincidencias: no se ha cambiado nada"
+    },
+    "curves": {
+        "time": "Tiempo",
+        "value": "Valor",
+        "in": "Entrada",
+        "out": "Salida",
+        "mode": "Modo de la clave",
+        "auto": "Auto",
+        "free": "Libre",
+        "broken": "Partida",
+        "linear": "Lineal",
+        "step": "Escalón",
+        "smooth": "Suave",
+        "none": "Ninguna clave seleccionada",
+        "several": { "one": "{count} clave", "other": "{count} claves" },
+        "one_only": "Hay varias claves seleccionadas: no tienen un solo tiempo",
+        "locked": "Esta curva no se puede editar",
+        "no_slopes": "Solo un tramo bezier tiene pendiente",
+        "mode_off": "Esta curva no tiene claves de este tipo"
     },
     "color": {
       "color": "Color",

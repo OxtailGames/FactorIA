@@ -1,0 +1,10 @@
+{
+  "editor": {
+    "settings_extensions": {
+      "say": {
+        "extensionsAndTokenSaversSaved": "Extensions and token savers saved. The next message to the AI uses them.",
+        "onlyYouCanSaveThe": "Only you can save the extensions."
+      }
+    }
+  }
+}

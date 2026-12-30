@@ -1,4 +1,5 @@
 #include "cell_edit.h"
+#include "editor_strings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,9 +9,11 @@
 #include "fa/core/fs.h"
 #include "fa/scene/components.h"
 #include "fa/scene/components_world.h"
+#include "fa/toolui/text.h"
 
 namespace fa::editor {
 
+using toolui::operator""_k;
 namespace {
 
 constexpr const char* kSceneFormat = "factoria.scene/1";
@@ -47,7 +50,7 @@ void CellEdit::refresh(World& world, bool force) {
     if (!slots_.empty() && path != indexPath_) return;
     triedPath_ = path;
     hasIndex_ = false;
-    error_.clear();
+    error_ = {};
     index_ = WorldIndex{};
     indexPath_ = path;
     indexDirty_ = false;
@@ -56,7 +59,7 @@ void CellEdit::refresh(World& world, bool force) {
     opts.checkFiles = false;
     auto loaded = load_world_index(path, opts);
     if (!loaded.ok()) {
-        error_ = loaded.error().message + (loaded.error().hint.empty() ? "" : " (hint: " + loaded.error().hint + ")");
+        error_ = with_hint(loaded.error().message, loaded.error().hint);
         return;
     }
     index_ = loaded.value();
@@ -68,8 +71,8 @@ void CellEdit::reset() {
     hasIndex_ = false;
     indexPath_.clear();
     triedPath_.clear();
-    error_.clear();
-    warnings_.clear();
+    error_ = {};
+    warnings_ = {};
     index_ = WorldIndex{};
     pending_ = false;
     suspended_ = false;
@@ -124,7 +127,7 @@ Entity CellEdit::make_root(World& world, const Key& k) {
 }
 
 // Makes the root of cell `k` and loads `entities` under it.
-bool CellEdit::place(World& world, const Key& k, Slot& slot, const Json& entities, std::string* error) {
+bool CellEdit::place(World& world, const Key& k, Slot& slot, const Json& entities, toolui::Text* error) {
     const Entity root = make_root(world, k);
     Json doc = Json::object({{"format", kSceneFormat}, {"entities", entities}});
     SceneLoadOptions opts;
@@ -140,46 +143,52 @@ bool CellEdit::place(World& world, const Key& k, Slot& slot, const Json& entitie
     }
     if (!report.ok()) {
         world.destroy(root);
-        if (error) *error = "Cell " + key_text(k) + " (" + slot.scene + ") does not load: " + errors;
+        if (error)
+            *error = toolui::Text("editor.cell_edit.say.cellDoesNotLoad"_k,
+                                  Json{{"k", key_text(k)}, {"scene", slot.scene}, {"errors", errors}});
         return false;
     }
-    if (!warns.empty()) warnings_ = "Cell " + key_text(k) + ": " + warns;
+    if (!warns.empty())
+        warnings_ = toolui::Text("editor.cell_edit.say.cellWarns"_k, Json{{"k", key_text(k)}, {"warns", warns}});
     slot.root = root;
     return true;
 }
 
 // ------------------------------------------------------------------------------------------------ loading
-bool CellEdit::load(World& world, std::int32_t i, std::int32_t j, std::string* error) {
-    auto fail = [&](const std::string& m) {
+bool CellEdit::load(World& world, std::int32_t i, std::int32_t j, toolui::Text* error) {
+    auto fail = [&](const toolui::Text& m) {
         if (error) *error = m;
         return false;
     };
     const Key k{i, j};
-    if (suspended_) return fail("Stop the game before loading cells: Play streams them by distance.");
+    if (suspended_) return fail(toolui::Text("editor.cell_edit.say.stopTheGameBeforeLoadingCells"_k));
     if (!hasIndex_)
-        return fail("This scene has no streamed world to load cells from" +
-                    (error_.empty() ? std::string(" (no StreamedWorld names an index).") : ": " + error_));
+        return fail(error_.empty()
+                        ? toolui::Text("editor.cell_edit.say.noStreamedWorldNamesAnIndex"_k)
+                        : toolui::Text("editor.cell_edit.say.noStreamedWorldBecause"_k, Json{{"why", error_}}));
     if (slots_.count(k)) return true;
     if (slots_.size() >= std::size_t(kMaxLoaded))
-        return fail("Already " + std::to_string(kMaxLoaded) +
-                    " cells are loaded, the most the editor holds. Unload some first.");
+        return fail(toolui::Text("editor.cell_edit.say.alreadyCellsLoaded"_k, Json{{"count", kMaxLoaded}}));
     const WorldCell* cell = find_cell(k);
     if (!cell)
-        return fail("The index " + indexPath_ + " has no cell " + key_text(k) +
-                    ". (Moving an entity into that area and saving makes the cell.)");
+        return fail(
+            toolui::Text("editor.cell_edit.say.theIndexHasNoCell"_k, Json{{"path", indexPath_}, {"k", key_text(k)}}));
     auto text = fs::read_text(cell->scene);
-    if (!text.ok()) return fail("Cannot read cell " + key_text(k) + " '" + cell->scene + "': " + text.error().message);
+    if (!text.ok())
+        return fail(toolui::Text("editor.cell_edit.say.cannotReadCell"_k,
+                                 Json{{"k", key_text(k)}, {"scene", cell->scene}, {"why", text.error().message}}));
     auto parsed = parse_json(text.value(), cell->scene);
-    if (!parsed.ok()) return fail(parsed.error().message);
+    if (!parsed.ok()) return fail(toolui::literal_text(parsed.error().message));
     Json doc = parsed.value();
-    if (!doc.is_object()) return fail(cell->scene + " is not a scene file (a JSON object with \"entities\").");
+    if (!doc.is_object())
+        return fail(toolui::Text("editor.cell_edit.say.isNotASceneFile"_k, Json{{"scene", cell->scene}}));
     Json entities = doc.contains("entities") && doc["entities"].is_array() ? doc["entities"] : Json::array();
     Slot slot;
     slot.scene = cell->scene;
     slot.top = doc;
     slot.top.erase("entities");
-    warnings_.clear();
-    std::string err;
+    warnings_ = {};
+    toolui::Text err;
     if (!place(world, k, slot, entities, &err)) return fail(err);
     slot.baseline = slot.current = fingerprint(world, slot.root);
     slot.unchecked = false;
@@ -188,15 +197,15 @@ bool CellEdit::load(World& world, std::int32_t i, std::int32_t j, std::string* e
 }
 
 bool CellEdit::load_around(World& world, double a, double b, double radius, int maxCells, int* loaded, int* left,
-                           std::string* error) {
+                           toolui::Text* error) {
     if (loaded) *loaded = 0;
     if (left) *left = 0;
     if (suspended_) {
-        if (error) *error = "Stop the game before loading cells: Play streams them by distance.";
+        if (error) *error = toolui::Text("editor.cell_edit.say.stopTheGameBeforeLoadingCells"_k);
         return false;
     }
     if (!hasIndex_) {
-        if (error) *error = "This scene has no streamed world to load cells from.";
+        if (error) *error = toolui::Text("editor.cell_edit.say.thisSceneHasNoStreamedWorld"_k);
         return false;
     }
     struct Cand {
@@ -218,7 +227,7 @@ bool CellEdit::load_around(World& world, double a, double b, double radius, int 
     bool ok = true;
     int n = 0;
     for (std::size_t c = 0; c < take; ++c) {
-        std::string err;
+        toolui::Text err;
         if (load(world, cands[c].i, cands[c].j, &err)) {
             ++n;
         } else if (ok) {
@@ -231,12 +240,14 @@ bool CellEdit::load_around(World& world, double a, double b, double radius, int 
     return ok;
 }
 
-bool CellEdit::unload(World& world, std::int32_t i, std::int32_t j, bool discard, std::string* error) {
+bool CellEdit::unload(World& world, std::int32_t i, std::int32_t j, bool discard, toolui::Text* error) {
     auto it = slots_.find({i, j});
     if (it == slots_.end()) return true;
     const bool dirty = it->second.isNew || it->second.current != it->second.baseline;
     if (dirty && !discard) {
-        if (error) *error = "Cell " + key_text(it->first) + " has unsaved changes. Save it first, or discard them.";
+        if (error)
+            *error = toolui::Text("editor.cell_edit.say.cellHasUnsavedChangesSaveIt"_k,
+                                  Json{{"first", key_text(it->first)}});
         return false;
     }
     if (!suspended_ && !it->second.root.is_null() && world.alive(it->second.root)) world.destroy(it->second.root);
@@ -316,13 +327,12 @@ void CellEdit::update(World& world, bool busy) {
             s.root = Entity{};
             s.rootGone = true;
             s.current = emptyHash;
-            warnings_ = "The root entity of cell " + key_text(k) +
-                        " was deleted while the cell had unsaved changes: the cell is "
-                        "now empty and unsaved. Save writes it empty; Undo brings it back.";
+            warnings_ = toolui::Text("editor.cell_edit.say.theRootEntityOfCellWas"_k, Json{{"k", key_text(k)}});
         } else {
-            warnings_ = "The root entity of cell " + key_text(k) +
-                        " was deleted: the cell is closed and its file is unchanged" +
-                        (emptyFile ? " (it holds no entity either)." : ".");
+            warnings_ =
+                emptyFile
+                    ? toolui::Text("editor.cell_edit.say.theRootEntityOfCellWas2Empty"_k, Json{{"k", key_text(k)}})
+                    : toolui::Text("editor.cell_edit.say.theRootEntityOfCellWas2"_k, Json{{"k", key_text(k)}});
             slots_.erase(k);
         }
     }
@@ -501,7 +511,7 @@ void CellEdit::restore(World& world, const Json& snap, const Json& keep) {
             const Json& doc = parsed.value();
             entities = doc.contains("entities") && doc["entities"].is_array() ? doc["entities"] : Json::array();
         }
-        std::string err;
+        toolui::Text err;
         s.root = Entity{};
         if (!place(world, k, s, entities, &err)) {
             warnings_ = err;
@@ -534,12 +544,12 @@ void CellEdit::reload(World& world) {
 // ------------------------------------------------------------------------------------------------ save
 CellSaveReport CellEdit::save(World& world, bool only, std::int32_t onlyI, std::int32_t onlyJ) {
     CellSaveReport rep;
-    auto fail = [&](const std::string& m) {
+    auto fail = [&](const toolui::Text& m) {
         rep.ok = false;
         rep.error = m;
         return rep;
     };
-    if (suspended_) return fail("Stop the game before saving cells (play-mode changes are temporary).");
+    if (suspended_) return fail(toolui::Text("editor.cell_edit.say.stopTheGameBeforeSavingCells"_k));
     if (!hasIndex_ || (slots_.empty() && !indexDirty_)) return rep;
     pending_ = true;
     update(world, false);
@@ -573,11 +583,10 @@ CellSaveReport CellEdit::save(World& world, bool only, std::int32_t onlyI, std::
     }
     for (const Key& k : sources) writeSet.insert(k);
     if (writeSet.empty() && !indexDirty_) return rep;
-    auto allowed = [&](const std::string& path, const std::string& what) -> std::string {
+    const toolui::Text nothingSaved = toolui::Text("editor.cell_edit.say.nothingWasSaved"_k);
+    auto why_not = [&](const std::string& path) -> toolui::Text {
         auto judged = fs::resolve_for_write(path, fs::WriteRoot::Project, false);
-        if (!judged.ok())
-            return what + " '" + path + "': " + judged.error().message +
-                   (judged.error().hint.empty() ? "" : " (hint: " + judged.error().hint + ")");
+        if (!judged.ok()) return with_hint(judged.error().message, judged.error().hint);
         return {};
     };
     for (const Key& k : writeSet) {
@@ -589,14 +598,18 @@ CellSaveReport CellEdit::save(World& world, bool only, std::int32_t onlyI, std::
             path = c->scene;
         else
             path = new_cell_path(k);
-        if (std::string bad = allowed(path, "Cell " + key_text(k)); !bad.empty())
-            return fail(bad + " Nothing was saved.");
+        if (const toolui::Text bad = why_not(path); !bad.empty())
+            return fail(two_sentences(toolui::Text("editor.cell_edit.say.cellPathRefused"_k,
+                                                   Json{{"k", key_text(k)}, {"path", path}, {"why", bad}}),
+                                      nothingSaved));
         if (it == slots_.end() && !find_cell(k) && fs::exists(path))
-            return fail("Cell " + key_text(k) + " would be a new file '" + path +
-                        "', but that file exists and is not in the index. Nothing was saved. Move or delete it, "
-                        "or list it in the index.");
+            return fail(
+                toolui::Text("editor.cell_edit.say.cellWouldBeANewFile"_k, Json{{"k", key_text(k)}, {"path", path}}));
     }
-    if (std::string bad = allowed(indexPath_, "The index"); !bad.empty()) return fail(bad + " Nothing was saved.");
+    if (const toolui::Text bad = why_not(indexPath_); !bad.empty())
+        return fail(two_sentences(
+            toolui::Text("editor.cell_edit.say.indexPathRefused"_k, Json{{"path", indexPath_}, {"why", bad}}),
+            nothingSaved));
 
     // The index this save implies must be valid BEFORE anything in memory changes (the cells that are loaded or made, the re-file): a
     // coordinate out of range, too many cells or a bad path fails here and leaves the editor exactly as it was.
@@ -631,8 +644,8 @@ CellSaveReport CellEdit::save(World& world, bool only, std::int32_t onlyI, std::
             opts.checkFiles = false;
             auto checked = parse_world_index(world_index_to_json(probe), indexPath_, opts);
             if (!checked.ok())
-                return fail("The index would be invalid after this save: " + checked.error().message + " (" +
-                            checked.error().hint + ") Nothing was saved; the entities stay where they are.");
+                return fail(toolui::Text("editor.cell_edit.say.theIndexWouldBeInvalid"_k,
+                                         Json{{"why", checked.error().message}, {"hint", checked.error().hint}}));
         }
     }
 
@@ -641,16 +654,15 @@ CellSaveReport CellEdit::save(World& world, bool only, std::int32_t onlyI, std::
     for (const Key& t : targets) {
         if (slots_.count(t)) continue;
         if (find_cell(t)) {
-            std::string err;
+            toolui::Text err;
             if (!load(world, t.i, t.j, &err)) {
                 for (const Key& a : added) unload(world, a.i, a.j, true, nullptr);
-                return fail(err + " Nothing was saved.");
+                return fail(two_sentences(err, nothingSaved));
             }
         } else {
             if (slots_.size() >= std::size_t(kMaxLoaded)) {
                 for (const Key& a : added) unload(world, a.i, a.j, true, nullptr);
-                return fail("Too many cells are loaded to add cell " + key_text(t) +
-                            ". Unload some first. Nothing was saved.");
+                return fail(toolui::Text("editor.cell_edit.say.tooManyCellsToAdd"_k, Json{{"k", key_text(t)}}));
             }
             Slot s;
             s.scene = new_cell_path(t);
@@ -738,9 +750,8 @@ CellSaveReport CellEdit::save(World& world, bool only, std::int32_t onlyI, std::
         }
         auto checked = parse_world_index(world_index_to_json(next), indexPath_, opts);
         if (!checked.ok())
-            return fail("The index would be invalid after this save: " + checked.error().message + " (" +
-                        checked.error().hint +
-                        ") Nothing was written; the entities stay where they are in the editor.");
+            return fail(toolui::Text("editor.cell_edit.say.theIndexWouldBeInvalidNothingWritten"_k,
+                                     Json{{"why", checked.error().message}, {"hint", checked.error().hint}}));
     }
 
     // 6. Writes: the cells that receive entities first, so a failure in between leaves an entity twice, never lost.
@@ -757,8 +768,9 @@ CellSaveReport CellEdit::save(World& world, bool only, std::int32_t onlyI, std::
                 index_ = next;
                 indexDirty_ = true;  // the next Save writes it
             }
-            return fail("Cannot write cell " + key_text(k) + " '" + s.scene + "': " + w.error().message +
-                        (w.error().hint.empty() ? "" : " (hint: " + w.error().hint + ")"));
+            return fail(toolui::Text(
+                "editor.cell_edit.say.cannotWriteCell"_k,
+                Json{{"k", key_text(k)}, {"scene", s.scene}, {"why", with_hint(w.error().message, w.error().hint)}}));
         }
         s.baseline = s.current;
         s.isNew = false;
@@ -766,8 +778,8 @@ CellSaveReport CellEdit::save(World& world, bool only, std::int32_t onlyI, std::
     }
     for (auto it = slots_.begin(); it != slots_.end();) {
         if (it->second.rootGone && it->second.current == it->second.baseline && !it->second.isNew) {
-            rep.notes.push_back("Cell " + key_text(it->first) +
-                                " was written empty (its root entity had been deleted) and is closed.");
+            rep.notes.push_back(toolui::Text("editor.cell_edit.say.cellWasWrittenEmptyItsRoot"_k,
+                                             Json{{"first", key_text(it->first)}}));
             it = slots_.erase(it);
         } else {
             ++it;
@@ -778,16 +790,14 @@ CellSaveReport CellEdit::save(World& world, bool only, std::int32_t onlyI, std::
         auto w = fs::write_text(indexPath_, dump_json(world_index_to_json(next)));
         if (!w.ok()) {
             indexDirty_ = true;
-            return fail("The cells were written but the index '" + indexPath_ + "' was not: " + w.error().message +
-                        ". Save again.");
+            return fail(toolui::Text("editor.cell_edit.say.theCellsWereWrittenButNot"_k,
+                                     Json{{"path", indexPath_}, {"why", w.error().message}}));
         }
         indexDirty_ = false;
         rep.indexWritten = true;
         if (!diskIndexError.empty())
-            rep.notes.push_back(
-                "The index '" + indexPath_ + "' could not be read before this save (" + diskIndexError +
-                "): it was overwritten from the editor's copy, so any proxy that world.bake_cell_hlods named in "
-                "it since the editor read it is gone. Run that command again for the cells you had baked.");
+            rep.notes.push_back(toolui::Text("editor.cell_edit.say.theIndexCouldNotBeRead"_k,
+                                             Json{{"indexPath", indexPath_}, {"diskIndexError", diskIndexError}}));
     }
     return rep;
 }

@@ -50,7 +50,7 @@ declare module "factoria" {
    * The kind of device that produced input last (input.lastDevice): choose keyboard or gamepad button prompts with it.
    * @since 0.1.6
    */
-  export type InputDevice = "keyboard" | "mouse" | "gamepad" | "touch";
+  export type InputDevice = "keyboard" | "mouse" | "gamepad" | "touch" | "xr";
 
   /**
    * Plain JSON data (objects, arrays, numbers, strings, booleans, null).
@@ -568,6 +568,46 @@ declare module "factoria" {
     onTriggerEnter?(other: Entity): void;
     onTriggerExit?(other: Entity): void;
     /**
+     * A free hand begins or ends to point at or touch this entity (XRGrabbable), or this hand what it would take.
+     * @since 0.82.0
+     */
+    onHover?(by: Entity | null, on: boolean): void;
+    /**
+     * A hand takes this entity (other: the hand), or this hand takes something.
+     * @since 0.82.0
+     */
+    onGrab?(other: Entity | null): void;
+    /**
+     * A hand lets this entity go, or this hand lets something go.
+     * @since 0.82.0
+     */
+    onRelease?(other: Entity | null): void;
+    /**
+     * A thing goes into a socket; on both entities.
+     * @since 0.82.0
+     */
+    onSocket?(other: Entity | null): void;
+    /**
+     * A thing leaves a socket; on both entities.
+     * @since 0.82.0
+     */
+    onUnsocket?(other: Entity | null): void;
+    /**
+     * This XRMechanism's value changed.
+     * @since 0.82.0
+     */
+    onValue?(by: Entity | null, value: number): void;
+    /**
+     * This XRMechanism button went down or came up.
+     * @since 0.82.0
+     */
+    onPress?(by: Entity | null, pressed: boolean): void;
+    /**
+     * This XRLocomotion player was teleported to point (its feet, world metres).
+     * @since 0.82.0
+     */
+    onTeleport?(by: null, point: [number, number, number]): void;
+    /**
      * Any world.emit event.
      */
     onEvent?(name: string, data: any, source: Entity | null): void;
@@ -922,10 +962,20 @@ declare module "factoria" {
      */
     rumble(pad: number, low: number, high: number, seconds: number): void;
     /**
-     * Stops the rumble of gamepad pad (0..3) now; without an argument, of every pad. Does nothing for a pad that is not rumbling. A pad outside 0..3 throws.
+     * Vibrates the headset's controller of one hand: amplitude 0..1 (a value outside is clamped, 0 stops it), for seconds above 0 and up to 10, at frequency Hz (0 or left out: the controller's own; most ignore it or round it). A new call on the same hand replaces the one playing. The engine stops it when the game pauses itself, changes scene or quits, and while the headset's session has no focus nothing vibrates. Without a headset, and with a tracked bare hand, it does nothing; a headless run or test records the request (game.haptics()). Example: input.rumble("right", 0.6, 0.05) when the trigger clicks.
+     * @since 0.30.0
+     */
+    rumble(hand: "left" | "right", amplitude: number, seconds: number, frequency?: number): void;
+    /**
+     * Stops the rumble of gamepad pad (0..3) now; without an argument, of every pad and both hands. Does nothing for one that is not rumbling. A pad outside 0..3 throws.
      * @since 0.30.0
      */
     stopRumble(pad?: number): void;
+    /**
+     * Stops the vibration of the headset's controller of one hand now. Does nothing when it is not vibrating.
+     * @since 0.30.0
+     */
+    stopRumble(hand: "left" | "right"): void;
     /**
      * One pulse of the vibration motor of a phone, seconds above 0 and up to 5 (default 0.1): 0.02 to 0.05 is a tap, 0.2 a buzz. iOS cannot pick a length: a short pulse is a haptic tap, a long one the system vibration; iPads have no motor. Android needs the VIBRATE permission, which the FactorIA Android template declares. A no-op on desktop; a headless run or test records the pulse (game.vibrations()). Throws for anything but a number in range.
      * @since 0.2.0
@@ -3368,7 +3418,419 @@ declare module "factoria" {
     toJSON(): number;
   }
 
+  /**
+   * @since 0.82.0
+   */
+  export interface XrRoomPiece {
+    /**
+     * The same while the device follows the same thing.
+     * @since 0.82.0
+     */
+    readonly id: string;
+    /**
+     * What it is.
+     * @since 0.82.0
+     */
+    readonly label: "unknown" | "floor" | "ceiling" | "wall" | "table" | "seat" | "bed" | "storage" | "door" | "window" | "screen" | "lamp" | "plant" | "art" | "mesh";
+    /**
+     * The middle of its surface in the world, metres.
+     * @since 0.82.0
+     */
+    readonly position: { x: number; y: number; z: number };
+    /**
+     * Degrees. The piece's local +Y is the normal of its surface.
+     * @since 0.82.0
+     */
+    readonly rotation: { x: number; y: number; z: number };
+    /**
+     * Metres: x width and z depth of the surface, y how far the thing goes below it (0: not known).
+     * @since 0.82.0
+     */
+    readonly size: { x: number; y: number; z: number };
+    /**
+     * The entity RealRoom made for it, or null.
+     * @since 0.82.0
+     */
+    readonly entity: Entity | null;
+  }
+
+  /**
+   * @since 0.82.0
+   */
+  export interface XrAnchor {
+    /**
+     * The name the game gave it.
+     * @since 0.82.0
+     */
+    readonly name: string;
+    /**
+     * Where it stands: "tracked" the headset sees where it is, "lost" it does not for now (the pose stays the last one).
+     * @since 0.82.0
+     */
+    readonly state: "pending" | "tracked" | "lost" | "notFound" | "failed";
+    /**
+     * In the world, metres.
+     * @since 0.82.0
+     */
+    readonly position: { x: number; y: number; z: number };
+    /**
+     * In the world, degrees.
+     * @since 0.82.0
+     */
+    readonly rotation: { x: number; y: number; z: number };
+    /**
+     * The headset keeps it for later runs.
+     * @since 0.82.0
+     */
+    readonly saved: boolean;
+    /**
+     * Why it failed, or null.
+     * @since 0.82.0
+     */
+    readonly error: string | null;
+    /**
+     * The first entity whose RealAnchor names it, or null.
+     * @since 0.82.0
+     */
+    readonly entity: Entity | null;
+  }
+
+  /**
+   * @since 0.82.0
+   */
+  export interface XrAnchorsAPI {
+    /**
+     * Keeps a place of the real room under a name (1 to 64 bytes), given in the world; an anchor of that name moves there. anchorFound or anchorFailed follows, also when it was there already (with 64 anchors a new name fails). It takes factoria.json "xr": {"anchors": true} and a headset session (xr.simulate {} in a test). docs/XR_MIXED_REALITY.md, "Anchors". Example: game.xr.anchors.create("poster", { position: [0, 1.5, -2] });
+     * @since 0.82.0
+     */
+    create(name: string, pose: { position: Vec3Like; rotation?: Vec3Like }): void;
+    /**
+     * Keeps a tracked anchor for later runs: anchorSaved or anchorFailed follows.
+     * @since 0.82.0
+     */
+    save(name: string): void;
+    /**
+     * Asks for an anchor an earlier run saved; false when the save data holds none of that name. anchorFound or anchorNotFound follows.
+     * @since 0.82.0
+     */
+    load(name: string): boolean;
+    /**
+     * The headset and the save data forget it: anchorRemoved follows, also when there is no anchor of that name here. With no headset session it throws and nothing is forgotten.
+     * @since 0.82.0
+     */
+    remove(name: string): void;
+    /**
+     * The anchor as this step knows it, or null.
+     * @since 0.82.0
+     */
+    get(name: string): XrAnchor | null;
+    /**
+     * Every anchor of this session.
+     * @since 0.82.0
+     */
+    list(): XrAnchor[];
+    /**
+     * The names the save data holds.
+     * @since 0.82.0
+     */
+    saved(): string[];
+  }
+
+  /**
+   * @since 0.82.0
+   */
+  export interface XrPose {
+    /**
+     * Where it is in the world, metres: the tracked place below the scene's XROrigin, as the last fixed step knows it.
+     * @since 0.82.0
+     */
+    readonly position: { x: number; y: number; z: number };
+    /**
+     * How it is turned in the world, degrees, like Transform.rotation.
+     * @since 0.82.0
+     */
+    readonly rotation: { x: number; y: number; z: number };
+    /**
+     * The unit vector it points along (-Z of the pose): the ray of an aim or a gaze.
+     * @since 0.82.0
+     */
+    readonly forward: { x: number; y: number; z: number };
+    /**
+     * False while the headset is guessing (a hand behind the back): good to draw, not to judge a hit by.
+     * @since 0.82.0
+     */
+    readonly tracked: boolean;
+    /**
+     * Metres per second in the world (all 0 when the runtime does not say): what a thrown object gets.
+     * @since 0.82.0
+     */
+    readonly velocity: { x: number; y: number; z: number };
+    /**
+     * Degrees per second around the world's axes, like RigidBody3D.angularVelocity.
+     * @since 0.82.0
+     */
+    readonly angularVelocity: { x: number; y: number; z: number };
+  }
+
+  /**
+   * @since 0.82.0
+   */
+  export interface XrHand {
+    /**
+     * What gives this hand its controls now: a controller, the tracked bare hand, or nothing (no controller in it, asleep, or the session has no focus).
+     * @since 0.82.0
+     */
+    readonly source: "none" | "controller" | "hand";
+    /**
+     * Where the hand holds: the pose of an object in the fist. null while unknown.
+     * @since 0.82.0
+     */
+    readonly grip: XrPose | null;
+    /**
+     * Where the hand points: a ray from position along forward. null while unknown.
+     * @since 0.82.0
+     */
+    readonly aim: XrPose | null;
+    /**
+     * The palm: the tracked joint, or the grip with a controller.
+     * @since 0.82.0
+     */
+    readonly palm: XrPose | null;
+    /**
+     * The point that presses a button in the air: the tip of the index finger, or the aim with a controller.
+     * @since 0.82.0
+     */
+    readonly poke: XrPose | null;
+    /**
+     * 0..1. A bare hand's pinch (unless factoria.json xr.handsAsControllers is false).
+     * @since 0.82.0
+     */
+    readonly trigger: number;
+    /**
+     * 0..1, how hard the grip button or the bare hand's fist is closed.
+     * @since 0.82.0
+     */
+    readonly gripValue: number;
+    /**
+     * The thumbstick, -1..1, +y away from the player.
+     * @since 0.82.0
+     */
+    readonly stick: { x: number; y: number };
+    /**
+     * The trackpad, -1..1, +y away from the player.
+     * @since 0.82.0
+     */
+    readonly pad: { x: number; y: number };
+    /**
+     * The buttons held or touched: "primary" (A or X), "secondary" (B or Y), "menu", "stickClick", "triggerTouch", "stickTouch", "padClick", "padTouch", "primaryTouch", "secondaryTouch", "thumbrestTouch". Actions bound to XR... names (input.pressed) are the usual way to read them.
+     * @since 0.82.0
+     */
+    readonly buttons: string[];
+    /**
+     * 0..1, how near the thumb tip is to the index and middle tips of a bare hand; with a controller, index is the trigger.
+     * @since 0.82.0
+     */
+    readonly pinch: { index: number; middle: number };
+    /**
+     * 0..1, how closed a bare hand is; with a controller, the grip.
+     * @since 0.82.0
+     */
+    readonly grab: number;
+  }
+
+  /**
+   * @since 0.82.0
+   */
+  export interface XrComfort {
+    /**
+     * Stick movement (XRLocomotion.move).
+     * @since 0.82.0
+     */
+    move: "none" | "smooth";
+    /**
+     * What forward is for the stick.
+     * @since 0.82.0
+     */
+    direction: "head" | "hand";
+    /**
+     * The stick that moves.
+     * @since 0.82.0
+     */
+    moveHand: "left" | "right";
+    /**
+     * Meters a second.
+     * @since 0.82.0
+     */
+    speed: number;
+    /**
+     * Whether the stick teleports.
+     * @since 0.82.0
+     */
+    teleport: boolean;
+    /**
+     * The stick that teleports.
+     * @since 0.82.0
+     */
+    teleportHand: "left" | "right";
+    /**
+     * How the stick turns.
+     * @since 0.82.0
+     */
+    turn: "none" | "snap" | "smooth";
+    /**
+     * The stick that turns.
+     * @since 0.82.0
+     */
+    turnHand: "left" | "right";
+    /**
+     * Degrees of one snap turn.
+     * @since 0.82.0
+     */
+    snapAngle: number;
+    /**
+     * Degrees a second of smooth turning.
+     * @since 0.82.0
+     */
+    turnSpeed: number;
+    /**
+     * What happens when the head leans into a wall.
+     * @since 0.82.0
+     */
+    wall: "push" | "fade";
+    /**
+     * 0 none .. 1: how much the view closes while moved.
+     * @since 0.82.0
+     */
+    vignette: number;
+  }
+
+  /**
+   * @since 0.82.0
+   */
+  export interface XrAPI {
+    /**
+     * The headset's session as this step knows it; "off" without a headset. game.on("xrState") says when it changes.
+     * @since 0.82.0
+     */
+    readonly state: "off" | "waiting" | "visible" | "focused" | "stopping" | "lost" | "error";
+    /**
+     * The pieces of the player's real room (floor, walls, a table) as this step knows them, or null when nothing is known of it (no headset, one that does not know the room, or the first frames: calling this, a room* listener or a RealRoom asks the headset, and the player, for it). Place things on them after game.on("roomAdded") or at the start of a scene. docs/XR_MIXED_REALITY.md, "The room". Example: const table = game.xr.room()?.find((p) => p.label === "table");
+     * @since 0.82.0
+     */
+    room(): XrRoomPiece[] | null;
+    /**
+     * Places of the real room the headset keeps track of, by name (docs/XR_MIXED_REALITY.md, "Anchors").
+     * @since 0.82.0
+     */
+    readonly anchors: XrAnchorsAPI;
+    /**
+     * What the player answered about the room or the anchors; "notAsked" until the game uses it. game.on("xrPermission") says each change. docs/XR_MIXED_REALITY.md, "Permissions". Example: if (game.xr.permission("room") === "refused") playWithoutTheRoom();
+     * @since 0.82.0
+     */
+    permission(feature: "room" | "anchors"): "notAsked" | "asking" | "granted" | "refused" | "unavailable";
+    /**
+     * The player's head; null without a headset.
+     * @since 0.82.0
+     */
+    readonly head: XrPose | null;
+    /**
+     * Where the eyes look (factoria.json xr.eyeGaze, on a headset that follows them), from the eyes along forward; null otherwise. It is personal data: recordings do not keep it, so a game whose rules depend on it does not replay.
+     * @since 0.82.0
+     */
+    readonly gaze: XrPose | null;
+    /**
+     * The 26 joints of a hand: "palm", "wrist", "thumbMetacarpal" ... "littleTip".
+     * @since 0.82.0
+     */
+    readonly jointNames: string[];
+    /**
+     * One hand of this step, a fresh object. Example: const right = game.xr.hand("right"); if (right.aim) world.raycast(right.aim.position, right.aim.forward, 5);
+     * @since 0.82.0
+     */
+    hand(side: "left" | "right"): XrHand;
+    /**
+     * One joint of a tracked bare hand, in the world; null with a controller or no hand.
+     * @since 0.82.0
+     */
+    joint(side: "left" | "right", name: string): { position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number }; radius: number } | null;
+    /**
+     * The entity with XRLocomotion (the player's XROrigin), or null.
+     * @since 0.82.0
+     */
+    readonly player: Entity | null;
+    /**
+     * The entity whose XRGrabber is that hand, or null.
+     * @since 0.82.0
+     */
+    grabber(side: "left" | "right"): Entity | null;
+    /**
+     * What that hand holds (XRGrabber.held), or null. Example: const tool = game.xr.holding("right");
+     * @since 0.82.0
+     */
+    holding(side: "left" | "right"): Entity | null;
+    /**
+     * Puts an entity with XRGrabbable in that hand at the next step, from any distance.
+     * @since 0.82.0
+     */
+    grab(side: "left" | "right", entity: Entity | string): void;
+    /**
+     * Makes that hand let go at the next step, with the velocity it has.
+     * @since 0.82.0
+     */
+    release(side: "left" | "right"): void;
+    /**
+     * Moves the player at the next step so that the feet are at `position`, facing `yaw` degrees if given, with the fade of XRLocomotion. Example: game.xr.teleport([4, 0, -2], 90);
+     * @since 0.82.0
+     */
+    teleport(position: Vec3Like, yaw?: number): void;
+    /**
+     * Turns the player about the head at the next step; positive is to the left.
+     * @since 0.82.0
+     */
+    turn(degrees: number): void;
+    /**
+     * Moves the player by `delta` at the next step, stopped by walls when the player has a CharacterController.
+     * @since 0.82.0
+     */
+    move(delta: Vec3Like): void;
+    /**
+     * At the next step turns and moves the origin so that the head is over it, facing its forward.
+     * @since 0.82.0
+     */
+    recenter(): void;
+    /**
+     * Sets XROrigin.heightOffset so that the eyes are now `eyeHeight` meters (1.6) above the origin: for seated play, or a height that reads wrong. False without a head pose.
+     * @since 0.82.0
+     */
+    calibrate(eyeHeight?: number): boolean;
+    /**
+     * The movement and comfort options in use, for an options menu; null without XRLocomotion.
+     * @since 0.82.0
+     */
+    readonly comfort: XrComfort | null;
+    /**
+     * Applies options to the player and saves them in the player's storage. Example: game.xr.setComfort({ turn: "smooth", vignette: 0.3 });
+     * @since 0.82.0
+     */
+    setComfort(options: Partial<XrComfort>): void;
+    /**
+     * Applies the options setComfort saved, e.g. in the onStart of a behaviour of the player; false when there are none.
+     * @since 0.82.0
+     */
+    restoreComfort(): boolean;
+    /**
+     * input.rumble(side, amplitude, seconds, frequency): vibrates that hand's controller.
+     * @since 0.82.0
+     */
+    haptic(side: "left" | "right", amplitude: number, seconds: number, frequency?: number): void;
+  }
+
   export interface GameAPI {
+    /**
+     * The headset: its state, the head, the hands and the gaze, and the controllers' vibration (docs/XR.md, "Controllers and hands"). Simulation reads it from the step's input, so a replay says the same with no headset.
+     * @since 0.82.0
+     */
+    readonly xr: XrAPI;
     /**
      * Ends the game: the analytics events that wait are sent first (up to 3 seconds for the request), then the window closes (desktop) or the activity finishes (Android: the system destroys it and the process ends). Does not raise game.on("quit"). In a test it only sets game.quitRequested. Example: if (input.pressed("quit")) game.quit();
      */
@@ -3427,6 +3889,31 @@ declare module "factoria" {
      * @since 0.3.0
      */
     on(event: "gamepadConnected" | "gamepadDisconnected", fn: (pad: { readonly slot: number; readonly id: string; readonly name: string; readonly type: GamepadType }) => void): () => void;
+    /**
+     * Listens to the headset changing state (docs/XR.md): "focused" the game is on the display and has the input, "visible" it is on the display under a system menu, "waiting" the headset shows nothing of it (taken off, asleep), "lost" the runtime or the headset went away, "off" no session (closed is true when the player ended it from the headset's menu). With factoria.json "xr": {"pauseUnfocused": true} (the default) the game clock already stands still while the state is not "focused". Listeners end with the scene, like world.on. Example: game.on("xrState", (e) => { if (e.state === "off" && e.closed) game.quit(); });
+     * @since 0.3.0
+     */
+    on(event: "xrState", fn: (event: { readonly state: "off" | "waiting" | "visible" | "focused" | "stopping" | "lost" | "error"; readonly previous: string; readonly closed: boolean }) => void): () => void;
+    /**
+     * Listens for the player recentring the headset (from its menu, or xr.recenter): what was in front of them is now what they look at, so re-place a menu panel that followed the old centre. Returns a function that stops listening. Example: game.on("xrRecentred", () => placeMenu());
+     * @since 0.3.0
+     */
+    on(event: "xrRecentred", fn: () => void): () => void;
+    /**
+     * Listens for a piece of the player's real room being found, changing or going away. entity is the one RealRoom made for it (null without a RealRoom, and in roomRemoved). A scene that starts when the room is already known gets no roomAdded: read game.xr.room() too. Listeners end with the scene, like world.on. Example: game.on("roomAdded", (piece) => { if (piece.label === "table" && piece.entity) spawnOn(piece.entity); });
+     * @since 0.3.0
+     */
+    on(event: "roomAdded" | "roomChanged" | "roomRemoved", fn: (piece: { readonly id: string; readonly label: string; readonly entity: Entity | null }) => void): () => void;
+    /**
+     * Listens for what happens to an anchor of game.xr.anchors: found or seen again, lost, saved, not found when loading, failed (error says why) or removed. Listeners end with the scene, like world.on. Example: game.on("anchorFound", (a) => game.xr.anchors.save(a.name));
+     * @since 0.3.0
+     */
+    on(event: "anchorFound" | "anchorLost" | "anchorSaved" | "anchorNotFound" | "anchorFailed" | "anchorRemoved", fn: (anchor: { readonly name: string; readonly entity: Entity | null; readonly error: string | null }) => void): () => void;
+    /**
+     * Listens for the player's answer about the room or the anchors (docs/XR_MIXED_REALITY.md, "Permissions"). Refused or unavailable, the feature is off and nothing else happens. Example: game.on("xrPermission", (p) => { if (p.state === "refused") playWithoutTheRoom(); });
+     * @since 0.3.0
+     */
+    on(event: "xrPermission", fn: (event: { readonly feature: "room" | "anchors"; readonly state: "asking" | "granted" | "refused" | "unavailable" }) => void): () => void;
     /**
      * Listens for the game having been taken back (game.restore, game.rewind, play.restore): the handler runs at the next frame, in the game as it was then, with the step it came back to (and the snapshot's name). Returns a function that stops listening. Example: game.on("restored", (e) => console.log("back at step", e.step));
      * @since 0.3.0
@@ -4410,6 +4897,11 @@ declare module "factoria" {
      */
     call(name: string, args?: Json): any;
     commands(): CommandInfoJS[];
+    /**
+     * Says how far a long tool is, in a short sentence ("120 of 400 scenes"). `factoria call` prints it to stderr, MCP sends it to a client that asked for progress, and the editor lists the last ones with the tool's result. With nobody listening it does nothing.
+     * @since 0.84.0
+     */
+    progress(message: string): void;
   }
 
   /**
@@ -6970,7 +7462,7 @@ declare module "factoria" {
      * Turns the lobby into a game (owner only): this engine hosts, through a relay or on address and port (advertise is what the members join), and every member joins. A start that fails ends the session it opened.
      * @since 0.81.0
      */
-    start(options?: { relay?: string; token?: string; code?: string; port?: number; address?: string; advertise?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number }): Promise<object>;
+    start(options?: { relay?: string; token?: string; code?: string; port?: number; address?: string; advertise?: string; radius?: number; grabReach?: number; rigMaxSpeed?: number; rigMaxReach?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number }): Promise<object>;
     /**
      * The lobby this game is in, at once.
      * @since 0.81.0
@@ -7029,7 +7521,7 @@ declare module "factoria" {
      * Makes this game the server, like the command net.host (same options). address "*" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network. mode "rollback" or "lockstep" makes every machine run the whole game and only the inputs travel (docs/MULTIPLAYER.md, "Games that run the same on every machine"). migration ("known" or "full"; default network.migration of factoria.json) lets a player take this server's place when it leaves (netHost).
      * @since 0.81.0
      */
-    host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: "replicate" | "rollback" | "lockstep"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: "stop" | "continue"; spectatorDelay?: number; dropSeconds?: number; migration?: "off" | "known" | "full" }): { role: "server"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } };
+    host(options?: { port?: number; address?: string; radius?: number; grabReach?: number; rigMaxSpeed?: number; rigMaxReach?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: "replicate" | "rollback" | "lockstep"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: "stop" | "continue"; spectatorDelay?: number; dropSeconds?: number; migration?: "off" | "known" | "full" }): { role: "server"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } };
     /**
      * Games of this project on the local network, listed after `seconds` (1.5) while the game runs; `address` joins with net.join. Not in a web build; phones need network.lan in factoria.json.
      * @since 0.81.0
@@ -14744,6 +15236,11 @@ declare module "factoria" {
      */
     placeholder: string;
     /**
+     * Layout of the virtual keyboard for this field: "" (the game's language), "numeric", "email", a language ("fr") or a file of the project, keyboards/<name>.json (docs/UI_WORLD.md, "Virtual keyboard").
+     * @since 0.82.0
+     */
+    keyboard: string;
+    /**
      * Longest text, in characters (code points). 0 = unlimited.
      * @since 0.1.6
      */
@@ -16019,13 +16516,13 @@ declare module "factoria" {
     get colorGradingLift(): Color;
     set colorGradingLift(value: ColorLike);
     /**
-     * Only used when colorGradingEnabled. Midtones per channel (rgb, 0.1..10; alpha ignored). [1, 1, 1] = unchanged; above 1 lightens that channel's midtones (black and white stay).
+     * Only used when colorGradingEnabled. Midtones per channel (rgb, 0.1..10; alpha ignored). [1, 1, 1] = unchanged; above 1 lightens that channel's midtones (black and white stay). Read as written, never as 0..255.
      * @since 0.31.0
      */
     get colorGradingGamma(): Color;
     set colorGradingGamma(value: ColorLike);
     /**
-     * Only used when colorGradingEnabled. Multiplies the highlights per channel (rgb, 0..8; alpha ignored). [1, 1, 1] = unchanged.
+     * Only used when colorGradingEnabled. Multiplies the highlights per channel (rgb, 0..8; alpha ignored). [1, 1, 1] = unchanged. Read as written, never as 0..255: [1.05, 1, 0.94] warms the light parts.
      * @since 0.31.0
      */
     get colorGradingGain(): Color;
@@ -16538,7 +17035,7 @@ declare module "factoria" {
      */
     radialBlurSamples: number;
     /**
-     * Your own full-screen passes, drawn by kind "post" materials (docs/shaders/SHADERS_POST.md). An array (at most 8) of {material, materialParams, enabled, position, name}: `material` is the project path of a post *.material.json; `materialParams` overrides its params by name (`material.info` lists them); `enabled` (default true) false keeps the entry in the list but draws nothing; `position` (default "before:tonemap") puts the pass before or after a built-in effect. Scene-linear colour, before the tonemap: "after:ssao", "after:fog", "before:ssr", "after:ssr", "before:sunShafts", "after:sunShafts", "before:depthOfField", "after:motionBlur", "before:bloom", "after:bloom" or "before:" exposure, radialBlur, lensDistortion, chromaticAberration, tonemap (the last ones are the same place). Display-referred (the picture the tonemap made, sRGB-encoded, 0..1; HDR output above 1): "after:tonemap", "before:colorGrading", "after:colorGrading", "before:vignette", "after:vignette", "before:sharpen", "after:sharpen", "before:outline", "after:outline", "before:posterize", "after:posterize", "before:filmGrain", "after:filmGrain" or "before:colorFilter". Entries at the same position run in array order, and each reads the picture the one before wrote. A pass whose material is missing, broken or not a post material is skipped (the log says why once, and `render.stats.materialFallbacks` counts it). A volume adds its entries to the camera's when its weight times its influence is at least 0.5 (at most 32 entries together; the rest are dropped and the log says so once). Edit it with postprocess.set (the whole array) or the editor's Post-processing panel. Returns a plain-object COPY; assign a new value to write.
+     * Your own full-screen passes, drawn by kind "post" materials (docs/shaders/SHADERS_POST.md). An array (at most 8) of {material, materialParams, enabled, position, name}: `material` is the project path of a post *.material.json; `materialParams` overrides its params by name (`material.info` lists them); `enabled` (default true) false keeps the entry in the list but draws nothing; `position` (default "before:tonemap") puts the pass before or after a built-in effect. Scene-linear colour, before the tonemap: "after:ssao", "after:fog", "before:ssr", "after:ssr", "before:sunShafts", "after:sunShafts", "before:depthOfField", "after:motionBlur", "before:bloom", "after:bloom" or "before:" exposure, radialBlur, lensDistortion, chromaticAberration, tonemap (the last ones are the same place). Display-referred (the picture the tonemap made, sRGB-encoded, 0..1; HDR output above 1): "after:tonemap", "before:colorGrading", "after:colorGrading", "before:vignette", "after:vignette", "before:sharpen", "after:sharpen", "before:outline", "after:outline", "before:posterize", "after:posterize", "before:filmGrain", "after:filmGrain" or "before:colorFilter". Entries at the same position run in array order, and each reads the picture the one before wrote. A pass whose material is missing, broken or not a post material is skipped (the log says why once, and `render.stats.materialFallbacks` counts it). A volume adds its entries to the camera's when its weight times its influence is at least 0.5 (at most 32 entries together; the rest are dropped and the log says so once). Edit it with postprocess.set (the whole array) or the editor's Post-processing section. Returns a plain-object COPY; assign a new value to write.
      * @since 0.32.0
      */
     customPasses: any;
@@ -19383,6 +19880,936 @@ declare module "factoria" {
     precision: any;
   }
   /**
+   * An on-screen keyboard that types into a TextField: the keys are built below this entity, which is a WorldCanvas or a Panel. The engine also opens one by itself when a TextField takes the focus and there is no physical keyboard (factoria.json "ui": {"virtualKeyboard"}). docs/UI_WORLD.md.
+   * 
+   * Category: UI
+   * @since 0.82.0
+   */
+  export interface VirtualKeyboardComponent {
+    /**
+     * Id of the TextField it types into. Empty = the field that has, or last had, the focus.
+     * @since 0.82.0
+     */
+    target: string;
+    /**
+     * Key layout: en, es, fr, de, pt, it, email, numeric or a file keyboards/<name>.json of the project. Empty = the field's TextField.keyboard, else the one of the language.
+     * @since 0.82.0
+     */
+    layout: string;
+    /**
+     * Runtime: 0 = off, 1 = capital for the next letter, 2 = caps lock.
+     * @since 0.82.0
+     */
+    shift: number;
+    /**
+     * Runtime: the digits and symbols are showing.
+     * @since 0.82.0
+     */
+    symbols: boolean;
+    /**
+     * Runtime: the key whose accented letters are showing.
+     * @since 0.82.0
+     */
+    accents: string;
+    /**
+     * Runtime: the engine opened it, and takes it away when its field goes or the player is done.
+     * @since 0.82.0
+     */
+    automatic: boolean;
+  }
+  /**
+   * A rectangle in the world that shows the UI widgets below this entity (Panel, Button, Slider, ...): a menu on a wall, a watch, a computer screen. Its children are laid out in its pixels as screen UI is in the screen's (position, anchor, Panel layout). Pointed at with the mouse, a controller's ray or a finger. docs/UI_WORLD.md.
+   * 
+   * Category: UI
+   * @since 0.82.0
+   */
+  export interface WorldCanvasComponent {
+    /**
+     * Width and height of the rectangle in metres (times Transform.scale).
+     * @since 0.82.0
+     */
+    get size(): Vec2;
+    set size(value: Vec2Like);
+    /**
+     * UI pixels in one metre; 1000 makes a pixel a millimetre, so a 24 px label is 24 mm tall. Each side of the picture is at most 4096 pixels.
+     * @since 0.82.0
+     */
+    pixelsPerMetre: number;
+    /**
+     * Radius in metres of the vertical cylinder the rectangle is bent on, its ends towards the front (where the viewer is). 0 = flat.
+     * @since 0.82.0
+     */
+    curve: number;
+    /**
+     * True = seen from behind too (mirrored back so it reads). Only the front is pointed at and pressed.
+     * @since 0.82.0
+     */
+    doubleSided: boolean;
+    /**
+     * True = drawn over the scene, never hidden by it (a marker, a wrist menu); `lit` is then ignored.
+     * @since 0.82.0
+     */
+    onTop: boolean;
+    /**
+     * True = the scene's lights shade it like a poster; false = it shows its own colours, like a display.
+     * @since 0.82.0
+     */
+    lit: boolean;
+    /**
+     * False = a display only: the mouse, rays and fingers go through it.
+     * @since 0.82.0
+     */
+    interactable: boolean;
+    /**
+     * Metres a finger tip has to get past the surface to press. A finger that comes from behind never presses.
+     * @since 0.82.0
+     */
+    pokeDepth: number;
+    /**
+     * Metres in front of the surface the finger tip has to come back to for the press to end.
+     * @since 0.82.0
+     */
+    pokeRelease: number;
+  }
+  /**
+   * Where the player of a headset stands: the entity's place is the headset's tracking origin, and its Transform (and its parents') moves, turns and scales the player (the same number in x, y, z: 10 makes a giant, whose eyes are also ten times as far apart). Put the Camera on a child entity: while a headset or xr.simulate is on, the engine writes the head's pose into that child's Transform every simulation step, so scripts, sounds and physics queries read it there; move the player by moving this entity, never the camera. Without a headset nothing is written and the camera is an ordinary camera. docs/XR.md.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XROriginComponent {
+    /**
+     * The entity (below this one, with a Camera) that is the player's head. Empty = the first active Camera below.
+     * @since 0.82.0
+     */
+    get camera(): Entity | null;
+    set camera(value: EntityLike);
+    /**
+     * Where the origin is wanted: floor (on the floor under the player), stage (the middle of the room the player marked, on its floor), local (at the height of the head when the session started: a seated game, so place this entity where the head should be). A runtime that lacks it gives the nearest one (xr.info). Read when a session starts.
+     * @since 0.82.0
+     */
+    space: "floor" | "stage" | "local";
+    /**
+     * Metres added to the head's height when the runtime has no floor (space floor or stage), so a standing game still stands.
+     * @since 0.82.0
+     */
+    heightWithoutFloor: number;
+    /**
+     * Metres added to the height of the head and hands: seated play of a standing game, or a calibration (game.xr.calibrate).
+     * @since 0.82.0
+     */
+    heightOffset: number;
+    /**
+     * Near clip of the two eyes, metres (times the origin's scale), when a headset's views need another than the head camera's; 0 = the camera's.
+     * @since 0.82.0
+     */
+    nearClip: number;
+    /**
+     * Far clip of the two eyes, metres (times the origin's scale); 0 = the camera's.
+     * @since 0.82.0
+     */
+    farClip: number;
+    /**
+     * Metres in front of the origin of a flat panel that shows the screen-space UI to both eyes: 1.2 times as wide as it is far, at heightWithoutFloor (at the origin's height with space local), fixed to the origin and not to the head. 0 = the eyes get no screen-space UI (the window still shows it).
+     * @since 0.82.0
+     */
+    uiDistance: number;
+    /**
+     * How the uiDistance panel reaches the headset: auto = as a layer of the runtime's own (a quad), which the headset samples once instead of twice, where the session takes the engine's images and the items can be drawn on their own (no multiply blend or 2D effect among them); off = drawn into the two eyes. xr.info uiLayer says which way it went and why.
+     * @since 0.82.0
+     */
+    uiLayer: "auto" | "off";
+    /**
+     * Also draw on the eyes the effects they leave out by default because the two pictures would not agree: depth of field, motion blur, film grain, vignette, chromatic aberration, lens distortion, radial blur and sun shafts.
+     * @since 0.82.0
+     */
+    screenEffects: boolean;
+    /**
+     * What is behind the things of the scene for the player of a headset: scene (the sky or the camera's clearColor) or passthrough (the real world: no sky is drawn). A headset that cannot see through, and a game without a headset, draw the scene (xr.info says which). docs/XR_MIXED_REALITY.md.
+     * @since 0.82.0
+     */
+    background: "scene" | "passthrough";
+    /**
+     * In mixed reality (background "passthrough"), real things nearer than a virtual one hide it, where the headset or browser measures how far they are (factoria.json "xr": {"depth": true}; xr.simulate "depth"). Elsewhere only the RealSurfaces of the scene hide things, the RealRoom's among them.
+     * @since 0.82.0
+     */
+    realOcclusion: boolean;
+    /**
+     * With realOcclusion, the player's own hands hide virtual things too. false cuts them out of the measured depth, for a game that draws hands or tools in their place. Not every device can (xr.info environmentDepth.handsCanBeLeftOut): there the hands go on hiding.
+     * @since 0.82.0
+     */
+    realOcclusionHands: boolean;
+    /**
+     * In mixed reality, light the scene as the room is lit where the headset or browser estimates it: its ambient colour becomes SceneSettings.ambientLight and its main direction, colour and strength the scene's directional light. Drawing only: nothing of the scene changes, and its own light is back when the estimate is lost. A browser gives one with factoria.json "xr": {"light": true}; xr.simulate "light" gives one anywhere.
+     * @since 0.82.0
+     */
+    lightEstimation: boolean;
+  }
+  /**
+   * Keeps this entity at a hand (or the gaze) of the headset's player: give it to a child of the XROrigin and put a controller model, a tool or a pointer on it. Every simulation step the engine writes the tracked pose into its Transform (position and rotation, never scale), so scripts and physics read it there; drawing uses the newest pose of the frame. Without a headset nothing is written. -Z of an aim pose is the ray. docs/XR.md, "Controllers and hands".
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XRTrackedComponent {
+    /**
+     * What to follow: the left or right hand (its controller, or the hand itself with hand tracking), or where the eyes look (factoria.json "xr": {"eyeGaze": true}).
+     * @since 0.82.0
+     */
+    track: "leftHand" | "rightHand" | "gaze";
+    /**
+     * Which point of the hand: grip (where the hand holds: a tool, a controller model), aim (the pointer ray), palm (the middle of the palm; grip with a controller), poke (the tip of the index finger; the aim pose with a controller). Ignored for gaze.
+     * @since 0.82.0
+     */
+    pose: "grip" | "aim" | "palm" | "poke";
+    /**
+     * While the pose is not known (controller asleep, hand out of sight): hold (it stays where it was) or hide (inactive until it is back; the engine only switches on what it switched off itself, so an entity the game made inactive stays so).
+     * @since 0.82.0
+     */
+    whenLost: "hold" | "hide";
+  }
+  /**
+   * Shows a hand of the headset's player: give it to a child of the XROrigin, one for each hand. With an Animator whose model is a skinned hand, its bones follow the 26 tracked joints (told apart by their names, or by `bones`); the model keeps its own size. Without an Animator the engine draws a hand of capsules it builds itself, in the entity's MeshRenderer (added if missing; give it one to choose colour and material). The entity is moved to the wrist every simulation step, and drawn at the newest pose of the frame. docs/XR.md, "Controllers and hands".
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XRHandComponent {
+    /**
+     * Which hand this is.
+     * @since 0.82.0
+     */
+    hand: "left" | "right";
+    /**
+     * While the hand is not known: hide (inactive until it is back; an entity the game made inactive stays so) or hold (it stays where it was).
+     * @since 0.82.0
+     */
+    whenLost: "hold" | "hide";
+    /**
+     * Also show a hand while a controller is held: around the grip, closing with the trigger and the grip. Off: only a hand the headset itself sees (a game that draws its own controller models).
+     * @since 0.82.0
+     */
+    controllers: boolean;
+    /**
+     * For a model whose bone names the engine does not know: an object from joint name (palm, wrist, thumbMetacarpal, thumbProximal, thumbDistal, thumbTip, and Metacarpal, Proximal, Intermediate, Distal, Tip of index, middle, ring, little) to the name of the model's bone. Only the ones that differ. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.82.0
+     */
+    bones: any;
+  }
+  /**
+   * Shows the real world where this entity's mesh is, for a headset that can see through (or xr.simulate): the mesh of its MeshRenderer is used as a shape only, its material is not seen. What is in front of it is drawn as usual and what is behind it is hidden, so it is a window out of a virtual room (show hole), or stands for a real table that hides what goes under it. show shadows lets the real floor through and darkens it where the scene's directional light is blocked. While nothing can see through, the mesh draws as usual. Set MeshRenderer.castShadows false on a surface that stands for a real one. docs/XR_MIXED_REALITY.md.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface RealSurfaceComponent {
+    /**
+     * hole: the real world, as it is. shadows: the real world, darkened where virtual things cast a shadow on this surface (needs a directional light with castShadows).
+     * @since 0.82.0
+     */
+    show: "hole" | "shadows";
+    /**
+     * show shadows: how dark a full shadow makes the real world, 0 (nothing) to 1 (black).
+     * @since 0.82.0
+     */
+    shadowStrength: number;
+    /**
+     * Drawn only while the XROrigin's background is the real world (passthrough) and something can see through; at any other time the mesh is not drawn at all. The surfaces of a RealRoom have it on.
+     * @since 0.82.0
+     */
+    onlyInPassthrough: boolean;
+  }
+  /**
+   * On the XROrigin: makes an entity under the origin for every piece of the player's real room (floor, walls, table, ...; a headset that knows the room, or xr.simulate {room}), moves it when the device corrects itself and destroys it when the piece is gone. Scripts hear roomAdded, roomChanged and roomRemoved. The entities are not saved with the scene. docs/XR_MIXED_REALITY.md, "The room".
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface RealRoomComponent {
+    /**
+     * false: no entities of the room (those there are destroyed).
+     * @since 0.82.0
+     */
+    enabled: boolean;
+    /**
+     * The prefab to make for a piece, by its label: {"table": "prefabs/table.prefab.json", "*": "..."}. Labels: unknown, floor, ceiling, wall, table, seat, bed, storage, door, window, screen, lamp, plant, art, mesh; "*" is every label not named. A label with no prefab gets the engine's entity (colliders, occluders below). The prefab's root takes the piece's position and rotation; it can read the size in its RealPiece. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.82.0
+     */
+    prefabs: any;
+    /**
+     * The engine's entities have a static Collider3D.
+     * @since 0.82.0
+     */
+    colliders: boolean;
+    /**
+     * The engine's entities hide what is behind them when the background is the real world (a RealSurface: the floor, tables and seats also take shadows).
+     * @since 0.82.0
+     */
+    occluders: boolean;
+    /**
+     * Keeps a NavMesh3D under the origin that covers the room, baked from the static colliders.
+     * @since 0.82.0
+     */
+    navigation: boolean;
+  }
+  /**
+   * Written by the engine on the entity of one piece of the player's room (RealRoom): read it, do not set it.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface RealPieceComponent {
+    /**
+     * The piece's id: the same while the device follows the same thing. Read-only.
+     * @since 0.82.0
+     */
+    readonly piece: string;
+    /**
+     * What it is: floor, wall, table, ... (RealRoom.prefabs lists them). Read-only.
+     * @since 0.82.0
+     */
+    readonly label: string;
+    /**
+     * Metres: x width and z depth of the surface, y how far the thing goes below it (0: not known). Read-only.
+     * @since 0.82.0
+     */
+    readonly size: Vec3;
+    /**
+     * The outline of the surface, [[x, z], ...] in the entity's local space; empty for a scanned mesh. Read-only. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.82.0
+     */
+    readonly polygon: any;
+    /**
+     * Grows each time the device changes the piece. Read-only.
+     * @since 0.82.0
+     */
+    readonly version: number;
+    /**
+     * What RealRoom asked for when the entity was made: the prefab's path, or "default" followed by +colliders and +occluders. Read-only.
+     * @since 0.82.0
+     */
+    readonly made: string;
+  }
+  /**
+   * Puts the entity where an anchor is (game.xr.anchors.create or load): it takes the anchor's position and rotation while the headset tracks it, so it stays on the same spot of the real room when the headset corrects itself, and keeps its last pose while it does not. docs/XR_MIXED_REALITY.md, "Anchors".
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface RealAnchorComponent {
+    /**
+     * The anchor's name, as given to game.xr.anchors.
+     * @since 0.82.0
+     */
+    anchor: string;
+    /**
+     * Written by the engine: none (no anchor of that name), pending, tracked, lost, notFound or failed. Read-only.
+     * @since 0.82.0
+     */
+    readonly state: string;
+  }
+  /**
+   * Lets this entity grab XRGrabbable and XRMechanism things: on a hand of the headset (an XRTracked or XRHand child of the XROrigin) or, in a flat game, on a camera or player with a mouse or forward ray. docs/XR_INTERACTION.md.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XRGrabberComponent {
+    /**
+     * False = it grabs nothing and lets go of what it holds.
+     * @since 0.82.0
+     */
+    enabled: boolean;
+    /**
+     * The headset hand that drives it. auto = the hand of the XRTracked or XRHand on this entity or above it; none = no headset hand (the entity's own pose and `action` or the left mouse button).
+     * @since 0.82.0
+     */
+    hand: "auto" | "left" | "right" | "none";
+    /**
+     * Input action that grabs (input.actions). Empty = the controller's grip button, or a pinch or fist of a bare hand; without a headset hand, the left mouse button.
+     * @since 0.82.0
+     */
+    action: string;
+    /**
+     * Where the far ray goes: the hand's aim, the mouse through the camera, or this entity's forward (-Z). auto = aim with a headset hand, else mouse.
+     * @since 0.82.0
+     */
+    pointer: "auto" | "aim" | "mouse" | "forward";
+    /**
+     * True = one press takes and the next lets go (nothing has to be held down). False = holds while down.
+     * @since 0.82.0
+     */
+    toggle: boolean;
+    /**
+     * Reach of a near grab around the hand, metres.
+     * @since 0.82.0
+     */
+    radius: number;
+    /**
+     * Length of the far ray, metres. 0 = near grabs only.
+     * @since 0.82.0
+     */
+    distance: number;
+    /**
+     * Half angle of the far ray's cone, degrees: how exactly one must point.
+     * @since 0.82.0
+     */
+    angle: number;
+    /**
+     * What a far grab does: pull the thing to the hand, or hold it where it is and move it from there.
+     * @since 0.82.0
+     */
+    farGrab: "pull" | "hold";
+    /**
+     * Force of the hand on a body it holds, newtons (never more than 8 g of acceleration): a heavy body lags, one too heavy is not lifted and barely changes its motion when thrown.
+     * @since 0.82.0
+     */
+    strength: number;
+    /**
+     * Torque of the hand on a body it holds, newton metres.
+     * @since 0.82.0
+     */
+    torque: number;
+    /**
+     * Speed of a throw, times the hand's speed. 0 = drops.
+     * @since 0.82.0
+     */
+    throwScale: number;
+    /**
+     * A held body that stays this far from where it should be (stuck behind a wall) is let go, metres. 0 = never.
+     * @since 0.82.0
+     */
+    breakDistance: number;
+    /**
+     * Strength of the buzz on grab and hover (0 = none).
+     * @since 0.82.0
+     */
+    haptics: number;
+    /**
+     * The thing it holds now (empty = nothing). Set `give` or `drop` to change it. Read-only.
+     * @since 0.82.0
+     */
+    readonly held: Entity | null;
+    /**
+     * Where the held thing is in the hand's frame, metres. Read-only.
+     * @since 0.82.0
+     */
+    readonly heldPosition: Vec3;
+    /**
+     * How the held thing is turned in the hand's frame, degrees. Read-only.
+     * @since 0.82.0
+     */
+    readonly heldRotation: Vec3;
+    /**
+     * Working numbers of the hold, kept for snapshots and saves. Read-only. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since 0.82.0
+     */
+    readonly memory: Float32Array;
+    /**
+     * A thing just let go that still overlaps the player's body: the two pass through each other until they part. Read-only.
+     * @since 0.82.0
+     */
+    readonly released: Entity | null;
+    /**
+     * Write an entity here to put it in this grabber at the next step.
+     * @since 0.82.0
+     */
+    get give(): Entity | null;
+    set give(value: EntityLike);
+    /**
+     * Write true to let go at the next step (no throw).
+     * @since 0.82.0
+     */
+    drop: boolean;
+    /**
+     * What a grab now would take. Read-only.
+     * @since 0.82.0
+     */
+    readonly hovered: Entity | null;
+  }
+  /**
+   * A thing that XRGrabber hands can take. With a dynamic RigidBody3D it is pulled by a limited force, stops at walls and is thrown on release; without one it follows the hand exactly. docs/XR_INTERACTION.md.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XRGrabbableComponent {
+    /**
+     * False = it cannot be taken.
+     * @since 0.82.0
+     */
+    enabled: boolean;
+    /**
+     * auto = physics with a dynamic body, else kinematic. climb = it does not move: holding it moves the player (a hold on a wall, a ladder rung).
+     * @since 0.82.0
+     */
+    mode: "auto" | "physics" | "kinematic" | "climb";
+    /**
+     * Can be taken by hand (within the grabber's radius).
+     * @since 0.82.0
+     */
+    nearGrab: boolean;
+    /**
+     * Can be taken with the far ray.
+     * @since 0.82.0
+     */
+    farGrab: boolean;
+    /**
+     * True = it sits in the hand at the attach point below (a tool, a weapon); false = as it was taken.
+     * @since 0.82.0
+     */
+    attach: boolean;
+    /**
+     * The point of this thing that goes to the hand, in its own space (right hand, and the left one unless leftAttach).
+     * @since 0.82.0
+     */
+    get attachPosition(): Vec3;
+    set attachPosition(value: Vec3Like);
+    /**
+     * How the hand is turned at that point, in this thing's space, degrees.
+     * @since 0.82.0
+     */
+    get attachRotation(): Vec3;
+    set attachRotation(value: Vec3Like);
+    /**
+     * True = the left hand uses the two fields below; false = the right hand's, mirrored in X.
+     * @since 0.82.0
+     */
+    leftAttach: boolean;
+    /**
+     * attachPosition for the left hand.
+     * @since 0.82.0
+     */
+    get leftAttachPosition(): Vec3;
+    set leftAttachPosition(value: Vec3Like);
+    /**
+     * attachRotation for the left hand.
+     * @since 0.82.0
+     */
+    get leftAttachRotation(): Vec3;
+    set leftAttachRotation(value: Vec3Like);
+    /**
+     * What a second hand does: takes it over, steers it (rifle, bat, wheel: the first hand holds, the line between the hands turns it), scales it by the distance of the hands, or nothing.
+     * @since 0.82.0
+     */
+    secondHand: "handOver" | "steer" | "scale" | "none";
+    /**
+     * Smallest scale two hands can give, times the scale it had before they first scaled it.
+     * @since 0.82.0
+     */
+    minScale: number;
+    /**
+     * Largest scale two hands can give, times the scale it had before they first scaled it.
+     * @since 0.82.0
+     */
+    maxScale: number;
+    /**
+     * Speed of a throw of this thing, times the grabber's.
+     * @since 0.82.0
+     */
+    throwScale: number;
+    /**
+     * Draw it lighter while a hand could take it.
+     * @since 0.82.0
+     */
+    highlight: boolean;
+    /**
+     * Transform.scale.x before two hands first scaled it, which minScale and maxScale are times (0 = never). Read-only.
+     * @since 0.82.0
+     */
+    readonly originalScale: number;
+  }
+  /**
+   * A place that takes a thing: a holster, a slot, a lock for a key. An XRGrabbable that is let go (or flies) into it and matches is moved into place and stays until a hand takes it. docs/XR_INTERACTION.md.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XRSocketComponent {
+    /**
+     * False = takes nothing and lets go of what it has.
+     * @since 0.82.0
+     */
+    enabled: boolean;
+    /**
+     * How close the thing's origin has to come, metres.
+     * @since 0.82.0
+     */
+    radius: number;
+    /**
+     * Takes only things with one of these tags, e.g. ["ammo"]. [] = any; not a list = none. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.82.0
+     */
+    tags: any;
+    /**
+     * Takes only things whose Collider3D.layer is this number. -1 = any.
+     * @since 0.82.0
+     */
+    layer: number;
+    /**
+     * Takes only this thing (the one key of this lock). Empty = any.
+     * @since 0.82.0
+     */
+    get only(): Entity | null;
+    set only(value: EntityLike);
+    /**
+     * Seconds it takes to move the thing into place.
+     * @since 0.82.0
+     */
+    snapTime: number;
+    /**
+     * True = what is in it cannot be taken out.
+     * @since 0.82.0
+     */
+    locked: boolean;
+    /**
+     * Entity switched on while a hand holds a thing that would go in (a ghost of it), else off.
+     * @since 0.82.0
+     */
+    get preview(): Entity | null;
+    set preview(value: EntityLike);
+    /**
+     * The thing in it now; saved with the scene and save games.
+     * @since 0.82.0
+     */
+    get holds(): Entity | null;
+    set holds(value: EntityLike);
+    /**
+     * 0..1: how far the thing has moved into place. Read-only.
+     * @since 0.82.0
+     */
+    readonly progress: number;
+    /**
+     * Where the thing entered, for the move into place. Read-only.
+     * @since 0.82.0
+     */
+    readonly fromPosition: Vec3;
+    /**
+     * How it was turned when it entered, degrees. Read-only.
+     * @since 0.82.0
+     */
+    readonly fromRotation: Vec3;
+    /**
+     * The thing fromPosition was taken from: a `holds` written by a script moves in from where it is. Read-only.
+     * @since 0.82.0
+     */
+    readonly captured: Entity | null;
+    /**
+     * A thing just taken out that still overlaps what carries the socket: they pass through each other until they part. Read-only.
+     * @since 0.82.0
+     */
+    readonly released: Entity | null;
+  }
+  /**
+   * A lever, wheel, slider, door, push button or dial that hands move within real limits: put it on a body with a Joint3D (hinge for lever, wheel, door and dial; slider for slider and button). It gives `value` 0..1 and `step`, and a script that writes `value` moves it. docs/XR_INTERACTION.md.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XRMechanismComponent {
+    /**
+     * False = hands and `value` do not move it.
+     * @since 0.82.0
+     */
+    enabled: boolean;
+    /**
+     * What it is. button = pressed by a finger (or a use ray), not grabbed, and springs back; dial = settles on a step when let go.
+     * @since 0.82.0
+     */
+    kind: "lever" | "wheel" | "slider" | "door" | "button" | "dial";
+    /**
+     * 0 at the joint's lowerLimit, 1 at its upperLimit (without limits: turns for a hinge, metres for a slider). Write it to move the mechanism there; -1 before the first step = it starts where the joint is.
+     * @since 0.82.0
+     */
+    value: number;
+    /**
+     * Number of positions (2 or more) for `step`; 0 = continuous.
+     * @since 0.82.0
+     */
+    steps: number;
+    /**
+     * True = goes back to `rest` when nothing holds it (a button does).
+     * @since 0.82.0
+     */
+    returns: boolean;
+    /**
+     * The value it returns to.
+     * @since 0.82.0
+     */
+    rest: number;
+    /**
+     * Force (N m for a hinge, N for a slider) that keeps it where it was left, so it does not drift or shake; of a button or with returns, the spring's.
+     * @since 0.82.0
+     */
+    friction: number;
+    /**
+     * Force with which a hand or a written value moves it.
+     * @since 0.82.0
+     */
+    strength: number;
+    /**
+     * How fast a written value or the spring moves it, value per second.
+     * @since 0.82.0
+     */
+    speed: number;
+    /**
+     * value at which `pressed` becomes true.
+     * @since 0.82.0
+     */
+    pressAt: number;
+    /**
+     * value at which `pressed` becomes false again (below pressAt; above it, it counts as pressAt).
+     * @since 0.82.0
+     */
+    releaseAt: number;
+    /**
+     * A buzz in the hand every this much value, when steps is 0 (0 = none).
+     * @since 0.82.0
+     */
+    tick: number;
+    /**
+     * Strength of those buzzes (0 = none).
+     * @since 0.82.0
+     */
+    haptics: number;
+    /**
+     * The step it is at (0..steps-1). Read-only.
+     * @since 0.82.0
+     */
+    readonly step: number;
+    /**
+     * True between pressAt and releaseAt, with hysteresis. Read-only.
+     * @since 0.82.0
+     */
+    readonly pressed: boolean;
+    /**
+     * The value the engine last wrote. Read-only.
+     * @since 0.82.0
+     */
+    readonly shown: number;
+    /**
+     * Where a written value drives it. Read-only.
+     * @since 0.82.0
+     */
+    readonly target: number;
+    /**
+     * True while a written value is moving it. Read-only.
+     * @since 0.82.0
+     */
+    readonly driving: boolean;
+    /**
+     * The engine drives the joint's motor. Read-only.
+     * @since 0.82.0
+     */
+    readonly motorOn: boolean;
+  }
+  /**
+   * Moving the player, on the XROrigin entity: teleport, smooth movement, snap or smooth turn, climbing and the comfort vignette. With a CharacterController3D on the same entity the player collides: the capsule follows the head. The defaults are the comfortable ones. docs/XR_INTERACTION.md.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XRLocomotionComponent {
+    /**
+     * False = nothing moves the origin.
+     * @since 0.82.0
+     */
+    enabled: boolean;
+    /**
+     * Smooth movement with the stick of moveHand. none = off (the comfortable choice).
+     * @since 0.82.0
+     */
+    move: "none" | "smooth";
+    /**
+     * Forward is where this points.
+     * @since 0.82.0
+     */
+    direction: "head" | "hand";
+    /**
+     * Whose stick moves.
+     * @since 0.82.0
+     */
+    moveHand: "left" | "right";
+    /**
+     * Metres per second of smooth movement.
+     * @since 0.82.0
+     */
+    speed: number;
+    /**
+     * Teleport: push the stick of teleportHand forward to aim an arc, let go to move there.
+     * @since 0.82.0
+     */
+    teleport: boolean;
+    /**
+     * Whose stick teleports.
+     * @since 0.82.0
+     */
+    teleportHand: "left" | "right";
+    /**
+     * Launch speed of the arc, m/s: how far it reaches.
+     * @since 0.82.0
+     */
+    arcSpeed: number;
+    /**
+     * Steepest ground one can land on, degrees.
+     * @since 0.82.0
+     */
+    maxSlope: number;
+    /**
+     * Land only on colliders of these layers (a bit mask, like Collider3D.mask). -1 = any.
+     * @since 0.82.0
+     */
+    teleportMask: number;
+    /**
+     * Land only on entities with one of these tags. [] = any; not a list = nowhere. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.82.0
+     */
+    teleportTags: any;
+    /**
+     * Land only where the navigation mesh has a path to.
+     * @since 0.82.0
+     */
+    navMesh: boolean;
+    /**
+     * Seconds of fade from black after a teleport (0 = none).
+     * @since 0.82.0
+     */
+    fade: number;
+    /**
+     * Entity shown at the aimed landing place, turned as one will face.
+     * @since 0.82.0
+     */
+    get marker(): Entity | null;
+    set marker(value: EntityLike);
+    /**
+     * Turning about the head with the stick of turnHand: in steps (comfortable) or smoothly.
+     * @since 0.82.0
+     */
+    turn: "none" | "snap" | "smooth";
+    /**
+     * Whose stick turns.
+     * @since 0.82.0
+     */
+    turnHand: "left" | "right";
+    /**
+     * Degrees of one snap turn.
+     * @since 0.82.0
+     */
+    snapAngle: number;
+    /**
+     * Degrees per second of a smooth turn.
+     * @since 0.82.0
+     */
+    turnSpeed: number;
+    /**
+     * Head leaning into a wall (needs a CharacterController3D): push the player back, or fade to black.
+     * @since 0.82.0
+     */
+    wall: "push" | "fade";
+    /**
+     * Allows climbing XRGrabbable things of mode climb.
+     * @since 0.82.0
+     */
+    climb: boolean;
+    /**
+     * Strength of the vignette that closes while the stick or a climb moves or turns the player (0 = off).
+     * @since 0.82.0
+     */
+    vignette: number;
+    /**
+     * Write true to teleport to teleportTo now.
+     * @since 0.82.0
+     */
+    teleportRequest: boolean;
+    /**
+     * Where the player's feet go, world metres.
+     * @since 0.82.0
+     */
+    get teleportTo(): Vec3;
+    set teleportTo(value: Vec3Like);
+    /**
+     * Yaw the player faces after it, degrees (teleportTurn).
+     * @since 0.82.0
+     */
+    teleportYaw: number;
+    /**
+     * Also turn the player to teleportYaw.
+     * @since 0.82.0
+     */
+    teleportTurn: boolean;
+    /**
+     * Write degrees to turn the player about the head (+ = left).
+     * @since 0.82.0
+     */
+    turnBy: number;
+    /**
+     * Write metres to move the player (with collisions) at the next step.
+     * @since 0.82.0
+     */
+    get moveBy(): Vec3;
+    set moveBy(value: Vec3Like);
+    /**
+     * Write true: the head comes back over the origin's place, facing the origin's forward.
+     * @since 0.82.0
+     */
+    recentre: boolean;
+    /**
+     * A teleport arc is out. Read-only.
+     * @since 0.82.0
+     */
+    readonly aiming: boolean;
+    /**
+     * The arc ends where one can land. Read-only.
+     * @since 0.82.0
+     */
+    readonly aimValid: boolean;
+    /**
+     * Where the arc ends. Read-only.
+     * @since 0.82.0
+     */
+    readonly aimPoint: Vec3;
+    /**
+     * The yaw one will face. Read-only.
+     * @since 0.82.0
+     */
+    readonly aimYaw: number;
+    /**
+     * A snap turn was made and the stick is still pushed. Read-only.
+     * @since 0.82.0
+     */
+    readonly turnLatched: boolean;
+    /**
+     * Speed of the fall, m/s. Read-only.
+     * @since 0.82.0
+     */
+    readonly fallSpeed: number;
+    /**
+     * The head is past a wall the body cannot cross. Read-only.
+     * @since 0.82.0
+     */
+    readonly blocked: boolean;
+    /**
+     * The vignette drawn now, 0..1. Read-only.
+     * @since 0.82.0
+     */
+    readonly vignetteNow: number;
+    /**
+     * The camera faded to black while blocked. Read-only.
+     * @since 0.82.0
+     */
+    readonly darkened: Entity | null;
+    /**
+     * The grabber that climbs now. Read-only.
+     * @since 0.82.0
+     */
+    readonly climbing: Entity | null;
+    /**
+     * The missing navigation mesh was reported. Read-only.
+     * @since 0.82.0
+     */
+    readonly navWarned: boolean;
+  }
+  /**
    * The clock of the game day and the sun and moon it drives (docs/OUTDOORS.md). Every step the engine advances `time` with the game clock, turns it into the direction of the sun and the moon (from `latitude`, `dayOfYear` and `north`), aims the entities `sun` and `moon` (their Transform rotation) and sets their Light colour and intensity, and sets SceneSettings.ambientLight (also the base light of lit 2D visuals), fogColor, skyStars, skyMoonDirection, skyMoonPhase and tint2D (the colour of every 2D visual); a `cycle` document (*.daycycle.json) replaces the built-in day with curves over the 24 hours and names events. It sends the game events timeOfDay.hour, timeOfDay.sunrise and timeOfDay.sunset (data {hour}) and the cycle's own, so scripts can open the shops at nine. A world has ONE TimeOfDay: the first active one drives and a second one is ignored with a warning. The values it writes are the base the author chose adopted again whenever a script or the editor changes them, so edit the sun Light or the ambient light as you always did. The same time at the same steps gives the same sky on every platform.
    * 
    * Category: Scene
@@ -19698,7 +21125,7 @@ declare module "factoria" {
      */
     skyMaterial: string;
     /**
-     * Values for the params and textures of skyMaterial, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"horizonGlow": [1, 0.4, 0.1, 1], "stars": "textures/stars.png"}. Unnamed params keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings panel shows one control per param of the material. Returns a plain-object COPY; assign a new value to write.
+     * Values for the params and textures of skyMaterial, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"horizonGlow": [1, 0.4, 0.1, 1], "stars": "textures/stars.png"}. Unnamed params keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings show one control per param of the material. Returns a plain-object COPY; assign a new value to write.
      * @since 0.32.0
      */
     skyMaterialParams: any;
@@ -20076,6 +21503,20 @@ declare module "factoria" {
     Rotor: RotorComponent;
     Aircraft: AircraftComponent;
     Networked: NetworkedComponent;
+    VirtualKeyboard: VirtualKeyboardComponent;
+    WorldCanvas: WorldCanvasComponent;
+    XROrigin: XROriginComponent;
+    XRTracked: XRTrackedComponent;
+    XRHand: XRHandComponent;
+    RealSurface: RealSurfaceComponent;
+    RealRoom: RealRoomComponent;
+    RealPiece: RealPieceComponent;
+    RealAnchor: RealAnchorComponent;
+    XRGrabber: XRGrabberComponent;
+    XRGrabbable: XRGrabbableComponent;
+    XRSocket: XRSocketComponent;
+    XRMechanism: XRMechanismComponent;
+    XRLocomotion: XRLocomotionComponent;
     TimeOfDay: TimeOfDayComponent;
     Weather: WeatherComponent;
     SceneSettings: SceneSettingsComponent;
@@ -20150,7 +21591,7 @@ declare module "factoria" {
     UiMotion: { appear?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; appearDuration?: number; appearDelay?: number; appearEasing?: string; appearAmount?: number; leave?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; leaveDuration?: number; leaveDelay?: number; leaveEasing?: string; leaveAmount?: number; hover?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; hoverDuration?: number; hoverDelay?: number; hoverEasing?: string; hoverAmount?: number; press?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; pressDuration?: number; pressDelay?: number; pressEasing?: string; pressAmount?: number; focus?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; focusDuration?: number; focusDelay?: number; focusEasing?: string; focusAmount?: number; disabled?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; disabledDuration?: number; disabledDelay?: number; disabledEasing?: string; disabledAmount?: number; valueChanged?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; valueChangedDuration?: number; valueChangedDelay?: number; valueChangedEasing?: string; valueChangedAmount?: number; stagger?: number; onLeave?: "hide" | "destroy" | "none"; leaving?: boolean };
     UiMeter: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; value?: number; min?: number; max?: number; fillColor?: ColorLike; trailColor?: ColorLike; gainColor?: ColorLike; trailDelay?: number; trailSpeed?: number; direction?: "leftToRight" | "rightToLeft" | "bottomToTop" | "topToBottom"; segments?: number; segmentColor?: ColorLike; padding?: number };
     NumberCounter: { value?: number; duration?: number; easing?: string; decimals?: number; prefix?: string; suffix?: string; thousandsSeparator?: boolean };
-    TextField: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; font?: string; key?: string; keyArgs?: any; fontSize?: number; maxTextScale?: number; textColor?: ColorLike; accentColor?: ColorLike; interactable?: boolean; autoFocus?: boolean; text?: string; placeholder?: string; maxLength?: number; password?: boolean; caretIndex?: number; selectionStart?: number; selectionEnd?: number };
+    TextField: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; font?: string; key?: string; keyArgs?: any; fontSize?: number; maxTextScale?: number; textColor?: ColorLike; accentColor?: ColorLike; interactable?: boolean; autoFocus?: boolean; text?: string; placeholder?: string; keyboard?: string; maxLength?: number; password?: boolean; caretIndex?: number; selectionStart?: number; selectionEnd?: number };
     ScrollList: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; spacing?: number; padding?: readonly number[] | { x: number; y: number; z: number; w: number }; scroll?: number; scrollSpeed?: number; fill?: boolean; shrink?: boolean };
     TouchStick: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; stick?: "left" | "right"; knobColor?: ColorLike; touchOnly?: boolean };
     TouchButton: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; button?: "A" | "B" | "X" | "Y" | "Start" | "Back" | "Guide" | "DpadLeft" | "DpadRight" | "DpadUp" | "DpadDown" | "LeftShoulder" | "RightShoulder" | "LeftThumb" | "RightThumb"; text?: string; key?: string; keyArgs?: any; font?: string; fontSize?: number; autoShrink?: boolean; minFontSize?: number; maxTextScale?: number; markup?: boolean; bold?: boolean; textColor?: ColorLike; touchOnly?: boolean };
@@ -20196,6 +21637,20 @@ declare module "factoria" {
     Rotor: { role?: "main" | "tail"; radius?: number; maxThrust?: number; spin?: "ccw" | "cw"; torqueRatio?: number; cyclicAngle?: number; hubMoment?: number; damping?: number; spoolTime?: number; inflowSpeed?: number; groundEffect?: number; visual?: EntityLike };
     Aircraft: { pitch?: number; roll?: number; flaps?: number; climb?: number; engine?: boolean; arcade?: boolean; aimYaw?: number; aimPitch?: number; inputActions?: any; aid?: number; coordination?: number; stallGuard?: number; maxBank?: number; maxClimbAngle?: number; maxTilt?: number; climbRate?: number; yawRate?: number; cruiseSpeed?: number; dragArea?: number; airDensity?: number; scaleHeight?: number };
     Networked: { fields?: any; rate?: number; priority?: number; owner?: number; relevance?: "distance" | "team" | "always" | "owner"; distance?: number; team?: number; interpolate?: boolean; onOwnerLeft?: "keep" | "despawn"; predict?: boolean; rewindHits?: boolean; precision?: any };
+    VirtualKeyboard: { target?: string; layout?: string; shift?: number; symbols?: boolean; accents?: string; automatic?: boolean };
+    WorldCanvas: { size?: Vec2Like; pixelsPerMetre?: number; curve?: number; doubleSided?: boolean; onTop?: boolean; lit?: boolean; interactable?: boolean; pokeDepth?: number; pokeRelease?: number };
+    XROrigin: { camera?: EntityLike; space?: "floor" | "stage" | "local"; heightWithoutFloor?: number; heightOffset?: number; nearClip?: number; farClip?: number; uiDistance?: number; uiLayer?: "auto" | "off"; screenEffects?: boolean; background?: "scene" | "passthrough"; realOcclusion?: boolean; realOcclusionHands?: boolean; lightEstimation?: boolean };
+    XRTracked: { track?: "leftHand" | "rightHand" | "gaze"; pose?: "grip" | "aim" | "palm" | "poke"; whenLost?: "hold" | "hide" };
+    XRHand: { hand?: "left" | "right"; whenLost?: "hold" | "hide"; controllers?: boolean; bones?: any };
+    RealSurface: { show?: "hole" | "shadows"; shadowStrength?: number; onlyInPassthrough?: boolean };
+    RealRoom: { enabled?: boolean; prefabs?: any; colliders?: boolean; occluders?: boolean; navigation?: boolean };
+    RealPiece: { };
+    RealAnchor: { anchor?: string };
+    XRGrabber: { enabled?: boolean; hand?: "auto" | "left" | "right" | "none"; action?: string; pointer?: "auto" | "aim" | "mouse" | "forward"; toggle?: boolean; radius?: number; distance?: number; angle?: number; farGrab?: "pull" | "hold"; strength?: number; torque?: number; throwScale?: number; breakDistance?: number; haptics?: number; give?: EntityLike; drop?: boolean };
+    XRGrabbable: { enabled?: boolean; mode?: "auto" | "physics" | "kinematic" | "climb"; nearGrab?: boolean; farGrab?: boolean; attach?: boolean; attachPosition?: Vec3Like; attachRotation?: Vec3Like; leftAttach?: boolean; leftAttachPosition?: Vec3Like; leftAttachRotation?: Vec3Like; secondHand?: "handOver" | "steer" | "scale" | "none"; minScale?: number; maxScale?: number; throwScale?: number; highlight?: boolean };
+    XRSocket: { enabled?: boolean; radius?: number; tags?: any; layer?: number; only?: EntityLike; snapTime?: number; locked?: boolean; preview?: EntityLike; holds?: EntityLike };
+    XRMechanism: { enabled?: boolean; kind?: "lever" | "wheel" | "slider" | "door" | "button" | "dial"; value?: number; steps?: number; returns?: boolean; rest?: number; friction?: number; strength?: number; speed?: number; pressAt?: number; releaseAt?: number; tick?: number; haptics?: number };
+    XRLocomotion: { enabled?: boolean; move?: "none" | "smooth"; direction?: "head" | "hand"; moveHand?: "left" | "right"; speed?: number; teleport?: boolean; teleportHand?: "left" | "right"; arcSpeed?: number; maxSlope?: number; teleportMask?: number; teleportTags?: any; navMesh?: boolean; fade?: number; marker?: EntityLike; turn?: "none" | "snap" | "smooth"; turnHand?: "left" | "right"; snapAngle?: number; turnSpeed?: number; wall?: "push" | "fade"; climb?: boolean; vignette?: number; teleportRequest?: boolean; teleportTo?: Vec3Like; teleportYaw?: number; teleportTurn?: boolean; turnBy?: number; moveBy?: Vec3Like; recentre?: boolean };
     TimeOfDay: { time?: number; dayLength?: number; latitude?: number; dayOfYear?: number; north?: number; sun?: EntityLike; moon?: EntityLike; tint2D?: boolean; cycle?: string; outdoorBase?: any };
     Weather: { enabled?: boolean; state?: string; transition?: number; mode?: "manual" | "schedule" | "seeded"; schedule?: any; seed?: number; pool?: any; minDuration?: number; maxDuration?: number; dayLength?: number; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; ambience?: boolean; ambienceVolume?: number; ambienceBus?: string; ambienceClips?: any; thunder?: any; precipitationParticles?: boolean; precipitationLooks?: any; wetnessRise?: number; wetnessFall?: number; snowRise?: number; snowFall?: number; puddleRise?: number; puddleFall?: number; sun?: EntityLike; moon?: EntityLike; weatherState?: any; outdoorBase?: any };
     SceneSettings: { ambientLight?: ColorLike; tint2D?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; ragdollBudget?: number; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; skyMoonDirection?: Vec3Like; skyMoonPhase?: number; skyStars?: number; skyMoonSize?: number; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; wind?: Vec3Like; windGust?: number; windGustFrequency?: number; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean; skidMarkPoints?: number };
@@ -20843,6 +22298,11 @@ declare module "factoria:test" {
      */
     rumbles(): { pad: number; low: number; high: number; seconds: number }[];
     /**
+     * The requests input.rumble("left" | "right", ...) and input.stopRumble() made of the headset's controllers since the test started, oldest first (at most 256): the hand, the amplitude clamped to 0..1, seconds (0 for a stop) and the frequency (0: the controller's own).
+     * @since 0.82.0
+     */
+    haptics(): { hand: "left" | "right"; amplitude: number; seconds: number; frequency: number }[];
+    /**
      * What the motors of pad (default 0) do now: the strengths and the seconds left (game.step runs it down with the frames' own duration, not scaled by time.scale). All 0 for a pad that is not connected and once the rumble ended by itself, was stopped, or was cut by the game pausing, a scene change or the window losing focus.
      * @since 0.30.0
      */
@@ -21079,4 +22539,1060 @@ declare module "factoria:test" {
 declare module "*.json" {
   const data: any;
   export default data;
+}
+
+// --- Windows of the project: tools/windows/<id>.js (factoria docs project-windows) ---
+// Written from the toolkit's own table of kinds and properties. Use it in a window's file with
+//   /** @type {import("factoria:window").Window} */
+//   const panel = { view: (ctx) => ({ kind: "column", id: "root", children: [] }) };
+//   export default panel;
+declare module "factoria:window" {
+  /** A text: one for everybody, or one by language ("en" is needed). */
+  export type Text = string | { en: string; es?: string; [language: string]: string | undefined };
+  /** A step of the spacing, in points. */
+  export type Space = 0 | 2 | 4 | 6 | 8 | 12 | 16 | 24;
+  /** A colour: "#RGB", "#RGBA", "#RRGGBB", "#RRGGBBAA", or what an event of a colour field gave. */
+  export type Color = string | number[] | { [key: string]: any };
+  export interface Choice { id: string; name?: Text; icon?: IconName; tooltip?: Text; enabled?: boolean; reason?: Text }
+  export interface Option extends Choice { group?: Text }
+  export interface ListRow { id: string; name?: Text; icon?: IconName }
+  export interface Tab { id: string; name?: Text; icon?: IconName; tooltip?: Text; closable?: boolean; unsaved?: boolean }
+  export type MenuItem =
+    | "-"
+    | { id: string; label: Text; shortcut?: string; icon?: IconName; enabled?: boolean; reason?: Text; checked?: boolean; tooltip?: Text; items?: MenuItem[] };
+  export interface Series { name?: Text; values: number[] }
+  /** What happened to a node. */
+  export interface Event {
+    /** The id of the node. */
+    id: string;
+    /** The ids from the root: "root/form/apply". */
+    path: string;
+    event: "press" | "doubleClick" | "middle" | "context" | "dismiss" | "set" | "submit" | "choose" | "begin" | "change" | "commit" | "cancel" | "post";
+    /** What was typed or chosen; of a list given its "count", the row's number. */
+    value: any;
+  }
+  export interface Ctx<S = any> {
+    /** What the window keeps while it is open: a copy of `state`. */
+    state: S;
+    /** What the person typed or chose, by the widget's path and by its id. */
+    values: { [widget: string]: any };
+    /** Runs a command and returns its result; a refusal throws an Error with a `hint`. */
+    call(command: string, args?: { [key: string]: any }): any;
+    /**
+     * Sends the window an event once the tree of this one is shown: `on[id]` runs with `event.value`. For a job done in
+     * parts that shows how far it got. For open(ctx) and handlers; view(ctx) and rows may not.
+     */
+    post(id: string, value?: any): void;
+  }
+  export type Handler<S = any> = (event: Event, ctx: Ctx<S>) => void | Promise<void>;
+  /** A row of a list given its "count". */
+  export type Row = Text | number | { name?: Text; id?: string | number; icon?: IconName };
+  export type Capability = "read" | "state" | "writeProject" | "writeAnywhere" | "network" | "process" | "spend" | "publish";
+  export type IconName = "play" | "pause" | "stop" | "step" | "save" | "folder" | "folder-open" | "file" | "file-new" | "undo" | "redo" | "search" | "add" | "remove" | "close" | "delete" | "copy" | "duplicate" | "paste" | "cut" | "settings" | "refresh" | "check" | "warning" | "error" | "info" | "help" | "eye" | "eye-off" | "lock" | "unlock" | "chevron-right" | "chevron-down" | "chevron-up" | "chevron-left" | "image" | "sound" | "model" | "script" | "scene" | "camera" | "light" | "entity" | "move" | "rotate" | "scale" | "select" | "grid" | "screenshot" | "export" | "import" | "link" | "pin" | "more" | "menu" | "filter" | "console" | "assistant";
+  export interface CommonProps {
+    /** Width in logical units; the content's when not given. */
+    width?: number;
+    /** Height in logical units; the content's when not given. */
+    height?: number;
+    /** The smallest width; as small as the content allows. */
+    minWidth?: number;
+    /** The smallest height; as small as the content allows. */
+    minHeight?: number;
+    /** The largest width. */
+    maxWidth?: number;
+    /** The largest height. */
+    maxHeight?: number;
+    /** Its share of the free space along the row or column. Default 0. */
+    grow?: number;
+    /** Its share of the missing space, weighted by its size. Default 1. */
+    shrink?: number;
+    /** Where it stands across the row or column; auto is the parent's align. Default "auto". */
+    alignSelf?: "auto" | "start" | "center" | "end" | "stretch";
+    /** false shows it off and what is inside it. Default true. */
+    enabled?: boolean;
+    /** Why it is off: what its tooltip says. */
+    reason?: Text;
+    /** What its tooltip says. */
+    tooltip?: Text;
+    /** false leaves it out of the layout. Default true. */
+    shown?: boolean;
+    /** Marked as the chosen one. Default false. */
+    selected?: boolean;
+    /** What it and its children edit (an entity, a file): another one cancels what was being done. */
+    target?: string;
+  }
+  export interface RowProps extends CommonProps {
+    /** Space between the children. Default 0. */
+    gap?: Space;
+    /** Space inside the edges. Default 0. */
+    padding?: Space;
+    /** Space inside the left and right edges. Default 0. */
+    paddingX?: Space;
+    /** Space inside the top and bottom edges. Default 0. */
+    paddingY?: Space;
+    /** Where the children stand across. Default "stretch". */
+    align?: "start" | "center" | "end" | "stretch";
+    /** Where the children stand along, when none grows. Default "start". */
+    justify?: "start" | "center" | "end" | "spaceBetween";
+    /** Children that do not fit go to another line. Default false. */
+    wrap?: boolean;
+  }
+  /** Children side by side. */
+  export interface RowNode {
+    kind: "row";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: RowProps;
+    children?: Node[];
+  }
+  export interface ColumnProps extends CommonProps {
+    /** Space between the children. Default 0. */
+    gap?: Space;
+    /** Space inside the edges. Default 0. */
+    padding?: Space;
+    /** Space inside the left and right edges. Default 0. */
+    paddingX?: Space;
+    /** Space inside the top and bottom edges. Default 0. */
+    paddingY?: Space;
+    /** Where the children stand across. Default "stretch". */
+    align?: "start" | "center" | "end" | "stretch";
+    /** Where the children stand along, when none grows. Default "start". */
+    justify?: "start" | "center" | "end" | "spaceBetween";
+    /** Children that do not fit go to another line. Default false. */
+    wrap?: boolean;
+  }
+  /** Children one under the other. */
+  export interface ColumnNode {
+    kind: "column";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ColumnProps;
+    children?: Node[];
+  }
+  export interface ScrollProps extends CommonProps {
+    /** Space between the children. Default 0. */
+    gap?: Space;
+    /** Space inside the edges. Default 0. */
+    padding?: Space;
+    /** Space inside the left and right edges. Default 0. */
+    paddingX?: Space;
+    /** Space inside the top and bottom edges. Default 0. */
+    paddingY?: Space;
+    /** Where the children stand across. Default "stretch". */
+    align?: "start" | "center" | "end" | "stretch";
+    /** Where the children stand along, when none grows. Default "start". */
+    justify?: "start" | "center" | "end" | "spaceBetween";
+    /** Children that do not fit go to another line. Default false. */
+    wrap?: boolean;
+    /** The direction the content may be longer than the area. Default "y". */
+    axis?: "y" | "x" | "both";
+    /** How the children follow one another. Default "column". */
+    direction?: "column" | "row";
+  }
+  /** A column (or row) that scrolls when its content is longer than itself. */
+  export interface ScrollNode {
+    kind: "scroll";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ScrollProps;
+    children?: Node[];
+  }
+  export interface OverlayProps extends CommonProps {
+    /** Space between the children. Default 0. */
+    gap?: Space;
+    /** Space inside the edges. Default 0. */
+    padding?: Space;
+    /** Space inside the left and right edges. Default 0. */
+    paddingX?: Space;
+    /** Space inside the top and bottom edges. Default 0. */
+    paddingY?: Space;
+    /** Where the children stand across. Default "stretch". */
+    align?: "start" | "center" | "end" | "stretch";
+    /** Where the children stand along, when none grows. Default "start". */
+    justify?: "start" | "center" | "end" | "spaceBetween";
+    /** Children that do not fit go to another line. Default false. */
+    wrap?: boolean;
+    /** How the children follow one another. Default "column". */
+    direction?: "column" | "row";
+    /** The id of the node it stands next to, with or without the window's name; the parent when not given. */
+    anchor?: string;
+    /** Where it stands; it flips to the other side when there is more room there. Default "below". */
+    side?: "below" | "above" | "right" | "left" | "center";
+    /** Where it stands along that side. Default "start". */
+    anchorAlign?: "start" | "center" | "end";
+    /** The distance to the anchor. Default 0. */
+    offset?: Space;
+    /** At least as wide as the anchor. Default false. */
+    matchWidth?: boolean;
+  }
+  /** Drawn above everything, next to a node; it flips and slides to stay in the window. */
+  export interface OverlayNode {
+    kind: "overlay";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: OverlayProps;
+    children?: Node[];
+  }
+  export interface TextProps extends CommonProps {
+    /** What it says. */
+    text?: Text;
+    /** A step of the theme's font sizes. Default "body". */
+    font?: "small" | "body" | "strong" | "title" | "display";
+    /** Bold. Default false. */
+    bold?: boolean;
+    /** Figures of equal width. Default false. */
+    tabular?: boolean;
+    /** Several lines; else one line, cut with an ellipsis. Default false. */
+    wrap?: boolean;
+    /** What the ellipsis replaces when it does not fit. Default "end". */
+    elide?: "none" | "end" | "middle";
+    /** With wrap, the most lines; 0 is every line. Default 0. */
+    maxLines?: number;
+    /** Where the lines stand. Default "start". */
+    textAlign?: "start" | "center" | "end";
+  }
+  /** A text. */
+  export interface TextNode {
+    kind: "text";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: TextProps;
+  }
+  export interface SpacerProps extends Omit<CommonProps, "grow"> {
+    /** Its share of the free space. Default 1. */
+    grow?: number;
+  }
+  /** Takes free space. */
+  export interface SpacerNode {
+    kind: "spacer";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: SpacerProps;
+  }
+  export interface LabelProps extends CommonProps {
+    /** What it says. */
+    text?: Text;
+    /** A part of it can be selected and copied. Default false. */
+    selectable?: boolean;
+    /** Underlined, and it can be pressed. Default false. */
+    link?: boolean;
+    /** Several lines; else one, cut with an ellipsis. Default false. */
+    wrap?: boolean;
+    /** Secondary text. Default false. */
+    dim?: boolean;
+    /** A step of the theme's font sizes. Default "body". */
+    font?: "small" | "body" | "strong" | "title" | "display";
+    /** Bold. Default false. */
+    bold?: boolean;
+  }
+  /** A text; a long one is whole in its tooltip. */
+  export interface LabelNode {
+    kind: "label";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: LabelProps;
+  }
+  export interface HeadingProps extends CommonProps {
+    /** What it says. */
+    text?: Text;
+  }
+  /** The title of a part. */
+  export interface HeadingNode {
+    kind: "heading";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: HeadingProps;
+  }
+  export interface SeparatorProps extends CommonProps {
+    /** Between the items of a row. Default false. */
+    vertical?: boolean;
+  }
+  /** A thin line. */
+  export interface SeparatorNode {
+    kind: "separator";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: SeparatorProps;
+  }
+  export interface ButtonProps extends CommonProps {
+    /** The name of an icon before its name. */
+    icon?: IconName;
+    /** primary is for Play alone; toggle stays on; danger destroys something. Default "plain". */
+    style?: "plain" | "primary" | "toggle" | "danger";
+    /** Of a toggle. Default false. */
+    on?: boolean;
+    /** Only its icon when the user hides the names of buttons. Default false. */
+    compactable?: boolean;
+    /** Keys that press it, such as Mod+S. */
+    shortcut?: string;
+  }
+  /** A button, called by its "name". */
+  export interface ButtonNode {
+    kind: "button";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ButtonProps;
+  }
+  export interface CheckboxProps extends CommonProps {
+    /** mixed: some of what it stands for are on. Default "off". */
+    value?: "off" | "on" | "mixed";
+    /** Its name is not drawn. Default false. */
+    hideName?: boolean;
+  }
+  /** A box that is on or off, called by its "name". */
+  export interface CheckboxNode {
+    kind: "checkbox";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: CheckboxProps;
+  }
+  export interface SwitchProps extends CommonProps {
+    /** On. Default false. */
+    value?: boolean;
+    /** Its name is not drawn. Default false. */
+    hideName?: boolean;
+  }
+  /** A switch, called by its "name". */
+  export interface SwitchNode {
+    kind: "switch";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: SwitchProps;
+  }
+  export interface RadioGroupProps extends CommonProps {
+    /** The options: an id each, or {"id", "name", "icon", "tooltip", "enabled", "reason"}. */
+    choices?: Array<string | Choice>;
+    /** The id of the chosen option. */
+    value?: string;
+  }
+  /** One of several, one under the other. */
+  export interface RadioGroupNode {
+    kind: "radioGroup";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: RadioGroupProps;
+  }
+  export interface SegmentedProps extends CommonProps {
+    /** The options: an id each, or {"id", "name", "icon", "tooltip", "enabled", "reason"}. */
+    choices?: Array<string | Choice>;
+    /** The id of the chosen option. */
+    value?: string;
+  }
+  /** One of several, side by side. */
+  export interface SegmentedNode {
+    kind: "segmented";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: SegmentedProps;
+  }
+  export interface TextFieldProps extends CommonProps {
+    /** What it holds. */
+    value?: string;
+    /** Shown while it is empty. */
+    placeholder?: Text;
+    /** Why the value is refused: shown under the field. */
+    error?: Text;
+    /** A magnifier and a button that clears it. Default false. */
+    search?: boolean;
+    /** Dots; neither copied nor listed or written out. Default false. */
+    password?: boolean;
+    /** The most characters; 0 is 4096. Default 0. */
+    maxLength?: number;
+  }
+  /** A field of one line, called by its "name". */
+  export interface TextFieldNode {
+    kind: "textField";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: TextFieldProps;
+  }
+  export interface NumberFieldProps extends CommonProps {
+    /** What it holds. Default 0. */
+    value?: number;
+    /** A dash: the selected objects differ. Default false. */
+    mixed?: boolean;
+    /** The least it takes. */
+    min?: number;
+    /** The most it takes. */
+    max?: number;
+    /** The grid of a drag and what an arrow moves by. Default 0. */
+    step?: number;
+    /** Digits after the point; -1: 3, or more for a finer step or range. Default -1. */
+    decimals?: number;
+    /** Written after the number: "px", "s". */
+    unit?: string;
+  }
+  /** A number that is dragged or typed, called by its "name". */
+  export interface NumberFieldNode {
+    kind: "numberField";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: NumberFieldProps;
+  }
+  export interface SliderProps extends CommonProps {
+    /** What it holds; the least when not given. */
+    value?: number;
+    /** A dash: the selected objects differ. Default false. */
+    mixed?: boolean;
+    /** The left end of the track. Default 0. */
+    min?: number;
+    /** The right end of the track. Default 1. */
+    max?: number;
+    /** The grid of a drag and what an arrow moves by. Default 0. */
+    step?: number;
+    /** Digits after the point; -1: 3, or more for a finer step or range. Default -1. */
+    decimals?: number;
+    /** Written after the number: "px", "s". */
+    unit?: string;
+    /** What a double click on the track brings back. */
+    reset?: number;
+  }
+  /** A number between two ends, on a track with the number beside it. */
+  export interface SliderNode {
+    kind: "slider";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: SliderProps;
+  }
+  export interface VectorFieldProps extends CommonProps {
+    /** Two to four numbers; null is a mixed one. Default [0,0,0]. */
+    value?: Array<number | null>;
+    /** The least it takes. */
+    min?: number;
+    /** The most it takes. */
+    max?: number;
+    /** The grid of a drag and what an arrow moves by. Default 0. */
+    step?: number;
+    /** Digits after the point; -1: 3, or more for a finer step or range. Default -1. */
+    decimals?: number;
+    /** Written after the number: "px", "s". */
+    unit?: string;
+    /** A button that keeps the proportion between them. Default false. */
+    linkable?: boolean;
+    /** That button is on. Default false. */
+    linked?: boolean;
+  }
+  /** Two to four numbers in a row. */
+  export interface VectorFieldNode {
+    kind: "vectorField";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: VectorFieldProps;
+  }
+  export interface FormRowProps extends CommonProps {
+    /** The value is not the one it had: a mark. Default false. */
+    changed?: boolean;
+    /** It has a value to go back to: a Reset button. Default false. */
+    resettable?: boolean;
+  }
+  /** The "name" of a form row and its control (the children). */
+  export interface FormRowNode {
+    kind: "formRow";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: FormRowProps;
+    children?: Node[];
+  }
+  export interface SectionProps extends CommonProps {
+    /** Open until the user closes it. Default true. */
+    open?: boolean;
+  }
+  /** A part that folds under its "name". */
+  export interface SectionNode {
+    kind: "section";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: SectionProps;
+    children?: Node[];
+  }
+  export interface ScrollAreaProps extends CommonProps {
+    /** The keyboard can be on it and scroll it. Default false. */
+    focusable?: boolean;
+    /** The direction the content may be longer in. Default "y". */
+    axis?: "y" | "x" | "both";
+  }
+  /** Content that may be longer than its room. */
+  export interface ScrollAreaNode {
+    kind: "scrollArea";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ScrollAreaProps;
+    children?: Node[];
+  }
+  export interface SplitterProps extends CommonProps {
+    /** row: the two panes side by side. Default "row". */
+    direction?: "row" | "column";
+    /** Of the first pane, until the user drags. Default 240. */
+    size?: number;
+    /** The smallest first pane. Default 80. */
+    min?: number;
+    /** The smallest second pane. Default 80. */
+    minOther?: number;
+    /** The largest first pane. */
+    max?: number;
+  }
+  /** Two panes (the first child, the others) with a handle that resizes them. */
+  export interface SplitterNode {
+    kind: "splitter";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: SplitterProps;
+    children?: Node[];
+  }
+  export interface ListProps extends CommonProps {
+    /** The rows, 5,000 at most: ids, or {"id", "name", "icon"}. */
+    items?: Array<string | ListRow>;
+    /** The id of the selected row. */
+    value?: string;
+    /** How many rows there are when "items" holds only some: a row's id is then its number, from 0, and the event "range" asks for the rows that are needed. */
+    count?: number;
+    /** With "count": the number of the first row of items. Default 0. */
+    first?: number;
+    /** Shift and Cmd/Ctrl select more than one. Default false. */
+    multiple?: boolean;
+    /** Shown while there are no rows. */
+    placeholder?: Text;
+  }
+  /** A list of rows of text, called by its "name". */
+  export interface ListNode {
+    kind: "list";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ListProps;
+  }
+  export interface MenuButtonProps extends CommonProps {
+    /** What the menu holds: items with an id and a label, "-" for a line, "items" for a submenu. */
+    items?: MenuItem[];
+    /** An icon before the name. */
+    icon?: IconName;
+  }
+  /** A button that opens a menu; choosing tells "choose" with the ids from the top one, "file/export". */
+  export interface MenuButtonNode {
+    kind: "menuButton";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: MenuButtonProps;
+  }
+  export interface DropDownProps extends CommonProps {
+    /** The options, 5,000 at most: an id, or an id with a name, a group, an icon, a tooltip or a reason it is off. */
+    choices?: Array<string | Option>;
+    /** The id of the chosen one. Default "". */
+    value?: string;
+    /** The things edited have different values. Default false. */
+    mixed?: boolean;
+    /** "None" is one of the choices. Default false. */
+    allowNone?: boolean;
+  }
+  /** A box with the chosen option that opens the list of them; from 10 options on the list is searched in. */
+  export interface DropDownNode {
+    kind: "dropDown";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: DropDownProps;
+  }
+  export interface TabsProps extends CommonProps {
+    /** The tabs: an id each, or {"id", "name", "icon", "tooltip", "closable", "unsaved"}. */
+    tabs?: Array<string | Tab>;
+    /** The id of the chosen one; the first when not given. */
+    value?: string;
+    /** A drag or Shift and the arrows move them. Default false. */
+    reorderable?: boolean;
+    /** A tab dragged out of the row is told with "dragOut". Default false. */
+    detachable?: boolean;
+    /** A right click, Shift+F10 or the menu key on a tab is told with "menu". Default false. */
+    menu?: boolean;
+  }
+  /** A row of tabs; choosing tells "choose" with the id, closing with {"close": id}, moving with {"move": id, "to": index}, a double press with {"doubleClick": id}, a menu or a drag out with {"menu" or "dragOut": id, "source": the tab's node}. */
+  export interface TabsNode {
+    kind: "tabs";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: TabsProps;
+  }
+  export interface ProgressProps extends CommonProps {
+    /** The part done, 0 to 1. Default 0. */
+    value?: number;
+    /** The percentage after the bar. Default true. */
+    showPercent?: boolean;
+  }
+  /** How far along something is. */
+  export interface ProgressNode {
+    kind: "progress";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ProgressProps;
+  }
+  export interface BusyProps extends CommonProps {
+    /** Its name beside it. Default false. */
+    showName?: boolean;
+  }
+  /** Under way with no end in sight: an arc that turns while it can be seen. */
+  export interface BusyNode {
+    kind: "busy";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: BusyProps;
+  }
+  export interface BadgeProps extends CommonProps {
+    /** A few words or a count; the name if not given. */
+    text?: Text;
+    /** What it is about: each but neutral has its icon. Default "neutral". */
+    tone?: "neutral" | "success" | "warning" | "error";
+    /** In place of the tone's. */
+    icon?: IconName;
+  }
+  /** A short word or a count in a pill. */
+  export interface BadgeNode {
+    kind: "badge";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: BadgeProps;
+  }
+  export interface EmptyStateProps extends CommonProps {
+    /** What to do about it. */
+    hint?: Text;
+    /** Above its name. */
+    icon?: IconName;
+    /** The button; none when not given. */
+    action?: Text;
+    /** Of the button. */
+    actionIcon?: IconName;
+  }
+  /** Where there is nothing to show yet; the button tells "choose" with "action". */
+  export interface EmptyStateNode {
+    kind: "emptyState";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: EmptyStateProps;
+  }
+  export interface ToastProps extends CommonProps {
+    /** What happened; the name if not given. */
+    text?: Text;
+    /** What it is about: each but neutral has its icon. Default "neutral". */
+    tone?: "neutral" | "success" | "warning" | "error";
+    /** A button such as Undo. */
+    action?: Text;
+    /** How long it stays; 0: until it is closed. Default 6. */
+    seconds?: number;
+    /** How many times in a row it was said; over 1 shows it. Default 1. */
+    count?: number;
+  }
+  /** A message that leaves by itself; it tells "choose" with "action" or "dismiss". In a toasts. */
+  export interface ToastNode {
+    kind: "toast";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ToastProps;
+  }
+  export interface ToastsProps extends CommonProps {
+  }
+  /** The stack of toasts at the bottom right of the window, the newest first: three show and the rest fold into one line that tells "choose" with "more". */
+  export interface ToastsNode {
+    kind: "toasts";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ToastsProps;
+    children?: Node[];
+  }
+  export interface PictureProps extends CommonProps {
+  }
+  /** The place of a picture; a tree from data has no texture to give it. */
+  export interface PictureNode {
+    kind: "picture";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: PictureProps;
+  }
+  export interface TextAreaProps extends CommonProps {
+    /** What it holds. */
+    value?: string;
+    /** Shown while it is empty. */
+    placeholder?: Text;
+    /** It can be selected and copied, not changed. Default false. */
+    readOnly?: boolean;
+    /** Enter submits, Shift+Enter is a new line and Escape with nothing to undo leaves the field; off, Mod+Enter submits. Default false. */
+    submitOnEnter?: boolean;
+    /** The most characters; 0 is 65536. Default 0. */
+    maxLength?: number;
+    /** The least height, in rows. Default 3. */
+    rows?: number;
+    /** It grows up to so many rows; 0 takes its layout's height. Default 8. */
+    maxRows?: number;
+  }
+  /** A field of several lines, called by its "name". */
+  export interface TextAreaNode {
+    kind: "textArea";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: TextAreaProps;
+  }
+  export interface ColorFieldProps extends CommonProps {
+    /** The colour, in hex or as an edit reports it. Default "#FFFFFF". */
+    value?: Color;
+    /** false: it has no transparency. Default true. */
+    alpha?: boolean;
+    /** Brighter than white, in stops. Default false. */
+    hdr?: boolean;
+  }
+  /** A colour, with a picker that opens under it. */
+  export interface ColorFieldNode {
+    kind: "colorField";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ColorFieldProps;
+  }
+  export interface GradientEditorProps extends CommonProps {
+    /** The keys, [[t, colour], ...], t from 0 to 1. Default <discarded>. */
+    value?: Array<[number, Color]> | { [key: string]: any };
+    /** Stops brighter than white. Default false. */
+    hdr?: boolean;
+  }
+  /** The stops of colour and of alpha of a gradient. */
+  export interface GradientEditorNode {
+    kind: "gradientEditor";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: GradientEditorProps;
+  }
+  export interface PlotProps extends CommonProps {
+    /** What it draws: a list of {"name", "values": [numbers]}. */
+    series?: Series[];
+    /** Lines, stacked bars or stacked areas. Default "line". */
+    style?: "line" | "bars" | "stacked";
+    /** Written after the values. */
+    unit?: string;
+    /** The bottom of the axis; 0 or the smallest value. */
+    min?: number;
+    /** The top of the axis; the largest value. */
+    max?: number;
+    /** A line across at this value. */
+    budget?: number;
+  }
+  /** A plot of samples, with the value under the cursor and a selected range. */
+  export interface PlotNode {
+    kind: "plot";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: PlotProps;
+  }
+  export interface FieldProps extends CommonProps {
+  }
+  /** In an Inspector control only: the Inspector's own editor of one field (or script property), "id" is its name. */
+  export interface FieldNode {
+    kind: "field";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: FieldProps;
+  }
+  export type Node =
+    | RowNode
+    | ColumnNode
+    | ScrollNode
+    | OverlayNode
+    | TextNode
+    | SpacerNode
+    | LabelNode
+    | HeadingNode
+    | SeparatorNode
+    | ButtonNode
+    | CheckboxNode
+    | SwitchNode
+    | RadioGroupNode
+    | SegmentedNode
+    | TextFieldNode
+    | NumberFieldNode
+    | SliderNode
+    | VectorFieldNode
+    | FormRowNode
+    | SectionNode
+    | ScrollAreaNode
+    | SplitterNode
+    | ListNode
+    | MenuButtonNode
+    | DropDownNode
+    | TabsNode
+    | ProgressNode
+    | BusyNode
+    | BadgeNode
+    | EmptyStateNode
+    | ToastNode
+    | ToastsNode
+    | PictureNode
+    | TextAreaNode
+    | ColorFieldNode
+    | GradientEditorNode
+    | PlotNode
+    | FieldNode;
+
+  export interface Window<S = any> {
+    /** Written as a literal, so the Panels menu knows it without running the file. */
+    title?: Text;
+    minSize?: [number, number];
+    /** The most the window's commands may do; none: read, state and writeProject. */
+    capabilities?: Capability[];
+    state?: S;
+    open?(ctx: Ctx<S>): void | Promise<void>;
+    view(ctx: Ctx<S>): Node;
+    /** The rows of each list given its "count", by the list's path or id. */
+    rows?: { [list: string]: (first: number, count: number, ctx: Ctx<S>) => Row[] | Promise<Row[]> };
+    /** By path, else by id, else "*"; or one function for every event. */
+    on?: Handler<S> | { [node: string]: Handler<S> };
+  }
+
+  /** What an Inspector control (tools/inspector/<name>.js) has beside a window's ctx. */
+  export interface ControlCtx<S = any> extends Ctx<S> {
+    /** The component drawn. */
+    component: string;
+    /** The fields (for a script, its properties) of the primary selected entity. */
+    values: { [field: string]: any };
+    /** The names of the fields that differ across the selection. */
+    mixed: string[];
+    /** The ids of the selected entities. */
+    ids: string[];
+    /** The JSON Schema of the component. */
+    schema: { [key: string]: any };
+    /** Writes the field of every selected entity, as the Inspector does. Only `on` writes. */
+    set(field: string, value: any): void;
+    /** The same while a drag goes on; the whole drag, ended by set, is one step of Undo. */
+    preview(field: string, value: any): void;
+  }
+  export interface Control<S = any> {
+    /** A component ("Health"), a field ("Health.max"), a script ("scripts/enemy.js") or a property of one. */
+    for: string | string[];
+    /** What the control stands for; the Inspector draws the other fields under it. None: all of them. */
+    fields?: string[];
+    /** The most the control's commands may do; none: read, state and writeProject. */
+    capabilities?: Capability[];
+    state?: S;
+    open?(ctx: ControlCtx<S>): void | Promise<void>;
+    view(ctx: ControlCtx<S>): Node;
+    rows?: { [list: string]: (first: number, count: number, ctx: ControlCtx<S>) => Row[] | Promise<Row[]> };
+    on?: ((event: Event, ctx: ControlCtx<S>) => void | Promise<void>)
+      | { [node: string]: (event: Event, ctx: ControlCtx<S>) => void | Promise<void> };
+  }
+  /** When an action is offered: every part given must hold. */
+  export interface ActionWhen {
+    /** Every selected entity has all of these components. */
+    all?: string[];
+    /** Every selected entity has one at least of these. */
+    any?: string[];
+    /** Every selected entity runs this script ("scripts/enemy.js"). */
+    script?: string;
+    /** Every selected file is one of these kinds ("texture", "mesh", "table", "scene", ...). */
+    fileKinds?: string[];
+    /** Every selected file matches this glob. */
+    path?: string;
+    /** This many are selected. */
+    count?: number | { min?: number; max?: number };
+    /** The game is running, or is not. */
+    playing?: boolean;
+  }
+  /** What run(ctx) of an action gets: it draws nothing. */
+  export interface ActionCtx<S = any> {
+    state: S;
+    /** The selected entities' ids and the selected files' paths. */
+    selection: { ids: string[]; paths: string[] };
+    call(command: string, args?: { [key: string]: any }): any;
+    /** Runs `on[id]` with `event.value` after this function ends: a job done in parts. */
+    post(id: string, value?: any): void;
+  }
+  export interface Action<S = any> {
+    /** What the menus say; none: the file's name. */
+    title?: Text;
+    where?: Array<"hierarchy" | "files" | "scene" | "search">;
+    when?: ActionWhen;
+    /** The most the action's commands may do; none: read, state and writeProject. */
+    capabilities?: Capability[];
+    state?: S;
+    open?(ctx: ActionCtx<S>): void | Promise<void>;
+    run(ctx: ActionCtx<S>): void | Promise<void>;
+    on?: ((event: Event, ctx: ActionCtx<S>) => void | Promise<void>)
+      | { [id: string]: (event: Event, ctx: ActionCtx<S>) => void | Promise<void> };
+  }
+
+  /** [x, y] or [x, y, z]. */
+  export type Point = number[];
+  export interface ShapeBase {
+    /** The entity whose space the numbers are in; without it, the primary one. */
+    of?: string;
+    /** "world" reads them as world coordinates. */
+    space?: "local" | "world";
+    /** A colour of the theme ("text", "ok", "danger"), "#rrggbb", "#rrggbbaa" or [r, g, b, a] from 0 to 1. */
+    color?: string | number[];
+    /** 1 to 8. */
+    width?: number;
+  }
+  /** What draw(ctx) of a scene file returns a list of. Angles are in degrees. */
+  export type Shape = ShapeBase &
+    (
+      | { kind: "line"; from: Point; to: Point }
+      | { kind: "polyline"; points: Point[]; closed?: boolean }
+      | { kind: "circle" | "disc"; at: Point; radius: number; normal?: Point }
+      | { kind: "arc"; at: Point; radius: number; from: number; to: number; normal?: Point }
+      | { kind: "rect"; at: Point; size: number[]; normal?: Point; fill?: string | number[] }
+      | { kind: "box"; at: Point; size: Point }
+      | { kind: "sphere"; at: Point; radius: number }
+      | { kind: "cone"; at: Point; direction: Point; angle: number; length: number }
+      | { kind: "text"; at: Point; text: string }
+      | { kind: "icon"; at: Point; icon: IconName; size?: number }
+      | {
+          kind: "handle"; id: string; at: Point;
+          axis?: "x" | "y" | "z" | Point; plane?: "xy" | "xz" | "yz" | Point; screen?: boolean;
+          shape?: "dot" | "square" | "diamond" | "arrow";
+          /** The handler of `on` that gets its drags; "move" without it. */
+          on?: string;
+          /** The point lands on the meshes under the pointer, in a 3D view. */
+          surface?: boolean;
+        }
+    );
+  export interface SceneEntity {
+    id: string;
+    name: string;
+    selected: boolean;
+    component: string;
+    position: number[];
+    values: { [field: string]: any };
+  }
+  /** What a handler of a handle gets. */
+  export interface Drag {
+    on: string;
+    id: string;
+    of: string | null;
+    point: number[];
+    local: number[];
+    delta: number[];
+    start: number[];
+    done: boolean;
+  }
+  /** One dab of a brush's stroke. */
+  export interface Dab {
+    point: number[];
+    normal: number[];
+    entity: string | null;
+    pressure: number;
+    buttons: string[];
+    modifiers: { shift: boolean; ctrl: boolean; alt: boolean };
+    /** On "tiles": [column, row]. */
+    cell?: [number, number];
+  }
+  export interface BrushSettings { radius: number; strength: number; falloff: number; spacing: number }
+  /** What a scene file (tools/scene/<name>.js) has beside a window's ctx. */
+  export interface SceneCtx<S = any> extends Ctx<S> {
+    /** Up to 200 entities the file is for, the primary one first. */
+    entities: SceneEntity[];
+    component: string;
+    values: { [field: string]: any };
+    mixed: string[];
+    ids: string[];
+    schema: { [key: string]: any };
+    /** The view is 2D. */
+    flat: boolean;
+    /** The game is running or paused. */
+    playing: boolean;
+    /** The brush as it is now; null for a file without one. */
+    brush: BrushSettings | null;
+    /** In on.stroke only. */
+    stroke?: { id: number; first: boolean; last: boolean };
+    /** Writes the field of every selected entity the file is for, or of the one `of` names. Only `on` writes. */
+    set(field: string, value: any, of?: { id?: string; component?: string }): void;
+  }
+  export interface SceneFile<S = any> {
+    /** What the menu and the brush's button say; none: the file's name. */
+    title?: Text;
+    /** A component, a script or a list of them: the file is at work while something it is for is selected. */
+    for?: string | string[];
+    /** It also draws for the entities that are not selected. */
+    always?: boolean;
+    brush?: {
+      radius?: number; strength?: number; falloff?: number; spacing?: number;
+      on?: "surface" | "plane" | "tiles" | Array<"surface" | "plane" | "tiles">;
+    };
+    capabilities?: Capability[];
+    state?: S;
+    open?(ctx: SceneCtx<S>): void | Promise<void>;
+    draw?(ctx: SceneCtx<S>): Shape[];
+    on?: {
+      stroke?(ctx: SceneCtx<S>, dabs: Dab[]): void | Promise<void>;
+      [handle: string]: ((drag: any, ctx: any) => void | Promise<void>) | undefined;
+    };
+  }
+
+  export interface FileKind {
+    /** One to four, such as ".recipe.json". */
+    endings: string[];
+    /** What one of its files is called. */
+    name: string;
+    /** Four letters at most. */
+    badge?: string;
+    icon?: IconName;
+  }
+  export interface EditOp { op: "add" | "replace" | "remove"; path: string; value?: any }
+  /** What a file editor (tools/editors/<name>.js) has beside a window's ctx. */
+  export interface EditorCtx<S = any, D = any> extends Ctx<S> {
+    /** The file as parsed (the whole text with format "text"), read only. */
+    readonly doc: D;
+    file: { path: string; name: string; readOnly: boolean };
+    /** The places that do not fit the schema. */
+    errors: Array<{ pointer: string; message: string; hint: string }>;
+    /** Sets what is at a JSON Pointer ("-" is the end of a list); without a value, removes it. Only `on` changes it. */
+    edit(path: string, value?: any, options?: { gesture?: string }): void;
+    edit(ops: EditOp[], options?: { gesture?: string }): void;
+    replace(value: D, options?: { gesture?: string }): void;
+  }
+  export interface FileEditor<S = any, D = any> {
+    title?: Text;
+    kind: FileKind;
+    /** What a new file holds; none: no New. */
+    new?: D;
+    format?: "json" | "text";
+    /** A JSON Schema of the project, from its folder. */
+    schema?: string;
+    /** None: read and state. Saving the file needs none. */
+    capabilities?: Capability[];
+    state?: S;
+    open?(ctx: EditorCtx<S, D>): void | Promise<void>;
+    /** Without it, the document is a tree of fields. */
+    view?(ctx: EditorCtx<S, D>): Node;
+    rows?: { [list: string]: (first: number, count: number, ctx: EditorCtx<S, D>) => Row[] | Promise<Row[]> };
+    on?: ((event: Event, ctx: EditorCtx<S, D>) => void | Promise<void>)
+      | { [node: string]: (event: Event, ctx: EditorCtx<S, D>) => void | Promise<void> };
+  }
 }

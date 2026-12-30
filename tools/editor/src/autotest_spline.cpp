@@ -1,4 +1,4 @@
-// Autotest section SP: the spline tool (View > Spline tool, spline_tool.cpp). A 3D scene (perspective camera, a Spline of four smooth points)
+// Autotest section SP: the spline tool (Panels > Spline tool, spline_tool.cpp). A 3D scene (perspective camera, a Spline of four smooth points)
 // and a 2D one (orthographic camera, a "2d" Spline); the mouse is injected over the viewport at the screen points of the handles and of
 // the curve. In each: a drag of a point is ONE undo step (several mouse moves, one entry) and Undo / Redo give back the exact component
 // JSON; Esc puts the start back with no undo step; Ctrl+click on the curve inserts a point on it; Delete removes the picked point; M
@@ -10,8 +10,6 @@
 
 #include "autotest_common.h"
 #include "editor_internal.h"
-#include "imgui.h"
-#include "imgui_internal.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -86,7 +84,7 @@ void Editor::at_section_SP(AtScript& at) {
     auto hold_ctrl = [this, &step](bool down) {
         step(2, [this, down] {
 #if defined(__APPLE__)
-            atMods_ = down ? SAPP_MODIFIER_SUPER : 0;  // Dear ImGui swaps Cmd and Ctrl on macOS: io.KeyCtrl is Cmd
+            atMods_ = down ? SAPP_MODIFIER_SUPER : 0;  // Cmd is Ctrl to the scene's tools on macOS
             inject_key(down ? SAPP_EVENTTYPE_KEY_DOWN : SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_SUPER);
 #else
             atMods_ = down ? SAPP_MODIFIER_CTRL : 0;
@@ -136,28 +134,17 @@ void Editor::at_section_SP(AtScript& at) {
             reload_scene_from_disk();
             select_id(id);
             spline_ = SplineUi{};
-            showSplineTool_ = true;
             showOverlay_ = true;
-            pendingFocus_ = "Spline tool";
+            open_panel("splineTool");  // what the menu entry, the command palette and the quick open call
             dirty_ = false;
         });
-        step(4, [this] { pendingFocus_ = "Spline tool"; });
-        // A panel that is floating over the viewport image moves to the left column (it docks next to the Inspector on a first run).
-        step(3, [this] {
-            ImGuiWindow* w = ImGui::FindWindowByName("Spline tool");
-            at_check(w != nullptr, "the Spline tool window exists");
-            if (!w || w->DockId != 0 || w->DockNode != nullptr) return;
-            const bool over = w->Pos.x < vpImageMin_.x + vpImageSize_.x && w->Pos.x + w->Size.x > vpImageMin_.x &&
-                              w->Pos.y < vpImageMin_.y + vpImageSize_.y && w->Pos.y + w->Size.y > vpImageMin_.y;
-            if (!over) return;
-            ImGui::SetWindowPos(w, ImVec2(8, 28));
-            ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(340.0f, vpImageMin_.x - 16.0f)), 520));
-        });
+        step(4, [] {});
+        step(3, [this] { at_check(at_visible("spl:section"), "the Inspector shows the Spline tool section"); });
         step(3, [this, id, twoD] {
-            at_check(spline_tool_active(), "the tool is on: the panel is open and a Spline is selected");
-            at_check(at_visible("spline:editing") && at_visible("spline:closed") && at_visible("spline:row:0"),
-                     "the panel lists the toggles and the points");
-            at_check(at_visible("spline:point:0") && at_visible("spline:point:3"),
+            at_check(spline_tool_active(), "the tool is on: opening it armed it on the selected Spline");
+            at_check(at_visible("spl:editing") && at_visible("spl:closed") && at_visible("spl:row:0"),
+                     "the section lists the toggles and the points");
+            at_check(at_visible("spl:point:0") && at_visible("spl:point:3"),
                      "the viewport shows the four point handles");
             at_check(spline_cached(world().find_by_id(id)) != nullptr && spline_.drawn >= 1, "the curve is drawn");
             (void)twoD;
@@ -169,7 +156,7 @@ void Editor::at_section_SP(AtScript& at) {
             m->undo0 = undo_depth();
             m->count0 = m->before.size();
         });
-        grab("spline:point:1");
+        grab("spl:point:1");
         move_by(24, 10);
         move_by(48, 20);
         release();
@@ -181,6 +168,8 @@ void Editor::at_section_SP(AtScript& at) {
             at_check(undo_depth() == m->undo0 + 1, "...as ONE undo step (depth " + std::to_string(undo_depth()) +
                                                        " from " + std::to_string(m->undo0) + ")");
             at_check(spline_.drags >= 1 && spline_.selected == 1, "...and the dragged point is the selected one");
+            const SplineUi::Cached* drawn = spline_cached(world().find_by_id(id));
+            at_check(drawn && !drawn->preview, "...and the curve drawn after it is the full one, not the drag's");
             at_check(dirty(), "...and the scene is dirty");
             at_check(position_of(id, 1).x > (twoD ? -20.0f : -2.0f) + 0.01f, "...to the right (+x)");
             at_check(position_of(id, 1).y < (twoD ? 30.0f : 2.0f) - 0.01f,
@@ -210,7 +199,7 @@ void Editor::at_section_SP(AtScript& at) {
             m->before = points_of(id);
             m->undo0 = undo_depth();
         });
-        grab("spline:point:2");
+        grab("spl:point:2");
         move_by(-20, 14);
         step(3, [this, m, id, points_of] {
             at_check(points_of(id) != m->before, "the point follows the mouse before Esc");
@@ -296,9 +285,9 @@ void Editor::at_section_SP(AtScript& at) {
         step(2, [this, m, id, points_of] {
             m->before = points_of(id);
             m->undo0 = undo_depth();
-            at_check(at_visible("spline:tangent:out:1"), "the bezier point shows its leaving handle");
+            at_check(at_visible("spl:tangent:out:1"), "the bezier point shows its leaving handle");
         });
-        grab("spline:tangent:out:1");
+        grab("spl:tangent:out:1");
         move_by(10, -30);
         move_by(20, -40);
         release();
@@ -312,12 +301,12 @@ void Editor::at_section_SP(AtScript& at) {
         });
         step(3, [this, m, id, points_of] { at_check(points_of(id) == m->before, "Undo puts the handle back"); });
 
-        // ---- the panel: Closed is one undo step
+        // ---- the section: Closed is one undo step
         step(2, [this, m, id, spline_of] {
             m->undo0 = undo_depth();
             at_check(spline_of(id) && !spline_of(id)->closed, "the spline starts open");
         });
-        click("spline:closed");
+        click("spl:closed");
         step(3, [this, m, id, spline_of] {
             at_check(spline_of(id) && spline_of(id)->closed, "the Closed checkbox closes the spline");
             at_check(undo_depth() == m->undo0 + 1, "...as ONE undo step");
@@ -356,7 +345,7 @@ void Editor::at_section_SP(AtScript& at) {
     phase(kSpline2dScene, "sp_2d", true);
 
     step(2, [this] {
-        showSplineTool_ = false;
+        set_spline_editing(false);
         spline_ = SplineUi{};
         selection_.clear();
         atMods_ = 0;

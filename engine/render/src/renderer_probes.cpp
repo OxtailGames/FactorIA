@@ -482,6 +482,12 @@ void Renderer::Impl::probes_plan(World& world) {
         const bool failed = it != ps.entries.end() && it->second.state == "failed";
         ps.scheduler.abandon(id, ps.frame, failed ? kProbeRetryFrames : 0);
     }
+    int waiting = 0;  // the probes that are captured again whether or not anything moved, or not captured yet
+    for (const ProbeSpec& s : specs) waiting += ps.scheduler.info(s.id).pending ? 1 : 0;
+    if (waiting > 0) {
+        const int perRound = (kProbeFaces * waiting + ps.scheduler.budget() - 1) / std::max(1, ps.scheduler.budget());
+        stillWork.probes = std::min(render::kStillProbeRounds * perRound + 1, render::kStillFramesMax);
+    }
     gi_plan(world, atlasRemade);
 }
 

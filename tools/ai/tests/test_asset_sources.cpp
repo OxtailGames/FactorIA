@@ -1,4 +1,4 @@
-// The AI settings window's data: asset routes and asset sites in ai.json, how they reach the prompt and Claude Code's argv.
+// The data of the AI pages of Settings: asset routes and asset sites in ai.json, how they reach the prompt and Claude Code's argv.
 #include "fa/ai/assets.h"
 #include "fa/ai/cli_agent.h"
 #include "fa/core/fs.h"
@@ -290,12 +290,12 @@ TEST_CASE("Claude Code: the listed sites become WebFetch rules, onlyListed also 
     CHECK(codex == base);
 }
 
-TEST_CASE("assets.generate_*: the no_provider hint points at the editor's AI settings; asset_default_model names the "
+TEST_CASE("assets.generate_*: the no_provider hint points at Settings > AI > Assets; asset_default_model names the "
           "defaults") {
     AiConfig cfg = default_config();
     auto target = resolve_asset_target(cfg, MediaKind::Image);
     REQUIRE_FALSE(target);
-    CHECK(has(target.error().hint, "AI settings"));
+    CHECK(has(target.error().hint, "Settings > AI > Assets"));
     CHECK(has(target.error().hint, "\"assets\": {\"image\":"));  // ai.json is still named
     CHECK(asset_default_model(*cfg.provider("openai"), MediaKind::Image) == "gpt-image-1");
     CHECK(asset_default_model(*cfg.provider("openai"), MediaKind::Voice) == "gpt-4o-mini-tts");
@@ -313,4 +313,33 @@ TEST_CASE("split_args and join_args round-trip the asset-command arguments line"
     const std::vector<std::string> tricky{"plain", "with space", "", "quo\"te", "back\\slash", "{prompt}"};
     CHECK(split_args(join_args(tricky)) == tricky);
     CHECK(join_args({"a", "b c"}) == "a \"b c\"");
+}
+
+TEST_CASE("save_asset_settings: with what was read, routes, sites and programs changed outside are not written over") {
+    TempDir dir;
+    const std::string file = (dir.path / "ai.json").string();
+    const std::string theirs =
+        R"({"assets":{"image":{"provider":"openai"}},"providers":{"mine":{"type":"asset-command","command":"theirs"}}})";
+    REQUIRE(fs::write_text(file, theirs));
+    AssetSettings read;  // what the draft was read from: no route, and the program as it was
+    read.providers["mine"].command = "was";
+    AssetSettings mine;
+    mine.routes["sound"] = {"fake", "", ""};
+    bool changed = false;
+    CHECK_FALSE(save_asset_settings(mine, file, &read, &changed));
+    CHECK(changed);
+    CHECK(*fs::read_text(file) == theirs);
+
+    // Only the program's provider is written: the routes of the file stay, and only the program is compared.
+    AssetSettings program;
+    program.routesAndSources = false;
+    program.providers["mine"].command = "mine";
+    CHECK_FALSE(save_asset_settings(program, file, &read, &changed));
+    CHECK(changed);
+    read.providers["mine"].command = "theirs";
+    REQUIRE(save_asset_settings(program, file, &read, &changed));
+    CHECK_FALSE(changed);
+    const Json j = Json::parse(*fs::read_text(file));
+    CHECK(j["assets"]["image"]["provider"] == "openai");
+    CHECK(j["providers"]["mine"]["command"] == "mine");
 }

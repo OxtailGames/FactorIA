@@ -101,6 +101,7 @@ void Ui::begin(const DrawSize& frame, const Theme& theme) {
     entries_.clear();
     paint_.clear();
     stack_.clear();
+    targetsUsed_ = 0;
     errors_.clear();
     errorCount_ = 0;
     textBytes_ = 0;
@@ -196,6 +197,7 @@ void Ui::end() {
         else
             ++it;
     }
+    feed_held();
 }
 
 // The `count` kept ids that were longest ago declared or asked for, never one of this build; by id when as old.
@@ -223,7 +225,11 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     // The strings keep their buffers, so building the same tree again does not allocate them again.
     std::string kind = kept(n.kind), name = kept(n.name), text = kept(n.text), reason = kept(n.reason),
                 tooltip = kept(n.tooltip);
+    Text saidName = std::move(n.saidName), saidTooltip = std::move(n.saidTooltip), saidReason = std::move(n.saidReason);
     n = Node{};
+    n.saidName = std::move(saidName);
+    n.saidTooltip = std::move(saidTooltip);
+    n.saidReason = std::move(saidReason);
     n.kind = std::move(kind);
     n.name = std::move(name);
     n.text = std::move(text);
@@ -235,8 +241,22 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     n.role = desc.role;
     strings_.resolve_into(desc.name, n.name);
     strings_.resolve_into(desc.text, n.text);
+    const bool translating = strings_.language() != "en";
+    // Kept for what lists the screen, and only for that: copied into the node's own buffers, so a tree that is built
+    // again asks the heap for nothing.
+    const auto keep = [translating](const Text& from, Text& into) {
+        if (translating && (from.kind() == Text::Kind::Key || from.kind() == Text::Kind::Localized))
+            into = from;
+        else if (!into.empty())
+            into = Text();
+    };
+    keep(n.name.empty() ? desc.text : desc.name, n.saidName);
+    keep(desc.tooltip, n.saidTooltip);
+    static const Text kNoReason;
+    keep(desc.enabled ? kNoReason : desc.reason, n.saidReason);
     if (n.name.empty()) n.name = n.text;
     n.value = clean_value(desc.value, 0);
+    n.valueOnRequest = desc.valueOnRequest;
     n.secret = desc.secret;
     n.look = desc.look;
     n.layout = desc.layout;
@@ -260,7 +280,10 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
         n.layer = desc.overlay ? std::uint8_t(std::min(int(parent.layer) + 1, 255)) : parent.layer;
         if (!parent.enabled) {
             n.enabled = false;
-            if (n.reason.empty()) n.reason = parent.reason;
+            if (n.reason.empty()) {
+                n.reason = parent.reason;
+                n.saidReason = parent.saidReason;
+            }
         }
         n.shown = n.shown && parent.shown;
         if (!desc.overlay) n.zoom = parent.zoom;
@@ -442,6 +465,30 @@ void Ui::close() {
         return;
     }
     stack_.pop_back();
+    while (targetsUsed_ && targets_[targetsUsed_ - 1].first > stack_.size()) --targetsUsed_;
+}
+
+void Ui::edit_target(std::string_view target) {
+    if (!building_) return;
+    target = target.substr(0, kMaxIdBytes);
+    if (!targetsUsed_ || targets_[targetsUsed_ - 1].first < stack_.size()) {
+        if (targetsUsed_ == targets_.size()) targets_.emplace_back();
+        targets_[targetsUsed_++].first = stack_.size();
+    }
+    targets_[targetsUsed_ - 1].second.assign(target);
+}
+
+bool Ui::edit_retarget(std::string_view id) {
+    const std::string_view now = edit_target();
+    const auto found = retained_.find(id);
+    if (found == retained_.end() || !found->second.declared) {  // new: nothing was done in it
+        if (!now.empty()) touch(id).target.assign(now);
+        return false;
+    }
+    if (found->second.target == now) return false;
+    found->second.target.assign(now);
+    retarget_input(id);
+    return true;
 }
 
 NodeIndex Ui::open_rooted(std::string_view scope, std::string_view key, const NodeDesc& desc) {

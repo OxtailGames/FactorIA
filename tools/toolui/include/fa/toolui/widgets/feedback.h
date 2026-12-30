@@ -83,8 +83,10 @@ struct ToastProps {
     Tone tone = Tone::Neutral;
     Text action;  // a button such as "Undo"; empty: none
     // How long it stays; 0 or less: until it is closed. The time stops while the pointer or the keyboard is on it, while
-    // it is not shown and while it waits for room.
+    // it is not shown. A folded one that has a button waits; one without keeps counting.
     double seconds = 6.0;
+    // How many times in a row the same thing was said: over 1 shows "\u00d7N", and a change starts its time again.
+    int count = 1;
     bool shown = true;
 };
 
@@ -96,18 +98,25 @@ struct ToastResult : WidgetResult {
 // Declared every build while the host keeps it; once dismissed it is not drawn again under the same key.
 ToastResult toast(Ui& ui, std::string_view key, const ToastProps& props);
 
+struct ToastsResult {
+    int folded = 0;     // how many are behind the "N more" line
+    bool more = false;  // that line was pressed: the host opens its log
+};
+
 namespace detail {
 void open_toasts(Ui& ui, std::string_view key);
-void close_toasts(Ui& ui);
+ToastsResult close_toasts(Ui& ui);
 }  // namespace detail
 
 // The stack at the bottom right of the window, over everything but a dialog. `content` declares the toasts, the newest
-// last: four are shown, the rest wait their turn. Declare it once, outside any scroll area.
+// first: three are shown and the older ones fold into one "N more" line under them (its key is "older"). A toast without
+// a button lets the pointer through to what is under it, but for its close button. Declare it once, outside any scroll
+// area.
 template <class Content>
-void toasts(Ui& ui, std::string_view key, Content&& content) {
+ToastsResult toasts(Ui& ui, std::string_view key, Content&& content) {
     detail::open_toasts(ui, key);
     std::forward<Content>(content)();
-    detail::close_toasts(ui);
+    return detail::close_toasts(ui);
 }
 
 // ---- Picture --------------------------------------------------------------------------------------------------------

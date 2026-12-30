@@ -589,6 +589,7 @@ ColorFieldResult color_field(Ui& ui, std::string_view key, const ColorFieldProps
     ColorFieldResult out;
     const std::string id = ui.child_id(key);
     PickerState& s = ui.state_while_declared<PickerState>(id);
+    if (ui.edit_retarget(id)) s = {};  // the picker of another object's colour closes
     Picker p{ui, props, s};
     const Color value = widget::finite_color(props.value);
 
@@ -755,11 +756,7 @@ Color finite_color(const Color& color) {
     return {finite_or_0(color.r), finite_or_0(color.g), finite_or_0(color.b), finite_or_0(color.a)};
 }
 
-Json color_json(const Color& color) {
-    const Json channels = to_json(color);
-    if (std::max({color.r, color.g, color.b, color.a}) <= 1.0f) return channels;
-    return Json{{"r", channels[0]}, {"g", channels[1]}, {"b", channels[2]}, {"a", channels[3]}};
-}
+Json color_json(const Color& color) { return to_json(color); }
 
 Json gradient_json(const Gradient& gradient) {
     Json out = Json::array();

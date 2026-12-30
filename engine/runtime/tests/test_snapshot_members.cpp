@@ -103,6 +103,8 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
          {"rebuilt: read from files or computed from the World when next asked",
           "visemeTracks moodDocs geoCaches lastMoodsPath lastMoodsEntry characterTextures characterAppearance buoyancy "
           "cpuCameras cpuText liveLipSync liveLipSyncStep liveLipSyncSamples renderer renderStale"},
+         {"left: says what each hidden mesh of the room was made from, and the meshes are no snapshot's either",
+          "roomMeshes"},
          {"left, their voices go on (see the systems below)", "weatherAudio vehiclePresentation"},
          {"left: this run's and the host's",
           "self cfg startup firstGameFrameMarked loadTrace traceOwner logSeqAtInit project initialized jobsStarted "
@@ -120,6 +122,8 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
          {"left: the machines at the other end do not go back, so play.restore is refused while a session runs",
           "netHub netSession netLobby netRoster testPlay"},
          {"left: of the scene that was loaded, and a restore stays in its scene", "sceneFromJson"},
+         {"left: the host's switch to keep the last picture through a paused frame, and what that frame made of it",
+          "keepPicture skipDraw"},
          {"left: the headset, a device; what the game knows of it is in Input",
           "xrPlay xrStartPending xrOffPending xrReturnButton"},
          {"left: the session's say on who may take a thing (Engine::set_xr_ownership), not state", "xrOwnership"},

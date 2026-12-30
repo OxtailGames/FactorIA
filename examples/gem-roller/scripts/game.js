@@ -2,12 +2,14 @@
 // Game manager: countdown timer, gem counter, HUD, win / lose screens, restart.
 import { Behaviour, input, audio, scene, game } from "factoria";
 import { scatterGems } from "./scatter_gems.js";
+import course from "../data/main.course.json";
 
 export default class Game extends Behaviour {
-  timeLimit = 90;
-  gemCount = 8;
-  seed = 7;
-  fallPenalty = 5;
+  // The rules come from data/main.course.json, which the editor opens in a tab of its own (tools/editors/course.js).
+  timeLimit = course.timeLimit;
+  gemCount = course.gems.count;
+  seed = course.gems.seed;
+  fallPenalty = course.fallPenalty;
 
   onStart() {
     this.timeLeft = this.timeLimit;
@@ -15,7 +17,7 @@ export default class Game extends Behaviour {
     this.status = "playing"; // "playing" | "won" | "lost"
     if (this.gemCount > 0) {
       const r = scatterGems({ count: this.gemCount, seed: this.seed, clear: true });
-      this.total = r.placed;
+      this.total = r.placed + this.world.findByTag("bonus").length; // and the gems painted in the editor
     } else {
       this.total = this.world.findByTag("gem").length;
     }

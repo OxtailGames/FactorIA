@@ -1,0 +1,12 @@
+{
+  "editor": {
+    "vehicle": {
+      "say": {
+        "couldNotCheckTheVehicle": "Could not check the vehicle: {e}",
+        "couldNotCheckTheVehicle2": "Could not check the vehicle: {get}",
+        "notEveryChangeWasApplied": "Not every change was applied: {error}",
+        "valuesOfChangedDuringPlay": "Values of {names} changed during Play are not in the scene yet: select it and press Apply in the Inspector's Vehicle section."
+      }
+    }
+  }
+}

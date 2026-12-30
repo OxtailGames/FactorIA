@@ -1,0 +1,10 @@
+{
+  "editor": {
+    "foliage": {
+      "say": {
+        "foliageUndo": "foliage.undo: {error}",
+        "strokeCannotUndo": "The foliage stroke changed the instances file and cannot be undone."
+      }
+    }
+  }
+}

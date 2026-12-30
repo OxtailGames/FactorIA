@@ -1,7 +1,7 @@
 // One command of the open project run in a child `factoria` process on a worker thread, so the editor's UI thread never waits for
 // it: `factoria call --project DIR --no-graphics --json <command> <args>`. The Level generator's "Sheet of N seeds" runs review.sheet
 // this way (generating N levels takes seconds, and review.sheet sets the process-wide project root while it works, so it cannot run
-// on a worker thread of the editor itself). Cancel kills the child's process tree. Plain logic: no ImGui, no Editor (tests call it).
+// on a worker thread of the editor itself). Cancel kills the child's process tree. Plain logic: no Editor (tests call it).
 #pragma once
 
 #include <atomic>

@@ -8,6 +8,7 @@
 
 #include "doctest.h"
 #include "editor_internal.h"
+#include "editor_rig.h"
 #include "fa/authoring/authoring.h"
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
@@ -16,6 +17,7 @@
 
 using namespace fa;
 using namespace fa::editor;
+using fa::editor::testing::en;
 namespace stdfs = std::filesystem;
 
 namespace {
@@ -100,8 +102,8 @@ TEST_CASE("level model: a level.* command edits the scene only when it declares 
 TEST_CASE("level tool modes: names, hints and the number keys") {
     for (int i = 0; i < kLevelToolModeCount; ++i) {
         const LevelToolMode m = LevelToolMode(i);
-        CHECK(std::string(level_tool_mode_name(m)).size() > 2);
-        CHECK(std::string(level_tool_mode_hint(m)).size() > 20);
+        CHECK(en(level_tool_mode_name(m)).size() > 2);
+        CHECK(en(level_tool_mode_hint(m)).size() > 20);
     }
     CHECK(level_tool_mode_for_key(1) == LevelToolMode::Select);
     CHECK(level_tool_mode_for_key(2) == LevelToolMode::Box);
@@ -715,9 +717,8 @@ TEST_CASE("level undo entry: only level.restore, one entry per command") {
     CHECK(level_undo_command(Json::object({{"$voxel", Json::object()}})).empty());
     CHECK(level_undo_args(Json::object()).is_null());
     CHECK(level_no_undo_note(Json::object({{"changed", true}})).empty());
-    CHECK(
-        level_no_undo_note(Json::object({{"restoreSkipped", "the file is over 4 MB"}})).find("the file is over 4 MB") !=
-        std::string::npos);
+    CHECK(en(level_no_undo_note(Json::object({{"restoreSkipped", "the file is over 4 MB"}})))
+              .find("the file is over 4 MB") != std::string::npos);
 
     const LevelDoc doc = doc_of({box_at("b", {0, 1, 0}, {1, 1, 1})});
     const Json replace = level_replace_args("assets/levels/a.level.json", doc);
@@ -816,10 +817,10 @@ TEST_CASE(
 }
 
 TEST_CASE("level tool hints: Rotate says to drag round the centre, Select says Shift takes a selected brush out") {
-    const std::string rotate = level_tool_mode_hint(LevelToolMode::Rotate);
+    const std::string rotate = en(level_tool_mode_hint(LevelToolMode::Rotate));
     CHECK(rotate.find("sideways") == std::string::npos);
     CHECK(rotate.find("round") != std::string::npos);
-    CHECK(std::string(level_tool_mode_hint(LevelToolMode::Select)).find("takes it out") != std::string::npos);
+    CHECK(en(level_tool_mode_hint(LevelToolMode::Select)).find("takes it out") != std::string::npos);
 }
 
 TEST_CASE("level pick feature: a corner behind the first face is rejected by occlusion, the near one is returned") {

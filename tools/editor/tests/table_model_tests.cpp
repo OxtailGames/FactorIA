@@ -1,4 +1,5 @@
 // The Table panel's model (table_model.h): loading, sort, filter, selection, the arguments of the data.* edits and the marks.
+#include <atomic>
 #include <string>
 
 #include "doctest.h"
@@ -375,4 +376,115 @@ TEST_CASE("table model: a reload that removes the selected row clears the select
     CHECK(m.rows() == 3);
     CHECK(m.doc().row_index("potion") < 0);
     CHECK(m.selected_rows().empty());
+}
+
+TEST_CASE("table model: a deferred view keeps what is shown until the worker's rows are adopted") {
+    TableModel m = loaded();
+    CHECK(ids(m).size() == 4);
+    const std::uint64_t before = m.view_revision();
+    m.set_deferred(true);
+    m.toggle_sort("price", false);
+    CHECK(m.view_stale());
+    CHECK(ids(m) == std::vector<std::string>{"sword", "potion", "axe", "bread"});
+    CHECK(m.view_revision() == before);
+    const TableViewInput input = m.view_input();
+    // The model may be read again meanwhile: the input holds what it reads.
+    REQUIRE(m.load_text(kItems, "assets/data/items.table.json").ok());
+    const std::vector<int> shown = table_view(input);
+    CHECK(shown == std::vector<int>{3, 1, 0, 2});
+    m.adopt_view(shown);
+    CHECK_FALSE(m.view_stale());
+    CHECK(ids(m) == std::vector<std::string>{"bread", "potion", "sword", "axe"});
+    CHECK(m.view_position(3) == 0);
+    std::atomic<bool> cancel{true};
+    CHECK(table_view(input, &cancel).empty());
+}
+
+TEST_CASE("table model: an overlaid value shows until the file is read again") {
+    TableModel m = loaded();
+    m.overlay_cell(0, 2, 7);
+    CHECK(m.cell_text(0, 2) == "7");
+    m.overlay_cell(0, 2, Json(nullptr));  // cleared: the default shows
+    CHECK(m.cell_text(0, 2) == "10");
+    REQUIRE(m.load_text(kItems, "assets/data/items.table.json").ok());
+    CHECK(m.cell_text(0, 2) == "120");
+}
+
+TEST_CASE("table model: a selection of rows and columns made elsewhere") {
+    TableModel m = loaded();
+    m.set_picks({0, 2}, 2, 1, 2);
+    CHECK(m.selected_rows() == std::vector<int>{0, 2});
+    CHECK(m.primary_row() == 2);
+    CHECK(m.cell_selected(0, 2));
+    CHECK_FALSE(m.cell_selected(1, 2));
+    CHECK_FALSE(m.cell_selected(0, 3));
+    CHECK(m.selected_cells().size() == 4);
+    const auto args = m.cells_set_args("x");
+    REQUIRE(args.ok());
+    CHECK((*args)["cells"].size() == 4);
+    m.set_picks({1}, 1, -1, -1);
+    CHECK(m.selected_cells().empty());
+}
+
+TEST_CASE("table text: a typed cell becomes the column's kind, and a wrong one says why") {
+    TableModel m = loaded();
+    const auto& cols = m.doc().columns;
+    CHECK(*table_parse_cell(cols[2], " 42 ") == Json(42));
+    CHECK(table_parse_cell(cols[2], "4.0")->is_number_integer());
+    CHECK_FALSE(table_parse_cell(cols[2], "4.5").ok());
+    CHECK_FALSE(table_parse_cell(cols[2], "four").ok());
+    CHECK_FALSE(table_parse_cell(cols[2], "1e300").ok());
+    CHECK(table_parse_cell(cols[2], "")->is_null());
+    CHECK(*table_parse_cell(cols[3], "EPIC") == Json("epic"));
+    const auto wrong = table_parse_cell(cols[3], "rar");
+    REQUIRE_FALSE(wrong.ok());
+    CHECK(wrong.error().hint.find("rare") != std::string::npos);
+    CHECK(*table_parse_cell(cols[4], "Yes") == Json(true));
+    CHECK_FALSE(table_parse_cell(cols[4], "maybe").ok());
+    CHECK(*table_parse_cell(cols[5], "a, b") == Json::array({"a", "b"}));
+    CHECK(*table_parse_cell(cols[5], "[\"c, d\"]") == Json::array({"c, d"}));
+    CHECK_FALSE(table_parse_cell(cols[5], "[1,").ok());
+    CHECK(*table_parse_cell(cols[1], "  kept  ") == Json("  kept  "));
+    CHECK_FALSE(table_parse_cell(cols[6], "1").ok());
+}
+
+TEST_CASE("table text: a spreadsheet's clipboard with quoted cells") {
+    using Rows = std::vector<std::vector<std::string>>;
+    CHECK(table_parse_tsv("").empty());
+    CHECK(table_parse_tsv("a") == Rows{{"a"}});
+    CHECK(table_parse_tsv("a\tb\r\nc\td\r\n") == Rows{{"a", "b"}, {"c", "d"}});
+    CHECK(table_parse_tsv("\"two\nlines\"\t\"say \"\"hi\"\"\"\n") == Rows{{"two\nlines", "say \"hi\""}});
+    CHECK(table_parse_tsv("a\t") == Rows{{"a", ""}});
+    CHECK(table_parse_tsv("a\n\nb") == Rows{{"a"}, {""}, {"b"}});
+    CHECK(table_parse_tsv("5\" pipe") == Rows{{"5\" pipe"}});
+    CHECK(table_parse_tsv("\"\"") == Rows{{""}});
+}
+
+TEST_CASE("table text: a paste fills the selection or goes down and right, and is all or nothing") {
+    TableModel m = loaded();
+    const TableDoc& doc = m.doc();
+    const std::vector<int>& view = m.view();
+    // One value over two rows and two columns.
+    auto fill = table_plan_paste(doc, view, {0, 2}, 2, 3, "7");
+    REQUIRE_FALSE(fill.ok());  // 7 is no rarity
+    CHECK(fill.error().message.find("row 'sword', column 'rarity'") != std::string::npos);
+    fill = table_plan_paste(doc, view, {0, 2}, 2, 2, "7");
+    REQUIRE(fill.ok());
+    CHECK(fill->size() == 2);
+    CHECK((*fill)[1]["row"] == "axe");
+    CHECK((*fill)[1]["value"] == 7);
+    // A block from the second row, cut at the bottom and at the right.
+    auto block = table_plan_paste(doc, view, {1}, 4, 4, "true\tx, y\t999\tover\nfalse\t\nfalse\nfalse\n");
+    REQUIRE(block.ok());
+    REQUIRE(block->size() == 5);  // potion: stackable, tags (sellPrice is computed); axe: the two; bread: stackable
+    CHECK((*block)[1]["value"] == Json::array({"x", "y"}));
+    CHECK((*block)[3]["value"].is_null());
+    // The id column is left alone.
+    auto ids_ = table_plan_paste(doc, view, {0}, 0, 0, "other\tNew name");
+    REQUIRE(ids_.ok());
+    REQUIRE(ids_->size() == 1);
+    CHECK((*ids_)[0]["column"] == "name");
+    CHECK_FALSE(table_plan_paste(doc, view, {0}, 0, 0, "other").ok());
+    CHECK_FALSE(table_plan_paste(doc, view, {}, 1, 1, "x").ok());
+    CHECK_FALSE(table_plan_paste(doc, view, {0}, 1, 1, "").ok());
 }

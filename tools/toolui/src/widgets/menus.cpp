@@ -94,7 +94,9 @@ int typed_item(const Level& level, std::string_view wanted, int from, bool again
     for (int n = 0; n < count; ++n) {
         const int i = (start + n) % count;
         const Item& item = (*level.items)[std::size_t(i)];
-        if (selectable(item) && fold_for_search(item.label).starts_with(wanted)) return i;
+        if (selectable(item) && (fold_for_search(item.label).starts_with(wanted) ||
+                                 (!item.searchAlso.empty() && fold_for_search(item.searchAlso).starts_with(wanted))))
+            return i;
     }
     return -1;
 }
@@ -113,6 +115,7 @@ struct Outcome {
     std::function<void()> action;
     std::string focus;  // the id that gets the keyboard once declared
     std::string reveal;
+    int beside = 0;  // Left or Right with nothing to do here
 };
 
 void act(Ui& ui, const std::vector<Item>& items, const std::string& root, MenuState& state, Outcome& out) {
@@ -213,6 +216,8 @@ void act(Ui& ui, const std::vector<Item>& items, const std::string& root, MenuSt
                 } else if (input.key == UiKey::Left && d > 0) {
                     back(d);
                     return;
+                } else if (input.key == UiKey::Right || input.key == UiKey::Left) {
+                    out.beside = input.key == UiKey::Right ? 1 : -1;
                 }
             }
         }
@@ -547,6 +552,7 @@ MenuResult popup_of(Ui& ui, std::string_view key, const std::vector<Item>& items
     } else {
         act(ui, items, root, state, outcome);
     }
+    out.beside = outcome.beside;
     if (outcome.close) {
         out.closed = true;
         out.chosen = std::move(outcome.chosen);

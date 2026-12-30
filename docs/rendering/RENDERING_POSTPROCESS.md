@@ -189,7 +189,7 @@ writes one: on a GPU its cost is the fill rate of the frame, and bloom's chain r
 
 Where to see what the effects cost: `render.frame_graph` has a `postProcess` object with the post-processing passes (`bloom-*`,
 `exposure-*`, `post`...) and their summed `cpuMs` and `gpuMs`; the GPU time is `null` with `gpuStatus` `"unavailable"` and a reason where
-the backend has no timer (never 0), and the editor's Profiler panel shows the same in its "Post-processing" tab. The effects that share
+the backend has no timer (never 0), and the editor's Performance panel shows the same in its "Post-processing" tab. The effects that share
 the single `post` pass are not timed one by one (no per-effect estimate): `post` is their total
 ([PERFORMANCE_PROFILING.md](../performance/PERFORMANCE_PROFILING.md)).
 
@@ -222,9 +222,10 @@ Things to know:
   applies, and the answer says so: `notDrawn` lists them and `note` explains that their fields are stored and show where
   the renderer can draw them. `drawnChecked` is false when there is no renderer to ask
   (`graphics=false`).
-- **View > Post-processing** (docs/EDITOR.md) is the same stack on screen: a camera chooser, each effect in the order it runs with its
+- **The Post-processing section of the Inspector** (the level's row, a camera or a volume; Panels > Post-processing goes
+  to it) is the same stack on screen: a camera chooser, each effect in the order it runs with its
   switch, a "running" or "off" mark, whether this renderer draws it (`unsupported` with the reason on hover), its fields
   with the source of each value, one button per look and a **Stack off (A/B)** check that draws the game without any post-processing
-  to compare (`Renderer::set_post_bypass`: it changes no data and ends when the panel closes, collapses or is hidden behind another tab; while it is on, every capture of the game shows the picture without the stack too). Every edit goes through
+  to compare (`Renderer::set_post_bypass`: it changes no data and ends when the section is folded or not shown (the Inspector closed or behind another tab, another selection); while it is on, every capture of the game shows the picture without the stack too). Every edit goes through
   `postprocess.set` or `postprocess.apply_preset`, one undo step each, to the camera's own PostProcess or to the volume picked under
-  "Edit"; an effect this renderer does not draw (unsupported on this GPU) cannot be switched on from the panel (a look that switched it on can be switched off).
+  "Edit"; an effect this renderer does not draw (unsupported on this GPU) cannot be switched on from the section (a look that switched it on can be switched off).

@@ -151,11 +151,17 @@ public:
     // With its top left at `at`. Returns its size in pixels.
     Vec2 text(CanvasPoint at, std::string_view utf8, const CanvasTextLook& look = {});
 
+    // Under every shape of the picture, whenever they are added: the squares behind what has transparency, and over
+    // them the pictures (a texture's view), in the order added.
+    void px_checker(const Rect& r, float cell, Color a, Color b);
+    void px_image(const CanvasImage& image);
+
     void px_box(const Rect& r, Color color, float radius = 0.0f);
     void px_border(const Rect& r, Color color, float radius = 0.0f, float width = 1.0f);
     void px_line(Vec2 a, Vec2 b, Color color, float width = 1.0f);
     void px_curve(Vec2 a, Vec2 b, Vec2 c, Vec2 d, Color color, float width = 1.0f);
     void px_dot(Vec2 center, float radius, Color color);
+    void px_path(std::span<const Vec2> points, Color color, float width = 1.0f);  // one line through them all
     // `clip`: what of the node it may draw in, empty for all of it.
     Vec2 px_text(Vec2 at, std::string_view utf8, const CanvasTextLook& look = {}, const Rect& clip = {});
     // The size the text would have, in pixels.
@@ -227,6 +233,14 @@ public:
     virtual bool hit(std::size_t i, CanvasPoint at, double tolerance) const;
     // Draws one that can be seen. As shipped: a box with its name.
     virtual void draw(std::size_t i, CanvasPainter& painter, const CanvasItemState& state) const;
+    // True when an item drawn a second time, over the others, looks as it should under the pointer and at the cursor:
+    // the canvas then keeps the picture of the items while the pointer goes from one to another, and draws only that
+    // one, over it (under the overlay and the rulers). False: a change of either makes the whole picture again.
+    virtual bool draws_over() const { return false; }
+    // True for an item that draws nothing unless it is under the pointer or at the cursor, not even when selected or
+    // moving: it is not asked to draw otherwise, and what it shows meanwhile the underlay draws, in one walk of the
+    // model's own. Asked for every item that can be seen, after the underlay.
+    virtual bool quiet(std::size_t) const { return false; }
 };
 
 // Which parts of a model moved alone, for moves() and moved_since(). It is no longer than what reading everything again
@@ -294,6 +308,9 @@ public:
     virtual ~CanvasTool() = default;
     // A press of the main button at `at`. True: it is the tool's, and selects, moves and boxes nothing.
     virtual bool press(CanvasPoint at, std::uint8_t modifiers, int presses) = 0;
+    // Told before each drag(): the mods:: bits held at the last movement of the press (Shift keeps an axis, Alt draws
+    // from the centre...).
+    virtual void holding(std::uint8_t) {}
     // While a press it took goes on, and once when it is over (`ended`, or `cancelled` with nothing done).
     virtual void drag(CanvasPoint at, bool ended, bool cancelled) = 0;
     // A key; true: it is the tool's.
@@ -302,6 +319,12 @@ public:
     virtual bool first_key(const FieldInput&) { return false; }
     // Whether Escape is the tool's now, though nothing is selected.
     virtual bool wants_escape() const { return false; }
+    // Whether Enter and Escape are the tool's now from anywhere in its panel (a path half drawn, a polygon to close):
+    // they come to key() with the keyboard on the canvas, on another control of the panel not walked to with the
+    // keyboard, or with the pointer over the canvas. Without it, Enter on the canvas is a press of it.
+    virtual bool wants_confirm() const { return false; }
+    // Told before each picture: another number whenever the selection has other keys than at the last one.
+    virtual void selection_is(std::uint64_t) {}
     // Another value whenever what the underlay, the overlay or the items draw of the tool's state is another.
     virtual std::uint64_t drawn() const { return 0; }
 };
@@ -311,6 +334,10 @@ struct CanvasViewProps {
     const CanvasModel* model = nullptr;
     CanvasView* view = nullptr;      // null: the canvas keeps it
     Selection* selection = nullptr;  // null: the canvas keeps it
+    // Like the model's revision(), of selection->keys: another value whenever the host changed them. What the canvas
+    // changes itself it knows. 0: the keys are compared with the last ones at every build, which costs as many as are
+    // selected.
+    std::uint64_t selectionRevision = 0;
     CanvasAxes axes = CanvasAxes::Locked;
     CanvasLimits limits;
     bool yUp = false;        // values grow upwards (curves)
@@ -322,6 +349,10 @@ struct CanvasViewProps {
     bool snapGrid = false;   // moves land on the lines of the grid
     bool snapItems = true;   // and on the edges and middles of the items around (Alt turns both off)
     bool wheelZooms = true;  // the wheel of a mouse zooms; a trackpad pans, and both zoom with Mod
+    bool takesWheel = true;  // false: a picture that is only looked at; the wheel scrolls what holds the canvas
+    // A canvas inside something that scrolls: a wheel without Mod scrolls what holds it, with Mod it zooms (as a
+    // pinch does), and a drag with the middle button or Space pans. `wheelZooms` is not looked at.
+    bool wheelPasses = false;
     // Drawn under and over the items, in the picture of the canvas. With one of them, `drawRevision` says when what
     // they draw changed; 0: it may at every build, and the picture is made again at every build.
     std::function<void(CanvasPainter&)> underlay, overlay;
@@ -359,6 +390,7 @@ struct CanvasMove {
         keys;  // at `started`, `ended` and `cancelled`; empty in the reports between: the same ones
     double dx = 0.0, dy = 0.0;
     bool started = false, ended = false, cancelled = false;
+    std::string target{};  // Ui::edit_target() when it began
 };
 struct CanvasContext {
     std::string key;  // the item, "" the empty canvas
@@ -373,6 +405,7 @@ struct CanvasViewResult : WidgetResult {       // `changed`: what is selected is
     CanvasPoint pointer;                       // where the pointer is, while `hovered`
     std::string hot;                           // the item under it
     std::optional<std::string> activated;      // a double click or Enter on this item
+    std::optional<std::string> picked;         // an item pressed and let go where it was, selected before or not
     std::optional<CanvasPoint> doubleClicked;  // on the empty canvas
     std::optional<CanvasContext> context;
     std::vector<std::string> remove;  // Delete was pressed: the selected items, in their order

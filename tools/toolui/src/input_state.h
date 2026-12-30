@@ -8,6 +8,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -30,6 +31,7 @@ inline constexpr double kBlinkStops = 10.0;  // after this long without input th
 struct OpenEdit {
     Json before, last;
     bool secret = false;  // kept here too: the node may be gone when the edit ends
+    std::string target;   // Ui::edit_target() when it began
 };
 
 // What is dragged, and the nodes that take drops (fa/toolui/drag.h).
@@ -78,14 +80,19 @@ struct InputState {
     std::string capture;     // the node that is held, "" when the press was on nothing
     PointerButton button = PointerButton::Primary;
     bool captureForeign = false, captureContext = false, dragging = false, panning = false, touch = false;
-    std::uint8_t pressModifiers = 0, dragHeld = 0;  // held at the press; at the drag's last movement
-    Vec2 pressAt, lastAt;                           // pixels
-    std::string panArea;                            // the scroll area a finger would move
-    std::string barArea;                            // the scroll area whose bar is held
+    bool secondary = false;  // the held button is the secondary one of a node that takes it (Interaction::secondary)
+    std::uint8_t pressModifiers = 0, dragHeld = 0;            // held at the press; at the drag's last movement
+    double holdAt = std::numeric_limits<double>::infinity();  // when a finger held still asks for the context menu
+    Vec2 pressAt, lastAt;                                     // pixels
+    std::string panArea;                                      // the scroll area a finger would move
+    std::string barArea;                                      // the scroll area whose bar is held
     bool barVertical = true;
     float barGrab = 0.0f;  // pixels from the start of the thumb to the pointer
     double hotSince = 0.0;
     std::string lastClick;
+    std::string pressedLast;     // the node the pointer was last pressed on, "" on nothing (Interaction::confirms, Tab)
+    std::string pressedContent;  // Ui::pressed_content()
+    std::uint64_t presses = 0;   // Ui::presses()
     double lastClickTime = 0.0;
     Vec2 lastClickAt;
     bool doublePress = false;
@@ -96,6 +103,11 @@ struct InputState {
     Vec2 pressPoint;
     std::string foreignHover;
     bool panDrag = false;  // the capture moves the view of a node that is panned (Interaction::pan)
+    // A press that took the keyboard from a text field and its release may come before one build. The field tells what
+    // was typed at that build, so the click waits for it: what it does may take the field away.
+    bool leftText = false;               // the keyboard left a text field since the last build
+    std::optional<bool> heldOver;        // that release came over the node of the press, where it was then
+    std::vector<InputEvent> heldEvents;  // that release and the movements after it: end() feeds them
 
     // ---- The keyboard -----------------------------------------------------------------------------------------------
     bool spaceHeld = false;

@@ -1,7 +1,6 @@
 #include "frame_policy.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 
 namespace fa::editor {
@@ -20,19 +19,14 @@ FrameRequest frame_request(const EditorActivity& a) {
     };
     if (a.job) sooner(kProgressSeconds, a.job);
     if (a.jobEnded) sooner(0.0, "job done");
-    sooner(a.caretIn, "caret");
-    sooner(a.toastIn, "toast");
     sooner(a.wakeIn, a.wakeOwner);
     return r;
 }
 
-double caret_change_in(double anim, double idleSeconds) {
-    constexpr double kShown = 0.8, kPeriod = 1.2, kPast = 0.002;  // a hair later, so the frame sees the change
-    if (anim <= 0.0) return kShown - anim + kPast;
-    const double phase = std::fmod(anim, kPeriod);
-    const bool shown = phase <= kShown;
-    if (shown && idleSeconds > kCaretRestSeconds) return -1.0;
-    return (shown ? kShown : kPeriod) - phase + kPast;
+bool wake_draws_scene(FrameCause cause, const char* owner) {
+    if (cause == FrameCause::Wake) return true;
+    if (cause != FrameCause::Deadline) return false;
+    return !owner || (std::strcmp(owner, "caret") != 0 && std::strcmp(owner, "toast") != 0);
 }
 
 FilesDue files_look(double age, bool changed, bool watched, double seconds) {
@@ -64,6 +58,11 @@ void WakeList::ask(const char* owner, double at) {
 
 void WakeList::cancel(const char* owner) {
     std::erase_if(wakes_, [owner](const Wake& w) { return std::strcmp(w.owner, owner) == 0; });
+}
+
+bool WakeList::asked(const char* owner) const {
+    return std::any_of(wakes_.begin(), wakes_.end(),
+                       [owner](const Wake& w) { return std::strcmp(w.owner, owner) == 0; });
 }
 
 std::pair<double, const char*> WakeList::next() const {

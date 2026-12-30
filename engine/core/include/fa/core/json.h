@@ -9,8 +9,10 @@
 //   Vec3  : [x, y, z]         | {"x","y","z"} | [x, y] (z = 0)
 //   Vec4  : [x, y, z, w]      | {"x","y","z","w"}
 //   Color : [r, g, b(, a)]    | "#rgb" "#rrggbb" "#rrggbbaa" | "red", "white", ... (see color_names())
+//           | {"r","g","b","a"}
 //           components are 0..1 floats; if any component > 1 the array is
-//           treated as 0..255 bytes (with a warning-free conversion).
+//           treated as 0..255 bytes (with a warning-free conversion). The object
+//           is read as written, so a colour brighter than white is written as one.
 //   Rect  : [x, y, w, h]      | {"x","y","w","h"}
 #pragma once
 

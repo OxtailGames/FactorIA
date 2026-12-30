@@ -193,6 +193,7 @@ struct Gi2dJobPlan {
     gpu::View irradianceView{};  // the image written this frame (null without cascades)
     float xf[4] = {0, 0, 0, 0};  // image uv = world * xf.xy + xf.zw
     float intensity = 0.0f;      // GlobalIllumination2D.intensity
+    float historyKeep = 0.0f;    // the bounce: how much of the last frame's light comes back into this one
     int cascadePasses = 0;       // the passes of the cascades, the priming chain and the irradiance pass
 };
 

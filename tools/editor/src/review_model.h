@@ -1,11 +1,12 @@
-// The Review window's model (View > Review, docs/EDITOR.md "Review window"): the sheets review.sheet made, read from their
+// The review sheets' model (AI > Review..., docs/EDITOR.md "Review sheets"): the sheets review.sheet made, read from their
 // manifests (fa/tooling/review.h) into what the window draws, the keyboard moves of the selection, the size a picture is uploaded
 // at, what a pick will do before it is asked (the command, its arguments and the files it moves), the history of past picks and the
-// review.sheet arguments of the Level generator's "Sheet of N seeds". No ImGui, no Editor: tests/review_tests.cpp drives it. The window
+// review.sheet arguments of the Level generator's "Sheet of N seeds". No Editor: tests/review_tests.cpp drives it. The window
 // never reimplements a pick: it runs review.pick (or assets.pick for a sheet of asset candidates) in a child factoria (child_command_job.h).
 #pragma once
 
 #include <cstddef>
+#include "fa/toolui/text.h"
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -67,11 +68,17 @@ std::string review_superseded_by(const std::map<std::string, std::string>& super
 // string) the sheet belongs to, set by the caller: an offer made on an agent thread is dropped when another project is open by then.
 struct ReviewAnnounce {
     std::string sheet, label, slot, project;
+    std::string chat;  // the chat whose run made it, "" for a tool that is not one
 };
 // The sheet a command's `result` announces (its "sheet" member, which must be a review sheet id: "sheet-..."), with the `label` of its
 // arguments and the `slot` of its result; `sheet` is empty when the result announces nothing. One rule for the editor's queue
 // (Editor::run_queued) and for an AI module command on an agent thread (make_proxy_registry).
 ReviewAnnounce review_announce_from(const Json& result, const Json& args);
+
+// The thumbnails of a sheet as project-relative paths, in the order of their numbers, for the block of the conversation that
+// offers it: "" where an item has none or names a file outside the sheet's folder. At most kReviewBlockMaxPictures.
+inline constexpr std::size_t kReviewBlockMaxPictures = 64;
+std::vector<std::string> review_block_pictures(const ReviewSheetView& sheet);
 
 // The note of a pick is at most this many bytes (review.pick and assets.pick refuse a longer one). review_cut_note cuts a longer note
 // on a character boundary, never inside a UTF-8 sequence (a cut "é" would make the arguments invalid JSON text).
@@ -113,7 +120,7 @@ struct ReviewPickPlan {
     std::string command;
     Json args = Json::object();
     std::vector<ReviewMoveLine> moves;
-    std::string error;
+    toolui::Text error;
     bool canKeepFiles = true;  // the command takes `drop` (review.pick): "Keep the other files" is offered
 };
 ReviewPickPlan review_pick_plan(const ReviewSheetView& sheet, int n, bool drop, const std::string& note);
@@ -134,10 +141,10 @@ std::optional<ReviewHistoryRow> review_history_row(const Json& manifest);
 // Newest pick first.
 void review_sort_history(std::vector<ReviewHistoryRow>& rows);
 
-// The Level generator's "Sheet of N seeds": review.sheet arguments with ONE level item of the window's options (tilemap.generate
-// arguments without `seed`) and `seeds` = the window's seed and the next count-1 (wrapping after kLevelGenMaxSeed), `sampleScene`
+// The Level generator's "Sheet of N seeds": review.sheet arguments with ONE level item of the section's options (tilemap.generate
+// arguments without `seed`) and `seeds` = the section's seed and the next count-1 (wrapping after kLevelGenMaxSeed), `sampleScene`
 // when the sample is an entity (the scene it is in, as saved), and meta {"kind":"levelSeeds", "sampleFile"|"sampleEntity", "size"}
-// so a pick can bring the window back to these options. Fails like level_gen_arguments, and for a level above 1024 cells a side
+// so a pick can bring the section back to these options. Fails like level_gen_arguments, and for a level above 1024 cells a side
 // (the most review.sheet draws) or a count outside 2..kReviewSeedsMax.
 inline constexpr int kReviewSeedsMin = 2;
 inline constexpr int kReviewSeedsMax = 16;
@@ -147,7 +154,7 @@ Result<Json> review_level_seeds_args(const LevelGenOptions& o, int count, const 
 // The seed a pick of a level item chose: spec.level.seed of the pick result (or of manifest.picked.spec); nullopt when it is not a level.
 std::optional<std::int64_t> review_picked_level_seed(const Json& pickedOrResult);
 // The Level generator options that make the picked level of a "levelSeeds" sheet: the sample of its meta, and the size, model, window,
-// symmetry, wrapping and seed of the pick's spec.level (its other keys go to `extra`, so the window generates exactly the picked
+// symmetry, wrapping and seed of the pick's spec.level (its other keys go to `extra`, so the section generates exactly the picked
 // thumbnail's level). False (and `o` untouched) when the pick is not a level of such a sheet.
 bool review_level_options_from_pick(const Json& picked, const Json& meta, LevelGenOptions& o);
 

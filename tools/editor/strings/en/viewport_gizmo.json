@@ -1,0 +1,10 @@
+{
+  "editor": {
+    "viewport_gizmo": {
+      "say": {
+        "couldNotChange": "Could not change {field}: {err}",
+        "theSelectionMixesScreenSpace": "The selection mixes screen-space (HUD) and world entities, so it has no handles. Select one kind to use them, or edit Transform in the Inspector."
+      }
+    }
+  }
+}

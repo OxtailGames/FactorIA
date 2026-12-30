@@ -394,7 +394,8 @@ Color model_view_density_color(double t) {
     return s < 1.0 ? mix(lo, ok, s) : mix(ok, hi, s - 1.0);
 }
 
-Image render_model_view(const std::vector<ModelViewItem>& items, const ModelViewOptions& o) {
+Image render_model_view(const std::vector<ModelViewItem>& items, const ModelViewOptions& o,
+                        const std::atomic<bool>* cancel) {
     Image out;
     out.width = std::clamp(o.width, 1, 4096);
     out.height = std::clamp(o.height, 1, 4096);
@@ -468,6 +469,7 @@ Image render_model_view(const std::vector<ModelViewItem>& items, const ModelView
                 }
             }
             for (std::size_t k = sm.start; k + 3 <= end; k += 3) {
+                if (cancel && (k / 3) % 4096 == 0 && cancel->load(std::memory_order_relaxed)) return out;
                 std::uint32_t id[3] = {m.indices[k], m.indices[k + 1], m.indices[k + 2]};
                 if (id[0] >= vc || id[1] >= vc || id[2] >= vc) continue;
                 if (!proj[id[0]].ok || !proj[id[1]].ok || !proj[id[2]].ok) continue;

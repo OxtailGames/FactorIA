@@ -74,6 +74,12 @@ The answer is kept until the query, `recent`, `revision` or the language changes
 when there are many entries. What is typed in it is no edit. In `menu_search_entries` an action under a menu that is off
 is off too, with that menu's reason.
 
+For a list that is a panel of its own: `inlineResults` (the rows stand under the field, always shown) and `visibleRows`.
+An entry that is `marked` says it is open, and with `closable` its mark, or Ctrl/Cmd+W on the row, closes it
+(`closed` in the result). For a host that ranks by itself, over data too large to search in one build: `ranked` shows
+the entries in the order they come in, for whatever is typed, and nothing before something is typed.
+`choosesDisabled` lets a row that is off be chosen, so the host can say why. Another number in `reset` empties the field.
+
 ## Tooltips
 
 ```cpp
@@ -117,6 +123,7 @@ tooltip_layer(ui);
   (`danger`) is not pressed by Enter.
 - The button Enter presses is the one in the accent style, and no other button of the dialog is.
 - The main button is last on macOS and first elsewhere.
+- Buttons keep their text: the ones that do not fit beside the others go to the next row, in the same order.
 - The keyboard starts on the first field (a button or a link of the `body` is none), else on the main button, else on
   the way out; never on a destructive button while there is another place, and on the panel when every button is one. It
   cannot leave the dialog, and goes back where it was when it closes. From a menu item, that is where it was before the
@@ -138,7 +145,8 @@ if (cameraOpen) {
 
 - A popover sits next to a widget and does not cover it while there is room; declare it after that widget. Escape or a
   press outside closes it, and the press still reaches what it was on; a press on its widget is the widget's, so the
-  button that opened it can close it. It also asks to close when its widget is not there any more.
+  button that opened it can close it. It also asks to close when its widget is not there any more. `at` puts it at a
+  rectangle (where the pointer was) instead; `anchor` still says whose it is.
 - What does not fit in the window scrolls, and it keeps the height of a few controls even if it then covers its widget.
 - A sheet lies along one side of a panel, over it (`SheetProps::over`, `side`, `size`): a title, an X and a content that
   scrolls. Escape or the X closes it; a press beside it does not.

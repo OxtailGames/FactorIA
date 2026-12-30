@@ -4,7 +4,11 @@
 # and with an example game open, frames a second and milliseconds a frame in that time (and why those frames ran),
 # resident memory after a minute and the size of the editor's program. See docs/design/TOOLUI_BASELINE.md.
 #
-#   scripts/editor-baseline.sh [--factoria PATH] [--example NAME] [--out FILE]
+#   scripts/editor-baseline.sh [--factoria PATH] [--example NAME] [--out FILE] [--input [--entities N]]
+#
+# --input measures input latency instead: the editor gives its own window pointer and wheel events (the pointer over a
+# panel, a splitter dragged, a tab moved, the Hierarchy scrolled) and times each to the submitted frame, with an empty
+# scene, with the example game and with a scene of N entities (100000). Milliseconds as median, 99th percentile and worst.
 #
 # Without --factoria it builds factoria in Release into build/editor-baseline. It opens editor windows (about five
 # minutes in all) with a HOME of its own, so no settings of the user are read or written. Without a display that draws
@@ -14,13 +18,18 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 FACTORIA=""
 EXAMPLE=sky-hopper
+INPUT=0
+ENTITIES=100000
 OUT="$ROOT/build/editor-baseline.json"
 while [ $# -gt 0 ]; do
     case "$1" in
         --factoria) FACTORIA=$2; shift 2 ;;
         --example) EXAMPLE=$2; shift 2 ;;
         --out) OUT=$2; shift 2 ;;
-        *) echo "usage: scripts/editor-baseline.sh [--factoria PATH] [--example NAME] [--out FILE]" >&2; exit 2 ;;
+        --input) INPUT=1; shift ;;
+        --entities) ENTITIES=$2; shift 2 ;;
+        *) echo "usage: scripts/editor-baseline.sh [--factoria PATH] [--example NAME] [--out FILE]" \
+               "[--input [--entities N]]" >&2; exit 2 ;;
     esac
 done
 [ -d "$ROOT/examples/$EXAMPLE" ] || { echo "editor-baseline: no examples/$EXAMPLE" >&2; exit 2; }
@@ -34,10 +43,11 @@ fi
 [ -x "$FACTORIA" ] || { echo "editor-baseline: $FACTORIA is not a program" >&2; exit 2; }
 mkdir -p "$(dirname "$OUT")"
 
-exec python3 -I - "$FACTORIA" "$ROOT/examples/$EXAMPLE" "$OUT" <<'PY'
+exec python3 -I - "$FACTORIA" "$ROOT/examples/$EXAMPLE" "$OUT" "$INPUT" "$ENTITIES" <<'PY'
 import json, os, platform, shutil, statistics, subprocess, sys, tempfile, time
 
 factoria, example, out = os.path.abspath(sys.argv[1]), sys.argv[2], sys.argv[3]
+input_only, entities = sys.argv[4] == "1", int(sys.argv[5])
 work = tempfile.mkdtemp(prefix="fa-editor-baseline-")
 home = os.path.join(work, "home")
 os.makedirs(home)
@@ -69,6 +79,17 @@ def resident_mb(pid):
     return round(kb / 1024.0, 1)
 
 
+def footprint_mb(pid):
+    """macOS: the memory charged to the process, its compressed pages included; ps counts only what is resident, which
+    changes with the pressure on the machine. None elsewhere."""
+    if platform.system() != "Darwin":
+        return None
+    text = subprocess.check_output(["top", "-l", "1", "-pid", str(pid), "-stats", "mem"], text=True).split()[-1]
+    number = text.rstrip("+-")
+    scale = {"B": 1.0 / (1024 * 1024), "K": 1.0 / 1024, "M": 1.0, "G": 1024.0}.get(number[-1:])
+    return round(float(number[:-1]) * scale, 1) if scale else None
+
+
 def snapshot(path):
     """The editor's probe file (FA_EDITOR_PROBE); None before the first frame. It is rewritten while we read."""
     for _ in range(20):
@@ -83,11 +104,12 @@ def snapshot(path):
 
 
 class Editor:
-    def __init__(self, project, tag):
+    def __init__(self, project, tag, **more):
         self.probe = os.path.join(work, tag + ".probe.json")
         self.log = open(os.path.join(work, tag + ".log"), "wb")
         self.launched = now_ms()
-        self.process = subprocess.Popen([factoria, "editor", project], env=dict(env, FA_EDITOR_PROBE=self.probe),
+        self.process = subprocess.Popen([factoria, "editor", project],
+                                        env=dict(env, FA_EDITOR_PROBE=self.probe, **more),
                                         stdout=self.log, stderr=subprocess.STDOUT, cwd=work)
 
     def first_frame(self, limit=60.0):
@@ -130,6 +152,7 @@ def measure(name, path):
         time.sleep(30)
         cpu1, wall1, state1 = cpu_seconds(editor.process.pid), time.time(), snapshot(editor.probe)
         rss = resident_mb(editor.process.pid)  # a minute after the first frame
+        footprint = footprint_mb(editor.process.pid)
         frames = state1["frames"] - state0["frames"]
         spent = state1["frameMsTotal"] - state0["frameMsTotal"]
         def more(key):  # what was counted during the measured time, by who
@@ -144,12 +167,46 @@ def measure(name, path):
             "causes": more("causes"),
             "wakes": more("wakes"),
             "residentMB": rss,
+            "footprintMB": footprint,
             "onDemand": state1["onDemand"],
             "hidden": state0["hidden"] or state1["hidden"],
             "width": state1["width"],
             "height": state1["height"],
             "dpiScale": state1["dpiScale"],
         }
+    finally:
+        editor.stop()
+
+
+def large_project():
+    path = os.path.join(work, "large")
+    subprocess.run([factoria, "new", path, "--template", "2d-empty"], env=env, check=True, stdout=subprocess.DEVNULL)
+    scene = os.path.join(path, "scenes", "main.scene.json")
+    with open(scene, encoding="utf-8") as f:
+        data = json.load(f)
+    data["entities"] += [{"id": f"e{i}", "name": f"Entity {i}",
+                          "components": {"Transform": {"position": [i % 500, i // 500, 0]}}}
+                         for i in range(entities)]
+    with open(scene, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    return path
+
+
+def measure_input(name, path):
+    """The editor feeds itself the events; we wait until it says it is done."""
+    editor = Editor(path, name, FA_EDITOR_PROBE_INPUT="15")
+    try:
+        if not editor.first_frame(180.0):
+            return {"name": name, "note": "no frame in 180 s (the display is asleep or locked, or there is none)"}
+        end = time.time() + 1800
+        state = None
+        while time.time() < end and editor.process.poll() is None:
+            time.sleep(1)
+            state = snapshot(editor.probe) or state
+            if state and state.get("input", {}).get("done"):
+                return {"name": name, "scenarios": state["input"]["scenarios"], "hidden": state["hidden"],
+                        "width": state["width"], "height": state["height"], "dpiScale": state["dpiScale"]}
+        return {"name": name, "note": "the events were not all drawn (the editor ended, or no frame for half an hour)"}
     finally:
         editor.stop()
 
@@ -174,8 +231,13 @@ try:
     result["version"] = subprocess.check_output([factoria, "version"], env=env, text=True).strip()[:200]
     result["programStartMs"] = round((time.time() - started) * 1000)
     empty = project("empty")
+    if input_only:
+        result["entities"] = entities
+        result["input"] = [measure_input("empty", empty), measure_input("example", project("example")),
+                           measure_input("large", large_project())]
+        result["example"] = os.path.basename(example)
     starts = []
-    for i in range(4):  # the first one warms the system's caches and is not counted
+    for i in range(0 if input_only else 4):  # the first one warms the system's caches and is not counted
         editor = Editor(empty, f"start{i}")
         try:
             state = editor.first_frame()
@@ -185,8 +247,11 @@ try:
             break
         if i:
             starts.append(state["firstFrameUnixMs"] - editor.launched)
-    result["firstFrameMs"] = {"runs": starts, "median": statistics.median(starts)} if starts else None
-    if starts:
+    if not input_only:
+        result["firstFrameMs"] = {"runs": starts, "median": statistics.median(starts)} if starts else None
+    if input_only:
+        pass
+    elif starts:
         result["scenes"] = [measure("empty", empty), measure("example", project("example"))]
         result["example"] = os.path.basename(example)
     else:

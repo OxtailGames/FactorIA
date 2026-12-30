@@ -1,7 +1,7 @@
-// The Dress-up window's model (View > Dress-up): what a CharacterAppearance wears, as rows the window draws, and the arguments of the
-// commands behind its buttons. No ImGui, no Editor: tests/dressup_tests.cpp drives it. The window never reimplements the kit rules:
+// The Dress-up section's model: what a CharacterAppearance wears, as rows the section draws, and the arguments of the
+// commands behind its buttons. No Editor: tests/dressup_tests.cpp drives it. The section never reimplements the kit rules:
 // kit_resolve (fa/scene/character_kit.h) says which slots are covered and what the appearance asks that the kit does not have,
-// kit_random makes the Random button's character, and Bake calls `kit.compose`, so the window, the Console, the AI and a script
+// kit_random makes the Random button's character, and Bake calls `kit.compose`, so the section, the Console, the AI and a script
 // see the same character (docs/editor/EDITOR_DRESSUP.md, docs/animation/ANIMATION_KITS.md).
 #pragma once
 
@@ -32,7 +32,7 @@ struct DressupChoice {
     std::vector<std::string> ramps;  // the ramps the item offers, in file order
 };
 
-// One row of the window: a slot of the kit and what it wears now.
+// One row of the section: a slot of the kit and what it wears now.
 struct DressupSlot {
     std::string id;
     std::string doc;
@@ -48,7 +48,7 @@ struct DressupSlot {
     std::string hiddenNote;              // "hidden by hat" ("" when not hidden)
 };
 
-// Everything the window shows for one entity's CharacterAppearance.
+// Everything the section shows for one entity's CharacterAppearance.
 struct DressupView {
     bool ok = false;  // the kit loaded: `slots` is filled
     std::string kitPath;

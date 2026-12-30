@@ -55,9 +55,7 @@ struct ShareUi {
         consentPreview;      // the next report as the server would receive it (pretty JSON), "" = nothing to send yet
     int consentEntries = 0;  // entries in that report
 
-    // --- Feedback Settings window
-    bool settingsOpen = false;
-    bool settingsFocus = false;
+    // --- the Feedback page of Settings (settings_share_editor.cpp)
     double settingsPolled = -10;
     std::uint64_t settingsSeen = 0;
     ShareSettings settings;
@@ -88,7 +86,6 @@ struct ShareUi {
         std::string resultKind;  // queued | sent | waiting | rejected | failed | skipped
     };
     bool sendOpen = false;
-    bool sendFocus = false;
     std::uint64_t sendSession = 0;
     std::atomic<std::uint64_t> sendLive{
         0};  // the session whose results are still wanted (0 = none); read by the AI thread

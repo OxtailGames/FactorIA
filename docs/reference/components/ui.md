@@ -381,6 +381,7 @@ Single-line text input with a caret, a selection, the clipboard and IME composit
 | `pressed` | bool | `false` | Runtime: the pointer is held down on this widget. Read-only. Runtime-only (not saved). |
 | `text` | string | `""` | The text, UTF-8. Scripts may write it; no event is sent for a write. |
 | `placeholder` | string | `""` | Hint drawn at half alpha while `text` is empty. |
+| `keyboard` | string | `""` | Layout of the virtual keyboard for this field: "" (the game's language), "numeric", "email", a language ("fr") or a file of the project, keyboards/<name>.json (docs/UI_WORLD.md, "Virtual keyboard"). (since 0.82.0) |
 | `maxLength` | int | `64` | Longest text, in characters (code points). 0 = unlimited. Range 0..1000000. |
 | `password` | bool | `false` | Draws every character (and the composition) as '*'; Copy and Cut do nothing, the platform's input method is off, and the whole text is one word (word keys go to its ends, a double click selects all). `text` still holds what was typed and scripts can read it, and the composition. (since 0.30.0) |
 | `caret` | bool | `false` | Runtime: the caret is in the visible half of its blink (a 1 second cycle of the UI's own unscaled clock; it restarts visible on every edit). Drawn only while focused. Read-only. Runtime-only (not saved). |
@@ -612,4 +613,37 @@ A video on the screen (docs/menus/MENUS_RECIPES.md, "A studio intro"): plays an 
 | `ended` | bool | `false` | Runtime: true once the video reached its end (never while `loop`); false again after a seek or a restart. Read-only. Runtime-only (not saved). |
 | `time` | float | `0.0` | Runtime: seconds into the video, 0 .. duration. Assign to seek (the picture and the sound jump there). Range 0.0..1000000.0. Runtime-only (not saved). |
 | `duration` | float | `0.0` | Runtime: length of the video in seconds; 0 while the file is not open. Read-only. Runtime-only (not saved). |
+
+## VirtualKeyboard
+
+Since 0.82.0.
+
+An on-screen keyboard that types into a TextField: the keys are built below this entity, which is a WorldCanvas or a Panel. The engine also opens one by itself when a TextField takes the focus and there is no physical keyboard (factoria.json "ui": {"virtualKeyboard"}). docs/UI_WORLD.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `target` | string | `""` | Id of the TextField it types into. Empty = the field that has, or last had, the focus. |
+| `layout` | string | `""` | Key layout: en, es, fr, de, pt, it, email, numeric or a file keyboards/<name>.json of the project. Empty = the field's TextField.keyboard, else the one of the language. |
+| `shift` | int | `0` | Runtime: 0 = off, 1 = capital for the next letter, 2 = caps lock. Range 0..2. |
+| `symbols` | bool | `false` | Runtime: the digits and symbols are showing. |
+| `accents` | string | `""` | Runtime: the key whose accented letters are showing. |
+| `automatic` | bool | `false` | Runtime: the engine opened it, and takes it away when its field goes or the player is done. |
+
+## WorldCanvas
+
+Since 0.82.0.
+
+A rectangle in the world that shows the UI widgets below this entity (Panel, Button, Slider, ...): a menu on a wall, a watch, a computer screen. Its children are laid out in its pixels as screen UI is in the screen's (position, anchor, Panel layout). Pointed at with the mouse, a controller's ray or a finger. docs/UI_WORLD.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `size` | vec2 | `[0.8,0.6]` | Width and height of the rectangle in metres (times Transform.scale). |
+| `pixelsPerMetre` | float | `1000.0` | UI pixels in one metre; 1000 makes a pixel a millimetre, so a 24 px label is 24 mm tall. Each side of the picture is at most 4096 pixels. Range 1.0..100000.0. |
+| `curve` | float | `0.0` | Radius in metres of the vertical cylinder the rectangle is bent on, its ends towards the front (where the viewer is). 0 = flat. Range 0.0..1000.0. |
+| `doubleSided` | bool | `false` | True = seen from behind too (mirrored back so it reads). Only the front is pointed at and pressed. |
+| `onTop` | bool | `false` | True = drawn over the scene, never hidden by it (a marker, a wrist menu); `lit` is then ignored. |
+| `lit` | bool | `false` | True = the scene's lights shade it like a poster; false = it shows its own colours, like a display. |
+| `interactable` | bool | `true` | False = a display only: the mouse, rays and fingers go through it. |
+| `pokeDepth` | float | `0.004` | Metres a finger tip has to get past the surface to press. A finger that comes from behind never presses. Range 0.0..0.1. |
+| `pokeRelease` | float | `0.012` | Metres in front of the surface the finger tip has to come back to for the press to end. Range 0.0..0.1. |
 

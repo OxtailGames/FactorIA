@@ -12,13 +12,13 @@ on or off.
 Three ways to read it, all with the same `profile` section:
 
 - `factoria call perf.profile '{"frames":300,"warmup":30,"input":"replays/play.json"}'` runs the game headless with the
-  profiler on. (Inside the editor it answers `gpu_busy`: the editor already holds the graphics device. Use View > Profiler
+  profiler on. (Inside the editor it answers `gpu_busy`: the editor already holds the graphics device. Use Panels > Performance
   there, or `play.report`'s `profile`.)
 - `play.report` of an editor play session has a `profile` section covering the whole session (Play .. Stop).
-- The editor's **View > Profiler** panel shows it live while the game plays (EDITOR.md).
+- The editor's **Panels > Performance** panel shows it live while the game plays (EDITOR.md).
 
 With a headset on, what a frame has is its display's period and not the window's rate: the profile lists the frames over
-it as `overBudget` `headset.frame` (the wait for the headset is the zone `headset:wait`), the Profiler panel draws a line
+it as `overBudget` `headset.frame` (the wait for the headset is the zone `headset:wait`), the Performance panel draws a line
 at that budget across its frame graph, and `xr.info` `timing` has the missed frames and the age of the pose when a frame
 is seen (XR.md, "Frame timing") (repository only, not in the binary).
 
@@ -74,7 +74,7 @@ Reading it:
   many times; the result's `profileFrames` says how many it drew), reads the graph and puts the profiler back. Drawing
   again does not move the game (time does not advance) but it consumes the debug-draw queue: the redrawn pictures have
   no debug-draw lines, and lines queued since the last draw are lost. With `profileFrames: 0` (the call that only
-  reads: no profiler, no frame drawn again), or while a profile or the editor's Profiler panel already runs, it only
+  reads: no profiler, no frame drawn again), or while a profile or the editor's Performance panel already runs, it only
   reads what is there. On Metal, GLES3 and WebGL2 no frame is drawn for it and
   `gpu.reason` says there is no GPU timer.
 - What the screen effects cost is `postProcess` in the same result: `{passes, cpuMs, gpuMs, gpuStatus, gpuReason, gpuPassesTimed, gpuPartial, note}`. `passes`
@@ -83,7 +83,7 @@ Reading it:
   `gpuMs` are their sums. Where a GPU time does not exist (Metal, GLES3, WebGL2, the profiler off, or no answer yet) `gpuMs` is `null`,
   `gpuStatus` is `"unavailable"` and `gpuReason` says why: it is never 0. When only some of the passes have a GPU time (the timer caps the passes it times per frame), `gpuMs` is the sum of those, `gpuPassesTimed` counts them and `gpuPartial` is `true`: a lower bound. The effects folded into the single `post` pass (vignette,
   grain, grading, sharpen, outline, chromatic aberration...) are NOT timed one by one and no per-effect estimate is made: `post` is
-  their total. To find the costly one, switch effects off with `postprocess.set` and compare the total. The editor's Profiler panel has
+  their total. To find the costly one, switch effects off with `postprocess.set` and compare the total. The editor's Performance panel has
   the same table in its "Post-processing" tab (sampled every tenth frame; "unavailable" in a GPU column with no timer).
 - `memory` samples the process (resident memory now and at its peak), the JavaScript heap, texture memory, decoded audio (`audioDecodedMB`: sounds, streaming buffers and the music cache; `musicMB` is the music part of it: a song costs about 10 MB per minute per stem, docs/MUSIC.md)
   and the entity count, at the start, the end and the peak of the run: a number that only grows over a long session is a leak.

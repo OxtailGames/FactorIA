@@ -1,7 +1,7 @@
-// Painting on a model in the scene viewport (View > Model paint; docs/editor/EDITOR_MODELING.md, "Painting in the scene").
+// Painting on a model in the scene viewport (Panels > Model paint; docs/editor/EDITOR_MODELING.md, "Painting in the scene").
 // The brush, the stroke, the command and the undo steps are the Model panel's (model_paint_tool.h, model_paint_panel.cpp): one
-// tool, held by this window while it is open. What is here is the entity: its transform against the model's space, what is in
-// front of it, and the window.
+// tool, held by the viewport while the Model paint section of the selected entity has it armed (scene_paint_section.cpp).
+// What is here is the entity: its transform against the model's space, what is in front of it, and what the section shows.
 
 #include <algorithm>
 #include <chrono>
@@ -10,16 +10,20 @@
 #include <format>
 
 #include "brush_view.h"
+#include "inspector_drawers.h"
+#include "inspector_model.h"
 #include "editor_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/components_world.h"
 #include "fa/tooling/model_paint_session.h"
 #include "fa/tooling/project_fs.h"
-#include "imgui_internal.h"
 #include "model_paint_tool.h"
+#include "tool_sections.h"
 
 namespace fa::editor {
+
+using toolui::operator""_k;
 
 namespace {
 
@@ -103,45 +107,17 @@ std::string paint_radius_note(const Mat4& world, float radius) {
                        s.x, s.y, s.z);
 }
 
-void Editor::scene_paint_tick() {
+// The selected entity, and the model document its mesh was baked from (asked again when assets.json changes).
+void Editor::scene_paint_target() {
     ScenePaintUi& s = scenePaint_;
     ModelerUi& u = modeler_;
-    // one brush: opening this window takes it from the Model panel, and turning Paint on there closes this one
-    if (showScenePaint_) {
-        if (!s.wasOpen)
-            u.painting = false;
-        else if (u.painting && !s.modelerWasPainting)
-            showScenePaint_ = false;
-    }
-    s.modelerWasPainting = u.painting;
-    if (!showScenePaint_) {
-        if (!s.wasOpen) return;
-        if (u.paint) {
-            // closing: the stroke under the mouse is dropped, one already let go is still written
-            if (u.paint->stroking()) u.paint->cancel();
-            if (!showModeler_) {  // (else the Model panel ticks the tool from here on)
-                if (play_ != PlayState::Edit) return;
-                u.paint->tick({}, 0);
-                if (const auto out = u.paint->take_outcome()) model_paint_outcome(*out);
-                if (u.paint->pending() || u.paint->loading() || u.paint->session()) return;
-            }
-        }
-        s = ScenePaintUi{};
-        return;
-    }
-    s.wasOpen = true;
-    if (play_ != PlayState::Edit) {  // the tool is off in Play; a stroke already let go waits for the game to stop
-        if (u.paint && u.paint->stroking()) u.paint->cancel();
-        return;
-    }
-
     World& w = world();
     const Entity e = selected();
     const MeshRenderer* mr = e.is_null() ? nullptr : w.get<MeshRenderer>(e);
     const std::string target = mr ? w.id_of(e) : std::string();
     const std::string mesh = mr ? mr->mesh : std::string();
     if (target != s.target || mesh != s.mesh || scenePath_ != s.scene) {
-        if (u.paint && u.paint->stroking()) u.paint->cancel();
+        if (s.armed && u.paint && u.paint->stroking()) u.paint->cancel();
         s.target = target;
         s.mesh = mesh;
         s.scene = scenePath_;
@@ -154,23 +130,60 @@ void Editor::scene_paint_tick() {
         u.paintHit.reset();
         u.paintArmed = false;
     }
+    if (s.target.empty()) return;
+    std::int64_t time = 0;
+    if (const auto path = resolve_project_path(projectDir_, assets::kManifestFile); path.ok()) {
+        std::error_code ec;
+        const auto written = std::filesystem::last_write_time(*path, ec);
+        if (!ec) time = std::int64_t(written.time_since_epoch().count());
+    }
+    if (time != s.manifestTime) {
+        s.manifestTime = time;
+        const Result<std::string> doc = paint_model_of_mesh(projectDir_, s.mesh);
+        s.doc = doc.ok() ? *doc : std::string();
+        s.why = doc.ok() ? std::string() : doc.error().message + " " + doc.error().hint;
+    }
+}
+
+void Editor::scene_paint_tick() {
+    ScenePaintUi& s = scenePaint_;
+    ModelerUi& u = modeler_;
+    // one brush: arming this one takes it from the Model panel, and turning Paint on there gives this one up
+    if (s.armed) {
+        if (!s.wasArmed)
+            u.painting = false;
+        else if (u.painting && !s.modelerWasPainting)
+            disarm_tool(ToolKind::ScenePaint);
+    }
+    s.modelerWasPainting = u.painting;
+    if (!s.armed) {
+        if (!s.wasArmed) return;
+        if (u.paint) {
+            // given up: the stroke under the mouse is dropped, one already let go is still written
+            if (u.paint->stroking()) u.paint->cancel();
+            u.paintHit.reset();
+            u.paintArmed = false;
+            if (!showModeler_) {  // (else the Model panel ticks the tool from here on)
+                if (play_ != PlayState::Edit) return;
+                u.paint->tick({}, 0);
+                if (const auto out = u.paint->take_outcome()) model_paint_outcome(*out);
+                if (u.paint->pending() || u.paint->writing() || u.paint->loading() || u.paint->session()) {
+                    wake_in(0.03, "model paint");
+                    return;
+                }
+            }
+        }
+        s.wasArmed = false;
+        return;
+    }
+    s.wasArmed = true;
+    if (play_ != PlayState::Edit) return;  // (update_tool_sections gives the tool up)
+
+    scene_paint_target();
     // (a stroke whose release the viewport never saw: it was closed or hidden under another tab mid-drag)
     if (u.paint && u.paint->stroking() && uiFrame_ - s.frameSeen > 1) u.paint->cancel();
 
-    if (!s.target.empty()) {  // which document the mesh comes from: asked again when assets.json changes
-        std::int64_t time = 0;
-        if (const auto path = resolve_project_path(projectDir_, assets::kManifestFile); path.ok()) {
-            std::error_code ec;
-            const auto written = std::filesystem::last_write_time(*path, ec);
-            if (!ec) time = std::int64_t(written.time_since_epoch().count());
-        }
-        if (time != s.manifestTime) {
-            s.manifestTime = time;
-            const Result<std::string> doc = paint_model_of_mesh(projectDir_, s.mesh);
-            s.doc = doc.ok() ? *doc : std::string();
-            s.why = doc.ok() ? std::string() : doc.error().message + " " + doc.error().hint;
-        }
-    }
+    World& w = world();
     if (!s.doc.empty()) {
         // the meshes that may stand in front of the model are read a few per frame, never all at the first click
         const auto began = std::chrono::steady_clock::now();
@@ -194,16 +207,124 @@ void Editor::scene_paint_tick() {
     t.overwrite = u.overwriteBaked;
     t.tick(s.doc, 0);
     if (const std::optional<ModelPaintOutcome> out = t.take_outcome()) model_paint_outcome(*out);
+    if (t.loading() || t.pending() || t.writing() || t.stroking()) wake_in(0.03, "model paint");
+}
+
+void Editor::set_scene_paint(bool armed) {
+    if (!armed) {
+        disarm_tool(ToolKind::ScenePaint);
+        return;
+    }
+    arm_tool(ToolKind::ScenePaint);
+    scenePaint_.armed = true;
+}
+
+bool Editor::scene_paint_stroking() const {
+    const ModelerUi& u = modeler_;
+    return scenePaint_.armed && u.paint && (u.paint->stroking() || u.paint->pending() || u.paintArmed);
 }
 
 bool Editor::scene_paint_active() {
     const ScenePaintUi& s = scenePaint_;
-    if (!showScenePaint_ || !s.tabShown || play_ != PlayState::Edit || s.doc.empty() || !modeler_.paint) return false;
+    if (!s.armed || play_ != PlayState::Edit || s.doc.empty() || !modeler_.paint) return false;
     const Entity e = selected();
     return !e.is_null() && world().id_of(e) == s.target;
 }
 
-bool Editor::scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+// What the section shows and nothing else would build it again for.
+std::size_t Editor::scene_paint_shown() {
+    const ScenePaintUi& s = scenePaint_;
+    std::size_t h = s.armed ? 2 : 1;
+    const auto mix = [&h](std::size_t value) { h ^= value + 0x9e3779b9u + (h << 6) + (h >> 2); };
+    const auto text = [&](const std::string& value) { mix(std::hash<std::string>{}(value)); };
+    const auto number = [&](float value) { mix(std::hash<float>{}(value)); };
+    const Entity e = selected();
+    if (toolSections_ && toolSections_->scenePaint.opened() && !e.is_null() && world().has<MeshRenderer>(e)) {
+        mix(static_cast<std::size_t>(world().entity_revision(e)));
+        mix(static_cast<std::size_t>(files_revision()));
+    }
+    if (!s.armed) return h;
+    const ModelerUi& u = modeler_;
+    text(s.doc);
+    text(s.why);
+    text(s.behind);
+    mix(static_cast<std::size_t>((s.ready ? 1 : 0) | (u.paintPicking ? 2 : 0) | (u.paintPlacing ? 4 : 0)));
+    ModelPaintTool* const t = u.paint.get();
+    if (!t) return h;
+    mix(static_cast<std::size_t>((t->pending() ? 1 : 0) | (t->writing() ? 2 : 0) | (t->loading() ? 4 : 0) |
+                                 (t->ready() ? 8 : 0)));
+    text(t->error());
+    text(t->message());
+    if (const ModelPaintSession* session = t->session()) {
+        text(session->path());
+        mix(session->textured() ? 1u : 2u);
+        for (const PaintSessionLayer& layer : session->layers()) {
+            text(layer.name);
+            text(layer.blend);
+            number(layer.opacity);
+            mix(layer.visible ? 1u : 2u);
+        }
+    }
+    // (a click in the viewport picks a value or places the stencil)
+    const ModelPaintSettings& p = t->settings;
+    for (const float value : p.baseColor) number(value);
+    for (const float value : p.emissionColor) number(value);
+    for (std::size_t i = 0; i < kPaintChannels.size(); ++i)
+        if (paint_channel_is_grey(kPaintChannels[i])) number(t->settings.grey_value(kPaintChannels[i]));
+    number(p.radius);
+    mix(p.stencilPlaced ? 1u : 2u);
+    return h;
+}
+
+void Editor::declare_scene_paint_section(toolui::Ui& ui, InspectorHost& inspector, const std::string& id,
+                                         bool playing) {
+    World& w = world();
+    const Entity e = w.find_by_id(id);
+    const MeshRenderer* mr = w.get<MeshRenderer>(e);
+    if (!mr) return;
+    ScenePaintUi& s = scenePaint_;
+    ScenePaintSection& section = toolSections_->scenePaint;
+    ScenePaintHost h;
+    h.playing = playing;
+    h.armed = s.armed;
+    h.name = entity_label(w, e);
+    if (section.opened() && !playing) {  // a folded section reads nothing
+        scene_paint_target();
+        h.document = s.doc;
+        h.why = s.why;
+        const auto note = [&](const char* key, const toolui::Text& text, bool warning) {
+            h.notes.push_back({key, text, warning});
+        };
+        if (!h.document.empty()) {
+            if (!mr->texture.empty()) note("texture", "editor.scenepaint.texture"_k, true);
+            if (!mr->material.empty()) note("material", "editor.scenepaint.material"_k, true);
+            const auto white = [](const Color& c) { return c.r >= 0.999f && c.g >= 0.999f && c.b >= 0.999f; };
+            if (!white(mr->color) || !white(mr->tint)) note("color", "editor.scenepaint.color"_k, false);
+            const PaintPlacement place = PaintPlacement::of(w.world_matrix(e), {});
+            if (place.flat) note("flat", "editor.scenepaint.flat"_k, true);
+            const float radius = modeler_.paint ? modeler_.paint->settings.radius : ModelPaintSettings{}.radius;
+            if (const std::string scaled = paint_radius_note(place.world, radius); !scaled.empty() && !place.flat)
+                note("scale", toolui::literal_text(scaled), false);
+            if (w.has<Animator>(e)) note("animator", "editor.scenepaint.animator"_k, false);
+            if (s.armed && !s.ready) note("preparing", "editor.scenepaint.preparing"_k, false);
+            if (s.armed && !s.behind.empty())
+                note("behind", toolui::Text("editor.scenepaint.behind"_k, Json{{"name", s.behind}}), false);
+        }
+    }
+    h.setArmed = [this](bool armed) {
+        set_scene_paint(armed);
+        shell_->ui().invalidate();
+        wake_in(0.0, "inspector");
+    };
+    const std::string document = h.document;
+    h.controls = [this, &inspector, document](toolui::Ui& into) { declare_scene_brush(into, document, inspector); };
+    h.named = [&inspector](std::string_view name, std::string_view node) {
+        inspector.named(std::string(name), node, true);
+    };
+    section.declare(ui, h);
+}
+
+bool Editor::scene_paint_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     ScenePaintUi& s = scenePaint_;
     ModelerUi& u = modeler_;
     ModelPaintTool& t = model_paint_tool();
@@ -216,9 +337,8 @@ bool Editor::scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     const ModelPaintSession* session = t.session();
     if (!s.ready || !session || session->path() != s.doc || !w.active_in_hierarchy(e)) return false;
 
-    const ImGuiIO& io = ImGui::GetIO();
     const ViewMap map{&r, imgMin, size};
-    const CameraMask mask = CameraMask::of(w, r.view_camera_at(map.design(io.MousePos)));
+    const CameraMask mask = CameraMask::of(w, r.view_camera_at(map.design(sceneInput_.mouse)));
     if (!mask.draws(w, e)) return false;  // the camera of the viewport does not draw it
     s.place = PaintPlacement::of(w.world_matrix(e), session->origin_offset());
 
@@ -236,7 +356,7 @@ bool Editor::scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     const PaintHitAt hit_at = [&](float x, float y) -> std::optional<PaintHit> {
         behind.clear();
         Vec3 origin, direction;
-        r.view_screen_ray(map.design(ImVec2(x, y)), origin, direction);
+        r.view_screen_ray(map.design(Vec2(x, y)), origin, direction);
         const auto mine = raycast_painted(session->canvas(), session->mesh(), *s.place, origin, direction);
         if (!mine) return std::nullopt;
         const float nearer = mine->t * (1.0f - 1e-4f);
@@ -248,7 +368,7 @@ bool Editor::scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
             if (ground == e || !w.has<Terrain3D>(ground) || !w.active_in_hierarchy(ground) || !mask.draws(w, ground))
                 continue;
             Vec3 point;
-            if (terrain_under_mouse(w, ground, map, ImVec2(x, y), point) &&
+            if (terrain_under_mouse(w, ground, map, Vec2(x, y), point) &&
                 dot(point - origin, direction) / dot(direction, direction) < nearer) {
                 behind = entity_label(w, ground);
                 return std::nullopt;
@@ -257,88 +377,31 @@ bool Editor::scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
         return mine->hit;
     };
 
-    const bool over = hovered && hit_at(io.MousePos.x, io.MousePos.y).has_value();
+    const bool over = hovered && hit_at(sceneInput_.mouse.x, sceneInput_.mouse.y).has_value();
     s.behind = behind;
-    bool pressed = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    bool pressed = hovered && sceneInput_.clicked[0];
     if (pressed && !over) {
         // a press beside the model may be dragged onto it; a press on another entity selects that one
-        const Entity other = pick_at(map.design(io.MousePos));
+        const Entity other = pick_at(map.design(sceneInput_.mouse));
         pressed = other.is_null() || other == e;
     }
     model_paint_stroke_input(hit_at, pressed, hovered || t.stroking());
     return over || t.stroking();
 }
 
-void Editor::scene_paint_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
+void Editor::scene_paint_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
     if (!scene_paint_active() || !scenePaint_.place) return;
     const PaintPlacement place = *scenePaint_.place;
     const ViewMap map{&r, imgMin, size};
     const PaintToScreen project = [&](Vec3 point, float& x, float& y) {
         const Vec3 at = place.to_world(point);
         if (!r.view_in_front(at)) return false;
-        const ImVec2 screen = map.to_screen(at);
+        const Vec2 screen = map.to_screen(at);
         x = screen.x;
         y = screen.y;
         return true;
     };
-    dl->PushClipRect(imgMin, ImVec2(imgMin.x + size.x, imgMin.y + size.y), true);
-    model_paint_draw_brush(project, imgMin.x, imgMin.y);
-    dl->PopClipRect();
-}
-
-void Editor::draw_scene_paint_panel() {
-    if (ImGuiWindow* insp = ImGui::FindWindowByName("Inspector"); insp && insp->DockId != 0)
-        ImGui::SetNextWindowDockID(insp->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(340, 560), ImGuiCond_FirstUseEver);
-    scenePaint_.tabShown = ImGui::Begin("Model paint", &showScenePaint_);
-    if (!scenePaint_.tabShown) {
-        ImGui::End();
-        return;
-    }
-    const auto note = [](const std::string& text, bool warning) {
-        ImGui::PushStyleColor(ImGuiCol_Text, warning ? ImVec4(0.95f, 0.72f, 0.30f, 1)
-                                                     : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("%s", text.c_str());
-        ImGui::PopStyleColor();
-    };
-    ScenePaintUi& s = scenePaint_;
-    World& w = world();
-    const Entity e = selected();
-    const MeshRenderer* mr = e.is_null() ? nullptr : w.get<MeshRenderer>(e);
-    if (play_ != PlayState::Edit) {
-        note("Stop the game to paint: the brush is off while it runs.", false);
-    } else if (!mr || w.id_of(e) != s.target) {
-        ImGui::TextWrapped(
-            "Select an entity with a MeshRenderer whose .glb was baked from a model document (model.create, then "
-            "model.bake). The brush works in the viewport on the selected model.");
-    } else if (s.doc.empty()) {
-        ImGui::TextUnformatted(entity_label(w, e).c_str());
-        ImGui::SetItemTooltip("The selected entity");
-        note(s.why, true);
-    } else {
-        ImGui::TextUnformatted(entity_label(w, e).c_str());
-        ImGui::SetItemTooltip("The selected entity. A click on it paints; a click on another entity selects that one");
-        at_track("scenepaint:target");
-        note(s.doc, false);
-        ImGui::SetItemTooltip("The model document the strokes paint: every entity that shows its .glb changes");
-        if (!mr->texture.empty())
-            note("MeshRenderer.texture is set and is drawn instead of the model's: clear it to see the paint.", true);
-        if (!mr->material.empty())
-            note("MeshRenderer.material is set and may draw instead of the model's textures.", true);
-        const auto white = [](const Color& c) { return c.r >= 0.999f && c.g >= 0.999f && c.b >= 0.999f; };
-        if (!white(mr->color) || !white(mr->tint)) note("MeshRenderer.color / tint multiply what is painted.", false);
-        const PaintPlacement place = PaintPlacement::of(w.world_matrix(e), {});
-        if (place.flat) note("A scale of this entity (or of a parent) is zero: there is nothing to paint on.", true);
-        if (const std::string scaled = paint_radius_note(place.world, model_paint_tool().settings.radius);
-            !scaled.empty() && !place.flat)
-            note(scaled, false);
-        if (w.has<Animator>(e)) note("The brush follows the model's rest pose, not an animated one.", false);
-        if (!s.ready) note("Preparing: reading the meshes of the scene...", false);
-        if (!s.behind.empty()) note("Under the mouse the model is behind '" + s.behind + "'.", false);
-        ImGui::Separator();
-        draw_model_paint_controls(s.doc);
-    }
-    ImGui::End();
+    model_paint_draw_brush(dl, project, imgMin);
 }
 
 }  // namespace fa::editor

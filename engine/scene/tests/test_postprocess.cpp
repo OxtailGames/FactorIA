@@ -101,6 +101,35 @@ TEST_CASE("PostProcess: everything is off by default, but the view under a Water
     }
 }
 
+TEST_CASE("PostProcess: the gain and the gamma are multipliers, read as they are written") {
+    const TypeInfo* t = info_of<PostProcess>();
+    REQUIRE(t);
+    PostProcess p;
+    for (const char* name : {"colorGradingGain", "colorGradingGamma"}) {
+        CAPTURE(std::string(name));
+        const FieldInfo* f = t->field(name);
+        REQUIRE(f);
+        REQUIRE(field_from_json(*f, &p, Json::parse("[1.05, 1, 0.94]")).ok());
+        const Color& c = *static_cast<const Color*>(f->ptr(&p));
+        CHECK(c.r == doctest::Approx(1.05));
+        CHECK(c.g == doctest::Approx(1.0));
+        CHECK(c.b == doctest::Approx(0.94));
+        CHECK(c.a == doctest::Approx(1.0));
+        REQUIRE(field_from_json(*f, &p, field_to_json(*f, &p)).ok());  // what a scene file holds reads back the same
+        CHECK(c.r == doctest::Approx(1.05));
+        CHECK_FALSE(field_from_json(*f, &p, Json::parse("[1.05, 1]")).ok());
+        CHECK_FALSE(field_from_json(*f, &p, Json::parse("[1.05, 1, \"x\"]")).ok());
+    }
+    // A colour keeps the 0..255 reading.
+    const TypeInfo* light = info_of<Light>();
+    REQUIRE(light);
+    Light l;
+    const FieldInfo* color = light->field("color");
+    REQUIRE(color);
+    REQUIRE(field_from_json(*color, &l, Json::parse("[255, 128, 0]")).ok());
+    CHECK(static_cast<const Color*>(color->ptr(&l))->r == doctest::Approx(1.0));
+}
+
 TEST_CASE("PostProcess: every field is documented and belongs to the metadata or to one effect") {
     const TypeInfo* t = info_of<PostProcess>();
     REQUIRE(t);

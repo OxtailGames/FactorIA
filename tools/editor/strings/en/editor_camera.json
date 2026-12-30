@@ -1,0 +1,15 @@
+{
+  "editor": {
+    "editor_camera": {
+      "say": {
+        "cannotSaveThisSetting": "Cannot save this setting: {error}",
+        "theCameraFollowsATarget": "The camera follows a target (FollowCamera): when you Play it moves back to it.",
+        "theGameSCameraCould": "The game's camera could not be moved: {error}",
+        "theGameSCameraIs": "The game's camera is orthographic: choose Front, Side or Top before putting it here.",
+        "theGameSCameraIs2": "The game's camera is a perspective one: choose Perspective before putting it here.",
+        "theGameSCameraIs3": "The game's camera is where you are looking. Undo takes it back.",
+        "theSceneHasNoCamera": "The scene has no camera to move. Add one (Hierarchy: create an empty entity, then Add Component > Camera) and try again."
+      }
+    }
+  }
+}

@@ -186,7 +186,7 @@ struct InputEvent {
 // What became of an event.
 struct InputResult {
     bool used = false;  // the interface took it: the host does nothing else with it
-    bool host = false;  // it is for another owner, the foreign node `owner` (the game view, a panel of another toolkit)
+    bool host = false;  // it is for another owner, the foreign node `owner` (the game view)
     std::string owner;
     std::string left;  // the foreign node the pointer has just left, so the host can tell it
 };
@@ -214,6 +214,7 @@ struct Interaction {
     bool passRedo = false;  // the same for Shift+Mod+Z (and Ctrl+Y outside macOS)
     bool arrows = false;    // takes the arrows, Home, End and the page keys itself (a slider)
     bool tabs = false;      // takes Tab itself (an editor of several lines)
+    bool tabsOnly = false;  // with `tabs`: Shift+Tab is not its own, and moves the keyboard back
     bool set = false;       // takes a value from the registry
     bool context = false;   // has a context menu: the right button, Shift+F10, the menu key
     bool foreign = false;   // another owner's rectangle: what happens inside it is the host's
@@ -221,12 +222,23 @@ struct Interaction {
     bool wheel = false;     // takes the wheel itself (a canvas that zooms)
     // The axes of the wheel it takes then: the other goes on to what holds it.
     ScrollAxis wheelAxes = ScrollAxis::Both;
+    // There is nothing more that way (up, or down): the wheel goes on to what holds it, as at the end of a scroll area.
+    bool wheelAtStart = false;
+    bool wheelAtEnd = false;
+    bool wheelZooms = false;     // a wheel held with Ctrl or Cmd zooms it: that one it keeps at both ends
     bool motion = false;         // needs a build on every move of the pointer over it
     bool passThrough = false;    // the pointer goes through it and all it holds (a tooltip)
     bool live = false;           // its picture changes every frame (a running game view)
     bool presses = false;        // gets every press of the main button as it happens (FieldInput::Kind::Press)
     bool modal = false;          // keeps the pointer and the keyboard in while it is shown
     bool shortcutScope = false;  // the shortcuts inside it work while the focus is inside it
+    // Of a panel, in a window whose presses take no keyboard (InputSettings::pressTakesKeyboard): a press inside it that
+    // is not on a text field gives the keyboard to the canvas under the press (a node with `pan`); under none, it stays
+    // on the panel's canvas that has it, or goes to the panel itself if the keyboard can be on it, or to its first
+    // canvas. Its keys then work after a click anywhere in it.
+    bool keepsKeyboard = false;
+    // With keepsKeyboard above it: a node the panel's keyboard goes to, as one with `pan` (a grid edited in place).
+    bool panelKeys = false;
     Dismiss dismiss = Dismiss::None;
     FocusGroup group = FocusGroup::None;
     bool groupAtSelected = false;  // Tab enters the group at its selected node, not where it was last
@@ -235,11 +247,18 @@ struct Interaction {
     bool dragUp = false;
     Shortcut shortcut;    // presses the node from the keyboard
     bool escape = false;  // takes Escape itself while the keyboard is on it (typing a number)
+    // Gets Escape and Enter while the pointer is over it or the keyboard is inside its shortcut scope (with the keyboard
+    // nowhere: the pointer was last pressed inside it): a canvas with a gesture to confirm or give up. A drag to cancel,
+    // a popup to close, a text being typed and, for Enter, a control the keyboard was walked to come first.
+    bool confirms = false;
     bool hollow = false;  // the pointer goes through it, and not through what it holds
     bool spins = false;   // painted another way as time passes: frames are asked for while some of it can be seen
     // Its view is panned: a drag of the middle button, or of the main one while Space is held, is its own
     // (Response::panDrag), also when it begins on something inside it.
     bool pan = false;
+    // The secondary button (and Ctrl with the main one on macOS) presses and drags it as the main one does (a canvas that
+    // paints with a second colour): `presses` and the drag say which it was. It asks for no context menu then.
+    bool secondary = false;
 };
 
 // One key or piece of text that reached a node, in the order it arrived. Press: a press of the main button on a node
@@ -251,15 +270,17 @@ struct FieldInput {
     std::uint8_t modifiers = 0;
     bool repeat = false;
     std::string text;
-    int presses = 0;  // of a Press: 1, 2 (a double one), 3, in the same place and close together
-    Vec2 at;          // of a Press: logical units from the node's top left, where it was on screen
+    int presses = 0;         // of a Press: 1, 2 (a double one), 3, in the same place and close together
+    Vec2 at;                 // of a Press: logical units from the node's top left, where it was on screen
+    bool secondary = false;  // of a Press: with the secondary button (Interaction::secondary)
 };
 
 // What happened to a node since the last build, and how it is now.
 struct Response {
     bool hovered = false, pressed = false, focused = false;  // now
     bool focusGained = false, focusLost = false;
-    int clicks = 0;  // times it was pressed: pointer, Enter, Space, its shortcut
+    bool focusResumed = false;  // it came back with give_back_focus(): a text field keeps its caret
+    int clicks = 0;             // times it was pressed: pointer, Enter, Space, its shortcut
     bool doubleClicked = false;
     bool context = false;        // its context menu was asked for
     std::uint8_t modifiers = 0;  // mods:: bits held at the press of the last click, context menu or start of a drag
@@ -276,6 +297,7 @@ struct Response {
     std::uint8_t wheelModifiers = 0;  // mods:: bits held at the last movement of the wheel
     float pinch = 1.0f;               // the factor pinched since the last build (of a node that takes the wheel)
     bool panDrag = false;             // the drag these fields tell of pans (Interaction::pan)
+    bool secondaryDrag = false;       // and this one is the secondary button's (Interaction::secondary)
     double hoveredFor = 0.0;          // seconds the pointer has been over it
     std::vector<FieldInput> input;
     std::optional<Json> setValue;
@@ -295,6 +317,7 @@ struct TextInputState {
     std::string id;             // that node
     Rect caret;                 // where its caret is, pixels of the framebuffer; empty until the node says
     std::uint64_t cancels = 0;  // grows when a composition was ended from here: the host cancels it
+    bool secret = false;        // it is a password: the host keeps the input method off
 };
 
 // ---- Edits and events ---------------------------------------------------------------------------------------------------
@@ -307,19 +330,21 @@ struct Edit {
     std::string id;
     EditPhase phase = EditPhase::Begin;
     Json value;  // Begin: before the edit; Change and Commit: the value; Cancel: the value of Begin, to put back
-    bool secret = false;  // a password: `value` is for the host and is never to be written out
+    bool secret = false;   // a password: `value` is for the host and is never to be written out
+    std::string target{};  // what it is of: Ui::edit_target() when it began, "": not said
 };
 
 // What a node of a tree that came from data did (docs/design/TOOLUI.md, "A tree from data").
 struct UiEvent {
     std::string id;
-    // "press", "doubleClick", "middle", "context", "dismiss", "set", "submit", "choose", "begin", "change", "commit" or
-    // "cancel"
+    // "press", "doubleClick", "middle", "context", "dismiss", "set", "submit", "choose", "begin", "change", "commit",
+    // "cancel" or "range" (a list of a tree from data that was given its "count" needs the rows {"first", "count"})
     std::string event;
-    Json value;           // of "set", "submit", "choose" and the steps of an edit, else null
-    bool secret = false;  // of a password: `value` is for the host and is never to be written out
+    Json value;            // of "set", "submit", "choose" and the steps of an edit, else null
+    bool secret = false;   // of a password: `value` is for the host and is never to be written out
+    std::string target{};  // of the steps of an edit, "submit" and "choose": Ui::edit_target(), "": not said
 };
-// [{"id", "event", "value" (when it has one)}]; of a secret node "secret": true in the place of "value"
+// [{"id", "event", "value" (when it has one), "target" (when said)}]; of a secret node "secret": true in the place of "value"
 Json events_json(const std::vector<UiEvent>& events);
 
 // ---- Settings and the frame loop ----------------------------------------------------------------------------------------
@@ -331,10 +356,16 @@ struct InputSettings {
     bool mac = false;
 #endif
     double doubleClickSeconds = 0.5;
-    float clickSlop = 4.0f;      // logical units a double click may move
-    float dragThreshold = 4.0f;  // logical units before a press becomes a drag
-    float wheelStep = 40.0f;     // logical units of one notch of the wheel
-    bool reduceMotion = false;   // no animations
+    double longPressSeconds = 0.5;  // a finger held still this long asks for the context menu
+    float clickSlop = 4.0f;         // logical units a double click may move
+    float dragThreshold = 4.0f;     // logical units before a press becomes a drag
+    float wheelStep = 40.0f;        // logical units of one notch of the wheel
+    bool reduceMotion = false;      // no animations
+    // A press of the pointer on a control gives it the keyboard, and Tab reaches it either way. False, for a window whose
+    // keys belong to what it shows (the editor's frame): outside menus and dialogs only a text field takes the keyboard
+    // from a press; a press elsewhere leaves it with the host's node that had it, or takes it from a control that would
+    // use the keys. A tab of the dock that is clicked then gives the keyboard to its panel.
+    bool pressTakesKeyboard = true;
 };
 
 // What a loop that draws on demand has to do. As an fa::FrameRequest: `work` is work (a frame now, also while the window

@@ -2,6 +2,7 @@
 #include "canvas_core.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -12,11 +13,14 @@ namespace {
 
 constexpr double kTiny = 1.0e-9;
 constexpr double kMinZoom = 1.0e-6, kMaxZoom = 1.0e6;
-constexpr std::size_t kGroup = 16;       // of the index
-constexpr std::size_t kMaxOps = 200000;  // of one picture
-constexpr double kMaxLines = 2000.0;     // of a grid or a ruler, each way
-constexpr float kSmallestText = 5.5f;    // pixels per em; smaller, a text is not drawn
-constexpr std::size_t kMaxTexts = 8192;  // that a canvas remembers
+constexpr std::size_t kGroup = 16;  // of the index
+constexpr double kWorn = 3.0;       // see BoxIndex::refit()
+constexpr std::size_t kRebuildMost = 32768;
+constexpr std::size_t kMaxOps = 200000;     // of one picture
+constexpr double kMaxLines = 2000.0;        // of a grid or a ruler, each way
+constexpr float kSmallestText = 5.5f;       // pixels per em; smaller, a text is not drawn
+constexpr std::size_t kMaxPictures = 4096;  // checkers or images of one picture
+constexpr std::size_t kMaxTexts = 8192;     // that a canvas remembers
 
 double zoom_clean(double v, double lo, double hi) {
     lo = std::isfinite(lo) ? std::clamp(lo, kMinZoom, kMaxZoom) : kMinZoom;
@@ -231,6 +235,16 @@ Color CanvasPainter::color(ColorRole role, float alpha) const {
 
 bool CanvasPainter::room() const { return out_.ops.size() < kMaxOps; }
 
+void CanvasPainter::px_checker(const Rect& r, float cell, Color a, Color b) {
+    if (out_.checkers.size() >= kMaxPictures || !(r.w > 0.0f) || !(r.h > 0.0f) || !(cell > 0.0f)) return;
+    out_.checkers.push_back({r, std::max(1.0f, cell), a, b});
+}
+
+void CanvasPainter::px_image(const CanvasImage& image) {
+    if (out_.images.size() >= kMaxPictures || !image.view || !(image.rect.w > 0.0f) || !(image.rect.h > 0.0f)) return;
+    out_.images.push_back(image);
+}
+
 void CanvasPainter::px_box(const Rect& r, Color color, float radius) {
     if (!room() || !(r.w > 0.0f) || !(r.h > 0.0f)) return;
     CanvasOp op;
@@ -276,6 +290,18 @@ void CanvasPainter::px_curve(Vec2 a, Vec2 b, Vec2 c, Vec2 d, Color color, float 
     op.color = color;
     op.width = std::max(1.0f, width * scale_);
     op.p = {a, b, c, d};
+    out_.ops.push_back(op);
+}
+
+void CanvasPainter::px_path(std::span<const Vec2> points, Color color, float width) {
+    if (!room() || points.size() < 2) return;
+    CanvasOp op;
+    op.kind = CanvasOp::Kind::Path;
+    op.color = color;
+    op.width = std::max(1.0f, width * scale_);
+    op.run = std::uint32_t(out_.points.size());
+    op.count = std::uint32_t(std::min(points.size(), DrawList::kMaxPathPoints));
+    out_.points.insert(out_.points.end(), points.begin(), points.begin() + std::ptrdiff_t(op.count));
     out_.ops.push_back(op);
 }
 
@@ -433,6 +459,8 @@ void BoxIndex::clear() {
     slot_.clear();
     dirty_.clear();
     marked_.clear();
+    spread_ = built_ = 0.0;
+    strayed_ = 0;
 }
 
 void BoxIndex::build(std::span<const CanvasRect> rects) {
@@ -466,9 +494,20 @@ void BoxIndex::build(std::span<const CanvasRect> rects) {
         levels_.push_back(std::move(level));
         under = &levels_.back().boxes;
     }
+    if (!levels_.empty())
+        for (const CanvasRect& box : levels_.front().boxes) spread_ += box.w + box.h;
+    built_ = spread_;
 }
 
-bool match_keys(std::set<std::string, std::less<>>& have, const std::set<std::string, std::less<>>& want) {
+bool match_keys(KeySet& held, const KeySet& asked) {
+    // With a range in either there is nothing to merge: the copy shares it.
+    if (!held.plain() || !asked.plain()) {
+        if (held == asked) return false;
+        held = asked;
+        return true;
+    }
+    KeySet::Set& have = *held.plain();
+    const KeySet::Set& want = *asked.plain();
     bool changed = false;
     auto a = have.begin();
     auto b = want.begin();
@@ -498,6 +537,7 @@ void BoxIndex::set(std::uint32_t i, const CanvasRect& r) {
     }
     leaves_[slot_[i]] = r;
     if (levels_.empty()) return;
+    ++strayed_;
     const std::uint32_t group = slot_[i] / std::uint32_t(kGroup);
     if (marked_.empty()) marked_.resize(levels_.front().boxes.size(), 0);
     if (!marked_[group]) marked_[group] = 1, dirty_.push_back(group);
@@ -507,7 +547,10 @@ void BoxIndex::refit() {
     for (std::size_t l = 0; l < levels_.size() && !dirty_.empty(); ++l) {
         const std::vector<CanvasRect>& under = l == 0 ? leaves_ : levels_[l - 1].boxes;
         for (const std::uint32_t group : dirty_) {
-            levels_[l].boxes[group] = group_box(under, group * kGroup);
+            CanvasRect& box = levels_[l].boxes[group];
+            const double was = box.w + box.h;
+            box = group_box(under, group * kGroup);
+            if (l == 0) spread_ += box.w + box.h - was;
             marked_[group] = 0;
         }
         if (l + 1 == levels_.size()) {
@@ -521,6 +564,13 @@ void BoxIndex::refit() {
         }
         dirty_.resize(kept);
     }
+    // Far moves leave groups that reach across each other, and every query then opens most of them. Building again costs
+    // a sort of all, so it waits for an eighth of them to have been said, and is left out where it would not fit in a
+    // frame (12 ms for 100,000; a query that looks at every box of as many takes 0.4 ms).
+    if (order_.size() > kRebuildMost || strayed_ < order_.size() / 8 || spread_ <= kWorn * built_) return;
+    std::vector<CanvasRect> rects(leaves_.size());
+    for (std::size_t k = 0; k < order_.size(); ++k) rects[order_[k]] = leaves_[k];
+    build(rects);
 }
 
 std::optional<CanvasRect> BoxIndex::bounds() const {
@@ -537,15 +587,36 @@ void BoxIndex::query(const CanvasRect& area, std::vector<std::uint32_t>& out) co
         to = std::min(to, boxes.size());
         for (std::size_t k = from; k < to; ++k) {
             ++looked_;
-            if (!boxes[k].overlaps(area)) continue;
-            if (level == 0)
+            const CanvasRect& box = boxes[k];
+            if (!box.overlaps(area)) continue;
+            if (level == 0) {
                 out.push_back(order_[k]);
-            else
+            } else if (box.x >= area.x && box.y >= area.y && box.right() <= area.right() &&
+                       box.bottom() <= area.bottom()) {
+                // All of it is inside: what it holds need not be looked at.
+                std::size_t each = 1;  // the leaves under one box of this level
+                for (std::size_t l = 0; l < level; ++l) each *= kGroup;
+                const auto first = order_.begin() + std::ptrdiff_t(std::min(order_.size(), k * each));
+                const auto last = order_.begin() + std::ptrdiff_t(std::min(order_.size(), (k + 1) * each));
+                out.insert(out.end(), first, last);
+            } else {
                 self(self, level - 1, k * kGroup, k * kGroup + kGroup);
+            }
         }
     };
     visit(visit, levels_.size(), 0, kGroup);
-    std::sort(out.begin() + std::ptrdiff_t(before), out.end());
+    const std::size_t found = out.size() - before;
+    // A few are sorted; many are marked and read back in their order, which is one pass.
+    if (found < order_.size() / 32) {
+        std::sort(out.begin() + std::ptrdiff_t(before), out.end());
+        return;
+    }
+    bits_.assign((order_.size() + 63) / 64, 0);
+    for (std::size_t k = before; k < out.size(); ++k) bits_[out[k] / 64] |= std::uint64_t(1) << (out[k] % 64);
+    std::size_t at = before;
+    for (std::size_t w = 0; w < bits_.size(); ++w)
+        for (std::uint64_t word = bits_[w]; word != 0; word &= word - 1)
+            out[at++] = std::uint32_t(w * 64 + std::size_t(std::countr_zero(word)));
 }
 
 // ---- Navigation ------------------------------------------------------------------------------------------------------

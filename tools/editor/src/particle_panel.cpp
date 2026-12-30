@@ -1,65 +1,47 @@
-// The Particle panel (View > Particles): an effect document (*.vfx.json, docs/PARTICLES.md "Effect documents") played by the engine's own
-// timeline with a time scrubber, a parts list, an inspector built from the reflected fields of ParticleEmitter (their descriptions are the
-// tooltips) and editors for gradients and curves. Everything it keeps is a vfx.edit call made by ParticleModel, so the Console and an AI make
-// the same edit, and each edit is ONE entry of the editor's undo stack. The rules are in particle_model.h; the playback in particle_preview.h.
-#include <algorithm>
-#include <cfloat>
-#include <cmath>
-#include <filesystem>
-#include <format>
-#include <map>
-#include <set>
-#include <string>
+#include "particle_panel.h"
 
-#include "editor_internal.h"
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <charconv>
+#include <cmath>
+#include <format>
+
 #include "fa/core/reflect.h"
 #include "fa/core/strings.h"
 #include "fa/scene/components.h"
-#include "fa/scene/curve.h"
-#include "imgui_internal.h"
-#include "inspector_model.h"
-#include "particle_curve.h"
+#include "fa/toolui/theme.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/fields.h"
+#include "fa/toolui/widgets/layout.h"
+#include "fa/toolui/widgets/menus.h"
 
 namespace fa::editor {
 
+using toolui::literal_text;
+using toolui::operator""_k;
+using toolui::Text;
+
 namespace {
 
-const ImVec4 kBad(1.0f, 0.55f, 0.45f, 1);
-const ImVec4 kWarn(1.0f, 0.8f, 0.4f, 1);
+constexpr float kNames = 150.0f;    // the column of part names of the timeline, logical units
+constexpr float kStacked = 620.0f;  // narrower than this the fields go under the preview
+constexpr std::size_t kMaxParts = 16;
+constexpr std::size_t kMaxDots = 4000;  // particles the preview draws
 
-ImU32 col32(Color c, float alphaMul = 1.0f) {
-    auto b = [](float v) { return int(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
-    return IM_COL32(b(c.r), b(c.g), b(c.b), b(c.a * alphaMul));
-}
+constexpr std::array<const char*, 19> kEssentials = {
+    "burst",  "rate",    "lifetime",     "lifetimeVariance", "speed",        "speedVariance", "direction",
+    "spread", "gravity", "startSize",    "endSize",          "sizeVariance", "startColor",    "endColor",
+    "blend",  "texture", "maxParticles", "worldSpace",       "drag"};
+// The emitter fields that have their own place in the panel: curves and gradients, over the fold and under it.
+constexpr std::array<const char*, 4> kCurves = {"colorGradient", "sizeCurve", "speedCurve", "alphaCurve"};
+constexpr std::array<const char*, 2> kTrailCurves = {"trailWidthCurve", "trailGradient"};
 
-void hint(const std::string& text) {
-    if (text.empty() || !ImGui::BeginItemTooltip()) return;
-    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
-    ImGui::TextUnformatted(text.c_str());
-    ImGui::PopTextWrapPos();
-    ImGui::EndTooltip();
-}
+enum Group : int { kEssential, kOther, kAll };
 
-// Buttons that wrap: a row starts with a plain item, `next(label)` puts the next button on the same line when it fits and on the next one when
-// it does not (a narrow window, the macOS CI display, must not push a button out of reach).
-struct FitRow {
-    float right;
-    FitRow() { right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x; }
-    void next(const char* label) {
-        const float w = ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-        if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + w <= right) ImGui::SameLine();
-    }
-};
-
-std::string last_segment(const std::string& pointer) {
-    const auto slash = pointer.find_last_of('/');
-    return slash == std::string::npos ? pointer : pointer.substr(slash + 1);
-}
-
-std::string range_tip(const FieldInfo& f) {
-    std::string tip = f.doc;
-    if (f.minValue != f.maxValue) tip += std::format("\nRange {:g} to {:g}.", f.minValue, f.maxValue);
-    return tip;
+template <class List>
+bool one_of(const List& list, const std::string& name) {
+    return std::any_of(list.begin(), list.end(), [&](const char* n) { return name == n; });
 }
 
 FieldInfo field_of(const char* name, FieldKind kind, const char* doc, float lo = 0, float hi = 0) {
@@ -72,1154 +54,925 @@ FieldInfo field_of(const char* name, FieldKind kind, const char* doc, float lo =
     return f;
 }
 
-// The default value of each field of a reflected type, as the panel shows a field the document does not set.
-Json defaults_of(const TypeInfo& t) {
-    DefaultObject d(t);
-    return object_to_json(t, d.get(), true, false);
-}
-
-const char* kEssentials[] = {"burst",      "rate",     "lifetime", "lifetimeVariance", "speed",        "speedVariance",
-                             "direction",  "spread",   "gravity",  "startSize",        "endSize",      "sizeVariance",
-                             "startColor", "endColor", "blend",    "texture",          "maxParticles", "worldSpace",
-                             "drag"};
-
-bool is_essential(const std::string& name) {
-    for (const char* e : kEssentials)
-        if (name == e) return true;
-    return false;
-}
-
-struct CurveField {
-    const char* name;
-    bool gradient;
-    float lo, hi;
-};
-// The emitter fields that are a curve or a gradient: drawn by their editors, not as JSON text.
-const CurveField kCurveFields[] = {{"colorGradient", true, 0, 1},    {"sizeCurve", false, 0, 1},
-                                   {"speedCurve", false, 0, 1},      {"alphaCurve", false, 0, 1},
-                                   {"trailWidthCurve", false, 0, 1}, {"trailGradient", true, 0, 1}};
-
-const CurveField* curve_field(const std::string& name) {
-    for (const CurveField& c : kCurveFields)
-        if (name == c.name) return &c;
-    return nullptr;
-}
-
 const TypeInfo* component_type(const char* name) {
     ensure_builtin_components();
     return TypeRegistry::global().find(name);
 }
 
+toolui::Layout row_layout(bool wrap = true) {
+    toolui::Layout layout;
+    layout.direction = toolui::Direction::Row;
+    layout.wrap = wrap;
+    layout.align = toolui::Align::Center;
+    layout.gap = toolui::Space::X6;
+    layout.shrink = 0.0f;
+    return layout;
+}
+
+toolui::Layout filling() {
+    toolui::Layout layout;
+    layout.grow = 1.0f;
+    layout.minWidth = layout.minHeight = 0.0f;
+    return layout;
+}
+
+void note(toolui::Ui& ui, std::string_view key, const Text& text, toolui::ColorRole ink = toolui::ColorRole::TextDim,
+          const Text& tooltip = {}) {
+    toolui::NodeDesc desc;
+    desc.kind = "label";
+    desc.role = toolui::Role::Text;
+    desc.text = text;
+    desc.tooltip = tooltip;
+    desc.input.hover = !tooltip.empty();
+    desc.look.tabular = true;
+    desc.look.wrap = true;
+    desc.decor.ink = ink;
+    desc.layout.shrink = 0.0f;
+    ui.leaf(key, desc);
+}
+
+std::string number_key(std::size_t i) { return std::to_string(i); }
+
+int index_of_key(std::string_view key) {
+    if (key.starts_with('c')) key.remove_prefix(1);
+    int i = -1;
+    std::from_chars(key.data(), key.data() + key.size(), i);
+    return i;
+}
+
 }  // namespace
 
-// ----------------------------------------------------------------------------------------------------------- document --
-ParticleModel& Editor::particle_ensure_model() {
-    if (!particle_.model) {
-        particle_.model =
-            std::make_unique<ParticleModel>(projectDir_, [this](const std::string& name, const Json& args) {
-                CommandResult r = engine_->commands().call(name, args);
-                if (!args.is_object() || !args.value("dryRun", false)) after_command(name, args, r);
-                return r;
-            });
+bool particle_tick(ParticlePlayback& state, const ParticleModel& model, ParticlePreview& preview, double dt) {
+    if (!model.is_open() || !model.valid()) return false;
+    preview.begin_frame();
+    preview.set_document(model.doc());  // the document as it is now, a drag in progress included
+    preview.catch_up();                 // a seek or an edit rebuilds one bounded share of its steps a frame
+    if (!model.doc()) return false;
+    if (!state.playing || state.scrubbing) return preview.catching_up();
+    const double step = std::clamp(dt, 0.0, 0.1) * double(state.speed);
+    if (preview.time() < preview.timeline_length()) {
+        preview.advance(step);
+    } else if (!state.loop) {
+        state.playing = false;
+    } else if ((state.loopWait += step) >= 0.4) {
+        state.loopWait = 0.0;
+        preview.seek(0.0);
     }
-    if (!particle_.preview) particle_.preview = std::make_unique<ParticlePreview>();
-    return *particle_.model;
+    return state.playing || preview.catching_up();
 }
 
-bool Editor::open_particle_document(const std::string& rel) {
-    if (!engine_) return false;
-    ParticleModel& m = particle_ensure_model();
-    ParticleUi& u = particle_;
-    const bool ok = m.open(rel);
-    u.openError = ok ? std::string() : m.error();
-    u.selectedPart = ok && !m.parts().empty() ? 0 : -1;
-    u.editorKey.clear();
-    u.selectedKey = u.dragKey = -1;
-    u.playing = true;
-    u.loopWait = 0.0;
-    if (ok) {
-        u.preview->set_document(m.doc());
-        u.preview->seek(0.0);
+// ----------------------------------------------------------------------------------------------- what the fields ask --
+
+class ParticlePanel::Fields final : public InspectorHost {
+public:
+    Fields(ParticlePanel& panel, const ParticleHost& host) : panel_(panel), host_(host) {}
+
+    toolui::ColorAt dropper() override { return host_.dropper; }
+    std::span<const toolui::DropOption> asset_options(const std::string& type, bool looked,
+                                                      std::uint64_t& revision) override {
+        revision = 0;
+        return host_.assets ? host_.assets(type, looked, revision) : std::span<const toolui::DropOption>{};
     }
-    showParticle_ = true;
-    focus_window("Particles");
-    if (!ok) notify("Cannot open " + rel + " in the Particles panel: " + m.error(), 2);
-    return ok;
+    std::span<const toolui::DropOption> entities(std::uint64_t& revision) override {
+        revision = 1;
+        return {};
+    }
+    std::string entity_label(const std::string& id) override { return id; }
+    Json full_value(const std::string&, const std::string&) override { return {}; }
+    FieldRange range(const std::string&, const std::string&, std::size_t, std::size_t) override { return {}; }
+    Result<Json> material_info(const std::string&) override { return Error{"an effect has no materials", ""}; }
+    void edit(const std::string&, const std::string&, const InspectorChange&) override {}
+    void named(const std::string& name, std::string_view node, bool /*enabled*/) override {
+        panel_.node(name, std::string(node));
+        // The curves and gradients of a part have a shorter name too.
+        const std::size_t at = name.rfind('/');
+        if (at == std::string::npos) return;
+        const std::string leaf = name.substr(at + 1);
+        if (leaf == "colorGradient" || leaf == "trailGradient")
+            panel_.node("pt:grad:" + leaf, std::string(node) + "/colors");  // the stops of colour
+        else if (leaf.ends_with("Curve") || leaf == "fade")
+            panel_.node("pt:curve:" + leaf, std::string(node) + "/view");  // the picture of the curve
+    }
+
+private:
+    ParticlePanel& panel_;
+    const ParticleHost& host_;
+};
+
+// ------------------------------------------------------------------------------------------------------------ panel --
+
+ParticlePanel::ParticlePanel() { add_builtin_drawers(drawers_); }
+
+void ParticlePanel::opened() {
+    view_ = {};
+    timelineView_ = {};
+    clipSelection_.clear();
+    partSelection_.clear();
+    clips_.tracks.clear();
+    clips_.markers.clear();
+    clips_.seconds = 0.0;
+    clips_.changed();
+    clipsAt_ = 0;
+    synced_ = -2;
+    fieldFilter_.clear();
 }
 
-void Editor::particle_close_document() {
-    if (particle_.model) particle_.model->close();
-    if (particle_.preview) {
-        particle_.preview->set_document(nullptr);
-        particle_.preview->seek(0.0);
+void ParticlePanel::focus_keys() { wantsFocus_ = true; }
+
+const Json& ParticlePanel::defaults(const TypeInfo& type) {
+    auto it = defaults_.find(type.name);
+    if (it == defaults_.end()) {
+        DefaultObject object(type);
+        it = defaults_.emplace(type.name, object_to_json(type, object.get(), true, false)).first;
     }
+    return it->second;
 }
 
-void Editor::particle_edited(const ParticleEditOutcome& out) {
-    if (!out.ok) {
-        notify(out.error, 1);
+std::optional<Vec2> ParticlePanel::time_px(const toolui::Ui& ui, double seconds, double yFraction) const {
+    const Rect r = ui.last_rect(timelineId_);
+    if (r.w <= 0.0f || r.h <= 0.0f) return std::nullopt;
+    const double x = double(r.x) + (seconds - timelineView_.x) * timelineView_.zoomX * double(ui.scale());
+    return Vec2{float(x), float(double(r.y) + yFraction * double(r.h))};
+}
+
+std::optional<Vec2> ParticlePanel::world_px(const toolui::Ui& ui, float x, float y) const {
+    const Rect r = ui.last_rect(canvasId_);
+    if (r.w <= 0.0f || r.h <= 0.0f) return std::nullopt;
+    const double scale = view_.zoomX * double(ui.scale());
+    return Vec2{float(double(r.x) + (double(x) - view_.x) * scale),
+                float(double(r.y) + (double(-y) - view_.y) * scale)};
+}
+
+void ParticlePanel::toggle_play(const ParticleHost& host) {
+    ParticlePlayback& s = *host.state;
+    s.playing = !s.playing;
+    s.loopWait = 0.0;
+    if (s.playing && host.preview->time() >= host.preview->timeline_length()) host.preview->seek(0.0);
+}
+
+// Several parts go in one edit, so that one undo brings them all back.
+void ParticlePanel::remove_parts(const ParticleHost& host, const std::vector<int>& parts) {
+    ParticleModel& m = *host.model;
+    if (!host.canEdit || parts.empty()) return;
+    if (parts.size() == 1) {
+        host.edited(m.remove_field("/parts/" + std::to_string(parts.front()), "Remove part"));
         return;
     }
-    if (out.step <= 0 || !particle_.model) return;
-    particle_drop_stale_step();  // an edit made on top of the outside change: the refused step cannot be applied any more
-    undo_.push_back(Json::object({{"$particle", Json::object({{"step", out.step}})}}));
-    redo_.clear();
-    lastEditKey_.clear();
-    particle_collect_steps();
+    const Json& doc = m.saved_json();
+    if (!doc.is_object() || !doc.contains("parts") || !doc["parts"].is_array()) return;
+    Json kept = Json::array();
+    for (std::size_t i = 0; i < doc["parts"].size(); ++i)
+        if (std::find(parts.begin(), parts.end(), int(i)) == parts.end()) kept.push_back(doc["parts"][i]);
+    host.edited(m.set_field("/parts", kept, "Remove parts"));
 }
 
-void Editor::particle_drop_stale_step() {
-    if (!particle_.model) return;
-    const int id = particle_.model->take_stale_step();
-    if (id <= 0) return;
-    for (auto* stack : {&undo_, &redo_})
-        stack->erase_if([id](const UndoEntry& e) {
-            return e.is_special("$particle") && e.data["$particle"].is_object() &&
-                   e.data["$particle"].value("step", 0) == id;
-        });
-    lastEditKey_.clear();
-    particle_collect_steps();
-}
+void ParticlePanel::declare(toolui::Ui& ui, const ParticleHost& host) {
+    nodes_.clear();
+    after_.clear();
+    rootId_ = ui.child_id("particles");
+    const Rect last = ui.last_rect(rootId_);
+    toolui::NodeDesc root;
+    root.kind = "particlePanel";
+    root.role = toolui::Role::Group;
+    root.name = "editor.panel.particle"_k;
+    root.layout = filling();
+    root.layout.gap = toolui::Space::X4;
+    root.layout.padding(toolui::Space::X6);
+    root.input.shortcutScope = true;
+    root.input.keepsKeyboard = true;  // it takes none itself: a press on a button leaves the keys where they were
+    if (wantsFocus_ && !timelineId_.empty() && ui.find(timelineId_)) {
+        ui.set_focus(timelineId_);
+        wantsFocus_ = false;
+    }
+    ui.open("particles", root);
 
-void Editor::particle_reload() {
-    if (!particle_.model) return;
-    particle_.model->reload();
-    particle_drop_stale_step();
-}
-
-void Editor::particle_collect_steps() {
-    if (!particle_.model) return;
-    std::set<int> keep;
-    for (const auto* stack : {&undo_, &redo_})
-        for (const Json& e : *stack)
-            if (e.is_object() && e.contains("$particle") && e["$particle"].is_object() &&
-                e["$particle"].value("step", 0) > 0)
-                keep.insert(e["$particle"]["step"].get<int>());
-    particle_.model->retain_steps(keep);
-}
-
-void Editor::particle_apply_undo(const Json& entry, bool forward) {
-    ParticleUi& u = particle_;
-    const int id = entry["$particle"].value("step", 0);
-    if (!u.model || !u.model->step(id)) {
-        notify("That effect edit is no longer remembered.", 1);
+    ParticleModel* m = host.model;
+    if (!host.hasProject || !m || !host.preview || !host.state) {
+        note(ui, "no-project", "editor.particle.noProject"_k);
+        ui.close();
         return;
     }
-    const std::string doc = u.model->step_document(id);
-    if (!doc.empty() && doc != u.model->path()) open_particle_document(doc);
-    if (!u.model->apply_step(id, forward)) {
-        // A refusal because the file changed outside the editor leaves the step where it was (the Reload button of the panel decides).
-        if (u.model->conflict()) (forward ? redo_ : undo_).push_back(entry);
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the effect edit: " + u.model->status(), 2);
-        return;
+    declare_toolbar(ui, host);
+    if (m->is_open() && m->conflict()) {
+        ui.row("conflict", row_layout());
+        note(ui, "text", "editor.particle.conflict"_k, toolui::ColorRole::Danger);
+        toolui::ButtonProps reload;
+        reload.name = "editor.particle.reload"_k;
+        reload.tooltip = "editor.particle.conflictTip"_k;
+        node("pt:conflict_reload", ui.child_id("reload"));
+        if (toolui::button(ui, "reload", reload).clicked && host.reload) host.reload();
+        ui.close();
     }
-    (forward ? undo_ : redo_).push_back(entry);
-    const int parts = int(u.model->parts().size());
-    if (u.selectedPart >= parts) u.selectedPart = parts - 1;
-    project_files_changed();
+    if (!m->is_open()) {
+        note(ui, "help", "editor.particle.help"_k);
+        note(ui, "help2", "editor.particle.help2"_k);
+        if (!host.openError.empty()) note(ui, "open-error", literal_text(host.openError), toolui::ColorRole::Danger);
+    } else if (!m->valid()) {
+        note(ui, "invalid", "editor.particle.invalid"_k, toolui::ColorRole::Danger);
+        note(ui, "why", literal_text(m->error()), toolui::ColorRole::Danger);
+        note(ui, "fix", "editor.particle.fix"_k);
+    } else {
+        if (!host.canEdit) note(ui, "running", "editor.particle.gameRuns"_k, toolui::ColorRole::Text);
+        declare_timeline(ui, host);
+        const float width = last.w > 0.0f ? last.w / ui.scale() : 1000.0f;
+        const float height = last.h > 0.0f ? last.h / ui.scale() : 500.0f;
+        const bool stacked = width < kStacked;
+        toolui::SplitterProps split;
+        split.name = "editor.particle.split"_k;
+        split.direction = stacked ? toolui::Direction::Column : toolui::Direction::Row;
+        split.size = stacked ? std::max(96.0f, height * 0.3f) : std::max(220.0f, width * 0.42f);
+        split.min = stacked ? 64.0f : 180.0f;
+        split.minOther = stacked ? 96.0f : 300.0f;
+        split.layout = filling();
+        toolui::splitter(
+            ui, stacked ? "stack" : "split", split, [&] { declare_preview(ui, host); },
+            [&] { declare_side(ui, host); });
+    }
+    // The fields of the part shown are declared by now: what was typed in one is written, in that part.
+    if (!after_.empty()) {
+        for (const std::function<void()>& act : after_) act();
+        after_.clear();
+        ui.invalidate();
+    }
+    ui.close();
 }
 
-Vec2 Editor::particle_time_pos(double seconds, double yFraction) const {
-    const ParticleUi& u = particle_;
-    const double len = std::max(1e-6, u.tlLength);
-    return Vec2{float(u.tlX + seconds / len * u.tlW), float(u.tlY + yFraction * u.tlH)};
-}
+// ---------------------------------------------------------------------------------------------------------- toolbar --
 
-Vec2 Editor::particle_canvas_pos(float worldX, float worldY) const {
-    const ParticleUi& u = particle_;
-    return Vec2{u.canvasX + u.canvasW * 0.5f + worldX * u.zoom, u.canvasY + u.canvasH * 0.5f - worldY * u.zoom};
-}
-
-// ----------------------------------------------------------------------------------------------------------- panel --
-void Editor::draw_particle_panel() {
-    ParticleUi& u = particle_;
-    ParticleModel& m = particle_ensure_model();
-
-    first_floating_window(ImVec2(160, 70), ImVec2(1040, 720));
-    if (!ImGui::Begin("Particles", &showParticle_)) {
-        u.focused = false;
-        ImGui::End();
-        return;
+void ParticlePanel::declare_toolbar(toolui::Ui& ui, const ParticleHost& host) {
+    ParticleModel& m = *host.model;
+    ParticlePlayback& s = *host.state;
+    if (host.files && filesRevision_ != host.filesRevision) {
+        fileOptions_.clear();
+        for (const std::string& f : *host.files) fileOptions_.push_back({.key = f, .name = literal_text(f)});
+        filesRevision_ = host.filesRevision;
     }
-    u.focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    ui.row("toolbar", row_layout());
+    node("pt:open", ui.child_id("open"));
+    filesListId_ = ui.child_id("open.list");
+    toolui::DropDownProps files;
+    files.name = "editor.particle.file"_k;
+    files.options = fileOptions_;
+    files.revision = filesRevision_ + 1;
+    files.value = m.path();
+    files.tooltip = fileOptions_.empty() ? Text("editor.particle.noFiles"_k) : Text("editor.particle.fileTip"_k);
+    files.enabled = !fileOptions_.empty();
+    files.reason = "editor.particle.noFiles"_k;
+    files.layout.width = 220.0f;
+    files.layout.shrink = 1.0f;
+    const toolui::DropDownResult picked = toolui::drop_down(ui, "open", files);
+    const std::string chosen = picked.changed && picked.value != m.path() ? picked.value : std::string();
 
-    // A drag whose release the widget did not report (the value stayed in memory): it becomes one edit now.
-    if (m.field_previewing() && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsAnyItemActive()) {
-        const std::string name = last_segment(m.preview_pointer());
-        particle_edited(m.commit_field("Edit " + name));
+    const auto button = [&](const char* key, const char* at, toolui::ButtonProps props) {
+        node(at, ui.child_id(key));
+        return toolui::button(ui, key, props).clicked;
+    };
+    {
+        toolui::ButtonProps p;
+        p.name = "editor.particle.new"_k;
+        p.icon = toolui::Icon::FileNew;
+        p.tooltip = "editor.particle.newTip"_k;
+        p.enabled = host.canEdit;
+        p.reason = "editor.particle.stopFirst"_k;
+        if (button("new", "pt:new", p) && host.create) host.create();
     }
-    if (m.is_open() && !m.field_previewing() && files_due(u.lastPoll, u.seen, 0.33)) {
-        if (m.poll_external()) m.set_status("The file changed on disk and was read again.");
-    }
-
-    draw_particle_toolbar(m);
-    if (m.is_open() && m.conflict()) {
-        ImGui::TextColored(kWarn, "The file changed outside the editor: undo and redo would overwrite that change.");
-        ImGui::SameLine();
-        if (ImGui::Button("Reload##conflict")) particle_reload();
-        ImGui::SameLine();
-        ImGui::TextDisabled("(Reload takes the file as it is on disk)");
-    }
+    if (!chosen.empty() && host.open) host.open(chosen);
     if (!m.is_open()) {
-        ImGui::Spacing();
-        ImGui::TextDisabled("Open an effect document (*.vfx.json) from the list above, make a new one with New, or "
-                            "double click one in the Project panel.");
-        ImGui::TextDisabled("An effect is emitters, a light flash, sounds and commands on one timeline "
-                            "(docs/PARTICLES.md, \"Effect documents\").");
-        if (!u.openError.empty()) ImGui::TextColored(kBad, "%s", u.openError.c_str());
-        ImGui::End();
+        ui.close();
         return;
     }
-    if (!m.valid()) {
-        ImGui::Spacing();
-        ImGui::TextColored(kBad, "This file does not load:");
-        ImGui::TextWrapped("%s", m.error().c_str());
-        ImGui::TextDisabled("Fix it with the Console (fs.edit) or an editor, then Reload.");
-        ImGui::End();
-        return;
+    {
+        toolui::ButtonProps p;
+        p.name = s.playing ? Text("editor.particle.pause"_k) : Text("editor.particle.play"_k);
+        p.icon = s.playing ? toolui::Icon::Pause : toolui::Icon::Play;
+        p.shortcut = {toolui::UiKey::Space};
+        p.tooltip = "editor.particle.playTip"_k;
+        if (button("play", "pt:play", p)) toggle_play(host);
     }
-    if (play_ != PlayState::Edit) ImGui::TextColored(kWarn, "The game is running: stop it to edit the effect.");
-
-    // The preview plays the document as it is now (a drag in progress included).
-    u.preview->begin_frame();
-    u.preview->set_document(m.doc());
-    u.preview
-        ->catch_up();  // a seek or an edit that is still being rebuilt does ONE bounded share of its steps per frame (begin_frame)
-    if (u.playing && !u.scrubbing && m.doc()) {
-        keep_previewing();
-        const double dt = std::min(0.1, double(ImGui::GetIO().DeltaTime)) * double(u.speed);
-        if (u.preview->time() >= u.preview->timeline_length()) {
-            if (u.loop) {
-                u.loopWait += dt;
-                if (u.loopWait >= 0.4) {
-                    u.loopWait = 0.0;
-                    u.preview->seek(0.0);
-                }
-            } else {
-                u.playing = false;
-            }
-        } else {
-            u.preview->advance(dt);
+    {
+        toolui::ButtonProps p;
+        p.name = "editor.particle.restart"_k;
+        p.tooltip = "editor.particle.restartTip"_k;
+        if (button("restart", "pt:restart", p)) {
+            host.preview->seek(0.0);
+            s.playing = true;
+            s.loopWait = 0.0;
         }
     }
-
-    draw_particle_timeline(m);
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float leftW = std::clamp(avail.x * 0.42f, 220.0f, std::max(220.0f, avail.x - 300.0f));
-    ImGui::BeginChild("##ptcanvas", ImVec2(leftW, avail.y), false);
-    draw_particle_canvas(m);
-    ImGui::EndChild();
-    ImGui::SameLine();
-    ImGui::BeginChild("##ptedit", ImVec2(0, avail.y), false);
-    draw_particle_parts(m);
-    draw_particle_inspector(m);
-    ImGui::EndChild();
-    ImGui::End();
-}
-
-void Editor::draw_particle_toolbar(ParticleModel& m) {
-    ParticleUi& u = particle_;
-    const bool editable = play_ == PlayState::Edit;
-    ImGui::SetNextItemWidth(260);
-    if (ImGui::BeginCombo("##ptfile", m.is_open() ? m.title().c_str() : "Open an effect...")) {
-        // The list is made only while the combo is open (it lowercases every file name of the project).
-        std::vector<std::string> files;
-        for (const BrowserFile& f : projBrowser_.listing.files)
-            if (ends_with(to_lower(f.path), ".vfx.json")) files.push_back(f.path);
-        std::sort(files.begin(), files.end());
-        for (const std::string& f : files) {
-            if (ImGui::Selectable(f.c_str(), f == m.path())) open_particle_document(f);
-            at_track("pt:file:" + f);
-        }
-        if (files.empty()) ImGui::TextDisabled("No effect documents in the project yet. New makes one.");
-        ImGui::EndCombo();
+    const auto check = [&](const char* key, const char* at, const Text& name, const Text& tip, bool& value) {
+        toolui::CheckboxProps p;
+        p.name = name;
+        p.tooltip = tip;
+        p.value = value ? toolui::CheckState::On : toolui::CheckState::Off;
+        node(at, ui.child_id(key));
+        const toolui::CheckResult r = toolui::checkbox(ui, key, p);
+        if (r.changed) value = r.checked;
+    };
+    check("loop", "pt:loop", "editor.particle.loop"_k, "editor.particle.loopTip"_k, s.loop);
+    {
+        toolui::ButtonProps p;
+        p.name = "editor.particle.reload"_k;
+        p.tooltip = "editor.particle.reloadTip"_k;
+        if (button("reload", "pt:reload", p) && host.reload) host.reload();
     }
-    at_track("pt:open");
-    hint("The effect documents (*.vfx.json) of the project. A double click in the Project panel opens one too.");
-    FitRow row;
-    row.next("New");
-    ImGui::BeginDisabled(!editable);
-    if (ImGui::Button("New")) {
-        std::string rel;
-        for (int i = 1; i < 1000; ++i) {
-            rel = i == 1 ? "assets/vfx/effect.vfx.json" : std::format("assets/vfx/effect{}.vfx.json", i);
-            std::error_code ec;
-            if (!std::filesystem::exists(std::filesystem::path(projectDir_) / rel, ec)) break;
-        }
-        const ParticleEditOutcome out = m.create(rel);
-        if (!out.ok) {
-            notify(out.error, 1);
-        } else {
-            project_files_changed();
-            open_particle_document(rel);
-        }
+    const auto slider = [&](const char* key, const char* at, const Text& name, const Text& tip, float& value, double lo,
+                            double hi) {
+        ui.row(std::string(key) + "-group", row_layout(false));
+        note(ui, "label", name);
+        toolui::SliderProps p;
+        p.name = name;
+        p.tooltip = tip;
+        p.value = double(value);
+        p.min = lo;
+        p.max = hi;
+        p.layout.width = 100.0f;
+        node(at, ui.child_id(key));
+        const auto r = toolui::slider(ui, key, p);
+        if (r.changed || r.cancelled) value = float(std::clamp(r.value, lo, hi));
+        ui.close();
+    };
+    slider("speed", "pt:speed", "editor.particle.speed"_k, "editor.particle.speedTip"_k, s.speed, 0.1, 2.0);
+    {
+        ui.row("seed-group", row_layout(false));
+        note(ui, "label", "editor.particle.seed"_k);
+        toolui::NumberFieldProps p;
+        p.name = "editor.particle.seed"_k;
+        p.tooltip = "editor.particle.seedTip"_k;
+        p.value = double(host.preview->seed());
+        p.min = 0.0;
+        p.max = 99999.0;
+        p.step = 1.0;
+        p.decimals = 0;
+        p.layout.width = 76.0f;
+        node("pt:seed", ui.child_id("seed"));
+        const auto r = toolui::number_field(ui, "seed", p);
+        if (r.changed || r.cancelled)
+            host.preview->set_seed(std::uint32_t(std::llround(std::clamp(r.value, 0.0, 99999.0))));
+        ui.close();
     }
-    at_track("pt:new");
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("vfx.create: writes assets/vfx/effect.vfx.json with one burst emitter to edit from.");
-    if (!m.is_open()) return;
-
-    row.next(u.playing ? "Pause" : "Play");
-    if (ImGui::Button(u.playing ? "Pause" : "Play")) {
-        u.playing = !u.playing;
-        u.loopWait = 0.0;
-        if (u.playing && u.preview->time() >= u.preview->timeline_length()) u.preview->seek(0.0);
-    }
-    at_track("pt:play");
-    hint("Plays and pauses the preview. Space while this panel has the keyboard.");
-    row.next("Restart");
-    if (ImGui::Button("Restart")) {
-        u.preview->seek(0.0);
-        u.playing = true;
-        u.loopWait = 0.0;
-    }
-    at_track("pt:restart");
-    hint("Plays the effect again from the start. The same seed gives the same particles every time.");
-    row.next("Loop");
-    ImGui::Checkbox("Loop", &u.loop);
-    at_track("pt:loop");
-    hint("Start again a moment after the last particle is gone.");
-    row.next("Reload");
-    if (ImGui::Button("Reload")) particle_reload();
-    at_track("pt:reload");
-    hint("Reads the file again; the undo steps stay.");
-
-    ImGui::SetNextItemWidth(110);
-    ImGui::SliderFloat("Speed", &u.speed, 0.1f, 2.0f, "%.2fx");
-    at_track("pt:speed");
-    hint("How fast the preview plays. The simulation steps stay the same size, so slow motion shows the same "
-         "particles.");
-    ImGui::SameLine();
-    int seed = int(u.preview->seed());
-    ImGui::SetNextItemWidth(80);
-    if (ImGui::DragInt("Seed", &seed, 0.2f, 0, 99999)) u.preview->set_seed(std::uint32_t(std::max(0, seed)));
-    at_track("pt:seed");
-    hint("The random seed of the preview. The same seed and the same time always show the same particles; a game gives "
-         "each play its own.");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(90);
-    ImGui::SliderFloat("Zoom", &u.zoom, 0.25f, 6.0f, "%.2f");
-    at_track("pt:zoom");
-    hint("Pixels per world unit of the preview. The mouse wheel over the preview zooms too.");
-    ImGui::SameLine();
-    ImGui::Checkbox("Grid", &u.showGrid);
-    at_track("pt:grid");
-    if (!m.status().empty()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", m.status().c_str());
-    }
-    if (u.focused && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
-        u.playing = !u.playing;
-        if (u.playing && u.preview->time() >= u.preview->timeline_length()) u.preview->seek(0.0);
-    }
+    slider("zoom", "pt:zoom", "editor.particle.zoom"_k, "editor.particle.zoomTip"_k, s.zoom, 0.25, 6.0);
+    check("grid", "pt:grid", "editor.particle.grid"_k, "editor.particle.gridTip"_k, s.grid);
+    if (!m.status().empty()) note(ui, "status", literal_text(m.status()));
+    ui.close();
 }
 
 // --------------------------------------------------------------------------------------------------------- timeline --
-void Editor::draw_particle_timeline(ParticleModel& m) {
-    ParticleUi& u = particle_;
-    ParticlePreview& pv = *u.preview;
+
+void ParticlePanel::declare_timeline(toolui::Ui& ui, const ParticleHost& host) {
+    ParticleModel& m = *host.model;
+    ParticlePlayback& s = *host.state;
+    ParticlePreview& preview = *host.preview;
+    preview.set_document(m.doc());
     const std::vector<ParticlePartInfo> parts = m.parts();
-    const double length = pv.timeline_length();
-    const float rulerH = 16.0f, rowH = 7.0f;
-    const float trackH = std::clamp(float(parts.size()) * rowH + 6.0f, 22.0f, 124.0f);
-    const float w = std::max(120.0f, ImGui::GetContentRegionAvail().x);
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("##pttimeline", ImVec2(w, rulerH + trackH));
-    at_track("pt:timeline");
-    const bool hovered = ImGui::IsItemHovered();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float x0 = p0.x + 6.0f, x1 = p0.x + w - 6.0f;
-    u.tlX = x0;
-    u.tlW = x1 - x0;
-    u.tlY = p0.y;
-    u.tlH = rulerH + trackH;
-    u.tlLength = length;
-    auto xat = [&](double t) { return x0 + float(std::clamp(t / length, 0.0, 1.0)) * (x1 - x0); };
+    if (s.selectedPart >= int(parts.size())) s.selectedPart = int(parts.size()) - 1;
 
-    dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + rulerH + trackH), IM_COL32(28, 30, 36, 255), 3.0f);
-    // ruler: a tick about every 60 pixels at a round number of seconds
-    const double steps[] = {0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0};
-    double tick = steps[6];
-    for (double s : steps)
-        if (s / length * double(x1 - x0) >= 56.0) {
-            tick = s;
-            break;
+    const double length = std::max(0.001, preview.timeline_length());
+    if (clipsAt_ != m.doc_revision() || clips_.seconds != length) {
+        const bool other = clips_.seconds != length;
+        clipsAt_ = m.doc_revision();
+        clips_.tracks.clear();
+        clips_.markers.clear();
+        for (const ParticlePartInfo& p : parts) {
+            const bool lasts = p.type == "emitter" || p.type == "light";
+            const std::string name = p.name.empty() ? p.type : p.name;
+            clips_.tracks.push_back({number_key(std::size_t(p.index)),
+                                     std::format("{}  {}", p.index, name),
+                                     {{.key = "c" + number_key(std::size_t(p.index)),
+                                       .name = name,
+                                       .start = p.at,
+                                       .length = lasts ? p.duration : 0.0,
+                                       .movable = false,
+                                       .trimmable = false}}});
         }
-    for (double t = 0.0; t <= length + 1e-9; t += tick) {
-        const float x = xat(t);
-        dl->AddLine(ImVec2(x, p0.y + rulerH - 5), ImVec2(x, p0.y + rulerH), IM_COL32(150, 155, 170, 255));
-        dl->AddText(ImVec2(x + 3, p0.y + 1), IM_COL32(150, 155, 170, 255), std::format("{:g}s", t).c_str());
+        if (m.doc()) clips_.markers.push_back({"", m.doc()->duration});
+        clips_.seconds = length;
+        clips_.changed();
+        if (other) timelineView_.request = toolui::CanvasRequest::Fit;
     }
-    if (m.doc()) {
-        const float xe = xat(m.doc()->duration);
-        dl->AddLine(ImVec2(xe, p0.y + rulerH), ImVec2(xe, p0.y + rulerH + trackH), IM_COL32(110, 120, 150, 255), 1.0f);
-    }
-    // the parts: a bar from `at` for `duration` (emitters and lights), a diamond at `at` (sounds and commands)
-    for (const ParticlePartInfo& p : parts) {
-        const float y = p0.y + rulerH + 3.0f + float(p.index) * rowH;
-        if (y + rowH > p0.y + rulerH + trackH) break;
-        const bool sel = p.index == u.selectedPart;
-        const float xa = xat(p.at);
-        if (p.type == "sound" || p.type == "command") {
-            const ImU32 c = p.type == "sound" ? IM_COL32(110, 200, 255, 255) : IM_COL32(200, 150, 255, 255);
-            const float cy = y + rowH * 0.5f;
-            dl->AddQuadFilled(ImVec2(xa, cy - 3), ImVec2(xa + 3, cy), ImVec2(xa, cy + 3), ImVec2(xa - 3, cy), c);
-            if (sel) dl->AddCircle(ImVec2(xa, cy), 5.0f, IM_COL32(255, 255, 255, 255), 12);
-        } else {
-            const float xb = std::max(xa + 3.0f, xat(p.at + p.duration));
-            const ImU32 c = p.type == "light" ? IM_COL32(255, 215, 90, 255) : IM_COL32(255, 140, 70, 255);
-            dl->AddRectFilled(ImVec2(xa, y + 1), ImVec2(xb, y + rowH - 1), c, 2.0f);
-            if (sel) dl->AddRect(ImVec2(xa - 1, y), ImVec2(xb + 1, y + rowH), IM_COL32(255, 255, 255, 255), 2.0f);
+    if (synced_ != s.selectedPart) {
+        synced_ = s.selectedPart;
+        clipSelection_.clear();
+        partSelection_.clear();
+        if (s.selectedPart >= 0) {
+            clipSelection_.select("c" + std::to_string(s.selectedPart));
+            partSelection_.select(std::to_string(s.selectedPart));
         }
     }
-    // the playhead
-    const float xp = xat(pv.target_time());  // under the mouse even while the particles are catching up
-    dl->AddLine(ImVec2(xp, p0.y), ImVec2(xp, p0.y + rulerH + trackH), IM_COL32(255, 80, 80, 255), 2.0f);
-    dl->AddTriangleFilled(ImVec2(xp - 5, p0.y), ImVec2(xp + 5, p0.y), ImVec2(xp, p0.y + 7), IM_COL32(255, 80, 80, 255));
 
-    // Pressing on the timeline puts the playhead there and keeps it under the mouse until the button is released; a press on a part's row
-    // selects that part. Scrubbing pauses the preview (Play goes on from there).
-    auto time_at_mouse = [&] {
-        return std::clamp(double((ImGui::GetIO().MousePos.x - x0) / std::max(1.0f, x1 - x0)) * length, 0.0, length);
+    toolui::TimelineViewProps p;
+    p.name = "editor.particle.timeline"_k;
+    p.model = &clips_;
+    p.view = &timelineView_;
+    p.selection = &clipSelection_;
+    p.playhead = preview.target_time();
+    p.snap = false;
+    p.names = kNames;
+    p.placeholder = "editor.particle.noParts"_k;
+    p.tooltip = "editor.particle.timelineTip"_k;
+    const float rows = float(std::clamp<std::size_t>(parts.size(), 1, 6));
+    p.layout.height = toolui::kTimelineRuler + float(toolui::kTimelineRow) * rows + 6.0f;
+    p.layout.shrink = 0.0f;
+    timelineId_ = ui.child_id("timeline");
+    node("pt:timeline", timelineId_);
+    const toolui::TimelineViewResult r = toolui::timeline_view(ui, "timeline", p);
+    if (r.seek) {
+        s.playing = false;
+        preview.seek(*r.seek);
+    }
+    s.scrubbing = r.scrubbing;
+    if (r.playPause) toggle_play(host);
+    if (r.changed) {
+        const int i = index_of_key(clipSelection_.cursor);
+        if (i >= 0 && clipSelection_.contains(clipSelection_.cursor)) {
+            after_.push_back([this, &s, i] {
+                s.selectedPart = synced_ = i;
+                partSelection_.select(std::to_string(i));
+            });
+        }
+    }
+    if (!r.remove.empty()) {
+        std::vector<int> gone;
+        for (const std::string& key : r.remove) gone.push_back(index_of_key(key));
+        after_.push_back([this, &host, gone = std::move(gone)] { remove_parts(host, gone); });
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------- preview --
+
+void ParticlePanel::declare_preview(toolui::Ui& ui, const ParticleHost& host) {
+    ParticleModel& m = *host.model;
+    ParticlePlayback& s = *host.state;
+    ParticlePreview& preview = *host.preview;
+    ui.column("preview", filling());
+
+    // What is on the canvas, as one number: it is drawn again only when this moves.
+    std::uint64_t drawn = 0xcbf29ce484222325ull;
+    const auto mix = [&drawn](std::uint64_t v) { drawn = (drawn ^ v) * 0x100000001b3ull; };
+    mix(std::bit_cast<std::uint64_t>(preview.time()));
+    mix(m.doc_revision());
+    mix(preview.seed());
+    mix(preview.dots().size());
+    mix(std::bit_cast<std::uint32_t>(s.zoom));
+    mix(s.grid ? 1u : 2u);
+    mix(m.doc() ? 1u : 2u);
+
+    view_.zoomX = view_.zoomY = double(s.zoom);
+    toolui::CanvasViewProps c;
+    c.name = "editor.particle.preview"_k;
+    c.view = &view_;
+    c.grid = false;
+    c.movable = false;
+    c.multiple = false;
+    c.limits.minZoomX = c.limits.minZoomY = 0.25;
+    c.limits.maxZoomX = c.limits.maxZoomY = 6.0;
+    // The effect's position stays in the middle: the preview is not panned.
+    c.constrain = [&ui](toolui::CanvasView& v, Vec2 size) {
+        v.x = -double(size.x) / double(ui.scale()) / (2.0 * v.zoomX);
+        v.y = -double(size.y) / double(ui.scale()) / (2.0 * v.zoomY);
     };
-    if (ImGui::IsItemActivated() && hovered) {
-        const float my = ImGui::GetIO().MousePos.y - (p0.y + rulerH + 3.0f);
-        if (my >= 0.0f) {
-            const int row = int(my / rowH);
-            if (row >= 0 && row < int(parts.size())) u.selectedPart = row;
+    c.drawRevision = drawn | 1u;
+    c.tooltip = "editor.particle.previewTip"_k;
+    c.layout = filling();
+    c.underlay = [&](toolui::CanvasPainter& painter) {
+        if (s.grid) painter.grid(true, true, 50.0);
+        const Color axis = painter.color(toolui::ColorRole::TextDim, 0.6f);
+        painter.line({-8.0 / double(s.zoom), 0.0}, {8.0 / double(s.zoom), 0.0}, axis);
+        painter.line({0.0, -8.0 / double(s.zoom)}, {0.0, 8.0 / double(s.zoom)}, axis);
+        if (!m.doc()) return;
+        for (const PreviewLight& light : preview.lights()) {
+            const float radius = std::min(light.radius * s.zoom, 2000.0f);
+            Color color = light.color;
+            color.a *= std::clamp(0.05f * light.intensity, 0.0f, 0.5f);
+            for (int ring = 1; ring <= 6; ++ring)
+                painter.dot({double(light.x), double(light.y)}, radius * float(ring) / 6.0f, color);
         }
-    }
-    if (ImGui::IsItemActive()) {
-        u.scrubbing = true;
-        u.playing = false;
-        const double t = time_at_mouse();
-        if (std::abs(t - pv.target_time()) > 1e-6) pv.seek(t);
-    } else if (u.scrubbing) {
-        u.scrubbing = false;
-    }
-    hint("Click or drag to move the playhead: the effect is rebuilt up to that moment with the same seed, so a time "
-         "always shows the same particles. "
-         "A click on a part's bar selects it. Orange bars are emitters (the bar is their burst and `duration`), yellow "
-         "lights, blue diamonds sounds and purple ones commands; "
-         "the grey line is where the effect ends.");
-}
-
-// ------------------------------------------------------------------------------------------------------------ canvas --
-void Editor::draw_particle_canvas(ParticleModel& m) {
-    ParticleUi& u = particle_;
-    ParticlePreview& pv = *u.preview;
-    const ImVec2 size = ImGui::GetContentRegionAvail();
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    if (size.x < 40 || size.y < 40) return;
-    ImGui::InvisibleButton("##ptpreview", size);
-    at_track("pt:canvas");
-    if (ImGui::IsItemHovered() && ImGui::GetIO().MouseWheel != 0.0f)
-        u.zoom = std::clamp(u.zoom * std::pow(1.1f, ImGui::GetIO().MouseWheel), 0.25f, 6.0f);
-    u.canvasX = p0.x;
-    u.canvasY = p0.y;
-    u.canvasW = size.x;
-    u.canvasH = size.y;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 p1(p0.x + size.x, p0.y + size.y);
-    dl->AddRectFilled(p0, p1, IM_COL32(18, 19, 24, 255), 3.0f);
-    dl->PushClipRect(p0, p1, true);
-    const ImVec2 origin(p0.x + size.x * 0.5f, p0.y + size.y * 0.5f);
-    if (u.showGrid) {
-        float step = 50.0f * u.zoom;
-        while (step < 24.0f) step *= 2.0f;
-        for (float x = std::fmod(origin.x - p0.x, step); x < size.x; x += step)
-            dl->AddLine(ImVec2(p0.x + x, p0.y), ImVec2(p0.x + x, p1.y), IM_COL32(40, 42, 52, 255));
-        for (float y = std::fmod(origin.y - p0.y, step); y < size.y; y += step)
-            dl->AddLine(ImVec2(p0.x, p0.y + y), ImVec2(p1.x, p0.y + y), IM_COL32(40, 42, 52, 255));
-    }
-    dl->AddLine(ImVec2(origin.x - 8, origin.y), ImVec2(origin.x + 8, origin.y), IM_COL32(90, 100, 130, 255));
-    dl->AddLine(ImVec2(origin.x, origin.y - 8), ImVec2(origin.x, origin.y + 8), IM_COL32(90, 100, 130, 255));
-    if (!m.doc()) {
-        dl->AddText(ImVec2(p0.x + 8, p0.y + 8), IM_COL32(255, 140, 120, 255),
-                    "The file is not a valid effect: see Problems.");
-        dl->PopClipRect();
-        return;
-    }
-    // lights first: a glow of rings that gets fainter outwards
-    for (const PreviewLight& l : pv.lights()) {
-        const ImVec2 c(origin.x + l.x * u.zoom, origin.y + l.y * u.zoom);
-        const float r = std::min(l.radius * u.zoom, 2000.0f);
-        for (int k = 0; k < 6; ++k) {
-            const float f = 1.0f - float(k) / 6.0f;
-            dl->AddCircleFilled(c, r * f, col32(l.color, std::clamp(0.05f * l.intensity, 0.0f, 0.5f)), 32);
+        std::size_t drawnDots = 0;
+        for (const PreviewDot& dot : preview.dots()) {
+            if (++drawnDots > kMaxDots) break;
+            const float radius = std::max(0.75f, dot.size * 0.5f * s.zoom);
+            Color color = dot.color;
+            if (dot.additive) color.a *= 0.8f;
+            Color halo = color;
+            halo.a *= 0.45f;
+            const toolui::CanvasPoint at{double(dot.x), double(dot.y)};
+            painter.dot(at, radius, halo);
+            painter.dot(at, radius * 0.6f, color);
         }
-    }
-    int drawn = 0;
-    for (const PreviewDot& d : pv.dots()) {
-        if (++drawn > 4000) break;
-        const ImVec2 c(origin.x + d.x * u.zoom, origin.y + d.y * u.zoom);
-        const float r = std::max(0.75f, d.size * 0.5f * u.zoom);
-        if (c.x + r < p0.x || c.x - r > p1.x || c.y + r < p0.y || c.y - r > p1.y) continue;
-        // a soft particle: a faint halo and a firmer core (the renderer's texture is a soft disc)
-        const float a = d.additive ? 0.8f : 1.0f;
-        dl->AddCircleFilled(c, r, col32(d.color, 0.45f * a), r > 12.0f ? 24 : 12);
-        dl->AddCircleFilled(c, r * 0.6f, col32(d.color, a), r > 12.0f ? 20 : 10);
-    }
-    dl->AddText(ImVec2(p0.x + 6, p0.y + 4), IM_COL32(150, 155, 170, 255),
-                (std::format("{:.2f} s   {} particles   {} emitters   {} lights", pv.time(), pv.live_particles(),
-                             pv.live_emitters(), pv.lights().size()) +
-                 (pv.catching_up() ? std::format("   (catching up to {:.2f} s)", pv.target_time()) : std::string()))
-                    .c_str());
-    dl->PopClipRect();
-    hint("The preview: the effect played by the same timeline and particle simulation a game runs (additive blending "
-         "shows as normal; ribbon trails are not drawn). "
-         "The cross is the effect's position; +y is up. The mouse wheel zooms.");
-}
-
-// ------------------------------------------------------------------------------------------------------------- parts --
-void Editor::draw_particle_parts(ParticleModel& m) {
-    ParticleUi& u = particle_;
-    const bool editable = play_ == PlayState::Edit && m.valid();
-    const std::vector<ParticlePartInfo> parts = m.parts();
-    if (u.selectedPart >= int(parts.size())) u.selectedPart = int(parts.size()) - 1;
-    ImGui::SeparatorText("Parts");
-    for (const ParticlePartInfo& p : parts) {
-        ImGui::PushID(p.index);
-        const std::string label =
-            std::format("{}  {}  {}  at {:.2f} s###part", p.index, p.type, p.name.empty() ? "-" : p.name, p.at);
-        if (ImGui::Selectable(label.c_str(), p.index == u.selectedPart)) u.selectedPart = p.index;
-        at_track("pt:part:" + std::to_string(p.index));
-        ImGui::PopID();
-    }
-    if (parts.empty()) ImGui::TextDisabled("No parts.");
-
-    ImGui::BeginDisabled(!editable);
-    const bool full = parts.size() >= 16;
-    bool first = true;
-    FitRow row;
-    auto add = [&](const char* label, const char* track, const char* type, const char* tip) {
-        if (!first) row.next(label);
-        first = false;
-        ImGui::BeginDisabled(full);
-        if (ImGui::Button(label)) {
-            std::string what;
-            bool go = true;
-            if (std::string(type) == "sound") {
-                const std::vector<std::string> clips = list_asset_files(projectDir_, "audio", 1);
-                if (clips.empty()) {
-                    notify("No audio file in the project to play: add one first (assets.import or sfx.render).", 1);
-                    go = false;
-                } else {
-                    what = clips.front();
-                }
-            }
-            if (go) {
-                const ParticleEditOutcome out =
-                    m.add_item("/parts", ParticleModel::starter_part(type, what), -1, std::string("Add ") + type);
-                particle_edited(out);
-                if (out.ok) u.selectedPart = int(m.parts().size()) - 1;
-            }
-        }
-        at_track(track);
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("%s", full ? "An effect has at most 16 parts." : tip);
     };
-    add("+ Emitter", "pt:add_emitter", "emitter",
-        "vfx.edit add: a burst of particles at its time. Edit its look in the inspector below.");
-    add("+ Light", "pt:add_light", "light", "vfx.edit add: a flash of light that fades out over its duration.");
-    add("+ Sound", "pt:add_sound", "sound",
-        "vfx.edit add: plays the first audio file of the project once; pick the clip in the inspector.");
-    add("+ Command", "pt:add_command", "command",
-        "vfx.edit add: calls a game feel command (feel.shake, feel.hitStop, ...) at its time.");
-    const int sel = u.selectedPart;
-    row.next("Up");
-    ImGui::BeginDisabled(sel <= 0);
-    if (ImGui::Button("Up")) {
-        particle_edited(m.move_item("/parts", sel, sel - 1, "Move part up"));
-        u.selectedPart = sel - 1;
+    canvasId_ = ui.child_id("canvas");
+    node("pt:canvas", canvasId_);
+    const toolui::CanvasViewResult r = toolui::canvas_view(ui, "canvas", c);
+    if (r.viewChanged && float(view_.zoomX) != s.zoom) {
+        s.zoom = std::clamp(float(view_.zoomX), 0.25f, 6.0f);
+        ui.invalidate();
     }
-    at_track("pt:part_up");
-    ImGui::EndDisabled();
-    hint("Moves the selected part earlier in the list (the order only decides the default names and the order in this "
-         "list).");
-    row.next("Down");
-    ImGui::BeginDisabled(sel < 0 || sel + 1 >= int(parts.size()));
-    if (ImGui::Button("Down")) {
-        particle_edited(m.move_item("/parts", sel, sel + 1, "Move part down"));
-        u.selectedPart = sel + 1;
-    }
-    at_track("pt:part_down");
-    ImGui::EndDisabled();
-    hint("Moves the selected part later in the list.");
-    row.next("Remove");
-    ImGui::BeginDisabled(sel < 0);
-    if (ImGui::Button("Remove")) particle_edited(m.remove_field("/parts/" + std::to_string(sel), "Remove part"));
-    at_track("pt:part_remove");
-    ImGui::EndDisabled();
-    hint("Removes the selected part. An effect needs at least one.");
-    ImGui::EndDisabled();
+
+    if (!m.doc()) note(ui, "broken", "editor.particle.broken"_k, toolui::ColorRole::Danger);
+    const bool behind = preview.catching_up();
+    note(ui, "stats",
+         Text(behind ? "editor.particle.statsBehind"_k : "editor.particle.stats"_k,
+              Json{{"time", std::format("{:.2f}", preview.time())},
+                   {"particles", preview.live_particles()},
+                   {"emitters", preview.live_emitters()},
+                   {"lights", preview.lights().size()},
+                   {"target", std::format("{:.2f}", preview.target_time())}}));
+    ui.close();
 }
 
-// ---------------------------------------------------------------------------------------------------------- inspector --
-bool Editor::draw_particle_row(ParticleModel& m, const std::string& key, const FieldInfo& f, const std::string& pointer,
-                               const Json& cur, bool present) {
-    const bool editable = play_ == PlayState::Edit && m.valid();
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::AlignTextToFramePadding();
-    if (present)
-        ImGui::TextUnformatted(f.name.c_str());
-    else
-        ImGui::TextDisabled("%s", f.name.c_str());
-    hint(range_tip(f) + (present ? "" : "\n(Default: the effect does not set it.)"));
-    ImGui::TableSetColumnIndex(1);
-    Json out;
-    bool edited = false;
-    if (draw_field_widget(key, f, cur, !editable, out)) {
-        edited = true;
-        m.preview_field(pointer, out);
-        // A text box, a checkbox or a pick is one edit at once; a drag stays in memory until the mouse is released.
-        if (!ImGui::IsItemActive()) particle_edited(m.commit_field("Edit " + f.name));
-    }
-    ImGui::TableSetColumnIndex(2);
-    if (present) {
-        ImGui::PushID(key.c_str());
-        ImGui::BeginDisabled(!editable);
-        if (ImGui::SmallButton("x")) particle_edited(m.remove_field(pointer, "Reset " + f.name));
-        at_track("pt:reset:" + key);
-        ImGui::EndDisabled();
-        hint("Back to the default: removes the field from the document.");
-        ImGui::PopID();
-    }
-    return edited;
-}
+// ------------------------------------------------------------------------------------------------------------- side --
 
-void Editor::draw_particle_object_fields(ParticleModel& m, const std::string& base, const TypeInfo& type,
-                                         const Json& patch, bool essentialsOnly) {
-    ParticleUi& u = particle_;
-    static std::map<std::string, Json> defaults;
-    auto it = defaults.find(type.name);
-    if (it == defaults.end()) it = defaults.emplace(type.name, defaults_of(type)).first;
-    const Json& def = it->second;
-    const std::string filter = to_lower(u.fieldFilter);
-    if (!ImGui::BeginTable(("##ptf" + type.name + (essentialsOnly ? "e" : "a")).c_str(), 3,
-                           ImGuiTableFlags_SizingStretchProp))
-        return;
-    ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 0.36f);
-    ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.60f);
-    ImGui::TableSetupColumn("reset", ImGuiTableColumnFlags_WidthFixed, 18.0f);
-    for (const FieldInfo& f : type.fields) {
-        if (!inspector_shows(f) || f.readOnly) continue;
-        if (type.name == "ParticleEmitter" && (f.name == "emitting" || f.name == "autoDestroy"))
-            continue;  // the effect sets them
-        if (curve_field(f.name)) continue;
-        if (essentialsOnly && type.name == "ParticleEmitter" && !is_essential(f.name)) continue;
-        if (!essentialsOnly && type.name == "ParticleEmitter" && is_essential(f.name)) continue;
-        if (!filter.empty() && to_lower(f.name).find(filter) == std::string::npos) continue;
-        const bool present = patch.is_object() && patch.contains(f.name);
-        const Json cur = present ? patch[f.name] : (def.contains(f.name) ? def[f.name] : Json(nullptr));
-        draw_particle_row(m, "pt:" + base + "/" + f.name, f, base + "/" + f.name, cur, present);
-    }
-    ImGui::EndTable();
-}
+void ParticlePanel::declare_side(toolui::Ui& ui, const ParticleHost& host) {
+    ParticleModel& m = *host.model;
+    toolui::ScrollAreaProps scroll;
+    scroll.name = "editor.particle.fields"_k;
+    scroll.layout = filling();
+    scrollId_ = ui.child_id("side");
+    node("pt:side", scrollId_);
+    toolui::scroll_area(ui, "side", scroll, [&] {
+        declare_parts(ui, host);
 
-void Editor::draw_particle_inspector(ParticleModel& m) {
-    ParticleUi& u = particle_;
-    const bool editable = play_ == PlayState::Edit && m.valid();
-    const Json& doc = m.shown_json();
-
-    // ---- the effect itself
-    if (ImGui::CollapsingHeader("Effect", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::BeginTable("##pteffect", 3, ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 0.36f);
-            ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.60f);
-            ImGui::TableSetupColumn("reset", ImGuiTableColumnFlags_WidthFixed, 18.0f);
-            static const FieldInfo docF =
+        toolui::SectionProps effect;
+        effect.name = "editor.particle.effect"_k;
+        toolui::section(ui, "effect", effect, [&] {
+            static const FieldInfo kDoc =
                 field_of("doc", FieldKind::String, "What the effect is and where the game plays it.");
-            static const FieldInfo durF = field_of(
+            static const FieldInfo kDuration = field_of(
                 "duration", FieldKind::Float,
                 "Length of the effect in seconds. Left out (the default): until the last part has started and ended. "
                 "A part that starts after it is an error.",
                 0.05f, 30.0f);
-            draw_particle_row(m, "pt:/doc", docF, "/doc", doc.contains("doc") ? doc["doc"] : Json(""),
-                              doc.contains("doc"));
-            const double auto_len = m.doc() ? m.doc()->duration : 0.0;
-            draw_particle_row(m, "pt:/duration", durF, "/duration",
-                              doc.contains("duration") ? doc["duration"] : Json(auto_len), doc.contains("duration"));
-            ImGui::EndTable();
-        }
-    }
+            static const TypeInfo kEffect = [] {
+                TypeInfo t;
+                t.name = "VfxDoc";
+                return t;
+            }();
+            ui.edit_target(m.path());
+            const Json& doc = m.shown_json();
+            const bool isObject = doc.is_object();
+            const Json text = isObject && doc.contains("doc") ? doc["doc"] : Json("");
+            const bool hasText = isObject && doc.contains("doc");
+            const bool hasDuration = isObject && doc.contains("duration");
+            const Json duration = hasDuration ? doc["duration"] : Json(m.doc() ? m.doc()->duration : 0.0);
+            field(ui, host, kEffect, kDoc, "/doc", text, hasText);
+            field(ui, host, kEffect, kDuration, "/duration", duration, hasDuration);
+        });
 
-    // ---- problems
-    const auto& issues = m.issues();
-    if (!issues.empty()) {
-        int errors = 0;
-        for (const VfxIssue& i : issues) errors += i.error ? 1 : 0;
-        ImGui::SetNextItemOpen(errors > 0, ImGuiCond_Once);
-        if (ImGui::CollapsingHeader(std::format("Problems ({})###ptproblems", issues.size()).c_str())) {
-            for (const VfxIssue& i : issues) {
-                ImGui::TextColored(i.error ? kBad : kWarn, "%s", (i.pointer + ": " + i.message).c_str());
-                hint(i.hint);
-            }
+        const std::vector<VfxIssue>& issues = m.issues();
+        if (!issues.empty()) {
+            toolui::SectionProps problems;
+            problems.name = Text("editor.particle.problems"_k, Json{{"count", issues.size()}});
+            problems.defaultOpen = std::any_of(issues.begin(), issues.end(), [](const VfxIssue& i) { return i.error; });
+            node("pt:problems", ui.child_id("problems"));
+            toolui::section(ui, "problems", problems, [&] {
+                for (std::size_t i = 0; i < issues.size(); ++i)
+                    note(ui, number_key(i), literal_text(issues[i].pointer + ": " + issues[i].message),
+                         issues[i].error ? toolui::ColorRole::Danger : toolui::ColorRole::Text,
+                         literal_text(issues[i].hint));
+            });
         }
-        at_track("pt:problems");
-    }
+        declare_part(ui, host);
+    });
+}
 
-    // ---- the selected part
+void ParticlePanel::declare_parts(toolui::Ui& ui, const ParticleHost& host) {
+    ParticleModel& m = *host.model;
+    ParticlePlayback& s = *host.state;
     const std::vector<ParticlePartInfo> parts = m.parts();
-    if (u.selectedPart < 0 || u.selectedPart >= int(parts.size())) {
-        ImGui::TextDisabled("Select a part to edit it.");
+    const bool editable = host.canEdit && m.valid();
+
+    std::vector<toolui::VectorModel::Item> items;
+    for (const ParticlePartInfo& p : parts)
+        items.push_back(
+            {.key = number_key(std::size_t(p.index)),
+             .text = std::format("{}  {}  {}  {:.2f} s", p.index, p.type, p.name.empty() ? "-" : p.name, p.at),
+             .icon = std::nullopt});
+    const bool same = items.size() == parts_.items.size() &&
+                      std::equal(items.begin(), items.end(), parts_.items.begin(),
+                                 [](const auto& a, const auto& b) { return a.key == b.key && a.text == b.text; });
+    if (!same) {
+        parts_.items = std::move(items);
+        parts_.changed();
+    }
+    toolui::ListProps list;
+    list.name = "editor.particle.parts"_k;
+    list.model = &parts_;
+    list.selection = &partSelection_;
+    list.multiple = false;
+    list.placeholder = "editor.particle.noParts"_k;
+    const float rows = float(std::clamp<std::size_t>(parts.size(), 1, 6));
+    list.layout.height = ui.theme().size(toolui::Size::Control) * rows + 8.0f;
+    list.layout.shrink = 0.0f;
+    const std::string listId = ui.child_id("parts");
+    for (const toolui::VectorModel::Item& item : parts_.items)
+        node("pt:part:" + item.key, toolui::view_row_id(listId, item.key));
+    const toolui::ListResult picked = toolui::list(ui, "parts", list);
+    if (picked.changed) {
+        const int i = index_of_key(partSelection_.cursor);
+        if (i >= 0 && partSelection_.contains(partSelection_.cursor)) {
+            after_.push_back([&s, i] { s.selectedPart = i; });
+        }
+    }
+    if (!picked.remove.empty()) {
+        std::vector<int> gone;
+        for (const std::string& key : picked.remove) gone.push_back(index_of_key(key));
+        after_.push_back([this, &host, gone = std::move(gone)] { remove_parts(host, gone); });
+    }
+
+    ui.row("part-actions", row_layout());
+    const bool full = parts.size() >= kMaxParts;
+    const auto button = [&](const char* key, const char* at, const Text& name, std::optional<toolui::Icon> icon,
+                            const Text& tip, bool enabled, const Text& why) {
+        toolui::ButtonProps p;
+        p.name = name;
+        p.icon = icon;
+        p.tooltip = tip;
+        p.enabled = enabled;
+        p.reason = why;
+        node(at, ui.child_id(key));
+        return toolui::button(ui, key, p).clicked;
+    };
+    const Text why = !editable ? Text("editor.particle.stopFirst"_k) : Text("editor.particle.full"_k);
+    const auto add = [&](const char* type, const std::string& what) {
+        after_.push_back([&m, &s, &host, type, what] {
+            const ParticleEditOutcome out =
+                m.add_item("/parts", ParticleModel::starter_part(type, what), -1, std::string("Add ") + type);
+            host.edited(out);
+            if (out.ok) s.selectedPart = int(m.parts().size()) - 1;
+        });
+    };
+    const bool room = editable && !full;
+    const auto plus = toolui::Icon::Add;
+    if (button("emitter", "pt:add_emitter", "editor.particle.emitter"_k, plus, "editor.particle.addEmitter"_k, room,
+               why))
+        add("emitter", "");
+    if (button("light", "pt:add_light", "editor.particle.light"_k, plus, "editor.particle.addLight"_k, room, why))
+        add("light", "");
+    if (button("sound", "pt:add_sound", "editor.particle.sound"_k, plus, "editor.particle.addSound"_k, room, why)) {
+        const std::string clip = host.firstSound ? host.firstSound() : std::string();
+        if (!clip.empty())
+            add("sound", clip);
+        else if (host.notify)
+            host.notify("editor.particle.say.noAudioFileInThe"_k, 1);
+    }
+    if (button("command", "pt:add_command", "editor.particle.command"_k, plus, "editor.particle.addCommand"_k, room,
+               why))
+        add("command", "");
+
+    const int sel = s.selectedPart;
+    const bool some = sel >= 0 && sel < int(parts.size());
+    const Text notNow = editable ? Text("editor.particle.pickPart"_k) : Text("editor.particle.stopFirst"_k);
+    const auto move = [&](int to, const char* label) {
+        after_.push_back([&m, &s, &host, sel, to, label] {
+            const ParticleEditOutcome out = m.move_item("/parts", sel, to, label);
+            host.edited(out);
+            if (out.ok) s.selectedPart = to;
+        });
+    };
+    if (button("up", "pt:part_up", "editor.particle.up"_k, std::nullopt, "editor.particle.upTip"_k,
+               editable && some && sel > 0, notNow))
+        move(sel - 1, "Move part up");
+    if (button("down", "pt:part_down", "editor.particle.down"_k, std::nullopt, "editor.particle.downTip"_k,
+               editable && some && sel + 1 < int(parts.size()), notNow))
+        move(sel + 1, "Move part down");
+    if (button("remove", "pt:part_remove", "editor.particle.remove"_k, toolui::Icon::Remove,
+               "editor.particle.removeTip"_k, editable && some, notNow)) {
+        after_.push_back([this, &host, sel] { remove_parts(host, {sel}); });
+    }
+    ui.close();
+}
+
+// ----------------------------------------------------------------------------------------------------------- fields --
+
+// One row: the field's name, its control (the Inspector's) and the way back to the default.
+void ParticlePanel::field(toolui::Ui& ui, const ParticleHost& host, const TypeInfo& type, const FieldInfo& f,
+                          const std::string& pointer, const Json& cur, bool present, const InspectorDrawer* drawer) {
+    ParticleModel& m = *host.model;
+    const bool editable = host.canEdit && m.valid();
+    std::string key = pointer;
+    std::replace(key.begin(), key.end(), '/', '.');
+    std::string tip = f.doc;
+    if (f.minValue != f.maxValue) tip += std::format("\nRange {:g} to {:g}.", f.minValue, f.maxValue);
+    const Text stopFirst = "editor.particle.stopFirst"_k;
+    toolui::FormRowProps row;
+    row.name = literal_text(f.name);
+    row.changed = present;
+    row.resettable = true;
+    row.tooltip = present ? literal_text(tip) : Text("editor.particle.unset"_k, Json{{"doc", tip}});
+    row.enabled = editable;
+    row.reason = stopFirst;
+    const std::string rowId = ui.child_id(key);
+    if (present) node("pt:reset:pt:" + pointer, rowId + "/reset");
+    Fields fields(*this, host);
+    InspectorChange change;
+    const FieldMix mix;
+    const toolui::FormRowResult r = toolui::form_row(ui, key, row, [&] {
+        InspectorField value{ui,
+                             fields,
+                             "pt:" + pointer,
+                             type,
+                             f,
+                             cur,
+                             mix,
+                             editable,
+                             editable ? std::string() : "Stop the game to edit the effect.",
+                             tip,
+                             m.doc_revision()};
+        change = drawer ? draw_inspector_field(drawer, value) : draw_inspector_field(drawers_, value);
+    });
+    if (!editable) return;
+    if (change.value) m.preview_field(pointer, *change.value);
+    if (change.done && m.field_previewing() && m.preview_pointer() == pointer) {
+        host.edited(m.commit_field("Edit " + f.name));
+        ui.invalidate();
+    }
+    if (r.reset) {
+        host.edited(m.remove_field(pointer, "Reset " + f.name));
+        ui.invalidate();
+    }
+}
+
+void ParticlePanel::declare_object(toolui::Ui& ui, const ParticleHost& host, const std::string& base,
+                                   const TypeInfo& type, const Json& patch, int group) {
+    const Json& def = defaults(type);
+    const bool emitter = type.name == "ParticleEmitter";
+    const std::string filter = group == kOther ? to_lower(fieldFilter_) : std::string();
+    for (const FieldInfo& f : type.fields) {
+        if (!inspector_shows(f) || f.readOnly) continue;
+        if (emitter && (f.name == "emitting" || f.name == "autoDestroy")) continue;  // the effect sets them
+        if (emitter && (one_of(kCurves, f.name) || one_of(kTrailCurves, f.name))) continue;
+        if (emitter && (group == kEssential) != one_of(kEssentials, f.name)) continue;
+        if (!filter.empty() && to_lower(f.name).find(filter) == std::string::npos) continue;
+        const bool present = patch.is_object() && patch.contains(f.name);
+        const Json cur = present ? patch[f.name] : (def.contains(f.name) ? def[f.name] : Json(nullptr));
+        field(ui, host, type, f, base + "/" + f.name, cur, present);
+    }
+}
+
+void ParticlePanel::declare_part(toolui::Ui& ui, const ParticleHost& host) {
+    ParticleModel& m = *host.model;
+    const ParticlePlayback& s = *host.state;
+    const std::vector<ParticlePartInfo> parts = m.parts();
+    const int index = s.selectedPart;
+    if (index < 0 || index >= int(parts.size())) {
+        note(ui, "pick", "editor.particle.pickPart"_k);
         return;
     }
-    const int index = u.selectedPart;
-    const std::string base = "/parts/" + std::to_string(index);
-    // The file may not be an effect (no `parts`, or not a list): the Problems above say so and there is no part to edit.
+    const Json& doc = m.shown_json();
+    // The file may not be an effect (no `parts`, or not a list): the problems above say so.
     if (!doc.is_object() || !doc.contains("parts") || !doc["parts"].is_array() ||
         std::size_t(index) >= doc["parts"].size()) {
-        ImGui::TextDisabled("This file has no part to edit: see Problems.");
+        note(ui, "noPart", "editor.particle.noPart"_k);
         return;
     }
-    // A COPY of the part: a row below edits the model in this same frame (a drag previews, a click applies), which replaces
-    // the document and frees the nodes a reference into it points at (found by the ASan run: heap-use-after-free).
+    // A copy: a row below edits the model in this same build, which replaces the document it would point into.
     const Json part = doc["parts"][std::size_t(index)];
-    const std::string type = part.is_object() ? part.value("type", std::string()) : std::string();
-    ImGui::SeparatorText(std::format("Part {}: {}", index, type).c_str());
+    const bool isObject = part.is_object();
+    const std::string type =
+        isObject && part.contains("type") && part["type"].is_string() ? part["type"].get<std::string>() : std::string();
+    const std::string base = "/parts/" + std::to_string(index);
 
-    static const FieldInfo nameF = field_of(
+    static const FieldInfo kName = field_of(
         "name", FieldKind::String,
         "Name of the child entity an emitter or a light becomes (letters, digits, '_' and '-'); unique in the effect.");
-    static const FieldInfo atF =
+    static const FieldInfo kAt =
         field_of("at", FieldKind::Float, "Seconds after the effect starts that the part starts.", 0.0f, 30.0f);
-    static const FieldInfo durF = field_of("duration", FieldKind::Float,
-                                           "emitter: seconds it keeps emitting its `rate` after the burst (0: only the "
-                                           "burst). light: seconds it lasts (default 0.2); it fades out over it.",
-                                           0.0f, 30.0f);
-    static const FieldInfo offsetF =
+    static const FieldInfo kDuration = field_of(
+        "duration", FieldKind::Float,
+        "emitter: seconds it keeps emitting its `rate` after the burst (0: only the burst). light: seconds it lasts "
+        "(default 0.2); it fades out over it.",
+        0.0f, 30.0f);
+    static const FieldInfo kOffset =
         field_of("offset", FieldKind::Vec3, "[x, y, z] relative to the effect's position.");
-    static const FieldInfo is3dF =
+    static const FieldInfo kIs3d =
         field_of("is3D", FieldKind::Bool, "true makes a 3D point Light instead of a Light2D.");
-    static const FieldInfo clipF = [] {
+    static const FieldInfo kClip = [] {
         FieldInfo f = field_of("clip", FieldKind::Asset, "The audio file (project path) played once.");
         f.assetType = "audio";
         return f;
     }();
-    static const FieldInfo volumeF = field_of("volume", FieldKind::Float, "Volume 0..1.", 0.0f, 1.0f);
-    static const FieldInfo pitchF = field_of("pitch", FieldKind::Float, "Playback speed, 1 = as recorded.", 0.1f, 4.0f);
-    static const FieldInfo busF =
+    static const FieldInfo kVolume = field_of("volume", FieldKind::Float, "Volume 0..1.", 0.0f, 1.0f);
+    static const FieldInfo kPitch = field_of("pitch", FieldKind::Float, "Playback speed, 1 = as recorded.", 0.1f, 4.0f);
+    static const FieldInfo kBus =
         field_of("bus", FieldKind::String, "The mixer bus: \"sfx\", \"music\", \"ui\" or a bus of the project.");
-    static const FieldInfo argsF =
+    static const FieldInfo kArgs =
         field_of("args", FieldKind::Json, "The arguments of the command, e.g. {\"amount\": 0.5}.");
-    static const FieldInfo commandF = [] {
+    static const FieldInfo kCommand = [] {
         FieldInfo f =
             field_of("command", FieldKind::Enum,
                      "The command to call: only the game feel and audio playback commands an effect may use.");
         f.enumNames = vfx_allowed_commands();
         return f;
     }();
+    static const FieldInfo kFade =
+        field_of("fade", FieldKind::Json,
+                 "Multiplies the light's intensity over its life; empty = a straight fade from 1 to 0.");
+    static const TypeInfo kPart = [] {
+        TypeInfo t;
+        t.name = "VfxPart";
+        return t;
+    }();
 
-    auto val = [&](const char* k, Json fallback) { return part.contains(k) ? part[k] : fallback; };
-    if (ImGui::BeginTable("##ptpart", 3, ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 0.36f);
-        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.60f);
-        ImGui::TableSetupColumn("reset", ImGuiTableColumnFlags_WidthFixed, 18.0f);
-        auto row = [&](const FieldInfo& f, Json fallback) {
-            draw_particle_row(m, "pt:" + base + "/" + f.name, f, base + "/" + f.name,
-                              val(f.name.c_str(), std::move(fallback)), part.contains(f.name));
-        };
-        row(nameF, Json(""));
-        row(atF, Json(0.0));
-        if (type == "emitter" || type == "light") {
-            row(durF, Json(type == "light" ? 0.2 : 0.0));
-            row(offsetF, Json::array({0, 0, 0}));
+    toolui::SectionProps head;
+    head.name = Text("editor.particle.partHead"_k, Json{{"index", index}, {"type", type}});
+    toolui::section(ui, "part", head, [&] {
+        // Of the saved document: the preview of a new name must not give up the field it is typed in.
+        const Json& saved = m.saved_json();
+        std::string of = m.path() + "#" + std::to_string(index) + ":" + type;
+        if (saved.is_object() && saved.contains("parts") && saved["parts"].is_array() &&
+            std::size_t(index) < saved["parts"].size()) {
+            const Json& was = saved["parts"][std::size_t(index)];
+            if (was.is_object() && was.contains("name") && was["name"].is_string())
+                of += was["name"].get<std::string>();
         }
-        if (type == "light") row(is3dF, Json(false));
+        ui.edit_target(of);
+        const auto row = [&](const FieldInfo& f, Json fallback) {
+            const bool present = isObject && part.contains(f.name);
+            field(ui, host, kPart, f, base + "/" + f.name, present ? part[f.name] : fallback, present);
+        };
+        row(kName, Json(""));
+        row(kAt, Json(0.0));
+        if (type == "emitter" || type == "light") {
+            row(kDuration, Json(type == "light" ? 0.2 : 0.0));
+            row(kOffset, Json::array({0, 0, 0}));
+        }
+        if (type == "light") row(kIs3d, Json(false));
         if (type == "sound") {
-            row(clipF, Json(""));
-            row(volumeF, Json(1.0));
-            row(pitchF, Json(1.0));
-            row(busF, Json("sfx"));
+            row(kClip, Json(""));
+            row(kVolume, Json(1.0));
+            row(kPitch, Json(1.0));
+            row(kBus, Json("sfx"));
         }
         if (type == "command") {
-            row(commandF, Json("feel.shake"));
-            row(argsF, Json::object());
+            row(kCommand, Json("feel.shake"));
+            row(kArgs, Json::object());
         }
-        ImGui::EndTable();
-    }
 
-    if (type == "light") {
-        const bool is3d = part.value("is3D", false);
-        if (!part.contains("light")) {
-            ImGui::BeginDisabled(!editable);
-            if (ImGui::Button("Add light settings"))
-                particle_edited(m.set_field(base + "/light", Json::object(), "Add light settings"));
-            at_track("pt:add_light_settings");
-            ImGui::EndDisabled();
-            hint("The part has no `light` object yet: the light uses the component's defaults. This adds an empty one "
-                 "to edit.");
-        } else {
-            ImGui::TextDisabled("%s", is3d ? "Light" : "Light2D");
-            const TypeInfo* t = component_type(is3d ? "Light" : "Light2D");
-            if (t) draw_particle_object_fields(m, base + "/light", *t, part["light"], false);
-        }
-        draw_particle_curve_field(m, base + "/fade", "fade", val("fade", Json::array()), 0.0f, 1.0f);
-        ImGui::TextDisabled(
-            "fade multiplies the light's intensity over its life; empty = a straight fade from 1 to 0.");
-    }
-
-    if (type == "emitter") {
-        const TypeInfo* t = component_type("ParticleEmitter");
-        if (!t || !part.contains("emitter")) {
-            ImGui::TextColored(kBad, "This emitter part has no `emitter` object.");
-            return;
-        }
-        const Json& em = part["emitter"];
-        const std::string eb = base + "/emitter";
-        ImGui::SeparatorText("Emitter");
-        draw_particle_object_fields(m, eb, *t, em, true);
-        for (const CurveField& c : kCurveFields) {
-            if (std::string(c.name) == "trailWidthCurve" || std::string(c.name) == "trailGradient") continue;
-            const Json cur = em.contains(c.name) ? em[c.name] : Json::array();
-            if (c.gradient)
-                draw_particle_gradient_field(m, eb + "/" + c.name, c.name, cur);
-            else
-                draw_particle_curve_field(m, eb + "/" + c.name, c.name, cur, c.lo, c.hi);
-        }
-        if (ImGui::CollapsingHeader("All other fields")) {
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::InputTextWithHint("##ptfilter", "filter fields", &u.fieldFilter);
-            at_track("pt:filter");
-            draw_particle_object_fields(m, eb, *t, em, false);
-            for (const char* name : {"trailWidthCurve", "trailGradient"}) {
-                const std::string f = to_lower(u.fieldFilter);
-                if (!f.empty() && to_lower(name).find(f) == std::string::npos) continue;
-                const Json cur = em.contains(name) ? em[name] : Json::array();
-                if (std::string(name) == "trailGradient")
-                    draw_particle_gradient_field(m, eb + "/" + name, name, cur);
-                else
-                    draw_particle_curve_field(m, eb + "/" + name, name, cur, 0.0f, 1.0f);
+        if (type == "light") {
+            const bool is3d = isObject && part.contains("is3D") && part["is3D"] == true;
+            if (!part.contains("light")) {
+                toolui::ButtonProps add;
+                add.name = "editor.particle.addLightSettings"_k;
+                add.tooltip = "editor.particle.addLightSettingsTip"_k;
+                add.enabled = host.canEdit;
+                add.reason = "editor.particle.stopFirst"_k;
+                node("pt:add_light_settings", ui.child_id("lightSettings"));
+                if (toolui::button(ui, "lightSettings", add).clicked) {
+                    host.edited(m.set_field(base + "/light", Json::object(), "Add light settings"));
+                    ui.invalidate();
+                }
+            } else if (const TypeInfo* t = component_type(is3d ? "Light" : "Light2D")) {
+                note(ui, "lightKind", literal_text(t->name));
+                const Json light = part["light"];
+                declare_object(ui, host, base + "/light", *t, light, kAll);
             }
+            static const InspectorDrawer kCurve = draw_curve_field;
+            const bool present = part.contains("fade");
+            field(ui, host, kPart, kFade, base + "/fade", present ? part["fade"] : Json::array(), present, &kCurve);
         }
-    }
-}
+    });
+    if (type != "emitter") return;
 
-// --------------------------------------------------------------------------------------------------- gradient editor --
-bool Editor::draw_particle_gradient_field(ParticleModel& m, const std::string& pointer, const std::string& label,
-                                          const Json& cur) {
-    ParticleUi& u = particle_;
-    const bool editable = play_ == PlayState::Edit && m.valid();
-    ImGui::PushID(pointer.c_str());
-    const std::string track = "pt:grad:" + label;
-    bool changed = false;
-    auto parsed = Gradient::parse(cur.is_null() ? Json::array() : cur, label);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label.c_str());
-    hint(std::format("{}\nKeys are [position 0..1, colour]; the colours blend linearly, alpha included. Click the bar "
-                     "to add a key, drag a key to move it. "
-                     "Empty: the emitter fades from startColor to endColor.",
-                     label));
-    if (!parsed.ok()) {
-        ImGui::SameLine();
-        ImGui::TextColored(kBad, "%s", parsed.error().message.c_str());
-        ImGui::BeginDisabled(!editable);
-        if (ImGui::SmallButton("Reset")) particle_edited(m.set_field(pointer, Json::array(), "Reset " + label));
-        ImGui::EndDisabled();
-        ImGui::PopID();
-        return false;
+    const TypeInfo* t = component_type("ParticleEmitter");
+    if (!t || !part.contains("emitter")) {
+        note(ui, "noEmitter", "editor.particle.noEmitter"_k, toolui::ColorRole::Danger);
+        return;
     }
-    Gradient g = *parsed;
-    // The selected key belongs to ONE field (the one clicked last); the others draw with none selected.
-    const bool mine = u.editorKey == pointer;
-    const float w = std::max(120.0f, ImGui::GetContentRegionAvail().x - 8.0f);
-    const float barH = 20.0f, markH = 12.0f;
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("##bar", ImVec2(w, barH + markH));
-    at_track(track);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float x0 = p0.x + 4.0f, x1 = p0.x + w - 4.0f;
-    // a checkerboard under the bar shows the alpha
-    for (int i = 0; i < 24; ++i) {
-        const float xa = x0 + (x1 - x0) * float(i) / 24.0f, xb = x0 + (x1 - x0) * float(i + 1) / 24.0f;
-        dl->AddRectFilled(ImVec2(xa, p0.y), ImVec2(xb, p0.y + barH * 0.5f),
-                          (i & 1) ? IM_COL32(70, 70, 70, 255) : IM_COL32(110, 110, 110, 255));
-        dl->AddRectFilled(ImVec2(xa, p0.y + barH * 0.5f), ImVec2(xb, p0.y + barH),
-                          (i & 1) ? IM_COL32(110, 110, 110, 255) : IM_COL32(70, 70, 70, 255));
-    }
-    if (g.empty()) {
-        dl->AddText(ImVec2(x0 + 4, p0.y + 3), IM_COL32(200, 200, 200, 255), "(default: startColor to endColor)");
-    } else {
-        constexpr int kSeg = 48;
-        for (int i = 0; i < kSeg; ++i) {
-            const float ta = float(i) / kSeg, tb = float(i + 1) / kSeg;
-            dl->AddRectFilledMultiColor(ImVec2(x0 + (x1 - x0) * ta, p0.y), ImVec2(x0 + (x1 - x0) * tb, p0.y + barH),
-                                        col32(g.eval(ta)), col32(g.eval(tb)), col32(g.eval(tb)), col32(g.eval(ta)));
-        }
-    }
-    dl->AddRect(ImVec2(x0, p0.y), ImVec2(x1, p0.y + barH), IM_COL32(20, 20, 24, 255));
-    for (std::size_t i = 0; i < g.keys.size(); ++i) {
-        const float x = x0 + g.keys[i].t * (x1 - x0);
-        const bool sel = mine && u.selectedKey == int(i);
-        const ImU32 edge = sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(20, 20, 24, 255);
-        dl->AddTriangleFilled(ImVec2(x, p0.y + barH + 1), ImVec2(x - 5, p0.y + barH + markH),
-                              ImVec2(x + 5, p0.y + barH + markH), col32(g.keys[i].color, 1.0f) | IM_COL32_A_MASK);
-        dl->AddTriangle(ImVec2(x, p0.y + barH + 1), ImVec2(x - 5, p0.y + barH + markH),
-                        ImVec2(x + 5, p0.y + barH + markH), edge, sel ? 2.0f : 1.0f);
-    }
-    // Press: pick the key under the mouse, or add one there. Drag: move it. Release: ONE edit.
-    if (editable && ImGui::IsItemActivated()) {
-        const ImVec2 mp = ImGui::GetIO().MousePos;
-        int pick = -1;
-        float best = 8.0f;
-        for (std::size_t i = 0; i < g.keys.size(); ++i) {
-            const float d = std::abs(x0 + g.keys[i].t * (x1 - x0) - mp.x);
-            if (d < best) {
-                best = d;
-                pick = int(i);
-            }
-        }
-        if (pick < 0) {
-            pick = gradient_add_key(g, (mp.x - x0) / std::max(1.0f, x1 - x0));
-            if (pick >= 0) {
-                m.preview_field(pointer, g.to_json());
-                changed = true;
-            }
-        }
-        u.editorKey = pointer;
-        u.selectedKey = pick;
-        u.dragKey = pick;
-        u.dragField = pointer;
-    }
-    if (editable && ImGui::IsItemActive() && u.dragKey >= 0 && u.dragField == pointer &&
-        ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
-        if (gradient_move_key(g, u.dragKey, (ImGui::GetIO().MousePos.x - x0) / std::max(1.0f, x1 - x0))) {
-            m.preview_field(pointer, g.to_json());
-            changed = true;
-        }
-    }
-    if (ImGui::IsItemDeactivated() && u.dragField == pointer) {
-        u.dragKey = -1;
-        u.dragField.clear();
-        particle_edited(m.commit_field("Edit " + label));
-    }
-    if (mine && u.selectedKey >= int(g.keys.size())) u.selectedKey = -1;
-
-    // The selected key: position and colour as numbers, and Remove.
-    const int sk = u.editorKey == pointer ? u.selectedKey : -1;
-    ImGui::BeginDisabled(!editable || sk < 0);
-    float pos = sk >= 0 ? g.keys[std::size_t(sk)].t : 0.0f;
-    float rgba[4] = {1, 1, 1, 1};
-    if (sk >= 0) {
-        const Color c = g.keys[std::size_t(sk)].color;
-        rgba[0] = c.r;
-        rgba[1] = c.g;
-        rgba[2] = c.b;
-        rgba[3] = c.a;
-    }
-    ImGui::SetNextItemWidth(64);
-    if (ImGui::DragFloat("##keypos", &pos, 0.005f, 0.0f, 1.0f, "%.2f") && sk >= 0) {
-        gradient_move_key(g, sk, pos);
-        m.preview_field(pointer, g.to_json());
-        changed = true;
-    }
-    at_track(track + ":pos");
-    hint("Position of the selected key along the particle's life (0 = born, 1 = dies).");
-    if (ImGui::IsItemDeactivatedAfterEdit()) particle_edited(m.commit_field("Edit " + label));
-    ImGui::SameLine();
-    if (ImGui::ColorEdit4("##keycolor", rgba,
-                          ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_Float | ImGuiColorEditFlags_NoInputs) &&
-        sk >= 0) {
-        gradient_set_key_color(g, sk, Color{rgba[0], rgba[1], rgba[2], rgba[3]});
-        m.preview_field(pointer, g.to_json());
-        changed = true;
-    }
-    at_track(track + ":color");
-    hint("Colour of the selected key, alpha included.");
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Remove key") && sk >= 0) {
-        gradient_remove_key(g, sk);
-        u.selectedKey = -1;
-        particle_edited(m.set_field(pointer, g.to_json(), "Remove " + label + " key"));
-    }
-    at_track(track + ":remove");
-    ImGui::EndDisabled();
-    hint("Removes the selected key. Removing them all brings back the startColor to endColor fade.");
-    ImGui::PopID();
-    return changed;
-}
-
-// ------------------------------------------------------------------------------------------------------ curve editor --
-bool Editor::draw_particle_curve_field(ParticleModel& m, const std::string& pointer, const std::string& label,
-                                       const Json& cur, float lo, float hi) {
-    ParticleUi& u = particle_;
-    const bool editable = play_ == PlayState::Edit && m.valid();
-    ImGui::PushID(pointer.c_str());
-    const std::string track = "pt:curve:" + label;
-    bool changed = false;
-    auto parsed = Curve::parse(cur.is_null() ? Json::array() : cur, label);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label.c_str());
-    hint(std::format("{}\nKeys are [position 0..1, value]. Click the graph to add a key, drag a key to move it. Empty: "
-                     "the field does nothing.",
-                     label));
-    if (!parsed.ok()) {
-        ImGui::SameLine();
-        ImGui::TextColored(kBad, "%s", parsed.error().message.c_str());
-        ImGui::BeginDisabled(!editable);
-        if (ImGui::SmallButton("Reset")) particle_edited(m.set_field(pointer, Json::array(), "Reset " + label));
-        ImGui::EndDisabled();
-        ImGui::PopID();
-        return false;
-    }
-    Curve c = *parsed;
-    const bool mine = u.editorKey == pointer;
-    float vlo = lo, vhi = hi;
-    {
-        float klo, khi;
-        curve_value_range(c, klo, khi);
-        vlo = std::min(vlo, klo);
-        vhi = std::max(vhi, khi);
-    }
-    // The graph's scale stays what it was when a drag began, so the key does not run away from the mouse.
-    if (u.dragKey >= 0 && u.dragField == pointer) {
-        vlo = u.dragLo;
-        vhi = u.dragHi;
-    }
-    const float pad = (vhi - vlo) * 0.08f;
-    const float vmin = vlo - pad, vmax = vhi + pad;
-    const float w = std::max(120.0f, ImGui::GetContentRegionAvail().x - 8.0f);
-    const float h = 96.0f;
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("##curve", ImVec2(w, h));
-    at_track(track);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float x0 = p0.x + 4.0f, x1 = p0.x + w - 4.0f, y0 = p0.y + 4.0f, y1 = p0.y + h - 4.0f;
-    auto sx = [&](float t) { return x0 + t * (x1 - x0); };
-    auto sy = [&](float v) { return y1 - (v - vmin) / (vmax - vmin) * (y1 - y0); };
-    dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(24, 26, 32, 255), 3.0f);
-    for (int i = 0; i <= 4; ++i)
-        dl->AddLine(ImVec2(sx(float(i) / 4.0f), y0), ImVec2(sx(float(i) / 4.0f), y1), IM_COL32(44, 47, 58, 255));
-    // Horizontal grid lines at whole values; a wide range steps by 1, 2 or 5 x 10^n (curve_grid_values), never more than
-    // kCurveGridMaxLines lines: a key of 1e9 must not loop a billion times.
-    for (const float v : curve_grid_values(vlo, vhi)) {
-        dl->AddLine(ImVec2(x0, sy(v)), ImVec2(x1, sy(v)),
-                    v == 0.0f || v == 1.0f ? IM_COL32(70, 76, 94, 255) : IM_COL32(44, 47, 58, 255));
-        dl->AddText(ImVec2(x0 + 2, sy(v) - 12), IM_COL32(110, 115, 135, 255), std::format("{:g}", v).c_str());
-    }
-    if (c.empty()) {
-        dl->AddText(ImVec2(x0 + 24, (y0 + y1) * 0.5f - 6), IM_COL32(150, 155, 170, 255), "(empty: click to add a key)");
-    } else {
-        constexpr int kN = 64;
-        ImVec2 prev;
-        for (int i = 0; i <= kN; ++i) {
-            const float t = float(i) / kN;
-            const ImVec2 pt(sx(t), sy(c.eval(t)));
-            if (i > 0) dl->AddLine(prev, pt, IM_COL32(120, 190, 255, 255), 1.8f);
-            prev = pt;
-        }
-    }
-    for (std::size_t i = 0; i < c.keys.size(); ++i) {
-        const bool sel = mine && u.selectedKey == int(i);
-        const ImVec2 kp(sx(c.keys[i].t), sy(c.keys[i].value));
-        dl->AddCircleFilled(kp, sel ? 5.5f : 4.0f, sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(120, 190, 255, 255),
-                            14);
-        dl->AddCircle(kp, sel ? 5.5f : 4.0f, IM_COL32(20, 20, 24, 255), 14);
-    }
-    if (editable && ImGui::IsItemActivated()) {
-        const ImVec2 mp = ImGui::GetIO().MousePos;
-        int pick = -1;
-        float best = 10.0f;
-        for (std::size_t i = 0; i < c.keys.size(); ++i) {
-            const float dx = sx(c.keys[i].t) - mp.x, dy = sy(c.keys[i].value) - mp.y;
-            const float d = std::sqrt(dx * dx + dy * dy);
-            if (d < best) {
-                best = d;
-                pick = int(i);
-            }
-        }
-        u.dragLo = vlo;
-        u.dragHi = vhi;
-        u.dragField = pointer;
-        if (pick < 0) {
-            const float t = (mp.x - x0) / std::max(1.0f, x1 - x0);
-            const float v = vmin + (y1 - mp.y) / std::max(1.0f, y1 - y0) * (vmax - vmin);
-            pick = curve_add_key(c, t, v);
-            if (pick >= 0) {
-                m.preview_field(pointer, c.to_json());
-                changed = true;
-            }
-        }
-        u.editorKey = pointer;
-        u.selectedKey = pick;
-        u.dragKey = pick;
-    }
-    if (editable && ImGui::IsItemActive() && u.dragKey >= 0 && u.dragField == pointer &&
-        ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
-        const ImVec2 mp = ImGui::GetIO().MousePos;
-        const float t = (mp.x - x0) / std::max(1.0f, x1 - x0);
-        const float v = vmin + (y1 - mp.y) / std::max(1.0f, y1 - y0) * (vmax - vmin);
-        if (curve_move_key(c, u.dragKey, t, std::clamp(v, u.dragLo - pad, u.dragHi + pad))) {
-            m.preview_field(pointer, c.to_json());
-            changed = true;
-        }
-    }
-    if (ImGui::IsItemDeactivated() && u.dragField == pointer) {
-        u.dragKey = -1;
-        u.dragField.clear();
-        particle_edited(m.commit_field("Edit " + label));
-    }
-    if (mine && u.selectedKey >= int(c.keys.size())) u.selectedKey = -1;
-
-    // The selected key as numbers, the interpolation, Remove and Clear.
-    const int sk = u.editorKey == pointer ? u.selectedKey : -1;
-    ImGui::BeginDisabled(!editable);
-    ImGui::BeginDisabled(sk < 0);
-    float kt = sk >= 0 ? c.keys[std::size_t(sk)].t : 0.0f, kv = sk >= 0 ? c.keys[std::size_t(sk)].value : 0.0f;
-    ImGui::SetNextItemWidth(60);
-    bool keyEdited = ImGui::DragFloat("##keyt", &kt, 0.005f, 0.0f, 1.0f, "t %.2f");
-    at_track(track + ":t");
-    hint("Position of the selected key along the particle's life (0 = born, 1 = dies).");
-    if (ImGui::IsItemDeactivatedAfterEdit()) particle_edited(m.commit_field("Edit " + label));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(70);
-    keyEdited |= ImGui::DragFloat("##keyv", &kv, 0.01f, 0.0f, 0.0f, "v %.2f");
-    at_track(track + ":v");
-    hint("Value of the selected key. The curve multiplies the field it belongs to.");
-    if (ImGui::IsItemDeactivatedAfterEdit()) particle_edited(m.commit_field("Edit " + label));
-    if (keyEdited && sk >= 0) {
-        curve_move_key(c, sk, kt, kv);
-        m.preview_field(pointer, c.to_json());
-        changed = true;
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    int interp = int(c.interp);
-    ImGui::SetNextItemWidth(84);
-    if (ImGui::Combo("##interp", &interp, "linear\0smooth\0step\0")) {
-        c.interp = CurveInterp(interp);
-        particle_edited(m.set_field(pointer, c.to_json(), "Set " + label + " interpolation"));
-    }
-    at_track(track + ":interp");
-    hint("How the curve goes from one key to the next: linear, smooth (ease in and out) or step (jumps at each key).");
-    FitRow row;
-    ImGui::SameLine();
-    ImGui::BeginDisabled(sk < 0);
-    if (ImGui::SmallButton("Remove key")) {
-        curve_remove_key(c, sk);
-        u.selectedKey = -1;
-        particle_edited(m.set_field(pointer, c.to_json(), "Remove " + label + " key"));
-    }
-    at_track(track + ":remove");
-    ImGui::EndDisabled();
-    hint("Removes the selected key.");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(c.empty());
-    if (ImGui::SmallButton("Clear")) {
-        u.selectedKey = -1;
-        particle_edited(m.set_field(pointer, Json::array(), "Clear " + label));
-    }
-    at_track(track + ":clear");
-    ImGui::EndDisabled();
-    hint("Removes every key: the field does nothing again.");
-    ImGui::EndDisabled();
-    ImGui::PopID();
-    (void)row;
-    return changed;
+    const Json em = part["emitter"];
+    const std::string eb = base + "/emitter";
+    const std::string of = m.path() + "#" + std::to_string(index) + ":emitter";
+    const auto curve = [&](const char* name) {
+        const FieldInfo* f = t->field(name);
+        if (!f) return;
+        const bool present = em.is_object() && em.contains(name);
+        field(ui, host, *t, *f, eb + "/" + name, present ? em[name] : Json::array(), present);
+    };
+    toolui::SectionProps emitterHead;
+    emitterHead.name = "editor.particle.emitter"_k;
+    toolui::section(ui, "emitter", emitterHead, [&] {
+        ui.edit_target(of);
+        declare_object(ui, host, eb, *t, em, kEssential);
+        for (const char* name : kCurves) curve(name);
+    });
+    toolui::SectionProps others;
+    others.name = "editor.particle.otherFields"_k;
+    others.defaultOpen = false;
+    node("pt:others", ui.child_id("others"));
+    toolui::section(ui, "others", others, [&] {
+        ui.edit_target(of);
+        toolui::TextFieldProps filter;
+        filter.name = "editor.particle.filter"_k;
+        filter.placeholder = "editor.particle.filter"_k;
+        filter.value = fieldFilter_;
+        filter.search = true;
+        filter.reportsEdits = false;
+        node("pt:filter", ui.child_id("filter"));
+        const toolui::TextFieldResult typed = toolui::text_field(ui, "filter", filter);
+        if (typed.changed) fieldFilter_ = typed.value;
+        declare_object(ui, host, eb, *t, em, kOther);
+        const std::string needle = to_lower(fieldFilter_);
+        for (const char* name : kTrailCurves)
+            if (needle.empty() || to_lower(name).find(needle) != std::string::npos) curve(name);
+    });
 }
 
 }  // namespace fa::editor

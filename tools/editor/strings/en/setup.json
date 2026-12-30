@@ -1,0 +1,14 @@
+{
+  "editor": {
+    "setup": {
+      "say": {
+        "aSetupIsAlreadyRunning": "A setup is already running.",
+        "aSetupIsRunningWait": "A setup is running: wait for it, or cancel it in Set Up This Computer.",
+        "license": "{licenseName} license",
+        "nothingWasInstalledTheLicense": "Nothing was installed: the {licenseName} license was declined.",
+        "setupReportCopied": "Setup report copied",
+        "showIn": "Show in {fileManagerName}"
+      }
+    }
+  }
+}

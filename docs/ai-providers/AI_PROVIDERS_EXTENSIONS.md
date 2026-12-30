@@ -10,7 +10,7 @@ AI calls their tools when it sees fit, next to the engine's own tools. FactorIA 
 is an address (or a program) plus the key it wants, so Scenario is one entry among whatever you add.
 
 The shape is the one Claude Code's `.mcp.json` uses, so the JSON a service's documentation gives for Claude Code can be pasted
-(the editor has a button for it, [below](AI_PROVIDERS_AGENT.md#the-ai-settings-window)):
+(**Paste JSON...** in Settings > Tool servers, [below](AI_PROVIDERS_AGENT.md#the-ai-pages-of-settings)):
 
 ```json
 {
@@ -103,7 +103,7 @@ called and nothing is spent).
 ## Token savers
 
 Savers of FactorIA's own loop, for the providers that use it (the API providers; Claude Code and Codex run their own
-loops and ignore them). Each has a switch in **AI settings > Extensions > Token savers** and in the `savers` section of `ai.json`
+loops and ignore them). Each has a switch in **Settings > AI > Token savers** and in the `savers` section of `ai.json`
 (the first three on by default, the [retrospective](#retrospective) off; Save writes only what differs from the default, and every
 other key stays):
 
@@ -145,7 +145,7 @@ is gitignored: the memory belongs to this computer). An entry is `{id, kind, tex
 * `links`: ids of related entries (an unknown id is an error with a "did you mean"). An edit that leaves `links` out keeps the
   entry's links; `links: []` clears them.
 * `source`: `user`, `ai` or `savers`. When an AI calls `ai.memory_set` (an agent session, the editor's MCP endpoint, a CLI agent)
-  the stored source is always `ai`, whatever it passes: `user` comes only from the user's own call (the editor's Memory window,
+  the stored source is always `ai`, whatever it passes: `user` comes only from the user's own call (the editor's Memory page,
   `factoria call`). Each line of the system prompt shows the source, `(user)`, `(ai)` or `(savers)`, so an AI's note is not read as
   the user's word.
 * `lastSeen`: when the entry was last written by `ai.memory_set`; reading the memory never changes it.
@@ -177,9 +177,9 @@ cannot be saved (the file is locked or cannot be written) the chat says so in an
 `deleted` list, the last 200, newest last (a merge puts there both the entry that went away and the old text of the one that stayed; when the list is full the automatic ones go first and a deletion a person made last). `ai.memory {deleted: true}` lists them with `deletedAt` and `reason`, and
 `ai.memory_set {restore: id}` brings one back with the same id (links to entries that are gone are left out).
 
-**In the editor.** AI > Memory... is a window for all of this: the entries by kind with their source, a search, edit in place,
+**In the editor.** AI > Memory... opens the Memory page of Settings for all of this: the entries by kind with their source, a search, edit in place,
 delete after a question, add, the recently removed with Restore, links as chips, and Tidy with a preview before Apply
-([the Memory window](../editor/EDITOR_ASSISTANT.md#memory-window)).
+([the Memory page of Settings](../editor/EDITOR_ASSISTANT.md#memory-page)).
 
 Commands: `ai.memory {kind?, query?, limit?, deleted?}` (read-only; `query` is a case-insensitive substring of the text),
 `ai.memory_set {id?, kind, text, links?, source?}` (adds, or edits the entry `id`; returns the id) or `ai.memory_set {restore}`,
@@ -354,7 +354,7 @@ defaults, the commands (`skills.list`, `skills.read`, `skills.new`) and the form
 
 A plugin or a hook runs a program with your permissions, and the project's `.factoria/extensions.json` can come from anyone (a
 downloaded project, a teammate, the AI itself). So a project's **plugins and hooks load only after you trust the project once**: in the
-editor, **AI > AI Settings... > Extensions > This project**, read what would run and press **Trust this project**. The trust is kept
+editor, **Settings > AI > Extensions > This project**, read what would run and press **Trust this project**. The trust is kept
 per project path and per hash of the project's files in `ai-trust.json` next to your `ai.json` (readable only by you) and ends as soon as
 one of them changes, so an edit by anyone shows up as "not trusted" again until you look at it. No command or tool can grant the trust:
 an AI cannot trust what it has just written. Until then the run lists each skipped entry with the reason and where to trust it; the

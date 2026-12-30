@@ -220,7 +220,7 @@ bool usable_id(std::string_view id) {
 }  // namespace
 
 const char* panel_group_name(PanelGroup group) {
-    static constexpr const char* kNames[] = {"always", "file", "publish", "help", "own"};
+    static constexpr const char* kNames[] = {"always", "file", "publish", "help", "own", "selection", "level"};
     return kNames[std::size_t(group)];
 }
 
@@ -258,6 +258,25 @@ Result<void> PanelRegistry::add(PanelDef def) {
     defs_.push_back(std::move(def));
     serial_.bump();
     return {};
+}
+
+Result<void> PanelRegistry::set(PanelDef def) {
+    for (PanelDef& old : defs_) {
+        if (old.id != def.id) continue;
+        def.minWidth = std::clamp(def.minWidth, 0, 4096);
+        def.minHeight = std::clamp(def.minHeight, 0, 4096);
+        def.width = std::clamp(def.width, def.minWidth, 8192);
+        def.height = std::clamp(def.height, def.minHeight, 8192);
+        if (def.permanent) def.place = DockPlace::Centre;
+        old = std::move(def);
+        serial_.bump();
+        return {};
+    }
+    return add(std::move(def));
+}
+
+void PanelRegistry::remove(std::string_view id) {
+    if (std::erase_if(defs_, [&](const PanelDef& def) { return def.id == id; })) serial_.bump();
 }
 
 const PanelDef* PanelRegistry::find(std::string_view id) const {

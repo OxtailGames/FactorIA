@@ -1,0 +1,9 @@
+{
+  "editor": {
+    "anim_generate": {
+      "say": {
+        "madeAndOpenedIt": "Made {genOut} ({genKind}) and opened it."
+      }
+    }
+  }
+}

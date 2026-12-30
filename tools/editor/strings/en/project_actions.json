@@ -1,0 +1,15 @@
+{
+  "editor": {
+    "project_actions": {
+      "say": {
+        "allow": "Allow",
+        "itIsStillRunning": "It is still running.",
+        "stop": "Stop",
+        "theProjectIsNotTrusted": "The project is not trusted.",
+        "titleAsksMore": "{title} changed and asks for more than an agent gets.",
+        "titleWorking": "{title}: working..."
+      },
+      "twoCalled": "Two called \"{title}\": use {name}.js"
+    }
+  }
+}

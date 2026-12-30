@@ -87,6 +87,7 @@ Only the chosen device is touched: nothing is uninstalled or cleared and no emul
 |---|---|---|---|
 | `device` | string | no | Which attached device: an adb serial, a UDID or an iOS device's name. Left out: the only one attached. |
 | `platform` | string ["android","ios"] | no | Only devices of this platform. Left out: whatever the chosen device is. |
+| `headset` | string ["none","quest","pico","androidxr"] | no | Android: the headset the development app is made for, as `headset` of project.export; none = the phone app. Left out: export.android.headset of factoria.json. An iOS device ignores it. |
 | `lan` | boolean | no | The device reaches this computer over the network. An iPhone needs it; an Android device without it uses the cable. true needs the publish capability. Default false. |
 | `dryRun` | boolean | no | Check what the export checks and return the steps, without asking any device for anything (needs platform). Default false. |
 
@@ -167,7 +168,7 @@ Capabilities: read
 
 Use it when the game is slow and you need to know WHY (perf.measure only says how slow). Runs the project like perf.measure (drawing every frame with the GPU renderer when there is one) with the profiler on and returns {runner, graphics, profile}. profile = {frames, clock:"wall", frameMs:{avg,p95,max} (engine time of a frame), systems: {platform, physics, scriptsFixedUpdate, animation, scriptsEvents, ui, scriptsUpdate, audio, scriptsLateUpdate, localization, render, endOfFrame: {avgMs, p95Ms, maxMs}}, behaviours: [{class, path, avgMs (per frame, counting the frames it did not run), maxMs, callsPerFrame}] slowest first (every per-behaviour callback counts: onStart, onUpdate, onFixedUpdate, onLateUpdate, collision/trigger handlers, onEvent; timers, world.on handlers and promise jobs are the bucket "(timers, events and promises)"), gpu: {avgMs, p95Ms, maxMs, samples, reason} (milliseconds the GPU took to draw the world; null with a `reason` where the graphics backend has no timer queries: Metal, GLES3, WebGL2, or no GPU), memory: {start, end, peak: {processMB, jsHeapMB, textureMB, geometryCacheMB, audioDecodedMB, musicMB, entities}}}. Example: {"frames":300,"input":"replays/play.json"}.
 
-profile also has zones: [{name, avgMs, maxMs, callsPerFrame}], the 30 slowest named stretches inside a system: each pass of the renderer's frame graph, named `<job>/<pass>` like `camera:0/bloom-bright` (its CPU time; render.frame_graph shows every pass with its GPU time too). Times are wall-clock milliseconds and vary a little from run to run: compare the ORDER and the big gaps, not the decimals. A system's time includes the behaviours it runs (scriptsUpdate holds every onUpdate). `warmup` frames (default 30) run first and are not counted, because the first frames load assets. Use `input` (an input replay) to reach the heavy part of the game. The profiler only measures: game.state, replays and saves are identical with it on. The editor's play sessions record the same section in play.report, and View > Profiler shows it live. profile also has overBudget: [{name:"scripts", limitMs, frames, maxMs}], the frames of the run whose script time went over runtime.scriptFrameBudgetMs (default 8 ms, set per platform in factoria.json; frames that load a scene are not counted; [] when none). With the profiler off the same frames only log one warning in the category `script.budget` (at most every 5 s of game time), which game.logs and play.report list but game.state leaves out.
+profile also has zones: [{name, avgMs, maxMs, callsPerFrame}], the 30 slowest named stretches inside a system: each pass of the renderer's frame graph, named `<job>/<pass>` like `camera:0/bloom-bright` (its CPU time; render.frame_graph shows every pass with its GPU time too). Times are wall-clock milliseconds and vary a little from run to run: compare the ORDER and the big gaps, not the decimals. A system's time includes the behaviours it runs (scriptsUpdate holds every onUpdate). `warmup` frames (default 30) run first and are not counted, because the first frames load assets. Use `input` (an input replay) to reach the heavy part of the game. The profiler only measures: game.state, replays and saves are identical with it on. The editor's play sessions record the same section in play.report, and Panels > Performance shows it live. profile also has overBudget: [{name:"scripts", limitMs, frames, maxMs}], the frames of the run whose script time went over runtime.scriptFrameBudgetMs (default 8 ms, set per platform in factoria.json; frames that load a scene are not counted; [] when none). With the profiler off the same frames only log one warning in the category `script.budget` (at most every 5 s of game time), which game.logs and play.report list but game.state leaves out.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -228,7 +229,7 @@ Creates `dir` (relative to the server's working directory unless absolute) with 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `dir` | string | yes | Target folder (created; must be empty or new). With a project open, a caller that may not write anywhere (an agent, an MCP client) gives a folder inside the project, relative to it; the command line may name any folder. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `template` | string | no | 2d-empty, 2d-platformer, 3d-empty, 3d-racing, retro-2d, retro-3d or diorama (see project.templates). Default 2d-empty; not together with `example`. |
+| `template` | string | no | 2d-empty, 2d-platformer, 3d-empty, 3d-racing, retro-2d, retro-3d, diorama or xr-room (see project.templates). Default 2d-empty; not together with `example`. |
 | `example` | string | no | Start from this example game of the installed version instead of a template (names: project.examples). Downloads it the first time. Not together with `template`. |
 | `name` | string | no | Display name (default: folder name; an example keeps its own unless given). |
 | `id` | string | no | Reverse-DNS id, e.g. com.example.mygame (an example keeps its own unless given). |
@@ -285,12 +286,13 @@ Capabilities: read, writeProject, network, process
 
 Validates the project and writes a fresh <out>/<game-slug>-<platform>/ folder, replaced on every call but only when it is empty or an earlier export wrote it; any other existing folder of that name is an error that says how to proceed, never deleted. The project itself is not modified, except that a layered image document (*.image.json) whose PNG is missing or stale is baked first. linux/windows/macos: the game plus the factoria_player runtime next to the running factoria binary, so exporting for another OS than this machine's fails with a hint. android: a Gradle project that is then BUILT with its own wrapper (needs a JDK 17+ and the Android SDK, found automatically; the first build takes minutes): `format` "apk" (default) or "aab" leaves <slug>[-debug].apk/.aab, reported as `artifact`; "gradle" only writes the project. ios: the game plus an Xcode/CMake project. web: a folder with index.html, the player and game.pak, and a zip. `release` builds the release variant (android: signed with export.android.signing), `dryRun` true checks everything and writes nothing. Examples: {"platform":"windows","release":true}, {"platform":"android","format":"aab","release":true}.
 
-`singleFile` true (web) writes one html page; `platform` "playable" writes a playable ad for an ad network (`network`, `storeUrl`, `endCard`...: docs_read {"name":"exporting"}, "Playable ads"); the first Android build needs network. Every export leaves a .factoria-export file at the top of its folder, which is how a later call knows it may replace it; the image documents are described in docs/IMAGES.md. Checked first: factoria.json, the name, mainScene, the reverse-DNS id, the icon and the export settings. android: the first build downloads Gradle and the Android Gradle plugin; "aab" is the Google Play bundle, and "gradle" only writes the project and builds nothing. `release` builds the release variant (signed with export.android.signing; without a keystore it is an error unless `allowDebugKey` is true); on linux, windows and macos it packs the whole game into one archive, game.pak, next to the executable (no game/ folder; the pack is marked release, so the player runs only it and ignores a game/ folder, a project argument and --scene; no loose scripts: they become bytecode unless export.scriptBytecode is false; each file compressed with its type's codec, export.pack.codecs overrides it per extension; the files in the order play sessions first read them unless export.pack.useLoadOrder is false) and reports it as `pack` with the packed paths in `packed` and `packStats` {bytes, fileBytes, codecs: [{codec, files, bytes, storedBytes}], order: "firstUse"|"path", orderedFiles}. A release export of a desktop game, a web page, an android app or an ios app also SIGNS the pack, and encrypts it when factoria.json export.protect.encrypt is true (export.protect.sign false turns the signature off): the pack's key and the public key of its signature go into the exported player, which refuses a pack that was changed or is signed by anyone else; the keys are the project's (project.keys; made in the key store the first time, or FACTORIA_PACK_KEY / FACTORIA_PACK_SIGNING_SEED from the environment) and `protect` {encrypted, signed, keyId, keysCreated, loadCost, directStorage, storageSecretInPlayer} reports it; when the project has a storage secret (storage.encryptionSecret, 128 bytes at most) a protected release export also writes it into the player slot and leaves it out of the pack's factoria.json, which is then rewritten (key order and spacing differ from the project's file; storageSecretInPlayer true). A development export (no `release`) never encrypts or signs. An android release export protects the game as a desktop one does: game.pak goes (uncompressed) into the APK's assets in place of loose game files and the keys go into libfactoria_player.so of every ABI before Gradle signs the APK (a source build does it with a Gradle task that runs project.protect_player). An ios release export puts game.pak in the app instead of the game/ folder: the keys go to the build of the app as player_slot.bin, which a build phase writes into the linked player before Xcode signs it. Code-sign the player AFTER the export (it carries the keys). Those scripts have no line tables unless export.scriptDebugInfo is true, so the export (desktop release and web) also writes <out>/<slug>-<platform>.scriptmap.json NEXT TO the export folder (never inside the pack or the zip), reported as `scriptMap`: keep it, never ship it, and give it to `script.symbolicate` with a stack trace from a player's log (on the web, the browser's developer console). ios: the game plus an Xcode/CMake project and build_ios.sh. Android and iOS have a mode, reported as `mode`: "prebuilt" (the engine is the ready-made player in the mobile/ folder next to the factoria binary of the FactorIA download: no engine source, and for Android no NDK or CMake) or "source" (the engine is compiled from a source checkout, chosen by $FACTORIA_ENGINE_DIR or when factoria runs from a development build); with no players and no checkout the error says what to do. A failed Gradle build is an error that quotes what went wrong and where the log is (<out>/<slug>-android/build.log); the Gradle project stays on disk. linux with `format` "appimage" also builds the whole game as one <out>/<slug>-linux/<slug>-x86_64.AppImage (reported as `artifact`; needs Linux x86_64 or WSL and the tools of `setup.install` component appimage; the folder export stays). web: <slug>-web/ holds index.html (the loading page), factoria_player.js and factoria_player.wasm (the Emscripten player, found with `player`, else next to the factoria binary in web/, else installed by `setup.install` component players with platforms ["web"], else a web build of the engine source) and game.pak (the whole game, scripts as bytecode, always, whatever `release` says; with export.web allowedHosts or frameAncestors set the folder and the zip also hold _headers and vercel.json, the frame-ancestors header for Netlify, Cloudflare Pages and Vercel, but not with singleFile), and <out>/<slug>-web.zip next to the folder holds the same with index.html at its root: upload it to itch.io as an HTML5 game (`artifact`, format "zip"; `mode` says where the player came from: explicit, package, installed or build). windows with `format` "msix" (or export.windows.format) also writes <out>/<slug>-windows.msix next to the folder, the package of the Microsoft Store, from any computer (reported as `artifact`, format "msix"; identity in export.windows.msix; sign it with `sign.windows`, upload it with `publish.microsoft`). A browser needs the folder served over http, not opened as a file (nextSteps has the command; `project.serve_web` serves it for you, also to a phone), unless you pass singleFile: true, which writes <slug>-web/<slug>.html as ONE page with everything inlined that opens from a double click (`artifact`, format "html"; no zip; size limit singleFileMaxMb, default 64). macOS: sign and notarize the exported app with `sign.macos`. Every export also writes FACTORIA_NOTICES.txt, the licenses of the engine code inside the game, where it ships with it (`notices`). The built-in fonts that are files (builtin:serif, builtin:hand, builtin:blackletter, builtin:display) are copied to builtin-fonts/ only when a scene, prefab, script, data file or factoria.json names them in full, with their licenses in the notices (`builtinFonts` in the result). Returns {outputDir, mode (android/ios/web), format and artifact (android, web), pack (web too), notices, files[], nextSteps[], warnings[], secretScan{findings[]}}; before writing anything every export scans what it ships for secrets (keys, tokens, keystores, .env files: an ERROR with `release`, a warning otherwise) and for source art (.psd, .blend, .flp ...: a warning); each finding names the file, line and rule and gives the export.exclude line or the export.secretScan.allow entry that fixes it (docs/exporting/EXPORTING_CONTENTS.md, "Nothing private in the pack"). nextSteps lists what to do next (e.g. the adb install command). dryRun: true runs every check and writes nothing (no Gradle either): it returns {platform, outputDir (the folder an export would replace), mode, format, artifact (the file a build would write) and toolchain (android: the JDK and SDK found and where from), player (desktop), warnings[]} or the error the export would give (e.g. no JDK installed). Details: docs_read {"name":"exporting"}.
+`singleFile` true (web) writes one html page; `platform` "playable" writes a playable ad for an ad network (`network`, `storeUrl`, `endCard`...: docs_read {"name":"exporting"}, "Playable ads"); the first Android build needs network. Every export leaves a .factoria-export file at the top of its folder, which is how a later call knows it may replace it; the image documents are described in docs/IMAGES.md. Checked first: factoria.json, the name, mainScene, the reverse-DNS id, the icon and the export settings. android: the first build downloads Gradle and the Android Gradle plugin; "aab" is the Google Play bundle, and "gradle" only writes the project and builds nothing. `release` builds the release variant (signed with export.android.signing; without a keystore it is an error unless `allowDebugKey` is true); on linux, windows and macos it packs the whole game into one archive, game.pak, next to the executable (no game/ folder; the pack is marked release, so the player runs only it and ignores a game/ folder, a project argument and --scene; no loose scripts: they become bytecode unless export.scriptBytecode is false; each file compressed with its type's codec, export.pack.codecs overrides it per extension; the files in the order play sessions first read them unless export.pack.useLoadOrder is false) and reports it as `pack` with the packed paths in `packed` and `packStats` {bytes, fileBytes, codecs: [{codec, files, bytes, storedBytes}], order: "firstUse"|"path", orderedFiles}. A release export of a desktop game, a web page, an android app or an ios app also SIGNS the pack, and encrypts it when factoria.json export.protect.encrypt is true (export.protect.sign false turns the signature off): the pack's key and the public key of its signature go into the exported player, which refuses a pack that was changed or is signed by anyone else; the keys are the project's (project.keys; made in the key store the first time, or FACTORIA_PACK_KEY / FACTORIA_PACK_SIGNING_SEED from the environment) and `protect` {encrypted, signed, keyId, keysCreated, loadCost, directStorage, storageSecretInPlayer} reports it; when the project has a storage secret (storage.encryptionSecret, 128 bytes at most) a protected release export also writes it into the player slot and leaves it out of the pack's factoria.json, which is then rewritten (key order and spacing differ from the project's file; storageSecretInPlayer true). A development export (no `release`) never encrypts or signs. An android release export protects the game as a desktop one does: game.pak goes (uncompressed) into the APK's assets in place of loose game files and the keys go into libfactoria_player.so of every ABI before Gradle signs the APK (a source build does it with a Gradle task that runs project.protect_player). An ios release export puts game.pak in the app instead of the game/ folder: the keys go to the build of the app as player_slot.bin, which a build phase writes into the linked player before Xcode signs it. Code-sign the player AFTER the export (it carries the keys). Those scripts have no line tables unless export.scriptDebugInfo is true, so the export (desktop release and web) also writes <out>/<slug>-<platform>.scriptmap.json NEXT TO the export folder (never inside the pack or the zip), reported as `scriptMap`: keep it, never ship it, and give it to `script.symbolicate` with a stack trace from a player's log (on the web, the browser's developer console). ios: the game plus an Xcode/CMake project and build_ios.sh. Android and iOS have a mode, reported as `mode`: "prebuilt" (the engine is the ready-made player in the mobile/ folder next to the factoria binary of the FactorIA download: no engine source, and for Android no NDK or CMake) or "source" (the engine is compiled from a source checkout, chosen by $FACTORIA_ENGINE_DIR or when factoria runs from a development build); with no players and no checkout the error says what to do. A failed Gradle build is an error that quotes what went wrong and where the log is (<out>/<slug>-android/build.log, <slug>-android-<headset>/build.log for a headset); the Gradle project stays on disk. linux with `format` "appimage" also builds the whole game as one <out>/<slug>-linux/<slug>-x86_64.AppImage (reported as `artifact`; needs Linux x86_64 or WSL and the tools of `setup.install` component appimage; the folder export stays). web: <slug>-web/ holds index.html (the loading page), factoria_player.js and factoria_player.wasm (the Emscripten player, found with `player`, else next to the factoria binary in web/, else installed by `setup.install` component players with platforms ["web"], else a web build of the engine source) and game.pak (the whole game, scripts as bytecode, always, whatever `release` says; with export.web allowedHosts or frameAncestors set the folder and the zip also hold _headers and vercel.json, the frame-ancestors header for Netlify, Cloudflare Pages and Vercel, but not with singleFile), and <out>/<slug>-web.zip next to the folder holds the same with index.html at its root: upload it to itch.io as an HTML5 game (`artifact`, format "zip"; `mode` says where the player came from: explicit, package, installed or build). windows with `format` "msix" (or export.windows.format) also writes <out>/<slug>-windows.msix next to the folder, the package of the Microsoft Store, from any computer (reported as `artifact`, format "msix"; identity in export.windows.msix; sign it with `sign.windows`, upload it with `publish.microsoft`). A browser needs the folder served over http, not opened as a file (nextSteps has the command; `project.serve_web` serves it for you, also to a phone), unless you pass singleFile: true, which writes <slug>-web/<slug>.html as ONE page with everything inlined that opens from a double click (`artifact`, format "html"; no zip; size limit singleFileMaxMb, default 64). macOS: sign and notarize the exported app with `sign.macos`. Every export also writes FACTORIA_NOTICES.txt, the licenses of the engine code inside the game, where it ships with it (`notices`). The built-in fonts that are files (builtin:serif, builtin:hand, builtin:blackletter, builtin:display) are copied to builtin-fonts/ only when a scene, prefab, script, data file or factoria.json names them in full, with their licenses in the notices (`builtinFonts` in the result). Returns {outputDir, mode (android/ios/web), format and artifact (android, web), pack (web too), notices, files[], nextSteps[], warnings[], secretScan{findings[]}}; before writing anything every export scans what it ships for secrets (keys, tokens, keystores, .env files: an ERROR with `release`, a warning otherwise) and for source art (.psd, .blend, .flp ...: a warning); each finding names the file, line and rule and gives the export.exclude line or the export.secretScan.allow entry that fixes it (docs/exporting/EXPORTING_CONTENTS.md, "Nothing private in the pack"). nextSteps lists what to do next (e.g. the adb install command). dryRun: true runs every check and writes nothing (no Gradle either): it returns {platform, outputDir (the folder an export would replace), mode, format, artifact (the file a build would write) and toolchain (android: the JDK and SDK found and where from), player (desktop), warnings[]} or the error the export would give (e.g. no JDK installed). Details: docs_read {"name":"exporting"}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `platform` | string | no | linux, windows, macos, android, ios, web or playable (aliases win, mac, osx, html5, playable-ad, ad also work). playable: a playable ad for an ad network: ONE html page (a zip with index.html for network google or tiktok) with the game inside and the ad wrapper around it (MRAID start and pause, the network's Install call, end card, Install button, hint hand; docs/exporting/EXPORTING_PLAYABLE.md); built like web with singleFile (a threaded player is refused, the size limit is singleFileMaxMb). Its options: network, storeUrl, iosUrl, androidUrl, endCard, maxSeconds, hintHand, hintPosition, installButton. web: a folder with index.html, the web player and game.pak, plus <slug>-web.zip next to it for itch.io. Default: the machine running factoria. |
+| `platform` | string | no | linux, windows, macos, android, ios, visionos, web or playable (aliases win, mac, osx, html5, xros, visionpro, playable-ad, ad also work). visionos (Apple Vision Pro): the game plus build_visionos.sh, an Xcode project compiled from a FactorIA source checkout (there are no prebuilt players): an immersive space for a game with xr.start, a window otherwise; export.visionos.immersion, and export.ios for signing and the icon (docs/EXPORTING.md, Apple Vision Pro). playable: a playable ad for an ad network: ONE html page (a zip with index.html for network google or tiktok) with the game inside and the ad wrapper around it (MRAID start and pause, the network's Install call, end card, Install button, hint hand; docs/exporting/EXPORTING_PLAYABLE.md); built like web with singleFile (a threaded player is refused, the size limit is singleFileMaxMb). Its options: network, storeUrl, iosUrl, androidUrl, endCard, maxSeconds, hintHand, hintPosition, installButton. web: a folder with index.html, the web player and game.pak, plus <slug>-web.zip next to it for itch.io. Default: the machine running factoria. |
 | `out` | string | no | Parent folder of the export, relative to the project folder and inside it (an absolute path only from the command line). Default: build/export. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `headset` | string ["none","quest","pico","androidxr"] | no | Android: the headset the app is made for (export.android.headset when absent; none = phones and tablets): its manifest, processors, SDK levels and shop checks (docs/EXPORTING.md, Android headsets). Other platforms ignore it. |
 | `format` | string ["apk","aab","gradle","appimage","msix","folder"] | no | Windows: msix also writes <slug>-windows.msix next to the export folder, the Microsoft Store package (any host; identity in export.windows.msix); folder (the default unless export.windows.format says otherwise) writes only the folder. Android: apk (an installable app, the default unless export.android.format says otherwise), aab (the Google Play bundle) or gradle (only the Gradle project, nothing is built and no JDK or SDK is needed); apk and aab run Gradle and need a JDK 17+ and the Android SDK. Linux: appimage also builds <slug>-x86_64.AppImage, the whole game as one file (needs Linux x86_64 or WSL, and `setup.install` component appimage once). Other platforms ignore it. |
 | `release` | boolean | no | Android: build the release APK/AAB (signed with export.android.signing and the keystore passwords from FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json; without a keystore it is an error, see allowDebugKey). Desktop (linux, windows, macos): the game ships as ONE archive, game.pak, instead of the game/ folder, with the scripts compiled to bytecode unless export.scriptBytecode is false in factoria.json. iOS: only changes the build commands of the iOS script. Default false. |
 | `server` | boolean | no | linux, windows and macos only: export a dedicated server into <out>/<slug>-<platform>-server/, a plain folder whose player starts with no window, graphics or sound and hosts the game at once (factoria.json "net": {"server": {...}}; its command line takes --port, --address, --max-peers and --scene). A console program on Windows. Pictures and sounds become stand-ins of the same size and length, except the pictures a Terrain reads; the report's `server` {standIns, leftOut, keptForSimulation, savedBytes} lists them. Export the client separately, without it. Default false. |
@@ -326,7 +328,7 @@ Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materia
 Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "rewrite", "table", "song", "material", "string"...); the `document` of a VoxelVolume ("voxel") and the `document` of a LevelGeometry ("level"), whose material slots' `texture` and `material` strings are edges of their own; the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
 `unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every *.worldmap.json (so the pictures and biomes it names are used). A candidate is an asset (picture, sound, model, font, video, hdri, material, palette, voxel and level document), scene, prefab, timeline, rewrite rules, table, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
 A .voxel.json is a candidate and a target of references, but it is not scanned for references itself.
-`rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). No command moves a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference listed (scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how many).
+`rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). To rename or move, call assets.move: it rewrites these references. Lists are cut at 200 entries (`total` says how many).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -343,7 +345,7 @@ Reads or writes the graphics preset, the upscaler, the dynamic resolution, the l
 
 Capabilities: read, writeProject
 
-Edits the keys `render.graphicsPreset`, `render.upscaler`, `render.dynamicResolution`, `render.latency`, `render.frameGeneration`, `render.rayTracing`, `render.pathTracer`, `render.lowRes` and `render.screen` of factoria.json (docs/UPSCALING_PRESETS.md, "Graphics presets"; docs/UPSCALING.md, "Low-resolution rendering"; docs/LATENCY.md; docs/FRAME_GENERATION.md; docs/RAY_TRACING.md; docs/rendering/RENDERING_SCREENS.md): the settings the run starts with, the ones the editor's View > Graphics window edits. With no argument it only reads and writes nothing. The keys you give replace those of the file, the others stay. A value at its default removes its key (a `render` object left empty is removed) and the rest of the file stays as it is. Every value is checked by the code that loads the project, so a wrong one is named with its JSON pointer and a "did you mean", and nothing is written. Examples: {"preset":"medium"}, {"upscaler":{"mode":"auto","quality":"balanced"}}.
+Edits the keys `render.graphicsPreset`, `render.upscaler`, `render.dynamicResolution`, `render.latency`, `render.frameGeneration`, `render.rayTracing`, `render.pathTracer`, `render.lowRes` and `render.screen` of factoria.json (docs/UPSCALING_PRESETS.md, "Graphics presets"; docs/UPSCALING.md, "Low-resolution rendering"; docs/LATENCY.md; docs/FRAME_GENERATION.md; docs/RAY_TRACING.md; docs/rendering/RENDERING_SCREENS.md): the settings the run starts with, the ones the editor's File > Graphics Settings... page edits. With no argument it only reads and writes nothing. The keys you give replace those of the file, the others stay. A value at its default removes its key (a `render` object left empty is removed) and the rest of the file stays as it is. Every value is checked by the code that loads the project, so a wrong one is named with its JSON pointer and a "did you mean", and nothing is written. Examples: {"preset":"medium"}, {"upscaler":{"mode":"auto","quality":"balanced"}}.
 
 `preset` is low, medium, high, ultra or custom; `upscaler` is {mode, quality, sharpness}, `dynamicResolution` is {enabled, targetMs, minScale, maxScale}, `latency` is {mode, boost} (mode: off, auto, reflex, antilag2 or xell), `frameGeneration` is {mode, minBaseFps} (mode: off, auto, dlss, fsr or xess; minBaseFps a whole number of 0 to 1000), `rayTracing` is {enabled, shadows, ao, reflections, translucency, gi, raysPerPixel, maxInstances} and `pathTracer` is {enabled, maxBounces, samplesPerFrame, maxSamples, fireflyClamp, lights, seed} (the keys of render.ray_tracing and render.path_tracer), `lowRes` is {enabled, width, height, scaling, filter, pixelAspect, hud} (the keys of window.lowRes) and `screen` is {mode, crt, lcd, composite, vhs, ...} (the keys of window.screen; a mode's own object takes any of its keys). It does not change a running game: graphics.preset, render.upscaler, render.dynamic_resolution, render.latency, render.frame_generation, render.ray_tracing, render.path_tracer, window.lowRes and window.screen do that, and the engine does not save the player's choice. Returns {file, preset, upscaler: {mode, quality, sharpness}, dynamicResolution: {enabled, targetMs, minScale, maxScale}, latency: {mode, boost}, frameGeneration: {mode, minBaseFps}, rayTracing: {...}, pathTracer: {...}, lowRes: {...}, screen: {...}, written}; `written` is false when the file's bytes did not change (a read, or the same values written the same way; a key given at its default that the file spelled out is removed, so that counts as a write). Errors: `invalid_argument` (unknown key or wrong value), `failed` (no factoria.json, a file that is not valid JSON, or one that cannot be written).
 
@@ -402,6 +404,22 @@ The player dials the computer (it never listens). It listens on 127.0.0.1 unless
 | `port` | integer | no | The TCP port. Left out or 0: the running server's; without one, the one the pairing file had when it is free, else any free port. |
 | `stop` | boolean | no | Stop the server and close its connections. Cannot be combined with the other arguments. Default false. |
 
+## `project.new_action` (modifies state)
+
+Since 0.84.0.
+
+Write a new menu action of the editor (tools/actions/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes an action that runs as it is: it moves the selected entities to whole units, offered in the menus of entities that have a Transform. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, text?, nextSteps[], dryRun?}. Example: {"name": "snap", "title": "Snap to grid"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What the menus say. Default: the name in words. |
+
 ## `project.new_ci_workflow` (modifies state)
 
 Since 0.2.0.
@@ -420,6 +438,39 @@ Writes .github/workflows/factoria.yml into the game's folder. On every push to m
 | `version` | string | no | The FactorIA release the workflow downloads: "latest" or a version such as 0.1.6. Default: the version of this factoria (a build from source: latest, with a warning). |
 | `overwrite` | boolean | no | Replace the file when it exists and differs. Without it that is an error. Default false. |
 | `dryRun` | boolean | no | Return the workflow and what would happen; write nothing. Default false. |
+
+## `project.new_control` (modifies state)
+
+Since 0.84.0.
+
+Write a new Inspector control of the project (tools/inspector/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a control that runs as it is: how many are selected, and the Inspector's own editor of each field of what `for` names. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, for, text?, nextSteps[], dryRun?}. Example: {"name": "surface", "for": "MeshRenderer"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `for` | string | no | What it draws: a component, "Component.field", a script ("scripts/enemy.js") or a property of one ("scripts/enemy.js#patrol"). Default "Transform". |
+
+## `project.new_editor` (modifies state)
+
+Since 0.84.0.
+
+Write a new file editor of the project (tools/editors/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes an editor that runs as it is, for the files ending in `ending`: a name and a count, with New in the Project panel. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, ending, text?, nextSteps[], dryRun?}. Example: {"name": "recipe", "ending": ".recipe.json"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What the panel's tab says. Default: the name in words. |
+| `ending` | string | no | The ending of its files, ".recipe.json". Default: ".<name>.json". |
 
 ## `project.new_plugin` (modifies state)
 
@@ -441,6 +492,56 @@ With `dryRun` true nothing is written: the result lists the `files` and the `key
 | `platforms` | array | no | The platforms it will be built for (default: this computer's). |
 | `optional` | boolean | no | Written as "optional" in factoria.json: true = the game runs without the plugin (a missing build is a validate warning, not an error). Pass false when the game cannot work without it. Default true. |
 | `dryRun` | boolean | no | true = write nothing: list the files and the factoria.json keys it would write. Default false. |
+
+## `project.new_scene` (modifies state)
+
+Since 0.84.0.
+
+Write a new drawing or brush of the scene view (tools/scene/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a scene file that runs as it is: a circle and the name around each selected entity of what `for` names, or with `brush` true a brush that spawns a sphere at each dab of a stroke. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, for?, text?, nextSteps[], dryRun?}. Example: {"name": "reach", "for": "Light"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What View > Project drawings and the brush's button say. Default: the name in words. |
+| `for` | string | no | What it is for: a component or a script ("scripts/enemy.js"). Default: Transform. Not with `brush`. |
+| `brush` | boolean | no | true = a brush instead of a drawing. Default false. |
+
+## `project.new_tool` (modifies state)
+
+Since 0.84.0.
+
+Write a new command of the project (tools/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a tool that runs as it is: the command project.<name>, which lists the scene's entities, with `capabilities: ["read"]` and an `input` schema. The editor gives it a panel with a form. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, command, text?, nextSteps[], dryRun?}. Example: {"name": "count_coins"}. Details: docs_read {"name":"extending"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The command's name after "project.": letters, digits and _ (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `summary` | string | no | One line that says what the command does. Default: the name in words. |
+
+## `project.new_window` (modifies state)
+
+Since 0.84.0.
+
+Write a new window of the editor (tools/windows/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a window that runs as it is: a button, a count and a list of the scene's entities, with `capabilities: ["read"]`. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, panel, text?, nextSteps[], dryRun?}. Then drive it without the editor with window_test.open, window_test.read, window_test.press and window_test.type, or open it in the editor (Panels, under the project's group). Example: {"name": "level_check", "title": "Level check"}. Details: docs_read {"name":"project-windows"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What the Panels menu and the panel's tab say. Default: the name in words. |
 
 ## `project.package_examples` (modifies state)
 
@@ -489,7 +590,7 @@ Serve the game's web build on this computer, or on the Wi-Fi to try it on a phon
 
 Capabilities: read, writeProject, network
 
-Exports the web build (the same as project.export {platform:"web"}, into build/serve-web/, so the real export folder is not touched; the web player must be installed: `factoria setup players --platforms web`) and serves it from a small HTTP server inside this process. It listens on 127.0.0.1 (this computer only) unless `lan` is true, on a random port, and the URL has a random token in its path: http://<address>:<port>/<token>/ (a request without the token is a 404). Returns {running, state, url (this computer), lanUrl and urls[] (lan), port, version, warnings[]}. While the server runs, a changed script, scene, asset or factoria.json exports the build again and every open page reloads itself (a banner on the page says when it is rebuilding or when the export failed); what the page logs (console.log/warn/error and uncaught errors) comes back to the log with category "phone" (read it with game.logs or in the editor console). With lan, open the URL on a phone on the same Wi-Fi; the editor's File > Play on Phone... window shows it as a QR code.
+Exports the web build (the same as project.export {platform:"web"}, into build/serve-web/, so the real export folder is not touched; the web player must be installed: `factoria setup players --platforms web`) and serves it from a small HTTP server inside this process. It listens on 127.0.0.1 (this computer only) unless `lan` is true, on a random port, and the URL has a random token in its path: http://<address>:<port>/<token>/ (a request without the token is a 404). Returns {running, state, url (this computer), lanUrl and urls[] (lan), port, version, warnings[]}. While the server runs, a changed script, scene, asset or factoria.json exports the build again and every open page reloads itself (a banner on the page says when it is rebuilding or when the export failed); what the page logs (console.log/warn/error and uncaught errors) comes back to the log with category "phone" (read it with game.logs or in the editor console). With lan, open the URL on a phone on the same Wi-Fi; the editor's File > Play on Phone... (in its Devices panel) shows it as a QR code.
 
 Opening the address answers a redirect to / and a session cookie (HttpOnly, SameSite=Lax) that carries the token from then on, so it is not in the browser's address bar; a request with neither the token nor the cookie is a 404, and without lan a Host that is not 127.0.0.1, localhost or [::1] on this port is a 403. With lan the traffic is plain HTTP: anyone on the same network can read the build and the token, so use it on a network you trust. The server stops with the process or with {"stop":true}; it lives in the process that runs it: the editor, `factoria mcp` and `factoria session` keep it, a one-shot `factoria call` ends it when the call returns. Calling it again with the same project and `lan` returns the current status; with another `lan` it restarts the server (new port and token). In the editor the call never waits: it answers {running:false, state:"starting"} while the server starts and exports on a helper thread; call it again (same arguments) until state is "ready" (a start that failed is reported as an error by that call). Elsewhere (CLI, MCP, session) it waits for the first export. Limits: 8 connections answered at a time (32 waiting), requests bounded to 32 KB. Details: docs_read {"name":"exporting"}, section Web, and MOBILE.md.
 
@@ -558,4 +659,107 @@ Capabilities: read
 Run after every batch of edits. Returns {ok, errors[], warnings[], notes[], scenesChecked, scriptsChecked, materialsChecked}; each issue has file, JSON pointer, message and a fix hint. Example: {}
 
 Checks every *.scene.json and *.prefab.json of the project, wherever it is kept (scenes/, prefabs/, levels/...; folders starting with '.', node_modules and a top-level build/ are skipped, like scene.format). Loads every scene, and every prefab on its own, into a temporary world, so it does not disturb a running game; anything the loader refuses is an error with the JSON pointer, e.g. an unknown field or a value outside a field's range ("Field 'sides': value 200 is outside the allowed range 3..64"; the offending field keeps its default, nothing is clamped). Scene and prefab files whose whitespace differs from what scene.save writes are valid: they give ONE entry in `notes` (informational, not a warning; optional fix: scene.format). The result has `ok`, `errors`, `warnings`, `notes`, `scenesChecked`, `scriptsChecked`, `materialsChecked`. It reports a .json that a script imports and that is not valid JSON once, as that file with line and column. Warns about a scene entity that repeats a prefab's components inline instead of being an instance of it (the copy does not follow later changes of the prefab; the hint gives the {id, prefab, differences} entry that replaces it), and about an instance that also saves two or more components with the prefab's own values. It looks at the entities of scenes (children included) and at the parts of prefab files; it lists the first 5 copies of a file and counts the rest in one more warning. Warns about Script.props keys that do not exist on the behaviour, and about behaviour methods that look like misspelled lifecycle hooks (update() or onupdate() instead of onUpdate()), and about a class field that shadows a Behaviour method (on, after, every, world). Reports, as file:line:column, a name imported from "factoria" that does not exist, a member the engine's objects lack (physics.raycats), a literal component name that is wrong, a module whose top level throws, and a colour array that mixes 0..1 and 0..255, or that has channels over 1 (none over 8) and none in 0..1, so it reads as almost black (for MeshRenderer.emissive the warning points to emissiveStrength), or that is written 0..255 throughout, with the 0..1 value to write (not for emissive and light colours) (docs/SCRIPTING.md, "What factoria validate checks in a script").
+
+## `window_test.close` (modifies state)
+
+Since 0.84.0.
+
+Close a window opened with window_test.open.
+
+Capabilities: read, state
+
+Returns {closed}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window. |
+
+## `window_test.open` (modifies state)
+
+Since 0.84.0.
+
+Open a window of the project (tools/windows/<id>.js) without the editor.
+
+Capabilities: read, state
+
+Loads the window's file, runs its `open` and `view`, and keeps it for window_test.read, press, type and set until window_test.close (opening it again starts it anew). Its commands run for real, with your rights, no wider than the window declares; a command named in `answers` is not run: the window gets that answer. A project that is not trusted runs a window that asks for more than {read, state} only for who has no more than that (a test). Returns {window, title?, fault?, errors?[], warnings?[], calls[], callsLeftOut?}: what the window called while it opened (the last 1000; `callsLeftOut` counts those before them). Example: {"window": "level_check", "answers": {"project.validate": {"result": {"errors": []}}}}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `width` | integer | no | Of the panel, in points. Default 800. |
+| `height` | integer | no | Of the panel, in points. Default 600. |
+| `answers` | object | no | Stand-in answers by command name: those commands do not run. |
+
+## `window_test.press` (modifies state)
+
+Since 0.84.0.
+
+Press a widget of a window opened with window_test.open.
+
+Capabilities: read, state
+
+By `id`, or by `role` and `name` (window_test.read gives them). A widget that is off, hidden or covered is an error that says why, as for a person. Returns {window, fault?, errors?, warnings?, calls[]}: what the window called because of it. Example: {"window": "level_check", "role": "button", "name": "Check"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `id` | string | no | The widget, by the id window_test.read gives ("root/form/apply"). |
+| `role` | string | no | Or by role ("button", "textField"...), with `name`. |
+| `name` | string | no | Its accessible name: the words it shows. |
+| `button` | string ["primary","secondary","middle"] | no | secondary: the context menu. Default "primary". |
+| `times` | integer | no | 2: a double click. Default 1. |
+
+## `window_test.read` (modifies state)
+
+Since 0.84.0.
+
+The tree of a window opened with window_test.open: what a person sees, by role and name.
+
+Capabilities: read, state
+
+Returns {window, title?, fault?, errors?[{widget, message, hint, at}], warnings?[], nodes[], more?}. A node is {id, role, name, value?, enabled, reason?, shown, actions?}; `role` and `name` narrow the list. `at` of an error is the line of the window's file, as near as it can be told. Example: {"window": "level_check", "role": "button"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `role` | string | no | Only the nodes of this role ("button", "textField", "listItem"...). |
+| `name` | string | no | Only the nodes with this name. |
+
+## `window_test.set` (modifies state)
+
+Since 0.84.0.
+
+Give a value to a widget of a window opened with window_test.open.
+
+Capabilities: read, state
+
+For what is not pressed or typed: a slider or a number (a number), a checkbox or a switch (true/false), a choice (its id). By `id`, or by `role` and `name`; the widget's "actions" say "set". Returns {window, fault?, errors?, warnings?, calls[]}. Example: {"window": "batch", "role": "slider", "name": "Quality", "value": 0.5}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `id` | string | no | The widget, by the id window_test.read gives ("root/form/apply"). |
+| `role` | string | no | Or by role ("button", "textField"...), with `name`. |
+| `name` | string | no | Its accessible name: the words it shows. |
+| `value` | any | yes | The value, as the widget reports it in an event. |
+
+## `window_test.type` (modifies state)
+
+Since 0.84.0.
+
+Type a text into a field of a window opened with window_test.open.
+
+Capabilities: read, state
+
+The field's text is replaced with `text`, as typed by a person; with `submit` Enter is pressed after it. By `id`, or by `role` and `name`. Returns {window, fault?, errors?, warnings?, calls[]}. Example: {"window": "table", "role": "textField", "name": "Search", "text": "sword"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `id` | string | no | The widget, by the id window_test.read gives ("root/form/apply"). |
+| `role` | string | no | Or by role ("button", "textField"...), with `name`. |
+| `name` | string | no | Its accessible name: the words it shows. |
+| `text` | string | yes | What the field holds afterwards. |
+| `submit` | boolean | no | Press Enter after it. Default false. |
 

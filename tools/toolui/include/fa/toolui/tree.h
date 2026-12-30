@@ -31,7 +31,8 @@
 
 namespace fa {
 class Clipboard;
-}
+enum class AppCursor;  // fa/platform/app.h
+}  // namespace fa
 
 namespace fa::toolui {
 
@@ -114,7 +115,10 @@ struct NodeDesc {
     Role role = Role::None;
     Text name;   // what it is called; with no name a node with a text takes the text
     Json value;  // what it holds now (a bool, a number, a string), null when it holds nothing
-    Text text;   // drawn inside it
+    // Instead of `value`, for one that costs something to read and that nothing draws: asked by the registry when
+    // somebody reads the node. It is called between builds, so it keeps nothing that the next build may take away.
+    std::function<Json()> valueOnRequest;
+    Text text;  // drawn inside it
     TextLook look;
     bool enabled = true;
     Text reason;   // why it is disabled: what a tooltip shows
@@ -141,8 +145,13 @@ struct Node {
     std::string name;  // in the language in use
     std::string text;  // drawn inside, in the language in use
     Json value;
-    std::string reason;  // why it is disabled
+    std::function<Json()> valueOnRequest;  // NodeDesc::valueOnRequest
+    std::string reason;                    // why it is disabled
     std::string tooltip;
+    // What name, tooltip and reason were made from, kept only while the language is not English: whoever reads the
+    // tree for a program (an agent) gets the English with Strings::resolve_english. Empty for text that is not
+    // translated.
+    Text saidName, saidTooltip, saidReason;
     bool secret = false;  // NodeDesc::secret
     Decor decor;
     TextLook look;
@@ -201,6 +210,7 @@ struct NodeItem {
     Rect rect;  // pixels of the framebuffer, where it is or would be: it need not be inside the node
     bool selected = false, enabled = true;
     Json value;
+    bool takesValue = false;  // registry_set gives it one (NodeItems::set)
 };
 
 // The items of a node, asked for only when somebody wants them (the registry): a build pays nothing for them.
@@ -212,6 +222,8 @@ public:
     virtual std::optional<NodeItem> item(std::string_view id) const = 0;
     // The id of the one a press at this pixel of the framebuffer would act on, "" for none.
     virtual std::string at(Vec2 point) const = 0;
+    // Gives a `takesValue` item a value; returns why not, "": done.
+    virtual std::string set(std::string_view, const Json&) const { return "it takes no value"; }
 };
 
 struct LayoutScratch;  // layout.cpp
@@ -294,7 +306,9 @@ public:
     const Strings& strings() const { return strings_; }
     const Theme& theme() const { return theme_; }  // of the build
     // Pixels per logical unit: of the window, and in a build, inside a placed node, times its zoom.
-    float scale() const { return stack_.empty() ? scale_ : scale_ * nodes_[stack_.back().node].zoom; }
+    float scale() const {  // in a container that was refused (a duplicate id) there is no node: the window's
+        return stack_.empty() || stack_.back().node == kNoNode ? scale_ : scale_ * nodes_[stack_.back().node].zoom;
+    }
     const DrawSize& frame_size() const { return frame_; }  // of the build, pixels
     std::uint64_t builds() const { return build_; }
     bool building() const { return building_; }
@@ -309,6 +323,10 @@ public:
     std::string_view scope() const {
         return scopes_.empty() ? std::string_view(window_) : std::string_view(scopes_.back());
     }
+    // How many nodes are open and how many scopes pushed: for a host that calls code which may leave them open (a
+    // drawer that throws) and closes them down to what there was.
+    std::size_t depth() const { return stack_.size(); }
+    std::size_t scope_depth() const { return scopes_.size(); }
     // Which way the open node lays out its children (Column while there is none).
     Direction direction() const;
     // While on, every node declared says it came from data (build_from_data).
@@ -360,13 +378,21 @@ public:
 
     // Which node the keyboard is on, the pointer is over and is held: set by the input handling, read in the flags.
     // set_focus() moves the keyboard from code: the node may be declared later in the build in progress. A node behind a
-    // dialog does not get it, and during a build neither does one that the build ends up not declaring.
+    // dialog does not get it, and during a build neither does one that the build ends up not declaring. During a build,
+    // a node that takes no keys (a row, a column) gives it to the first one inside it that does.
     void set_focus(std::string_view id);
+    // set_focus() for a node that had the keyboard and lent it (to a search over the window): a text field finds its
+    // caret and selection where they were instead of selecting all of its text.
+    void give_back_focus(std::string_view id);
     void set_hot(std::string_view id) { hot_ = id; }
     void set_pressed(std::string_view id) { pressed_ = id; }
     const std::string& focus() const { return focus_; }
     const std::string& hot() const { return hot_; }
     const std::string& pressed() const { return pressed_; }
+    // How many presses there have been, and the node of the content the last one landed on, held or not: "" on nothing
+    // and on an overlay (a menu, a dialog, a pop-up).
+    std::uint64_t presses() const;
+    const std::string& pressed_content() const;
     // During a build: a dialog that takes the keyboard gives it to this node, or to the first inside it that can have
     // it, rather than to the first of the dialog. Holds until the next begin(); it moves nothing by itself.
     void set_initial_focus(std::string_view id);
@@ -390,6 +416,10 @@ public:
     NodeIndex target_at(float x, float y) const;
     NodeIndex node_at(float x, float y) const;  // the top-most node painted there, whether it acts or not
     bool pointer_down() const;                  // a button is held
+    // The shape the pointer should have: the arrows of a splitter or a column's edge, the bar of a text field, the hand
+    // of a link, forbidden over a place that refuses what is dragged, else the arrow. Nothing when the pointer is not
+    // the toolkit's: it left, it is on nothing that acts, or it is on a rectangle the host draws.
+    std::optional<AppCursor> cursor() const;
     // Space is held outside a text field: with the pointer over a node that is panned, the main button pans it.
     bool space_held() const;
     // The number of the last movement of the pointer, 0 once a key or a text came after it: a list follows the pointer
@@ -423,7 +453,7 @@ public:
     DropHover drop_target(std::string_view id);
     // The answer of the node the pointer is over: a refusal shows its reason beside the pointer.
     void drop_verdict(const DropVerdict& verdict);
-    // A drag from outside the window (a panel of another toolkit, the system): over the point, then let go or given up.
+    // A drag from outside the window (another window of the tools, the system): over the point, then let go or given up.
     void drag_external(DragData data, float x, float y);
     void drop_external();
     void cancel_drag();
@@ -481,12 +511,25 @@ public:
     void edit_cancel(std::string_view id, const Json& now);
     void edit_set(std::string_view id, const Json& before, const Json& value);  // one step: begin and commit
     bool editing(std::string_view id) const;
+    // What the values declared from here on are of (an entity, a file), until the close() of the container that is
+    // open; "": nothing said. An edit keeps the one it began with (Edit::target), and a widget declared with another
+    // one gives up what was being done in it: the host that moves to another object cancels the edit of the first.
+    void edit_target(std::string_view target);
+    std::string_view edit_target() const {
+        return targetsUsed_ ? std::string_view(targets_[targetsUsed_ - 1].second) : std::string_view();
+    }
+    // For a widget that edits, before it reads its response: true in the build where it is declared with another target
+    // than the last time. By then the open edits of `id` and of what it holds are cancelled, and what was done on them
+    // since the last build is dropped; the widget drops what it keeps of the edit.
+    bool edit_retarget(std::string_view id);
     // Enter in a field: the event "submit" of a node from data (it is no step of an edit).
     void note_submit(std::string_view id, const Json& value);
     // For a widget that reports edits before it declares its node: NodeDesc::secret, ahead of it.
     void set_secret(std::string_view id, bool secret) { touch(id).secret = secret; }
     // Something was chosen in a list or a menu that a node from data opened: its event "choose".
     void note_choice(std::string_view id, const Json& value);
+    // A list of a tree from data that holds only some of its rows needs these: its event "range".
+    void note_range(std::string_view id, std::size_t first, std::size_t count);
     std::vector<Edit> take_edits();
     // What the nodes of a tree from data did, in the order it happened.
     std::vector<UiEvent> take_events();
@@ -513,6 +556,7 @@ private:
         Vec2 scroll;             // logical
         float textShift = 0.0f;  // of a text with a caret, pixels
         PlacedText placed;
+        std::string target;  // of the widget, as edit_retarget() saw it
         std::vector<Slot> slots;
     };
     struct Hash {
@@ -555,6 +599,7 @@ private:
     void begin_input();
     void end_input();
     void move_focus(const std::string& id, bool byKeyboard);
+    void feed_held();  // the click that waited for a text field to tell what was typed in it
     void move_hot(const std::string& id);
     void pointer_event(const InputEvent& event, InputResult& out);
     void wheel_event(const InputEvent& event, InputResult& out);
@@ -562,7 +607,11 @@ private:
     void text_event(const InputEvent& event, InputResult& out);
     void set_event(const InputEvent& event, InputResult& out);
     void release(bool cancelled);
-    void deliver(const InputEvent& event, FieldInput::Kind kind);
+    void finger_held();  // asks for the context menu under a finger that has been still for long enough
+    void retarget_input(std::string_view id);
+    void deliver(const InputEvent& event, FieldInput::Kind kind,
+                 const std::string* to = nullptr);        // nullptr: the focus
+    NodeIndex confirm_claimant(NodeIndex focused) const;  // the node of Interaction::confirms Escape and Enter go to
     NodeIndex focused_node() const;
     NodeIndex dialog_focus(NodeIndex modal) const;  // where a dialog that takes the keyboard puts it
     void end_composition();                         // drops it
@@ -580,6 +629,7 @@ private:
     NodeIndex top_modal() const;
     bool allowed(NodeIndex node, NodeIndex modal) const;
     bool can_focus(NodeIndex node, NodeIndex modal) const;
+    NodeIndex panel_keys(NodeIndex hit, NodeIndex modal) const;
     bool scroll_by(NodeIndex area, Vec2& logical);  // what it takes is set to 0
     bool press_bar(NodeIndex hit, Vec2 pointer);    // a press on a scroll bar; false: there is none there
     void drag_bar(Vec2 pointer);
@@ -601,6 +651,9 @@ private:
     std::vector<NodeIndex> paint_;
     std::shared_ptr<LayoutScratch> scratch_;  // layout's working memory, kept between builds
     std::vector<Open> stack_;
+    // The targets of the open containers: the depth each was said at. The strings are reused.
+    std::vector<std::pair<std::size_t, std::string>> targets_;
+    std::size_t targetsUsed_ = 0;
     std::unordered_map<std::string, Entry, Hash, std::equal_to<>> retained_;
     std::string path_;  // reused
     std::vector<UiError> errors_;

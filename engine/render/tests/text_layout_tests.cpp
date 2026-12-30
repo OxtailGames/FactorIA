@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/fs.h"
 #include "fa/render/text_layout.h"
 #include "fa_test_paths.h"
 
@@ -409,6 +410,37 @@ TEST_CASE("text layout: fonts from bytes, files and collections") {
         CHECK(layout_text("Hello 123", style_of(13.0f, system)).width() > 20.0f);
         CHECK(system.id() == UiFont::system(role).id());
     }
+}
+
+TEST_CASE("ui font: a candidate's files are opened at the first use of a face, not before") {
+    namespace fs = std::filesystem;
+    const fs::path kalam =
+        fs::path(FA_RENDER_DATA_DIR) / ".." / ".." / "assets" / "fonts" / "extra" / "Kalam-Regular.ttf";
+    const fs::path dir = fa::fs::make_temp_dir("uifont").value();
+    const fs::path regular = dir / "regular.ttf", bold = dir / "bold.ttf";
+    fs::copy_file(kalam, regular);
+    fs::copy_file(data("NotoSansKR-Regular-subset.ttf"), bold);
+    {
+        // Taken away before anything asked for a face: had first_of opened it, the font would hold it.
+        const UiFont gone = UiFont::first_of({{"gone", {regular, 0}, {}}});
+        fs::remove(regular);
+        CHECK(gone.embedded());
+        CHECK(gone.name() == "builtin");
+    }
+    fs::copy_file(kalam, regular);
+    {
+        const UiFont both = UiFont::first_of({{"two", {regular, 0}, {bold, 0}}});
+        UiTextStyle style = style_of(20.0f, both);
+        const float plain = layout_text("Hello", style).width();
+        CHECK(both.name() == "regular.ttf");
+        // The bold file is opened by the first bold text, and not by the plain one above.
+        fs::remove(bold);
+        style.bold = true;
+        const float thickened = layout_text("Hello", style).width();
+        CHECK(thickened == doctest::Approx(plain).epsilon(0.15));  // the regular face, emboldened by the engine
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }
 
 TEST_CASE("text layout cache: what is asked again is not shaped again") {

@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "doctest.h"
+#include "editor_rig.h"
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
 #include "fa/tooling/material_graph.h"
@@ -15,6 +16,7 @@
 
 using namespace fa;
 using namespace fa::editor;
+using fa::editor::testing::en;
 namespace stdfs = std::filesystem;
 
 namespace {
@@ -89,7 +91,7 @@ TEST_CASE("graph model: open reads the graph and the checker's report, a materia
     p.write("materials/plain.material.json",
             R"({"format":"factoria.material/1","shader":"shaders/plain.surface.glsl"})");
     CHECK_FALSE(p.model->open("materials/plain.material.json"));
-    CHECK(p.model->error().find("has no \"graph\"") != std::string::npos);
+    CHECK(en(p.model->error()).find("has no \"graph\"") != std::string::npos);
     CHECK(p.model->path() == kMat);  // the document that was open stays
     CHECK(p.model->node_count() == 4);
     CHECK(p.model->open("materials/plain.material.json", true));  // a draft: one output node, never saved
@@ -148,7 +150,7 @@ TEST_CASE("graph model: a link of the wrong type, a cycle and a constant of the 
     // vec3 emission into a float input
     GraphEditOutcome t = m.connect("burn.emission", "out.alpha");
     CHECK_FALSE(t.ok);
-    CHECK(t.error.find("type mismatch") != std::string::npos);
+    CHECK(en(t.error).find("type mismatch") != std::string::npos);
     CHECK(m.graph() == before);
     // a loop: burn feeds a new node that feeds burn
     REQUIRE(m.add_node("math.add", Vec2{300, 300}).ok);
@@ -156,17 +158,17 @@ TEST_CASE("graph model: a link of the wrong type, a cycle and a constant of the 
     const Json withLoopOpen = m.graph();
     GraphEditOutcome loop = m.connect("math_add.result", "burn.noise");
     CHECK_FALSE(loop.ok);
-    CHECK(loop.error.find("cycle") != std::string::npos);
+    CHECK(en(loop.error).find("cycle") != std::string::npos);
     CHECK(m.graph() == withLoopOpen);
     // a constant of the wrong size
     GraphEditOutcome k = m.set_input("out", "roughness", Json::array({1, 2}));
     CHECK_FALSE(k.ok);
     CHECK_FALSE(k.error.empty());
     // unknown nodes and ports teach
-    CHECK(m.connect("nope.value", "out.alpha").error.find("no node \"nope\"") != std::string::npos);
-    CHECK(m.connect("noise.valu", "out.alpha").error.find("no output \"valu\"") != std::string::npos);
-    CHECK(m.connect("burn.alpha", "out.alfa").error.find("no input \"alfa\"") != std::string::npos);
-    CHECK(m.connect("burn.alpha", "burn.threshold").error.find("itself") != std::string::npos);
+    CHECK(en(m.connect("nope.value", "out.alpha").error).find("no node \"nope\"") != std::string::npos);
+    CHECK(en(m.connect("noise.valu", "out.alpha").error).find("no output \"valu\"") != std::string::npos);
+    CHECK(en(m.connect("burn.alpha", "out.alfa").error).find("no input \"alfa\"") != std::string::npos);
+    CHECK(en(m.connect("burn.alpha", "burn.threshold").error).find("itself") != std::string::npos);
 }
 
 TEST_CASE("graph model: remove, disconnect, copy, paste and duplicate") {
@@ -224,14 +226,14 @@ TEST_CASE("graph model: a drag is one step however many moves it takes") {
         CHECK(out.ok);
         CHECK(out.step == 0);  // live: no step yet
     }
-    const GraphEditOutcome done = m.end_gesture("Move nodes");
+    const GraphEditOutcome done = m.end_gesture(toolui::literal_text("Move nodes"));
     CHECK(done.step > 0);
     CHECK(m.node_pos("noise").x == doctest::Approx(30.0f));
     CHECK(m.apply_step(done.step, false));
     CHECK(m.graph() == before);
     // a gesture that changed nothing makes no step; a cancelled one restores the graph
     m.begin_gesture();
-    CHECK(m.end_gesture("nothing").step == 0);
+    CHECK(m.end_gesture(toolui::literal_text("nothing")).step == 0);
     m.begin_gesture();
     m.move_nodes({"noise"}, 50, 50);
     m.cancel_gesture();
@@ -259,7 +261,7 @@ TEST_CASE("graph model: errors are found on the node and the link their pointer 
     // the editor can not save a graph that does not check
     const GraphSaveOutcome s = m.save(false);
     CHECK_FALSE(s.ok);
-    CHECK(s.error.find("errors") != std::string::npos);
+    CHECK(en(s.error).find("errors") != std::string::npos);
     CHECK_FALSE(stdfs::exists(p.dir / "shaders/dissolve.surface.glsl"));
 }
 
@@ -365,8 +367,8 @@ TEST_CASE("graph model: a new sprite graph material has the output of a sprite, 
     CHECK_FALSE(meshOutput);
     const GraphEditOutcome refused = m.add_node("fresnel", Vec2{0, 0});
     CHECK_FALSE(refused.ok);
-    CHECK(refused.error.find("\"sprite\"") != std::string::npos);
-    CHECK(refused.error.find("math.smoothstep") != std::string::npos);  // what to use instead
+    CHECK(en(refused.error).find("\"sprite\"") != std::string::npos);
+    CHECK(en(refused.error).find("math.smoothstep") != std::string::npos);  // what to use instead
     CHECK(m.node_count() == 1);
 
     // a noise node into the alpha: the graph checks, saves, and the snippet follows
@@ -426,8 +428,8 @@ TEST_CASE("graph model: a new post graph material starts as the picture unchange
     CHECK_FALSE(other);
     const GraphEditOutcome refused = m.add_node("sprite.color", Vec2{0, 0});
     CHECK_FALSE(refused.ok);
-    CHECK(refused.error.find("\"post\"") != std::string::npos);
-    CHECK(refused.error.find("post.scene") != std::string::npos);  // what to use instead
+    CHECK(en(refused.error).find("\"post\"") != std::string::npos);
+    CHECK(en(refused.error).find("post.scene") != std::string::npos);  // what to use instead
     CHECK(m.node_count() == 2);
 
     // a history node: the generated snippet asks for the history, and the save keeps the graph in step with it
@@ -560,7 +562,7 @@ TEST_CASE("graph model: opening the open material again keeps its unsaved edits,
     p.write("materials/plain.material.json",
             R"({"format":"factoria.material/1","shader":"shaders/plain.surface.glsl"})");
     CHECK_FALSE(p.model->open("materials/plain.material.json"));
-    CHECK(p.model->error().find("has no \"graph\"") != std::string::npos);
+    CHECK(en(p.model->error()).find("has no \"graph\"") != std::string::npos);
     CHECK(p.model->path() == kMat);
     CHECK(p.model->dirty());
     CHECK(p.model->node_count() == nodes);
@@ -579,8 +581,8 @@ TEST_CASE(
     p.write("materials/empty.material.json",
             R"({"format":"factoria.material/1","shader":"shaders/e.surface.glsl","graph":{"links":[]}})");
     CHECK_FALSE(p.model->open("materials/empty.material.json"));
-    CHECK(p.model->error().find("/graph/nodes") != std::string::npos);
-    CHECK(p.model->error().find("material.graph.validate") != std::string::npos);
+    CHECK(en(p.model->error()).find("/graph/nodes") != std::string::npos);
+    CHECK(en(p.model->error()).find("material.graph.validate") != std::string::npos);
     CHECK_FALSE(p.model->is_open());
     CHECK(p.model->node_count() == 0);
 
@@ -645,7 +647,7 @@ TEST_CASE("graph model: Set as default writes the file at once, is one undo step
     CHECK_FALSE(tooBig.ok);
     const GraphEditOutcome unknown = p.model->set_param_default("dissolv", Json(0.1));
     CHECK_FALSE(unknown.ok);
-    CHECK(unknown.error.find("dissolve") != std::string::npos);
+    CHECK(en(unknown.error).find("dissolve") != std::string::npos);
 }
 
 TEST_CASE(
@@ -675,10 +677,10 @@ TEST_CASE(
     const GraphEditOutcome dup = m.add_entry(false, "dissolve", Json::object({{"type", "float"}}));
     CHECK_FALSE(dup.ok);
     CHECK(dup.step == 0);
-    CHECK(dup.error.find("already") != std::string::npos);
+    CHECK(en(dup.error).find("already") != std::string::npos);
     const GraphEditOutcome reserved = m.add_entry(false, "gn_mix", Json::object({{"type", "float"}}));
     CHECK_FALSE(reserved.ok);
-    CHECK(reserved.error.find("gn_") != std::string::npos);
+    CHECK(en(reserved.error).find("gn_") != std::string::npos);
     CHECK_FALSE(m.add_entry(false, "tint", Json::object({{"type", "flaot"}})).ok);
     CHECK_FALSE(Json::parse(p.read(kMat))["params"].contains("tint"));
 
@@ -765,7 +767,7 @@ TEST_CASE(
         (void)m.report();
     }
     CHECK(m.report_runs() == runs);
-    const GraphEditOutcome ended = m.end_gesture("Move node");
+    const GraphEditOutcome ended = m.end_gesture(toolui::literal_text("Move node"));
     CHECK(ended.step > 0);
     (void)m.report();
     CHECK(m.report_runs() == runs + 1);
@@ -779,10 +781,10 @@ TEST_CASE("graph model: a file that lost its graph is said once, not at every po
         kMat,
         R"({"format":"factoria.material/1","shader":"shaders/dissolve.surface.glsl","doc":"No graph any more, a longer text."})");
     CHECK(m.poll_external());
-    CHECK(m.status().find("no \"graph\"") != std::string::npos);
+    CHECK(en(m.status()).find("no \"graph\"") != std::string::npos);
     CHECK(m.node_count() == 4);  // the editor's copy stays
     CHECK(m.dirty());            // and is the only one: Save writes it back
-    m.set_status("");
+    m.set_status({});
     CHECK_FALSE(m.poll_external());
     CHECK(m.status().empty());
     CHECK(m.error().empty());
@@ -803,7 +805,7 @@ TEST_CASE("graph model: Save does not replace a file that changed on disk unless
     CHECK_FALSE(refused.ok);
     CHECK(refused.externalChange);
     CHECK_FALSE(refused.written);
-    CHECK(refused.error.find("Overwrite") != std::string::npos);
+    CHECK(en(refused.error).find("Overwrite") != std::string::npos);
     CHECK(p.read(kMat) == theirs);  // nothing was written
     CHECK(m.external_conflict());
     CHECK(m.dirty());
@@ -863,7 +865,7 @@ TEST_CASE(
     // an existing file is never touched, and no stray temporary stays next to it
     const GraphEditOutcome same = m.create(kMat);
     CHECK_FALSE(same.ok);
-    CHECK(same.error.find("already exists") != std::string::npos);
+    CHECK(en(same.error).find("already exists") != std::string::npos);
     CHECK(p.read(kMat) == before);
     CHECK(m.path() == kMat);
     CHECK_FALSE(stdfs::exists(p.dir / "materials/dissolve.material.json.new.tmp"));
@@ -898,8 +900,8 @@ TEST_CASE("graph model: a new material never takes the name of a hand-written sn
     p.write("shaders/clash.surface.glsl", "// hand-written\n");
     const GraphEditOutcome clash = m.create("materials/clash.material.json");
     CHECK_FALSE(clash.ok);
-    CHECK(clash.error.find("shaders/clash.surface.glsl") != std::string::npos);
-    CHECK(clash.error.find("Pick another name") != std::string::npos);
+    CHECK(en(clash.error).find("shaders/clash.surface.glsl") != std::string::npos);
+    CHECK(en(clash.error).find("Pick another name") != std::string::npos);
     CHECK_FALSE(stdfs::exists(p.dir / "materials/clash.material.json"));
     CHECK(p.read("shaders/clash.surface.glsl") == "// hand-written\n");
     CHECK(m.new_material_name() == "assets/materials/graph3.material.json");
@@ -1040,8 +1042,8 @@ TEST_CASE("graph model: undo of a delete puts the param back in its place; what 
     p.write("shaders/dissolve.surface.glsl", "void main() { float x = zeta; }\n");
     const GraphEditOutcome renamed = m.rename_entry(false, "zeta", "omega");
     REQUIRE_MESSAGE(renamed.ok, renamed.error);
-    CHECK(renamed.note.find("zeta") != std::string::npos);
-    CHECK(m.status() == renamed.note);
+    CHECK(en(renamed.note).find("zeta") != std::string::npos);
+    CHECK(en(m.status()) == en(renamed.note));
     // an edit that has nothing to say clears it
     const GraphEditOutcome quiet = m.add_entry(false, "calm", Json::object({{"type", "float"}, {"default", 0.5}}));
     REQUIRE(quiet.ok);
@@ -1064,6 +1066,31 @@ TEST_CASE("graph preview: a kind it never draws says why even with no GPU render
     pv.tick(nullptr);
     CHECK(pv.state() == PreviewState::NoRenderer);
     CHECK(pv.message().find("PostProcess.customPasses") == std::string::npos);
+}
+
+TEST_CASE("graph preview: a model is read on another thread, and one that cannot be read says why") {
+    GraphProject project;
+    GraphPreview preview(project.dir.generic_string());
+    preview.set_document(Json{{"format", "factoria.material/1"}, {"kind", "surface"}}, 1, "m.material.json");
+    preview.set_shape(PreviewShape::Model);
+    CHECK_FALSE(preview.reading_model());  // none is chosen yet
+    const auto read = [&] {
+        for (int i = 0; i < 5000 && preview.reading_model(); ++i) {
+            preview.tick(nullptr);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return !preview.reading_model();
+    };
+    preview.set_model("cube");
+    CHECK(preview.reading_model());
+    REQUIRE(read());
+    CHECK(preview.model_message() == "");
+    preview.set_model("models/missing_for_preview.glb");
+    CHECK(preview.reading_model());
+    REQUIRE(read());
+    CHECK(preview.model_message().find("models/missing_for_preview.glb") != std::string::npos);
+    preview.set_model("cube");  // chosen again while nothing is in flight: the message goes
+    CHECK(preview.model_message() == "");
 }
 
 TEST_CASE("graph preview: every instance stages its compile in files of its own") {
@@ -1147,4 +1174,103 @@ TEST_CASE("graph preview: compile errors on a node's line name the node, the oth
     CHECK(errors[0].message.find("undeclared identifier") != std::string::npos);
     CHECK(errors[0].message.find("declare it") != std::string::npos);
     CHECK(map_compile_errors({}, lineNodes).empty());
+}
+
+TEST_CASE("graph model: comments, groups and a layout are one step each, saved, and keep the check of the graph") {
+    GraphProject p;
+    p.open();
+    GraphModel& m = *p.model;
+    const GraphEditOutcome group = m.add_group("Burn", {10.4, 20.0, 300.0, 200.0});
+    REQUIRE(group.ok);
+    CHECK(group.step > 0);
+    REQUIRE(m.groups().size() == 1);
+    CHECK(m.groups()[0].id == group.id);
+    CHECK(m.groups()[0].x == 10.0);
+    CHECK(m.dirty());
+    REQUIRE(m.rename_group(group.id, "Edge").ok);
+    CHECK(m.groups()[0].title == "Edge");
+    CHECK_FALSE(m.rename_group("nope", "x").ok);
+    REQUIRE(m.set_comment("noise", "the pattern").ok);
+    CHECK(m.node_comment("noise") == "the pattern");
+
+    // a layout moves nodes and groups together and the checker does not run for it
+    (void)m.report();
+    const int runs = m.report_runs();
+    const std::uint64_t content = m.content_revision();
+    const GraphEditOutcome moved =
+        m.set_layout({{"noise", Vec2{5.4f, 6.6f}}, {"burn", Vec2{400.0f, 0.0f}}},
+                     {{group.id, {0.0, 0.0, 500.0, 300.0}}}, toolui::literal_text("Move nodes"));
+    REQUIRE(moved.ok);
+    CHECK(moved.step > 0);
+    CHECK(m.node_pos("noise").x == 5.0f);
+    CHECK(m.node_pos("noise").y == 7.0f);
+    CHECK(m.groups()[0].w == 500.0);
+    (void)m.report();
+    CHECK(m.report_runs() == runs);
+    CHECK(m.content_revision() == content);
+    CHECK(m.set_layout({{"noise", Vec2{5.0f, 7.0f}}}, {}, toolui::literal_text("Move node")).step == 0);
+    REQUIRE(m.apply_step(moved.step, false));
+    CHECK(m.node_pos("burn").x == doctest::Approx(220.0f));
+    CHECK(m.groups()[0].w == 300.0);
+
+    // a copy takes the comment with it
+    const GraphEditOutcome copy = m.duplicate({"noise"});
+    REQUIRE(copy.ok);
+    CHECK(m.node_comment(copy.id) == "the pattern");
+    REQUIRE(m.set_comment(copy.id, "").ok);
+    CHECK(m.node_comment(copy.id).empty());
+
+    // one Delete takes nodes and groups in one step
+    const GraphEditOutcome gone = m.remove_nodes({copy.id}, {group.id});
+    REQUIRE(gone.ok);
+    CHECK(m.groups().empty());
+    CHECK(m.node_index(copy.id) < 0);
+    REQUIRE(m.apply_step(gone.step, false));
+    CHECK(m.groups().size() == 1);
+    CHECK(m.node_index(copy.id) >= 0);
+
+    const GraphSaveOutcome saved = m.save(false);
+    REQUIRE_MESSAGE(saved.ok, saved.error);
+    CHECK_FALSE(m.dirty());
+    const Json file = Json::parse(p.read(kMat));
+    CHECK(file["graph"]["editor"]["groups"][0]["title"] == "Edge");
+    CHECK(m.node_comment("noise") == "the pattern");
+    CHECK(m.groups().size() == 1);
+}
+
+TEST_CASE("graph model: a value being dragged is one step, or none when it is given up") {
+    GraphProject p;
+    p.open();
+    GraphModel& m = *p.model;
+    CHECK_FALSE(m.set_input_live("noise", "scale", 3.0).ok);
+    const Json before = m.graph();
+    (void)m.report();
+    const int runs = m.report_runs();
+    m.begin_gesture();
+    for (int i = 1; i <= 10; ++i) REQUIRE(m.set_input_live("noise", "scale", double(i)).ok);
+    (void)m.report();
+    CHECK(m.report_runs() == runs);
+    m.cancel_gesture();
+    CHECK(m.graph() == before);
+    m.begin_gesture();
+    REQUIRE(m.set_input_live("noise", "scale", 2.5).ok);
+    const GraphEditOutcome ended = m.end_gesture(toolui::literal_text("Set noise.scale"));
+    CHECK(ended.step > 0);
+    CHECK(m.input_value("noise", "scale") == Json(2.5));
+    REQUIRE(m.apply_step(ended.step, false));
+    CHECK(m.graph() == before);
+}
+
+TEST_CASE("graph model: groups of a shape it does not know are skipped") {
+    GraphProject p;
+    Json doc = Json::parse(kDissolve);
+    doc["graph"]["editor"]["groups"] = Json::parse(
+        R"([1, {"id": "a"}, {"id": "b", "rect": [0, 0, "x", 1]}, {"id": "c", "rect": [0, 0, 1, 1]},
+            {"id": "c", "rect": [5, 5, 100, 100]}, {"rect": [0, 0, 1, 1]}])");
+    p.write(kMat, doc.dump());
+    p.open();
+    REQUIRE(p.model->groups().size() == 1);
+    CHECK(p.model->groups()[0].id == "c");
+    CHECK(p.model->groups()[0].w == 40.0);
+    CHECK_FALSE(p.model->dirty());
 }

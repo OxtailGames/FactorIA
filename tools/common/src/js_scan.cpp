@@ -118,6 +118,9 @@ std::map<std::string, std::string> tool_commands(const stdfs::path& projectDir) 
          !ec && it != end; it.increment(ec)) {
         std::error_code fec;
         if (!it->is_regular_file(fec) || to_lower(fs::path_to_utf8(it->path().extension())) != ".js") continue;
+        const std::string under = to_lower(fs::path_to_utf8(it->path().lexically_relative(toolsDir)));
+        if (under.starts_with("windows/") || under.starts_with("inspector/") || under.starts_with("actions/"))
+            continue;  // the editor's own files, not tools
         const auto size = it->file_size(fec);
         if (fec || size > kMaxScanScriptBytes) continue;
         const auto text = read_file(it->path());

@@ -29,7 +29,7 @@ private:
     std::atomic<const char*> owner_{"app"};
 #if defined(_WIN32)
     void* event_ = nullptr;
-#else
+#elif !defined(__EMSCRIPTEN__)
     int pipe_[2] = {-1, -1};
 #endif
 };

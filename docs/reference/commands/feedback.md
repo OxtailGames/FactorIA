@@ -48,7 +48,7 @@ Delete a closed feedback entry (rejected, wont-fix, duplicate, fixed) from the f
 
 Capabilities: read, writeProject
 
-Removes entry `id` from ENGINE_FEEDBACK.json or ENGINE_FEEDBACK.archive.json for good, and takes it out of the sharing outbox. Only a closed entry can go (any status but open), or an open one the engine developer refused (its `shared` says rejected or declined): an open entry is a question for the engine developers, so close it first with feedback.update. Its id is not given again. What was already sent to the engine developer stays with them. The editor's Feedback panel offers this with a confirmation. Example: {"id":"FB-0004"}
+Removes entry `id` from ENGINE_FEEDBACK.json or ENGINE_FEEDBACK.archive.json for good, and takes it out of the sharing outbox. Only a closed entry can go (any status but open), or an open one the engine developer refused (its `shared` says rejected or declined): an open entry is a question for the engine developers, so close it first with feedback.update. Its id is not given again. What was already sent to the engine developer stays with them. The editor's Engine Feedback tab offers this with a confirmation. Example: {"id":"FB-0004"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

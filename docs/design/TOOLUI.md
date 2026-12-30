@@ -16,7 +16,7 @@ opens no window and reads no clock.
 - [Windows of the system](TOOLUI_WINDOWS.md): panels in a window of their own, what a host does for it and its limits.
 - [Drawing, theme and icons](TOOLUI_DRAWING.md): the shapes, texts and icons a node is painted with, and the theme.
 - [Texts of several lines](TOOLUI_TEXT.md): the code editor and the text area, their editing core and their limits.
-- [Canvas, node graph and timeline](TOOLUI_CANVAS.md): the surfaces that pan and zoom, and what is built on them.
+- [Canvas, node graph, timeline and curve editor](TOOLUI_CANVAS.md): the surfaces that pan and zoom, and what is built on them.
 - [Baseline numbers of the editor's window](TOOLUI_BASELINE.md): what the window costs (start, idle processor time,
   memory, size), how it is measured, and the numbers before and after draw on demand.
 
@@ -123,7 +123,8 @@ The rules that matter:
 - **A size you ask for is kept.** What gives way when there is not room is what takes its size from its content: a text
   is cut with an ellipsis (down to about two characters; a wrapping one to about four), a scroll area shrinks to
   nothing along its axis, however deep in rows and columns it is. Give `minWidth` / `minHeight` to let a sized node
-  shrink, down to that. What still does not fit is clipped.
+  shrink, down to that; a `width` with a `minWidth` also shrinks to a column narrower than it. What still does not fit
+  is clipped.
 - The result is whole pixels of the device. Space is shared with cumulative rounding, so neighbours touch exactly at
   1.25x and 1.5x.
 - A node that is not `shown` takes no room.
@@ -154,14 +155,34 @@ A widget takes a `Text`, and **a bare string does not compile**:
 - `"file.open"_k`: a key of the string tables. `Text("x"_k, {{"name", n}, {"count", 2}})` fills `{name}` and picks the
   plural form (`fa::I18n`'s format).
 - `literal_text(s)`: data (a name, a number, a path), shown as it is.
+- `Text::kept(s)`: the same for data a host keeps while it does not change: its copies share the string, so handing it
+  to a widget at every build asks the heap for nothing.
 - `Text::localized({{"en", ...}, {"es", ...}})`: what a project's own window gives.
 
-The toolkit's tables are `tools/toolui/strings/en.json` and `es.json`, embedded in the library; `Strings::add` puts a
-tool's own beside them (a key that exists is an error). `set_language` switches at run time between `en`, `es` and
-`pseudo`, which shows the English texts half as long again inside `[ ]`: a layout that breaks with it will break with a
-long translation. A key that no table has shows as `?key?` in a debug build (as the key in a release one) and is in
-`unknown_keys()`. Tests check that Spanish has every English key and that every `"..."_k` in the toolkit's sources is in
-the tables. `generation()` changes with the language, so a window knows it has to be rebuilt.
+The toolkit's tables are `tools/toolui/strings/en.json` and `es.json`, embedded in the library; `Strings::add` and
+`add_file` put a tool's own beside them (a key that exists is an error). `set_language` switches at run time between the
+languages there are and `pseudo`, which shows the English texts half as long again inside `[ ]`: a layout that breaks
+with it will break with a long translation. A key that no table has shows as `?key?` in a debug build (as the key in a
+release one) and is in `unknown_keys()`. `generation()` changes with the language, so a window knows it has to be rebuilt.
+
+### The editor's texts
+
+They are in `tools/editor/strings/<language>/<area>.json`, one file per area of the editor, keys sorted
+(`editor.<area>.<group>.<name>`), and are embedded in the program (`add_editor_strings`). Only English and the language
+in use are parsed.
+
+- **Add a text**: put it in `strings/en/<area>.json` and write `"editor.area.group.name"_k` where it is shown. Arguments
+  are `{name}`; a text with a number takes `count` and has one form per plural category (`{"one": ..., "other": ...}`).
+  Until it is translated, add its key to `strings/es/_missing.txt`.
+- **Add a language**: a folder `strings/<tag>/` with the same files and nesting, its own name in `$name` of one of them,
+  and a `_missing.txt` with what it does not translate yet. `language_offered` (editor_strings.cpp) names it once it is
+  whole: until then Interface settings does not list it and a system set to it starts in English.
+- **Models and jobs** return a `Text` (key and arguments), not a sentence; `Editor::english` gives the English one for
+  what an agent reads or a file keeps.
+
+`tools/editor/tests/language_tests.cpp` fails when a key of the sources has no English or an English key is not used,
+when a translation misses a key that `_missing.txt` does not list (or lists one it has), when a translation's arguments
+or plural forms differ from the English, and when `literal_text`, `Text::literal` or `Text::kept` is given words.
 
 ## A tree from data
 
@@ -188,7 +209,7 @@ meant and, through `describe()`, gives typings and docs their source. A tool add
 
 | Properties | |
 |------------|---|
-| every kind | `width`, `height`, `minWidth`, `minHeight`, `maxWidth`, `maxHeight`, `grow`, `shrink`, `alignSelf`, `enabled`, `reason`, `tooltip`, `shown`, `selected` |
+| every kind | `width`, `height`, `minWidth`, `minHeight`, `maxWidth`, `maxHeight`, `grow`, `shrink`, `alignSelf`, `enabled`, `reason`, `tooltip`, `shown`, `selected`, `target` |
 | `row`, `column`, `scroll`, `overlay` | `gap`, `padding`, `paddingX`, `paddingY` (0, 2, 4, 6, 8, 12, 16, 24), `align`, `justify`, `wrap` |
 | `scroll` | `axis` (`y`, `x`, `both`), `direction` (`column`, `row`) |
 | `overlay` | `anchor`, `side`, `anchorAlign`, `offset`, `matchWidth`, `direction` |
@@ -226,6 +247,8 @@ the id before the node is declared. After an action the window is built once mor
   `hollow` one (the margin around the toasts), whose content still does.
 - A press holds the node until the release: it is clicked when released over it. The keyboard follows the press to the
   nearest focusable node; a press on nothing focusable drops it, one on a node that is off leaves it.
+- A press that takes the keyboard from a text field lets the field tell what was typed first: when its release comes
+  before the next build, the click is told one build later. What it does may then take the field away.
 - `used` belongs to the press: its moves and its release answer what the press answered, wherever the pointer goes and
   whatever is closed meanwhile. A gesture that began on nothing is all the host's; one the interface took never is.
 - A second press within 0.5 s and 4 units of a click on the same node is a double click.
@@ -234,10 +257,15 @@ the id before the node is declared. After an action the window is built once mor
   that of the nearest node above it with `drag` (a row's is its list's, which stays when the row scrolls out).
   `Response::modifiers` says which were held at the click. Dragging data to another part of the window is in
   [TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md), "Drag and drop".
-- The context menu is asked for by the secondary button, Ctrl+click on a Mac, the menu key and Shift+F10.
+- The context menu is asked for by the secondary button, Ctrl+click on a Mac, the menu key, Shift+F10 and a finger held
+  still for half a second (`InputSettings::longPressSeconds`); its release then presses nothing.
+- A node with `Interaction::secondary` takes the secondary button (and Ctrl+click on a Mac) as a button of its own
+  instead: it gets the press (`FieldInput::secondary`) and the drag (`Response::secondaryDrag`), and asks for no
+  context menu then. A paint surface uses it for the second colour.
 - The wheel goes to the nearest `wheel` node, else to the scroll areas from the inner one out: what one cannot take goes
-  to the next, up to an overlay. A `wheel` node takes only its `wheelAxes`. Shift turns it sideways. `precise` distances
-  (a trackpad) keep their fractions.
+  to the next, up to an overlay. A `wheel` node takes only its `wheelAxes`, and nothing further up or down once it says
+  `wheelAtStart` or `wheelAtEnd` (one that says `wheelZooms` still keeps a wheel held with Ctrl or Cmd). Shift turns it
+  sideways. `precise` distances (a trackpad) keep their fractions.
 - A finger is a pointer: dragging a scroll area that has more to show moves it (unless the node drags), and there is no
   hover once it lifts.
 
@@ -264,10 +292,16 @@ declare. Under a modal every key counts as used (`InputResult::used`), so a host
 
 A key is taken, in this order, by: an input method that is composing (but for Tab, which leaves the field); a foreign
 owner (below); Tab (a `tabs` node keeps it); Escape (cancels a drag, else goes to the focused node if it has an edit
-open, else closes the top-most `dismiss` node, once per press: held down it closes no more, else goes to the focused
-node); the menu key; Enter or Space on a focused
+open, else closes the top-most `dismiss` node, once per press: held down it closes no more, else goes to a `confirms`
+node, else to the focused node); Enter for a `confirms` node; the menu key; Enter or Space on a focused
 `click` node (held down they press once); an `arrows` node; the arrows of a group; a text node; the shortcuts; the
 focused node.
+
+A `confirms` node (`Interaction::confirms`, a canvas with a gesture open) gets Escape and Enter while the pointer is over
+it or the focus is inside its `shortcutScope` (with no focus anywhere, while the pointer's last press was inside it), so
+the buttons of its panel need not give the keyboard back first. Not
+while a text is being typed, not from a list or a menu of that panel, and Enter not from a control the focus was walked
+to with the keyboard: it presses that control.
 
 A shortcut is data (`Interaction::shortcut`, `parse_shortcut("Mod+Shift+Z")`, `shortcut_label` for the menu): `Mod` is
 Cmd on a Mac and Ctrl elsewhere (`InputSettings::mac`). It presses its node. Inside a `shortcutScope` node it works only
@@ -289,14 +323,17 @@ nothing typed, when the input method ends it itself (Escape), the window loses t
 declared or is turned off.
 
 The host tells the platform what `text_input()` says: whether a text node has the keyboard, where its caret is (the
-widget says it with `set_caret_rect`, pixels of the framebuffer) and `cancels`, which grows when the platform's
-composition has to be cancelled.
+widget says it with `set_caret_rect`, pixels of the framebuffer), `cancels`, which grows when the platform's
+composition has to be cancelled, and `secret`: the node holds a password, and the host leaves the input method off. In
+the editor this is `TextInputBridge` (`tools/editor/src/text_input_bridge.h`): it is the input method's tool client
+(`fa/platform/ime.h`) and is pumped before and after each event and each build.
 
 ### Other owners
 
-A `foreign` node is a rectangle another owner draws (the game view, a panel of another toolkit). `feed()` answers
+A `foreign` node is a rectangle another owner draws (the game view). `feed()` answers
 `{used, host, owner, left}`: `host` with `owner` says the event is for it, `left` that the pointer has just left one.
-There is one keyboard owner, `keyboard_owner()`: the focused foreign node, else the interface. While a foreign owner has
+A foreign node that is off gets no pointer and no key (only the
+release of a key). There is one keyboard owner, `keyboard_owner()`: the focused foreign node, else the interface. While a foreign owner has
 the keyboard only the shortcuts with `Mod` stay (not the editing ones when the owner has `text`). `used` false means the
 host may act on the event too: a press on the empty window, or a key that nothing claimed (the focused node still sees
 it).
@@ -348,6 +385,14 @@ of before. A change replaces the one not yet read, and an edit whose node is no 
 is only in the queue. An edit of a `secret` node (`NodeDesc::secret`, a password) has its value for the host and is marked
 `secret`: it is never written out.
 
+**Whose edit it is.** A host that shows one object after another in the same widgets (an inspector) says which before it
+declares them: `edit_target("<entity>")`, up to the `close()` of the open container, or the `target` property of a node of
+a tree from data. An edit keeps the target it began with (`Edit::target`, `UiEvent::target`). A widget that is declared
+with another target than before cancels what was being done in it, with the old target and the value of before, and drops
+what was typed or clicked since the last build: a drag, a typed value, an open picker, a rename, a gesture of a graph or
+of a curve editor (`CanvasMove`, `GraphMove` and `CurveEdit` carry `target` too). A widget of your own asks
+`edit_retarget(id)` before it reads its response.
+
 ### Events
 
 For the nodes of a tree from data, `take_events()` gives `{id, event, value}` in the order it happened: `press`,
@@ -371,6 +416,138 @@ in every language; names are not.
 `actions` lists what can be done to a node that is shown and on: `press`, `menu`, `type`, `set`. They are done with
 `registry_press(ui, id, button, times)`, `registry_type(ui, id, text)` and `registry_set(ui, id, value)`, which feed the
 events a person would cause; `registry_scroll_to(ui, id)` scrolls a node into view, and says what cuts it off when no
-scrolling would show it. Build the window again after each.
+scrolling would show it. None of them, scrolling included, reaches behind an open dialog. Build the window again after
+each.
 What a person cannot do is refused with what is in the way: the node is off (with its reason), hidden, out of sight,
 covered, behind a dialog, or a press there would only close an open menu.
+
+## The editor's frame
+
+The editor (`tools/editor/src/shell.h`) draws one `UiFrame` per frame, all of it the toolkit's: the menu bar (the
+system's on macOS), the toolbar, the dock, the status line, the panels, the dialogs and the notices. The dock gives each
+panel a rectangle, and the panel declares its body there (`Shell::set_panel_body`); the scene's is a `foreign` node,
+whose input the editor reads itself (below).
+
+- **Registry.** `shell_panels()` has a panel per `show*` flag of the editor. `Shell::sync` makes flags and layout agree,
+  so code that sets a flag still opens or closes a panel. What a panel leaves behind when closed is in
+  `Editor::panel_closed`. The layout file is the dock's ([TOOLUI_DOCK.md](TOOLUI_DOCK.md), "The layout file").
+- **Input** (`frame_router.h`, tested without a window). A press stays where it started until it is let go, and a
+  key's repeats and release go where its press went. Over the scene every key is the editor's but the interface's
+  chords. Plain F6 is always the editor's Play and Pause, so the dock's "next group" is left to Shift+F6.
+- **The keyboard stays put under the mouse** (`InputSettings::pressTakesKeyboard` off). A press on a toolbar button or a
+  dock tab leaves the keys where they were, so Space or Delete after a click reach the panel or the game, not the button.
+  A text field takes them, a tab clicked gives them to its panel, Tab moves them to any control, and Play moves them to
+  the scene. In a panel that keeps the keyboard (`Interaction::keepsKeyboard` on its root node: the ones whose work is a
+  canvas, such as Image, Vector, Sound, Music and Animation) a press anywhere gives the keys to its canvas, so Delete
+  after a click on a key, a note or a button of the panel is the canvas's. A table edited in place takes its place with
+  `TableProps::panelKeys`.
+- **The scene's picture** (`frame_policy.h`, `ScenePicture`). In edit mode a frame draws the scene again only when
+  something that shows in it can have changed; otherwise the renderer's target keeps its picture
+  (`Engine::keep_picture`). A write that does not raise `World::revision()` (a pose, a preview taken back, a renderer
+  switch, a reloaded asset) calls `ScenePicture::touch()` unless an input, a command or a job makes it.
+- **Work the renderer spreads over frames.** After a draw the editor asks `Renderer::still_work()`
+  (`fa/render/still_work.h`) how many more frames a still scene needs, draws that many, then none. What each technique
+  asks for, with its default settings: temporal antialiasing 47 frames (until an old picture weighs 1/128); temporal
+  upscaling at least 64; realtime reflection probes twice round the six faces of every probe waiting, at the budget of
+  faces a frame (one probe at 2 faces: 7); realtime GI 48 captures of each probe (hysteresis 0.9), `probesPerFrame` at
+  a time; 2D GI with a bounce, its history; the denoiser of the ray traced effects 153; the path tracer the samples
+  missing up to `maxSamples`, or up to 1024 when it sets no end; screen persistence and LCD ghosting until the light
+  has faded (persistence 0.5: 8); a custom post effect that reads its last frame 120. Auto exposure adapts only while
+  time passes, and none passes in the edit view, so it asks for nothing there. No count passes 7200 frames. Textures
+  load and shaders compile where they are first needed, so neither leaves frames owed.
+- **The pointer's shape.** `Ui::cursor()` says what it should be over the toolkit's own things (the arrows of a
+  splitter or of a column's edge, the bar of a text field, the hand of a link, forbidden over what refuses a drop), and
+  nothing over a rectangle the host draws: over the scene the shape is the one the tool there asks for.
+- **Unchanged frames.** What the toolbar, the status line and the play bar say is kept (`bar_text.h`) and made again
+  when it changes, the switches of the layout file are compared as plain values, and `Shell` makes its ids once: a test
+  counts that this asks the heap for nothing. The toolkit's own widgets still allocate at every build (their ids, the
+  lookup of a key's text, the values they publish).
+- **Other windows of the system.** The editor opens none: the dock lives in the main window. `Shell` is the dock's
+  only host, so that is where a panel in a window of its own would be attached.
+- **Dragging onto the scene.** The scene's node is a drop target of the toolkit's (`Editor::declare_scene_room`): a
+  file of the Files panel dragged onto it goes to `Editor::viewport_drop`.
+
+### What is drawn over the scene
+
+- **The picture and what is on it** are the canvas of the scene's node (`SceneOverlay`, `scene_overlay.h`), painted by
+  the toolkit. Outlines, gizmos, handles, brushes and labels are recorded in points of the scene's picture: lines,
+  polylines, circles, filled shapes, text, pictures and a clip. Handles have the same size at every display scale.
+- **The outlines of the world** (colliders and soft bodies, `SceneWorldLayer`) are kept between frames: the shapes are
+  read again only when the world changed, and put on the screen again only when they or the camera did; a gizmo drag
+  reads what it moves. At most 30,000 lines are drawn (a circle counts as 16): shapes in sight beyond that are left out,
+  and the scene says so in a note.
+- **Input** (`SceneInput`, `scene_input.h`): picking, the selection rectangle, gizmos, brushes and the free camera read
+  the toolkit's events that reach the panels' side. A press and release within one frame are two frames to them.
+  Escape, the window losing the keyboard, a dialog opening and Play starting give a drag up, leaving the scene as
+  before it; a brush stroke on the terrain, foliage, tilemap or world map that Play interrupts ends there and is kept,
+  as one undo step.
+- **The hint and the menu** (`scene_hints.cpp`) are the toolkit's. The hint follows the pointer after it has rested.
+  A right click without a drag, Shift+F10 or the menu key open the menu of the surface there ("Play from here").
+
+## Panels and windows, and where each goes
+
+Every panel of the dock and every window outside it: what draws it today and the place it has in the interface the
+editor is moving to, of a few places and nothing loose. `fa_test_editor` makes this table from `shell_panels()`, the
+sources and its own list of places (`tools/editor/tests/panel_table_tests.cpp`), and fails when it says otherwise: a
+panel that is ported, comes or goes changes both.
+
+| Panel or window | Drawn today as | Its place |
+|---|---|---|
+| Scene | toolkit panel | always at hand |
+| Hierarchy | toolkit panel | always at hand |
+| Inspector | toolkit panel | always at hand |
+| Console | toolkit panel | always at hand |
+| Project | toolkit panel | always at hand |
+| AI Assistant | toolkit panel | always at hand |
+| Help | toolkit panel | Help |
+| Performance | toolkit panel | try and publish |
+| Animation | toolkit panel | opens with its file or the selection |
+| Image | toolkit panel | opens with its file or the selection |
+| Vector | toolkit panel | opens with its file or the selection |
+| Sound | toolkit panel | opens with its file or the selection |
+| Music | toolkit panel | opens with its file or the selection |
+| Model | toolkit panel | opens with its file or the selection |
+| Particles | toolkit panel | opens with its file or the selection |
+| Graph | toolkit panel | opens with its file or the selection |
+| Settings | toolkit panel | Settings |
+| Timeline | toolkit panel | opens with its file or the selection |
+| Dialogue | toolkit panel | opens with its file or the selection |
+| Table | toolkit panel | opens with its file or the selection |
+| Voxel | toolkit panel | opens with its file or the selection |
+| Blockout | toolkit panel | opens with its file or the selection |
+| Reports | toolkit panel | try and publish |
+| Export | toolkit panel | try and publish |
+| Devices | toolkit panel | try and publish |
+| Graphics | toolkit page | Settings |
+| Interface settings | toolkit page | Settings |
+| Platform settings | toolkit pages | Settings |
+| AI Settings | toolkit pages | Settings |
+| Memory | toolkit page | Settings |
+| Feedback Settings | toolkit page | Settings |
+| Set Up This Computer | toolkit page | Settings |
+| Project Trust | toolkit page, and a dialog on opening | Settings |
+| Documentation | toolkit view | Help |
+| Engine Feedback | toolkit view | Help |
+| Audio | toolkit view | Log |
+| Validation report | toolkit view | Log |
+| AI reviews | toolkit view | Reports |
+| Art check | toolkit view | Image |
+| Animation sheets | toolkit view | Animation |
+| Review | toolkit view | AI Assistant |
+| Terrain tool | toolkit view | Inspector |
+| Foliage tool | toolkit view | Inspector |
+| Tilemap tool | toolkit view | Inspector |
+| Spline tool | toolkit view | Inspector |
+| Bone tools | toolkit view | Inspector |
+| Vehicle tool | toolkit view | Inspector |
+| Soft body tool | toolkit view | Inspector |
+| Dress-up | toolkit view | Inspector |
+| Scene settings | toolkit view | right panel, on the level's name |
+| Lightmap | toolkit view | right panel, on the level's name |
+| Post-processing | toolkit view | right panel, with the selection |
+| Cells | toolkit view | right panel, with the selection |
+| Level generator | toolkit view | right panel, with the selection |
+| Model paint | toolkit view | right panel, with the selection |
+| World Map | toolkit view | right panel, with the selection |
+
+25 places of their own, with Settings and Help; 31 panels and windows join one of them or another panel. The toolkit draws 54 of the 54.

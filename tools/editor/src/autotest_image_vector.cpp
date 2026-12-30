@@ -14,6 +14,8 @@
 #include "ai_project_edit.h"
 #include "auto_play_job.h"
 #include "autotest_common.h"
+#include "image_panel.h"
+#include "vector_panel.h"
 #include "editor_internal.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
@@ -23,7 +25,6 @@
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -33,6 +34,19 @@ using namespace at_support;
 namespace {
 
 namespace stdfs = std::filesystem;
+
+// The whole rectangle of an Image panel control can be seen: nothing of it is clipped away by the panel or the window.
+bool whole_in_panel(const ImagePanel* panel, toolui::Ui& ui, std::string_view name) {
+    if (!panel) return false;
+    for (const auto& [tracked, id] : panel->nodes()) {
+        if (tracked != name) continue;
+        const toolui::Node* n = ui.find(id);
+        if (!n || !n->shown) continue;
+        const Rect &r = n->rect, &c = n->clip;
+        return r.w > 0 && r.h > 0 && r.x >= c.x && r.y >= c.y && r.x + r.w <= c.x + c.w && r.y + r.h <= c.y + c.h;
+    }
+    return false;
+}
 
 }  // namespace
 
@@ -46,7 +60,6 @@ void Editor::at_section_I2(AtScript& at) {
         struct Is {
             size_t undo = 0;
             int mark = 0;
-            float winW = 0, winH = 0;
         };
         auto is = std::make_shared<Is>();
         const std::string docPath = "assets/at-image.image.json";
@@ -72,7 +85,7 @@ void Editor::at_section_I2(AtScript& at) {
             step(4, [this, x1, y1] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, image_screen_pos(x1, y1)); });
         };
         auto pixel = [this](int x, int y) -> Color {
-            ImageModel& m = *image_.model;
+            ImageModel& m = *image_;
             return m.picture().pixel(x, y);
         };
         auto is_rgb = [](const Color& c, float r, float g, float b) {
@@ -93,15 +106,15 @@ void Editor::at_section_I2(AtScript& at) {
             after_command("image.create", args, r);
             is->undo = undo_depth();
             open_image_document(docPath);
-            image_.brush.color = Color{1, 0, 0, 1};
-            image_.brush.size = 4;
-            image_.tool = ImageTool::Brush;
+            image_view().brush.color = Color{1, 0, 0, 1};
+            image_view().brush.size = 4;
+            image_view().tool = ImageTool::Brush;
         });
         wait_until([this] { return at_visible("img:canvas") && at_visible("img:layer:add"); });
         step(3, [this] {
-            at_check(image_.model && image_.model->is_open() && image_.model->valid(), "the panel opened the document");
-            at_check(image_.model->layer_rows().size() == 1, "...which lists the background layer");
-            at_check(image_.canvasW > 40 && image_.canvasH > 40 && image_.zoom >= 1.0f,
+            at_check(image_ && image_->is_open() && image_->valid(), "the panel opened the document");
+            at_check(image_->layer_rows().size() == 1, "...which lists the background layer");
+            at_check(image_view().canvasW > 40 && image_view().canvasH > 40 && image_view().zoom >= 1.0f,
                      "...and the canvas shows it at a zoom of 100% or more");
             at_check(at_visible("img:save") && at_visible("img:tool:brush") && at_visible("img:tool:magic-wand"),
                      "...with its toolbar and tools");
@@ -113,7 +126,7 @@ void Editor::at_section_I2(AtScript& at) {
         wait_until([this] { return at_visible("img:layer:add:pixels"); });
         click_widget("img:layer:add:pixels");
         step(4, [this, is] {
-            ImageModel& m = *image_.model;
+            ImageModel& m = *image_;
             at_check(m.layer_rows().size() == 2, "Add > pixels made a second layer");
             const ImageLayer* L = m.layer(m.selected_layer());
             at_check(L && L->kind == ImageLayerKind::Pixels, "...which is selected");
@@ -127,7 +140,7 @@ void Editor::at_section_I2(AtScript& at) {
                      "a drag with the Brush paints red where the mouse went");
             at_check(is_rgb(pixel(14, 20), 1, 1, 1), "...and nothing elsewhere (the white background shows)");
             at_check(undo_depth() == is->undo + 2, "...the whole stroke is ONE undo step");
-            at_check(!image_.model->stroking(), "...and the stroke is finished");
+            at_check(!image_->stroking(), "...and the stroke is finished");
         });
         snap("editor_image_paint.png");
 
@@ -135,7 +148,7 @@ void Editor::at_section_I2(AtScript& at) {
         click_widget("img:tool:rectangle");
         drag_image(4.0f, 4.0f, 12.0f, 12.0f);
         step(4, [this, is] {
-            ImageModel& m = *image_.model;
+            ImageModel& m = *image_;
             int x = 0, y = 0, w = 0, h = 0;
             at_check(m.has_selection() && m.selection_bounds(x, y, w, h) && x == 4 && y == 4 && w == 8 && h == 8,
                      "the Rectangle tool selected 4,4 8x8");
@@ -144,17 +157,17 @@ void Editor::at_section_I2(AtScript& at) {
 
         // ---- move the selected pixels with the Transform tool
         click_widget("img:tool:transform");
-        wait_until([this] { return image_.model->transforming() && at_visible("img:tf:apply"); });
+        wait_until([this] { return image_->transforming() && at_visible("img:tf:apply"); });
         drag_image(8.0f, 8.0f, 8.0f, 16.0f);
         step(3, [this] {
-            const ImageModel::TransformState& t = image_.model->transform();
+            const ImageModel::TransformState& t = image_->transform();
             at_check(t.active && std::abs(t.dy - 8) <= 1 && std::abs(t.dx) <= 1,
                      "dragging inside the transform box moved it 8 pixels down");
         });
         snap("editor_image_transform.png");
         click_widget("img:tf:apply");
         step(4, [this, is, pixel, is_rgb] {
-            at_check(!image_.model->transforming(), "Apply ended the transform");
+            at_check(!image_->transforming(), "Apply ended the transform");
             at_check(is_rgb(pixel(8, 16), 1, 0, 0), "...the selected red pixels are now 8 rows lower");
             at_check(is_rgb(pixel(8, 8), 1, 1, 1), "...and the old place shows the background again");
             at_check(is_rgb(pixel(16, 8), 1, 0, 0), "...while the red outside the selection stayed");
@@ -166,13 +179,13 @@ void Editor::at_section_I2(AtScript& at) {
         // this is the use-after-free check; the Visible toggle is taken back with Undo so the counts below stay the same.
         click_widget("img:insp:visible");
         step(4, [this, is] {
-            const ImageLayer* L = image_.model->layer(image_.model->selected_layer());
+            const ImageLayer* L = image_->layer(image_->selected_layer());
             at_check(L && !L->visible, "the Visible box hid the layer");
             at_check(undo_depth() == is->undo + 5, "...as one undo step");
         });
         step(2, [this] { undo(); });
         step(3, [this, is] {
-            const ImageLayer* L = image_.model->layer(image_.model->selected_layer());
+            const ImageLayer* L = image_->layer(image_->selected_layer());
             at_check(L && L->visible && undo_depth() == is->undo + 4,
                      "Undo showed the layer again and left the stack where it was");
         });
@@ -182,13 +195,13 @@ void Editor::at_section_I2(AtScript& at) {
         wait_until([this] { return at_visible("img:op:add:brightness"); });
         click_widget("img:op:add:brightness");
         step(4, [this, is] {
-            const ImageLayer* L = image_.model->layer(image_.model->selected_layer());
+            const ImageLayer* L = image_->layer(image_->selected_layer());
             at_check(L && L->adjustments.size() == 1 && L->adjustments[0].value("type", "") == "brightness",
                      "Add > brightness put an adjustment on the layer");
             at_check(undo_depth() == is->undo + 5, "...as one undo step");
         });
         step(2, [this] {
-            ImageModel& m = *image_.model;
+            ImageModel& m = *image_;
             m.preview_operation(m.selected_layer(), false, 0, Json::object({{"amount", -1.0}}));
         });
         step(3, [this, is, pixel, is_rgb] {
@@ -196,7 +209,7 @@ void Editor::at_section_I2(AtScript& at) {
                      "the live preview of amount -1 darkens the layer on the canvas at once");
             at_check(undo_depth() == is->undo + 5, "...and a preview is not an undo step yet");
         });
-        step(2, [this] { image_edited(image_.model->commit_operation_preview("Change brightness")); });
+        step(2, [this] { image_edited(image_->commit_operation_preview("Change brightness")); });
         step(3, [this, is, pixel, is_rgb] {
             at_check(undo_depth() == is->undo + 6, "letting go keeps it as ONE undo step");
             at_check(is_rgb(pixel(16, 8), 0, 0, 0) && is_rgb(pixel(8, 16), 0, 0, 0), "...and the picture stays dark");
@@ -214,7 +227,7 @@ void Editor::at_section_I2(AtScript& at) {
         for (int i = 0; i < 6; ++i) step(2, [this] { undo(); });
         step(4, [this, is, pixel, is_rgb] {
             at_check(undo_depth() == is->undo, "six Undos took back every image edit and left the stack where it was");
-            at_check(image_.model->layer_rows().size() == 1 && !image_.model->has_selection(),
+            at_check(image_->layer_rows().size() == 1 && !image_->has_selection(),
                      "...the document is back to the background layer, with no selection");
             at_check(is_rgb(pixel(14, 8), 1, 1, 1), "...and the canvas is plain white");
         });
@@ -227,12 +240,12 @@ void Editor::at_section_I2(AtScript& at) {
 
         // ---- save bakes the PNG
         step(2, [this] {
-            at_check(image_.model->bake_status().state != ImageBakeState::Fresh,
+            at_check(image_->bake_status().state != ImageBakeState::Fresh,
                      "before Save the PNG is not baked from this document");
         });
         click_widget("img:save");
         step(6, [this] {
-            const ImageBakeStatus b = image_.model->bake_status();
+            const ImageBakeStatus b = image_->bake_status();
             at_check(b.state == ImageBakeState::Fresh, "Save baked the PNG (the badge says baked)");
             auto img = load_image(projectDir_ + "/" + b.output, import_limits());
             at_check(img.ok(), "...the baked PNG loads: " + b.output);
@@ -244,11 +257,11 @@ void Editor::at_section_I2(AtScript& at) {
                          "...and the moved pixels in their new place");
                 at_check(old.r > 0.98f && old.g > 0.98f && old.b > 0.98f, "...and white where they were");
             }
-            const ImageDocument& d = image_.model->doc();
+            const ImageDocument& d = image_->doc();
             at_check(d.layers.size() == 2, "...and the saved document has the two layers");
         });
         step(2, [this] {
-            ImageModel& m = *image_.model;
+            ImageModel& m = *image_;
             at_check(m.last_composite_ms() >= 0.0 && m.composites() > 0, "the panel measured its composites");
             FA_INFO("autotest", "image panel: {} composites, last {:.2f} ms", m.composites(), m.last_composite_ms());
         });
@@ -261,185 +274,164 @@ void Editor::at_section_I2(AtScript& at) {
             at_check(r.ok, "image.normal.generate made a normal layer from the picture: " +
                                (r.ok ? std::string() : command_error_text(r.error)));
             after_command("image.normal.generate", args, r);
-            at_check(!image_.lit && !image_.litDrawn, "the Light preview starts off");
+            at_check(!image_view().lit && !image_view().litDrawn, "the Light preview starts off");
         });
         // the panel looks at the files on disk every 20 frames and loads what the command wrote
-        wait_until([this] { return image_.model->layer_rows().size() == 3; });
+        wait_until([this] { return image_->layer_rows().size() == 3; });
         step(2, [this, is] {
             is->undo = undo_depth();
-            is->mark = int(image_.model->layer_rows().size());
+            is->mark = int(image_->layer_rows().size());
         });
         wait_until([this] { return at_visible("img:light"); });
         click_widget("img:light");
-        wait_until([this] { return image_.litDrawn; });
+        wait_until([this] { return image_view().litDrawn; });
         step(3, [this, is] {
-            ImageModel& m = *image_.model;
-            const ImageLayer* L = m.layer(image_.litLayer);
-            at_check(image_.lit && L && L->name == "normal" && !L->visible,
+            ImageModel& m = *image_;
+            const ImageLayer* L = m.layer(image_view().litLayer);
+            at_check(image_view().lit && L && L->name == "normal" && !L->visible,
                      "the Light toggle picked the hidden normal layer as the normal map");
-            at_check(image_.litDrawn && image_.litTex.view != 0 && image_.litWhy.empty(),
-                     "...and the canvas draws the lit picture");
-            NormalLight light;
-            light.x = double(image_.litX);
-            light.y = double(image_.litY);
-            light.height = double(image_.litHeight);
-            light.intensity = double(image_.litIntensity);
-            std::string why;
-            const Image& lit = m.lit_picture(image_.litLayer, light, kLitMaxSide, &why);
+            at_check(image_view().litDrawn && image_view().litWhy.empty(), "...and the canvas draws the lit picture");
+            const Image& lit = image_panel()->light().picture();
             at_check(!lit.empty() && lit.width == m.picture().width && lit.height == m.picture().height,
                      "...at the size of the picture (it is below the preview's size limit)");
-            at_check(lit.rgba != m.picture().rgba, "...and the light changes the colours: " + why);
+            at_check(lit.rgba != m.picture().rgba, "...and the light changes the colours: " + image_view().litWhy);
             at_check(undo_depth() == is->undo && m.layer_rows().size() == std::size_t(is->mark),
                      "...and a preview is no edit: no undo step, no layer added");
-            is->mark = int(m.lit_revision());
+            is->mark = int(image_panel()->light().revision());
         });
         // the lamp follows the mouse
         step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, image_screen_pos(4.0f, 4.0f)); });
-        step(4, [this, is] {
-            const std::uint64_t first = image_.model->lit_revision();
-            at_check(int(first) != is->mark && image_.litX < 6.0f && image_.litY < 6.0f,
+        // the lamp's picture is made on a thread of its own, so wait for it instead of counting frames
+        wait_until([this, is] { return int(image_panel()->light().revision()) != is->mark; });
+        step(1, [this, is] {
+            const std::uint64_t first = image_panel()->light().revision();
+            at_check(int(first) != is->mark && image_view().litX < 6.0f && image_view().litY < 6.0f,
                      "moving the mouse over the picture moves the lamp and lights it again");
             is->mark = int(first);
         });
         step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, image_screen_pos(28.0f, 26.0f)); });
-        step(4, [this, is] {
-            at_check(int(image_.model->lit_revision()) != is->mark && image_.litX > 26.0f && image_.litY > 24.0f,
+        wait_until([this, is] { return int(image_panel()->light().revision()) != is->mark; });
+        step(1, [this, is] {
+            at_check(int(image_panel()->light().revision()) != is->mark && image_view().litX > 26.0f &&
+                         image_view().litY > 24.0f,
                      "...and again at the other corner");
         });
         snap("editor_image_light.png");
         // a narrow panel: the row wraps onto a second line instead of running out of the options bar
-        step(2, [is] {
-            ImGuiWindow* w = ImGui::FindWindowByName("Image");
-            if (w) {
-                is->winW = w->Size.x;
-                is->winH = w->Size.y;
+        step(2, [this] { shell_->test_size("image", Vec2{520.0f, 520.0f}); });
+        step(4, [this] {
+            bool all = true;
+            for (const char* id : {"img:light", "img:light:layer", "img:light:orbit", "img:light:height",
+                                   "img:light:strength", "img:light:flip"}) {
+                const bool in = whole_in_panel(image_panel(), shell_->ui(), id);
+                if (!in) FA_INFO("autotest", "not whole in the panel: {}", id);
+                all = all && in;
             }
-            ImGui::SetWindowSize("Image", ImVec2(520, 520));
-        });
-        step(4, [this, is] {
-            at_check(image_.litRowOverflow <= 1.0f,
-                     "the Light row fits a narrow Image panel (it wraps), overflow px: " +
-                         std::to_string(image_.litRowOverflow));
-            if (is->winW > 0) ImGui::SetWindowSize("Image", ImVec2(is->winW, is->winH));
+            at_check(all, "the Light row fits a narrow Image panel (it wraps): no control of it is clipped");
+            shell_->test_size("image", Vec2{});
         });
         step(4, [] {});
         click_widget("img:light:orbit");
         step(2, [this, is] {
-            at_check(image_.litOrbit, "Orbit turned on");
-            is->mark = int(image_.model->lit_revision());
+            at_check(image_view().litOrbit, "Orbit turned on");
+            is->mark = int(image_panel()->light().revision());
         });
         // the relight is quantized in time, so wait for it instead of counting frames
-        wait_until([this, is] { return int(image_.model->lit_revision()) != is->mark; });
+        wait_until([this, is] { return int(image_panel()->light().revision()) != is->mark; });
         step(2, [this, is] {
-            at_check(int(image_.model->lit_revision()) != is->mark,
+            at_check(int(image_panel()->light().revision()) != is->mark,
                      "...the lamp circles by itself (the picture is lit again each frame)");
-            image_.litOrbit = false;
+            image_view().litOrbit = false;
         });
         click_widget("img:light");
         step(4, [this, is] {
-            at_check(!image_.lit && !image_.litDrawn && image_.litTex.view == 0,
-                     "turning Light off shows the plain picture again");
+            at_check(!image_view().lit && !image_view().litDrawn, "turning Light off shows the plain picture again");
             at_check(undo_depth() == is->undo, "...and the whole preview left the undo stack alone");
         });
 
         // ---- a picture from the (fake) image provider: Inpaint selection... adds a provider layer, masked by the selection
-        step(2, [this] {
+        struct Provider {
+            std::size_t layers = 0, undo = 0;
+        };
+        auto pv = std::make_shared<Provider>();
+        step(2, [this, pv] {
             {
                 std::lock_guard<std::mutex> lock(aiMu_);
                 atSavedConfig_ = aiConfig_;
                 aiConfig_ = ai::default_config();
                 aiConfig_.assets["image"] = ai::AssetRoute{"fake", "", ""};
             }
-            image_.providerAt = -100.0;
+            image_provider_recheck();
             showImage_ = true;
-            ImageModel& m = *image_.model;
-            image_.layersBefore = int(m.layer_rows().size());
+            ImageModel& m = *image_;
+            pv->layers = m.layer_rows().size();
             image_edited(m.select_rect(4, 4, 12, 12, SelectOp::Replace));
         });
-        wait_until([this] { return at_visible("img:provider:inpaint") && image_.noInpaint.empty(); });
-        step(2, [this, is] {
-            at_check(image_.noInpaint.empty() && image_.noGenerate.empty(),
+        wait_until([this] { return at_visible("img:provider:inpaint") && image_provider().no_inpaint().empty(); });
+        step(2, [this, pv] {
+            at_check(image_provider().no_inpaint().empty() && image_provider().no_generate().empty(),
                      "with a provider that can inpaint, both provider actions are on");
-            image_.providerUndo = undo_depth();
-            image_.providerPrompt =
-                "a round window";  // before the popup: the text box keeps its own copy while it has the focus
+            pv->undo = undo_depth();
+            image_provider().prompt =
+                "a round window";  // before the dialog: its box keeps a copy while it has the focus
         });
         click_widget("img:provider:inpaint");
         wait_until([this] { return at_visible("img:provider:prompt") && at_visible("img:provider:go"); });
         click_widget("img:provider:go");
-        wait_until([this] {
-            return !image_.job && image_.model->layer_rows().size() == std::size_t(image_.layersBefore + 1);
-        });
-        step(3, [this] {
-            ImageModel& m = *image_.model;
+        wait_until([this, pv] { return !image_provider().busy() && image_->layer_rows().size() == pv->layers + 1; });
+        step(3, [this, pv] {
+            ImageModel& m = *image_;
             const ImageLayer* L = m.layer(m.selected_layer());
             at_check(L && L->kind == ImageLayerKind::Provider && L->provenance.value("provider", "") == "fake",
                      "Inpaint selection... added a provider layer whose provenance names the provider");
             at_check(L && L->provenance.value("prompt", "") == "a round window", "...and the prompt");
             at_check(L && L->masks.size() == 1, "...masked by the selection");
-            at_check(undo_depth() == image_.providerUndo + 1, "...as ONE undo step");
-            at_check(image_.providerError.empty(), "...with no error shown");
+            at_check(undo_depth() == pv->undo + 1, "...as ONE undo step");
+            at_check(image_provider().error().empty(), "...with no error shown");
         });
         step(2, [this] { undo(); });
-        step(3, [this] {
-            at_check(image_.model->layer_rows().size() == std::size_t(image_.layersBefore),
-                     "Undo took the provider layer away again");
+        step(3, [this, pv] {
+            at_check(image_->layer_rows().size() == pv->layers, "Undo took the provider layer away again");
         });
         // ---- the price of the popup's "Make it" has three states, each worked out on a thread: pending, ready, failed
         step(2, [this] {
-            image_.providerInpaint = true;
-            image_provider_estimate(*image_.model);  // (the popup polls it; the section polls it itself)
-            at_check(image_.estimate && image_.providerEstimate.empty() && image_.providerEstimateError.empty(),
-                     "the estimate starts pending: a thread is working it out and the popup has no sentence yet");
+            image_provider().ask(*image_, true);
+            at_check(image_provider().estimating() && image_provider().estimate().empty() &&
+                         image_provider().estimate_error().empty(),
+                     "the estimate starts pending: a thread is working it out and there is no sentence yet");
         });
-        step(1, [this] {
-            atWaitCount_ = 0;
-            atWaitUntil_ = [this] {
-                image_provider_estimate_poll(*image_.model);
-                return !image_.estimate;
-            };
-        });
+        wait_until([this] { return !image_provider().estimating(); });
         step(2, [this] {
-            at_check(!image_.providerEstimate.empty() && image_.providerEstimateError.empty(),
-                     "...ready: a sentence about the price (" + image_.providerEstimate + ")");
-            at_check(image_.providerEstimate.find("Free") == 0, "...and the fake provider's is free");
-            image_edited(image_.model->deselect());
-            image_provider_estimate(*image_.model);  // inpainting needs a selection: the same request would fail
+            const std::string sentence = image_provider().estimate();
+            at_check(!sentence.empty() && image_provider().estimate_error().empty(),
+                     "...ready: a sentence about the price (" + sentence + ")");
+            at_check(sentence.find("Free") == 0, "...and the fake provider's is free");
+            image_edited(image_->deselect());
+            image_provider().ask(*image_, true);  // inpainting needs a selection: the same request would fail
         });
-        step(1, [this] {
-            atWaitCount_ = 0;
-            atWaitUntil_ = [this] {
-                image_provider_estimate_poll(*image_.model);
-                return !image_.estimate;
-            };
-        });
+        wait_until([this] { return !image_provider().estimating(); });
         step(2, [this] {
-            at_check(image_.providerEstimate.empty() && !image_.providerEstimateError.empty(),
-                     "...failed: no sentence, the reason instead (" + image_.providerEstimateError + ")");
-            // "Make it" plans on the job's thread too: a request that cannot be planned comes back as the job's failure, nothing is added
-            image_.providerPrompt = "a round window";
-            image_provider_start(*image_.model);
-            at_check(image_.job != nullptr,
+            at_check(image_provider().estimate().empty() && !image_provider().estimate_error().empty(),
+                     "...failed: no sentence, the reason instead (" + image_provider().estimate_error() + ")");
+            // "Make it" plans on the job's thread too: a request that cannot be planned comes back as the job's
+            // failure, nothing is added
+            image_provider().prompt = "a round window";
+            image_provider().start(*image_);
+            at_check(image_provider().busy(),
                      "Make it only starts the job's thread (the planning is not done on the UI thread)");
         });
-        step(1, [this] {
-            atWaitCount_ = 0;
-            atWaitUntil_ = [this] {
-                image_provider_poll(*image_.model);
-                return !image_.job;
-            };
-        });
-        step(2, [this] {
-            at_check(
-                image_.providerError.find("failed") != std::string::npos &&
-                    image_.model->layer_rows().size() == std::size_t(image_.layersBefore),
-                "...and a request that cannot be planned is reported as a failure of the job, with no layer added: " +
-                    image_.providerError);
-            image_.providerError.clear();
+        wait_until([this] { return !image_provider().busy(); });
+        step(2, [this, pv] {
+            at_check(image_provider().error().find("failed") != std::string::npos &&
+                         image_->layer_rows().size() == pv->layers,
+                     "...and a request that cannot be planned is reported as a failure of the job, with no layer "
+                     "added: " +
+                         image_provider().error());
+            image_provider().dismiss();
             std::lock_guard<std::mutex> lock(aiMu_);
             if (atSavedConfig_) aiConfig_ = std::move(*atSavedConfig_);
             atSavedConfig_.reset();
-            image_.providerAt = -100.0;
+            image_provider_recheck();
             showImage_ = false;
         });
     }
@@ -474,10 +466,8 @@ void Editor::at_section_L3(AtScript& at) {
             step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name), 1); });
         };
         // The document is still the one this section opened (a result is never applied to another scene's panel).
-        auto current = [this, docPath] {
-            return image_.model && image_.model->is_open() && image_.model->path() == docPath;
-        };
-        auto pixel = [this](int x, int y) -> Color { return image_.model->picture().pixel(x, y); };
+        auto current = [this, docPath] { return image_ && image_->is_open() && image_->path() == docPath; };
+        auto pixel = [this](int x, int y) -> Color { return image_->picture().pixel(x, y); };
         auto is_rgb = [](const Color& c, float r, float g, float b) {
             return std::fabs(c.r - r) < 0.02f && std::fabs(c.g - g) < 0.02f && std::fabs(c.b - b) < 0.02f &&
                    c.a > 0.98f;
@@ -497,60 +487,67 @@ void Editor::at_section_L3(AtScript& at) {
             after_command("image.create", args, r);
             ls->undo = undo_depth();
             open_image_document(docPath);
-            image_.tool = ImageTool::Brush;
-            image_.brush.size = 1;
-            image_.brush.paletteIndex = 1;
-            image_.brush.color = Color{1, 0, 0, 1};
-            image_.zoom = 16.0f;  // pixel-art zoom: the grid threshold is passed
+            image_view().tool = ImageTool::Brush;
+            image_view().brush.size = 1;
+            image_view().brush.paletteIndex = 1;
+            image_view().brush.color = Color{1, 0, 0, 1};
+            image_view().zoom = 16.0f;  // pixel-art zoom: the grid threshold is passed
         });
-        wait_until(
-            [this] { return at_visible("img:canvas") && at_visible("img:palette:1") && at_visible("img:frame:add"); });
+        // The panel alone over the dock, at the 1100x720 a canvas is worked at (the one-line toolbar is checked against it),
+        // whatever panels the sections before left beside the scene.
+        step(2, [this] {
+            shell_->layout().maximize("image");
+            shell_->test_size("image", Vec2{1100.0f, 720.0f});
+        });
+        wait_until([this] {
+            return shell_->layout().maximized() && at_visible("img:canvas") && at_visible("img:palette:1") &&
+                   at_visible("img:frame:add");
+        });
         step(3, [this, current] {
             at_check(current(), "the pixel-art document is open");
-            at_check(image_.gridDrawn, "at a high zoom the pixel grid is drawn");
+            at_check(image_view().gridDrawn, "at a high zoom the pixel grid is drawn");
             at_check(at_visible("img:palette:2") && at_visible("img:palette:add") && at_visible("img:onion"),
                      "...with the palette bar and the frame timeline");
         });
         snap("editor_image_pixelart.png");
         click_widget("img:grid");
-        step(3, [this] { at_check(!image_.gridDrawn, "the Grid toggle turns the grid off"); });
+        step(3, [this] { at_check(!image_view().gridDrawn, "the Grid toggle turns the grid off"); });
         click_widget("img:grid");
-        step(3, [this] { at_check(image_.gridDrawn, "...and on again"); });
+        step(3, [this] { at_check(image_view().gridDrawn, "...and on again"); });
         click_widget("img:tiled");
-        step(3, [this] { at_check(image_.tiled && image_.tiledDrawn, "the Tiled toggle draws the neighbour copies"); });
+        step(3, [this] {
+            at_check(image_view().tiled && image_view().tiledDrawn, "the Tiled toggle draws the neighbour copies");
+        });
         click_widget("img:tiled");
-        step(3, [this] { at_check(!image_.tiled && !image_.tiledDrawn, "...and off again"); });
+        step(3, [this] { at_check(!image_view().tiled && !image_view().tiledDrawn, "...and off again"); });
 
         // ---- the palette bar: a new colour is one undo step
         step(2, [this] {
-            image_.paletteHex = "#0000ff";
-            image_.paletteName = "sea";
+            image_view().paletteHex = "#0000ff";
+            image_view().paletteName = "sea";
         });
         click_widget("img:palette:add");
         wait_until([this] { return at_visible("img:palette:add:apply"); });
         step(2, [this] {
-            image_.paletteHex = "#0000ff";
-            image_.paletteName = "sea";
+            image_view().paletteHex = "#0000ff";
+            image_view().paletteName = "sea";
         });
         click_widget("img:palette:add:apply");
         step(4, [this, ls, current] {
-            at_check(current() && image_.model->palette().size() == 4, "+ added a fourth colour to the palette");
-            at_check(image_.model->palette().find_name("sea") == 3, "...named sea");
+            at_check(current() && image_->palette().size() == 4, "+ added a fourth colour to the palette");
+            at_check(image_->palette().find_name("sea") == 3, "...named sea");
             at_check(undo_depth() == ls->undo + 1, "...as ONE undo step");
         });
         step(2, [this] { undo(); });
-        step(3, [this, current] {
-            at_check(current() && image_.model->palette().size() == 3, "Undo took the colour away");
-        });
+        step(3, [this, current] { at_check(current() && image_->palette().size() == 3, "Undo took the colour away"); });
         step(2, [this] { redo(); });
-        step(3,
-             [this, current] { at_check(current() && image_.model->palette().size() == 4, "Redo brought it back"); });
+        step(3, [this, current] { at_check(current() && image_->palette().size() == 4, "Redo brought it back"); });
 
         // ---- primary and secondary colours
         click_widget("img:palette:1");
         right_click_widget("img:palette:2");
         step(3, [this] {
-            at_check(image_.brush.paletteIndex == 1 && image_.secondaryIndex == 2,
+            at_check(image_view().brush.paletteIndex == 1 && image_view().secondaryIndex == 2,
                      "a left click on a swatch is the primary colour and a right click the secondary");
         });
         // paint with the left button (red) and the right button (green)
@@ -566,27 +563,37 @@ void Editor::at_section_L3(AtScript& at) {
         });
 
         // ---- frames and the onion skin
+        // The notice of a stale asset lies over the bottom of the panel on a small display.
+        step(2, [this] {
+            if (at_visible("recipe:notnow")) inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("recipe:notnow"));
+        });
+        step(2, [this] {
+            if (at_visible("recipe:notnow")) inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget("recipe:notnow"));
+        });
+        step(4, [this] {
+            if (at_visible("recipe:notnow")) inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget("recipe:notnow"));
+        });
         click_widget("img:frame:add");
         step(4, [this, current] {
-            at_check(current() && image_.model->frame_count() == 2 && image_.model->frame() == 1,
+            at_check(current() && image_->frame_count() == 2 && image_->frame() == 1,
                      "Add made a second frame and selected it");
-            at_check(image_.model->picture().pixel(3, 3).a < 0.01f, "...which is empty");
+            at_check(image_->picture().pixel(3, 3).a < 0.01f, "...which is empty");
         });
         click_widget("img:onion");
         step(4, [this, current, pixel] {
-            at_check(current() && image_.model->onion(), "the Onion skin box turns the ghosts on");
+            at_check(current() && image_->onion(), "the Onion skin box turns the ghosts on");
             at_check(pixel(3, 3).a > 0.05f, "...and the first frame's pixel shows faintly in the second");
         });
         snap("editor_image_onion.png");
         step(2, [this] {
-            ImageModel& m = *image_.model;
+            ImageModel& m = *image_;
             ImageModel::OnionSettings o = m.onion_settings();
             o.before = 0;
             m.set_onion_settings(o);
         });
         step(3, [this, pixel] { at_check(pixel(3, 3).a < 0.01f, "with 0 frames before there is no ghost"); });
         step(2, [this] {
-            ImageModel& m = *image_.model;
+            ImageModel& m = *image_;
             ImageModel::OnionSettings o = m.onion_settings();
             o.before = 1;
             m.set_onion_settings(o);
@@ -594,13 +601,13 @@ void Editor::at_section_L3(AtScript& at) {
         });
         // play: the frames follow their durations
         step(2, [this, current] {
-            if (current()) image_.model->set_frame(0);
+            if (current()) image_->set_frame(0);
         });
         click_widget("img:frame:play");
-        wait_until([this] { return !image_.model || image_.model->frame() == 1 || !image_.playing; });
+        wait_until([this] { return !image_ || image_->frame() == 1 || !image_view().playing; });
         step(3, [this, current] {
-            at_check(current() && image_.model->frame() == 1, "Play moved on to the second frame");
-            image_.playing = false;
+            at_check(current() && image_->frame() == 1, "Play moved on to the second frame");
+            image_view().playing = false;
         });
 
         // ---- Resize canvas: one undo step, and undo gives the document back
@@ -613,59 +620,61 @@ void Editor::at_section_L3(AtScript& at) {
         step(2, [this, current, rs] {
             if (!current()) return;
             rs->depth = undo_depth();
-            rs->w = image_.model->width();
-            rs->h = image_.model->height();
+            rs->w = image_->width();
+            rs->h = image_->height();
         });
         click_widget("img:resize");
         wait_until([this] { return at_visible("img:resize:apply"); });
         step(3, [this, current, rs] {
-            at_check(current() && image_.resizeWidth == rs->w && image_.resizeHeight == rs->h,
+            at_check(current() && image_view().resizeWidth == rs->w && image_view().resizeHeight == rs->h,
                      "the Resize popup opens with the document's size");
-            image_.resizeWidth = rs->w + 4;
-            image_.resizeHeight = rs->h + 2;
-            image_.resizeAnchor = 8;  // bottom-right
+            image_view().resizeWidth = rs->w + 4;
+            image_view().resizeHeight = rs->h + 2;
+            image_view().resizeAnchor = 8;  // bottom-right
         });
         click_widget("img:resize:apply");
         step(4, [this, current, rs] {
-            at_check(current() && image_.model->width() == rs->w + 4 && image_.model->height() == rs->h + 2,
-                     "Resize in the popup makes the canvas bigger (" + std::to_string(image_.model->width()) + "x" +
-                         std::to_string(image_.model->height()) + ")");
+            at_check(current() && image_->width() == rs->w + 4 && image_->height() == rs->h + 2,
+                     "Resize in the popup makes the canvas bigger (" + std::to_string(image_->width()) + "x" +
+                         std::to_string(image_->height()) + ")");
             at_check(undo_depth() == rs->depth + 1, "...as ONE undo step of the editor's stack");
             at_check(!at_visible("img:resize:apply"), "...and the popup closes");
         });
         step(2, [this] { undo(); });
         step(4, [this, current, rs] {
-            at_check(current() && image_.model->width() == rs->w && image_.model->height() == rs->h,
-                     "Undo gives the old canvas back (" + std::to_string(image_.model->width()) + "x" +
-                         std::to_string(image_.model->height()) + ")");
+            at_check(current() && image_->width() == rs->w && image_->height() == rs->h,
+                     "Undo gives the old canvas back (" + std::to_string(image_->width()) + "x" +
+                         std::to_string(image_->height()) + ")");
         });
         // the popup does not offer a resize to the size the canvas already has: its button is disabled, and a click changes nothing
         click_widget("img:resize");
         wait_until([this] { return at_visible("img:resize:apply"); });
         click_widget("img:resize:apply");
         step(4, [this, current, rs] {
-            at_check(current() && image_.model->width() == rs->w && image_.model->height() == rs->h &&
-                         undo_depth() == rs->depth,
+            at_check(current() && image_->width() == rs->w && image_->height() == rs->h && undo_depth() == rs->depth,
                      "Resize with the unchanged size does nothing");
             at_check(at_visible("img:resize:apply") && !at_enabled("img:resize:apply"),
                      "...and the popup stays open with its Resize button disabled");
         });
         step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ESCAPE); });
         step(4, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE); });
-        // the one-line toolbar fits the panel: the right edge of its widest item is inside the panel, which is inside the window
+        // the toolbar wraps instead of running out of the panel: every control of it can be seen
         step(2, [this, current] {
-            const float right = image_.toolbarRight, limit = image_.toolbarLimit,
-                        display = ImGui::GetMainViewport()->Size.x;
-            at_check(current() && right > 0 && right <= limit && right <= display,
-                     "the whole toolbar fits in the panel (right edge " + std::to_string(int(right)) + ", panel " +
-                         std::to_string(int(limit)) + ", window " + std::to_string(int(display)) + ")");
+            bool all = true;
+            for (const char* id : {"img:open", "img:new", "img:save", "img:reload", "img:resize", "img:fit",
+                                   "img:zoom100", "img:grid", "img:tiled", "img:checker"}) {
+                const bool in = whole_in_panel(image_panel(), shell_->ui(), id);
+                if (!in) FA_INFO("autotest", "not whole in the panel: {}", id);
+                all = all && in;
+            }
+            at_check(current() && all, "every control of the toolbar is inside the panel");
         });
 
         // ---- Save bakes
         click_widget("img:save");
         step(6, [this, current] {
             at_check(current(), "the document is still the one open");
-            const ImageBakeStatus b = image_.model->bake_status();
+            const ImageBakeStatus b = image_->bake_status();
             at_check(b.state == ImageBakeState::Fresh, "Save baked the PNG (the badge says baked)");
             auto img = load_image(projectDir_ + "/" + b.output, import_limits());
             at_check(img.ok(), "...the baked PNG loads: " + b.output);
@@ -673,7 +682,30 @@ void Editor::at_section_L3(AtScript& at) {
                 at_check(img->width >= 16 && img->height >= 16, "...at least the document's size");
             }
         });
-        step(2, [this] { showImage_ = false; });
+        step(2, [this] {
+            shell_->test_size("image", Vec2{});
+            shell_->layout().restore();
+            showImage_ = false;
+        });
+
+        // ---- the eyedropper of the colour pickers reads the scene's picture between two frames
+        struct Picked {
+            std::optional<Color> color;
+            bool answered = false;
+        };
+        auto picked = std::make_shared<Picked>();
+        step(2, [this] { focus_window("###Viewport"); });
+        step(4, [this, picked] {
+            const float x = (vpImageMin_.x + vpImageSize_.x * 0.5f) * dpi_;
+            const float y = (vpImageMin_.y + vpImageSize_.y * 0.5f) * dpi_;
+            color_dropper()(Vec2{x, y}, [picked](std::optional<Color> color) {
+                picked->color = color;
+                picked->answered = true;
+            });
+        });
+        step(4, [this, picked] {
+            at_check(picked->answered && picked->color.has_value(), "the eyedropper reads the scene's picture");
+        });
     }
 }
 
@@ -722,8 +754,8 @@ void Editor::at_section_J2(AtScript& at) {
             step(4, [this, x1, y1] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, vector_screen_pos(x1, y1)); });
         };
         auto item = [this](const std::string& ref) -> const VecItem* {
-            const int i = vector_.model ? vector_.model->scene().find(ref) : -1;
-            return i < 0 ? nullptr : &vector_.model->scene().items[std::size_t(i)];
+            const int i = vector_ ? vector_->scene().find(ref) : -1;
+            return i < 0 ? nullptr : &vector_->scene().items[std::size_t(i)];
         };
         auto read_text = [this](const std::string& rel) {
             std::ifstream in(projectDir_ + "/" + rel, std::ios::binary);
@@ -740,15 +772,16 @@ void Editor::at_section_J2(AtScript& at) {
             out.close();
             js->undo = undo_depth();
             open_vector_document(svgPath);
-            vector_.model->style.useStroke = false;
+            vector_->style.useStroke = false;
         });
         wait_until([this] { return at_visible("vec:canvas") && at_visible("vec:tool:Pen"); });
         step(3, [this, js, svgPath, read_text] {
-            VectorModel& m = *vector_.model;
+            VectorModel& m = *vector_;
             js->original = read_text(svgPath);
             at_check(m.is_open() && m.valid() && m.scene().items.size() == 2,
                      "the panel opened the svg with its two rectangles");
-            at_check(vector_.canvasW > 40 && vector_.canvasH > 40 && vector_.zoom > 0.5f,
+            at_check(vector_panel() && vector_panel()->canvas_size().x > 40 && vector_panel()->canvas_size().y > 40 &&
+                         vector_panel()->zoom() > 0.5,
                      "...and the canvas shows the drawing");
             at_check(at_visible("vec:save") && at_visible("vec:act:union") && at_visible("vec:tool:Node"),
                      "...with its toolbar, actions and tools");
@@ -761,12 +794,12 @@ void Editor::at_section_J2(AtScript& at) {
         drag_vec(90, 10, 96, 18);
         click_vec(90, 40);
         step(3, [this] {
-            at_check(vector_.model->pen().active && vector_.model->pen().path[0].nodes.size() == 3,
+            at_check(vector_->pen().active && vector_->pen().path[0].nodes.size() == 3,
                      "three Pen clicks made three nodes of a path being drawn");
         });
         click_vec(70, 10);
         step(4, [this, js, item] {
-            VectorModel& m = *vector_.model;
+            VectorModel& m = *vector_;
             at_check(!m.pen().active && m.scene().items.size() == 3,
                      "a click on the first node closed the path and wrote it");
             at_check(m.selection().size() == 1, "...the new path is selected");
@@ -802,12 +835,12 @@ void Editor::at_section_J2(AtScript& at) {
         click_widget("vec:tool:Select");
         drag_vec(5, 5, 65, 65);
         step(4, [this] {
-            at_check(vector_.model->selection().size() == 2,
+            at_check(vector_->selection().size() == 2,
                      "a marquee from left to right picked the two rectangles (not the triangle)");
         });
         click_widget("vec:act:union");
         step(4, [this, js] {
-            VectorModel& m = *vector_.model;
+            VectorModel& m = *vector_;
             at_check(m.scene().items.size() == 2 && m.selection().size() == 1,
                      "Union made one shape of the two rectangles, and selected it");
             at_check(undo_depth() == js->undo + 4, "...as one undo step");
@@ -817,12 +850,12 @@ void Editor::at_section_J2(AtScript& at) {
         // ---- undo and redo go through the editor's stack
         step(2, [this] { undo(); });
         step(4, [this] {
-            at_check(vector_.model->scene().items.size() == 3 && vector_.model->scene().find("a") >= 0,
+            at_check(vector_->scene().items.size() == 3 && vector_->scene().find("a") >= 0,
                      "Undo brought the two rectangles back (a, b and the triangle)");
         });
         step(2, [this] { redo(); });
         step(4, [this] {
-            at_check(vector_.model->scene().items.size() == 2 && vector_.model->scene().find("b") < 0,
+            at_check(vector_->scene().items.size() == 2 && vector_->scene().find("b") < 0,
                      "Redo merged them again (the union keeps the first shape's id)");
         });
         for (int i = 0; i < 4; ++i) step(2, [this] { undo(); });
@@ -831,7 +864,7 @@ void Editor::at_section_J2(AtScript& at) {
                      "four Undos took back every vector edit and left the stack where it was");
             at_check(read_text(svgPath) == js->original,
                      "...and the file on disk is the SVG we started with, byte for byte");
-            at_check(vector_.model->scene().items.size() == 2, "...the canvas shows the two rectangles");
+            at_check(vector_->scene().items.size() == 2, "...the canvas shows the two rectangles");
         });
         for (int i = 0; i < 4; ++i) step(2, [this] { redo(); });
         step(4, [this, js, svgPath, read_text, item] {
@@ -845,7 +878,7 @@ void Editor::at_section_J2(AtScript& at) {
         });
         click_widget("vec:save");
         step(3, [this] {
-            at_check(vector_.model->status().find("already written") != std::string::npos,
+            at_check(english(vector_->status()).find("already written") != std::string::npos,
                      "Save on an svg file says every edit is already written");
         });
 
@@ -872,42 +905,71 @@ void Editor::at_section_J2(AtScript& at) {
             showVector_ = false;
         });
         wait_until([this] { return at_visible("img:canvas") && at_visible("img:layer:add"); });
-        step(2, [this] { image_.model->select_layer("1"); });
+        step(2, [this] { image_->select_layer("1"); });
         wait_until([this] { return at_visible("img:insp:edit_vector"); });
         click_widget("img:insp:edit_vector");
         wait_until([this] {
-            return vector_.model && vector_.model->is_layer() && at_visible("vec:canvas") &&
-                   at_visible("vec:tool:Ellipse");
+            return vector_ && vector_->is_layer() && at_visible("vec:canvas") && at_visible("vec:tool:Ellipse");
         });
+        // A drag lands on whole pixels, so the canvas needs its room for the two radii to come out equal.
+        step(2, [this] {
+            shell_->layout().maximize("vector");
+            shell_->test_size("vector", Vec2{1120.0f, 740.0f});
+        });
+        step(4, [] {});
+        wait_until([this] { return shell_->layout().maximized() && at_visible("vec:fit"); });
+        click_widget("vec:fit");
         step(3, [this, docPath] {
-            VectorModel& m = *vector_.model;
+            VectorModel& m = *vector_;
             at_check(m.valid() && m.path() == docPath && m.layer_path() == "1",
                      "Edit in Vector panel opened the svg layer of the document");
             at_check(m.scene().items.size() == 1 && m.scene().find("box") >= 0, "...with its rectangle");
         });
         click_widget("vec:tool:Ellipse");
         drag_vec(40, 36, 60, 56);
-        step(4, [this, js, docPath, read_text] {
-            VectorModel& m = *vector_.model;
+        // A circle, or an ellipse with its two radii written the same: the canvas's zoom decides whether they are equal
+        // to the last bit (<circle>) or only as written (<ellipse>), and the drawing is the same.
+        const auto has_circle = [](const std::string& text) {
+            if (text.find("<circle") != std::string::npos) return true;
+            const std::size_t tag = text.find("<ellipse");
+            if (tag == std::string::npos) return false;
+            const auto radius = [&](const char* name) {
+                const std::size_t at = text.find_first_of("0123456789", text.find(name, tag));
+                if (at == std::string::npos) return std::string(name);
+                return text.substr(at, text.find_first_not_of("0123456789.", at) - at);
+            };
+            return radius(" rx=") == radius(" ry=");
+        };
+        step(4, [this, js, docPath, read_text, has_circle] {
+            VectorModel& m = *vector_;
             js->docBefore = read_text(docPath);
             at_check(m.scene().items.size() == 2, "dragging with the Ellipse tool added a shape to the layer");
-            at_check(js->docBefore.find("<circle") != std::string::npos &&
-                         js->docBefore.find("id=\\\"box\\\"") != std::string::npos,
+            at_check(has_circle(js->docBefore) && js->docBefore.find("id=\\\"box\\\"") != std::string::npos,
                      "...and it is in the image document's JSON, next to the rectangle with its id");
             at_check(undo_depth() == js->undo + 1, "...as one undo step");
         });
-        // the Image panel reads the document again on its own (every 20 frames)
-        wait_until([this] { return image_.model && image_.model->json().dump().find("<circle") != std::string::npos; });
-        step(2, [this] { at_check(true, "the Image panel read the document again and has the new shape"); });
+        // the Image panel reads the document again on its own (every 20 frames) once it is the tab in front
+        step(2, [this] {
+            shell_->layout().restore();
+            shell_->layout().activate("image");
+        });
+        wait_until([this, has_circle] { return image_ && has_circle(image_->json().dump()); });
+        step(2, [this] {
+            at_check(true, "the Image panel read the document again and has the new shape");
+            shell_->layout().activate("vector");
+        });
+        wait_until([this] { return at_visible("vec:save"); });
         step(2, [this] { undo(); });
         step(4, [this, js, docPath, read_text] {
-            at_check(vector_.model->scene().items.size() == 1, "Undo took the ellipse out of the layer");
-            at_check(read_text(docPath).find("<circle") == std::string::npos, "...and out of the document");
+            at_check(vector_->scene().items.size() == 1, "Undo took the ellipse out of the layer");
+            const std::string doc = read_text(docPath);
+            at_check(doc.find("<circle") == std::string::npos && doc.find("<ellipse") == std::string::npos,
+                     "...and out of the document");
         });
         step(2, [this] { redo(); });
         click_widget("vec:save");
         step(8, [this] {
-            const ImageBakeStatus b = image_.model ? image_.model->bake_status() : ImageBakeStatus{};
+            const ImageBakeStatus b = image_ ? image_->bake_status() : ImageBakeStatus{};
             auto img = load_image(projectDir_ + "/" + b.output, import_limits());
             at_check(!b.output.empty() && img.ok(), "Save baked the document's PNG: " + b.output);
             if (img.ok()) {
@@ -919,8 +981,10 @@ void Editor::at_section_J2(AtScript& at) {
             }
         });
         step(2, [this] {
-            FA_INFO("autotest", "vector panel: scene read {:.2f} ms, last picture {:.2f} ms",
-                    vector_.model->last_scene_ms(), vector_.model->last_raster_ms());
+            FA_INFO("autotest", "vector panel: scene read {:.2f} ms, last picture {:.2f} ms", vector_->last_scene_ms(),
+                    vector_panel() ? vector_panel()->raster_ms() : 0.0);
+            shell_->test_size("vector", Vec2{});
+            shell_->layout().restore();
             showVector_ = false;
             showImage_ = false;
         });

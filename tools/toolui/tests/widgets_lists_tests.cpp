@@ -14,6 +14,7 @@
 #include "fa/core/perf.h"
 #include "fa/platform/clipboard.h"
 #include "fa/toolui/paint.h"
+#include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/lists.h"
 #include "widgets_test_support.h"
 
@@ -112,6 +113,21 @@ TEST_CASE("list: 100,000 rows declare only the ones seen") {
     CHECK(l.chosen() == "k0");
 }
 
+TEST_CASE("list: with a row of the host over it, Home and Up on the first row go to it instead") {
+    int left = 0;
+    Listed l(5, [&](ListProps& props) { props.above = [&left] { ++left; }; });
+    l.click("k2");
+    l.press(UiKey::Up);
+    CHECK(left == 0);
+    CHECK(l.selection.cursor == "k1");
+    l.press(UiKey::Up);
+    l.press(UiKey::Up);
+    CHECK(left == 1);
+    CHECK(l.selection.cursor == "k0");
+    l.press(UiKey::Home);
+    CHECK(left == 2);
+}
+
 TEST_CASE("list: the pointer selects one, ranges and toggles, and the empty space clears") {
     Listed l(5);
     l.click("k1");
@@ -197,6 +213,17 @@ TEST_CASE("list: the same letter goes through the rows that start with it") {
     CHECK(selection.cursor == "a");
 }
 
+TEST_CASE("list: typeToFind off leaves the selection where it was") {
+    VectorModel model({{"a", "apple", {}}, {"b", "banana", {}}});
+    Selection selection;
+    Stage s([&](Ui& ui) {
+        list(ui, "l", {.name = literal_text("Fruit"), .model = &model, .selection = &selection, .typeToFind = false});
+    });
+    s.focus("l");
+    s.type("b");
+    CHECK(selection.cursor.empty());
+}
+
 TEST_CASE("list: the selection holds by key while the model is sorted, filtered and read again") {
     Listed l(200);
     l.stage.focus("l");
@@ -271,6 +298,47 @@ TEST_CASE("list: mixed heights keep their places while scrolling") {
     CHECK(end.rect.y + end.rect.h == doctest::Approx(rows.rect.y + rows.rect.h).epsilon(0.002));
 }
 
+TEST_CASE("list: the wheel goes on to the area around at its ends, and over the bar moves the view") {
+    VectorModel model = numbered(200);
+    Selection selection;
+    Stage s([&](Ui& ui) {
+        NodeDesc area;
+        area.layout.scroll = ScrollAxis::Y;
+        area.layout.height = 300.0f;
+        ui.open("area", area);
+        list(ui, "l",
+             {.name = literal_text("Rows"),
+              .model = &model,
+              .selection = &selection,
+              .layout = toolui_test::sized(200, 240)});
+        NodeDesc tail;
+        tail.layout.height = 600.0f;
+        tail.layout.shrink = 0.0f;
+        ui.leaf("tail", tail);
+        ui.close();
+    });
+    s.frame();
+    s.frame();
+    const auto top = [&] { return s.at("area/l").rect.y; };
+    const auto roll = [&](const char* id, float notches) {
+        const fa::Vec2 at = toolui_test::middle(s, id);
+        s.ui.feed(InputEvent::wheel(at.x, at.y, 0, notches));
+        s.frame();
+    };
+    const float start = top();
+    roll("area/l/view/bar", 2);  // over the bar: the view's rows move, not the area
+    CHECK_FALSE(s.has("area/l/view/rows/k0"));
+    CHECK(top() == start);
+    roll("area/l/view/rows", -100);  // back to its start
+    CHECK(s.has("area/l/view/rows/k0"));
+    CHECK(top() == start);
+    roll("area/l/view/rows", 1000);  // to its end, which takes this turn
+    CHECK(s.has("area/l/view/rows/k199"));
+    CHECK(top() == start);
+    roll("area/l/view/rows", 1);  // at the end: the area's
+    CHECK(top() < start);
+}
+
 TEST_CASE("list: the scroll bar is dragged") {
     Listed l(1000);
     const Node& bar = l.stage.at("l/view/bar");
@@ -311,9 +379,14 @@ TEST_CASE("list: F2 renames in place, Escape gives it up, a row that goes takes 
     // The keyboard leaves the field for another row: what was typed counts.
     l.press(UiKey::F2);
     l.stage.type("Gate");
-    l.click("k5");
+    const fa::Vec2 other = toolui_test::middle(l.stage, l.row("k5"));
+    l.stage.ui.feed(InputEvent::down(other.x, other.y, 50.0));
+    l.stage.frame();
     REQUIRE(l.last.renamed);
     CHECK(l.last.renamed->value == "Gate");
+    l.stage.ui.feed(InputEvent::up(other.x, other.y, 50.0));
+    l.stage.frame();
+    l.stage.frame();
 
     // The row goes away under the field.
     l.last = {};
@@ -590,16 +663,20 @@ TEST_CASE("tree: a hundred thousand nodes, three deep") {
     }
     Selection selection;
     std::size_t declared = 0;
+    bool settled = false;
     Stage s([&](Ui& ui) {
-        declared = tree(ui, "t",
-                        {.name = literal_text("Many"),
-                         .model = &f,
-                         .selection = &selection,
-                         .startOpen = true,
-                         .layout = toolui_test::sized(240, 240)})
-                       .declared;
+        const ListResult r = tree(ui, "t",
+                                  {.name = literal_text("Many"),
+                                   .model = &f,
+                                   .selection = &selection,
+                                   .startOpen = true,
+                                   .layout = toolui_test::sized(240, 240)});
+        declared = r.declared;
+        settled = r.settled;
     });
     s.frame();
+    CHECK(declared > 0);  // the first rows are shown while the rest are read
+    while (!settled) s.frame();
     s.frame();
     CHECK(declared <= 13);
     CHECK(s.ui.nodes().size() < 80);
@@ -608,6 +685,39 @@ TEST_CASE("tree: a hundred thousand nodes, three deep") {
     s.frame();
     CHECK(selection.cursor == "a99.999");
     CHECK(s.has("t/view/rows/a99.999"));
+}
+
+TEST_CASE("tree: a row that takes nothing into it is dropped beside, by the half under the pointer") {
+    Treed t([](TreeProps& p) {
+        p.drag = [](const std::vector<std::string>& keys) {
+            DragData data;
+            data.kind = "item";
+            data.data = keys;
+            return std::optional<DragData>(std::move(data));
+        };
+        p.accept = [](const DragData&, const DropPlace&) { return drop_accept(); };
+        p.dropsInto = [](const std::string& key) { return key == "art"; };
+    });
+    const auto take = [&](const std::string& from, const std::string& onto, float part) {
+        const fa::Rect a = t.stage.at(Treed::row(from)).rect, b = t.stage.at(Treed::row(onto)).rect;
+        const float x = a.x + a.w * 0.5f, y = a.y + a.h * 0.5f, to = b.y + b.h * part;
+        t.stage.ui.feed(InputEvent::move(x, y));
+        t.stage.ui.feed(InputEvent::down(x, y, 1.0));
+        t.build();
+        t.stage.ui.feed(InputEvent::move(x, to, 1.0));
+        t.build();
+        t.stage.ui.feed(InputEvent::up(x, to, 1.0));
+        t.build();
+    };
+    take("readme", "code", 0.4f);  // the middle of a row that takes nothing
+    REQUIRE(t.last.dropped);
+    CHECK(t.last.dropped->place.key == "code");
+    CHECK(t.last.dropped->place.side == DropSide::Before);
+    t.last = {};
+    take("readme", "art", 0.5f);
+    REQUIRE(t.last.dropped);
+    CHECK(t.last.dropped->place.key == "art");
+    CHECK(t.last.dropped->place.side == DropSide::Into);
 }
 
 TEST_CASE("tree: the tail of a row has its own buttons") {
@@ -894,6 +1004,49 @@ TEST_CASE("table: rows are copied whole, and F2 renames the cell of the cursor")
     CHECK(t.last.renamed->value == "echo.png");
 }
 
+TEST_CASE("table: with panelKeys a button of the panel leaves the keys on the table, and a press gives them to it") {
+    Files model;
+    Selection selection;
+    TableState state;
+    for (const bool keys : {true, false}) {
+        CAPTURE(keys);
+        int removed = 0;
+        Stage stage([&](Ui& ui) {
+            NodeDesc root;
+            root.input.keepsKeyboard = true;
+            ui.open("panel", root);
+            ButtonProps button_;
+            button_.name = literal_text("Do");
+            button(ui, "do", button_);
+            TableProps props;
+            props.name = literal_text("Files");
+            props.model = &model;
+            props.columns = {{"name", literal_text("Name"), 150, 60}};
+            props.state = &state;
+            props.selection = &selection;
+            props.cells = true;
+            props.panelKeys = keys;
+            props.layout = toolui_test::sized(300, 200);
+            const TableResult r = table(ui, "t", props);
+            if (!r.remove.empty()) ++removed;
+            ui.close();
+        });
+        InputSettings settings = stage.ui.input_settings();
+        settings.pressTakesKeyboard = false;  // as the editor's shell sets it
+        stage.ui.set_input_settings(settings);
+        stage.frame();
+        stage.frame();
+        stage.click_on("panel/t/view/rows/beta.png/~scroll/name");
+        stage.frame();
+        CHECK((stage.ui.focus() == "test/panel/t") == keys);
+        stage.click_on("panel/do");
+        stage.frame();
+        stage.press(UiKey::Delete);
+        stage.frame();
+        CHECK((removed > 0) == keys);
+    }
+}
+
 TEST_CASE("table: 100,000 rows declare only the ones seen, sorted too") {
     struct Big : TableModel {
         std::size_t count() const override { return 100000; }
@@ -911,17 +1064,20 @@ TEST_CASE("table: 100,000 rows declare only the ones seen, sorted too") {
     state.sort = "b";
     Selection selection;
     std::size_t declared = 0;
+    bool settled = false;
     Stage s([&](Ui& ui) {
-        declared = table(ui, "t",
-                         {.name = literal_text("Big"),
-                          .model = &model,
-                          .columns = {{"a", literal_text("A"), 100}, {"b", literal_text("B"), 100}},
-                          .state = &state,
-                          .selection = &selection,
-                          .layout = toolui_test::sized(240, 240)})
-                       .declared;
+        const TableResult r = table(ui, "t",
+                                    {.name = literal_text("Big"),
+                                     .model = &model,
+                                     .columns = {{"a", literal_text("A"), 100}, {"b", literal_text("B"), 100}},
+                                     .state = &state,
+                                     .selection = &selection,
+                                     .layout = toolui_test::sized(240, 240)});
+        declared = r.declared;
+        settled = r.settled;
     });
     s.frame();
+    while (!settled) s.frame();  // the order comes after several builds
     s.frame();
     CHECK(s.ui.errors().empty());
     CHECK(declared <= 13);
@@ -988,6 +1144,37 @@ struct Gridded {
 };
 
 }  // namespace
+
+TEST_CASE("grid: a tile with no picture shows the model's word, and any tile says what is wrong with it") {
+    struct Marked : VectorModel {
+        std::string badge(std::size_t row) const override { return row < 2 ? "WAV" : ""; }
+        std::string mark(std::size_t row) const override { return row == 0 ? "stale" : ""; }
+    };
+    Marked model;
+    model.items = numbered(3).items;
+    Selection selection;
+    Pictures pictures;
+    Stage s([&](Ui& ui) {
+        GridProps props;
+        props.name = literal_text("Assets");
+        props.model = &model;
+        props.selection = &selection;
+        props.thumbnails = &pictures;
+        props.tile = 48;
+        props.layout = toolui_test::sized(56 * 4 + 8 * 3 + 8, 200);
+        grid(ui, "g", props);
+    });
+    s.frame();
+    s.frame();
+    CHECK(s.ui.errors().empty());
+    const std::string k0 = Gridded::tile("k0"), k1 = Gridded::tile("k1"), k2 = Gridded::tile("k2");
+    CHECK(s.ui.find("test/" + k0 + "/picture/mark") != nullptr);
+    CHECK(s.ui.find("test/" + k0 + "/picture/word") == nullptr);  // it has a picture
+    CHECK(s.ui.find("test/" + k1 + "/picture/mark") == nullptr);
+    CHECK(s.at(k1 + "/picture/word").text == "WAV");
+    CHECK(s.at(k1 + "/picture").decor.icon == std::nullopt);
+    CHECK(s.ui.find("test/" + k2 + "/picture/word") == nullptr);
+}
 
 TEST_CASE("grid: as many tiles to a line as fit, moved through by the four arrows") {
     Gridded g(10);
@@ -1285,34 +1472,6 @@ TEST_CASE("drag: the edges of a long list scroll, and a closed node held over op
     CHECK(s.has("panels/t/view/rows/rock"));
 }
 
-TEST_CASE("drag: what the ImGui panels know goes both ways") {
-    DragData asset;
-    asset.kind = "asset";
-    asset.data = "textures/wood.png";
-    const auto payload = panel_payload(asset);
-    REQUIRE(payload);
-    CHECK(payload->type == "FA_ASSET");
-    CHECK(payload->bytes == std::string("textures/wood.png") + '\0');
-    const auto back = drag_from_payload(payload->type, payload->bytes);
-    REQUIRE(back);
-    CHECK(back->kind == "asset");
-    CHECK(back->data == "textures/wood.png");
-
-    for (const char* kind : {"entity", "imageLayer", "vectorItem"}) {
-        DragData d;
-        d.kind = kind;
-        d.data = fa::Json({"one", "two"});
-        const auto p = panel_payload(d);
-        REQUIRE(p);
-        CHECK(drag_from_payload(p->type, p->bytes)->data == "one");
-    }
-    CHECK_FALSE(panel_payload({"item", "x", "", {}}));
-    CHECK_FALSE(panel_payload({"asset", 5, "", {}}));
-    CHECK_FALSE(drag_from_payload("FA_OTHER", std::string("x\0", 2)));
-    CHECK_FALSE(drag_from_payload("FA_ASSET", ""));
-    CHECK_FALSE(drag_from_payload("FA_ASSET", std::string(kMaxPayloadBytes + 1, 'x')));
-}
-
 TEST_CASE("table: the registry presses a cell that is neither on screen nor declared") {
     Tabled t(220, [](TableProps& p) {
         p.cells = true;
@@ -1374,11 +1533,13 @@ struct Deep : TreeModel {
 // painted) while the view jumps down a few screenfuls at a time.
 void time_view(const char* what, const std::function<ListResult(Ui&)>& declare) {
     std::size_t declared = 0, shown = 0;
+    bool settled = true;
     const double start = fa::thread_cpu_seconds();
     Stage s([&](Ui& ui) {
         const ListResult r = declare(ui);
         declared = r.declared;
         shown = r.first;
+        settled = r.settled;
     });
     const double first = (fa::thread_cpu_seconds() - start) * 1000.0;
     IconAtlas icons;
@@ -1394,6 +1555,18 @@ void time_view(const char* what, const std::function<ListResult(Ui&)>& declare) 
     };
     s.frame();
     painted();
+    double worst = 0.0;
+    int builds = 2;
+    while (!settled) {
+        const double from = fa::thread_cpu_seconds();
+        s.frame();
+        painted();
+        worst = std::max(worst, (fa::thread_cpu_seconds() - from) * 1000.0);
+        ++builds;
+    }
+    if (builds > 2)
+        MESSAGE(std::string(what) << ", 100,000 rows: settled after " << builds
+                                  << " builds, the longest after the first " << worst << " ms");
     constexpr int kFrames = 300;
     std::vector<double> frames;
     for (int i = 1; i <= kFrames; ++i) {
@@ -1421,14 +1594,18 @@ void time_view(const char* what, const std::function<ListResult(Ui&)>& declare) 
 void time_actions() {
     const Counted rows;
     Selection selection;
-    Stage s([&](Ui& ui) { list(ui, "x", {.name = literal_text("L"), .model = &rows, .selection = &selection}); });
+    bool settled = true;
+    Stage s([&](Ui& ui) {
+        settled = list(ui, "x", {.name = literal_text("L"), .model = &rows, .selection = &selection}).settled;
+    });
     s.focus("x");
     const auto took = [&](const char* what, const std::function<void()>& act) {
         const double from = fa::thread_cpu_seconds();
         act();
         MESSAGE(std::string(what) << ", 100,000 rows: " << (fa::thread_cpu_seconds() - from) * 1000.0 << " ms");
     };
-    took("a typed letter that finds no row", [&] { s.type("z"); });
+    took("a typed letter that finds no row, the first build", [&] { s.type("z"); });
+    while (!settled) took("a typed letter that finds no row, a later build", [&] { s.frame(); });
     took("selecting every row", [&] { s.press(UiKey::A, s.mod()); });
     CHECK(selection.keys.size() == kMany);
     took("a frame with every row selected", [&] { s.frame(); });
@@ -1546,12 +1723,15 @@ void check_still(Stage& s, double from) {
 // and the builds while it goes down a page.
 std::pair<Work, Work> work_of(const std::function<ListResult(Ui&)>& declare, const std::size_t& asked) {
     std::size_t declared = 0, first = 0;
+    bool settled = false;
     Stage s([&](Ui& ui) {
         const ListResult r = declare(ui);
         declared = r.declared;
         first = r.first;
+        settled = r.settled;
     });
     s.frame();
+    while (!settled) s.frame();  // the sort of a large table takes several builds
     s.focus("x");
     s.frame();
     const auto build = [&] {
@@ -2353,4 +2533,803 @@ TEST_CASE("toolui lists: a list from data reads its rows when what is written ch
     ++revision;
     stage.frame();
     CHECK(stage.ui.errors().empty());
+}
+
+// ---- What is slow once: made over several builds ---------------------------------------------------------------------
+
+namespace {
+
+// A table whose second column is a scramble of the first: sorting by it moves every row.
+struct Scrambled : TableModel {
+    std::size_t n = kMany;
+    std::uint64_t changes = 0;
+    std::size_t count() const override { return n; }
+    std::string key(std::size_t i) const override { return std::to_string(i); }
+    std::optional<std::size_t> index_of(std::string_view key) const override {
+        const std::size_t i = std::strtoul(std::string(key).c_str(), nullptr, 10);
+        return i < n ? std::optional<std::size_t>(i) : std::nullopt;
+    }
+    std::string text(std::size_t i) const override { return key(i); }
+    std::string cell(std::size_t i, std::string_view) const override { return std::to_string((i * 7919) % 100000); }
+    std::uint64_t revision() const override { return changes; }
+
+    // The keys as a sort by "b" leaves them.
+    std::vector<std::string> sorted(bool down) const {
+        std::vector<std::string> out;
+        for (std::size_t i = 0; i < n; ++i) out.push_back(key(i));
+        std::sort(out.begin(), out.end(), [&](const std::string& a, const std::string& b) {
+            const long x = (std::stol(a) * 7919) % 100000, y = (std::stol(b) * 7919) % 100000;
+            if (x != y) return down ? x > y : x < y;
+            return a < b;
+        });
+        return out;
+    }
+};
+
+struct Sorting {
+    Scrambled model;
+    TableState state;
+    Selection selection;
+    bool settled = false;
+    std::size_t first = 0;
+    Stage stage;
+
+    Sorting()
+        : stage([this](Ui& ui) {
+              const TableResult r = table(ui, "t",
+                                          {.name = literal_text("Many"),
+                                           .model = &model,
+                                           .columns = {{"b", literal_text("B"), 100}},
+                                           .state = &state,
+                                           .selection = &selection,
+                                           .layout = toolui_test::sized(240, 240)});
+              settled = r.settled;
+              first = r.first;
+          }) {
+        stage.frame();
+        stage.focus("t");
+        stage.frame();
+    }
+    int settle() {
+        int builds = 0;
+        while (!settled && builds < 100000) stage.frame(), ++builds;
+        CHECK(settled);
+        return builds;
+    }
+    // Every key, as the rows are shown now.
+    std::vector<std::string> shown() {
+        selection.clear();
+        stage.press(UiKey::A, stage.mod());
+        REQUIRE(selection.keys.rows() != nullptr);
+        return selection.keys.rows()->keys;
+    }
+};
+
+// Folders of files that answers about a parent at once.
+struct Shelves : TreeModel {
+    std::size_t folders = 100, files = 1000;
+    std::uint64_t changes = 0;
+    std::size_t child_count(std::string_view key) const override {
+        return key.empty() ? folders : key.find('.') == std::string_view::npos ? files : 0;
+    }
+    std::string child(std::string_view key, std::size_t i) const override {
+        return key.empty() ? "d" + std::to_string(i) : std::string(key) + "." + std::to_string(i);
+    }
+    std::optional<std::string> parent(std::string_view key) const override {
+        const std::size_t dot = key.find('.');
+        return std::string(dot == std::string_view::npos ? std::string_view{} : key.substr(0, dot));
+    }
+    std::string text(std::string_view key) const override { return std::string(key); }
+    std::uint64_t revision() const override { return changes; }
+};
+
+struct Shelved {
+    Shelves model;
+    OpenKeys open;
+    std::string filter;
+    Selection selection;
+    bool settled = false;
+    Stage stage;
+
+    explicit Shelved(bool startOpen = true)
+        : stage([this, startOpen](Ui& ui) {
+              settled = tree(ui, "t",
+                             {.name = literal_text("Shelves"),
+                              .model = &model,
+                              .selection = &selection,
+                              .open = &open,
+                              .startOpen = startOpen,
+                              .filter = filter,
+                              .layout = toolui_test::sized(240, 240)})
+                            .settled;
+          }) {}
+    int settle() {
+        int builds = 0;
+        while (!settled && builds < 100000) stage.frame(), ++builds;
+        CHECK(settled);
+        stage.frame();
+        return builds;
+    }
+    bool shows(const std::string& key) { return stage.has("t/view/rows/" + key); }
+};
+
+}  // namespace
+
+TEST_CASE("table: a large sort takes several builds, and the old order is shown until it is whole") {
+    Sorting s;
+    CHECK(s.settled);
+    s.state.sort = "b";
+    s.stage.frame();
+    CHECK_FALSE(s.settled);
+    CHECK(s.stage.has("t/view/rows/0"));
+    CHECK(s.stage.has("t/view/rows/1"));  // the model's order still
+    CHECK(s.shown()[1] == "1");           // never a part of the new one
+    CHECK_FALSE(s.settled);
+    CHECK(s.settle() > 1);
+    s.stage.frame();
+    const std::vector<std::string> up = s.model.sorted(false);
+    CHECK(s.shown() == up);
+
+    // The other way round: the order had stays meanwhile.
+    s.state.descending = true;
+    s.stage.frame();
+    CHECK_FALSE(s.settled);
+    CHECK(s.shown() == up);
+    s.settle();
+    CHECK(s.shown() == s.model.sorted(true));
+
+    // A model that changes in every build is sorted too, still a part in each: the first row ends being one of the
+    // least, and the order is exact once the model rests.
+    s.state.descending = false;
+    s.stage.frame();
+    const std::string last = s.shown().front();
+    int builds = 0;
+    for (; builds < 100000 && s.shown().front() == last; ++builds) {
+        CHECK_FALSE(s.settled);
+        s.model.n = builds % 3 == 0 ? s.model.n + 2 : s.model.n - 1;
+        ++s.model.changes;
+        s.stage.frame();
+    }
+    CHECK(builds > 3);
+    CHECK(builds < 100000);
+    s.settle();
+    s.stage.frame();
+    CHECK(s.shown() == s.model.sorted(false));
+}
+
+TEST_CASE("table: a row asked for during a long sort is in sight when the sort ends") {
+    Sorting s;
+    s.state.sort = "b";
+    s.stage.frame();
+    REQUIRE_FALSE(s.settled);
+    REQUIRE(registry_scroll_to(s.stage.ui, "test/t/view/rows/20000"));
+    s.stage.frame();
+    CHECK(s.stage.has("t/view/rows/20000"));
+    CHECK_FALSE(s.settled);
+    s.settle();
+    s.stage.frame();
+    s.stage.frame();
+    CHECK(s.stage.has("t/view/rows/20000"));
+}
+
+TEST_CASE("list: a range selected in a model that is gone is not taken for rows of the next one") {
+    const Counted rows;
+    Selection selection;
+    const ListModel* model = &rows;
+    Stage s([&](Ui& ui) { list(ui, "x", {.name = literal_text("L"), .model = model, .selection = &selection}); });
+    s.focus("x");
+    s.press(UiKey::A, s.mod());
+    s.frame();
+    REQUIRE(selection.keys.rows() != nullptr);
+    CHECK(s.at("x/view/rows/k2").selected);
+    // The same address, count and revision, of a model that is no more: only its life tells it.
+    auto held = std::make_shared<KeySet::Rows>();
+    held->model = &rows;
+    held->life = Counted().watch();
+    held->count = rows.count();
+    held->revision = rows.revision();
+    for (std::size_t i = 0; i < 5000; ++i) held->keys.push_back("other" + std::to_string(i));
+    held->keys[1] = "k3";
+    selection.keys = KeySet(std::move(held), {});
+    s.frame();
+    CHECK_FALSE(s.at("x/view/rows/k1").selected);
+    CHECK(s.at("x/view/rows/k3").selected);
+}
+
+TEST_CASE("tree: one that changes in every build is still read a part in each") {
+    Shelved s;
+    s.settle();
+    ++s.model.changes;
+    s.stage.frame();
+    REQUIRE_FALSE(s.settled);
+    // One more file in each folder at every build: its list still ends, and shows some of what is new.
+    int builds = 0;
+    for (; builds < 100000 && !s.shows("d0.1000"); ++builds) {
+        ++s.model.files;
+        ++s.model.changes;
+        s.stage.frame();
+        CHECK_FALSE(s.settled);
+        REQUIRE(registry_scroll_to(s.stage.ui, "test/t/view/rows/d0.999"));
+    }
+    CHECK(builds > 3);
+    CHECK(builds < 100000);
+    // Fewer nodes while it is being read: none that left is asked about.
+    s.model.files = 0;
+    ++s.model.changes;
+    s.stage.frame();
+    s.settle();
+    REQUIRE(registry_scroll_to(s.stage.ui, "test/t/view/rows/d0"));
+    s.stage.frame();
+    CHECK(s.shows("d1"));  // the folders are together now that they are empty
+    CHECK_FALSE(s.shows("d0.0"));
+}
+
+TEST_CASE("list: 100,000 rows are selected without a set of them, and behave as one") {
+    const Counted rows;
+    Selection selection;
+    Stage s([&](Ui& ui) { list(ui, "x", {.name = literal_text("L"), .model = &rows, .selection = &selection}); });
+    s.focus("x");
+    s.press(UiKey::A, s.mod());
+    s.frame();
+    REQUIRE(selection.keys.rows() != nullptr);
+    CHECK(selection.keys.plain() == nullptr);
+    CHECK(selection.size() == kMany);
+    CHECK(selection.contains("k0"));
+    CHECK(selection.contains("k99999"));
+    CHECK_FALSE(selection.contains("k100000"));
+    CHECK(std::size_t(std::distance(selection.keys.begin(), selection.keys.end())) == kMany);
+    CHECK(s.at("x/view/rows/k2").selected);
+
+    Selection copy = selection;
+    CHECK(copy.keys == selection.keys);
+    CHECK(copy.keys.erase("k0") == 1);
+    CHECK(copy.keys.erase("k0") == 0);
+    CHECK(copy.keys.erase("nothing") == 0);
+    CHECK(*copy.keys.begin() == "k1");
+    CHECK(copy.size() == kMany - 1);
+    CHECK_FALSE(copy.keys == selection.keys);
+    CHECK(copy.keys.insert("other"));
+    CHECK_FALSE(copy.keys.insert("other"));
+    CHECK_FALSE(copy.keys.insert("k5"));
+    CHECK(copy.keys.insert("k0"));
+    CHECK(copy.size() == kMany + 1);
+    CHECK(copy.keys.count("k0") == 1);
+    copy.keys.erase("other");
+    CHECK(copy.keys == selection.keys);
+    CHECK(copy.keys == KeySet(std::make_shared<KeySet::Rows>(*selection.keys.rows()), {}));
+    copy.clear();
+    CHECK(copy.keys.empty());
+    CHECK(copy.keys.begin() == copy.keys.end());
+
+    // A toggled row and a range that adds to what there is.
+    s.press(UiKey::Home);
+    s.frame();
+    CHECK(selection.size() == 1);
+    CHECK(selection.keys.plain() != nullptr);
+    s.press(UiKey::End, mods::kShift);
+    s.frame();
+    CHECK(selection.size() == kMany);
+}
+
+TEST_CASE("list: a typed name that is far down is found over several builds") {
+    const Counted rows;
+    Selection selection;
+    bool settled = false;
+    Stage s([&](Ui& ui) {
+        settled = list(ui, "x", {.name = literal_text("L"), .model = &rows, .selection = &selection}).settled;
+    });
+    s.focus("x");
+    s.type("Row number 99990");
+    CHECK_FALSE(settled);
+    for (int i = 0; i < 20 && !settled; ++i) s.frame();
+    CHECK(settled);
+    CHECK(selection.cursor == "k99990");
+
+    // One that is not there ends too; a key that moves the cursor ends a search at once.
+    s.press(UiKey::Home);
+    s.ui.next_frame(100.0, {s.width, s.height, s.scale});
+    s.type("zebra");
+    for (int i = 0; i < 20 && !settled; ++i) s.frame();
+    CHECK(settled);
+    CHECK(selection.cursor == "k0");
+    s.ui.next_frame(200.0, {s.width, s.height, s.scale});
+    s.type("Row number 99991");
+    CHECK_FALSE(settled);
+    s.press(UiKey::Down);
+    s.frame();
+    CHECK(settled);
+    CHECK(selection.cursor == "k1");
+}
+
+TEST_CASE("tree: a large one is read over several builds, and the old rows stay until the new are whole") {
+    Shelved s;
+    s.stage.frame();
+    CHECK_FALSE(s.settled);
+    CHECK(s.shows("d0"));  // the first rows, while the rest are read
+    CHECK(s.settle() > 1);
+
+    // A filter: the rows before it until it is done, and typing on starts again without waiting.
+    s.filter = "d99.99";
+    s.stage.frame();
+    CHECK_FALSE(s.settled);
+    CHECK(s.shows("d0.1"));
+    s.filter = "d99.999";
+    s.stage.frame();
+    CHECK_FALSE(s.settled);
+    s.settle();
+    CHECK(s.shows("d99"));
+    CHECK(s.shows("d99.999"));
+    CHECK_FALSE(s.shows("d0"));
+    s.filter.clear();
+    s.stage.frame();
+    s.settle();
+    CHECK(s.shows("d0.1"));
+
+    // Folders closed one after another while the list is being made: what was being made goes on, then another is.
+    s.open.set("d0", false, true);
+    s.stage.frame();
+    CHECK_FALSE(s.settled);
+    CHECK(s.shows("d0.1"));
+    for (int i = 1; i <= 3; ++i) {
+        CHECK_FALSE(s.settled);
+        s.open.set("d" + std::to_string(i), false, true);
+        s.stage.frame();
+    }
+    CHECK_FALSE(s.settled);
+    s.settle();
+    CHECK(s.shows("d2"));
+    CHECK_FALSE(s.shows("d0.1"));
+    CHECK(s.stage.ui.errors().empty());
+
+    // Rows that left the model are not asked about while the old list is shown.
+    s.model.folders = 50;
+    ++s.model.changes;
+    s.stage.frame();
+    s.settle();
+    CHECK(s.stage.ui.errors().empty());
+}
+
+TEST_CASE("list: two rows with one key are told once, and each is pressed where it is") {
+    Listed l(5);
+    l.model.items = {{"a", "First", {}}, {"b", "Second", {}}, {"a", "Third", {}}, {"c", "Fourth", {}}};
+    l.model.changed();
+    l.stage.frame();
+    REQUIRE(l.stage.ui.errors().size() == 1);
+    CHECK(l.stage.ui.errors()[0].message.find("'a'") != std::string::npos);
+    CHECK(l.rows_declared == 4);
+    CHECK(l.shows("a~~2"));  // the second of the two has a node of its own
+
+    l.click("a~~2");
+    CHECK(l.chosen() == "a");
+    l.press(UiKey::Down);
+    CHECK(l.selection.cursor == "c");  // from where it was pressed, not from the first of the two
+    l.click("a~~2");
+    l.press(UiKey::Up);
+    CHECK(l.selection.cursor == "b");
+    l.click("a~~2");
+    l.click("c", mods::kShift);
+    CHECK(l.chosen() == "a c");  // the range starts at the third row, so "b" is not in it
+}
+
+namespace {
+
+// A model whose rows show one text and offer another to be renamed.
+struct Titled : VectorModel {
+    std::string edit_text(std::size_t i) const override { return "new " + items[i].key; }
+    std::string tip(std::size_t i) const override { return "key " + items[i].key; }
+};
+
+}  // namespace
+
+TEST_CASE("list: the owner asks for a rename, and the field starts with the model's text for it") {
+    Titled model;
+    model.items.push_back({"a", "Door (wood)", {}});
+    model.items.push_back({"b", "Wall", {}});
+    Selection selection;
+    std::optional<std::string> ask;
+    ListResult last;
+    std::string field;
+    Stage stage([&](Ui& ui) {
+        ListProps props;
+        props.name = literal_text("Things");
+        props.model = &model;
+        props.selection = &selection;
+        props.renamable = true;
+        props.rename = std::exchange(ask, std::nullopt);
+        props.layout = toolui_test::sized(200, 240);
+        const ListResult r = list(ui, "l", props);
+        field = r.renameField;
+        if (r.renamed) last = r;
+    });
+    stage.frame();
+    CHECK(field.empty());
+    // A row with a tip is still pressed as a whole.
+    toolui_test::click(stage, "l/view/rows/b/label");
+    stage.frame();
+    CHECK(selection.keys.contains("b"));
+    ask = "a";
+    stage.ui.invalidate();
+    stage.frame();
+    stage.frame();
+    CHECK(field == "test/l/view/rows/a/rename");
+    CHECK(stage.ui.focus() == field);
+    stage.press(UiKey::End);
+    stage.type("x");  // typed after the model's text, which is what the field started with
+    stage.press(UiKey::Enter);
+    stage.frame();
+    REQUIRE(last.renamed);
+    CHECK(last.renamed->key == "a");
+    CHECK(last.renamed->value == "new ax");
+    CHECK(field.empty());
+}
+
+TEST_CASE("list: a click beside the rows with Shift or the command key takes nothing away") {
+    Listed l(3);
+    l.click("k1");
+    const Node& rows = l.stage.at("l/view/rows");
+    const fa::Vec2 below{rows.rect.x + 10, rows.rect.y + rows.rect.h - 5};
+    for (const std::uint8_t held : {std::uint8_t(mods::kShift), l.stage.mod()}) {
+        l.stage.ui.feed(InputEvent::down(below.x, below.y, l.time, PointerButton::Primary, held));
+        l.stage.ui.feed(InputEvent::up(below.x, below.y, l.time, PointerButton::Primary, held));
+        l.time += 1.0;
+        l.stage.frame();
+        CHECK(l.chosen() == "k1");
+    }
+}
+
+// ---- A name with an extension, and a name that is refused -------------------------------------------------------------
+
+namespace {
+
+// Rows whose text is a file's name: F2 selects what comes before the extension.
+class NamedFiles : public VectorModel {
+public:
+    std::size_t edit_select(std::size_t row) const override {
+        const std::size_t dot = items[row].text.rfind('.');
+        return dot == std::string::npos ? 0 : dot;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("list: a rename selects the part the model says, and a refused name stays in the field") {
+    NamedFiles files;
+    files.items = {{"a", "wood.png", {}}, {"b", "stone.png", {}}};
+    Selection selection;
+    ListResult last;
+    Stage s([&](Ui& ui) {
+        ListProps p;
+        p.name = literal_text("Files");
+        p.model = &files;
+        p.selection = &selection;
+        p.renamable = true;
+        p.renameCheck = [](const Rename& r) {
+            return r.value.starts_with("bad") ? literal_text("Not that one.") : Text{};
+        };
+        p.layout = toolui_test::sized(200, 240);
+        const ListResult r = list(ui, "l", p);
+        if (r.renamed) last = r;
+    });
+    s.frame();
+    s.frame();
+    const std::string field = "l/view/rows/a/rename";
+    const auto press = [&](UiKey k) {
+        s.press(k);
+        s.frame();
+    };
+    const fa::Vec2 at = toolui_test::middle(s, "l/view/rows/a");
+    s.drag(at, at);
+    s.frame();
+    press(UiKey::F2);
+    REQUIRE(s.has(field));
+    s.type("oak");  // only the stem is selected: the extension stays
+    CHECK_FALSE(s.has(field + "/error"));
+    press(UiKey::Enter);
+    REQUIRE(last.renamed);
+    CHECK(last.renamed->value == "oak.png");
+
+    last = {};
+    press(UiKey::F2);
+    s.type("bad");
+    s.frame();
+    REQUIRE(s.has(field + "/error"));
+    press(UiKey::Enter);
+    CHECK_FALSE(last.renamed);
+    CHECK(s.has(field));  // still open, to be corrected
+    press(UiKey::Escape);
+    CHECK_FALSE(s.has(field));
+    CHECK_FALSE(last.renamed);
+
+    // The keyboard leaves a field whose name is refused: the rename is given up.
+    press(UiKey::F2);
+    s.type("bad");
+    const fa::Vec2 other = toolui_test::middle(s, "l/view/rows/b");
+    s.drag(other, other);
+    s.frame();
+    s.frame();
+    CHECK_FALSE(s.has(field));
+    CHECK_FALSE(last.renamed);
+}
+
+TEST_CASE("list: followEnd keeps the last row in sight until the view is scrolled back") {
+    Listed l(100, [](ListProps& props) { props.followEnd = true; });
+    l.stage.frame();
+    CHECK(l.shows("k99"));
+    CHECK_FALSE(l.shows("k0"));
+    const auto add = [&l](int n) {
+        for (int i = 0; i < n; ++i) {
+            const std::string k = std::to_string(l.model.items.size());
+            l.model.items.push_back({"k" + k, "Row " + k, {}});
+        }
+        l.model.changed();
+        l.stage.frame();
+        l.stage.frame();
+    };
+    add(50);
+    CHECK(l.shows("k149"));
+    // Scrolled back: the rows seen stay where they are.
+    const fa::Vec2 at = toolui_test::middle(l.stage, "l/view/rows");
+    l.stage.ui.feed(InputEvent::wheel(at.x, at.y, 0, -3));
+    l.stage.frame();
+    l.stage.frame();
+    CHECK_FALSE(l.shows("k149"));
+    REQUIRE(l.shows("k139"));
+    add(50);
+    CHECK(l.shows("k139"));
+    CHECK_FALSE(l.shows("k199"));
+    // Down to the end again: it goes on with them.
+    for (int i = 0; i < 100; ++i) {
+        l.stage.ui.feed(InputEvent::wheel(at.x, at.y, 0, 30));
+        l.stage.frame();
+    }
+    CHECK(l.shows("k199"));
+    add(50);
+    CHECK(l.shows("k249"));
+}
+
+// ---- Spreadsheet tables ----------------------------------------------------------------------------------------------
+
+namespace {
+
+// `rows` by `columns` cells that are only kept when written; "c0" is not edited and "c1" is dragged.
+struct Cells : TableModel {
+    std::size_t rows = 0;
+    std::map<std::pair<std::size_t, std::string>, std::string> written;
+    mutable std::size_t asked = 0;
+    std::uint64_t changes = 0;
+
+    std::size_t count() const override { return rows; }
+    std::string key(std::size_t i) const override { return "r" + std::to_string(i); }
+    std::optional<std::size_t> index_of(std::string_view key) const override {
+        if (key.size() < 2 || key[0] != 'r') return std::nullopt;
+        const std::size_t i = std::size_t(std::strtoul(std::string(key.substr(1)).c_str(), nullptr, 10));
+        return i < rows ? std::optional<std::size_t>(i) : std::nullopt;
+    }
+    std::string text(std::size_t i) const override { return key(i); }
+    std::string cell(std::size_t i, std::string_view column) const override {
+        ++asked;
+        const auto it = written.find({i, std::string(column)});
+        return it != written.end() ? it->second : std::to_string(i) + " " + std::string(column);
+    }
+    bool can_edit(std::size_t, std::string_view column) const override { return column != "c0"; }
+    bool scrubs(std::size_t, std::string_view column) const override { return column == "c1"; }
+    std::uint64_t revision() const override { return changes; }
+};
+
+struct Spread {
+    Cells model;
+    Selection selection;
+    TableState state;
+    TableProps props;
+    std::optional<Rename> renamed;
+    std::optional<TableScrub> scrubbed;
+    std::optional<TableHeaderClick> header;
+    std::optional<std::string> pasted, activated, copied;
+    std::vector<std::string> removed;
+    std::string editing;
+    Stage stage;
+
+    Spread(std::size_t rows, int columns, float width = 500)
+        : stage([this](Ui& ui) {
+              TableResult r = table(ui, "t", props);
+              if (r.renamed) renamed = r.renamed;
+              if (r.scrub) scrubbed = r.scrub;
+              if (r.headerClicked) header = r.headerClicked;
+              if (r.pasted) pasted = r.pasted;
+              if (r.activated) activated = r.activated;
+              if (r.copied) copied = r.copied;
+              if (!r.remove.empty()) removed = r.remove;
+              editing = r.editing;
+          }) {
+        model.rows = rows;
+        props.name = literal_text("Sheet");
+        props.model = &model;
+        for (int c = 0; c < columns; ++c)
+            props.columns.push_back({"c" + std::to_string(c), literal_text("C" + std::to_string(c)), 100, 40});
+        props.state = &state;
+        props.selection = &selection;
+        props.cells = props.edit = props.renamable = true;
+        props.frozen = 1;
+        props.layout = toolui_test::sized(width, 240);
+        build();
+    }
+    void build() {
+        stage.frame();
+        stage.frame();
+    }
+    static std::string cell(int row, int column) {
+        return table_cell_id("t", "r" + std::to_string(row), "c" + std::to_string(column), column == 0);
+    }
+    void click(int row, int column, std::uint8_t mods = 0) {
+        const fa::Vec2 at = toolui_test::middle(stage, cell(row, column));
+        stage.ui.feed(InputEvent::move(at.x, at.y));
+        stage.ui.feed(InputEvent::down(at.x, at.y, time, PointerButton::Primary, mods));
+        stage.ui.feed(InputEvent::up(at.x, at.y, time, PointerButton::Primary, mods));
+        time += 1.0;
+        build();
+    }
+    void press(UiKey k, std::uint8_t mods = 0) {
+        stage.press(k, mods);
+        build();
+    }
+    void type(const std::string& text) {
+        stage.type(text);
+        build();
+    }
+    std::string cursor() const { return selection.cursor + " " + selection.column; }
+    double time = 1.0;
+};
+
+}  // namespace
+
+TEST_CASE("table: 100,000 rows by 200 columns declare what 20 by 8 declare") {
+    Spread few(20, 8), large(100000, 200);
+    CHECK(large.stage.ui.errors().empty());
+    for (Spread* s : {&few, &large}) {
+        s->stage.ui.invalidate();
+        s->build();
+    }
+    CHECK(few.stage.ui.nodes().size() == large.stage.ui.nodes().size());
+    large.model.asked = 0;
+    large.stage.ui.invalidate();
+    large.build();
+    CHECK(large.model.asked < 200);
+    CHECK_FALSE(large.stage.has(Spread::cell(0, 150)));
+    // The far end is reached and the node count stays.
+    CHECK(registry_scroll_to(large.stage.ui, "test/" + table_header_id("t", "c199", false)));
+    large.build();
+    CHECK(large.stage.has(Spread::cell(0, 199)));
+    CHECK_FALSE(large.stage.has(Spread::cell(0, 2)));
+    CHECK(large.stage.has(Spread::cell(0, 0)));
+    CHECK(large.stage.ui.nodes().size() <= few.stage.ui.nodes().size() + 16);
+    // The columns keep their places: the last one ends at the right edge of the table.
+    const Node& last = large.stage.at(Spread::cell(0, 199));
+    CHECK(last.rect.x + last.rect.w <= 500.5f);
+    CHECK(last.rect.x + last.rect.w > 470.0f);
+}
+
+TEST_CASE("table: typing replaces a cell and Enter, Tab and the arrows go on from it") {
+    Spread s(20, 8);
+    s.click(2, 2);
+    CHECK(s.cursor() == "r2 c2");
+    s.type("4");
+    CHECK_FALSE(s.editing.empty());
+    s.type("2");
+    s.press(UiKey::Enter);
+    REQUIRE(s.renamed);
+    CHECK(s.renamed->key == "r2");
+    CHECK(s.renamed->column == "c2");
+    CHECK(s.renamed->value == "42");
+    CHECK(s.cursor() == "r3 c2");
+    CHECK(s.editing.empty());
+    s.renamed.reset();
+    s.type("a");
+    s.press(UiKey::Tab);
+    REQUIRE(s.renamed);
+    CHECK(s.renamed->value == "a");
+    CHECK(s.cursor() == "r3 c3");
+    s.type("b");
+    s.press(UiKey::Tab, mods::kShift);
+    CHECK(s.renamed->value == "b");
+    CHECK(s.cursor() == "r3 c2");
+    s.type("c");
+    s.press(UiKey::Down);
+    CHECK(s.cursor() == "r4 c2");
+    s.type("d");
+    s.press(UiKey::Left);  // typing started it: the arrows move
+    CHECK(s.renamed->value == "d");
+    CHECK(s.cursor() == "r4 c1");
+    s.type("e");
+    s.press(UiKey::Enter, mods::kShift);
+    CHECK(s.cursor() == "r3 c1");
+}
+
+TEST_CASE("table: a burst of typing and Enter in one frame writes all of it") {
+    Spread s(20, 8);
+    s.click(1, 3);
+    const std::string field = s.cell(1, 3);
+    s.stage.ui.feed(InputEvent::typed("h"));
+    s.stage.ui.feed(InputEvent::typed("ola"));
+    toolui_test::key(s.stage, UiKey::Backspace, 0);
+    toolui_test::key(s.stage, UiKey::Enter, 0);
+    s.build();
+    REQUIRE(s.renamed);
+    CHECK(s.renamed->value == "hol");
+    CHECK(s.cursor() == "r2 c3");
+}
+
+TEST_CASE("table: Enter and F2 edit the text of the cell, Escape gives up, the arrows stay in the text") {
+    Spread s(20, 8);
+    s.click(0, 2);
+    s.press(UiKey::Enter);
+    CHECK_FALSE(s.editing.empty());
+    s.press(UiKey::Left);
+    CHECK_FALSE(s.editing.empty());
+    CHECK(s.cursor() == "r0 c2");
+    s.press(UiKey::Escape);
+    CHECK(s.editing.empty());
+    CHECK_FALSE(s.renamed);
+    s.press(UiKey::F2);
+    CHECK_FALSE(s.editing.empty());
+    s.press(UiKey::Escape);
+    // A column that is not edited as text gives the cell to the host.
+    s.click(0, 0);
+    s.press(UiKey::Enter);
+    CHECK(s.editing.empty());
+    REQUIRE(s.activated);
+    CHECK(*s.activated == "r0");
+    s.type("x");
+    CHECK(s.editing.empty());
+    CHECK(s.cursor() == "r0 c0");
+}
+
+TEST_CASE("table: the host starts an edit and Delete is its to decide") {
+    Spread s(20, 8);
+    s.click(5, 2);
+    s.press(UiKey::Delete);
+    CHECK(s.removed == std::vector<std::string>{"r5"});
+    s.props.rename = "r5";
+    s.stage.ui.invalidate();
+    s.stage.frame();
+    s.props.rename.reset();
+    s.build();
+    CHECK_FALSE(s.editing.empty());
+}
+
+TEST_CASE("table: copy quotes as a spreadsheet does and paste gives the clipboard's text") {
+    Spread s(20, 8);
+    s.model.written[{0, "c2"}] = "a\tb";
+    s.model.written[{0, "c3"}] = "say \"x\"\nmore";
+    s.click(0, 2);
+    s.click(0, 3, mods::kShift);
+    s.press(UiKey::C, s.stage.mod());
+    REQUIRE(s.copied);
+    CHECK(*s.copied == "\"a\tb\"\t\"say \"\"x\"\"\nmore\"");
+    s.press(UiKey::V, s.stage.mod());
+    REQUIRE(s.pasted);
+    CHECK(*s.pasted == *s.copied);
+}
+
+TEST_CASE("table: a header click says which column, and dragging a number cell scrubs it") {
+    Spread s(20, 8);
+    const fa::Vec2 head = toolui_test::middle(s.stage, table_header_id("t", "c2", false));
+    s.stage.click_on(table_header_id("t", "c2", false));
+    s.build();
+    REQUIRE(s.header);
+    CHECK(s.header->column == "c2");
+    const fa::Vec2 from = toolui_test::middle(s.stage, Spread::cell(1, 1));
+    s.stage.ui.feed(InputEvent::move(from.x, from.y));
+    s.stage.ui.feed(InputEvent::down(from.x, from.y));
+    s.stage.frame();
+    s.stage.ui.feed(InputEvent::move(from.x + 30, from.y));
+    s.stage.frame();
+    REQUIRE(s.scrubbed);
+    CHECK(s.scrubbed->key == "r1");
+    CHECK(s.scrubbed->column == "c1");
+    CHECK(s.scrubbed->distance == 30.0f);
+    CHECK(s.scrubbed->phase == TableScrub::Phase::Move);
+    s.stage.ui.feed(InputEvent::up(from.x + 30, from.y));
+    s.stage.frame();
+    CHECK(s.scrubbed->phase == TableScrub::Phase::End);
+    CHECK(head.y < from.y);
 }

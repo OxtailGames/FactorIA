@@ -58,6 +58,10 @@ TEST_CASE("dialog: a question by keyboard, with the focus kept in and given back
     CHECK_FALSE(registry_press(t.stage.ui, "test/open"));  // behind the dialog
     const Result<InputResult> blocked = registry_press(t.stage.ui, "test/open");
     CHECK(blocked.error().message.find("the dialog 'test/dialogs/leave' is open") != std::string::npos);
+    const Result<void> scrolled = registry_scroll_to(t.stage.ui, "test/open");  // nor scrolled behind it
+    REQUIRE_FALSE(scrolled);
+    CHECK(scrolled.error().message.find("the dialog 'test/dialogs/leave' is open") != std::string::npos);
+    CHECK(registry_scroll_to(t.stage.ui, "test/dialogs/leave/buttons/ok"));  // what is in it
     const Json waiting = registry_dialog(t.stage.ui);
     CHECK(waiting["id"] == "test/dialogs/leave");
     CHECK(waiting["name"] == "Leave?");
@@ -495,4 +499,29 @@ TEST_CASE("dialog: a press beside it closes nothing under it") {
     stage.frame();
     CHECK_FALSE(closed);
     CHECK(stage.has("dialogs/ask"));
+}
+
+TEST_CASE("dialog: buttons that do not fit side by side keep their text and go to another row") {
+    DialogStage t;
+    t.stage.width = 320;
+    t.stage.frame();
+    t.dialogs.confirm(
+        "delete", literal_text("Eliminar los objetos seleccionados"),
+        literal_text("Esta operación no se puede deshacer desde el historial."),
+        literal_text("Eliminar definitivamente los objetos"), [](bool) {}, true);
+    t.show();
+    const Rect panel = t.stage.at("dialogs/delete").rect;
+    const Rect cancel = t.stage.at("dialogs/delete/buttons/cancel").rect;
+    const Rect ok = t.stage.at("dialogs/delete/buttons/ok").rect;
+    CHECK((cancel.y + cancel.h <= ok.y || ok.y + ok.h <= cancel.y));
+    for (const Rect& b : {cancel, ok}) {
+        CHECK(b.x >= panel.x);
+        CHECK(b.x + b.w <= panel.x + panel.w);
+        CHECK(b.y + b.h <= panel.y + panel.h);
+    }
+    for (const Node& n : t.stage.ui.nodes()) {
+        if (n.textLayout && std::string_view(n.id).find("/buttons/") != std::string_view::npos) {
+            CHECK_FALSE(n.textLayout->elided());
+        }
+    }
 }

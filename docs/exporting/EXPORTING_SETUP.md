@@ -72,7 +72,7 @@ belongs to Unity and is never touched (FactorIA sets up its own next to it). Onl
 
 **From the editor.** File > Set Up This Computer... opens a window with the components, their state, what is missing
 and an **Install** button each, with a progress bar, **Cancel** and a log while it runs and the report (steps, warnings, next
-steps) when it finishes. The Export window and the Platform settings tabs show the button that fixes what their row
+steps) when it finishes. The Export panel and the Platform settings tabs show the button that fixes what their row
 lacks, in plain words (**Install Android build tools**, **Download Windows player**, **Download mobile libraries**, **Install CMake**,
 **Open App Store (Xcode)**). A button calls `fa::setup_install`, the function behind `factoria setup` and `setup.install`, on a
 worker thread: nothing is installed any other way. See [the editor](../editor/EDITOR_SETUP.md#setting-up-this-computer).
@@ -154,7 +154,7 @@ project and accepts licenses, which is the user's call: it needs `writeAnywhere`
 result is the `steps[]` (each `installed`, `skipped` or `guidance`), `paths`, `nextSteps` and `warnings`; errors carry a `code`
 (`license_required`, `checksum_mismatch`, `network`, `no_release`, `cancelled`, `unsupported`, `invalid_argument`, `failed`) and the
 steps done before the failure. An install downloads hundreds of megabytes, and `acceptLicenses` is set only by the user who has
-read the license text. C++: `fa/tooling/setup.h` (`fa::setup_status`, `fa::setup_install`); the editor's Export window builds its
+read the license text. C++: `fa/tooling/setup.h` (`fa::setup_status`, `fa::setup_install`); the editor's Export panel builds its
 buttons on it.
 
 Tests: `FACTORIA_SETUP_ONLINE_TESTS=1 ctest -R tooling` also reads the real Google, Adoptium and GitHub listings (a few
@@ -168,7 +168,7 @@ is set in two places:
 - **`factoria.json`** (committed with the game): a top-level `icon` and an `export` object with one object per
   platform. Everything is optional and every field has a default; the file is documented field by field in
   `schemas/project.schema.json` (`factoria api --schema project` prints it; its descriptions are the reference for AIs).
-  The editor's [Platform settings window](../editor/EDITOR_SETUP.md#platform-settings) edits exactly these keys.
+  The editor's [platform pages of the Settings window](../editor/EDITOR_SETUP.md#platform-settings) edits exactly these keys.
 - **`~/.factoria/export.json`** (this computer only, never in a project): where the Android SDK and JDK are, and the
   keystore passwords.
 
@@ -236,6 +236,8 @@ darken) when it shrinks the image, and is bilinear when it enlarges it.
 | Android | `headset` | none | `quest`, `pico` or `androidxr`: the app is made for that headset, not for phones ([Android headsets](../EXPORTING.md#android-headsets)). The editor's **Headset** menu; `--headset` wins over it. |
 | Android | `permissions` | none | Extra `<uses-permission>` names such as `android.permission.INTERNET`. `android.permission.VIBRATE` (for `input.vibrate`) is always in the manifest. |
 | Android | `signing.keystore` / `signing.alias` | none | Release signing key: the keystore file (project-relative or absolute; keystores are better kept outside the repository) and the key's alias. The passwords are never in the project (below). |
+| visionOS | `immersion` | `full` | `full` or `mixed`: whether the immersive space of a headset game shows the room. Everything else of the app comes from `export.ios` ([Apple Vision Pro](../EXPORTING.md#apple-vision-pro)). |
+| visionOS | `handsPurpose`, `roomPurpose`, `controllersPurpose` | a sentence in English | what the system's sheets tell the player when a headset game asks for their hands, their room (the project's `"xr": {"room", "anchors", "light"}`) or their spatial controllers |
 | iOS | `iconBackground` | `#FFFFFF` | The App Store icon cannot be transparent: transparent pixels take this colour, and the PNG is written without an alpha channel. |
 | iOS | `teamId` | none | 10-character Apple Team ID for device builds. It is the default of `FA_IOS_DEVELOPMENT_TEAM`: that environment variable, when set, wins. |
 | iOS | `buildNumber` | the project's `version` | `CFBundleVersion` (`version` stays `CFBundleShortVersionString`): up to three whole numbers separated by dots. App Store Connect wants it to grow with every upload. |
@@ -318,7 +320,7 @@ redirects may only lead to `https` addresses; the signed list, not the host, is 
 The DLLs of `setup streamline`, `setup xess` and `setup fidelityfx` are not part of FactorIA: they are the vendors' own
 redistributable files, downloaded when you ask and checked against a SHA-256 FactorIA's maintainers pinned (no vendor
 publishes checksums). Each comes with a license between you and the vendor. The install shows its text first (the same text
-`setup.status` lists under `components[].licenses`), in a terminal asks `[y/N]` (the editor's Set Up This Computer window opens
+`setup.status` lists under `components[].licenses`), in a terminal asks `[y/N]` (the editor's Set up this computer page opens
 a dialog with an "I accept" checkbox), and refuses with the code `license_required` until you pass `--accept-licenses`
 (`setup.install` `acceptLicenses: true`) after reading it. An AI must ask you before it does. Nothing is downloaded before
 you accept. `--force` installs again, so it asks again too: `factoria setup streamline --force` in a terminal shows the license

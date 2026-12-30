@@ -37,9 +37,30 @@ TEST_CASE("toolui texts: keys, arguments, plurals and a language switch") {
     CHECK(strings.resolve("toolui.close"_k) == "Cerrar");
     CHECK(strings.resolve(Text("toolui.error.count"_k, {{"count", 1}})) == "1 problema");
     CHECK(strings.resolve(Text("toolui.error.count"_k, {{"count", 2}})) == "2 problemas");
+    // What the assistant and the log read takes the English form of the count too, whatever the language in use.
+    CHECK(strings.resolve_english(Text("toolui.error.count"_k, {{"count", 1}})) == "1 problem");
+    CHECK(strings.resolve_english(Text("toolui.error.count"_k, {{"count", 2}})) == "2 problems");
     const auto bad = strings.set_language("fr");
     CHECK_FALSE(bad);
     CHECK(strings.language() == "es");
+}
+
+TEST_CASE("toolui texts: a text given as an argument is said in the language of the sentence") {
+    Strings strings;
+    REQUIRE(strings.add("en", Json{{"test", {{"frame", "Not saved: {why}"}, {"why", "{name} is open"}}}}, "en"));
+    REQUIRE(strings.add("es", Json{{"test", {{"frame", "No se ha guardado: {why}"}, {"why", "{name} está abierto"}}}},
+                        "es"));
+    const Text why("test.why"_k, {{"name", "a.json"}});
+    const Text framed("test.frame"_k, {{"why", why}});
+    const Text deeper("test.frame"_k, {{"why", framed}});
+    CHECK(strings.resolve(framed) == "Not saved: a.json is open");
+    REQUIRE(strings.set_language("es"));
+    CHECK(strings.resolve(framed) == "No se ha guardado: a.json está abierto");
+    CHECK(strings.resolve(deeper) == "No se ha guardado: No se ha guardado: a.json está abierto");
+    CHECK(strings.resolve_english(deeper) == "Not saved: Not saved: a.json is open");
+    CHECK(strings.resolve(Text("test.frame"_k, {{"why", literal_text("x")}})) == "No se ha guardado: x");
+    REQUIRE(strings.set_language("pseudo"));
+    CHECK(strings.resolve(framed) == Strings::pseudo_localize("Not saved: a.json is open"));  // marked once
 }
 
 TEST_CASE("toolui texts: data is shown as it is, a project's texts follow the language") {
@@ -86,7 +107,9 @@ TEST_CASE("toolui texts: a table with a key that exists changes nothing") {
     CHECK_FALSE(again);
     CHECK_FALSE(strings.has("app.other"));
     CHECK(strings.resolve("app.title"_k) == "Models");
-    CHECK_FALSE(strings.add("de", {{"a", "b"}}, "de.json"));
+    CHECK_FALSE(strings.add("not a language", {{"a", "b"}}, "bad.json"));
+    // Another language is one more table: no code names the languages there are.
+    CHECK(strings.add("de", {{"a", "b"}}, "de.json"));
 }
 
 TEST_CASE("toolui texts: Spanish has every English key") {
@@ -123,4 +146,35 @@ TEST_CASE("toolui texts: every key written in the sources of the toolkit is in t
     std::string list;
     for (const std::string& key : missing) list += key + " ";
     CHECK_MESSAGE(list.empty(), "keys with no text: " << list);
+}
+
+TEST_CASE("toolui texts: the English of words said early is found in the tables") {
+    Strings strings;
+    REQUIRE(strings.add("en",
+                        Json{{"test",
+                              {{"save", "Save the model"},
+                               {"dup", "Duplicate ({selected})"},
+                               {"undo", "Undo {step}"},
+                               {"files", {{"one", "{count} file saved"}, {"other", "{count} files saved"}}},
+                               {"pair", "{a}: {b}"}}}},
+                        "en"));
+    REQUIRE(
+        strings.add("es",
+                    Json{{"test",
+                          {{"save", "Guardar el modelo"},
+                           {"dup", "Duplicar ({selected})"},
+                           {"undo", "Deshacer {step}"},
+                           {"files", {{"one", "{count} archivo guardado"}, {"other", "{count} archivos guardados"}}},
+                           {"pair", "{a}: {b}"}}}},
+                    "es"));
+    CHECK(strings.english_of_shown("Guardar el modelo").empty());  // in English there is nothing to look up
+    REQUIRE(strings.set_language("es"));
+    CHECK(strings.english_of_shown("Guardar el modelo") == "Save the model");
+    CHECK(strings.english_of_shown("Duplicar (3)") == "Duplicate (3)");
+    CHECK(strings.english_of_shown("1 archivo guardado") == "1 file saved");
+    CHECK(strings.english_of_shown("4 archivos guardados") == "4 files saved");
+    CHECK(strings.english_of_shown("Deshacer Guardar el modelo") == "Undo Save the model");
+    CHECK(strings.english_of_shown("hero: idle").empty());  // too little of the pattern's own to tell
+    CHECK(strings.english_of_shown("player.png").empty());
+    CHECK(strings.english_of_shown("").empty());
 }

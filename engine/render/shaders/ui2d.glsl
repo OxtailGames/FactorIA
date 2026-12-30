@@ -1,4 +1,4 @@
-// The 2D painter of fa::render::UiPainter (the editor's Dear ImGui): textured, vertex-coloured triangles in pixels of a
+// The 2D painter of fa::render::UiPainter (the editor's interface): textured, vertex-coloured triangles in pixels of a
 // display, no depth. The vertex is {pos (float2), uv (float2), color (4 bytes, normalised)}, 20 bytes.
 @module ui2d
 

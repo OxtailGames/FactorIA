@@ -188,6 +188,43 @@ void nested_scroll(Ui& ui) {
 
 }  // namespace
 
+TEST_CASE("toolui pointer: a node that takes the secondary button gets its presses and drags, and no menu") {
+    Window w;
+    const auto paint = [](Ui& ui) {
+        ui.column("panel");
+        NodeDesc d = button();
+        d.input.drag = d.input.presses = d.input.context = d.input.secondary = true;
+        ui.leaf("paint", d);
+        ui.close();
+    };
+    w.build(paint);
+    w.ui.feed(InputEvent::down(10, 10, 0.0, PointerButton::Secondary));
+    Response r = w.ui.response("test/panel/paint");
+    CHECK_FALSE(r.context);
+    REQUIRE(r.input.size() == 1);
+    CHECK(r.input[0].kind == FieldInput::Kind::Press);
+    CHECK(r.input[0].secondary);
+    w.build(paint);
+    w.ui.feed(InputEvent::move(60, 12));
+    r = w.ui.response("test/panel/paint");
+    CHECK(r.dragStarted);
+    CHECK(r.secondaryDrag);
+    w.build(paint);
+    w.ui.feed(InputEvent::up(60, 12, 0.0, PointerButton::Secondary));
+    CHECK(w.ui.response("test/panel/paint").clicks == 0);
+    // the main button says it is not the secondary one
+    w.build(paint);
+    w.ui.feed(InputEvent::down(10, 10, 2.0));
+    r = w.ui.response("test/panel/paint");
+    REQUIRE(!r.input.empty());
+    CHECK_FALSE(r.input[0].secondary);
+    w.build(paint);
+    w.ui.feed(InputEvent::move(60, 12, 2.1));
+    r = w.ui.response("test/panel/paint");
+    CHECK(r.dragStarted);
+    CHECK_FALSE(r.secondaryDrag);
+}
+
 TEST_CASE("toolui wheel: the innermost area that can move takes it, then the one around") {
     Window w;
     w.build(nested_scroll);
@@ -335,6 +372,89 @@ TEST_CASE("toolui overlay: a tooltip lets the pointer through") {
     w.build(declare);
     click(w, "save");
     CHECK(w.ui.response("test/save").clicks == 1);
+}
+
+TEST_CASE("toolui hosts: a foreign rectangle that is off hands its host no pointer and no key") {
+    Window w;
+    bool on = true;
+    const auto declare = [&](Ui& ui) {
+        NodeDesc game = box(200, 100);
+        game.input.foreign = true;
+        game.enabled = on;
+        game.reason = literal_text("The game is stopped.");
+        ui.leaf("game", game);
+    };
+    w.build(declare);
+    CHECK(w.ui.feed(InputEvent::down(50, 50)).host);
+    CHECK(w.ui.feed(InputEvent::up(50, 50)).host);
+    CHECK(key(w, UiKey::W).host);
+    on = false;
+    w.build(declare);
+    CHECK(w.ui.keyboard_owner().empty());
+    CHECK_FALSE(key(w, UiKey::W).host);
+    CHECK(w.ui.feed(InputEvent::key_up(UiKey::W)).host);  // the release of a key it may have got
+    CHECK_FALSE(w.ui.feed(InputEvent::typed("w")).host);
+    CHECK_FALSE(w.ui.feed(InputEvent::move(60, 50)).host);
+    CHECK_FALSE(w.ui.feed(InputEvent::down(60, 50)).host);
+    CHECK_FALSE(w.ui.feed(InputEvent::up(60, 50)).host);
+    CHECK_FALSE(w.ui.feed(InputEvent::wheel(60, 50, 0, 1)).host);
+}
+
+TEST_CASE("toolui touch: a finger held still asks for the context menu, one that moves or a mouse does not") {
+    Window w;
+    const auto declare = [](Ui& ui) {
+        NodeDesc row = button(200, 40);
+        row.input.context = true;
+        ui.leaf("row", row);
+    };
+    const auto touch = [&](InputEvent e) {
+        e.touch = true;
+        return w.ui.feed(e);
+    };
+    const DrawSize size{w.width, w.height, w.scale};
+    w.build(declare);
+    const auto settle = [&] {  // the second build is the one after what the press did was read
+        w.build(declare);
+        w.build(declare);
+    };
+    touch(InputEvent::down(10, 10, 1.0));
+    settle();
+    const FrameNeed early = w.ui.next_frame(1.2, size);
+    CHECK_FALSE(early.build);
+    CHECK(early.wakeIn > 0.0);
+    CHECK(early.wakeIn <= 0.31);
+    CHECK_FALSE(w.ui.response("test/row").context);
+    CHECK(w.ui.next_frame(1.6, size).build);
+    CHECK(w.ui.response("test/row").context);
+    settle();
+    CHECK_FALSE(w.ui.next_frame(3.0, size).build);  // asked once, and nothing more is waited for
+    CHECK_FALSE(w.ui.response("test/row").context);
+    touch(InputEvent::up(10, 10, 3.0));
+    CHECK(w.ui.response("test/row").clicks == 0);
+
+    // Lifted late with no frame in between: the same.
+    w.build(declare);
+    touch(InputEvent::down(10, 10, 5.0));
+    touch(InputEvent::up(10, 10, 6.0));
+    CHECK(w.ui.response("test/row").context);
+    CHECK(w.ui.response("test/row").clicks == 0);
+
+    // Moved: no menu.
+    w.build(declare);
+    touch(InputEvent::down(10, 10, 8.0));
+    touch(InputEvent::move(40, 10, 8.1));
+    w.build(declare);
+    w.ui.next_frame(10.0, size);
+    CHECK_FALSE(w.ui.response("test/row").context);
+    touch(InputEvent::up(40, 10, 10.0));
+
+    // A mouse held down is no long press.
+    w.build(declare);
+    w.ui.feed(InputEvent::down(10, 10, 12.0));
+    w.ui.next_frame(14.0, size);
+    CHECK_FALSE(w.ui.response("test/row").context);
+    w.ui.feed(InputEvent::up(10, 10, 14.0));
+    CHECK(w.ui.response("test/row").clicks == 1);
 }
 
 TEST_CASE("toolui hosts: a foreign rectangle takes what happens in it, and there is one keyboard owner") {

@@ -308,10 +308,11 @@ struct Painter {
                       color(ColorRole::Line));
     }
 
-    // The selected row a part is in: what is drawn on amber takes its ink.
+    // The selected row a part is in: what is drawn on amber takes its ink. A field and a badge have a ground of their
+    // own, and keep theirs.
     bool on_selected_row(const Node& node) const {
         for (const Node* n = &node;; n = &nodes[n->parent]) {
-            if (n->decor.skin == Skin::Field) return false;
+            if (n->decor.skin == Skin::Field || n->decor.skin == Skin::Badge) return false;
             if (n->decor.skin == Skin::Row) return n->selected && n->enabled;
             if (n->parent == kNoNode) return false;
         }
@@ -389,12 +390,17 @@ struct Painter {
         if (!node.canvas) return;
         const Vec2 at{node.rect.x, node.rect.y};
         list.push_clip(node.rect);
+        const Rect& clip = node.canvas->clip;
+        const bool cut = clip.w > 0.0f;
+        if (cut) list.push_clip({at.x + clip.x, at.y + clip.y, clip.w, clip.h});
         if (node.canvas->below) picture_of(*node.canvas->below, at, own);
         picture_of(*node.canvas, at, own);
+        if (cut) list.pop_clip();
         list.pop_clip();
     }
 
-    void picture_of(const Canvas& c, Vec2 at, const Node& own) {
+    // `depth`: of a picture kept in a picture, which keeps none of its own.
+    void picture_of(const Canvas& c, Vec2 at, const Node& own, int depth = 0) {
         const auto box = [&](const CanvasBox& b) {
             const Rect r{at.x + b.rect.x, at.y + b.rect.y, b.rect.w, b.rect.h};
             if (b.radius > 0.0f)
@@ -415,6 +421,8 @@ struct Painter {
         const auto moved = [&](Vec2 p) { return Vec2{at.x + p.x, at.y + p.y}; };
         for (const CanvasChecker& k : c.checkers)
             list.checkerboard({at.x + k.rect.x, at.y + k.rect.y, k.rect.w, k.rect.h}, k.cell, k.a, k.b);
+        for (const CanvasImage& i : c.images)
+            list.image(i.view, {at.x + i.rect.x, at.y + i.rect.y, i.rect.w, i.rect.h}, i.uv0, i.uv1, i.tint, i.nearest);
         for (const CanvasOp& op : c.ops) {
             const Rect r{at.x + op.p[0].x, at.y + op.p[0].y, op.p[1].x, op.p[1].y};
             switch (op.kind) {
@@ -427,9 +435,49 @@ struct Painter {
                     list.cubic(moved(op.p[0]), moved(op.p[1]), moved(op.p[2]), moved(op.p[3]), op.color, op.width);
                     break;
                 case CanvasOp::Kind::Dot: list.circle(moved(op.p[0]), op.radius, op.color); break;
+                case CanvasOp::Kind::Path:
+                case CanvasOp::Kind::Loop:
+                case CanvasOp::Kind::Fill: {
+                    if (std::size_t(op.run) + op.count > c.points.size()) break;
+                    points.clear();  // kept: no allocation in a frame like the one before
+                    for (std::uint32_t k = 0; k < op.count; ++k) points.push_back(moved(c.points[op.run + k]));
+                    if (op.kind == CanvasOp::Kind::Fill)
+                        list.fill_convex(points, op.color);
+                    else
+                        list.polyline(points, op.color, op.width, op.kind == CanvasOp::Kind::Loop);
+                    break;
+                }
+                case CanvasOp::Kind::Segments:
+                    if (std::size_t(op.run) + op.count > c.points.size()) break;
+                    list.segments({c.points.data() + op.run, op.count}, at, op.color, op.width);
+                    break;
+                case CanvasOp::Kind::Triangles:
+                    if (std::size_t(op.run) + op.count > c.points.size()) break;
+                    list.triangles({c.points.data() + op.run, op.count}, at, op.color);
+                    break;
+                case CanvasOp::Kind::Ring:
+                    list.arc(moved(op.p[0]), op.radius, 0.0f, 6.2831855f, op.color, op.width);
+                    break;
+                case CanvasOp::Kind::ImageQuad: {
+                    if (op.run >= c.imageQuads.size()) break;
+                    const CanvasImageQuad& q = c.imageQuads[op.run];
+                    list.image_quad(q.view, {moved(q.at[0]), moved(q.at[1]), moved(q.at[2]), moved(q.at[3])}, q.uv,
+                                    op.color);
+                    break;
+                }
+                case CanvasOp::Kind::Kept:
+                    if (depth == 0 && op.run < c.kept.size() && c.kept[op.run]) picture_of(*c.kept[op.run], at, own, 1);
+                    break;
                 case CanvasOp::Kind::Run:
                     if (op.run < c.runs.size()) run(c.runs[op.run]);
                     break;
+                case CanvasOp::Kind::Icon: {
+                    if (op.run >= kIconCount) break;
+                    const Vec2 corner = moved(op.p[0]);
+                    icons.draw(list, Icon(op.run), Rect{corner.x, corner.y, op.radius, op.radius},
+                               int(std::lround(op.radius)), op.color);
+                    break;
+                }
             }
         }
         for (const CanvasBox& b : c.under) box(b);

@@ -133,7 +133,7 @@ The three tables the check reads are the ones the player is built from (`compone
 player does not do. A scene or prefab file over 64 MB, or one that is not valid JSON, is not checked and the report warns about it;
 an unreachable scene that ships is checked like the rest. The editor's repeated plan walks the shipped files and stats them (it reads scenes and scripts only when a name, size or time
 changed, or the output folder or `factoria.json` did) and keeps the result while that key matches and for at most ten seconds
-(`scriptCheckMaxAgeMs`), so its Export window shows the same findings; the export itself always checks again.
+(`scriptCheckMaxAgeMs`), so its Export panel shows the same findings; the export itself always checks again.
 A file `export.exclude` of `factoria.json` lists does not ship and is not read: an unused 3D test scene is left out that way, and the
 error says so.
 

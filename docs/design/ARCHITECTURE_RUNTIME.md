@@ -241,11 +241,12 @@ editor's command `editor.frames` returns both). The rules of the editor (`tools/
 
 - Work on another thread ends in a wake: its body starts with `AppWakeOnExit wake("<who>")`, so it wakes the loop
   however it ends. While it runs the screen follows its progress 10 times a second.
-- Something due at a time asks for that time (`Editor::wake_in`): a caret when it changes (twice a second at most,
-  none without the window's focus or 30 s after the last key), a toast when it goes away, a debounce when it ends. The
-  time is kept by owner (`WakeList`), whoever draws meanwhile, until it comes or the owner cancels or replaces it.
+- Something due at a time asks for that time (`Editor::wake_in`): a toast when it goes away, a debounce when it ends.
+  The time is kept by owner (`WakeList`), whoever draws meanwhile, until it comes or the owner cancels or replaces it.
+  A caret asks for its own (`toolui::Ui::next_frame`): while a field of the focused window has the keyboard it blinks
+  every 0.53 s, and after 10 s without input it stays on, so a window left alone draws nothing.
 - The editor's timers take all the time that passed (`frame_step`), so after the computer slept what is due runs once;
-  only ImGui's step, which moves animations, stops at 2 s.
+  only the scene tools' step (`SceneInput::next`) stops at 2 s.
 - A cache is made again after a change or a time, never after a number of frames: a still editor counts none.
 - A panel that shows files looks at them when `Editor::files_revision()` changed (the engine's `FileWatcher`), at most
   five times a second (`Editor::files_due`). Without a watcher it asks for a frame at its old interval.
@@ -277,10 +278,10 @@ keeps a clock of its own reads one. Numbers of the editor before and after: [TOO
 
 - **IME.** `fa/platform/ime.h` has two clients. `ime_tool_attach(sink)` gives the platform's input method to a tool,
   which composes into an `Input` of its own and hears of it through an `InputObserver`; meanwhile the game's `ime_set_*`
-  calls are recorded and reach nothing. The editor's ImGui backend is one such client: it enables it while a text field
-  wants it (not a password field), places the candidate window at the caret, draws the pre-edit over the field, types the
-  committed text into it, and keeps the composition when a click lands elsewhere. Fonts decide what can be drawn: the
-  editor's have no CJK glyphs.
+  calls are recorded and reach nothing. The editor's text input bridge (`tools/editor/src/text_input_bridge.cpp`) is one
+  such client: it turns the method on while a text field has the keyboard (not a password field), places the candidate
+  window at the caret, and hands what is composed and committed to the toolkit, whose field draws the pre-edit and keeps
+  it when the keyboard goes elsewhere.
 - **Appearance and scale.** `AppDesc::watch_appearance` sends `AppEvent::Type::AppearanceChanged` when the window's
   scale factor or the system's light/dark appearance (`app_system_dark_mode()`, `fa/platform/appearance.h`) changes.
   macOS hears of a new scale of the same screen from the window's backing properties; Windows windows are per-monitor

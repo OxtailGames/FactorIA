@@ -282,24 +282,25 @@ TEST_CASE("toolui picture: it has a name, keeps its own size and has a stand-in 
                        R"({"id": "p", "kind": "picture", "name": "N"})");
 }
 
-TEST_CASE("toolui toast: four are shown, the rest wait their turn, and a hidden one loses no time") {
-    std::vector<bool> kept(6, true);
-    int dismissals = 0;
-    bool shown = true;
+TEST_CASE("toolui toast: three are shown, the older ones fold into a line, and one with a button waits") {
+    std::vector<bool> kept(5, true);
+    int dismissals = 0, more = 0, folded = 0;
     Stage s([&](Ui& ui) {
-        toasts(ui, "stack", [&] {
-            for (std::size_t i = 0; i < kept.size(); ++i) {
+        const ToastsResult all = toasts(ui, "stack", [&] {
+            for (std::size_t i = 0; i < kept.size(); ++i) {  // the newest first
                 if (!kept[i]) continue;
                 ToastProps props;
                 props.text = literal_text("Saved " + std::to_string(i));
-                props.seconds = i < 4 ? 0.0 : 5.0;
-                props.shown = i != 5 || shown;
+                props.seconds = i < 3 ? 0.0 : 5.0;
+                if (i == 3) props.action = literal_text("Undo");
                 if (toast(ui, "t" + std::to_string(i), props).dismissed) {
                     ++dismissals;
                     kept[i] = false;
                 }
             }
         });
+        folded = all.folded;
+        more += all.more ? 1 : 0;
     });
     const auto visible = [&] {
         std::string out;
@@ -307,28 +308,78 @@ TEST_CASE("toolui toast: four are shown, the rest wait their turn, and a hidden 
             out += s.has("stack/t" + std::to_string(i) + "/close") ? '1' : '0';
         return out;
     };
-    CHECK(visible() == "111100");
-    CHECK(need_at(s, s.ui.now() + 100.0).wakeIn < 0.0);  // no time runs for those that wait
-    CHECK(dismissals == 0);
+    CHECK(visible() == "11100");
+    CHECK(folded == 2);
+    CHECK(s.has("stack/older"));
+    s.click_on("stack/older");
+    s.frame();
+    CHECK(more == 1);
+
+    // The folded one without a button runs out where it is; the one with a button waits.
+    run_to(s, s.ui.now() + 60.0);
+    CHECK(dismissals == 1);
+    CHECK_FALSE(kept[4]);
+    CHECK(folded == 1);
+    CHECK(need_at(s, s.ui.now() + 100.0).wakeIn < 0.0);  // no time runs for what is left
     s.click_on("stack/t0/close");
     s.frame();
-    CHECK(visible() == "011110");
+    s.frame();
+    CHECK(visible() == "01110");
+    CHECK(folded == 0);
+    CHECK_FALSE(s.has("stack/older"));
+    run_to(s, s.ui.now() + 6.0);  // its five seconds are all there
+    CHECK(dismissals == 3);
+}
 
-    // The fifth and the sixth have their five seconds from here; the sixth is hidden after two of them.
-    s.click_on("stack/t1/close");
+TEST_CASE("toolui toast: a count is shown and starts its time again") {
+    int count = 1, dismissals = 0;
+    bool kept = true;
+    Stage s([&](Ui& ui) {
+        toasts(ui, "stack", [&] {
+            if (kept && toast(ui, "t", {.text = literal_text("Saved"), .seconds = 5.0, .count = count}).dismissed) {
+                ++dismissals;
+                kept = false;
+            }
+        });
+    });
+    CHECK_FALSE(s.has("stack/t/count"));
+    run_to(s, s.ui.now() + 4.0);
+    count = 2;
     s.frame();
-    CHECK(visible() == "001111");
-    const double start = s.ui.now();
-    run_to(s, start + 2.0);
-    shown = false;
+    CHECK(s.has("stack/t/count"));
+    run_to(s, s.ui.now() + 4.0);
+    CHECK(dismissals == 0);
+    run_to(s, s.ui.now() + 2.0);
+    CHECK(dismissals == 1);
+}
+
+TEST_CASE("toolui toast: without a button the pointer goes through it, with one it does not") {
+    int under = 0;
+    bool withAction = false;
+    Stage s([&](Ui& ui) {
+        ButtonProps back;
+        back.name = literal_text("Behind");
+        back.layout.grow = 1.0f;
+        under += button(ui, "behind", back).clicked ? 1 : 0;
+        toasts(ui, "stack", [&] {
+            ToastProps props;
+            props.text = literal_text("Saved the scene");
+            props.tone = Tone::Success;
+            props.seconds = 0.0;
+            props.count = 3;
+            if (withAction) props.action = literal_text("Undo");
+            toast(ui, "t", props);
+        });
+    });
+    s.click_on("stack/t/text");
     s.frame();
-    run_to(s, start + 60.0);
-    CHECK(dismissals == 3);  // the two closed and the fifth, whose time ran; not the hidden one
-    shown = true;
+    CHECK(under == 1);
+    s.click_on("stack/t/icon");
     s.frame();
-    CHECK(visible() == "001101");
-    run_to(s, s.ui.now() + 2.5);
-    CHECK(dismissals == 3);  // two of its five seconds were gone when it was hidden
-    run_to(s, s.ui.now() + 1.0);
-    CHECK(dismissals == 4);
+    CHECK(under == 2);
+    withAction = true;
+    s.frame();
+    s.click_on("stack/t/text");
+    s.frame();
+    CHECK(under == 2);
 }

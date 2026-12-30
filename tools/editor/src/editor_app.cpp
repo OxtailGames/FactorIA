@@ -16,9 +16,16 @@
 
 #include "app_icon.h"
 #include "autotest_sections.h"
+#include "project_windows.h"
 #include "recent_projects.h"
 #include "undo_inverse.h"
 #include "editor_internal.h"
+#include "dialogue_panel.h"
+#include "music_panel.h"
+#include "sound_panel.h"
+#include "log_panel.h"
+#include "perf_panel.h"
+#include "project_scene.h"
 #include "fa/core/build_info.h"
 #include "fa/core/command.h"
 #include "fa/core/crash.h"
@@ -28,9 +35,9 @@
 #include "fa/scene/terrain.h"
 #include "fa/scene/wind.h"
 #include "fa/core/jobs.h"
-#include "imgui_internal.h"
 #include "level_model.h"
 #include "sokol_app.h"
+#include "fa/platform/system_language.h"
 #include "fa/platform/app.h"
 #include "fa/platform/local_date.h"
 #include "fa/platform/sokol_entry.h"
@@ -45,9 +52,12 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 Editor* g_editor = nullptr;
 
 namespace {
+
 Key map_key(sapp_keycode k) {
     if (k >= SAPP_KEYCODE_A && k <= SAPP_KEYCODE_Z) return Key(int(Key::A) + (k - SAPP_KEYCODE_A));
     if (k >= SAPP_KEYCODE_0 && k <= SAPP_KEYCODE_9) return Key(int(Key::Num0) + (k - SAPP_KEYCODE_0));
@@ -92,7 +102,7 @@ Key map_key(sapp_keycode k) {
 
 // The autotest types and clicks through its own events (inject_*), which go straight to on_event. The OS's input and
 // focus events would get in its way: someone moving the mouse over the window moves the autotest's mouse, and another
-// window taking focus makes ImGui drop the keys and characters typed in that frame.
+// window taking focus makes the editor drop the keys and characters typed in that frame.
 bool autotest_ignores(const sapp_event* e) {
     switch (e->type) {
         case SAPP_EVENTTYPE_KEY_DOWN:
@@ -116,6 +126,8 @@ bool autotest_ignores(const sapp_event* e) {
 
 }  // namespace
 
+Key engine_key(int sappKeycode) { return map_key(sapp_keycode(sappKeycode)); }
+
 std::string home_dir() {
     const char* h = std::getenv("HOME");
     if (!h) h = std::getenv("USERPROFILE");
@@ -130,21 +142,11 @@ bool contains_ci(const std::string& hay, const std::string& needle) {
     if (needle.empty()) return true;
     return lower_str(hay).find(lower_str(needle)) != std::string::npos;
 }
+
 std::string editor_window_title(std::string_view version, std::string_view projectName) {
     std::string title = "FactorIA " + std::string(version);
     if (!projectName.empty()) title += " \xE2\x80\x94 " + std::string(projectName);  // U+2014 EM DASH, UTF-8
     return title;
-}
-
-ImVec4 level_color(LogLevel l) {
-    switch (l) {
-        case LogLevel::Trace: return ImVec4(0.5f, 0.5f, 0.55f, 1);
-        case LogLevel::Debug: return ImVec4(0.55f, 0.65f, 0.75f, 1);
-        case LogLevel::Info: return ImVec4(0.85f, 0.87f, 0.9f, 1);
-        case LogLevel::Warn: return ImVec4(1.0f, 0.78f, 0.3f, 1);
-        case LogLevel::Error: return ImVec4(1.0f, 0.4f, 0.38f, 1);
-    }
-    return ImVec4(1, 1, 1, 1);
 }
 
 // ------------------------------------------------------------------------------------------
@@ -159,6 +161,7 @@ CommandResult MainThreadQueue::call(const std::string& name, const Json& args, c
     const std::atomic<bool>* request = command_cancel_flag();
     auto fail = [&](const char* why) {
         abandoned->store(true);  // the main thread skips the job if it has not started it
+        app_wake("command");     // and drops at once one that answers over several frames
         CommandResult r;
         r.ok = false;
         r.error = Json::object({{"code", "unavailable"},
@@ -189,8 +192,8 @@ std::size_t MainThreadQueue::size() {
 }
 
 int MainThreadQueue::pump(const std::function<std::optional<CommandResult>(const std::string&, const Json&)>& run,
-                          double budgetMs) {
-    std::deque<Job> local;
+                          double budgetMs, const std::function<bool(const std::string&)>& only) {
+    std::deque<Job> local, others;
     {
         std::lock_guard<std::mutex> lock(mu_);
         local.swap(jobs_);
@@ -202,8 +205,13 @@ int MainThreadQueue::pump(const std::function<std::optional<CommandResult>(const
         local.pop_front();
         if (j.abandoned && j.abandoned->load())
             continue;  // its run was stopped while it waited: nobody wants the answer
+        if (only && !only(j.tag)) {
+            others.push_back(std::move(j));
+            continue;
+        }
         current_ = j.promise;
         currentTag_ = j.tag;
+        currentAbandoned_ = j.abandoned;
         std::optional<CommandResult> r;
         {
             CommandContextScope context(
@@ -213,11 +221,14 @@ int MainThreadQueue::pump(const std::function<std::optional<CommandResult>(const
         const bool taken = !current_;
         current_.reset();
         currentTag_.clear();
+        currentAbandoned_.reset();
         if (!taken) j.promise->set_value(r ? std::move(*r) : CommandResult{});
         ++ran;
         if (taken) break;  // a sliced command owns the simulation until it finishes: the others wait their turn
         if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() >= budgetMs) break;
     }
+    // Those passed over were queued before those there was no time for.
+    local.insert(local.begin(), std::make_move_iterator(others.begin()), std::make_move_iterator(others.end()));
     if (!local.empty()) {  // out of time: keep the rest, in order, ahead of anything queued meanwhile
         std::lock_guard<std::mutex> lock(mu_);
         if (closed_) {
@@ -258,10 +269,11 @@ Editor::Editor(EditorOptions options) : options_(std::move(options)) {
 }
 
 Editor::~Editor() {
-    trust_check_join();  // the project's trust check (trust_dialog.cpp)
+    (void)finish_aside_writes();  // never lost (a test's editor may go without on_cleanup)
+    trust_check_join();           // the project's trust check (trust_dialog.cpp)
     ai_stop("editor_closing");
     if (aiDetectThread_.joinable()) aiDetectThread_.join();
-    if (aiSettings_.tools.tests) aiSettings_.tools.tests->cancel = true;
+    if (aiToolTestCancel_) aiToolTestCancel_->store(true);
     if (aiToolTestThread_.joinable()) aiToolTestThread_.join();
     aiPluginJob_->cancel = true;
     if (aiPluginThread_.joinable()) aiPluginThread_.join();
@@ -275,7 +287,7 @@ Editor::~Editor() {
     if (updateThread_.joinable()) updateThread_.join();
     if (launcherThread_.joinable()) launcherThread_.join();
     share_.join_all();  // sign-in, flush and AI review threads (they only touch share_)
-    phone_.wait();      // the Play on Phone window's start or stop...
+    phone_.wait();      // Play on phone's start or stop...
     // A Review pick still moving files is given time to finish (killing it could leave a sheet half answered; it takes about a second);
     // one that hangs is killed after kReviewPickShutdownSeconds, so closing never waits minutes.
     review_end_pick_for_shutdown(false);
@@ -312,6 +324,10 @@ int Editor::run() {
             }
             atSections_ = std::move(*picked);
         }
+    if (!autotest_)
+        systemLanguages_ = system_languages();
+    else if (const char* language = std::getenv("FA_EDITOR_AUTOTEST_LANGUAGE"))
+        autotestLanguage_ = language;  // the whole autotest in another language
     AppDesc d;
     windowTitle_ = editor_window_title(FA_ENGINE_VERSION, "");
     d.title = windowTitle_;
@@ -331,10 +347,14 @@ int Editor::run() {
     d.vsync = !autotest_;
     d.highDpi = true;
     probe_ = FrameProbe::from_env();
+    if (probe_ && probe_->input()) wake_in(probe_->input()->start_after(), "probe");
     d.init = [this] { on_init(); };
     d.frame = [this](double dt) { on_frame(dt); };
     d.needs_frame = [this] { return needs_frame(); };
     d.watch_appearance = true;
+    d.event = [](const AppEvent& e) {
+        if (g_editor && e.type == AppEvent::Type::AppearanceChanged) g_editor->apply_interface();
+    };
     d.cleanup = [this] { on_cleanup(); };
     d.exit_code = [this] { return atFailures_.empty() ? 0 : 1; };  // the autotest fails the process (ctest)
     sapp_desc s = to_sapp_desc(d);
@@ -343,8 +363,8 @@ int Editor::run() {
         app_note_window_event(e->type);  // the editor takes the events itself: the loop still has to know about them
         g_editor->on_event(e);
     };
-    // Copy and paste: the ImGui backend (imgui_backend.cpp) pastes on sokol_app's CLIPBOARD_PASTED event (it swallows
-    // the Ctrl+V key), and both need the clipboard enabled. 1 MB, not sokol's 8 KB: a pasted log or design doc must not be refused.
+    // Copy and paste go through clipboard.cpp; sokol_app needs the clipboard enabled. 1 MB, not sokol's 8 KB: a pasted
+    // log or design doc must not be refused.
     s.enable_clipboard = true;
     s.clipboard_size = int(kClipboardBytes);
     sapp_run(&s);  // macOS: does not return, the platform layer exits with d.exit_code()
@@ -356,6 +376,7 @@ void Editor::on_init() {
     // inherit it (fa/tooling/project_trust.h): `factoria editor` dropped it already, the autotest binary drops it here.
     drop_trusted_projects_env();
     set_log_level(LogLevel::Debug);
+    keep_log_history();  // before the project is opened, so that its first lines are there
     logSink_ = add_log_sink([ui = std::this_thread::get_id()](const LogEntry& e) {
         if (e.level >= LogLevel::Info && std::this_thread::get_id() != ui) app_wake("log");
     });
@@ -414,7 +435,7 @@ void Editor::on_init() {
             setenv("FACTORIA_PROJECT_TRUST_FILE", stdfs::absolute(trustFile, ec).c_str(), 1);
 #endif
         }
-        // The Platform settings window saves this computer's settings: never into the user's real ~/.factoria/export.json.
+        // The platform pages of Settings save this computer's settings: never into the user's real ~/.factoria/export.json.
         {
             const std::string machineConfig = (base / "export_config.json").string();
             stdfs::remove(machineConfig, ec);
@@ -516,6 +537,7 @@ void Editor::on_init() {
         // editor's setup context cannot download or run anything, so no click of the autotest can install a thing (the one
         // exception is FA_EDITOR_AUTOTEST_REAL_CMAKE=1, a manual end-to-end check of the CMake button; ctest never sets it).
         {
+            platformReadInline_ = true;
             const stdfs::path home = base / "factoria_home";
             fs::remove_tree(home, ec);
             // That home would hide the shader compiler installed in the real one (`factoria setup shaders`, as CI does):
@@ -571,8 +593,12 @@ void Editor::on_init() {
         }
     } else {
         std::string h = home_dir();
-        // layout2: a new name, so everyone starts on the AI layout once
-        if (!h.empty()) iniPath_ = (std::filesystem::path(h) / ".factoria" / "editor_layout2.ini").string();
+        // Which panels are open and the switches are in the frame's layout file. Without one, what the older editor's file
+        // says was open is taken over, once; that file is only read.
+        if (!h.empty()) oldIniPath_ = fs::path_to_utf8(fs::path_from_utf8(h) / ".factoria" / "editor_layout2.ini");
+        std::vector<std::string> wrong;
+        read_person_interface(wrong);  // the welcome screen is drawn at the person's scale too
+        for (const std::string& line : wrong) FA_WARN("editor", "{}", line);
         maximize_window();  // the game view and the AI chat use the whole screen
         launcherThread_ =
             std::thread([] {  // after an update the Dock/menu launcher still carries the old icon and version
@@ -589,7 +615,7 @@ void Editor::on_init() {
         if (!root.empty()) dir = root;
     }
     set_update_status_extra("editor", [this] {  // engine.update_status: what the editor's notice says
-        const std::string blocker = disk_restart_blocker();
+        const std::string blocker = english(disk_restart_blocker());
         return Json::object(
             {{"noticeShown", disk_update_due()}, {"restartAllowed", blocker.empty()}, {"restartBlockedBy", blocker}});
     });
@@ -606,16 +632,23 @@ void Editor::on_init() {
 void Editor::on_cleanup() {
     view_camera_save();
     remove_log_sink(logSink_);
+    set_log_history({});
     diskFile_.reset();
     atWatchdogStop_ = true;
     if (atWatchdog_.joinable()) atWatchdog_.join();
     set_update_status_extra("editor", nullptr);
     ai_stop(restartAfterQuit_ ? "editor_restart" : "editor_closing");
+    (void)finish_aside_writes();  // cells on their way to disk, while the engine and the folder are there
+    dressup_bake_settle();        // while the world and the folder it was asked in are there
+    vehicle_report_settle();
     drop_sliced_job();
     queue_.close();
     deviceConsole_.cancel();
     wall_release_textures();
+    drop_shell();
+    release_painter_pictures();
     if (uiUp_) {
+        textInput_.reset();
         ui::shutdown();
         uiUp_ = false;
     }
@@ -674,6 +707,53 @@ bool Editor::open_project(const std::string& dir) {
     return true;
 }
 
+// What belongs to the open project and does not come with the next one: panels, documents, selection and undo.
+void Editor::forget_project() {
+    textures_.clear();
+    imageSizes_.clear();
+    timeline_ = TimelineUi{};  // its file, selection, Saved fields and ids belong to the old project's world
+    table_ = TableUi{};        // its file, rows and "Used by" scan belong to the old project
+    dialogue_ = DialogueUi{};  // its file and buffer belong to the old project
+    worldMap_ = WorldMapUi{};  // its map, jobs and overlays too (the jobs join their threads)
+    voxel_forget_panel();      // its document and stroke belong to the old project
+    level_forget_panel();      // its document belongs to the old project
+    anim_ = AnimUi{};
+    animClips_.reset();
+    anim3dView_.reset();
+    hierarchy_.reset();  // its rows are the old project's
+    files_.reset();      // and its pictures: the job that decodes them is told to stop
+    inspector_.reset();  // its entity and file choices, and what was being edited
+    if (log_) log_->forget_project();
+    views_.reset();  // the validation report is the old project's: the check that runs is told to stop
+    ai_compare_close();
+    aiCompare_.clear();
+    aiRevert_ = {};
+    undo_.clear();
+    redo_.clear();
+    selection_.clear();
+    play_ = PlayState::Edit;
+    playTerrains_.clear();  // the held terrains belonged to the old engine
+    playHoldsTerrain_ = false;
+    dirty_ = false;
+    cells_.reset();
+    feedbackMtime_ = INT64_MIN;
+    feedbackDoc_ = Json();
+    fbView_.reset();
+    helpNodes_.clear();
+    drop_shell();  // the next project has its own layout
+    showSettings_ = false;
+    welcomeHelp_ = false;
+    aiCloseAsk_ = false;
+    profView_.reset();
+    if (perf_) perf_->forget_project();
+    reset_audio_log(audioLog_);  // a new engine has a new play log that starts at seq 1
+    level_gen_reset();
+    bootError_ = {};
+    projectDir_.clear();
+    projectName_.clear();
+    scenePath_.clear();
+}
+
 bool Editor::boot(const std::string& dirIn) {
     std::string dir = dirIn;
     trust_check_join();         // a trust check of the project that closes ends first, and its answer is dropped
@@ -683,6 +763,9 @@ bool Editor::boot(const std::string& dirIn) {
     coverWrittenAt_ = -1e9;   // the next project's first save may write its own
     wall_release_textures();  // the wall's pictures belong to the UI that is about to be torn down
     ai_stop("project_closed");
+    (void)finish_aside_writes();  // cells on their way to disk land in the project they were typed in
+    dressup_bake_settle();        // a bake ends, or is taken back, in the project it was asked in
+    vehicle_report_settle();
     drop_sliced_job();                // a game.step or project.test in slices belongs to the engine that goes away
     reset_export_state();             // an export of the previous project finishes first
     reset_devices_state();            // and a run on a device and project.live stop
@@ -701,93 +784,50 @@ bool Editor::boot(const std::string& dirIn) {
             (void)path;
             if (t.view || t.image) ui::destroy_texture(t.image, t.view);
         }
-        free_retired_textures(true);
-        for (auto& [path, p] : iconPreviews_) {
-            (void)path;
-            if (p.tex.view || p.tex.image) ui::destroy_texture(p.tex.image, p.tex.view);
-        }
-        iconPreviews_.clear();
         image_release_textures();
         vector_release_textures();
-        sound_release_textures();
+        voxel_release_textures();
+        sound_release();
         anim3d_release_textures();
         anim3d_.model.reset();
-        modeler_cancel_variants();       // the child factoria of a Variants run is killed
-        modeler_cancel_tree();           // ...and the one of a New tree run
-        modeler_cancel_compare();        // ...and the one of a comparison with a reference
-        modeler_.compareChoice.clear();  // the picks are the old project's pictures
-        modeler_release_textures();
-        modeler_.pair.reset();        // (its load is waited for here)
-        modeler_.pickBefore.clear();  // the two paths named files of the old project
-        modeler_.pickAfter.clear();
-        modeler_.compareButtonsFor.clear();
-        modeler_.paint.reset();  // (the paint tool's worker is joined here)
-        modeler_.painting = false;
+        anim3dView_.reset();
+        modeler_release();  // the Model panel's children are killed, its workers joined, its document forgotten
         scenePaint_ = ScenePaintUi{};
-        modeler_.outline = {};
-        modeler_.model.reset();    // (its evaluation worker is joined here)
-        graph_release_textures();  // the Graph panel: its picture belongs to this context
-        graph_ = GraphUi{};        // (its preview waits at most two seconds for a compile in flight)
+        graph_release_textures();  // (the preview waits at most two seconds for a compile in flight)
         reset_browser_action();  // the Project panel's art action: its child process stops, its popup and result are dropped
         vehiclePanel_ = VehiclePanelState{};  // its ids, changes and report belong to the closed project
-        reset_review_state();      // the Review window's reader and its sheet of seeds stop; its pictures are freed
-        artCheck_ = ArtCheckUi{};  // the Art check window: its picture, rows and fix belong to the closed project
-        sound_.player.reset();     // before the engine: it owns a voice of the mixer
-        music_.preview.reset();    // ...and so does the Music panel's preview
-        music_.model.reset();      // (its render worker is joined here)
+        reset_review_state();  // the review sheets' reader and its sheet of seeds stop; its pictures are freed
+        music_release();
+        drop_shell();                // its pictures belong to the painter that goes
+        release_painter_pictures();  // last: what is let go of above only waits in the list of the retired ones
         if (uiUp_) {
+            textInput_.reset();
             ui::shutdown();
             uiUp_ = false;
         }
         engine_->shutdown();
         engine_.reset();
     } else {
+        drop_shell();
+        release_painter_pictures();
         if (uiUp_) {
+            textInput_.reset();
             ui::shutdown();
             uiUp_ = false;
         }
         if (gfxUp_) ui::gfx_shutdown();
     }
     gfxUp_ = false;
-    textures_.clear();
-    imageSizes_.clear();
-    timeline_ = TimelineUi{};  // its file, selection, Saved fields and ids belong to the old project's world
-    table_ = TableUi{};        // its file, rows and "Used by" scan belong to the old project
-    dialogue_ = DialogueUi{};  // its file and buffer belong to the old project
-    worldMap_ = WorldMapUi{};  // its map, jobs and overlays too (the jobs join their threads)
-    voxel_ = VoxelUi{};        // its document and stroke belong to the old project
-    level_ = LevelUi{};        // its document belongs to the old project
-    anim_ = AnimUi{};
-    undo_.clear();
-    redo_.clear();
-    selection_.clear();
-    play_ = PlayState::Edit;
-    playTerrains_.clear();  // the held terrains belonged to the old engine
-    playHoldsTerrain_ = false;
-    dirty_ = false;
-    cells_.reset();
-    feedbackMtime_ = INT64_MIN;
-    feedbackDoc_ = Json();
-    layoutBuilt_ = false;
-    profView_.reset();
-    reset_audio_log(audioLog_);  // a new engine has a new play log that starts at seq 1
-    levelGen_.clear({});         // its job belonged to the old engine, which is gone: nothing to cancel
-    levelGenOpt_.sampleEntity.clear();
-    levelGenOpt_.sampleFile.clear();
-    levelGenMessage_.clear();
-    levelGenSelId_.clear();
-    levelGenSampleStale_ = true;
-    levelGenSelTilemap_ = false;
-    levelGenSolid_.clear();
-    bootError_.clear();
-    projectDir_.clear();
-    projectName_.clear();
-    scenePath_.clear();
+    forget_project();
+    // A picture let go of only now died with its painter. The next one gives the same numbers again: freeing it later would
+    // take away a picture of the project that opens.
+    retiredTextures_.clear();
 
     if (!dir.empty()) {
         auto ps = load_project(dir);
         if (!ps) {
-            bootError_ = "Cannot open project '" + dir + "': " + ps.error().to_string();
+            bootError_ = toolui::Text("editor.editor_app.say.cannotOpenProject"_k,
+                                      Json{{"dir", dir}, {"error", ps.error().to_string()}});
             dir.clear();
         }
     }
@@ -835,7 +875,7 @@ bool Editor::boot(const std::string& dirIn) {
         cfg.hotReloadAssets = true;  // but materials, snippets and textures edited on disk show right away
         cfg.audioDevice = !autotest_;
         cfg.audioIdleCloseSeconds = 5.0;  // the device is open while something sounds or plays, not while editing
-        if (autotest_) cfg.fileWatcher = false;  // the look inside the frame: a run's steps do not depend on a thread
+        if (autotest_) cfg.fileWatcher = atWatch_;  // off: a run's steps do not depend on a thread (at_hold)
         if (!autotest_) {  // playing in the editor is playing: the player's real date (the autotest keeps the fixed one)
             const CalendarDate today = local_calendar_date();
             cfg.date = today.iso_datetime();
@@ -847,7 +887,8 @@ bool Editor::boot(const std::string& dirIn) {
         GfxEnvironment env = app_gfx_environment();
         std::string err;
         if (!engine_->init(cfg, &env, &err)) {
-            bootError_ = "Engine failed to start for '" + dir + "': " + err;
+            bootError_ =
+                toolui::Text("editor.editor_app.say.engineFailedToStartFor"_k, Json{{"dir", dir}, {"err", err}});
             engine_->shutdown();
             engine_.reset();
             dir.clear();
@@ -860,19 +901,8 @@ bool Editor::boot(const std::string& dirIn) {
         if (!Renderer::context_open()) ui::gfx_setup();
         gfxUp_ = true;
     }
-    ui::setup(iniPath_.empty() ? nullptr : iniPath_.c_str());
-    panelMaskKnown_ = false;
-    register_layout_settings();
-    // sokol_app hands back the last pasted text when the clipboard holds no text (a picture): ImGui would paste that
-    // again, and the AI panel's Ctrl+V would never see an empty clipboard and attach the picture.
-    // Both directions go through the editor's clipboard (clipboard.cpp), which is private to the process under the
-    // autotest.
-    ImGui::GetPlatformIO().Platform_GetClipboardTextFn = [](ImGuiContext*) {
-        return clipboard_has_text() ? clipboard_get_text() : "";
-    };
-    ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) {
-        clipboard_set_text(text);
-    };
+    ui::setup();
+    textInput_ = std::make_unique<TextInputBridge>();
     uiUp_ = true;
     queue_.reopen();
 
@@ -927,11 +957,24 @@ bool Editor::boot(const std::string& dirIn) {
 // editor's own state (dirty flag, undo history) in sync.
 void Editor::install_command_overrides() {
     CommandRegistry& reg = engine_->commands();
+    if (const CommandInfo* ci = reg.info("assets.move")) {
+        CommandInfo info = *ci;
+        reg.add(info, [this, plain = reg.handler("assets.move")](const Json& a) -> Json {
+            if (testsRunning_) return plain(a);
+            if (std::exchange(deferMove_, false)) {  // defer_asset_move: the answer comes when the job ends
+                begin_files_move(a);
+                return Json::object();
+            }
+            return run_editor_asset_move(a);
+        });
+    }
     if (const CommandInfo* ci = reg.info("scene.save")) {
         CommandInfo info = *ci;
         reg.add(info, [this, save = reg.handler("scene.save")](const Json& a) -> Json {
             // A test's own save is the engine's: the world is the test's.
             if (testsRunning_) return save(a);
+            if (files_move_writing())  // the file it saves may be the one being rewritten
+                throw CommandError("busy", "A move is still writing files.", "Save again when it has finished.");
             sync_scene_path();  // a scene loaded since the last frame is the one a save without `path` means
             // While the game runs the world is the game's, and so is the default file: the scene the game is in.
             const std::string current = command_scene_path();
@@ -1058,7 +1101,9 @@ void Editor::install_command_overrides() {
             const bool accepted = dropAccepted_ && fs::normalize(dropAccepted_->first) == fs::normalize(path) &&
                                   (simulating_ ? simulatingAccepted_ : snapshot_state() == dropAccepted_->second);
             if (accepted || !scene_drop_loses_work()) return true;
-            notify("Did not load " + path + ": " + scenePath_ + " has unsaved changes. Save it and load again.", 1);
+            notify(
+                toolui::Text("editor.app.say.didNotLoadHasUnsaved"_k, Json{{"path", path}, {"scenePath", scenePath_}}),
+                1);
             FA_WARN("editor", "scene change to '{}' dropped: '{}' has unsaved changes (scene.save first)", path,
                     scenePath_);
             return false;
@@ -1107,7 +1152,7 @@ void Editor::install_command_overrides() {
         });
     }
 
-    // The Time of day preview of the Scene settings panel (time_of_day_preview.h) for an AI: it changes the viewport, never the scene
+    // The Time of day preview of the Scene settings section (time_of_day_preview.h) for an AI: it changes the viewport, never the scene
     // file or the undo stack, so both commands are read-only.
     {
         CommandInfo info;
@@ -1121,8 +1166,8 @@ void Editor::install_command_overrides() {
             "(hours 0..24, 6.5 = half past six in the morning), by running the scene's TimeOfDay. The scene file, its "
             "dirty mark and "
             "the undo stack are not touched, and no hour event is sent to scripts: the authored values come back with "
-            "editor.timeofday.stop, before a save, a scene edit or Play. Opens the Scene settings panel. Needs the "
-            "editor in edit "
+            "editor.timeofday.stop, before a save, a scene edit or Play. Selects the level in the Hierarchy and shows "
+            "its Scene settings in the Inspector (the preview ends when they are left). Needs the editor in edit "
             "mode and a TimeOfDay in the scene. Example: editor.timeofday.preview {\"time\": 21.5}.";
         info.inputSchema = Json::parse(R"({"type":"object","required":["time"],"properties":{
             "time":{"type":"number","minimum":0,"maximum":24,"description":"The hour of the day to show, 0..24."}}})");
@@ -1140,7 +1185,7 @@ void Editor::install_command_overrides() {
                                    play_ != PlayState::Edit
                                        ? "Stop the game first: the preview works in edit mode only."
                                        : "Add a TimeOfDay component to an entity of the scene first.");
-            showSceneSettings_ = true;
+            open_level_section("sceneSettings");
             const TimeOfDay* tod = world().get<TimeOfDay>(todPreview_.entity());
             Json out = Json::object({{"ok", true}, {"time", std::round(todPreview_.hour() * 1000.0) / 1000.0}});
             if (tod)
@@ -1187,16 +1232,18 @@ void Editor::install_command_overrides() {
         info.inputSchema = Json::parse(R"({"type":"object","properties":{}})");
         reg.add(info, [this](const Json&) -> Json { return frameRecord_.to_json(); });
     }
+    agent_install();  // editor.ui.*
 }
 
 // ------------------------------------------------------------------------------------------
 void Editor::on_event(const sapp_event* e) {
     if (e->type == SAPP_EVENTTYPE_QUIT_REQUESTED) {
-        if (updateStage_ == UpdateStage::Installing) {  // the files are being replaced: wait for it
+        // Files being replaced (an update, a move): wait for it.
+        if (updateStage_ == UpdateStage::Installing || files_move_writing()) {
             sapp_cancel_quit();
             return;
         }
-        if (engine_ && !autotest_ && has_unsaved_work()) {
+        if (!autotest_ && has_unsaved_work()) {
             sapp_cancel_quit();
             showQuitDialog_ = true;
         }
@@ -1208,13 +1255,25 @@ void Editor::on_event(const sapp_event* e) {
         diskPollNow_ = true;  // back to the window: was the program replaced meanwhile?
     } else if (e->type == SAPP_EVENTTYPE_UNFOCUSED) {
         focused_ = false;
-    } else if (e->type == SAPP_EVENTTYPE_KEY_DOWN || e->type == SAPP_EVENTTYPE_CHAR) {
-        typedAt_ = std::chrono::steady_clock::now();
+        ++focusLosses_;  // a brush stroke in progress is given up
     }
     if (!uiUp_) return;
-    ui::handle_event(e);
+    // A press or a key may make an edit from a level or a model that is still being written aside: the write ends first.
+    if (e->type == SAPP_EVENTTYPE_KEY_DOWN || e->type == SAPP_EVENTTYPE_MOUSE_DOWN ||
+        e->type == SAPP_EVENTTYPE_TOUCHES_BEGAN)
+        finish_document_writes();
+    // While a move writes, the open scene follows it or one is undone nothing else may edit or save: presses, typing and drops are
+    // left out (releases pass, so nothing stays held).
+    if (files_move_writing() && (e->type == SAPP_EVENTTYPE_KEY_DOWN || e->type == SAPP_EVENTTYPE_CHAR ||
+                                 e->type == SAPP_EVENTTYPE_MOUSE_DOWN || e->type == SAPP_EVENTTYPE_TOUCHES_BEGAN ||
+                                 e->type == SAPP_EVENTTYPE_FILES_DROPPED || e->type == SAPP_EVENTTYPE_CLIPBOARD_PASTED))
+        return;
+    // A pointer that only passes over the panels leaves the scene's picture as it is.
+    const bool passing = e->type == SAPP_EVENTTYPE_MOUSE_MOVE || e->type == SAPP_EVENTTYPE_MOUSE_ENTER ||
+                         e->type == SAPP_EVENTTYPE_MOUSE_LEAVE || e->type == SAPP_EVENTTYPE_MOUSE_SCROLL;
+    if (!passing || vpHovered_) scenePicture_.touch();
+    const bool forScene = route_event(*e);
     if (!engine_) return;
-    ImGuiIO& io = ImGui::GetIO();
     const bool gameActive = play_ == PlayState::Playing;
     const float dpi = dpi_ > 0 ? dpi_ : 1.0f;
     auto to_design = [&](float mx, float my) {
@@ -1227,14 +1286,15 @@ void Editor::on_event(const sapp_event* e) {
     switch (e->type) {
         case SAPP_EVENTTYPE_KEY_DOWN:
         case SAPP_EVENTTYPE_KEY_UP:
-            if (gameActive && vpFocused_ && !io.WantTextInput &&
+            if (gameActive && vpFocused_ && !typing() &&
+                forScene &&  // a key the toolbar took does not reach the game, its press or its release
                 !(e->type == SAPP_EVENTTYPE_KEY_DOWN && e->key_repeat) &&
                 e->key_code != SAPP_KEYCODE_F9) {  // F9 marks a problem (build_ui): the game does not see it
                 engine_->input().on_key(map_key(e->key_code), e->type == SAPP_EVENTTYPE_KEY_DOWN);
             }
             break;
         case SAPP_EVENTTYPE_CHAR:
-            if (gameActive && vpFocused_ && !io.WantTextInput && e->char_code >= 32 && e->char_code != 127)
+            if (gameActive && forScene && vpFocused_ && !typing() && e->char_code >= 32 && e->char_code != 127)
                 engine_->input().on_text(e->char_code);
             break;
         case SAPP_EVENTTYPE_MOUSE_MOVE:
@@ -1251,7 +1311,7 @@ void Editor::on_event(const sapp_event* e) {
             if (b < 0) break;
             const MouseButton mb = b == 0 ? MouseButton::Left : b == 1 ? MouseButton::Right : MouseButton::Middle;
             if (e->type == SAPP_EVENTTYPE_MOUSE_DOWN) {
-                if (gameActive && vpHovered_) {
+                if (gameActive && forScene && vpHovered_) {
                     engine_->input().on_mouse_move(to_design(e->mouse_x, e->mouse_y));
                     engine_->input().on_mouse_button(mb, true);
                     vpMouseCaptured_[b] = true;
@@ -1262,8 +1322,18 @@ void Editor::on_event(const sapp_event* e) {
             }
             break;
         }
+        case SAPP_EVENTTYPE_TOUCHES_CANCELLED:  // a press given up halfway: the game's button is let go of too
+            for (int b = 0; b < 3; ++b) {
+                if (!vpMouseCaptured_[b]) continue;
+                engine_->input().on_mouse_button(b == 0   ? MouseButton::Left
+                                                 : b == 1 ? MouseButton::Right
+                                                          : MouseButton::Middle,
+                                                 false);
+                vpMouseCaptured_[b] = false;
+            }
+            break;
         case SAPP_EVENTTYPE_MOUSE_SCROLL:
-            if (gameActive && vpHovered_) engine_->input().on_mouse_wheel(e->scroll_y);
+            if (gameActive && forScene && vpHovered_) engine_->input().on_mouse_wheel(e->scroll_y);
             break;
         case SAPP_EVENTTYPE_UNFOCUSED:
         case SAPP_EVENTTYPE_ICONIFIED: engine_->input().release_all(); break;
@@ -1278,11 +1348,15 @@ void Editor::drop_sliced_job() {
     slicedJob_ = nullptr;
     slicedTests_ = false;
     if (const std::function<void()> abort = std::exchange(slicedAbort_, nullptr)) abort();
+    agent_abort("the editor closed the project");
+    drop_files_move();
 }
 
 // ------------------------------------------------------------------------------------------
 std::optional<CommandResult> Editor::run_queued(const std::string& name, const Json& args) {
     const auto t0 = std::chrono::steady_clock::now();
+    // these have a way of their own below, which does not pass fx_preview_before_command
+    if (name == "game.step" || name == "project.test" || name == "assets.move") (void)finish_aside_writes();
     auto elapsed = [&] {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     };
@@ -1300,10 +1374,37 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         promise.set_value(std::move(gone));
     };
 
+    // A window of the project is not a chat of the assistant: its tag says which event asked. It runs with what is
+    // allowed now, and one that an agent pressed runs as a command of that agent's run (its folder locks, its record).
+    std::string chat = queue_.current_tag();
+    std::optional<CommandCapabilityScope> windowHeld;
+    std::uint64_t windowStep = 0;
+    if (ProjectWindows::is_call_tag(chat)) {
+        if (!projectWindows_) {
+            CommandResult gone;
+            gone.error = Json::object({{"code", "window_closed"},
+                                       {"message", "the window that asked for this is closed"},
+                                       {"hint", "Open the project again."}});
+            return gone;
+        }
+        ProjectWindows::Admitted admitted = projectWindows_->admit(chat);
+        if (admitted.refused) return std::move(admitted.refused);
+        const std::string tag = std::exchange(chat, std::move(admitted.chat));
+        windowStep = admitted.step;
+        windowHeld.emplace(admitted.caps, admitted.hint);
+        if (ProjectWindows::takes(name)) {
+            if (chat.empty()) return projectWindows_->run_command(tag, name, args);
+            std::optional<CommandResult> done;
+            agent_held(admitted.caps, chat, [&] { done = projectWindows_->run_command(tag, name, args); });
+            return done;
+        }
+    }
+    if (agent_ && name.starts_with("editor.ui.")) return agent_run(name, args);
+
     // limits.folderLocks: a command of an AI run (the queue tags it with the chat) that writes where another live run holds the folder
     // is refused before it runs. The person's own actions have no tag and never take or hit a lock.
-    if (const std::string tag = queue_.current_tag(); !tag.empty()) {
-        if (std::optional<CommandResult> refused = ai_folder_lock_check(tag, name, args)) return refused;
+    if (!chat.empty()) {
+        if (std::optional<CommandResult> refused = ai_folder_lock_check(chat, name, args)) return refused;
     }
 
     // game.step with many frames: run it in slices of ~8 ms, one slice per UI frame. A first {frames:0} call applies
@@ -1423,7 +1524,7 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
                 *summary += std::to_string(m["passed"].get<int>()) + " passed, " +
                             std::to_string(m["failed"].get<int>()) + " failed";
                 if (!m["loadErrors"].empty())
-                    *summary += ", " + std::to_string(m["loadErrors"].size()) + " file(s) failed to load";
+                    *summary += ", files that failed to load: " + std::to_string(m["loadErrors"].size());
                 m["ok"] = ok;
                 m["summary"] = *summary;
                 m["files"] = files;
@@ -1437,11 +1538,32 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         }
     }
 
+    // A move plans and writes on a job; the queue waits for it (frame()), and the caller for its answer.
+    if (name == "assets.move" && !testsRunning_) {
+        const std::string tag = chat;
+        std::shared_ptr<std::atomic<bool>> abandoned = queue_.current_abandoned();
+        auto promise = queue_.take_current();
+        defer_asset_move(
+            args,
+            [this, promise, tag, name, args, windowStep](const CommandResult& r) {
+                // A window's move is part of the step of the event that asked for it.
+                if (windowStep && r.ok && !undo_.empty() && undo_.back().kind == UndoEntry::Kind::Command &&
+                    !undo_.back().group)
+                    undo_.back().group = windowStep;
+                after_command(name, args, r);
+                if (!tag.empty()) ai_note_command(tag, name, args, r);  // what a chat's Revert undoes
+                promise->set_value(r);
+            },
+            ai_take_lock_record(), std::move(abandoned), true);
+        return std::nullopt;
+    }
+
     fx_preview_before_command(
         name);  // MCP and AI calls: a prefab.save or a scene.format must not write a preview's value
     const CommandInfo* info = engine_->commands().info(name);
     const bool mutating = info && !info->readOnly && command_edits_scene(name, args);
     CommandResult r;
+    const std::uint64_t edits = sceneEdits_;
     if (mutating && play_ == PlayState::Edit) {
         // A command with an inverse is a Command step, any other one a snapshot; a refused call leaves no step (edit_command).
         r = edit_command("ai:" + name + ":" + std::to_string(uiFrame_), name, args, nullptr, false, false);
@@ -1449,15 +1571,16 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         r = engine_->commands().call(name, args);
         after_command(name, args, r);
     }
-    if (!queue_.current_tag().empty())
-        ai_note_command(queue_.current_tag(), name, args, r);  // which chat's run changed what
-    // A sheet the AI (or an MCP client) made for the person: offered in the Review window, without taking the focus. Any command that
+    if (!chat.empty()) {
+        aiSceneEdits_ += sceneEdits_ - edits;
+        ai_note_command(chat, name, args, r);  // which chat's run changed what
+    }
+    // A sheet the AI (or an MCP client) made for the person: offered as a review sheet, without taking the focus. Any command that
     // changes the project and answers with a review sheet id (review.sheet; assets.generate_image with a count: a sheet of candidates
     // for a slot); never a pick, which answers a sheet instead of making one.
     if (r.ok && r.result.is_object() && info && !info->readOnly && name != "review.pick" && name != "assets.pick") {
         const ReviewAnnounce a = review_announce_from(r.result, args);
-        if (!a.sheet.empty())
-            review_announce_sheet(a.sheet, a.label, a.slot, queue_.current_tag().empty() ? "A tool" : "The AI");
+        if (!a.sheet.empty()) review_announce_sheet(a.sheet, a.label, a.slot, chat.empty() ? "A tool" : "The AI", chat);
     }
     if (elapsed() > 100.0) FA_WARN("editor", "command {} took {:.0f} ms on the UI thread", name, elapsed());
     return r;
@@ -1465,17 +1588,20 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
 
 // Ctrl+S and File > Save: the document panel that has the keyboard saves its own file, any other focus saves the scene.
 void Editor::save_focused_document() {
-    if (showImage_ && image_.focused)
+    if (projectWindows_ && projectWindows_->save_focused()) return;  // a tab of a project's file editor
+    if (image_focused())
         image_save();  // the Image panel has the keyboard: it saves its document, not the scene
-    else if (showVector_ && vector_.focused)
+    else if (vector_focused())
         vector_save();
-    else if (showSound_ && sound_.focused)
+    else if (graph_focused())
+        graph_save();
+    else if (showSound_ && sound_.panel->focused() && shell_ && shell_->shown("sound"))
         sound_save();
-    else if (showMusic_ && music_.focused)
+    else if (showMusic_ && music_.panel->focused() && shell_ && shell_->shown("music"))
         music_save();
     else if (showModeler_ && modeler_.focused)
         modeler_save();
-    else if (showDialogue_ && dialogue_.focused)
+    else if (showDialogue_ && dialogue_.panel->focused() && shell_ && shell_->shown("dialogue"))
         dialogue_save(dialogue_.writeIds);
     else
         save_scene_now();
@@ -1491,13 +1617,6 @@ bool sprite_fx_moves(const SpriteFx& fx, bool windy) {
            (fx.wobbleAmount != 0.0f && fx.wobbleSpeed != 0.0f) || fx.hologramAmount > 0.0f || sway;
 }
 
-bool any_input_held() {
-    if (ImGui::IsAnyMouseDown()) return true;
-    for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k)
-        if (ImGui::IsKeyDown(ImGuiKey(k))) return true;
-    return false;
-}
-
 }  // namespace
 
 bool Editor::draws_on_demand() const { return autotest_ ? atOnDemand_ : drawOnDemand_; }
@@ -1505,7 +1624,7 @@ bool Editor::draws_on_demand() const { return autotest_ ? atOnDemand_ : drawOnDe
 // Work on another thread wakes the loop when it ends; while it runs, the screen follows its progress 10 times a second.
 const char* Editor::running_job() {
     const std::pair<bool, const char*> jobs[] = {
-        {exportJob_.running(), "export"},
+        {export_.job.running(), "export"},
         {setupJob_.running(), "set up"},
         {devices_.deploying(), "deploy"},
         {devices_.changing_live(), "devices"},
@@ -1515,7 +1634,7 @@ const char* Editor::running_job() {
         {level_check_running(), "level check"},
         {updateStage_ == UpdateStage::Installing, "update install"},
         {autoPlay_.running(), "auto play"},
-        {levelGen_.running(), "level generation"},
+        {levelGenUi_.session.running(), "level generation"},
         {keystoreJob_.running(), "keystore"},
         {setupStatus_.refreshing(), "set up check"},
         {reviewPickJob_.running(), "review pick"},
@@ -1523,10 +1642,11 @@ const char* Editor::running_job() {
         {modelerCompareJob_.running(), "model compare"},
         {modelerVariantsJob_.running(), "model variants"},
         {modelerTreeJob_.running(), "model tree"},
+        {modeler_command_busy(), "model command"},
         {browserJob_.running(), "project browser"},
+        {files_busy(), "project files"},
         {voxelBakeJob_.running(), "voxel bake"},
-        {showGraph_ && graph_.preview && graph_.model && graph_.model->is_open() && graph_.preview->busy(),
-         "material preview"},
+        {graph_preview_busy(), "material preview"},
         {deviceConsole_.running() > 0, "device console"},
     };
     for (const auto& [running, name] : jobs)
@@ -1535,7 +1655,10 @@ const char* Editor::running_job() {
 }
 
 FrameRequest Editor::needs_frame() {
+    check_inspector_layout();
     if (!draws_on_demand()) {
+        // The toolkit's clock is told the time all the same: a submenu that opens on hover and a tooltip count with it.
+        if (shell_) (void)shell_->ui().next_frame(clock_now(), {sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f});
         FrameRequest every;
         every.always = true;
         return every;
@@ -1552,7 +1675,7 @@ FrameRequest Editor::needs_frame() {
     }
     a.playing = play_ == PlayState::Playing;
     if (uiUp_) {
-        a.held = any_input_held();
+        a.held = sceneInput_.any_held();
     }
     a.job = running_job();
     const jobs::Info pool = jobs::info();  // imports, bakes, streaming: their results arrive on a frame
@@ -1565,17 +1688,25 @@ FrameRequest Editor::needs_frame() {
     jobRan_ = a.job != nullptr;
     a.moving = animating_;
     if (a.moving) a.movingBy = "panel";
+    double interfaceIn = -1.0;
+    if (shell_) {
+        const toolui::DrawSize size{sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f};
+        const toolui::FrameNeed need = shell_->ui().next_frame(clock_now(), size);
+        if (need.animate) {
+            a.moving = true;
+            a.movingBy = "interface";
+        }
+        interfaceIn = need.wakeIn;
+    }
     if (fxPreview_.kind != FxPreview::Kind::None && in_view()) {
         a.moving = true;
         a.movingBy = "preview";
     }
-    if (uiUp_ && focused_) {
-        const ImGuiContext& g = *ImGui::GetCurrentContext();
-        if (g.IO.WantTextInput && g.IO.ConfigInputTextCursorBlink && g.ActiveId != 0 &&
-            g.InputTextState.ID == g.ActiveId) {
-            const double idle = std::chrono::duration<double>(std::chrono::steady_clock::now() - typedAt_).count();
-            a.caretIn = caret_change_in(double(g.InputTextState.CursorAnim), idle);
-        }
+    // What the renderer spreads over frames (histories, probes, samples) finishes after the last change, in a window that
+    // can be seen; it has an end (Renderer::still_work).
+    if (scenePicture_.settling() && play_ != PlayState::Playing && !app_window_hidden()) {
+        a.moving = true;
+        a.movingBy = "scene";
     }
     const double now = clock_now();  // the deadlines count from here
     if (const auto [at, owner] = wakes_.next(); owner) {
@@ -1587,13 +1718,11 @@ FrameRequest Editor::needs_frame() {
         a.wakeIn = seconds;
         a.wakeOwner = owner;
     };
-    if (ai_running()) sooner(0.5, "ai");  // its text and its commands wake the loop; this is the run's clock
+    if (interfaceIn >= 0.0) sooner(interfaceIn, "interface");  // a tooltip to show, a value to commit
+    // Its text and its commands wake the loop; this is the run's clock, and the one streamed text is read on.
+    if (ai_running()) sooner(ai_streaming() ? 0.001 * AiRun::kStreamMs : 0.5, "ai");
     if (!playAfterOpen_.empty()) sooner(0.05, "play after open");
     if (echoAt_ >= 0.0) sooner(std::max(0.0, echoAt_ - now), "files");
-    for (const Toast& t : toasts_) {
-        const double in = std::max(0.0, t.expires - now);
-        a.toastIn = a.toastIn < 0.0 ? in : std::min(a.toastIn, in);
-    }
     return frame_request(a);
 }
 
@@ -1634,19 +1763,42 @@ void Editor::note_motion() {
             if (sprite_fx_moves(fx, windy)) keep_previewing();
         });
     }
-    if (Renderer* r = engine_->renderer()) {  // the path tracer's picture gets better with every frame, up to its limit
-        const render::PathTracerStatus path = r->path_tracer_status();
-        if (path.active && path.samples != pathSamples_) keep_animating();
-        pathSamples_ = path.active ? path.samples : 0;
+    if (audio_view_shown() && !engine_->audio().active_voices().empty())
+        keep_previewing();  // a sound plays in the editor
+}
+
+SceneKey Editor::scene_key() const {
+    SceneKey k;
+    if (!engine_) return k;
+    const World& w = engine_->world();
+    k.world = w.revision();
+    k.entities = w.entity_count();
+    k.generation = w.scene_generation();
+    k.files = files_revision();
+    k.draws = engine_->draw_count();
+    for (const std::uint64_t bit : tilemapHiddenBits_) k.hidden += (bit + 1) * 0x9E3779B97F4A7C15ull;  // in any order
+    if (const Renderer* r = engine_->renderer()) {
+        k.width = r->target_width();
+        k.height = r->target_height();
     }
-    if (showAudio_ && !engine_->audio().active_voices().empty()) keep_previewing();  // a sound plays in the editor
+    k.view = int(viewport_view_effective(viewportView_, play_ == PlayState::Edit));
+    k.fxClock = animateFx_ && play_ == PlayState::Edit;
+    if (play_ == PlayState::Edit && viewCam_.free) {
+        const ViewCamera v = viewCam_.camera.view();
+        const double flags = (v.orthographic ? 1 : 0) + (viewCam_.hud ? 2 : 0) + 4.0 * double(viewCam_.cut);
+        k.camera = {v.position.x, v.position.y, v.position.z, v.rotation.x, v.rotation.y, v.rotation.z,
+                    v.rotation.w, v.fov,        v.halfHeight, v.nearPlane,  v.farPlane,   flags + 8.0};
+    }
+    return k;
 }
 
 void Editor::on_frame(double dt) {
     if (probe_) probe_->begin_frame();
-    frameRecord_.note(app_frame_cause());
+    const AppFrameCause cause = app_frame_cause();
+    frameRecord_.note(cause);
     const FrameStep step = next_frame_step(dt);
-    animating_ = false;
+    const bool movedBefore = std::exchange(animating_, false);  // something moved by itself in the last frame
+    if (wake_draws_scene(cause.cause, cause.owner)) scenePicture_.touch();
     if (echoAt_ >= 0.0 && time_ >= echoAt_) echoAt_ = -1.0;
     // Everything the UI thread does in a frame (the panels, the share tick, the commands it runs for the AI and MCP) waits at most
     // 0.3 s for a feedback lock another program holds; the caller shows "busy, try again" and the next tick retries.
@@ -1655,7 +1807,7 @@ void Editor::on_frame(double dt) {
     time_ += step.clock;
     wakes_.begin_frame(time_);
     poll_disk_update();
-    poll_recipe_sources();
+    poll_files();
     poll_browser_action();
     poll_voxel_bake();
     // The rate while it draws: the dt after a sleep (draw on demand) says how long nothing happened, not how fast it goes.
@@ -1663,7 +1815,8 @@ void Editor::on_frame(double dt) {
         skippedTurns_ = skipped;
     else if (dt > 0)
         fps_ = fps_ * 0.9 + (1.0 / dt) * 0.1;
-    if ((!pendingOpen_.empty() || pendingWelcome_) && !has_unsaved_work()) {  // else draw_project_switch_ask() asks
+    if ((!pendingOpen_.empty() || pendingWelcome_) && !has_unsaved_work() &&
+        !files_move_writing()) {  // else draw_project_switch_ask() asks
         std::string dir = std::move(pendingOpen_);
         pendingOpen_.clear();
         pendingWelcome_ = false;
@@ -1673,18 +1826,20 @@ void Editor::on_frame(double dt) {
             showProjectDialog_ = true;
         } else {
             showProjectDialog_ = !engine_;
-            dlgError_.clear();
+            dlgError_ = {};
         }
         Renderer::commit_context();
         return;  // fresh GPU state; start rendering next frame
     }
-    if (coverPending_) {  // a save in the last frame: the capture commits the GPU frame, so it runs here and not inside the ImGui build
+    if (coverPending_) {  // a save in the last frame: the capture commits the GPU frame, so it runs here and not inside the build of the frame
         coverPending_ = false;
         if (play_ == PlayState::Edit) write_project_cover(false);
     }
+    answer_eyedropper();  // reading the scene's picture commits the GPU frame too
     if (!playAfterOpen_.empty()) poll_play_after_open();
-    dpi_ = sapp_dpi_scale();
+    dpi_ = sapp_dpi_scale() * float(interface_.scale);
     if (autotest_) autotest_pre_frame();
+    agent_reap();  // a stopped run types nothing more
     ai_settings_changed_elsewhere();
     if (engine_) {
         // The Win32 message loop only runs between frames: a long AI command inside this frame makes Windows treat the
@@ -1695,9 +1850,13 @@ void Editor::on_frame(double dt) {
                 slicedAbort_ = nullptr;
                 slicedTests_ = false;
             }
-        } else {
-            queue_.pump([this](const std::string& name, const Json& args) { return run_queued(name, args); }, 10.0);
+        } else if (!files_move_running() &&  // what a move rewrites is written by no one else meanwhile
+                   queue_.pump([this](const std::string& name, const Json& args) { return run_queued(name, args); },
+                               10.0) > 0) {
+            scenePicture_.touch();
         }
+        // Imports, bakes and streaming end on a frame.
+        if (const jobs::Info pool = jobs::info(); pool.pending > 0 || pool.mainTasksQueued > 0) scenePicture_.touch();
         const bool slicing = bool(slicedJob_);
         sync_scene_path();
         timebar_host();
@@ -1706,10 +1865,28 @@ void Editor::on_frame(double dt) {
         if (play_ == PlayState::Edit) {
             cells_.refresh(world());
             cells_.update(world(),
-                          ImGui::IsMouseDown(ImGuiMouseButton_Left));  // a drag is checked when the button is up
+                          sceneInput_.down[0] ||
+                              (shell_ && shell_->ui().pointer_down()));  // a drag is checked when the button is up
         }
         ai_drain_events();
         console_poll_device();
+        update_log_panel();
+        update_perf_panel();
+        update_reports_panel();
+        update_sound_panel();
+        update_timeline_panel();
+        poll_aside_writes();  // a document written on a thread has its answer (aside_writes.cpp)
+        update_table_panel();
+        update_particle_panel();
+        update_music_panel();
+        update_animation_panel();
+        update_ai_panel();
+        update_image_panel();
+        update_voxel_panel();
+        update_level_panel();
+        update_vector_panel();
+        update_graph_panel();
+        update_modeler_panel();
         ai_asset_notify_other_chats();
         ai_review_tick();
         const std::uint64_t frameBefore = engine_->frame_index();
@@ -1727,13 +1904,23 @@ void Editor::on_frame(double dt) {
         } else if (slicing) {
             // a sliced game.step/project.test owns the simulation: extra frames would change its result
         } else {
-            // The viewport's debug view (View > Viewport view) holds for this frame only: a capture outside it is the lit picture.
+            // The viewport's debug view (View button > Viewport view) holds for this frame only: a capture outside it is the lit picture.
             const ViewportViewScope viewScope(engine_->renderer(),
                                               viewport_view_effective(viewportView_, play_ == PlayState::Edit));
             // The layers the Tilemap tool hides (its eye toggle): this frame's viewport only, never Play or a capture.
-            const TilemapHideScope hideScope(engine_->renderer(),
-                                             tilemap_hidden_bits(world(), tilemap_.hidden, play_ == PlayState::Edit));
+            tilemapHiddenBits_ = tilemap_hidden_bits(world(), tilemap_.hidden, play_ == PlayState::Edit);
+            const TilemapHideScope hideScope(engine_->renderer(), tilemapHiddenBits_);
+            // The viewport keeps its picture while nothing it shows can have changed (frame_policy.h, ScenePicture).
+            const bool moving = play_ == PlayState::Playing || movedBefore || sceneInput_.any_held() ||
+                                fxPreview_.kind != FxPreview::Kind::None;
+            const bool draws = scenePicture_.wants(scene_key(), moving, play_ == PlayState::Paused);
+            engine_->keep_picture(!draws);
             engine_->frame(dt);
+            engine_->keep_picture(false);
+            if (draws) {
+                const Renderer* r = engine_->renderer();
+                scenePicture_.drawn(scene_key(), r ? r->still_work().frames() : 0);
+            }
             sync_scene_path();  // a command of the next frame must not see the scene from before a change this one made
             if (play_ == PlayState::Playing) session_frame(dt, frameBefore);
         }
@@ -1743,32 +1930,79 @@ void Editor::on_frame(double dt) {
     }
     timebarDragging_ = false;  // the UI below says again if the bar is still held
 
-    graph_pre_frame();  // the Graph panel's preview compiles and draws here, outside the UI build (a capture commits the GPU frame)
-    const int fbW = sapp_width(), fbH = sapp_height();
-    ui::new_frame(fbW, fbH, step.ui, dpi_);
+    const auto interfaceStart = std::chrono::steady_clock::now();
+    // A dialog that opens and Play that starts take a drag over the scene away.
+    const bool dialog = popup_open();
+    const bool playing = play_ == PlayState::Playing;
+    if ((dialog && !sceneDialog_) || (playing && !scenePlaying_)) sceneInput_.abandon();
+    sceneDialog_ = dialog;
+    scenePlaying_ = playing;
+    sceneInput_.next(float(step.ui));
+    if (sceneInput_.pending()) wake_in(0.0, "scene");
+    std::optional<AppCursor> cursor = shell_ ? shell_->ui().cursor() : std::nullopt;
+    if (!cursor) cursor = sceneCursor_;
+    app_set_cursor(cursor.value_or(AppCursor::Arrow));
+    pump_text_input();  // what the input method typed with no event of the window's
     ++uiFrame_;
     free_retired_textures();
-    build_ui();
-    ui::flush();
+    const bool overView = vpHovered_;
+    agent_build_ui();
+    if (vpHovered_ != overView) scenePicture_.touch();  // what a tool shows under the pointer comes or goes
+    if (shell_ && ui::painter()) {
+        std::string error;
+        ui::flush([this, &error]() -> const render::UiFrame& { return shell_->compose(*ui::painter(), &error); });
+        if (!error.empty()) FA_WARN("editor", "{}", error);
+    } else {
+        ui::flush();
+    }
+    pump_text_input();  // the field that has the keyboard after the build, and where its caret was drawn
     // Panels keep what they read from files for a second or two: after a change, one more frame once those are old.
     if (const std::uint64_t revision = files_revision(); revision != echoSeen_) {
         echoSeen_ = revision;
         echoAt_ = time_ + 2.1;
     }
 
-    // The window pass: the editor's UI (ImGui, its own GPU client) draws into it; the game's picture is a texture in the UI.
+    // The window pass: the editor's UI (its own GPU client) draws into it; the game's picture is a texture in the UI.
+    const auto acquireStart = std::chrono::steady_clock::now();
+    const std::chrono::duration<double, std::milli> built = acquireStart - interfaceStart;
     const GfxSwapchain swapchain = app_gfx_swapchain();
+    if (probe_ && probe_->input()) {
+        const auto waited = std::chrono::steady_clock::now() - acquireStart;
+        probe_->input()->waited(std::chrono::duration<double, std::milli>(waited).count());
+    }
     ui::note_window_swapchain(swapchain);
-    Renderer::begin_window_pass(swapchain, Color{0.08f, 0.085f, 0.095f, 1.0f});
+    // The toolkit paints no background of its own: the window is cleared to it.
+    const Color background =
+        shell_ ? shell_->theme().color(toolui::ColorRole::Surface) : Color{0.08f, 0.085f, 0.095f, 1.0f};
+    const auto passStart = std::chrono::steady_clock::now();
+    Renderer::begin_window_pass(swapchain, background);
     ui::draw(swapchain);
     Renderer::end_window_pass();
     Renderer::commit_context();
+    // The wait for the window's picture is not the interface's work: it is left out.
+    const std::chrono::duration<double, std::milli> passed = std::chrono::steady_clock::now() - passStart;
+    profile_interface(built.count() + passed.count());
     if (engine_ && engine_->renderer()) engine_->renderer()->note_commit();
 
     // After the commit, before this callback returns: window screenshots read the frame just drawn (ui::read_backbuffer).
     bool wantShot = false;
     if (autotest_) autotest_post_frame(wantShot);
+    agent_after_frame();
     if (probe_) probe_->end_frame(frameRecord_);
+    if (probe_ && probe_->input() && shell_) feed_probe_input(*probe_->input());
+}
+
+// FA_EDITOR_PROBE_INPUT: the next of its events, handled as one of the window's and drawn by a frame of its own.
+void Editor::feed_probe_input(InputProbe& input) {
+    sapp_event ev{};
+    if (input.next(shell_->ui(), ev)) {
+        input.event_begins();
+        on_event(&ev);
+        input.event_ends();
+        app_note_event("input");
+    } else if (input.take_finished()) {
+        probe_->write(frameRecord_);
+    }
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1777,7 +2011,7 @@ Json Editor::snapshot_state() {
     fx_preview_stop();  // a Text reveal preview wrote revealElapsed into the world: the snapshot holds the scene's own value
     timeline_unpose();  // a scrub preview is not part of the scene: the snapshot holds rest values
     tod_unpose();       // the same for the Time of day preview
-    timeline_.dirtyPose = true;
+    timeline_.preview.dirty = true;
     Json s = snapshot_scene(world());
     if (cells_.loaded_count() > 0 && !cells_.suspended()) s["$cells"] = cells_.capture(world());
     return s;
@@ -1827,7 +2061,7 @@ void Editor::restore_scene(const Json& snapshot, bool withCells) {
     } else {
         ok = engine_->load_scene_json(snapshot, "editor snapshot", &err);
     }
-    if (!ok) notify("Scene restore failed: " + err, 2);
+    if (!ok) notify(toolui::Text("editor.app.say.sceneRestoreFailed"_k, Json{{"err", err}}), 2);
     if (withCells)
         cells_.restore(world(), snapCells, keep);
     else
@@ -1850,10 +2084,13 @@ void Editor::reset_feel_choices() {
 
 bool Editor::command_edits_scene(const std::string& name, const Json& args) const {
     if (command_runs_on_device(name, args)) return false;  // a linked game changes; nothing here
-    if (name == "prefab.save" || name == "scene.format" || name == "scene.ascii_edit" || name == "fs.delete")
-        return false;                               // files only
-    if (name == "project.test") return false;       // puts the edited scene back (install_command_overrides)
-    if (name == "vehicle.telemetry") return false;  // records what the game does; the scene is not written
+    if (name == "prefab.save" || name == "scene.format" || name == "scene.ascii_edit" || name == "fs.delete" ||
+        name == "assets.move")
+        return false;                                    // files only
+    if (name.starts_with("project.new_")) return false;  // writes the file of a window, a tool, a control or an action
+    if (name == "window_test.close") return false;       // runs nothing of the window
+    if (name == "project.test") return false;            // puts the edited scene back (install_command_overrides)
+    if (name == "vehicle.telemetry") return false;       // records what the game does; the scene is not written
     if (name.rfind("anim.", 0) == 0 && name != "anim.pose" && name != "anim.check" && name != "anim.filmstrip" &&
         name != "anim.exposure")
         return false;  // clip files only
@@ -1918,18 +2155,29 @@ void Editor::after_command(const std::string& name, const Json& args, const Comm
         if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) engine_->update_tile_rules();
     }
     if (play_ == PlayState::Edit && command_edits_scene(name, args)) {
-        if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly)
+        if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) {
+            // Of a call that names its entities in a list, each one (many: every cell is checked, as for a big selection).
+            if (name == "scene.set_components" && args.is_object() && args.contains("entities") &&
+                args["entities"].is_array() && cells_.loaded_count() != 0) {
+                if (args["entities"].size() > 64)
+                    cells_.note_edit(world());
+                else
+                    for (const Json& item : args["entities"])
+                        if (item.is_object() && item.contains("id") && item["id"].is_string())
+                            note_cells_edit(item["id"].get<std::string>());
+            }
             note_cells_edit(args.is_object() && args.contains("id") && args["id"].is_string()
                                 ? args["id"].get<std::string>()
                                 : std::string());
+        }
     }
-    // The Review window reads the sheets again (a sheet made, picked or cleaned up by the AI, the Console or the window itself).
+    // The review sheets are read again (a sheet made, picked or cleaned up by the AI, the Console or the view itself).
     if (name.rfind("review.", 0) == 0 || name == "assets.pick") {
         review_.listDirty = true;
         review_.sheetDirty = true;
     }
-    // The Level generator window reads its sample's Tilemap again (it never does it on a timer).
-    if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) levelGenSampleStale_ = true;
+    // The Level generator section reads its sample's Tilemap again (it never does it on a timer).
+    if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) levelGenUi_.sampleStale = true;
     // A clip file changed (the Console, the AI or the panel): the pose on screen is out of date.
     if (name.rfind("anim.", 0) == 0 && command_edits_scene(name, args) == false && name != "anim.check" &&
         name != "anim.filmstrip" && name != "anim.exposure")
@@ -1959,7 +2207,7 @@ void Editor::after_command(const std::string& name, const Json& args, const Comm
     if (!is_open_scene_file(res["saved"].get<std::string>())) return;
     importReloadPending_ = false;
     if (play_ != PlayState::Edit) {
-        notify(scenePath_ + " was rebuilt on disk while the game runs. Stop, then Reload the scene to see it.", 1);
+        notify(toolui::Text("editor.app.say.wasRebuiltOnDiskWhile"_k, Json{{"scenePath", scenePath_}}), 1);
         return;
     }
     reload_scene_from_disk(true);  // keepUndo: nothing the user had on screen is lost
@@ -2078,7 +2326,7 @@ void Editor::settle_clean_state() {
     redo_.clear();
     lastEditKey_.clear();
     lastEditKind_ = UndoEntry::Kind::Snapshot;
-    dirty_ = true;
+    note_scene_edit();
     note_cells_edit();
 }
 
@@ -2098,9 +2346,11 @@ void Editor::sync_scene_path() {
 bool Editor::open_scene(const std::string& path) {
     if (!engine_) return false;
     if (play_ != PlayState::Edit) stop();
+    release_scene_gestures();     // what is held ends in the scene it was made in,
+    (void)finish_aside_writes();  // and what it and the tables still have to write lands there
     std::string err;
     if (!engine_->load_scene(path, &err)) {
-        notify("Cannot open scene '" + path + "': " + err, 2);
+        notify(toolui::Text("editor.app.say.cannotOpenScene"_k, Json{{"path", path}, {"err", err}}), 2);
         return false;
     }
     scenePath_ = path;
@@ -2110,20 +2360,25 @@ bool Editor::open_scene(const std::string& path) {
     selection_.clear();
     dirty_ = false;
     cells_.reset();
-    notify("Opened " + path);
+    notify(toolui::Text("editor.app.say.opened"_k, Json{{"path", path}}));
     return true;
 }
 
 bool Editor::save_scene_now() {
+    (void)finish_aside_writes();  // "saved" covers what was typed in a table
     if (!engine_) return false;
     if (play_ != PlayState::Edit) {
-        notify("Stop the game before saving (play-mode changes are temporary).", 1);
+        notify("editor.app.say.stopTheGameBeforeSaving"_k, 1);
+        return false;
+    }
+    if (files_move_writing()) {
+        notify("editor.app.say.aMoveIsStillWriting"_k, 1);
         return false;
     }
     fx_preview_stop();
     timeline_unpose();  // the file holds rest values, never a scrub preview
     tod_unpose();       // nor a Time of day preview
-    timeline_.dirtyPose = true;
+    timeline_.preview.dirty = true;
     // An edit the editor could not attribute (or one whose check still waits) has not reached the dirty marks yet: look at every loaded
     // cell now, so the choices below see what the save will find (as play() does).
     if (cells_.loaded_count() > 0) {
@@ -2136,11 +2391,12 @@ bool Editor::save_scene_now() {
     if (dirty_ || !cells_.any_dirty() || has_unsaved_terrain()) {
         auto r = save_scene_file(world(), scenePath_, false, nullptr, &expanded);
         if (!r) {
-            notify("Save failed: " + r.error().to_string(), 2);
+            notify(toolui::Text("editor.app.say.saveFailed"_k, Json{{"error", r.error().to_string()}}), 2);
             return false;
         }
         dirty_ = false;
-        notify("Saved " + scenePath_);
+        ++sceneSaves_;
+        notify(toolui::Text("editor.app.say.saved"_k, Json{{"scenePath", scenePath_}}));
     }
     if (cells_.any_dirty() && !cells_save(false, 0, 0)) {
         project_files_changed();
@@ -2151,8 +2407,10 @@ bool Editor::save_scene_now() {
         std::string ids;
         for (std::size_t i = 0; i < expanded.size() && i < 3; ++i) ids += (i ? ", " : "") + expanded[i].id;
         if (expanded.size() > 3) ids += ", ...";
-        notify(std::to_string(expanded.size()) + " prefab instance(s) were saved as inline entities (" + ids + "; " +
-                   expanded.front().id + ": " + expanded.front().reason + "); they no longer follow their prefab file.",
+        notify(toolui::Text("editor.app.say.prefabsSavedInline"_k, Json{{"count", expanded.size()},
+                                                                        {"ids", ids},
+                                                                        {"id", expanded.front().id},
+                                                                        {"reason", expanded.front().reason}}),
                1);
     }
     coverPending_ =
@@ -2160,7 +2418,7 @@ bool Editor::save_scene_now() {
     return true;
 }
 
-void Editor::reload_scene_from_disk(bool keepUndo) {
+void Editor::reload_scene_from_disk(bool keepUndo, bool keepHistory) {
     if (!engine_) return;
     if (play_ != PlayState::Edit) stop();
     // What is on screen now; with keepUndo it becomes the first Ctrl+Z step, so nothing is lost silently.
@@ -2168,17 +2426,18 @@ void Editor::reload_scene_from_disk(bool keepUndo) {
     if (keepUndo) before = snapshot_state();
     std::string err;
     if (!engine_->load_scene(scenePath_, &err)) {
-        notify("Reload failed: " + err, 2);
+        notify(toolui::Text("editor.app.say.reloadFailed"_k, Json{{"err", err}}), 2);
         return;
     }
     world().set_scene_path(scenePath_);
-    undo_.clear();
+    if (!keepUndo || !keepHistory) undo_.clear();  // the older steps go back to `before`, and on from there
     redo_.clear();
     if (keepUndo) undo_.push_back(std::move(before));
     dirty_ = false;
+    ++sceneSaves_;
     cells_.reload(
         world());  // the loaded cells are read again from their files too (a dirty scene or cell was asked about first)
-    notify("Reloaded " + scenePath_);
+    notify(toolui::Text("editor.app.say.reloaded"_k, Json{{"scenePath", scenePath_}}));
 }
 
 // The assistant edits the scene in edit mode only: what it changed after Play would be thrown away at Stop. So Play
@@ -2186,7 +2445,7 @@ void Editor::reload_scene_from_disk(bool keepUndo) {
 // runs. The note names the chats that are working (ai_editing_note).
 bool Editor::ai_blocks_play() {
     if (play_ == PlayState::Edit && slicedTests_) {  // each file of the tests takes the live world and puts it back
-        notify("The project's tests are running: play when they end.", 1);
+        notify("editor.app.say.theProjectSTestsAre"_k, 1);
         return true;
     }
     if (play_ != PlayState::Edit || !ai_running()) return false;
@@ -2194,24 +2453,46 @@ bool Editor::ai_blocks_play() {
     return true;
 }
 
+bool Editor::typing() const { return shell_ && shell_->ui().text_input().wanted; }
+
+// Whether the game may start or go on now, with what it reads written down; says why not.
+bool Editor::game_may_run() {
+    if (ai_blocks_play()) return false;
+    if (files_move_writing()) {
+        notify("editor.app.say.aMoveIsStillWriting2"_k, 1);
+        return false;
+    }
+    release_scene_gestures();
+    (void)finish_aside_writes();  // the game reads what was typed
+    return true;
+}
+
+// From Edit, for Play and for Step alike: the scene as it is edited is kept for Stop, and loaded again as the game's.
+void Editor::load_game() {
+    // As any scene load does: the game starts with the scripts and data modules that are on disk, not those the edit
+    // view imported earlier.
+    engine_->scripts().refresh_modules();
+    sync_scene_path();  // a scene the edit view has just loaded is the one the game starts from, and Stop returns to
+    give_up_scene_drags();  // before the snapshot: a drag in the middle is not what Play starts from
+    fx_preview_stop();
+    timeline_unpose();  // the cells and the snapshot read the scene's own values, not the preview's
+    tod_close();        // the game runs its own clock: the Time of day preview ends
+    cells_.update(world(), false);
+    playSnapshot_ = snapshot_state();
+    engine_->begin_load_trace();  // the session's loading section and first-use order start with the scene's load
+    // A fresh instantiate: scripts and physics start clean; the game streams its cells.
+    restore_scene(playSnapshot_, false);
+    // A command that writes scene data (lightmap.bake_status apply) skips it: Stop throws it away.
+    engine_->set_play_world(true);
+    reset_feel_choices();
+    // Nothing advanced the views while editing: old taps are not the first step's.
+    engine_->input().discard_pending_edges();
+}
+
 void Editor::play() {
-    if (!engine_ || play_ == PlayState::Playing) return;
-    if (ai_blocks_play()) return;
+    if (!engine_ || play_ == PlayState::Playing || !game_may_run()) return;
     if (play_ == PlayState::Edit) {
-        sync_scene_path();  // a scene the edit view has just loaded is the one the game starts from, and Stop returns to
-        fx_preview_stop();
-        timeline_unpose();  // the cells and the snapshot read the scene's own values, not the preview's
-        tod_close();        // the game runs its own clock: the Time of day preview ends
-        cells_.update(world(), false);
-        playSnapshot_ = snapshot_state();
-        engine_->begin_load_trace();  // the session's loading section and first-use order start with the scene's load
-        restore_scene(playSnapshot_,
-                      false);  // fresh instantiate: scripts and physics start clean; the game streams its cells
-        engine_->set_play_world(
-            true);  // a command that writes scene data (lightmap.bake_status apply) skips it: Stop throws it away
-        reset_feel_choices();
-        engine_->input()
-            .discard_pending_edges();  // nothing advanced the views while editing: old taps are not the first step's
+        load_game();
         session_begin();
         timebar_.reset();
         timebarSelected_ = selection_.ids();
@@ -2219,8 +2500,11 @@ void Editor::play() {
     run_.skipNext = true;
     engine_->set_paused(false);
     play_ = PlayState::Playing;
-    // Keys reach the game only while the viewport is focused: focus it now (draw_viewport), unless the user types elsewhere.
-    vpFocusNext_ = !(ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput);
+    // Keys reach the game only while the viewport is focused: focus it now, unless the user types elsewhere.
+    if (!typing() && shell_) {
+        shell_->show_window("###Viewport");
+        shell_->keys_to_view();
+    }
 }
 
 void Editor::pause() {
@@ -2231,19 +2515,10 @@ void Editor::pause() {
 }
 
 void Editor::step_once() {
-    if (!engine_) return;
-    if (ai_blocks_play()) return;
+    if (!engine_ || !game_may_run()) return;
+    scenePicture_.touch();
     if (play_ == PlayState::Edit) {
-        fx_preview_stop();
-        timeline_unpose();
-        tod_close();
-        cells_.update(world(), false);
-        playSnapshot_ = snapshot_state();
-        engine_->begin_load_trace();
-        restore_scene(playSnapshot_, false);
-        engine_->set_play_world(true);
-        reset_feel_choices();
-        engine_->input().discard_pending_edges();
+        load_game();
         play_ = PlayState::Paused;
         session_begin();
         timebar_.reset();
@@ -2255,10 +2530,12 @@ void Editor::step_once() {
     ++stepPending_;
 }
 
-void Editor::stop() {
+void Editor::stop(bool tellWaiting) {
     if (!engine_ || play_ == PlayState::Edit) return;
-    write_project_cover(true);  // the last frame of the game, before the scene is put back
-    mark_finish(true);          // a note being typed is kept
+    release_scene_gestures();
+    if (projectWindows_) projectWindows_->scene().finish();  // into the running game, never the scene that comes back
+    write_project_cover(true);                               // the last frame of the game, before the scene is put back
+    mark_finish(true);                                       // a note being typed is kept
     session_end();
     engine_->end_load_trace();  // a no-op after session_end; the editor's own reads after Stop are never recorded
     engine_->set_paused(true);
@@ -2272,6 +2549,7 @@ void Editor::stop() {
     timebar_.reset();
     timebarJumped_ = false;
     reset_feel_choices();
+    if (tellWaiting) tell_waiting_vehicle_changes();
 }
 
 // ------------------------------------------------------------------------------------------
@@ -2370,7 +2648,7 @@ bool Editor::begin_edit(const std::string& key) {
     lastEditTime_ = time_;
     lastEditKey_ = key;
     lastEditKind_ = UndoEntry::Kind::Snapshot;
-    dirty_ = true;
+    note_scene_edit();
     note_cells_edit();
     if (coalesce) return false;
     undo_.push_back(UndoEntry::snapshot(snapshot_state()));  // the stack drops the oldest beyond its caps
@@ -2386,7 +2664,7 @@ bool Editor::push_command_entry(const std::string& key, std::vector<UndoCommand>
     lastEditTime_ = time_;
     lastEditKey_ = key;
     lastEditKind_ = UndoEntry::Kind::Command;
-    dirty_ = true;
+    note_scene_edit();
     note_cells_edit();
     std::set<std::string> terrainIds;  // a terrain edit: its history may have let go of the steps of the oldest entries
     for (const UndoCommand& c : inverse)
@@ -2412,28 +2690,35 @@ void Editor::drop_terrain_entries_past_history(const std::string& id) {
     if (!h || h->history_lost() == 0) return;
     const TerrainDrop dropped = drop_terrain_steps(undo_, id, h->history_lost());
     if (dropped.steps > 0)
-        notify(std::format(
-                   "The terrain keeps its last {} steps / {} MB of edits: {} older terrain edit{} can no longer be "
-                   "undone and {} taken out of the undo list.",
-                   kTerrainHistorySteps, kTerrainHistoryBytes >> 20, dropped.steps, dropped.steps == 1 ? "" : "s",
-                   dropped.steps == 1 ? "was" : "were"),
+        notify(toolui::Text("editor.app.say.theTerrainKeepsItsLast"_k,
+                            Json{{"kTerrainHistorySteps", kTerrainHistorySteps},
+                                 {"kTerrainHistoryBytes", kTerrainHistoryBytes >> 20},
+                                 {"count", dropped.steps}}),
                1);
 }
 
 // Takes the foliage commands of `id` that `all` / `historyId` / `lost` pick (undo_inverse.h) out of both lists, with a toast that
-// starts with `why` when an undo row went (no toast when `why` is empty).
+// says `why` when an undo row went (no toast for FoliageWhy::Silent).
 void Editor::drop_foliage_rows(const std::string& id, bool all, std::uint64_t historyId, std::uint64_t lost,
-                               const std::string& why) {
+                               FoliageWhy why) {
     FoliageDrop d;
     for (UndoStack* s : {&undo_, &redo_}) {
         const FoliageDrop part = all ? drop_foliage_all(*s, id) : drop_foliage_steps(*s, id, historyId, lost);
         d.steps += part.steps;
         d.entries += part.entries;
     }
-    if (d.steps > 0 && !why.empty())
-        notify(std::format("{} {} foliage edit{} of '{}' can no longer be undone and {} taken out of the undo list.",
-                           why, d.steps, d.steps == 1 ? "" : "s", id, d.steps == 1 ? "was" : "were"),
-               1);
+    if (d.steps == 0 || why == FoliageWhy::Silent) return;
+    Json args{{"count", d.steps}, {"id", id}};
+    if (why == FoliageWhy::Cleared) {
+        notify(toolui::Text("editor.app.say.foliageCleared"_k, args), 1);
+    } else if (why == FoliageWhy::Evicted) {
+        args["mb"] = kFoliageHistoryTotalBytes >> 20;
+        notify(toolui::Text("editor.app.say.foliageEvicted"_k, args), 1);
+    } else {
+        args["steps"] = kFoliageHistorySteps;
+        args["mb"] = kFoliageHistoryBytes >> 20;
+        notify(toolui::Text("editor.app.say.foliageTrimmed"_k, args), 1);
+    }
 }
 
 // Every foliage command passes here (the viewport tool, the Console, the AI and the undo rows themselves). The foliage history
@@ -2447,22 +2732,16 @@ void Editor::note_foliage_result(const Json& args, const CommandResult& r) {
     const std::string id = args.is_object() && args.contains("entity") && args["entity"].is_string()
                                ? args["entity"].get<std::string>()
                                : std::string();
-    const std::string cleared =
-        "The foliage history of this entity was cleared (its file or fields changed outside the foliage commands):";
     if (!r.ok) {
         if (!id.empty() && r.error.is_object() && r.error.contains("code") && r.error["code"] == "stale_history")
-            drop_foliage_rows(id, true, 0, 0, cleared);
+            drop_foliage_rows(id, true, 0, 0, FoliageWhy::Cleared);
         return;
     }
     const Json& res = r.result;
     if (!res.is_object()) return;
     if (res.contains("historiesEvicted") && res["historiesEvicted"].is_array())
         for (const Json& other : res["historiesEvicted"])
-            if (other.is_string())
-                drop_foliage_rows(other.get<std::string>(), true, 0, 0,
-                                  std::format("All foliage histories together keep {} MB, so the history of this "
-                                              "entity was cleared:",
-                                              kFoliageHistoryTotalBytes >> 20));
+            if (other.is_string()) drop_foliage_rows(other.get<std::string>(), true, 0, 0, FoliageWhy::Evicted);
     const auto number = [&](const char* key) -> std::uint64_t {
         return res.contains(key) && res[key].is_number_unsigned() ? res[key].get<std::uint64_t>() : 0;
     };
@@ -2470,22 +2749,20 @@ void Editor::note_foliage_result(const Json& args, const CommandResult& r) {
     // the delete brings the entity back. They go without a word: the delete is what the user did.
     if (res.contains("historiesPruned") && res["historiesPruned"].is_array())
         for (const Json& gone : res["historiesPruned"])
-            if (gone.is_string()) drop_foliage_rows(gone.get<std::string>(), true, 0, 0, std::string());
+            if (gone.is_string()) drop_foliage_rows(gone.get<std::string>(), true, 0, 0, FoliageWhy::Silent);
     const std::uint64_t historyId = number("historyId");
     if (id.empty() || historyId == 0) return;  // a dryRun, or a call that changed nothing
     if (res.contains("historyReset"))
-        drop_foliage_rows(id, true, 0, 0, cleared);
+        drop_foliage_rows(id, true, 0, 0, FoliageWhy::Cleared);
     else
-        drop_foliage_rows(id, false, historyId, number("historyLost"),
-                          std::format("A Foliage keeps its last {} edits / {} MB in memory:", kFoliageHistorySteps,
-                                      kFoliageHistoryBytes >> 20));
+        drop_foliage_rows(id, false, historyId, number("historyLost"), FoliageWhy::Trimmed);
 }
 
 // Runs the commands of a Command entry in order. A list of several commands that fails midway is run back: the scene is
 // put to what it was before the first one (a transient snapshot, never stored), so a step is applied whole or not at
 // all, and the error names the command that failed. A list of one command needs no snapshot: a refused command changes
 // nothing.
-bool Editor::run_undo_commands(const std::vector<UndoCommand>& cmds, bool forward) {
+bool Editor::run_undo_commands(const UndoCommands& cmds, bool forward) {
     Json before;
     if (cmds.size() > 1) before = snapshot_state();
     for (const UndoCommand& c : cmds) {
@@ -2493,8 +2770,12 @@ bool Editor::run_undo_commands(const std::vector<UndoCommand>& cmds, bool forwar
         after_command(c.cmd, c.args, r);
         if (r.ok) continue;
         if (!before.is_null()) restore_scene(before);
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the edit: " + c.cmd + ": " +
-                   command_error_text(r.error) + (before.is_null() ? "" : " (the scene was put back as it was)"),
+        const toolui::TextKey asIs = forward ? toolui::TextKey("editor.app.say.couldNotRedoEdit"_k)
+                                             : toolui::TextKey("editor.app.say.couldNotUndoEdit"_k);
+        const toolui::TextKey putBack = forward ? toolui::TextKey("editor.app.say.couldNotRedoEditPutBack"_k)
+                                                : toolui::TextKey("editor.app.say.couldNotUndoEditPutBack"_k);
+        notify(toolui::Text(before.is_null() ? asIs : putBack,
+                            Json{{"command", c.cmd}, {"error", command_error_text(r.error)}}),
                2);
         return false;
     }
@@ -2505,9 +2786,28 @@ bool Editor::run_undo_commands(const std::vector<UndoCommand>& cmds, bool forwar
 void Editor::step_history(bool forward) {
     UndoStack& from = forward ? redo_ : undo_;
     UndoStack& to = forward ? undo_ : redo_;
+    // So is a table's; a refused one is told, and this press undoes nothing.
+    if (!finish_aside_writes()) return;
+    // A paint write still on its thread is finished first: its entry is the newest one.
+    if (modeler_.paint && modeler_.paint->writing()) {
+        modeler_.paint->finish_write();
+        if (const auto out = modeler_.paint->take_outcome()) model_paint_outcome(*out);
+    }
     if (play_ != PlayState::Edit || from.empty() || !engine_) return;
-    levelGenSampleStale_ = true;    // the Level generator window reads its sample again
-    tilemap_.rulesChecked = false;  // tile writes do not move entity_revision: the panel checks the rules again
+    if (filesMove_) {
+        notify("editor.app.say.aMoveIsStillRunning"_k, 1);
+        return;
+    }
+    if (modeler_baking() && (from.back().is_special("$modeler") || from.back().is_special("$modelpaint"))) {
+        notify("editor.app.say.theModelIsBeingSaved"_k, 1);
+        return;
+    }
+    if (dressup_baking()) {
+        notify("editor.app.say.theCharacterIsBeingBaked"_k, 1);
+        return;
+    }
+    levelGenUi_.sampleStale = true;  // the Level generator section reads its sample again
+    tilemap_.rulesChecked = false;   // tile writes do not move entity_revision: the panel checks the rules again
     // A step of a document panel (clip file, image, drawing, sound, effect, song, model): the panel undoes it and pushes
     // the entry on the other stack itself.
     using Apply = void (Editor::*)(const Json&, bool);
@@ -2517,24 +2817,26 @@ void Editor::step_history(bool forward) {
     };
     static const Special kSpecials[] = {
         {"$clip", &Editor::anim_apply_clip_undo},          // anim_panel.cpp
-        {"$clip3d", &Editor::anim3d_apply_undo},           // anim3d_panel.cpp
+        {"$clip3d", &Editor::anim3d_apply_undo},           // anim3d_editor.cpp
         {"$rig2d", &Editor::rig2d_apply_undo},             // bone_autorig.cpp
-        {"$kit", &Editor::kit_apply_undo},                 // dressup_panel.cpp
-        {"$image", &Editor::image_apply_undo},             // image_panel.cpp
-        {"$vector", &Editor::vector_apply_undo},           // vector_panel.cpp
-        {"$sound", &Editor::sound_apply_undo},             // sound_panel.cpp
-        {"$particle", &Editor::particle_apply_undo},       // particle_panel.cpp
-        {"$graph", &Editor::graph_apply_undo},             // graph_panel.cpp
-        {"$music", &Editor::music_apply_undo},             // music_panel.cpp
-        {"$modeler", &Editor::modeler_apply_undo},         // modeler_panel.cpp
+        {"$kit", &Editor::kit_apply_undo},                 // dressup_edit.cpp
+        {"$image", &Editor::image_apply_undo},             // image_editor.cpp
+        {"$vector", &Editor::vector_apply_undo},           // vector_editor.cpp
+        {"$sound", &Editor::sound_apply_undo},             // sound_editor.cpp
+        {"$particle", &Editor::particle_apply_undo},       // particle_editor.cpp
+        {"$graph", &Editor::graph_apply_undo},             // material_graph_editor.cpp
+        {"$music", &Editor::music_apply_undo},             // music_editor.cpp
+        {"$modeler", &Editor::modeler_apply_undo},         // modeler_editor.cpp
         {"$modelpaint", &Editor::model_paint_apply_undo},  // model_paint_panel.cpp
         {"$timeline", &Editor::timeline_apply_undo},       // timeline_panel.cpp
-        {"$table", &Editor::table_apply_undo},             // table_panel.cpp
-        {"$dialogue", &Editor::dialogue_apply_undo},       // dialogue_panel.cpp
+        {"$table", &Editor::table_apply_undo},             // table_editor.cpp
+        {"$dialogue", &Editor::dialogue_apply_undo},       // dialogue_editor.cpp
         {"$worldmap", &Editor::worldmap_apply_undo},       // world_map_panel.cpp
         {"$voxel", &Editor::voxel_apply_undo},             // voxel_panel.cpp
         {"$level", &Editor::level_apply_undo},             // level_panel.cpp
         {"$animgraph", &Editor::anim_graph_apply_undo},    // anim_graph_panel.cpp
+        // The files a project's window wrote (project_windows.cpp).
+        {"$windowFiles", &Editor::window_files_apply_undo},
     };
     if (from.back().kind == UndoEntry::Kind::Special) {
         for (const Special& sp : kSpecials) {
@@ -2554,603 +2856,309 @@ void Editor::step_history(bool forward) {
         anim_.dirtyPose = true;
         fx_preview_stop();
         timeline_unpose();
-        timeline_.dirtyPose = true;
+        timeline_.preview.dirty = true;
         tod_unpose();
         // An entry that cannot be applied is dropped (after the scene was put back): it would block every older step.
+        // A step that only wrote a file (a prefab saved from the Project panel) leaves the scene as saved as it was.
+        const bool fileOnly = entry.forward.size() == 1 && entry.forward[0].cmd == "prefab.save";
+        if (entry.forward.size() == 1 && entry.forward[0].cmd == "assets.move")  // on a job, like every move
+            return step_asset_move(std::move(entry), forward);
         const bool ok = run_undo_commands(forward ? entry.forward : entry.inverse, forward);
         if (ok) to.push_back(std::move(entry));
-        dirty_ = true;
+        if (fileOnly) {
+            project_files_changed();
+            return;
+        }
+        note_scene_edit();
         cells_.note_edit(world());
         return;
     }
     to.push_back(UndoEntry::snapshot(snapshot_state()));
     UndoEntry s = from.take_back();
+    to.back().aiMarks = s.aiMarks;
+    to.back().group = s.group;
     restore_scene(s.data);
+    if (s.aiMarks) ai_change_marks_follow(*s.aiMarks, forward);
     if (play_ == PlayState::Edit && engine_)
         engine_->update_tile_rules();  // the restored maps' output layers are dressed in this frame
-    dirty_ = true;
+    note_scene_edit();
     cells_.note_edit(world());
     lastEditKey_.clear();
 }
 
-void Editor::undo() { step_history(false); }
+// One step of the person: an entry, or all those one event of a window made (UndoEntry::group).
+void Editor::step_group(bool forward) {
+    // Refused with a sentence; the step whose move runs still has the rest of its entries to take (waitingGroup_).
+    if (filesMove_) return step_history(forward);
+    UndoStack& from = forward ? redo_ : undo_;
+    const std::uint64_t group = from.empty() ? 0 : from.back().group;
+    waitingGroup_ = 0;
+    step_history(forward);
+    step_rest_of_group(group, forward);
+}
 
-void Editor::redo() { step_history(true); }
+void Editor::step_rest_of_group(std::uint64_t group, bool forward) {
+    UndoStack& from = forward ? redo_ : undo_;
+    while (group && !from.empty() && from.back().group == group) {
+        if (filesMove_) {  // a move goes on over later frames: the older entries of the step wait for it
+            waitingGroup_ = group;
+            return;
+        }
+        const std::size_t before = from.size();
+        step_history(forward);
+        if (from.size() >= before) break;  // refused (Play, a move that runs): the rest stays
+    }
+}
+
+// A project's file editor that has the keyboard undoes its own document; otherwise the scene's history.
+void Editor::undo() {
+    if (projectWindows_ && projectWindows_->undo_focused(false)) return;
+    step_scene(false);
+}
+
+void Editor::redo() {
+    if (projectWindows_ && projectWindows_->undo_focused(true)) return;
+    step_scene(true);
+}
+
+void Editor::step_scene(bool forward) {
+    release_scene_gestures();  // what is held is a step of its own before this takes one
+    step_group(forward);
+}
 
 void Editor::set_window_title(const std::string& title) {
     windowTitle_ = title;
     app_set_title(title);
 }
 
-void Editor::notify(const std::string& text, int level) {
+std::string Editor::english(const toolui::Text& text) const { return menu_words().resolve_english(text); }
+
+void Editor::notify(const toolui::Text& text, int level) {
     const double seconds = level >= 2 ? 6.0 : 3.5;
-    toasts_.push_back(Toast{text, level, time_ + seconds, seconds});
-    if (toasts_.size() > 6) toasts_.erase(toasts_.begin());
+    add_toast(Toast{text, level, seconds});
     if (level >= 2)
-        FA_ERROR("editor", "{}", text);
+        FA_ERROR("editor", "{}", english(text));
     else if (level == 1)
-        FA_WARN("editor", "{}", text);
+        FA_WARN("editor", "{}", english(text));
     else
-        FA_INFO("editor", "{}", text);
+        FA_INFO("editor", "{}", english(text));
 }
 
-void Editor::notify_action(const std::string& text, const std::string& label, std::function<void()> action,
+void Editor::notify_action(const toolui::Text& text, const toolui::Text& label, std::function<void()> action,
                            const std::string& id) {
-    Toast t{text, 0, time_ + 8.0, 8.0};
+    Toast t{text, 0, 8.0};
     t.actionLabel = label;
     t.action = std::move(action);
     t.actionId = id;
-    toasts_.push_back(std::move(t));
-    if (toasts_.size() > 6) toasts_.erase(toasts_.begin());
-    FA_INFO("editor", "{}", text);
+    add_toast(std::move(t));
+    FA_INFO("editor", "{}", english(text));
+}
+
+void Editor::add_toast(Toast toast) {
+    constexpr std::size_t kMostKept = 50;  // what "N more" counts at most; the log has every one of them
+    if (!toasts_.empty()) {
+        Toast& last = toasts_.back();
+        if (last.text == toast.text && last.level == toast.level && last.actionLabel == toast.actionLabel &&
+            last.actionId == toast.actionId) {
+            toast.count = last.count + 1;
+            toast.id = last.id;       // the same widget, whose time starts again for the new count
+            last = std::move(toast);  // and whose button does what the last one would
+            return;
+        }
+    }
+    toast.id = ++toastSerial_;
+    toasts_.push_back(std::move(toast));
+    if (toasts_.size() > kMostKept) toasts_.erase(toasts_.begin());
 }
 
 void Editor::open_screenshots_folder() {
     const std::string dir = projectDir_ + "/.factoria/screenshots";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    if (std::string why = open_in_file_manager(dir); !why.empty()) notify(why, 1);
+    if (std::string why = open_in_file_manager(dir); !why.empty()) notify(toolui::literal_text(why), 1);
 }
 
 // ------------------------------------------------------------------------------------------
 // Layout and top-level UI
-// The panels that can be closed, in the order of the saved mask. The dock layout itself is saved by ImGui in the same ini file.
-std::uint64_t Editor::panels_mask() const {
-    const bool flags[] = {
-        showViewport_,    showHierarchy_, showInspector_,     showConsole_,      showProject_,     showAi_,
-        showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,    showBoneTools_,   showImage_,
-        showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
-        showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
-        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_, showDialogue_,
-        showTable_,       showDressup_,   showSplineTool_,    showWorldMap_,     showVoxel_,       showLevel_,
-        showScenePaint_,  showSoftTool_,  showDevices_,       showVehicle_};
-    std::uint64_t mask = 0;
-    for (std::size_t i = 0; i < std::size(flags); ++i)
-        if (flags[i]) mask |= std::uint64_t(1) << i;
-    return mask;
-}
-
-void Editor::set_panels_mask(std::uint64_t mask) {
-    bool* flags[] = {
-        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,      &showProject_,     &showAi_,
-        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,    &showBoneTools_,   &showImage_,
-        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
-        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
-        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
-        &showTable_,       &showDressup_,   &showSplineTool_,    &showWorldMap_,     &showVoxel_,       &showLevel_,
-        &showScenePaint_,  &showSoftTool_,  &showDevices_,       &showVehicle_};
-    for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = ((mask >> i) & 1) != 0;
-}
-
-// The layout file also says which panels are open: a closed panel stays closed the next time the editor opens. The handler
-// is registered after the context is created and before its first frame, which is when ImGui reads the ini file.
-void Editor::register_layout_settings() {
-    ImGuiSettingsHandler h;
-    h.TypeName = "FactorIAEditor";
-    h.TypeHash = ImHashStr("FactorIAEditor");
-    h.UserData = this;
-    h.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler*, const char* name) -> void* {
-        return std::strcmp(name, "Panels") == 0 ? reinterpret_cast<void*>(1) : nullptr;
-    };
-    h.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, void*, const char* line) {
-        Editor* ed = static_cast<Editor*>(handler->UserData);
-        unsigned long long mask = 0;
-        float h = 0;
-        int onDemand = 1;
-        char view[32] = {0};
-        if (std::sscanf(line, "Open=%llu", &mask) == 1)
-            ed->set_panels_mask(std::uint64_t(mask));
-        else if (std::sscanf(line, "ViewportView=%31s", view) == 1)
-            ed->viewportView_ = debug_view_from_name(view).value_or(DebugView::None);
-        else if (std::sscanf(line, "DrawOnDemand=%d", &onDemand) == 1)
-            ed->drawOnDemand_ = onDemand != 0;
-        else if (std::sscanf(line, "AiInputHeight=%f", &h) == 1)
-            ed->aiInputH_ = std::max(0.0f, h);
-        else
-            timebar_read_prefs(line, ed->timebarPrefs_);
-    };
-    h.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
-        const Editor* ed = static_cast<const Editor*>(handler->UserData);
-        out->appendf("[%s][Panels]\nOpen=%llu\nDrawOnDemand=%d\nAiInputHeight=%.0f\nViewportView=%s\n%s\n\n",
-                     handler->TypeName, static_cast<unsigned long long>(ed->panels_mask()), ed->drawOnDemand_ ? 1 : 0,
-                     ed->aiInputH_, debug_view_name(ed->viewportView_), timebar_prefs_line(ed->timebarPrefs_).c_str());
-    };
-    ImGui::AddSettingsHandler(&h);
-}
-
-void Editor::build_default_layout(unsigned dockId, ImVec2 size) {
-    ImGui::DockBuilderRemoveNode(dockId);
-    ImGui::DockBuilderAddNode(dockId, ImGuiDockNodeFlags_DockSpace);
-    ImGui::DockBuilderSetNodeSize(dockId, size);
-    ImGuiID center = dockId;
-    // The AI builds the game: the game view and the AI chat fill the window, logs and feedback sit under the view.
-    ImGuiID ai = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.32f, nullptr, &center);
-    // Hand editing: the entity tree over the inspector, in a column left of the view.
-    ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.30f, nullptr, &center);
-    ImGuiID inspector = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.60f, nullptr, &left);
-    ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.30f, nullptr, &center);
-    ImGui::DockBuilderDockWindow("Hierarchy", left);
-    ImGui::DockBuilderDockWindow("Inspector", inspector);
-    ImGui::DockBuilderDockWindow("###Viewport", center);
-    ImGui::DockBuilderDockWindow("AI Assistant", ai);
-    ImGui::DockBuilderDockWindow("Console", bottom);
-    ImGui::DockBuilderDockWindow("Project", bottom);
-    ImGui::DockBuilderDockWindow("Engine Feedback", bottom);
-    ImGui::DockBuilderDockWindow("Audio", bottom);
-    ImGui::DockBuilderDockWindow("Profiler", bottom);
-    ImGui::DockBuilderFinish(dockId);
-}
-
-void Editor::build_ui() {
-    ImGuiIO& io = ImGui::GetIO();
-    ImGuiViewport* vp = ImGui::GetMainViewport();
+void Editor::build_ui(int width, int height) {
     poll_export();
+    poll_devices();
     poll_phone();
     poll_auto_play();
     poll_review();
     modeler_poll_tree();      // the Model panel's New tree row (tree.create)
     modeler_poll_variants();  // section M6: the Model panel's Variants run (model.variants, then review.sheet)
     modeler_poll_compare();   // section M6: the Model panel's comparison with a reference picture
+    modeler_poll_command();   // ...and its Save and Check
     poll_platform_settings();
     poll_setup();
+    trust_check_poll();
     lightmap_poll();  // every frame, the panel open or not: a finished bake is handed to the scene at once
     draw_main_menu();
 
-    const float statusH = ImGui::GetFrameHeight() + 6;
-    const float toolbarH = ImGui::GetFrameHeight() + 12;
-    const ImVec2 pos = vp->WorkPos;
-    const ImVec2 size(vp->WorkSize.x, std::max(1.0f, vp->WorkSize.y - statusH));
+    if (!engine_) welcome_keys();
+
+    // F1 is Help, also while typing: it types nothing.
+    const auto key = [this](toolui::UiKey k) { return sceneInput_.pressed(k); };
+    if (key(toolui::UiKey::F1)) open_help({});
 
     // Keyboard shortcuts (not while typing).
-    if (engine_ && !io.WantTextInput) {
+    if (engine_ && !typing()) {
         // With the system menu bar (macOS) Cmd+S, Z and Shift+Z are key equivalents of its Save, Undo and Redo items: the menu takes
         // the key, and handling it here too would act twice.
-        const bool ctrl = io.KeyCtrl && !nativeMenu_;
-        if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) save_focused_document();
-        if (ctrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)) undo();
-        if ((ctrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) ||
-            (ctrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)))
-            redo();
+        const bool ctrl = sceneInput_.ctrl && !nativeMenu_;
+        const bool shift = sceneInput_.shift;
+        if (ctrl && key(toolui::UiKey::S)) save_focused_document();
+        if (ctrl && shell_ && key(toolui::UiKey::Comma)) open_interface_settings();
+        if (ctrl && !shift && key(toolui::UiKey::Z)) undo();
+        if ((ctrl && key(toolui::UiKey::Y)) || (ctrl && shift && key(toolui::UiKey::Z))) redo();
         // Copy, Cut and Paste of entities, while the Hierarchy or the Viewport has the keyboard (the other panels keep these keys).
         // The native menu on macOS binds none of them (it would take the key from the Animation panel too), so the key is
-        // always seen here, with Cmd as io.KeyCtrl.
-        if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && entity_clipboard_keys_active()) {
-            if (ImGui::IsKeyPressed(ImGuiKey_C, false)) entity_copy();
-            if (ImGui::IsKeyPressed(ImGuiKey_X, false)) entity_cut();
-            if (ImGui::IsKeyPressed(ImGuiKey_V, false)) entity_paste();
+        // always seen here, with Cmd as `ctrl`.
+        if (sceneInput_.ctrl && !shift && !sceneInput_.alt && entity_clipboard_keys_active()) {
+            if (key(toolui::UiKey::C)) entity_copy();
+            if (key(toolui::UiKey::X)) entity_cut();
+            if (key(toolui::UiKey::V)) entity_paste();
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
-            if (play_ == PlayState::Edit && io.KeyShift)
+        if (key(toolui::UiKey::F5)) {
+            if (play_ == PlayState::Edit && shift)
                 play_from_viewport_centre();  // Shift+F5: Play with the player at the surface in the middle of the viewport
             else if (play_ == PlayState::Edit)
                 play();
             else
                 stop();
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_F6, false)) {
+        if (key(toolui::UiKey::F6)) {
             if (play_ == PlayState::Playing)
                 pause();
             else
                 play();
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_F8, false)) timebar_step_back();
-        if (ImGui::IsKeyPressed(ImGuiKey_F10, false)) step_once();
-        if (ImGui::IsKeyPressed(ImGuiKey_F9, false)) mark_problem();
+        if (key(toolui::UiKey::F8)) timebar_step_back();
+        if (key(toolui::UiKey::F10)) step_once();
+        if (key(toolui::UiKey::F9)) mark_problem();
     }
 
-    // Toolbar strip.
-    ImGui::SetNextWindowPos(pos);
-    ImGui::SetNextWindowSize(ImVec2(size.x, toolbarH));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 5));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.105f, 0.110f, 0.125f, 1));
-    ImGui::Begin("##toolbar", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
-                     ImGuiWindowFlags_NoScrollbar);
-    draw_toolbar();
-    ImGui::End();
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar(2);
-
-    // Dock host.
-    ImGui::SetNextWindowPos(ImVec2(pos.x, pos.y + toolbarH));
-    ImGui::SetNextWindowSize(ImVec2(size.x, std::max(1.0f, size.y - toolbarH)));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::Begin("##dockhost", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
-                     ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_NoBackground);
-    ImGui::PopStyleVar(2);
-    const ImGuiID dockId = ImGui::GetID("FactorIADockSpace");
-    if (engine_ && (!layoutBuilt_ || resetLayout_)) {
-        // A layout saved before the Hierarchy and Inspector existed has no place for them: build the default one once.
-        const bool oldLayout = !layoutBuilt_ && ImGui::FindWindowSettingsByID(ImHashStr("Hierarchy")) == nullptr;
-        if (resetLayout_ || oldLayout || ImGui::DockBuilderGetNode(dockId) == nullptr)
-            build_default_layout(dockId, ImGui::GetContentRegionAvail());
-        layoutBuilt_ = true;
-        if (resetLayout_)
-            set_panels_mask(0x7F);  // the default panels: Audio, Profiler, Animation and Bone tools stay closed
-        resetLayout_ = false;
+    // The frame: the toolbar, the dock that says where each panel goes, the status line (shell.h).
+    if (engine_ && !shell_) build_shell();
+    if (!engine_) welcome_settings_step(width, height, dpi_ > 0 ? dpi_ : 1.0f, menu_bar_height());
+    std::array<bool*, kShellPanels> flags{};
+    std::array<bool, kShellPanels> before{};
+    if (shell_ && engine_) {
+        flags = panel_flags();
+        if (resetLayout_) {
+            shell_->layout().reset(shell_->panels());
+            for (std::size_t i = 0; i < kShellPanels; ++i) *flags[i] = shell_->layout().contains(shell_panels()[i].id);
+            resetLayout_ = false;
+        }
+        shell_->sync(flags);
+        if (projectWindows_) projectWindows_->frame();
+        if (toolForms_) toolForms_->frame();
+        const bool full = full_play();
+        // Below the window's menu bar (macOS draws its own above the window).
+        shell_->begin(width, height, dpi_ > 0 ? dpi_ : 1.0f, menu_bar_height(),
+                      [this](toolui::Ui& bar) { declare_main_menu(bar); });
+        if (full) {
+            shell_->declare_stage();
+            declare_play_overlay();
+            if (!stageShown_) shell_->ui().set_focus(Shell::kStage);  // the keys are the game's
+        } else {
+            sync_inspector();
+            declare_toolbar();
+            shell_->declare_dock();
+            declare_status_bar();
+            declare_hierarchy_dialog();
+            declare_files_dialogs();
+            declare_inspector_dialogs();
+        }
+        declare_project_dialog();  // nothing while it is closed; also over the game
+        declare_recipe_notice();   // over the game too: a saved source is noticed while playing full-window
+        declare_ai_revert_dialog();
+        declare_review_pick_dialog();
+        declare_settings_dialogs();
+        if (projectWindows_) projectWindows_->declare_dialogs();
+        feedback_share_tick();  // before the dialogs that it opens
+        declare_app_dialogs();
+        declare_disk_update_notice();
+        declare_toasts();
+        shell_->end(flags);
+        track_main_menu();
+        track_app_dialogs();
+        track_timebar();
+        if (projectWindows_) projectWindows_->events();
+        if (toolForms_) toolForms_->events();
+        stageShown_ = full;
+        quick_pick(std::exchange(quickPick_, {}));
+        if (full != full_play())
+            wake_in(0.0, "panels");  // Play or Stop was pressed: the next frame has the other shape
+        for (const char* mode : {"select", "move", "rotate", "scale"})
+            at_track_node(std::string("toolbar:gizmo:") + mode, std::string("editor/toolbar/") + mode);
+        track_view_header();
+        track_hierarchy();
+        track_files();
+        track_inspector();
+        track_log();
+        track_sound();
+        track_timeline();
+        track_table();
+        track_perf();
+        track_reports();
+        track_particle();
+        track_dialogue();
+        track_music();
+        track_animation();
+        track_ai();
+        answer_ai_revert();
+        answer_review();
+        track_image();
+        track_voxel();
+        track_level();
+        track_vector();
+        track_graph();
+        track_modeler();
+        at_track_node("ask:field", "editor/status/ask");
+        update_settings_panel();
+        update_export_panel();
+        update_devices_panel();
+        update_help_panel();
+        for (const char* what : {"panels", "export", "more"})
+            at_track_node(std::string("toolbar:") + what, std::string("editor/toolbar/") + what);
+        for (const char* what : {"play", "pause", "stop"})
+            at_track_node(std::string("play:") + what, std::string("editor/playbar/") + what);
+        for (std::size_t i = 0; i < kShellPanels; ++i) before[i] = *flags[i];
     }
-    {  // a panel opened or closed (its X, the Window menu): the ini file is written soon, with the layout
-        const std::uint64_t mask = panels_mask();
-        if (panelMaskKnown_ && mask != panelMask_) ImGui::MarkIniSettingsDirty();
-        panelMask_ = mask;
-        panelMaskKnown_ = true;
-    }
-    ImGui::DockSpace(dockId, ImVec2(0, 0), ImGuiDockNodeFlags_None);
-    ImGui::End();
-
-    draw_status_bar();
 
     if (engine_) {
         // The panels below only peek at the selection (selection_peek()). An AI command or an undo may have deleted entities
         // since the last frame: drop them once here, so no panel counts a dead id and a dead primary hands over to a live one.
         selection();
+        for (std::size_t i = 0; i < kShellPanels; ++i)
+            if (!*flags[i]) panel_closed(i);
+        cancel_strokes_on_focus_loss();
         if (showViewport_) draw_viewport();
-        if (showHierarchy_) draw_hierarchy_panel();
-        if (showInspector_) draw_inspector_panel();
-        if (showConsole_) draw_console();
-        if (showProject_) draw_project_panel();
-        if (showAi_) draw_ai_panel();
-        if (showFeedback_) {
-            draw_feedback_panel();
-            draw_feedback_windows();
-        }
-        if (showAudio_) draw_audio_panel();
-        if (showProfiler_) draw_profiler_panel();
-        if (showVehicle_)
-            draw_vehicle_panel();
-        else
-            update_vehicle_recording();  // stops what the closed panel was recording
-        draw_devices_panel();
-        if (showPostFx_)
-            draw_postfx_panel();
-        else if (postFx_.bypassSet)
-            postfx_release();  // the panel was closed: the picture gets its stack back
-        if (showDressup_) draw_dressup_panel();
-        if (showLevelGen_)
-            draw_level_gen_panel();
-        else if (levelGen_.running())
-            levelGen_.cancel(level_gen_caller());  // closing the window stops a running generation
-        if (showAnimation_)
-            draw_animation_panel();
-        else if (anim_.posed)
-            anim_unpose();  // the panel was closed: the entity goes back to its rest values
-        if (showAnimation_ && anim3d_.mode3d && anim3d_.showSheets) draw_anim3d_sheets();
-        if (showTimeline_)
-            draw_timeline_panel();
-        else if (timeline_.posed || timeline_.preview || timeline_.playing || timeline_.audio.running)
-            timeline_close();  // the panel was closed: no preview, the entities go back to their rest values, no sound
-        if (showTable_)
-            draw_table_panel();
-        else
-            table_.pending.clear();  // edits queued before the panel was closed never run when it reopens
-        if (showDialogue_) draw_dialogue_panel();
-        if (showImage_) draw_image_panel();
-        if (artCheck_.open) draw_art_check_window();
-        if (showVector_) draw_vector_panel();
-        if (showSound_)
-            draw_sound_panel();
-        else if (sound_.player && sound_.player->playing())
-            sound_.player->stop();
-        if (showParticle_) draw_particle_panel();
-        if (showGraph_) draw_graph_panel();
-        if (showSceneSettings_)
-            draw_scene_settings_panel();
-        else if (todUi_.active || todPreview_.posed())
-            tod_close();  // the panel was closed: the authored values come back
-        if (showGraphics_)
-            draw_graphics_settings_panel();
-        else
-            graphicsSupportStale_ =
-                true;  // closed: opening it again asks the renderer again (an SDK installed meanwhile shows up)
-        if (showLightmap_) draw_lightmap_panel();
-        if (showCells_) draw_cells_panel();
-        if (showMusic_)
-            draw_music_panel();
-        else if (music_.preview && music_.preview->playing())
-            music_.preview->stop();
         scene_paint_tick();  // (before the Model panel: it says who has the brush)
-        if (showModeler_) draw_modeler_panel();
-        if (showScenePaint_) draw_scene_paint_panel();
-        if (showModelCompare_) draw_model_compare_panel();
-        if (showBoneTools_)
-            draw_bone_tools_panel();
-        else if (bone_.tool != BoneTool::Off)
-            bone_cancel_chain(), bone_.tool = BoneTool::Off;
-        if (showTerrainTool_)
-            draw_terrain_tool_panel();
-        else if (terrain_.stroke.active())
-            terrain_stroke_end();  // the panel was closed (View menu) with the mouse down: the stroke ends as the release would
-        if (showFoliageTool_)
-            draw_foliage_tool_panel();
-        else if (foliage_.stroke.active())
-            foliage_stroke_end();
-        if (showTilemapTool_)
-            draw_tilemap_tool_panel();
-        else if (tilemap_.stroke.active)
-            tilemap_stroke_end();
-        if (showSplineTool_)
-            draw_spline_tool_panel();
-        else
-            spline_end_drag(false);
-        if (showSoftTool_)
-            draw_soft_tool_panel();
-        else
-            soft_tool_end_drag(false);
+        update_tool_sections();
+        update_level_sections();
+        update_postfx_section();
+        update_cells_section();
+        update_level_gen_section();
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
-        if (showWorldMap_) draw_world_map_panel();
-        if (showVoxel_) draw_voxel_panel();
-        if (showLevel_) draw_level_panel();
         if (pendingFocus_) {
-            ImGui::SetWindowFocus(pendingFocus_);
+            if (shell_ && shell_->show_window(pendingFocus_) && shell_window_index(pendingFocus_) == 0)
+                shell_->keys_to_view();
             pendingFocus_ = nullptr;
         }
-    }
-    draw_project_dialog();
-    draw_validation_window();
-    draw_export_window();
-    draw_phone_window();
-    draw_play_sessions_window();
-    draw_review_window();
-    draw_platform_settings_window();
-    draw_ai_settings_window();
-    draw_ai_memory_window();
-    draw_setup_window();
-    draw_docs_window();
-    draw_toasts();
-    draw_mark_popup();
-    feedback_share_tick();
-    draw_share_settings_window();
-    draw_update_popup();
-    draw_trust_window();
-    draw_share_consent();
-    draw_send_window();
-    draw_disk_update_notice();
-    draw_recipe_notice();
-
-    // Unsaved changes dialogs.
-    draw_quit_ask();
-    draw_project_switch_ask();
-    if (!pendingScene_.empty()) ImGui::OpenPopup("Unsaved changes##open");
-    if (ImGui::BeginPopupModal("Unsaved changes##open", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Scene '%s' has unsaved changes.", scenePath_.c_str());
-        auto close = [&] {
-            pendingScene_.clear();
-            ImGui::CloseCurrentPopup();
-        };
-        if (ImGui::Button("Save, then open")) {
-            std::string p = pendingScene_;
-            if (save_scene_now()) open_scene(p);
-            close();
+        if (shell_) {
+            save_shell();
+            for (std::size_t i = 0; i < kShellPanels; ++i) {
+                if (*flags[i] !=
+                    before[i]) {  // a panel opened or closed itself or another: the dock takes it next frame
+                    wake_in(0.0, "panels");
+                    break;
+                }
+            }
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Discard changes")) {
-            std::string p = pendingScene_;
-            dirty_ = false;
-            open_scene(p);
-            close();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) close();
-        ImGui::EndPopup();
     }
-    draw_ai_revert_dialog();
-    if (showReloadConfirm_) ImGui::OpenPopup("Reload scene##confirm");
-    if (ImGui::BeginPopupModal("Reload scene##confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("Discard unsaved changes and reload the scene from disk?");
-        if (ImGui::Button("Reload")) {
-            reload_scene_from_disk();
-            showReloadConfirm_ = false;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) {
-            showReloadConfirm_ = false;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
-}
-
-void Editor::draw_toolbar() {
-    const bool have = engine_ != nullptr;
-    auto colored = [](ImVec4 c) {
-        ImGui::PushStyleColor(ImGuiCol_Button, c);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(std::min(1.f, c.x + 0.1f), std::min(1.f, c.y + 0.1f),
-                                                             std::min(1.f, c.z + 0.1f), 1));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(c.x * 0.8f, c.y * 0.8f, c.z * 0.8f, 1));
-    };
-    ImGui::BeginDisabled(!have);
-    const bool aiEditing = play_ == PlayState::Edit && ai_running();
-    ImGui::BeginDisabled(play_ == PlayState::Playing || aiEditing);
-    colored(ImVec4(0.18f, 0.48f, 0.26f, 1));
-    if (ImGui::Button(" Play ")) play();
-    ImGui::PopStyleColor(3);
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("%s", aiEditing ? ai_editing_note().c_str()
-                                          : "Snapshot the scene and run the game (F5 toggles Play/Stop)");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(play_ != PlayState::Playing);
-    if (ImGui::Button(" Pause ")) pause();
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Pause the simulation (F6)");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(aiEditing);
-    if (ImGui::Button(" Step ")) step_once();
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("%s", aiEditing ? ai_editing_note().c_str()
-                                          : "Advance exactly one fixed frame (F10). While the game plays, F8 goes one "
-                                            "step back.");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(play_ == PlayState::Edit);
-    colored(ImVec4(0.62f, 0.22f, 0.20f, 1));
-    if (ImGui::Button(" Stop ")) stop();
-    ImGui::PopStyleColor(3);
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Stop and restore the scene as it was before Play");
-
-    const bool timebar = have && play_ != PlayState::Edit;
-    if (timebar) {
-        ImGui::SameLine();
-        draw_timebar();
-    }
-    ImGui::SameLine();
-    const float restFrom = ImGui::GetCursorPosX();
-    ImGui::TextDisabled("|");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(play_ != PlayState::Edit);
-    if (ImGui::Button("Save")) save_scene_now();
-    at_track("toolbar:save");
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Save the scene to %s (%s)", scenePath_.c_str(),
-                          menu::shortcut_label("Ctrl+S", menu::kApple).c_str());
-    ImGui::SameLine();
-    if (ImGui::Button("Reload")) {
-        if (has_unsaved_scene())
-            showReloadConfirm_ = true;
-        else
-            reload_scene_from_disk();
-    }
-    ImGui::SetItemTooltip("Reload the scene from disk");
-    ImGui::SameLine();
-    if (ImGui::Button("Validate")) {
-        validation_ = validate_project(projectDir_);
-        showValidation_ = true;
-        FA_INFO("editor", "validate: {} error(s), {} warning(s)", validation_.errors.size(),
-                validation_.warnings.size());
-    }
-    ImGui::SetItemTooltip("Run factoria validate on the whole project");
-    ImGui::SameLine();
-    if (ImGui::Button("Screenshot")) {
-        std::string path = ".factoria/screenshots/editor_" + std::to_string(engine_->frame_index()) + ".png";
-        std::string err;
-        if (engine_->screenshot(path, &err)) {
-            const std::string full = projectDir_ + "/" + path;
-            notify_action(
-                "Screenshot saved: " + path, std::string("Show in ") + file_manager_name(),
-                [this, full] {
-                    if (std::string why = reveal_in_file_manager(full); !why.empty()) notify(why, 1);
-                },
-                "toast:screenshot-reveal");
-        } else
-            notify("Screenshot failed: " + err, 2);
-    }
-    at_track("toolbar:screenshot");
-    ImGui::SetItemTooltip("Save the game view as PNG into .factoria/screenshots (a hidden folder:\nthe toast has a "
-                          "Show in %s button, and File > Open Screenshots Folder opens it)",
-                          file_manager_name());
-    ImGui::SameLine();
-    ImGui::TextDisabled("|");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(play_ != PlayState::Edit || undo_.empty());
-    if (ImGui::Button("Undo")) undo();
-    at_track("toolbar:undo");
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(play_ != PlayState::Edit || redo_.empty());
-    if (ImGui::Button("Redo")) redo();
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (!selected().is_null()) {  // the gizmo modes act on the selection: with nothing selected they are hidden
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
-        gizmo_toolbar_buttons();
-    }
-    ImGui::EndDisabled();
-    if (timebar) timebarRestW_ = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x - restFrom;
-
-    const char* label = play_ == PlayState::Edit ? "EDIT" : play_ == PlayState::Playing ? "PLAYING" : "PAUSED";
-    ImVec4 col = play_ == PlayState::Edit      ? ImVec4(0.6f, 0.65f, 0.75f, 1)
-                 : play_ == PlayState::Playing ? ImVec4(0.4f, 0.9f, 0.5f, 1)
-                                               : ImVec4(1, 0.8f, 0.3f, 1);
-    const float labelX = ImGui::GetWindowWidth() - ImGui::CalcTextSize(label).x - 20;
-    const float usedX = ImGui::GetCursorPosX();
-    if (usedX < labelX) {  // a narrow window: the Viewport title shows the mode too, so the label gives way
-        ImGui::SameLine(labelX);
-        ImGui::TextColored(col, "%s", label);
-    }
-    const char* hint = "F9 marks a problem";
-    const float hintX = labelX - ImGui::CalcTextSize(hint).x - 20;
-    if (play_ == PlayState::Playing && usedX < hintX) {  // the hint lives in the toolbar, never over the game picture
-        ImGui::SameLine(hintX);
-        ImGui::TextDisabled("%s", hint);
-        ImGui::SetItemTooltip("Pauses the game, takes a screenshot and asks for a one-line note.\nThe AI reads the "
-                              "notes of your last play session (AI panel: Attach last play session).");
-    }
-}
-
-void Editor::draw_status_bar() {
-    ImGuiViewport* vp = ImGui::GetMainViewport();
-    const float h = ImGui::GetFrameHeight() + 6;
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x, vp->WorkPos.y + vp->WorkSize.y - h));
-    ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x, h));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 4));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.17f, 0.36f, 0.62f, 1));
-    ImGui::Begin("##status", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
-    if (engine_) {
-        scriptErrors_ = int(engine_->scripts().errors().size());  // read where they are: no command, no timer
-        ImGui::Text("%s", projectName_.c_str());
-        ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
-        const std::string shown = command_scene_path();  // while the game runs, the scene it is in
-        const char* const mark = has_unsaved_scene() ? " *" : "";
-        if (shown == scenePath_)
-            ImGui::Text("%s%s", shown.c_str(), mark);
-        else
-            ImGui::Text("%s  (editing %s%s)", shown.c_str(), scenePath_.c_str(), mark);
-        ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
-        ImGui::Text("%.0f FPS", fps_);
-        ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
-        ImGui::Text("%zu entities", world().entity_count());
-        ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
-        char buf[64];
-        std::snprintf(buf, sizeof buf, "%d script error%s", scriptErrors_, scriptErrors_ == 1 ? "" : "s");
-        ImGui::PushStyleColor(ImGuiCol_Text, scriptErrors_ > 0 ? ImVec4(1, 0.75f, 0.7f, 1) : ImVec4(0.9f, 0.95f, 1, 1));
-        if (ImGui::Selectable(buf, false, 0, ImGui::CalcTextSize(buf))) {
-            consoleLevel_ = 4;
-            focus_window("Console");
-        }
-        ImGui::PopStyleColor();
-    } else {
-        ImGui::TextUnformatted("No project open");
-    }
-    ImGui::End();
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar(2);
 }
 
 }  // namespace fa::editor

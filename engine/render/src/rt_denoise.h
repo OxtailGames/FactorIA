@@ -246,6 +246,8 @@ public:
     DenoiseReset last_reset(std::uint64_t camKey, std::uint32_t signalId) const;
     bool last_used_history(std::uint64_t camKey, std::uint32_t signalId) const;
     bool shaders_made() const { return state_ != 0; }
+    // Signals denoised since the denoiser was made: a frame that raised it has a history that is still filling.
+    std::uint64_t passes() const { return passes_; }
     int pipeline_count() const { return int(pipelines_.size()); }
 
     // Destroys the shaders, the pipelines and the histories; call while the graphics context is open.
@@ -316,6 +318,7 @@ private:
     bool forceF16_ = false;
     std::uint64_t budgetOverride_ = 0;
     int resets_ = 0;
+    std::uint64_t passes_ = 0;
     std::map<std::uint64_t, std::shared_ptr<CamSlot>> cams_;
 
     std::uint64_t used_bytes(const GuideSlot* exceptGuide, const SignalSlot* exceptSignal) const;

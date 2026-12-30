@@ -1,0 +1,10 @@
+{
+  "editor": {
+    "settings_assets": {
+      "say": {
+        "onlyYouCanSaveThe": "Only you can save the spending limits.",
+        "theAssetSettingsOfThis": "The asset settings of this project are back to your defaults."
+      }
+    }
+  }
+}

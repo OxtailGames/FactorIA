@@ -1,1870 +1,1445 @@
-// Timeline panel (View > Timeline): the *.timeline.json of the selected entity's Timeline component, or of a file opened by hand, as a
-// ruler with a playhead and one row per track: the keys of a property track, the items of a card, fade, sound, music, event, command or
-// animation track. Select, drag, add and delete here; the inspector below edits the fields of the selected key or item; Check runs
-// timeline.check and lists what is wrong. Nothing here writes the file itself: every edit is a timeline.* command run by
-// Editor::timeline_edit (the path the Console and the AI use), whose `undo` is a step of the editor's stack ({"$timeline": ...}).
-//
-// A timeline file is not part of the scene. Scrubbing and playing the preview sample the document (sample_timeline) and write the
-// values into the entities' fields without marking the scene changed and without an undo step; the rest values are kept here and
-// timeline_unpose() gives them back before a save, a scene edit, Play or when the panel closes. Cards and fades are drawn over the
-// viewport (timeline_draw_overlay). Nothing runs in the engine: the preview advances the playhead itself.
+#include "timeline_panel.h"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <cstdio>
 #include <format>
-#include <optional>
+#include <numeric>
 
 #include "anim_model.h"
-#include "editor_internal.h"
-#include "fa/audio/audio.h"
-#include "fa/core/fs.h"
-#include "fa/core/strings.h"
-#include "fa/scene/components.h"
-#include "imgui_internal.h"
-#include "imgui_stdlib.h"
+#include "fa/toolui/theme.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/fields.h"
+#include "fa/toolui/widgets/layout.h"
+#include "fa/toolui/widgets/pickers.h"
+#include "fa/toolui/widgets/tabs.h"
+#include "fa/toolui/widgets/timeline.h"
 
 namespace fa::editor {
 
+using toolui::literal_text;
+using toolui::operator""_k;
+using toolui::Text;
+
 namespace {
 
-constexpr float kLeft = 190.0f;  // width of the track names
-constexpr float kRow = 24.0f;
-constexpr float kRuler = 24.0f;
-constexpr float kPick = 7.0f;      // pixels around a key that still hit it
-constexpr float kEdge = 6.0f;      // pixels at the right end of an item that resize it
-constexpr float kBottom = 170.0f;  // height of the Inspector / Check strip
-
-const ImU32 kKeyColor = IM_COL32(215, 215, 220, 255);
-const ImU32 kSelected = IM_COL32(255, 190, 60, 255);
-
-long long tick_of(double t) { return std::llround(t * 1e4); }  // 0.1 ms, what the commands treat as the same time
-double round_t(double t) { return clip_round_time(t); }
-
-std::string normal_path(std::string p) {
-    std::replace(p.begin(), p.end(), '\\', '/');
-    while (p.rfind("./", 0) == 0) p.erase(0, 2);
-    return p;
-}
+constexpr float kNames = 200.0f;         // the column of track names, logical units
+constexpr float kSideWidth = 320.0f;     // the inspector beside the tracks, in a wide panel
+constexpr float kStacked = 620.0f;       // narrower than this the inspector goes under the tracks
+constexpr float kStackedLeast = 200.0f;  // the two, one over the other, at least; a shorter panel scrolls
+constexpr float kStackedSide = 100.0f;   // what the tracks leave the inspector when the two are short
+constexpr float kLabel = 92.0f;          // the column of labels of the inspector and of the forms
 
 const char* const kKinds[] = {"property", "animation", "card", "fade", "sound", "music", "event", "command"};
 
-bool has_items(TimelineTrackKind k) { return k != TimelineTrackKind::Property; }
-bool has_length(TimelineTrackKind k) {
-    return k == TimelineTrackKind::Card || k == TimelineTrackKind::Fade || k == TimelineTrackKind::Music;
+toolui::Layout wrapping_row() {
+    toolui::Layout layout;
+    layout.direction = toolui::Direction::Row;
+    layout.wrap = true;
+    layout.align = toolui::Align::Center;
+    layout.gap = toolui::Space::X6;
+    layout.shrink = 0.0f;
+    return layout;
 }
 
-ImU32 kind_color(TimelineTrackKind k, int alpha = 255) {
-    switch (k) {
-        case TimelineTrackKind::Property: return IM_COL32(120, 190, 255, alpha);
-        case TimelineTrackKind::Animation: return IM_COL32(150, 220, 150, alpha);
-        case TimelineTrackKind::Card: return IM_COL32(240, 200, 110, alpha);
-        case TimelineTrackKind::Fade: return IM_COL32(170, 170, 190, alpha);
-        case TimelineTrackKind::Sound: return IM_COL32(230, 130, 130, alpha);
-        case TimelineTrackKind::Music: return IM_COL32(200, 130, 230, alpha);
-        case TimelineTrackKind::Event: return IM_COL32(120, 220, 210, alpha);
-        case TimelineTrackKind::Command: return IM_COL32(230, 160, 100, alpha);
-    }
-    return IM_COL32(200, 200, 200, alpha);
+toolui::Layout line() {
+    toolui::Layout layout;
+    layout.direction = toolui::Direction::Row;
+    layout.align = toolui::Align::Center;
+    layout.gap = toolui::Space::X6;
+    layout.shrink = 0.0f;
+    return layout;
 }
 
-double item_end(const TimelineTrack& tr, const TimelineItem& it, double docDuration) {
-    if (!has_length(tr.kind)) return it.at;
-    if (it.duration <= 0.0) return docDuration;  // a music item without a length plays until the timeline ends
-    return it.at + it.duration;
+toolui::Layout filling() {
+    toolui::Layout layout;
+    layout.grow = 1.0f;
+    layout.minWidth = layout.minHeight = 0.0f;
+    return layout;
 }
 
-std::string item_label(const TimelineTrack& tr, const TimelineItem& it) {
-    switch (tr.kind) {
-        case TimelineTrackKind::Card: return it.text;
-        case TimelineTrackKind::Fade: return std::format("{:g} -> {:g}", double(it.from), double(it.to));
-        case TimelineTrackKind::Sound:
-        case TimelineTrackKind::Music: return it.file;
-        case TimelineTrackKind::Event: return it.name;
-        case TimelineTrackKind::Command: return it.command;
-        case TimelineTrackKind::Animation: return it.clip;
-        default: return {};
-    }
+void note(toolui::Ui& ui, std::string_view key, const Text& text, bool bad = false, bool wrap = true) {
+    toolui::NodeDesc desc;
+    desc.kind = "label";
+    desc.role = toolui::Role::Text;
+    desc.text = text;
+    desc.look.tabular = true;
+    desc.look.wrap = wrap;
+    desc.decor.ink = bad ? toolui::ColorRole::Danger : toolui::ColorRole::TextDim;
+    desc.layout.shrink = wrap ? 0.0f : 1.0f;
+    ui.leaf(key, desc);
 }
 
-ImU32 to_u32(const Color& c, float alphaScale = 1.0f) {
-    return ImGui::ColorConvertFloat4ToU32(ImVec4(std::clamp(c.r, 0.0f, 1.0f), std::clamp(c.g, 0.0f, 1.0f),
-                                                 std::clamp(c.b, 0.0f, 1.0f),
-                                                 std::clamp(c.a * alphaScale, 0.0f, 1.0f)));
+// A row "label: control": `control` declares what stands at the right of the label.
+template <class Control>
+void field_row(toolui::Ui& ui, std::string_view key, const Text& label, Control&& control) {
+    ui.row(key, line());
+    toolui::NodeDesc desc;
+    desc.kind = "label";
+    desc.role = toolui::Role::Text;
+    desc.text = label;
+    desc.decor.ink = toolui::ColorRole::TextDim;
+    desc.layout.width = kLabel;
+    desc.layout.shrink = 0.0f;
+    ui.leaf("label", desc);
+    control();
+    ui.close();
 }
 
-// The channel a spelled field names ("rotation.z" -> "rotation", 2), -1 when it names the whole field.
-std::pair<std::string, int> split_field(const std::string& spelled) {
-    const std::size_t dot = spelled.find('.');
-    if (dot == std::string::npos) return {spelled, -1};
-    const std::string c = spelled.substr(dot + 1);
-    int ch = -1;
-    if (c == "x" || c == "r") ch = 0;
-    if (c == "y" || c == "g") ch = 1;
-    if (c == "z" || c == "b") ch = 2;
-    if (c == "w" || c == "a") ch = 3;
-    return {spelled.substr(0, dot), ch};
-}
-
-// The field as the entity has it now, in the form a key's `value` takes (a number for one channel).
-std::optional<Json> live_value(World& w, Entity e, const std::string& component, const std::string& spelled) {
-    const TypeInfo* type = TypeRegistry::global().find(component);
-    if (!type || e.is_null() || !w.alive(e)) return std::nullopt;
-    const auto [name, channel] = split_field(spelled);
-    const FieldInfo* f = type->field(name);
-    void* obj = w.get(e, *type);
-    if (!f || !obj) return std::nullopt;
-    if (channel >= 0) return Json(double(static_cast<float*>(f->ptr(obj))[channel]));
-    return field_to_json(*f, obj);
-}
-
-// Puts back the rest values the pose replaced (the entities that are gone are skipped).
-void restore_rest(World& w, const std::vector<TimelineUi::Saved>& saved) {
-    for (const TimelineUi::Saved& sv : saved) {
-        const Entity e = w.find_by_id(sv.entityId);
-        if (e.is_null() || !w.alive(e)) continue;
-        void* obj = w.get(e, *sv.type);
-        if (!obj) continue;
-        if (sv.stepped) {
-            (void)field_from_json(*sv.info, obj, sv.restJson);
-        } else {
-            float* p = static_cast<float*>(sv.info->ptr(obj));
-            if (sv.channel >= 0)
-                p[sv.channel] = sv.rest[0];
-            else
-                for (int k = 0; k < sv.channels; ++k) p[k] = sv.rest[std::size_t(k)];
-        }
-    }
-}
-
-struct Hit {
-    enum Kind { Key, Item, ItemEnd } kind = Key;
-    int track = 0;
-    long long tick = 0;
-    int item = 0;
-    ImVec2 a, b;  // Key: a is the centre; Item: the rectangle
+struct NumberSpec {
+    double min = -1e9, max = 1e9;
+    int decimals = -1;
+    std::string unit;
+    bool enabled = true;
+    float width = 0.0f;  // 0: what is left of the row
 };
 
-// ---- the inspector's field widgets: a value lives in the box until it loses the focus, then it is ONE edit
-std::string field_id(const TimelineUi& u, const char* name) {
-    return std::format("{}@{}:{}:{}", name, u.path, u.track, u.item);
-}
-
-void label_column(const char* text) {
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(text);
-    ImGui::SameLine(110.0f);
-}
-
-std::optional<double> field_number(TimelineUi& u, const char* name, const char* label, double value, float speed,
-                                   double lo, double hi, const char* fmt) {
-    const std::string id = field_id(u, name);
-    label_column(label);
-    float f = u.editId == id ? u.editF[0] : float(value);
-    ImGui::SetNextItemWidth(120);
-    const float flo = float(lo), fhi = float(hi);
-    if (ImGui::DragFloat(("##" + id).c_str(), &f, speed, flo, fhi, fmt)) {
-        u.editId = id;
-        u.editF[0] = f;
-    }
-    if (ImGui::IsItemDeactivatedAfterEdit() && u.editId == id) {
-        u.editId.clear();
-        return round_t(double(std::clamp(f, flo, fhi)));
-    }
+// A number that is one edit when it is let go or typed: the value then, else nothing.
+std::optional<double> number_edit(toolui::Ui& ui, std::string_view key, const Text& name, double value,
+                                  const NumberSpec& spec) {
+    toolui::NumberFieldProps props;
+    props.name = name;
+    props.value = value;
+    props.min = spec.min;
+    props.max = spec.max;
+    props.decimals = spec.decimals;
+    props.unit = spec.unit;
+    props.enabled = spec.enabled;
+    if (spec.width > 0.0f)
+        props.layout.width = spec.width;
+    else
+        props.layout.grow = 1.0f;
+    props.layout.minWidth = 0.0f;
+    const toolui::NumberFieldResult r = toolui::number_field(ui, key, props);
+    if (r.committed) return clip_round_time(r.value);
     return std::nullopt;
 }
 
-std::optional<std::string> field_text(TimelineUi& u, const char* name, const char* label, const std::string& value) {
-    const std::string id = field_id(u, name);
-    label_column(label);
-    if (u.editId != id) u.editText = value;
-    ImGui::SetNextItemWidth(260);
-    if (ImGui::InputText(("##" + id).c_str(), &u.editText)) u.editId = id;
-    if (ImGui::IsItemDeactivatedAfterEdit() && u.editId == id) {
-        u.editId.clear();
-        return u.editText;
-    }
+// The same for a text.
+std::optional<std::string> text_edit(toolui::Ui& ui, std::string_view key, const Text& name, const std::string& value,
+                                     bool enabled, const Text& placeholder = {}) {
+    toolui::TextFieldProps props;
+    props.name = name;
+    props.value = value;
+    props.placeholder = placeholder;
+    props.enabled = enabled;
+    props.layout.grow = 1.0f;
+    props.layout.minWidth = 0.0f;
+    const toolui::TextFieldResult r = toolui::text_field(ui, key, props);
+    if (r.committed && r.value != value) return r.value;
     return std::nullopt;
 }
 
-std::optional<bool> field_bool(TimelineUi& u, const char* name, const char* label, bool value) {
-    const std::string id = field_id(u, name);
-    label_column(label);
-    bool b = value;
-    if (ImGui::Checkbox(("##" + id).c_str(), &b)) return b;
-    return std::nullopt;
+std::optional<Json> color_edit(toolui::Ui& ui, std::string_view key, const Text& name, const Color& value,
+                               bool enabled) {
+    toolui::ColorFieldProps props;
+    props.name = name;
+    props.value = value;
+    props.enabled = enabled;
+    props.layout.grow = 1.0f;
+    const toolui::ColorFieldResult r = toolui::color_field(ui, key, props);
+    if (!r.committed) return std::nullopt;
+    auto unit = [](float v) { return std::round(double(std::clamp(v, 0.0f, 1.0f)) * 1000.0) / 1000.0; };
+    return Json::array({unit(r.value.r), unit(r.value.g), unit(r.value.b), unit(r.value.a)});
 }
 
-std::optional<Json> field_color(TimelineUi& u, const char* name, const char* label, const Color& value) {
-    const std::string id = field_id(u, name);
-    label_column(label);
-    float c[4] = {value.r, value.g, value.b, value.a};
-    if (u.editId == id)
-        for (int k = 0; k < 4; ++k) c[k] = u.editF[std::size_t(k)];
-    ImGui::SetNextItemWidth(220);
-    if (ImGui::ColorEdit4(("##" + id).c_str(), c)) {
-        u.editId = id;
-        for (int k = 0; k < 4; ++k) u.editF[std::size_t(k)] = c[k];
-    }
-    if (ImGui::IsItemDeactivatedAfterEdit() && u.editId == id) {
-        u.editId.clear();
-        auto r = [](float v) { return std::round(double(std::clamp(v, 0.0f, 1.0f)) * 1000.0) / 1000.0; };
-        return Json::array({r(c[0]), r(c[1]), r(c[2]), r(c[3])});
-    }
-    return std::nullopt;
+toolui::DropOption option(const std::string& key, const Text& name) {
+    toolui::DropOption o;
+    o.key = key;
+    o.name = name;
+    return o;
 }
 
-std::optional<Json> field_position(TimelineUi& u, const char* name, const char* label, Vec2 value) {
-    const std::string id = field_id(u, name);
-    label_column(label);
-    float v[2] = {value.x, value.y};
-    if (u.editId == id) {
-        v[0] = u.editF[0];
-        v[1] = u.editF[1];
+Text kind_text(TimelineTrackKind kind) {
+    switch (kind) {
+        case TimelineTrackKind::Property: return "editor.timeline.kindProperty"_k;
+        case TimelineTrackKind::Animation: return "editor.timeline.kindAnimation"_k;
+        case TimelineTrackKind::Card: return "editor.timeline.kindCard"_k;
+        case TimelineTrackKind::Fade: return "editor.timeline.kindFade"_k;
+        case TimelineTrackKind::Sound: return "editor.timeline.kindSound"_k;
+        case TimelineTrackKind::Music: return "editor.timeline.kindMusic"_k;
+        case TimelineTrackKind::Event: return "editor.timeline.kindEvent"_k;
+        case TimelineTrackKind::Command: return "editor.timeline.kindCommand"_k;
     }
-    ImGui::SetNextItemWidth(200);
-    if (ImGui::DragFloat2(("##" + id).c_str(), v, 0.005f, 0.0f, 1.0f, "%.3f")) {
-        u.editId = id;
-        u.editF[0] = v[0];
-        u.editF[1] = v[1];
-    }
-    if (ImGui::IsItemDeactivatedAfterEdit() && u.editId == id) {
-        u.editId.clear();
-        auto r = [](float x) { return std::round(double(std::clamp(x, 0.0f, 1.0f)) * 1000.0) / 1000.0; };
-        return Json::array({r(v[0]), r(v[1])});
-    }
-    return std::nullopt;
+    return "editor.timeline.kindProperty"_k;
 }
 
-// A JSON value the inspector shows as text (event data, command arguments).
-std::optional<Json> field_json(TimelineUi& u, const char* name, const char* label, const Json& value,
-                               std::string& problem) {
-    const std::string id = field_id(u, name);
-    label_column(label);
-    if (u.editId != id) u.editText = value.is_null() ? std::string("{}") : value.dump();
-    ImGui::SetNextItemWidth(260);
-    if (ImGui::InputText(("##" + id).c_str(), &u.editText)) u.editId = id;
-    if (ImGui::IsItemDeactivatedAfterEdit() && u.editId == id) {
-        u.editId.clear();
-        auto parsed = parse_json(u.editText, name);
-        if (!parsed.ok()) {
-            problem = std::string(name) + " is not valid JSON: " + parsed.error().to_string();
-            return std::nullopt;
-        }
-        return *parsed;
+// "t12" -> 12, anything else -> -1 (a group row).
+int track_of_row(std::string_view row) {
+    if (row.size() < 2 || row[0] != 't') return -1;
+    int at = 0;
+    for (std::size_t i = 1; i < row.size(); ++i) {
+        if (row[i] < '0' || row[i] > '9' || at > 100000) return -1;
+        at = at * 10 + (row[i] - '0');
     }
-    return std::nullopt;
+    return at;
 }
 
 }  // namespace
 
-// ------------------------------------------------------------------------------------------------------- which file --
-bool Editor::open_timeline_document(const std::string& rel) {
-    if (!engine_) return false;
-    timeline_switch(rel, true);
-    timeline_reload();
-    showTimeline_ = true;
-    focus_window("Timeline");
-    if (!timeline_.doc) notify("Cannot open " + rel + " in the Timeline panel: " + timeline_.error, 2);
-    return timeline_.doc != nullptr;
+// ----------------------------------------------------------------------------------------------------------------- curves
+
+bool CutsceneCurves::show(std::shared_ptr<const TimelineDoc> doc, int index) {
+    const bool other = index != index_;
+    if (doc == doc_ && !other) return false;
+    doc_ = std::move(doc);
+    index_ = index;
+    track_ = nullptr;
+    if (doc_ && index >= 0 && std::size_t(index) < doc_->tracks.size() &&
+        doc_->tracks[std::size_t(index)].kind == TimelineTrackKind::Property)
+        track_ = &doc_->tracks[std::size_t(index)].property;
+    editing_ = false;
+    working_ = track_ ? *track_ : ClipTrack{};
+    sort();
+    ++revision_;
+    ++keysRevision_;
+    return other;
 }
 
-void Editor::timeline_switch(const std::string& rel, bool pinned) {
-    TimelineUi& u = timeline_;
-    timeline_unpose();
-    timeline_stop_audio();
-    u.path = normal_path(rel);
-    u.pinned = pinned;
-    u.doc.reset();
-    u.raw = Json();
-    u.reload = true;
-    u.error.clear();
-    u.playhead = 0.0;
-    u.playing = false;
-    u.preview = false;
-    u.dirtyPose = false;
-    u.track = u.item = -1;
-    u.keys.clear();
-    u.drag = TimelineUi::Drag::None;
-    u.fitNext = true;
-    u.issues.clear();
-    u.checked = false;
-    u.checkNote.clear();
-    u.editId.clear();
+void CutsceneCurves::sort() {
+    order_.resize(working_.keys.size());
+    std::iota(order_.begin(), order_.end(), std::size_t{0});
+    std::stable_sort(order_.begin(), order_.end(),
+                     [this](std::size_t a, std::size_t b) { return working_.keys[a].t < working_.keys[b].t; });
 }
 
-// The file follows the selection: choosing an entity that has a Timeline (or a child of one) shows its file, unless a file was
-// opened by hand and the selection did not change since.
-void Editor::timeline_refresh_file() {
-    TimelineUi& u = timeline_;
-    if (!engine_) return;
-    const std::string sel = selected_id();
-    if (sel == u.seenSelection) return;
-    u.seenSelection = sel;
-    u.dirtyPose = u.preview;  // the tracks of "" follow the selection: pose the entity that is selected now
-    World& w = world();
-    for (Entity e = selected(); !e.is_null() && w.alive(e); e = w.parent(e)) {
-        const Timeline* t = static_cast<const World&>(w).get<Timeline>(e);
-        if (!t || t->path.empty()) continue;
-        if (normal_path(t->path) != u.path) timeline_switch(t->path, false);
+std::size_t CutsceneCurves::curve_count() const {
+    return editable() ? std::size_t(std::clamp(track_->channels, 1, 4)) : 0;
+}
+
+toolui::CurveInfo CutsceneCurves::curve(std::size_t i) const {
+    toolui::CurveInfo info;
+    info.key = "c" + std::to_string(i);
+    info.name = working_.spelled;
+    if (curve_count() > 1) info.name += std::string(".") + "xyzw"[std::min<std::size_t>(i, 3)];
+    info.palette = int(std::min<std::size_t>(i, 6));
+    info.modes = toolui::curve_mode_bit(toolui::CurveMode::Linear) | toolui::curve_mode_bit(toolui::CurveMode::Step) |
+                 toolui::curve_mode_bit(toolui::CurveMode::Free) | toolui::curve_mode_bit(toolui::CurveMode::Broken);
+    return info;
+}
+
+toolui::CurveKeyPoint CutsceneCurves::key(std::size_t i, std::size_t k) const {
+    toolui::CurveKeyPoint point;
+    if (i > 3 || k >= order_.size()) return point;
+    const ClipKey& c = working_.keys[order_[k]];
+    point.id = std::uint32_t(order_[k]) + 1u;
+    point.t = double(c.t);
+    point.value = double(c.value[i]);
+    point.in = double(c.inTan[i]);
+    point.out = double(c.outTan[i]);
+    point.handles = toolui::CurveHandles::Broken;
+    switch (c.interp) {
+        case ClipInterp::Step: point.segment = toolui::CurveSegment::Step; break;
+        case ClipInterp::Bezier: point.segment = toolui::CurveSegment::Bezier; break;
+        case ClipInterp::Ease: point.segment = toolui::CurveSegment::Ease; break;
+        default: point.segment = toolui::CurveSegment::Linear; break;
+    }
+    return point;
+}
+
+void CutsceneCurves::sample(std::size_t i, std::span<const double> times, std::span<double> values) const {
+    for (std::size_t n = 0; n < times.size() && n < values.size(); ++n) {
+        std::array<float, 4> out{};
+        const Json* raw = nullptr;
+        if (i < 4 && !working_.keys.empty()) sample_clip_track(working_, float(times[n]), out, &raw);
+        values[n] = i < 4 ? double(out[i]) : 0.0;
+    }
+}
+
+void CutsceneCurves::apply(const toolui::CurveEdit& edit) {
+    if (!editable()) return;
+    editing_ = true;
+    const double end = doc_->duration;
+    for (const toolui::CurveKeyState& s : edit.keys) {
+        if (s.key.id == 0 || s.key.id > working_.keys.size() || s.curve > 3) continue;
+        ClipKey& k = working_.keys[s.key.id - 1];
+        k.t = float(std::clamp(s.key.t, 0.0, end));
+        k.value[s.curve] = float(s.key.value);
+        const ClipInterp was = k.interp;
+        switch (s.key.segment) {
+            case toolui::CurveSegment::Step: k.interp = ClipInterp::Step; break;
+            case toolui::CurveSegment::Bezier:
+            case toolui::CurveSegment::Smooth: k.interp = ClipInterp::Bezier; break;
+            case toolui::CurveSegment::Ease: break;  // the widget leaves it as it is
+            default: k.interp = ClipInterp::Linear; break;
+        }
+        if (k.interp != ClipInterp::Ease) k.ease = -1;
+        if (k.interp == ClipInterp::Bezier) {
+            k.inTan[s.curve] = float(s.key.in);
+            k.outTan[s.curve] = float(s.key.out);
+        } else if (was == ClipInterp::Bezier) {
+            k.inTan = {};
+            k.outTan = {};
+        }
+    }
+    sort();
+    ++keysRevision_;
+}
+
+void CutsceneCurves::give_up() {
+    editing_ = false;
+    working_ = track_ ? *track_ : ClipTrack{};
+    sort();
+    ++keysRevision_;
+}
+
+Json CutsceneCurves::json_of(const std::vector<ClipKey>& keys) const {
+    Json out = Json::array();
+    for (const ClipKey& k : keys) out.push_back(key_json(working_, k, double(k.t)));
+    return out;
+}
+
+Json CutsceneCurves::take() {
+    editing_ = false;
+    std::vector<ClipKey> keys;
+    keys.reserve(order_.size());
+    for (const std::size_t i : order_) keys.push_back(working_.keys[i]);
+    return json_of(keys);
+}
+
+Json CutsceneCurves::with_key(const toolui::CurveAdd& add) const {
+    if (!editable() || add.curve > 3 || working_.keys.empty()) return Json::array();
+    ClipKey fresh;
+    const Json* raw = nullptr;
+    sample_clip_track(working_, float(add.key.t), fresh.value, &raw);
+    fresh.t = float(std::clamp(add.key.t, 0.0, doc_->duration));
+    fresh.value[add.curve] = float(add.key.value);
+    std::vector<ClipKey> keys;
+    for (const std::size_t i : order_) {
+        const ClipKey& k = working_.keys[i];
+        if (std::fabs(double(k.t) - double(fresh.t)) < 1e-4) continue;  // the new one takes its place
+        if (k.t < fresh.t && k.interp != ClipInterp::Bezier) {
+            fresh.interp = k.interp;
+            fresh.ease = k.ease;
+        }
+        keys.push_back(k);
+    }
+    keys.push_back(fresh);
+    std::stable_sort(keys.begin(), keys.end(), [](const ClipKey& a, const ClipKey& b) { return a.t < b.t; });
+    return json_of(keys);
+}
+
+Json CutsceneCurves::without(const std::vector<toolui::CurveRemove>& ids) const {
+    std::vector<ClipKey> keys;
+    for (const std::size_t i : order_) {
+        const bool gone = std::any_of(ids.begin(), ids.end(),
+                                      [i](const toolui::CurveRemove& r) { return std::size_t(r.id) == i + 1; });
+        if (!gone) keys.push_back(working_.keys[i]);
+    }
+    return json_of(keys);
+}
+
+// ------------------------------------------------------------------------------------------------------------------ panel
+
+TimelinePanel::TimelinePanel() = default;
+TimelinePanel::~TimelinePanel() = default;
+
+void TimelinePanel::opened() {
+    view_ = {};
+    curveView_ = {};
+    curveSelection_.clear();
+    markerSelection_.clear();
+    issueSelection_.clear();
+    curveOf_.clear();
+    form_ = Form::None;
+    menu_.clear();
+}
+
+std::string TimelinePanel::once(const char* key) { return std::string(key) + ":" + std::to_string(++presses_); }
+
+bool TimelinePanel::run(const CutsceneHost& host, const std::string& key, const std::vector<ModelCall>& calls) {
+    if (calls.empty() || !host.edit) return false;
+    host.model->error.clear();
+    return host.edit(key, calls);
+}
+
+std::optional<Vec2> TimelinePanel::time_px(const toolui::Ui& ui, double seconds, int row) const {
+    const Rect r = ui.last_rect(tracksId_);
+    if (r.w <= 0.0f || r.h <= 0.0f) return std::nullopt;
+    const double scale = double(ui.scale());
+    const double x = double(r.x) + (seconds - view_.x) * view_.zoomX * scale;
+    const double y = row < 0 ? double(r.y) + double(toolui::kTimelineRuler) * 0.5 * scale
+                             : double(r.y) + ((double(row) + 0.5) * toolui::kTimelineRow - view_.y) * scale;
+    return Vec2{float(x), float(y)};
+}
+
+void TimelinePanel::declare(toolui::Ui& ui, const CutsceneHost& host) {
+    nodes_.clear();
+    lists_.clear();
+    later_ = nullptr;
+    rootId_ = ui.child_id("timeline");
+    const Rect last = ui.last_rect(rootId_);
+    toolui::NodeDesc root;
+    root.kind = "timelinePanel";
+    root.role = toolui::Role::Group;
+    root.name = "editor.panel.timeline"_k;
+    root.layout = filling();
+    root.layout.gap = toolui::Space::X4;
+    root.layout.padding(toolui::Space::X6);
+    root.input.shortcutScope = true;
+    root.input.keepsKeyboard = true;  // it takes none itself: a press on a button leaves the keys on the tracks
+    if (wantsFocus_ && !tracksId_.empty() && ui.find(tracksId_)) {
+        ui.set_focus(tracksId_);
+        wantsFocus_ = false;
+    }
+    ui.open("timeline", root);
+    const std::string& focus = ui.focus();
+    focused_ = focus == rootId_ ||
+               (focus.size() > rootId_.size() && focus.starts_with(rootId_) && focus[rootId_.size()] == '/');
+
+    CutsceneModel* m = host.model;
+    if (!host.hasProject || !m) {
+        note(ui, "no-project", "editor.timeline.noProject"_k);
+        ui.close();
         return;
     }
-}
+    // A short panel scrolls as a whole: a toolbar that wraps onto more lines never takes what is below it.
+    toolui::ScrollAreaProps page;
+    page.name = "editor.panel.timeline"_k;
+    page.layout = filling();
+    toolui::scroll_area_begin(ui, "page", page);
+    declare_toolbar(ui, host);
+    declare_form(ui, host);
+    if (!host.canEdit) note(ui, "running", "editor.timeline.gameRuns"_k);
+    if (!m->error.empty()) note(ui, "error", literal_text(m->error), true);
+    if (!host.audioNote.empty()) note(ui, "audio", literal_text(host.audioNote));
 
-void Editor::timeline_reload() {
-    TimelineUi& u = timeline_;
-    u.reload = false;
-    u.checkedAt = time_;
-    if (u.path.empty()) {
-        u.doc.reset();
-        return;
-    }
-    auto loaded = load_timeline(u.path);
-    if (!loaded.ok()) {
-        u.doc.reset();
-        u.raw = Json();
-        u.error = loaded.error().to_string();
-        return;
-    }
-    if (u.doc != *loaded || u.raw.is_null()) {  // the file is read again only when the document changed
-        if (u.doc && u.posed) u.dirtyPose = true;
-        u.doc = *loaded;
-        u.raw = Json();
-        if (auto text = fs::read_text(u.path); text.ok())
-            if (auto parsed = parse_json(*text, u.path); parsed.ok()) u.raw = *parsed;
-    }
-    u.error.clear();
-    if (u.track >= int(u.doc->tracks.size())) u.track = -1;
-    if (u.track < 0) {
-        u.keys.clear();
-        u.item = -1;
-    } else if (u.item >= 0 && u.item >= int(u.doc->tracks[std::size_t(u.track)].items.size())) {
-        u.item = -1;
-    }
-    u.playhead = std::clamp(u.playhead, 0.0, u.doc->duration);
-}
-
-Entity Editor::timeline_root() {
-    if (!engine_) return kNullEntity;
-    World& w = world();
-    const std::string want = normal_path(timeline_.path);
-    auto plays = [&](Entity e) {
-        const Timeline* t = static_cast<const World&>(w).get<Timeline>(e);
-        return t && normal_path(t->path) == want;
-    };
-    for (Entity e = selected(); !e.is_null() && w.alive(e); e = w.parent(e))
-        if (plays(e)) return e;
-    if (const TypeInfo* tt = TypeRegistry::global().find("Timeline"))
-        for (Entity e : w.entities_with(tt))
-            if (plays(e)) return e;
-    const Entity sel = selected();  // no entity plays this file: "" tracks are read from the selected entity
-    return !sel.is_null() && w.alive(sel) ? sel : kNullEntity;
-}
-
-// ----------------------------------------------------------------------------------------------------------- edits --
-bool Editor::timeline_edit(const std::string& key, const std::vector<ModelCall>& calls, std::string* error) {
-    TimelineUi& u = timeline_;
-    auto fail = [&](const std::string& message) {
-        u.error = message;
-        if (error) *error = message;
-        return false;
-    };
-    if (!engine_) return fail("No project is open.");
-    if (play_ != PlayState::Edit) return fail("Stop the game to edit timelines.");
-    Json undoArgs;
-    std::string problem;
-    for (const ModelCall& call : calls) {
-        const CommandResult r = engine_->commands().call(call.first, call.second);
-        if (!r.ok) {
-            problem = call.first + ": " + command_error_text(r.error);
-            break;
-        }
-        u.lastResult = r.result;
-        if (undoArgs.is_null() && r.result.is_object() && r.result.contains("undo") &&
-            r.result["undo"].contains("args"))
-            undoArgs =
-                r.result["undo"]["args"];  // the first call's undo holds the file as it was before the whole edit
-    }
-    if (!undoArgs.is_null()) {
-        const bool coalesce = edit_coalesces(key, lastEditKey_, time_, lastEditTime_) && !undo_.empty() &&
-                              undo_.back().is_special("$timeline");
-        if (!coalesce) {
-            undo_.push_back(Json::object({{"$timeline", undoArgs}}));
-            redo_.clear();
-        }
-        lastEditKey_ = key;
-        lastEditTime_ = time_;
-        lastEditKind_ =
-            UndoEntry::Kind::Special;  // a timeline entry: neither a snapshot nor a command edit merges into it
-        u.dirtyPose = u.posed;
-        timeline_reload();
-    }
-    if (!problem.empty()) return fail(problem);
-    u.error.clear();
-    return true;
-}
-
-void Editor::timeline_apply_undo(const Json& entry, bool forward) {
-    const Json& args = entry["$timeline"];
-    const CommandResult r = engine_->commands().call("timeline.restore", args);
-    if (!r.ok) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") +
-                   " the timeline edit: " + command_error_text(r.error),
-               2);
-        return;
-    }
-    if (r.result.is_object() && r.result.contains("undo") && r.result["undo"].contains("args")) {
-        auto& other = forward ? undo_ : redo_;
-        other.push_back(Json::object({{"$timeline", r.result["undo"]["args"]}}));
-    }
-    const std::string path = args.value("path", std::string());
-    if (!path.empty() && normal_path(path) != timeline_.path)
-        timeline_switch(path, true);  // show the file the step changed
-    timeline_.dirtyPose = timeline_.posed;
-    timeline_reload();
-    project_files_changed();
-}
-
-// ----------------------------------------------------------------------------------------------------------- posing --
-void Editor::timeline_set_playhead(double t) {
-    TimelineUi& u = timeline_;
-    const double hi = u.doc ? u.doc->duration : 0.0;
-    t = std::clamp(round_t(t), 0.0, hi);
-    u.preview = true;
-    if (t == u.playhead && u.posed && !u.dirtyPose) return;
-    if (t != u.playhead && u.audio.running)
-        timeline_stop_audio();  // a jump is silent; a Play going on restarts the music at the new time
-    u.playhead = t;
-    u.dirtyPose = true;
-}
-
-void Editor::timeline_pose() {
-    TimelineUi& u = timeline_;
-    u.dirtyPose = false;
-    if (!engine_ || play_ != PlayState::Edit || !u.doc) return;
-    World& w = world();
-    if (u.posed && u.posedGeneration != w.scene_generation()) {  // the world was replaced: what was saved is not in it
-        u.saved.clear();
-        u.posed = false;
-    }
-    restore_rest(w, u.saved);  // a track that stopped driving a field leaves it at rest
-    const Entity root = timeline_root();
-    const TimelineSample sample = sample_timeline(*u.doc, u.playhead);
-    u.posedFields = 0;
-    for (const TimelinePropertyValue& pv : sample.properties) {
-        if (pv.track < 0 || std::size_t(pv.track) >= u.doc->tracks.size()) continue;
-        const TimelineTrack& tr = u.doc->tracks[std::size_t(pv.track)];
-        const ClipTrack& ct = tr.property;
-        if (!ct.type || !ct.info) continue;
-        const Result<Entity> ent = resolve_timeline_entity(w, root, tr.entity);
-        if (!ent.ok()) continue;
-        void* obj = w.get(*ent, *ct.type);
-        if (!obj) continue;
-        const std::string id = w.id_of(*ent);
-        bool known = false;
-        for (const TimelineUi::Saved& sv : u.saved)
-            if (sv.entityId == id && sv.component == ct.component && sv.spelled == ct.spelled) known = true;
-        if (!known) {
-            TimelineUi::Saved sv;
-            sv.entityId = id;
-            sv.component = ct.component;
-            sv.spelled = ct.spelled;
-            sv.type = ct.type;
-            sv.info = ct.info;
-            sv.stepped = ct.stepped;
-            sv.channel = ct.channel;
-            sv.channels = std::clamp(ct.channels, 1, 4);
-            if (ct.stepped) {
-                sv.restJson = field_to_json(*ct.info, obj);
-            } else {
-                const float* p = static_cast<const float*>(ct.info->ptr(obj));
-                if (ct.channel >= 0)
-                    sv.rest[0] = p[ct.channel];
-                else
-                    for (int k = 0; k < sv.channels; ++k) sv.rest[std::size_t(k)] = p[k];
-            }
-            u.saved.push_back(std::move(sv));
-        }
-        if (ct.stepped) {
-            if (pv.raw) (void)field_from_json(*ct.info, obj, *pv.raw);
-        } else {
-            float* p = static_cast<float*>(ct.info->ptr(obj));
-            if (ct.channel >= 0)
-                p[ct.channel] = pv.value[0];
-            else
-                for (int k = 0; k < std::clamp(ct.channels, 1, 4); ++k) p[k] = pv.value[std::size_t(k)];
-        }
-        ++u.posedFields;
-    }
-    u.posed = true;
-    u.posedGeneration = w.scene_generation();
-}
-
-void Editor::timeline_unpose() {
-    TimelineUi& u = timeline_;
-    if (!u.posed) return;
-    u.posed = false;
-    if (engine_ && u.posedGeneration == world().scene_generation()) restore_rest(world(), u.saved);
-    u.saved.clear();
-    u.posedFields = 0;
-}
-
-// ------------------------------------------------------------------------------------------------------------ sound --
-// The preview of a timeline sounds like the game for sounds and music files: each sound item the step crosses starts on the
-// mixer, and the music item at the playhead plays with its fade gain. The mixer cannot start a music file in the middle, so
-// pressing Play inside a music item plays the file from its beginning. Song files, events, commands and animation items
-// are not played.
-void Editor::timeline_audio_step(double from, double dt, bool loop) {
-    TimelineUi& u = timeline_;
-    if (!engine_ || !u.doc || play_ != PlayState::Edit) return;
-    Audio& audio = engine_->audio();
-    if (!u.audio.running) u.audio.note.clear();
-    const TimelineStep st = step_timeline(*u.doc, from, dt, loop, !u.audio.running);
-    u.audio.running = true;
-    for (const TimelineFire& f : st.fires) {
-        if (f.track < 0 || std::size_t(f.track) >= u.doc->tracks.size()) continue;
-        const TimelineTrack& tr = u.doc->tracks[std::size_t(f.track)];
-        if (tr.kind != TimelineTrackKind::Sound || f.item < 0 || std::size_t(f.item) >= tr.items.size()) continue;
-        const TimelineItem& it = tr.items[std::size_t(f.item)];
-        PlayParams pp;
-        pp.volume = it.volume;
-        pp.bus = it.bus;
-        ++u.soundFires;
-        const VoiceId v = audio.play(it.file, pp);
-        if (v != 0) {
-            std::erase_if(u.audio.voices,
-                          [&](VoiceId old) { return !audio.is_playing(old); });  // only what still sounds is kept
-            u.audio.voices.push_back(v);
-        } else
-            u.audio.note = "The preview could not play the sound '" + it.file + "'.";
-    }
-    if (st.wraps > 0 && !u.audio.musicFile.empty()) {  // a lap: the music item starts over
-        audio.stop_music(0.0f);
-        u.audio.musicFile.clear();
-        u.audio.musicTrack = u.audio.musicItem = -1;
-    }
-    const TimelineSample sample = sample_timeline(*u.doc, st.time);
-    if (!sample.music.empty()) {
-        const TimelineMusicState& m = sample.music.front();
-        if (m.track >= 0 && std::size_t(m.track) < u.doc->tracks.size() && m.item >= 0 &&
-            std::size_t(m.item) < u.doc->tracks[std::size_t(m.track)].items.size()) {
-            const TimelineItem& it = u.doc->tracks[std::size_t(m.track)].items[std::size_t(m.item)];
-            const float gain = std::clamp(float(m.gain), 0.0f, 1.0f);
-            if (ends_with(it.file, ".song.json")) {
-                u.audio.note = "The preview does not play songs ('" + it.file + "'): the game does.";
-            } else if (u.audio.musicTrack != m.track || u.audio.musicItem != m.item) {
-                audio.play_music(it.file, gain, 0.0f, false);
-                u.audio.musicFile = it.file;
-                u.audio.musicTrack = m.track;
-                u.audio.musicItem = m.item;
-                u.audio.musicGain = gain;
-                ++u.musicStarts;
-            } else if (std::fabs(gain - u.audio.musicGain) > 0.002f) {  // the same file again only retunes its volume
-                audio.play_music(it.file, gain, 0.0f, false);
-                u.audio.musicGain = gain;
-            }
-        }
-    } else if (!u.audio.musicFile.empty()) {
-        audio.stop_music(0.0f);
-        u.audio.musicFile.clear();
-        u.audio.musicTrack = u.audio.musicItem = -1;
-    }
-}
-
-void Editor::timeline_stop_audio(bool letSoundsFinish) {
-    TimelineUi& u = timeline_;
-    if (engine_) {
-        Audio& audio = engine_->audio();
-        if (!letSoundsFinish)
-            for (const VoiceId v : u.audio.voices)
-                if (audio.is_playing(v)) audio.stop(v);
-        if (!u.audio.musicFile.empty()) audio.stop_music(0.0f);
-    }
-    const std::string note = u.audio.note;  // what could not play stays on screen until the next Play
-    u.audio = TimelineUi::Audio{};
-    u.audio.note = note;
-}
-
-void Editor::timeline_close() {
-    TimelineUi& u = timeline_;
-    timeline_stop_audio();
-    u.playing = false;
-    u.preview = false;
-    timeline_unpose();
-}
-
-// ------------------------------------------------------------------------------------------------------------ check --
-void Editor::timeline_run_check() {
-    TimelineUi& u = timeline_;
-    u.issues.clear();
-    u.checked = true;
-    u.checkNote.clear();
-    if (!engine_ || u.path.empty()) return;
-    Json args = Json::object({{"path", u.path}});
-    if (const Entity root = timeline_root(); !root.is_null())
-        args["root"] = world().id_of(root);  // the entity the panel reads
-    const CommandResult r = engine_->commands().call("timeline.check", args);
-    if (!r.ok) {
-        u.checkNote = "timeline.check failed: " + command_error_text(r.error);
-        return;
-    }
-    auto parse_pointer = [&](TimelineUi::Issue& is) {
-        // "/tracks/2/items/0/at" -> track 2, item 0 (the file's index; the panel's items are sorted by `at`)
-        std::vector<std::string> parts;
-        std::size_t from = 1;
-        while (from <= is.pointer.size() && !is.pointer.empty()) {
-            const std::size_t slash = is.pointer.find('/', from);
-            parts.push_back(is.pointer.substr(from, slash == std::string::npos ? std::string::npos : slash - from));
-            if (slash == std::string::npos) break;
-            from = slash + 1;
-        }
-        auto number = [](const std::string& s) {
-            return !s.empty() && s.size() < 6 &&
-                           std::all_of(
-                               s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; })
-                       ? std::stoi(s)
-                       : -1;
-        };
-        if (parts.size() >= 2 && parts[0] == "tracks") is.track = number(parts[1]);
-        if (parts.size() >= 4 && is.track >= 0) {
-            if (parts[2] == "items") is.item = number(parts[3]);
-            if (parts[2] == "keys") is.key = number(parts[3]);
-        }
-    };
-    for (const char* list : {"errors", "warnings"}) {
-        if (!r.result.contains(list) || !r.result[list].is_array()) continue;
-        for (const Json& j : r.result[list]) {
-            TimelineUi::Issue is;
-            is.error = std::string(list) == "errors";
-            is.pointer = j.value("pointer", std::string());
-            is.message = j.value("message", std::string());
-            is.fix = j.value("fix", std::string());
-            parse_pointer(is);
-            u.issues.push_back(std::move(is));
-        }
-    }
-    if (r.result.contains("entities") && r.result["entities"].is_object() &&
-        !r.result["entities"].value("checked", false))
-        u.checkNote =
-            "The entities were not checked: " + r.result["entities"].value("reason", std::string("no scene")) + ".";
-    else if (u.issues.empty())
-        u.checkNote = "No problems found.";
-}
-
-void Editor::timeline_select_issue(const TimelineUi::Issue& issue) {
-    TimelineUi& u = timeline_;
-    if (!u.doc || issue.track < 0 || issue.track >= int(u.doc->tracks.size())) return;
-    const TimelineTrack& tr = u.doc->tracks[std::size_t(issue.track)];
-    u.track = issue.track;
-    u.keys.clear();
-    u.item = -1;
-    if (issue.item >= 0)
-        for (std::size_t i = 0; i < tr.items.size(); ++i)
-            if (tr.items[i].source == issue.item) u.item = int(i);
-    if (issue.key >= 0 && std::size_t(issue.key) < tr.property.keys.size())
-        u.keys.insert(tick_of(double(tr.property.keys[std::size_t(issue.key)].t)));
-    u.focusInspector = true;
-}
-
-// ------------------------------------------------------------------------------------------------------------ panel --
-void Editor::draw_timeline_panel() {
-    if (ImGuiWindow* anim = ImGui::FindWindowByName("Animation"); anim && anim->DockId != 0)
-        ImGui::SetNextWindowDockID(anim->DockId, ImGuiCond_FirstUseEver);
-    else if (ImGuiWindow* console = ImGui::FindWindowByName("Console"); console && console->DockId != 0)
-        ImGui::SetNextWindowDockID(console->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(980, 420), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Timeline", &showTimeline_)) {
-        // Hidden behind another tab or collapsed: nothing here advances, so the preview must not go on (music loops).
-        ImGui::End();
-        if (timeline_.posed || timeline_.preview || timeline_.playing || timeline_.audio.running) timeline_close();
-        return;
-    }
-    TimelineUi& u = timeline_;
-    if (!engine_) {
-        ImGui::TextDisabled("Open a project to edit its timelines.");
-        ImGui::End();
-        return;
-    }
-    if (play_ != PlayState::Edit) {
-        timeline_unpose();
-        timeline_stop_audio();
-        ImGui::TextDisabled(
-            "The game is running. Stop it to edit timelines (a timeline file is not part of the running scene).");
-        ImGui::End();
-        return;
-    }
-    timeline_refresh_file();
-    if (u.reload || files_due(u.checkedAt, u.seen, 0.5)) timeline_reload();
-
-    // The preview plays by moving the playhead; nothing runs in the engine (the sounds and music go through the mixer).
-    bool endedNow = false;  // the timeline reached its end this frame: the sounds it started finish, the music stops
-    if (u.playing && u.doc) {
-        keep_animating();
-        const double before = u.playhead;
-        const double dt = double(ImGui::GetIO().DeltaTime);
-        endedNow = false;
-        const Entity root = timeline_root();
-        const Timeline* tl = root.is_null() ? nullptr : static_cast<const World&>(world()).get<Timeline>(root);
-        const bool loops = tl ? tl->loop : u.loopPreview;
-        double t = before + dt;
-        if (t >= u.doc->duration) {
-            if (loops && u.doc->duration > 0)
-                t = std::fmod(t, u.doc->duration);
-            else {
-                t = u.doc->duration;
-                u.playing = false;
-                endedNow = true;
-            }
-        }
-        timeline_audio_step(before, dt, loops);
-        u.preview = true;
-        u.playhead = round_t(t);
-        u.dirtyPose = true;
-    }
-    if (!u.playing && u.audio.running) timeline_stop_audio(endedNow);  // paused, stopped, scrubbed or ended: silence
-
-    draw_timeline_toolbar();
-    if (u.doc) {
-        draw_timeline_tracks();
-        draw_timeline_bottom();
-    } else if (!u.path.empty()) {
-        ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", u.error.c_str());
-        if (ImGui::Button("Create this file")) {
-            std::string err;
-            if (timeline_edit("tl:create:" + std::to_string(uiFrame_),
-                              {{"timeline.create", Json::object({{"path", u.path}, {"duration", 10.0}})}}, &err)) {
-                project_files_changed();
-            }
-        }
-        at_track("tl:createfile");
-        ImGui::SetItemTooltip("timeline.create: writes %s with a duration of 10 seconds and no tracks", u.path.c_str());
+    if (m->doc()) {
+        const float width = last.w > 0.0f ? last.w / ui.scale() : 1000.0f;
+        const float height = last.h > 0.0f ? last.h / ui.scale() : 320.0f;
+        const bool stacked = width < kStacked;
+        const Rect before = ui.last_rect(ui.child_id("stack"));
+        const float room = before.h > 0.0f ? before.h / ui.scale() : height;  // of the two panes, one over the other
+        toolui::SplitterProps split;
+        split.name = "editor.timeline.split"_k;
+        split.direction = stacked ? toolui::Direction::Column : toolui::Direction::Row;
+        split.size = stacked ? std::max(96.0f, std::min(height * 0.45f, room - kStackedSide)) : width - kSideWidth;
+        split.min = stacked ? 64.0f : 260.0f;
+        split.minOther = stacked ? 64.0f : 220.0f;
+        split.layout = filling();
+        if (stacked) split.layout.height = split.layout.minHeight = kStackedLeast;
+        toolui::splitter(
+            ui, stacked ? "stack" : "split", split, [&] { declare_tracks(ui, host); }, [&] { declare_side(ui, host); });
+    } else if (!m->path.empty()) {
+        toolui::ButtonProps create;
+        create.name = "editor.timeline.createThis"_k;
+        create.icon = toolui::Icon::FileNew;
+        create.tooltip = Text("editor.timeline.createThisTip"_k, Json{{"path", m->path}});
+        create.enabled = host.canEdit;
+        create.reason = "editor.timeline.stopFirst"_k;
+        node("tl:createfile", ui.child_id("create"));
+        if (toolui::button(ui, "create", create).clicked && host.create) host.create(m->path, 10.0);
     } else {
-        ImGui::TextWrapped(
-            "Select an entity that has a Timeline component, pick a file above, or press New to make one "
-            "(assets/timelines/<name>.timeline.json).");
+        note(ui, "help", "editor.timeline.help"_k);
     }
-    if (!u.error.empty() && u.doc) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", u.error.c_str());
-    if (!u.audio.note.empty()) ImGui::TextDisabled("%s", u.audio.note.c_str());
-
-    if (u.preview && u.doc && (u.dirtyPose || !u.posed || u.posedGeneration != world().scene_generation()))
-        timeline_pose();
-    ImGui::End();
+    toolui::scroll_area_end(ui);
+    if (later_) {
+        later_();
+        later_ = nullptr;
+    }
+    ui.close();
 }
 
-static void tl_flow(float width) {
-    const float right = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
-    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right) ImGui::SameLine();
-}
-static float tl_button_width(const char* label) {
-    return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-}
-static float tl_check_width(const char* label) {
-    return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
-}
+// ---------------------------------------------------------------------------------------------------------------- toolbar
 
-void Editor::draw_timeline_toolbar() {
-    TimelineUi& u = timeline_;
-    ImGui::SetNextItemWidth(300);
-    if (ImGui::BeginCombo("##tlfile", u.path.empty() ? "Open a timeline..." : u.path.c_str())) {
-        // The list is made only while the combo is open (it lowercases every file name of the project).
-        std::vector<std::string> files;
-        for (const BrowserFile& f : projBrowser_.listing.files)
-            if (ends_with(to_lower(f.path), ".timeline.json")) files.push_back(f.path);
-        std::sort(files.begin(), files.end());
-        for (const std::string& f : files) {
-            if (ImGui::Selectable(f.c_str(), normal_path(f) == u.path)) {
-                timeline_switch(f, true);
-                timeline_reload();
-            }
-            at_track("tl:file:" + f);
-        }
-        if (files.empty()) ImGui::TextDisabled("No timelines in the project yet. New makes one.");
-        ImGui::EndCombo();
+void TimelinePanel::declare_toolbar(toolui::Ui& ui, const CutsceneHost& host) {
+    CutsceneModel& m = *host.model;
+    const TimelineDoc* doc = m.doc();
+    if (host.files && filesRevision_ != host.filesRevision) {
+        fileOptions_.clear();
+        for (const std::string& f : *host.files) fileOptions_.push_back(option(f, literal_text(f)));
+        filesRevision_ = host.filesRevision;
     }
-    at_track("tl:open");
-    ImGui::SetItemTooltip(
-        "The timelines (*.timeline.json) of the project. Selecting an entity with a Timeline component shows its file; "
-        "a double click in the Project panel opens one too.");
-    tl_flow(tl_button_width("New"));
-    if (ImGui::Button("New")) ImGui::OpenPopup("##tlnew");
-    at_track("tl:new");
-    ImGui::SetItemTooltip("timeline.create: a new assets/timelines/<name>.timeline.json with no tracks");
-    if (ImGui::BeginPopup("##tlnew")) {
-        ImGui::TextDisabled("New timeline");
-        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        ImGui::SetNextItemWidth(200);
-        ImGui::InputText("name", &u.newName);
-        at_track("tl:new:name");
-        ImGui::SetNextItemWidth(200);
-        ImGui::DragFloat("seconds", &u.newDuration, 0.1f, 0.1f, 3600.0f, "%.1f");
-        if (ImGui::Button("Create")) {
-            std::string err;
-            const std::string name = u.newName;
-            if (name.empty() || name.find('/') != std::string::npos || name.find('\\') != std::string::npos) {
-                u.error = "A timeline name is a plain word without '/': it becomes the file name.";
-            } else {
-                const std::string rel = "assets/timelines/" + name + ".timeline.json";
-                if (timeline_edit("tl:new:" + std::to_string(uiFrame_),
-                                  {{"timeline.create",
-                                    Json::object({{"path", rel},
-                                                  {"duration", double(std::clamp(u.newDuration, 0.1f, 3600.0f))}})}},
-                                  &err)) {
-                    project_files_changed();
-                    timeline_switch(rel, true);
-                    timeline_reload();
-                    ImGui::CloseCurrentPopup();
-                }
-            }
-        }
-        at_track("tl:new:create");
-        if (!u.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", u.error.c_str());
-        ImGui::EndPopup();
-    }
-    if (!u.doc) return;
+    ui.row("toolbar", wrapping_row());
+    node("tl:open", ui.child_id("open"));
+    lists_.emplace_back("tl:file:", ui.child_id("open.list"));
+    toolui::DropDownProps files;
+    files.name = "editor.timeline.file"_k;
+    files.options = fileOptions_;
+    files.revision = filesRevision_ + 1;
+    files.value = m.path;
+    files.tooltip = fileOptions_.empty() ? Text("editor.timeline.noFiles"_k) : Text("editor.timeline.fileTip"_k);
+    files.enabled = !fileOptions_.empty();
+    files.reason = "editor.timeline.noFiles"_k;
+    files.layout.width = 220.0f;
+    files.layout.shrink = 1.0f;
+    const toolui::DropDownResult picked = toolui::drop_down(ui, "open", files);
+    if (picked.changed && picked.value != m.path && host.open) later_ = [&host, v = picked.value] { host.open(v); };
 
-    // An edit reloads u.doc and frees the document it replaced: this frame keeps its own copy, so the track and the
-    // keys the rest of the toolbar points into stay valid after one (the next frame reads the new document).
-    const std::shared_ptr<const TimelineDoc> hold = u.doc;
-    const double duration = hold->duration;
-    // ---- transport
-    if (ImGui::Button(u.playing ? "Pause" : "Play")) {
-        if (!u.playing && u.playhead >= duration - 1e-6) timeline_set_playhead(0);
-        u.playing = !u.playing;
-        u.preview = true;
-        u.dirtyPose = true;
-    }
-    at_track("tl:play");
-    ImGui::SetItemTooltip(
-        "Preview: the playhead advances and the scene is posed at it (nothing is written to the scene)");
-    tl_flow(tl_button_width("Stop"));  // every control below wraps to the next row when the panel is narrow
-    if (ImGui::Button("Stop")) {
-        u.playing = false;
-        u.preview = false;
-        u.playhead = 0.0;
-        timeline_unpose();
-    }
-    at_track("tl:stop");
-    ImGui::SetItemTooltip("Stop the preview: the playhead goes to 0 and every entity gets its own values back");
-    tl_flow(ImGui::CalcTextSize("0000.00 / 0000.00 s").x);
-    ImGui::AlignTextToFramePadding();
-    ImGui::Text("%.2f / %.2f s", u.playhead, duration);
-    tl_flow(tl_check_width("Loop"));
-    {
-        const Entity root = timeline_root();
-        const Timeline* tl = root.is_null() ? nullptr : static_cast<const World&>(world()).get<Timeline>(root);
-        bool loop = tl ? tl->loop : u.loopPreview;
-        if (ImGui::Checkbox("Loop", &loop)) {
-            if (tl)
-                (void)edit_command("tl:loop:" + std::to_string(uiFrame_), "scene.set_component",
-                                   field_edit_args(world().id_of(root), "Timeline", "loop", Json(loop), false));
-            else
-                u.loopPreview = loop;
-        }
-        at_track("tl:loop");
-        ImGui::SetItemTooltip(
-            tl ? "Timeline.loop of the entity that plays this file: start again when the timeline ends"
-               : "No entity has a Timeline that plays this file: this only makes the preview loop");
-    }
-    tl_flow(tl_check_width("Snap"));
-    ImGui::Checkbox("Snap", &u.snap);
-    at_track("tl:snap");
-    ImGui::SetItemTooltip("Snap the playhead, keys and items to frames of %d per second", u.fps);
-    tl_flow(110.0f);
-    ImGui::SetNextItemWidth(110);
-    float dur = u.durActive ? u.durEdit : float(duration);
-    if (ImGui::DragFloat("##tldur", &dur, 0.1f, 0.1f, float(kTimelineMaxDuration), "%.2f s")) {
-        u.durActive = true;
-        u.durEdit = dur;
-    }
-    if (ImGui::IsItemDeactivatedAfterEdit() && u.durActive) {
-        u.durActive = false;
-        (void)timeline_edit(
-            "tl:duration:" + u.path,
-            {{"timeline.set", Json::object({{"path", u.path}, {"duration", round_t(double(u.durEdit))}})}});
-    }
-    at_track("tl:duration");
-    ImGui::SetItemTooltip("Duration of the timeline (timeline.set). Refused when a key or an item would end after it");
-
-    // ---- add and delete
-    tl_flow(tl_button_width("Add track"));
-    if (ImGui::Button("Add track")) ImGui::OpenPopup("##tladdtrack");
-    at_track("tl:addtrack");
-    ImGui::SetItemTooltip(
-        "timeline.add_track: a property track (keys on one field of one entity: a camera move is one) or a track "
-        "of cards, fades, sounds, music, events, commands or animations");
-    if (ImGui::BeginPopup("##tladdtrack")) {
-        ImGui::TextDisabled("New track");
-        ImGui::SetNextItemWidth(160);
-        ImGui::Combo("kind", &u.addKind, kKinds, int(std::size(kKinds)));
-        at_track("tl:addtrack:kind");
-        ImGui::SetNextItemWidth(160);
-        ImGui::InputText("name", &u.addName);
-        at_track("tl:addtrack:name");
-        const bool property = u.addKind == 0;
-        if (property || u.addKind == 1) {
-            ImGui::SetNextItemWidth(160);
-            ImGui::InputText("entity", &u.addEntity);
-            at_track("tl:addtrack:entity");
-            ImGui::SetItemTooltip("An entity id, or names below the entity with the Timeline joined with '/'; empty = "
-                                  "the Timeline's own entity");
-        }
-        if (property) {
-            ImGui::SetNextItemWidth(160);
-            ImGui::InputText("component", &u.addComponent);
-            at_track("tl:addtrack:component");
-            ImGui::SetNextItemWidth(160);
-            ImGui::InputText("field", &u.addField);
-            at_track("tl:addtrack:field");
-            ImGui::SetItemTooltip("\"position\", \"rotation.z\", \"orthoSize\" (Camera) ...: the first key takes the "
-                                  "value the field has now");
-        }
-        if (ImGui::Button("Add")) {
-            Json args = Json::object({{"path", u.path}, {"kind", kKinds[std::clamp(u.addKind, 0, 7)]}});
-            if (!u.addName.empty()) args["name"] = u.addName;
-            bool ok = true;
-            if (property || u.addKind == 1) {
-                if (!u.addEntity.empty()) args["entity"] = u.addEntity;
-            }
-            if (property) {
-                args["component"] = u.addComponent;
-                args["field"] = u.addField;
-                timeline_unpose();  // the first key takes the entity's own value, not the pose
-                u.dirtyPose = u.preview;
-                World& w = world();
-                const Result<Entity> ent = resolve_timeline_entity(w, timeline_root(), u.addEntity);
-                std::optional<Json> value;
-                if (ent.ok()) value = live_value(w, *ent, u.addComponent, u.addField);
-                if (!value) {
-                    ok = false;
-                    u.error = ent.ok() ? "The entity has no field " + u.addComponent + "." + u.addField + "."
-                                       : ent.error().to_string();
-                } else {
-                    args["keys"] = Json::array({Json::object(
-                        {{"t", u.snap ? snap_to_frames(u.playhead, u.fps) : u.playhead}, {"value", *value}})});
-                }
-            } else {
-                args["items"] = Json::array();
-            }
-            std::string err;
-            if (ok && timeline_edit("tl:addtrack:" + std::to_string(uiFrame_), {{"timeline.add_track", args}}, &err)) {
-                u.track = u.lastResult.value("track", -1);
-                u.keys.clear();
-                u.item = -1;
-                u.addName.clear();
-                ImGui::CloseCurrentPopup();
-            }
-        }
-        at_track("tl:addtrack:add");
-        if (!u.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", u.error.c_str());
-        ImGui::EndPopup();
-    }
-    const bool trackSel = u.track >= 0 && u.track < int(hold->tracks.size());
-    const TimelineTrack* tr = trackSel ? &hold->tracks[std::size_t(u.track)] : nullptr;
-    tl_flow(tl_button_width("Add item"));
-    ImGui::BeginDisabled(!tr);
-    if (ImGui::Button(tr && has_items(tr->kind) ? "Add item" : "Add key")) {
-        if (tr && has_items(tr->kind)) {
-            u.addText.clear();
-            ImGui::OpenPopup("##tladditem");
-        } else if (tr) {
-            const double t = std::clamp(u.snap ? snap_to_frames(u.playhead, u.fps) : u.playhead, 0.0, duration);
-            const Json value = value_at(tr->property, t);
-            if (timeline_edit(
-                    "tl:addkey:" + std::to_string(uiFrame_),
-                    {{"timeline.set_keys",
-                      Json::object({{"path", u.path},
-                                    {"track", u.track},
-                                    {"keys", Json::array({Json::object({{"t", round_t(t)}, {"value", value}})})}})}}))
-                u.keys = {tick_of(round_t(t))};
-        }
-    }
-    at_track("tl:add");
-    ImGui::SetItemTooltip(
-        "A key at the playhead on the selected property track (it takes the value the curve has there), or an item "
-        "of the selected track at the playhead");
-    ImGui::EndDisabled();
-    if (ImGui::BeginPopup("##tladditem")) {
-        const TimelineTrack* t2 =
-            u.track >= 0 && u.track < int(hold->tracks.size()) ? &hold->tracks[std::size_t(u.track)] : nullptr;
-        const double at = std::clamp(u.snap ? snap_to_frames(u.playhead, u.fps) : u.playhead, 0.0, duration);
-        if (t2) {
-            ImGui::TextDisabled("New %s item at %.2f s", timeline_track_kind_name(t2->kind), at);
-            Json item = Json::object({{"at", round_t(at)}});
-            bool ready = true;
-            const char* what = nullptr;
-            switch (t2->kind) {
-                case TimelineTrackKind::Card:
-                    item["duration"] = 2.0;
-                    what = "text";
-                    item["text"] = u.addText.empty() ? "Text" : u.addText;
-                    break;
-                case TimelineTrackKind::Fade:
-                    item["duration"] = 1.0;
-                    item["color"] = "#000000";
-                    item["from"] = 0.0;
-                    item["to"] = 1.0;
-                    break;
-                case TimelineTrackKind::Sound:
-                    what = "sound file";
-                    item["sound"] = u.addText;
-                    ready = !u.addText.empty();
-                    break;
-                case TimelineTrackKind::Music:
-                    what = "music file";
-                    item["music"] = u.addText;
-                    ready = !u.addText.empty();
-                    break;
-                case TimelineTrackKind::Event:
-                    what = "event name";
-                    item["name"] = u.addText;
-                    ready = !u.addText.empty();
-                    break;
-                case TimelineTrackKind::Animation:
-                    what = "clip";
-                    item["clip"] = u.addText;
-                    ready = !u.addText.empty();
-                    break;
-                case TimelineTrackKind::Command:
-                    item["command"] = u.addText;
-                    ready = !u.addText.empty();
-                    ImGui::SetNextItemWidth(220);
-                    if (ImGui::BeginCombo("command", u.addText.empty() ? "pick one" : u.addText.c_str())) {
-                        for (const std::string& c : timeline_allowed_commands())
-                            if (ImGui::Selectable(c.c_str(), c == u.addText)) u.addText = c;
-                        ImGui::EndCombo();
-                    }
-                    at_track("tl:additem:command");
-                    break;
-                default: break;
-            }
-            if (what) {
-                ImGui::SetNextItemWidth(220);
-                ImGui::InputText(what, &u.addText);
-                at_track("tl:additem:text");
-            }
-            if (!ready) ImGui::BeginDisabled();
-            if (ImGui::Button("Add")) {
-                if (timeline_edit(
-                        "tl:additem:" + std::to_string(uiFrame_),
-                        {{"timeline.add_item",
-                          Json::object(
-                              {{"path", u.path}, {"track", u.track}, {"item", item}, {"extendDuration", true}})}})) {
-                    u.item = u.lastResult.value("item", -1);
-                    u.keys.clear();
-                    ImGui::CloseCurrentPopup();
-                }
-            }
-            at_track("tl:additem:add");
-            if (!ready) ImGui::EndDisabled();
-            if (!u.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", u.error.c_str());
-        }
-        ImGui::EndPopup();
-    }
-    tl_flow(tl_button_width("Delete"));
-    const bool anySel = tr && (!u.keys.empty() || u.item >= 0);
-    ImGui::BeginDisabled(!anySel);
-    auto delete_selection = [&]() {
-        if (!tr) return;
-        if (!u.keys.empty() && !has_items(tr->kind)) {
-            Json times = Json::array();
-            for (const ClipKey& k : tr->property.keys)
-                if (u.keys.count(tick_of(double(k.t)))) times.push_back(round_t(double(k.t)));
-            if (!times.empty() && times.size() < tr->property.keys.size()) {
-                if (timeline_edit("tl:delkeys:" + std::to_string(uiFrame_),
-                                  {{"timeline.remove_keys",
-                                    Json::object({{"path", u.path}, {"track", u.track}, {"times", times}})}}))
-                    u.keys.clear();
-            } else if (!times.empty()) {
-                u.error = "A property track keeps at least one key: remove the track instead (right-click it).";
-            }
-        } else if (u.item >= 0 && has_items(tr->kind)) {
-            if (timeline_edit(
-                    "tl:delitem:" + std::to_string(uiFrame_),
-                    {{"timeline.remove_item", Json::object({{"path", u.path}, {"track", u.track}, {"item", u.item}})}}))
-                u.item = -1;
-        }
+    const auto button = [&](const char* key, const char* at, toolui::ButtonProps props) {
+        node(at, ui.child_id(key));
+        return toolui::button(ui, key, props).clicked;
     };
-    if (ImGui::Button("Delete")) delete_selection();
-    at_track("tl:delete");
-    ImGui::SetItemTooltip("Delete the selected keys or item (the Delete key does the same)");
-    ImGui::EndDisabled();
-    tl_flow(tl_button_width("Check"));
-    if (ImGui::Button("Check")) {
-        timeline_run_check();
-        u.focusCheck = true;
+    {
+        toolui::ButtonProps p;
+        p.name = "editor.timeline.new"_k;
+        p.icon = toolui::Icon::FileNew;
+        p.tooltip = "editor.timeline.newTip"_k;
+        p.enabled = host.canEdit;
+        p.reason = "editor.timeline.stopFirst"_k;
+        if (button("new", "tl:new", p)) form_ = form_ == Form::New ? Form::None : Form::New;
     }
-    at_track("tl:check");
-    ImGui::SetItemTooltip(
-        "timeline.check: lists every problem of the file with its JSON pointer and the fix; click one to select it");
-
-    // The Delete key, Space, Home and the arrows work while the panel has the focus and nobody is typing.
-    const ImGuiIO& io = ImGui::GetIO();
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !io.WantTextInput) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
-            if (!u.playing && u.playhead >= duration - 1e-6) timeline_set_playhead(0);
-            u.playing = !u.playing;
-            u.preview = true;
-            u.dirtyPose = true;
-        }
-        if (ImGui::IsKeyPressed(ImGuiKey_Home, false)) timeline_set_playhead(0);
-        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
-            u.playing = false;
-            timeline_set_playhead(std::round(u.playhead * u.fps) / u.fps - 1.0 / u.fps);
-        }
-        if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
-            u.playing = false;
-            timeline_set_playhead(std::round(u.playhead * u.fps) / u.fps + 1.0 / u.fps);
-        }
-        if (anySel && (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)))
-            delete_selection();
+    {
+        toolui::ButtonProps p;
+        p.name = host.playing ? Text("editor.timeline.pause"_k) : Text("editor.timeline.play"_k);
+        p.icon = host.playing ? toolui::Icon::Pause : toolui::Icon::Play;
+        p.tooltip = "editor.timeline.playTip"_k;
+        p.enabled = doc && host.canEdit;
+        p.reason = !host.canEdit ? Text("editor.timeline.stopFirst"_k) : Text("editor.timeline.noDocument"_k);
+        if (button("play", "tl:play", p) && host.togglePlay) host.togglePlay();
     }
+    {
+        toolui::ButtonProps p;
+        p.name = "editor.timeline.stop"_k;
+        p.icon = toolui::Icon::Stop;
+        p.tooltip = "editor.timeline.stopTip"_k;
+        p.enabled = doc && host.canEdit;
+        p.reason = !host.canEdit ? Text("editor.timeline.stopFirst"_k) : Text("editor.timeline.noDocument"_k);
+        if (button("stop", "tl:stop", p) && host.stop) host.stop();
+    }
+    note(ui, "time", literal_text(std::format("{:.2f} / {:.2f} s", host.playhead, doc ? doc->duration : 0.0)), false,
+         false);
+    {
+        toolui::CheckboxProps p;
+        p.name = "editor.timeline.loop"_k;
+        p.value = host.loop ? toolui::CheckState::On : toolui::CheckState::Off;
+        p.tooltip = "editor.timeline.loopTip"_k;
+        p.enabled = doc && host.canEdit;
+        p.reason = !host.canEdit ? Text("editor.timeline.stopFirst"_k) : Text("editor.timeline.noDocument"_k);
+        node("tl:loop", ui.child_id("loop"));
+        const toolui::CheckResult r = toolui::checkbox(ui, "loop", p);
+        if (r.changed && host.setLoop) host.setLoop(r.checked);
+    }
+    {
+        toolui::CheckboxProps p;
+        p.name = "editor.timeline.snap"_k;
+        p.value = snap_ ? toolui::CheckState::On : toolui::CheckState::Off;
+        p.tooltip = Text("editor.timeline.snapTip"_k, Json{{"fps", kFps}});
+        node("tl:snap", ui.child_id("snap"));
+        const toolui::CheckResult r = toolui::checkbox(ui, "snap", p);
+        if (r.changed) snap_ = r.checked;
+    }
+    note(ui, "length-label", "editor.timeline.length"_k, false, false);
+    node("tl:duration", ui.child_id("duration"));
+    if (const auto v = number_edit(ui, "duration", "editor.timeline.length"_k, doc ? doc->duration : 0.0,
+                                   {0.1, 3600.0, 3, "s", doc && host.canEdit, 92.0f}))
+        later_ = [this, &host, s = *v] { run(host, once("tl:duration"), host.model->set_duration(s)); };
+    {
+        toolui::ButtonProps p;
+        p.name = "editor.timeline.addTrack"_k;
+        p.icon = toolui::Icon::Add;
+        p.tooltip = "editor.timeline.addTrackTip"_k;
+        p.enabled = doc && host.canEdit;
+        p.reason = !host.canEdit ? Text("editor.timeline.stopFirst"_k) : Text("editor.timeline.noDocument"_k);
+        if (button("addtrack", "tl:addtrack", p)) form_ = form_ == Form::Track ? Form::None : Form::Track;
+    }
+    const bool onTrack = doc && m.selectedTrack >= 0 && std::size_t(m.selectedTrack) < doc->tracks.size();
+    {
+        const bool property = onTrack && doc->tracks[std::size_t(m.selectedTrack)].kind == TimelineTrackKind::Property;
+        toolui::ButtonProps p;
+        p.name = !onTrack || property ? Text("editor.timeline.addKey"_k) : Text("editor.timeline.addItem"_k);
+        p.icon = toolui::Icon::Add;
+        p.tooltip = property ? Text("editor.timeline.addKeyTip"_k) : Text("editor.timeline.addItemTip"_k);
+        p.enabled = onTrack && host.canEdit;
+        p.reason = !host.canEdit ? Text("editor.timeline.stopFirst"_k) : Text("editor.timeline.pickTrack"_k);
+        if (button("add", "tl:add", p)) later_ = [this, &host] { add_key_or_item(host); };
+    }
+    {
+        toolui::ButtonProps p;
+        p.name = "editor.timeline.delete"_k;
+        p.icon = toolui::Icon::Delete;
+        p.tooltip = "editor.timeline.deleteTip"_k;
+        p.enabled = doc && host.canEdit && m.selection.size() > 0;
+        p.reason = !host.canEdit ? Text("editor.timeline.stopFirst"_k) : Text("editor.timeline.pickClips"_k);
+        if (button("delete", "tl:delete", p)) later_ = [this, &host] { remove_selected(host); };
+    }
+    {
+        toolui::ButtonProps p;
+        p.name = "editor.timeline.check"_k;
+        p.icon = toolui::Icon::Check;
+        p.tooltip = "editor.timeline.checkTip"_k;
+        p.enabled = doc != nullptr;
+        p.reason = "editor.timeline.noDocument"_k;
+        if (button("check", "tl:check", p) && host.check) {
+            host.check();
+            tab_ = "check";
+        }
+    }
+    ui.close();
 }
 
-// ------------------------------------------------------------------------------------------------------ time area --
-void Editor::draw_timeline_tracks() {
-    TimelineUi& u = timeline_;
-    // An edit reloads u.doc and frees the document it replaced: this frame keeps its own copy, so every track, key
-    // and item referenced below stays valid after one (the next frame reads the new document).
-    const std::shared_ptr<const TimelineDoc> hold = u.doc;
-    const TimelineDoc& doc = *hold;
-    const ImGuiIO& io = ImGui::GetIO();
-    const ImVec2 origin = ImGui::GetCursorScreenPos();
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float areaH = std::max(110.0f, avail.y - kBottom - ImGui::GetStyle().ItemSpacing.y);
-    const float x0 = origin.x + kLeft, x1 = origin.x + std::max(avail.x, kLeft + 80.0f) - 4.0f;
-    u.timeX0 = x0;
-    u.timeX1 = x1;
-    if (u.fitNext) {
-        u.pps = std::clamp((x1 - x0 - 24.0f) / float(std::max(0.1, doc.duration)), 8.0f, 4000.0f);
-        u.viewStart = -12.0 / double(u.pps);
-        u.fitNext = false;
-    }
-    ImDrawList* wdl = ImGui::GetWindowDrawList();
-    const float yRuler = origin.y, yRows = yRuler + kRuler;
-    u.rulerY = yRuler + kRuler * 0.5f;
-    u.rowsY0 = yRows;
-    const ImVec2 mouse = io.MousePos;
-    const double mouseT = timeline_x_to_time(mouse.x);
-    auto snapped = [&](double t) { return u.snap ? snap_to_frames(t, u.fps) : t; };
-    const TimelineTrack* sel =
-        u.track >= 0 && u.track < int(doc.tracks.size()) ? &doc.tracks[std::size_t(u.track)] : nullptr;
+// ------------------------------------------------------------------------------------------------------------------ forms
 
-    // ---- a drag in progress
-    if (u.drag != TimelineUi::Drag::None &&
-        std::fabs(mouse.x - u.dragStartX) + std::fabs(mouse.y - u.dragStartY) > 3.0f)
-        u.dragMoved = true;
-    switch (u.drag) {
-        case TimelineUi::Drag::Scrub:
-            if (io.MouseDown[0]) {
-                u.playing = false;
-                timeline_set_playhead(snapped(mouseT));
-            }
-            break;
-        case TimelineUi::Drag::Keys: {
-            double lo = 1e30, hi = 0;
-            if (sel)
-                for (const ClipKey& k : sel->property.keys)
-                    if (u.keys.count(tick_of(double(k.t)))) {
-                        lo = std::min(lo, double(k.t));
-                        hi = std::max(hi, double(k.t));
-                    }
-            double off = 0.0;
-            if (u.dragMoved && lo <= hi) {
-                off = snapped(lo + (mouseT - u.dragPressT)) - lo;
-                off = std::clamp(off, -lo, std::max(0.0, doc.duration - hi));
-            }
-            u.dragOffset = off;
-            break;
-        }
-        case TimelineUi::Drag::Item: {
-            const double len = sel && u.dragItem >= 0 && u.dragItem < int(sel->items.size())
-                                   ? item_end(*sel, sel->items[std::size_t(u.dragItem)], doc.duration) - u.dragAnchor
-                                   : 0.0;
-            u.dragOffset = u.dragMoved ? std::clamp(snapped(u.dragAnchor + (mouseT - u.dragPressT)), 0.0,
-                                                    std::max(0.0, doc.duration - len)) -
-                                             u.dragAnchor
-                                       : 0.0;
-            break;
-        }
-        case TimelineUi::Drag::ItemEnd: {
-            double at = 0;
-            if (sel && u.dragItem >= 0 && u.dragItem < int(sel->items.size()))
-                at = sel->items[std::size_t(u.dragItem)].at;
-            const double end = std::clamp(snapped(u.dragAnchor + (mouseT - u.dragPressT)), at + 0.05,
-                                          std::max(at + 0.05, doc.duration));
-            u.dragOffset = u.dragMoved ? end - u.dragAnchor : 0.0;
-            break;
-        }
-        case TimelineUi::Drag::Pan: u.viewStart -= double(io.MouseDelta.x) / double(u.pps); break;
-        default: break;
-    }
-    if (u.drag == TimelineUi::Drag::Pan && !io.MouseDown[2]) u.drag = TimelineUi::Drag::None;
-
-    // ---- zoom and pan with the mouse over the time area
-    const bool overTime =
-        mouse.x >= x0 && mouse.x <= x1 && mouse.y >= yRuler && mouse.y <= yRuler + areaH && ImGui::IsWindowHovered();
-    if (overTime) {
-        TimeAxis axis{x0, x1, u.pps, u.viewStart};
-        if (time_axis_wheel(axis, mouse.x, io.MouseWheel, io.KeyCtrl, io.KeyShift)) {
-            u.pps = axis.pps;
-            u.viewStart = axis.start;
-        }
-        if (ImGui::IsMouseClicked(2) && u.drag == TimelineUi::Drag::None) {
-            u.drag = TimelineUi::Drag::Pan;
-            u.dragStartX = mouse.x;
-            u.dragStartY = mouse.y;
-        }
-    }
-
-    // ---- ruler and markers
-    wdl->AddRectFilled(ImVec2(x0, yRuler), ImVec2(x1, yRows), IM_COL32(36, 38, 44, 255));
-    wdl->AddRectFilled(ImVec2(origin.x, yRuler), ImVec2(x0, yRows), IM_COL32(30, 31, 36, 255));
-    wdl->AddText(ImVec2(origin.x + 6, yRuler + 4), IM_COL32(150, 150, 160, 255), "Tracks");
-    draw_time_ruler(wdl, TimeAxis{x0, x1, u.pps, u.viewStart}, yRuler, yRows - 1, yRows, u.fps, doc.duration);
-    wdl->PushClipRect(ImVec2(x0, yRuler), ImVec2(x1, yRows), true);
-    for (const TimelineMarker& m : doc.markers) {
-        const float x = timeline_time_to_x(m.t);
-        wdl->AddTriangleFilled(ImVec2(x - 4, yRows - 8), ImVec2(x + 4, yRows - 8), ImVec2(x, yRows - 1),
-                               IM_COL32(120, 200, 255, 255));
-        wdl->AddText(ImVec2(x + 6, yRows - 14), IM_COL32(120, 200, 255, 255), m.name.c_str());
-    }
-    wdl->PopClipRect();
-    ImGui::SetCursorScreenPos(ImVec2(x0, yRuler));
-    ImGui::InvisibleButton("##tlruler", ImVec2(std::max(1.0f, x1 - x0), kRuler));
-    at_track_at("tl:ruler", Vec2{(x0 + x1) * 0.5f, yRuler + kRuler * 0.5f});
-    if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(0) && u.drag == TimelineUi::Drag::None) {
-        u.drag = TimelineUi::Drag::Scrub;
-        u.dragStartX = mouse.x;
-        u.dragStartY = mouse.y;
-        u.dragMoved = false;
-        u.playing = false;
-        timeline_set_playhead(snapped(mouseT));
-    }
-    ImGui::SetItemTooltip("Click or drag to scrub: the entities are posed in the viewport (the scene is not changed)");
-
-    // ---- the rows
-    ImGui::SetCursorScreenPos(ImVec2(origin.x, yRows));
-    ImGui::BeginChild("##tlrows", ImVec2(std::max(1.0f, x1 + 4.0f - origin.x), areaH - kRuler), false,
-                      ImGuiWindowFlags_NoMove);
-    std::vector<Hit> hits;
-    int clickRow = -1;
-    {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const ImVec2 c0 = ImGui::GetCursorScreenPos();
-        const float totalH = std::max(float(doc.tracks.size()) * kRow, 1.0f);
-        ImGui::InvisibleButton("##tlarea",
-                               ImVec2(std::max(1.0f, x1 + 4.0f - origin.x), std::max(totalH, areaH - kRuler - 2.0f)),
-                               ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-        const bool areaHover = ImGui::IsItemHovered();
-        const bool leftClick = areaHover && ImGui::IsMouseClicked(0);
-        const bool rightClick = areaHover && ImGui::IsMouseClicked(1);
-        const ImVec2 clipMin = ImGui::GetWindowPos();
-        const ImVec2 clipMax(clipMin.x + ImGui::GetWindowWidth(), clipMin.y + ImGui::GetWindowHeight());
-        dl->PushClipRect(clipMin, clipMax, true);
-        const double frame = 1.0 / double(std::max(1, u.fps));
-        for (std::size_t i = 0; i < doc.tracks.size(); ++i) {
-            const TimelineTrack& tr = doc.tracks[i];
-            const float y = c0.y + float(i) * kRow;
-            if (y + kRow < clipMin.y || y > clipMax.y) continue;
-            const bool trackSel = int(i) == u.track;
-            const ImU32 bg = trackSel ? IM_COL32(52, 56, 70, 255)
-                                      : ((i & 1) ? IM_COL32(33, 35, 40, 255) : IM_COL32(37, 39, 45, 255));
-            dl->AddRectFilled(ImVec2(c0.x, y), ImVec2(x1, y + kRow), bg);
-            // names
-            dl->PushClipRect(ImVec2(c0.x, y), ImVec2(x0 - 22, y + kRow), true);
-            dl->AddRectFilled(ImVec2(c0.x, y + 4), ImVec2(c0.x + 4, y + kRow - 4),
-                              kind_color(tr.kind, tr.muted ? 80 : 255));
-            dl->AddText(ImVec2(c0.x + 10, y + 4),
-                        tr.muted ? IM_COL32(120, 120, 130, 255) : IM_COL32(220, 220, 230, 255), tr.name.c_str());
-            dl->PopClipRect();
-            const ImVec2 mCentre(x0 - 12, y + kRow * 0.5f);
-            dl->AddText(ImVec2(mCentre.x - 4, y + 4),
-                        tr.muted ? IM_COL32(255, 120, 100, 255) : IM_COL32(110, 110, 120, 255), "M");
-            at_track_at("tl:track:" + std::to_string(i), Vec2{c0.x + 60, y + kRow * 0.5f});
-            at_track_at("tl:mute:" + std::to_string(i), Vec2{mCentre.x, mCentre.y});
-            // time grid
-            dl->PushClipRect(ImVec2(x0, std::max(y, clipMin.y)), ImVec2(x1, std::min(y + kRow, clipMax.y)), true);
-            if (frame * double(u.pps) >= 8.0) {
-                const long long f0 = std::max(0LL, (long long)std::floor(timeline_x_to_time(x0) / frame));
-                for (long long f = f0; double(f) * frame <= timeline_x_to_time(x1); ++f) {
-                    const float x = timeline_time_to_x(double(f) * frame);
-                    dl->AddLine(ImVec2(x, y), ImVec2(x, y + kRow),
-                                (f % std::max(1, u.fps) == 0) ? IM_COL32(255, 255, 255, 22)
-                                                              : IM_COL32(255, 255, 255, 7));
-                }
-            }
-            const float cy = y + kRow * 0.5f;
-            if (tr.kind == TimelineTrackKind::Property) {
-                const bool dragging = u.drag == TimelineUi::Drag::Keys && u.dragMoved && trackSel;
-                for (const ClipKey& k : tr.property.keys) {
-                    const float x = timeline_time_to_x(double(k.t));
-                    if (x < x0 - 8 || x > x1 + 8) continue;
-                    const long long tick = tick_of(double(k.t));
-                    const bool keySel = trackSel && u.keys.count(tick) > 0;
-                    const float r = 5.0f;
-                    const ImU32 fill = tr.muted ? IM_COL32(110, 110, 118, 255) : (keySel ? kSelected : kKeyColor);
-                    const bool stepKey = tr.property.stepped || k.interp == ClipInterp::Step;
-                    if (stepKey) {
-                        dl->AddRectFilled(ImVec2(x - r + 1, cy - r + 1), ImVec2(x + r - 1, cy + r - 1), fill);
-                    } else if (k.interp == ClipInterp::Bezier) {
-                        dl->AddCircleFilled(ImVec2(x, cy), r, fill);
-                    } else {
-                        dl->AddQuadFilled(ImVec2(x, cy - r), ImVec2(x + r, cy), ImVec2(x, cy + r), ImVec2(x - r, cy),
-                                          fill);
-                    }
-                    hits.push_back({Hit::Key, int(i), tick, 0, ImVec2(x, cy), ImVec2(x, cy)});
-                    at_track_at(std::format("tl:key:{}:{}", i, tick), Vec2{x, cy});
-                    if (dragging && keySel) {
-                        const float gx = timeline_time_to_x(double(k.t) + u.dragOffset);
-                        dl->AddQuadFilled(ImVec2(gx, cy - r), ImVec2(gx + r, cy), ImVec2(gx, cy + r),
-                                          ImVec2(gx - r, cy), IM_COL32(255, 190, 60, 110));
-                    }
-                }
+void TimelinePanel::declare_form(toolui::Ui& ui, const CutsceneHost& host) {
+    CutsceneModel& m = *host.model;
+    if (form_ == Form::Item &&
+        (!m.doc() || m.selectedTrack < 0 || std::size_t(m.selectedTrack) >= m.doc()->tracks.size() ||
+         m.doc()->tracks[std::size_t(m.selectedTrack)].kind == TimelineTrackKind::Property))
+        form_ = Form::None;
+    if (form_ == Form::None || !host.canEdit) return;
+    ui.row("form", wrapping_row());
+    const auto button = [&](const char* key, const std::string& at, const Text& name, bool enabled, const Text& reason,
+                            bool primary) {
+        toolui::ButtonProps p;
+        p.name = name;
+        p.style = primary ? toolui::ButtonStyle::Primary : toolui::ButtonStyle::Plain;
+        p.enabled = enabled;
+        p.reason = reason;
+        if (!at.empty()) node(at, ui.child_id(key));
+        return toolui::button(ui, key, p).clicked;
+    };
+    const auto field = [&](const char* key, const std::string& at, const Text& name, std::string& value,
+                           const Text& placeholder, float width) {
+        note(ui, std::string(key) + "-label", name, false, false);
+        toolui::TextFieldProps p;
+        p.name = name;
+        p.value = value;
+        p.placeholder = placeholder;
+        p.layout.width = width;
+        node(at, ui.child_id(key));
+        const toolui::TextFieldResult r = toolui::text_field(ui, key, p);
+        value = r.value;
+        return r.submitted;
+    };
+    if (form_ == Form::New) {
+        bool go = field("name", "tl:new:name", "editor.timeline.name"_k, newForm_.name, {}, 160.0f);
+        note(ui, "seconds-label", "editor.timeline.length"_k, false, false);
+        node("tl:new:seconds", ui.child_id("seconds"));
+        toolui::NumberFieldProps sp;
+        sp.name = "editor.timeline.length"_k;
+        sp.value = newForm_.seconds;
+        sp.min = 0.1;
+        sp.max = 3600.0;
+        sp.unit = "s";
+        sp.layout.width = 92.0f;
+        newForm_.seconds = toolui::number_field(ui, "seconds", sp).value;
+        go |= button("create", "tl:new:create", "editor.timeline.create"_k, !newForm_.name.empty(),
+                     "editor.timeline.needName"_k, true);
+        if (button("cancel", "", "editor.timeline.cancel"_k, true, {}, false)) form_ = Form::None;
+        if (go && !newForm_.name.empty() && host.create) {
+            if (newForm_.name.find_first_of("/\\") != std::string::npos) {
+                m.error = ui.strings().resolve("editor.timeline.badName"_k);
             } else {
-                for (std::size_t n = 0; n < tr.items.size(); ++n) {
-                    const TimelineItem& it = tr.items[n];
-                    const bool itemSel = trackSel && u.item == int(n);
-                    const float xa = timeline_time_to_x(it.at);
-                    if (!has_length(tr.kind)) {
-                        if (xa < x0 - 8 || xa > x1 + 8) continue;
-                        const float r = 5.0f;
-                        const ImU32 fill = itemSel ? kSelected : kind_color(tr.kind, tr.muted ? 90 : 255);
-                        dl->AddQuadFilled(ImVec2(xa, cy - r), ImVec2(xa + r, cy), ImVec2(xa, cy + r),
-                                          ImVec2(xa - r, cy), fill);
-                        const std::string label = item_label(tr, it);
-                        dl->AddText(ImVec2(xa + 8, y + 4), IM_COL32(200, 200, 210, 200), label.c_str());
-                        hits.push_back(
-                            {Hit::Item, int(i), 0, int(n), ImVec2(xa - 6, y + 2), ImVec2(xa + 6, y + kRow - 2)});
-                        at_track_at(std::format("tl:item:{}:{}", i, n), Vec2{xa, cy});
-                        if (u.drag == TimelineUi::Drag::Item && u.dragMoved && itemSel) {
-                            const float gx = timeline_time_to_x(it.at + u.dragOffset);
-                            dl->AddQuadFilled(ImVec2(gx, cy - r), ImVec2(gx + r, cy), ImVec2(gx, cy + r),
-                                              ImVec2(gx - r, cy), IM_COL32(255, 190, 60, 110));
-                        }
-                        continue;
-                    }
-                    const float xb = std::max(timeline_time_to_x(item_end(tr, it, doc.duration)), xa + 3.0f);
-                    if (xb < x0 - 8 || xa > x1 + 8) continue;
-                    const ImU32 fill = kind_color(tr.kind, tr.muted ? 70 : (itemSel ? 230 : 150));
-                    dl->AddRectFilled(ImVec2(xa, y + 3), ImVec2(xb, y + kRow - 3), fill, 3.0f);
-                    dl->AddRect(ImVec2(xa, y + 3), ImVec2(xb, y + kRow - 3),
-                                itemSel ? kSelected : IM_COL32(20, 20, 24, 255), 3.0f, 0, itemSel ? 2.0f : 1.0f);
-                    dl->PushClipRect(ImVec2(xa + 2, y), ImVec2(std::max(xa + 3, xb - 2), y + kRow), true);
-                    dl->AddText(ImVec2(xa + 5, y + 4), IM_COL32(20, 20, 24, 255), item_label(tr, it).c_str());
-                    dl->PopClipRect();
-                    hits.push_back({Hit::Item, int(i), 0, int(n), ImVec2(xa, y + 3), ImVec2(xb, y + kRow - 3)});
-                    at_track_at(std::format("tl:item:{}:{}", i, n), Vec2{xa + 6, cy});
-                    at_track_at(std::format("tl:itemend:{}:{}", i, n), Vec2{xb - 2, cy});
-                    if (u.drag == TimelineUi::Drag::Item && u.dragMoved && itemSel)
-                        dl->AddRect(ImVec2(timeline_time_to_x(it.at + u.dragOffset), y + 3),
-                                    ImVec2(timeline_time_to_x(it.at + u.dragOffset) + (xb - xa), y + kRow - 3),
-                                    IM_COL32(255, 190, 60, 220));
-                    if (u.drag == TimelineUi::Drag::ItemEnd && u.dragMoved && itemSel)
-                        dl->AddRect(ImVec2(xa, y + 3),
-                                    ImVec2(timeline_time_to_x(u.dragAnchor + u.dragOffset), y + kRow - 3),
-                                    IM_COL32(255, 190, 60, 220));
-                }
-            }
-            dl->PopClipRect();
-        }
-        // the playhead
-        const float px = timeline_time_to_x(u.playhead);
-        if (px >= x0 && px <= x1)
-            dl->AddLine(ImVec2(px, clipMin.y), ImVec2(px, clipMax.y), IM_COL32(255, 80, 70, 230), 1.5f);
-        dl->PopClipRect();
-
-        // ---- clicks
-        if (leftClick || rightClick) {
-            const int row = int(std::floor((mouse.y - c0.y) / kRow));
-            clickRow = row >= 0 && row < int(doc.tracks.size()) ? row : -1;
-            if (mouse.x < x0) {
-                if (clickRow >= 0) {
-                    if (leftClick && mouse.x >= x0 - 22) {  // the M of the row
-                        const TimelineTrack& tr = doc.tracks[std::size_t(clickRow)];
-                        (void)timeline_edit(
-                            "tl:mute:" + std::to_string(uiFrame_),
-                            {{"timeline.set_track",
-                              Json::object({{"path", u.path}, {"track", clickRow}, {"muted", !tr.muted}})}});
-                    } else {
-                        u.track = clickRow;
-                        u.keys.clear();
-                        u.item = -1;
-                    }
-                }
-            } else if (mouse.x <= x1) {
-                const Hit* hit = nullptr;
-                for (auto it = hits.rbegin(); it != hits.rend() && !hit; ++it) {
-                    if (it->kind == Hit::Key) {
-                        if (std::fabs(it->a.x - mouse.x) <= kPick && std::fabs(it->a.y - mouse.y) <= kRow * 0.5f)
-                            hit = &*it;
-                    } else if (mouse.x >= it->a.x && mouse.x <= it->b.x && mouse.y >= it->a.y && mouse.y <= it->b.y) {
-                        hit = &*it;
-                    }
-                }
-                if (hit && hit->kind == Hit::Item && leftClick && u.drag == TimelineUi::Drag::None) {
-                    const TimelineTrack& tr = doc.tracks[std::size_t(hit->track)];
-                    const TimelineItem& item = tr.items[std::size_t(hit->item)];
-                    u.track = hit->track;
-                    u.item = hit->item;
-                    u.keys.clear();
-                    const bool onEdge = has_length(tr.kind) && mouse.x >= hit->b.x - kEdge;
-                    u.drag = onEdge ? TimelineUi::Drag::ItemEnd : TimelineUi::Drag::Item;
-                    u.dragItem = hit->item;
-                    u.dragPressT = mouseT;
-                    u.dragAnchor = onEdge ? item_end(tr, item, doc.duration) : item.at;
-                    u.dragOffset = 0;
-                    u.dragMoved = false;
-                    u.dragStartX = mouse.x;
-                    u.dragStartY = mouse.y;
-                } else if (hit && hit->kind == Hit::Key && leftClick && u.drag == TimelineUi::Drag::None) {
-                    if (u.track != hit->track) u.keys.clear();
-                    u.track = hit->track;
-                    u.item = -1;
-                    if (io.KeyShift) {
-                        if (!u.keys.erase(hit->tick)) u.keys.insert(hit->tick);
-                    } else if (!u.keys.count(hit->tick)) {
-                        u.keys = {hit->tick};
-                    }
-                    if (u.keys.count(hit->tick)) {
-                        u.drag = TimelineUi::Drag::Keys;
-                        u.dragTrack = hit->track;
-                        u.dragPressT = mouseT;
-                        u.dragOffset = 0;
-                        u.dragMoved = false;
-                        u.dragStartX = mouse.x;
-                        u.dragStartY = mouse.y;
-                    }
-                } else if (hit && rightClick) {
-                    u.track = hit->track;
-                    if (hit->kind == Hit::Key) {
-                        if (!u.keys.count(hit->tick)) u.keys = {hit->tick};
-                        u.item = -1;
-                    } else {
-                        u.item = hit->item;
-                        u.keys.clear();
-                    }
-                } else if (!hit && clickRow >= 0) {
-                    u.track = clickRow;
-                    u.keys.clear();
-                    u.item = -1;
-                    const TimelineTrack& tr = doc.tracks[std::size_t(clickRow)];
-                    if (leftClick && ImGui::IsMouseDoubleClicked(0) && tr.kind == TimelineTrackKind::Property) {
-                        const double t = std::clamp(snapped(mouseT), 0.0, doc.duration);
-                        if (timeline_edit(
-                                "tl:addkey:" + std::to_string(uiFrame_),
-                                {{"timeline.set_keys",
-                                  Json::object(
-                                      {{"path", u.path},
-                                       {"track", clickRow},
-                                       {"keys", Json::array({Json::object(
-                                                    {{"t", round_t(t)}, {"value", value_at(tr.property, t)}})})}})}}))
-                            u.keys = {tick_of(round_t(t))};
-                    }
-                }
-            }
-            if (rightClick && clickRow >= 0) {
-                u.ctxTrack = clickRow;
-                if (u.track != clickRow) {
-                    u.track = clickRow;
-                    u.keys.clear();
-                    u.item = -1;
-                }
-                ImGui::OpenPopup("##tlctx");
+                form_ = Form::None;
+                later_ = [&host, path = "assets/timelines/" + newForm_.name + ".timeline.json",
+                          seconds = newForm_.seconds] { host.create(path, seconds); };
             }
         }
-        if (ImGui::BeginPopup("##tlctx")) {
-            if (u.ctxTrack >= 0 && u.ctxTrack < int(doc.tracks.size())) {
-                const TimelineTrack& tr = doc.tracks[std::size_t(u.ctxTrack)];
-                ImGui::TextDisabled("%s", tr.name.c_str());
-                if (ImGui::MenuItem(tr.muted ? "Unmute" : "Mute")) {
-                    (void)timeline_edit(
-                        "tl:mute:" + std::to_string(uiFrame_),
-                        {{"timeline.set_track",
-                          Json::object({{"path", u.path}, {"track", u.ctxTrack}, {"muted", !tr.muted}})}});
-                }
-                at_track("tl:ctx:mute");
-                if (ImGui::MenuItem("Remove track")) {
-                    if (timeline_edit(
-                            "tl:rmtrack:" + std::to_string(uiFrame_),
-                            {{"timeline.remove_track", Json::object({{"path", u.path}, {"track", u.ctxTrack}})}})) {
-                        u.track = -1;
-                        u.keys.clear();
-                        u.item = -1;
-                    }
-                }
-                at_track("tl:ctx:remove");
-                ImGui::SetItemTooltip(
-                    "timeline.remove_track: the track with all its keys or items (undo brings it back)");
-            }
-            ImGui::EndPopup();
+    } else if (form_ == Form::Track) {
+        static const Text kNamesOfKinds[] = {
+            kind_text(TimelineTrackKind::Property), kind_text(TimelineTrackKind::Animation),
+            kind_text(TimelineTrackKind::Card),     kind_text(TimelineTrackKind::Fade),
+            kind_text(TimelineTrackKind::Sound),    kind_text(TimelineTrackKind::Music),
+            kind_text(TimelineTrackKind::Event),    kind_text(TimelineTrackKind::Command)};
+        std::vector<toolui::DropOption> kinds;
+        for (std::size_t i = 0; i < std::size(kKinds); ++i) kinds.push_back(option(kKinds[i], kNamesOfKinds[i]));
+        node("tl:addtrack:kind", ui.child_id("kind"));
+        lists_.emplace_back("tl:addtrack:kind:", ui.child_id("kind.list"));
+        toolui::DropDownProps kp;
+        kp.name = "editor.timeline.kind"_k;
+        kp.options = kinds;
+        kp.value = trackForm_.kind;
+        kp.layout.width = 130.0f;
+        const toolui::DropDownResult k = toolui::drop_down(ui, "kind", kp);
+        if (k.changed) trackForm_.kind = k.value;
+        bool go = field("name", "tl:addtrack:name", "editor.timeline.name"_k, trackForm_.name,
+                        "editor.timeline.optional"_k, 120.0f);
+        const bool property = trackForm_.kind == "property";
+        if (property || trackForm_.kind == "animation")
+            go |= field("entity", "tl:addtrack:entity", "editor.timeline.entity"_k, trackForm_.entity,
+                        "editor.timeline.ownEntity"_k, 140.0f);
+        if (property) {
+            go |= field("component", "tl:addtrack:component", "editor.timeline.component"_k, trackForm_.component, {},
+                        120.0f);
+            go |= field("field", "tl:addtrack:field", "editor.timeline.field"_k, trackForm_.field, {}, 120.0f);
         }
+        go |= button("go", "tl:addtrack:add", "editor.timeline.add"_k, true, {}, true);
+        if (button("cancel", "", "editor.timeline.cancel"_k, true, {}, false)) form_ = Form::None;
+        if (go) later_ = [this, &host] { add_track(host); };
+    } else {
+        const TimelineTrackKind kind = m.doc()->tracks[std::size_t(m.selectedTrack)].kind;
+        bool ready = true;
+        bool go = false;
+        if (kind == TimelineTrackKind::Command) {
+            std::vector<toolui::DropOption> commands;
+            for (const std::string& c : timeline_allowed_commands()) commands.push_back(option(c, literal_text(c)));
+            node("tl:additem:command", ui.child_id("command"));
+            lists_.emplace_back("tl:additem:command:", ui.child_id("command.list"));
+            toolui::DropDownProps cp;
+            cp.name = "editor.timeline.command"_k;
+            cp.options = commands;
+            cp.value = itemCommand_;
+            cp.layout.width = 200.0f;
+            const toolui::DropDownResult c = toolui::drop_down(ui, "command", cp);
+            if (c.changed) itemCommand_ = c.value;
+            ready = !itemCommand_.empty();
+        } else if (kind != TimelineTrackKind::Fade) {
+            const Text what = kind == TimelineTrackKind::Card    ? Text("editor.timeline.text"_k)
+                              : kind == TimelineTrackKind::Sound ? Text("editor.timeline.soundFile"_k)
+                              : kind == TimelineTrackKind::Music ? Text("editor.timeline.musicFile"_k)
+                              : kind == TimelineTrackKind::Event ? Text("editor.timeline.eventName"_k)
+                                                                 : Text("editor.timeline.clip"_k);
+            go = field("text", "tl:additem:text", what, itemText_, {}, 220.0f);
+            ready = !itemText_.empty();
+        }
+        go |= button("go", "tl:additem:add", "editor.timeline.add"_k, ready, "editor.timeline.fillFirst"_k, true);
+        if (button("cancel", "", "editor.timeline.cancel"_k, true, {}, false)) form_ = Form::None;
+        if (go && ready) later_ = [this, &host] { add_item(host); };
     }
-    ImGui::EndChild();
-
-    // ---- the end of a drag: ONE command for the whole gesture
-    if (u.drag != TimelineUi::Drag::None && u.drag != TimelineUi::Drag::Pan && !io.MouseDown[0]) {
-        const TimelineUi::Drag d = u.drag;
-        u.drag = TimelineUi::Drag::None;
-        const std::string key = "tl:drag:" + std::to_string(uiFrame_);
-        const bool track_ok = u.track >= 0 && u.track < int(doc.tracks.size());
-        if (d == TimelineUi::Drag::Keys && u.dragMoved && std::fabs(u.dragOffset) > 1e-9 && track_ok) {
-            const TimelineTrack& tr = doc.tracks[std::size_t(u.track)];
-            Json times = Json::array();
-            std::set<long long> after;
-            for (const ClipKey& k : tr.property.keys)
-                if (u.keys.count(tick_of(double(k.t)))) {
-                    times.push_back(round_t(double(k.t)));
-                    after.insert(tick_of(round_t(double(k.t) + u.dragOffset)));
-                }
-            const double offset = round_t(u.dragOffset);
-            if (!times.empty() &&
-                timeline_edit(
-                    key,
-                    {{"timeline.move_keys",
-                      Json::object({{"path", u.path}, {"track", u.track}, {"times", times}, {"offset", offset}})}}))
-                u.keys = after;
-        } else if (d == TimelineUi::Drag::Item && u.dragMoved && std::fabs(u.dragOffset) > 1e-9 && track_ok) {
-            const TimelineTrack& tr = doc.tracks[std::size_t(u.track)];
-            if (u.dragItem >= 0 && u.dragItem < int(tr.items.size())) {
-                const double at = round_t(tr.items[std::size_t(u.dragItem)].at + u.dragOffset);
-                if (timeline_edit(key, {{"timeline.set_item", Json::object({{"path", u.path},
-                                                                            {"track", u.track},
-                                                                            {"item", u.dragItem},
-                                                                            {"set", Json::object({{"at", at}})}})}}))
-                    u.item = u.lastResult.value("item", u.dragItem);
-            }
-        } else if (d == TimelineUi::Drag::ItemEnd && u.dragMoved && std::fabs(u.dragOffset) > 1e-9 && track_ok) {
-            const TimelineTrack& tr = doc.tracks[std::size_t(u.track)];
-            if (u.dragItem >= 0 && u.dragItem < int(tr.items.size())) {
-                const double at = tr.items[std::size_t(u.dragItem)].at;
-                const double length = round_t(std::max(0.05, u.dragAnchor + u.dragOffset - at));
-                (void)timeline_edit(
-                    key, {{"timeline.set_item", Json::object({{"path", u.path},
-                                                              {"track", u.track},
-                                                              {"item", u.dragItem},
-                                                              {"set", Json::object({{"duration", length}})}})}});
-            }
-        }
-    }
-    // the playhead over the ruler
-    {
-        const float px = timeline_time_to_x(u.playhead);
-        if (px >= x0 && px <= x1) {
-            wdl->AddLine(ImVec2(px, yRuler), ImVec2(px, yRows), IM_COL32(255, 80, 70, 230), 1.5f);
-            wdl->AddTriangleFilled(ImVec2(px - 5, yRuler), ImVec2(px + 5, yRuler), ImVec2(px, yRuler + 9),
-                                   IM_COL32(255, 80, 70, 255));
-        }
-    }
+    ui.close();
 }
 
-// --------------------------------------------------------------------------------------------- inspector and check --
-void Editor::draw_timeline_bottom() {
-    TimelineUi& u = timeline_;
-    ImGui::BeginChild("##tlbottom", ImVec2(0, 0), true);
-    if (ImGui::BeginTabBar("##tltabs")) {
-        ImGuiTabItemFlags inspectorFlags = u.focusInspector ? ImGuiTabItemFlags_SetSelected : 0;
-        u.focusInspector = false;
-        if (ImGui::BeginTabItem("Inspector", nullptr, inspectorFlags)) {
-            draw_timeline_inspector();
-            ImGui::EndTabItem();
-        }
-        at_track("tl:tab:inspector");
-        const std::string checkLabel =
-            u.checked ? std::format("Check ({})##tlcheck", u.issues.size()) : std::string("Check##tlcheck");
-        const ImGuiTabItemFlags checkFlags = u.focusCheck ? ImGuiTabItemFlags_SetSelected : 0;
-        u.focusCheck = false;
-        if (ImGui::BeginTabItem(checkLabel.c_str(), nullptr, checkFlags)) {
-            draw_timeline_check();
-            ImGui::EndTabItem();
-        }
-        at_track("tl:tab:check");
-        ImGui::EndTabBar();
+// ----------------------------------------------------------------------------------------------------------------- edits
+
+void TimelinePanel::add_key_or_item(const CutsceneHost& host) {
+    CutsceneModel& m = *host.model;
+    const TimelineDoc* doc = m.doc();
+    if (!doc || m.selectedTrack < 0 || std::size_t(m.selectedTrack) >= doc->tracks.size()) return;
+    const TimelineTrack& tr = doc->tracks[std::size_t(m.selectedTrack)];
+    if (tr.kind != TimelineTrackKind::Property) {
+        itemText_ = tr.kind == TimelineTrackKind::Card ? "Text" : std::string();
+        form_ = Form::Item;
+        return;
     }
-    ImGui::EndChild();
+    const double t = snap_ ? snap_to_frames(host.playhead, kFps) : host.playhead;
+    const Json key = Json::object({{"t", clip_round_time(t)}, {"value", value_at(tr.property, t)}});
+    const std::string id = CutsceneModel::key_id(m.selectedTrack, t);
+    if (run(host, once("tl:add"), m.set_key(m.selectedTrack, key))) m.select_clip(id);
 }
 
-void Editor::draw_timeline_check() {
-    TimelineUi& u = timeline_;
-    if (!u.checked) {
-        ImGui::TextDisabled(
-            "Press Check to look for problems: a click on one selects the track, key or item it names.");
-        return;
+void TimelinePanel::add_item(const CutsceneHost& host) {
+    CutsceneModel& m = *host.model;
+    const TimelineDoc* doc = m.doc();
+    if (!doc || m.selectedTrack < 0 || std::size_t(m.selectedTrack) >= doc->tracks.size()) return;
+    const int track = m.selectedTrack;
+    const TimelineTrackKind kind = doc->tracks[std::size_t(track)].kind;
+    const double at = snap_ ? snap_to_frames(host.playhead, kFps) : host.playhead;
+    Json item = Json::object({{"at", clip_round_time(at)}});
+    switch (kind) {
+        case TimelineTrackKind::Card:
+            item["duration"] = 2.0;
+            item["text"] = itemText_;
+            break;
+        case TimelineTrackKind::Fade:
+            item["duration"] = 1.0;
+            item["color"] = "#000000";
+            item["from"] = 0.0;
+            item["to"] = 1.0;
+            break;
+        case TimelineTrackKind::Sound: item["sound"] = itemText_; break;
+        case TimelineTrackKind::Music: item["music"] = itemText_; break;
+        case TimelineTrackKind::Event: item["name"] = itemText_; break;
+        case TimelineTrackKind::Animation: item["clip"] = itemText_; break;
+        case TimelineTrackKind::Command: item["command"] = itemCommand_; break;
+        case TimelineTrackKind::Property: return;
     }
-    if (!u.checkNote.empty()) ImGui::TextWrapped("%s", u.checkNote.c_str());
-    for (std::size_t i = 0; i < u.issues.size(); ++i) {
-        const TimelineUi::Issue& is = u.issues[i];
-        ImGui::PushID(int(i));
-        ImGui::PushStyleColor(ImGuiCol_Text, is.error ? ImVec4(1, 0.5f, 0.45f, 1) : ImVec4(1, 0.82f, 0.4f, 1));
-        const std::string line = std::format("{} {}: {}", is.error ? "error" : "warning", is.pointer, is.message);
-        const bool clicked = ImGui::Selectable(line.c_str());
-        ImGui::PopStyleColor();
-        at_track("tl:issue:" + std::to_string(i));
-        if (!is.fix.empty()) ImGui::SetItemTooltip("%s", is.fix.c_str());
-        if (clicked) {
-            timeline_select_issue(is);
-            u.focusInspector = true;
-        }
-        ImGui::PopID();
-    }
+    const std::size_t before = doc->tracks[std::size_t(track)].items.size();
+    if (!run(host, once("tl:additem"), m.add_item(track, item))) return;
+    form_ = Form::None;
+    // The new item is the last one in the file's order.
+    if (m.doc() && std::size_t(track) < m.doc()->tracks.size() &&
+        m.doc()->tracks[std::size_t(track)].items.size() > before)
+        for (const TimelineItem& it : m.doc()->tracks[std::size_t(track)].items)
+            if (it.at == clip_round_time(at)) m.select_clip(CutsceneModel::item_id(track, it.source));
 }
 
-void Editor::draw_timeline_inspector() {
-    TimelineUi& u = timeline_;
-    // An edit reloads u.doc and frees the document it replaced: this frame keeps its own copy, so every track, key
-    // and item referenced below stays valid after one (the next frame reads the new document).
-    const std::shared_ptr<const TimelineDoc> hold = u.doc;
-    if (!hold) return;  // an edit of the track area can leave the panel without a document (the file went away)
-    const TimelineDoc& doc = *hold;
-    if (u.track < 0 || u.track >= int(doc.tracks.size())) {
-        ImGui::TextDisabled("Click a track, a key or an item. Drag keys and items to move them; the right end of a "
-                            "card, fade or music item "
-                            "resizes it. Double click a property row to add a key.");
-        return;
-    }
-    const TimelineTrack& tr = doc.tracks[std::size_t(u.track)];
-    std::string problem;
-    // ---- an item
-    if (has_items(tr.kind) && u.item >= 0 && u.item < int(tr.items.size())) {
-        const TimelineItem& it = tr.items[std::size_t(u.item)];
-        ImGui::TextDisabled("%s item %d of '%s'", timeline_track_kind_name(tr.kind), u.item, tr.name.c_str());
-        Json set = Json::object();
-        auto put = [&](const char* k, Json v) { set[k] = std::move(v); };
-        if (auto v = field_number(u, "at", "at (s)", it.at, 0.01f, 0.0, doc.duration, "%.3f")) put("at", *v);
-        switch (tr.kind) {
-            case TimelineTrackKind::Card: {
-                if (auto v =
-                        field_number(u, "duration", "duration (s)", it.duration, 0.01f, 0.05, doc.duration, "%.3f"))
-                    put("duration", *v);
-                if (auto v = field_text(u, "text", "text", it.text)) put("text", Json(*v));
-                if (auto v = field_number(u, "fadeIn", "fade in (s)", it.fadeIn, 0.01f, 0.0, 60.0, "%.2f"))
-                    put("fadeIn", *v);
-                if (auto v = field_number(u, "fadeOut", "fade out (s)", it.fadeOut, 0.01f, 0.0, 60.0, "%.2f"))
-                    put("fadeOut", *v);
-                if (auto v = field_position(u, "position", "position", it.position)) put("position", *v);
-                // the style is one object of the file: change one key of it, keep the rest
-                const Json* raw = nullptr;
-                if (u.raw.is_object() && u.raw.contains("tracks") && std::size_t(u.track) < u.raw["tracks"].size()) {
-                    const Json& rt = u.raw["tracks"][std::size_t(u.track)];
-                    if (rt.contains("items") && std::size_t(it.source) < rt["items"].size())
-                        raw = &rt["items"][std::size_t(it.source)];
-                }
-                Json style =
-                    raw && raw->contains("style") && (*raw)["style"].is_object() ? (*raw)["style"] : Json::object();
-                if (auto v =
-                        field_number(u, "style.size", "text size", double(it.style.size), 0.001f, 0.01, 0.5, "%.3f")) {
-                    style["size"] = *v;
-                    put("style", style);
-                }
-                if (auto v = field_color(u, "style.color", "text colour", it.style.color)) {
-                    style["color"] = *v;
-                    put("style", style);
-                }
-                if (!it.words.empty())
-                    ImGui::TextDisabled(
-                        "%zu words with their own timing (edit them in the file or with timeline.set_item)",
-                        it.words.size());
-                break;
-            }
-            case TimelineTrackKind::Fade:
-                if (auto v =
-                        field_number(u, "duration", "duration (s)", it.duration, 0.01f, 0.05, doc.duration, "%.3f"))
-                    put("duration", *v);
-                if (auto v = field_color(u, "color", "colour", it.color)) put("color", *v);
-                if (auto v = field_number(u, "from", "from", double(it.from), 0.01f, 0.0, 1.0, "%.2f")) put("from", *v);
-                if (auto v = field_number(u, "to", "to", double(it.to), 0.01f, 0.0, 1.0, "%.2f")) put("to", *v);
-                break;
-            case TimelineTrackKind::Sound:
-                if (auto v = field_text(u, "sound", "sound file", it.file)) put("sound", Json(*v));
-                if (auto v = field_number(u, "volume", "volume", double(it.volume), 0.01f, 0.0, 4.0, "%.2f"))
-                    put("volume", *v);
-                if (auto v = field_text(u, "bus", "bus", it.bus)) put("bus", Json(*v));
-                break;
-            case TimelineTrackKind::Music:
-                if (auto v = field_text(u, "music", "music file", it.file)) put("music", Json(*v));
-                if (auto v = field_number(u, "volume", "volume", double(it.volume), 0.01f, 0.0, 4.0, "%.2f"))
-                    put("volume", *v);
-                if (auto v = field_number(u, "duration", "duration (s)", it.duration, 0.01f, 0.0, doc.duration, "%.3f"))
-                    put("duration", *v);
-                if (auto v = field_number(u, "fadeIn", "fade in (s)", it.fadeIn, 0.01f, 0.0, 60.0, "%.2f"))
-                    put("fadeIn", *v);
-                if (auto v = field_number(u, "fadeOut", "fade out (s)", it.fadeOut, 0.01f, 0.0, 60.0, "%.2f"))
-                    put("fadeOut", *v);
-                break;
-            case TimelineTrackKind::Event:
-                if (auto v = field_text(u, "name", "event name", it.name)) put("name", Json(*v));
-                if (auto v = field_json(u, "data", "data (JSON)", it.data, problem)) put("data", *v);
-                break;
-            case TimelineTrackKind::Command:
-                if (auto v = field_text(u, "command", "command", it.command)) put("command", Json(*v));
-                if (auto v = field_json(u, "args", "args (JSON)", it.data, problem)) put("args", *v);
-                break;
-            case TimelineTrackKind::Animation:
-                if (auto v = field_text(u, "clip", "clip", it.clip)) put("clip", Json(*v));
-                if (auto v = field_text(u, "entity", "entity", it.entity)) put("entity", Json(*v));
-                if (auto v = field_number(u, "speed", "speed", double(it.speed), 0.01f, 0.01, 16.0, "%.2f"))
-                    put("speed", *v);
-                if (auto v = field_bool(u, "loop", "loop", it.loop)) put("loop", Json(*v));
-                break;
-            default: break;
-        }
-        if (!problem.empty()) u.error = problem;
-        if (!set.empty()) {
-            if (timeline_edit("tl:item:" + set.begin().key() + ":" + u.path + ":" + std::to_string(u.track),
-                              {{"timeline.set_item",
-                                Json::object({{"path", u.path}, {"track", u.track}, {"item", u.item}, {"set", set}})}}))
-                u.item = u.lastResult.value("item", u.item);
-        }
-        return;
-    }
-    // ---- keys of a property track
-    if (tr.kind == TimelineTrackKind::Property && !u.keys.empty()) {
-        if (u.keys.size() > 1) {
-            ImGui::TextDisabled("%zu keys of '%s' selected: drag one to move them all, Delete removes them.",
-                                u.keys.size(), tr.name.c_str());
+void TimelinePanel::add_track(const CutsceneHost& host) {
+    CutsceneModel& m = *host.model;
+    if (!m.doc()) return;
+    Json args = Json::object({{"path", m.path}, {"kind", trackForm_.kind}});
+    if (!trackForm_.name.empty()) args["name"] = trackForm_.name;
+    const bool property = trackForm_.kind == "property";
+    if ((property || trackForm_.kind == "animation") && !trackForm_.entity.empty()) args["entity"] = trackForm_.entity;
+    if (property) {
+        args["component"] = trackForm_.component;
+        args["field"] = trackForm_.field;
+        const std::optional<Json> value =
+            host.liveValue ? host.liveValue(trackForm_.entity, trackForm_.component, trackForm_.field) : std::nullopt;
+        if (!value) {
+            m.error = "The entity has no field " + trackForm_.component + "." + trackForm_.field + ".";
             return;
         }
-        const ClipKey* key = nullptr;
-        for (const ClipKey& k : tr.property.keys)
-            if (u.keys.count(tick_of(double(k.t)))) key = &k;
-        if (!key) return;
-        const ClipTrack& ct = tr.property;
-        ImGui::TextDisabled("key at %.3f s of '%s' (%s.%s)", double(key->t), tr.name.c_str(), ct.component.c_str(),
-                            ct.spelled.c_str());
-        if (auto v = field_number(u, "t", "time (s)", double(key->t), 0.01f, 0.0, doc.duration, "%.3f")) {
-            const double offset = round_t(*v - double(key->t));
-            if (std::fabs(offset) > 1e-9 &&
-                timeline_edit("tl:keytime:" + u.path + ":" + std::to_string(u.track),
-                              {{"timeline.move_keys", Json::object({{"path", u.path},
-                                                                    {"track", u.track},
-                                                                    {"times", Json::array({round_t(double(key->t))})},
-                                                                    {"offset", offset}})}}))
-                u.keys = {tick_of(round_t(*v))};
-        }
-        Json kj = key_json(ct, *key, double(key->t));
-        // the value: one box per channel (a stepping field takes JSON)
-        if (!ct.stepped) {
-            const int n = std::clamp(ct.channels, 1, 4);
-            const std::string id = field_id(u, "value");
-            label_column("value");
-            float v[4] = {key->value[0], key->value[1], key->value[2], key->value[3]};
-            if (u.editId == id)
-                for (int k = 0; k < 4; ++k) v[k] = u.editF[std::size_t(k)];
-            ImGui::SetNextItemWidth(220);
-            const char* chan[4] = {"x", "y", "z", "w"};
-            bool changed = false;
-            if (n == 1) {
-                changed = ImGui::DragFloat(("##" + id).c_str(), v, 0.01f, 0.0f, 0.0f, "%.3f");
-            } else {
-                changed =
-                    ImGui::DragScalarN(("##" + id).c_str(), ImGuiDataType_Float, v, n, 0.01f, nullptr, nullptr, "%.3f");
-            }
-            (void)chan;
-            if (changed) {
-                u.editId = id;
-                for (int k = 0; k < 4; ++k) u.editF[std::size_t(k)] = v[k];
-            }
-            at_track("tl:value");
-            if (ImGui::IsItemDeactivatedAfterEdit() && u.editId == id) {
-                u.editId.clear();
-                auto r = [](float x) { return std::round(double(x) * 1e5) / 1e5; };
-                if (n == 1)
-                    kj["value"] = r(v[0]);
-                else {
-                    Json arr = Json::array();
-                    for (int k = 0; k < n; ++k) arr.push_back(r(v[k]));
-                    kj["value"] = arr;
-                }
-                (void)timeline_edit(
-                    "tl:keyvalue:" + u.path + ":" + std::to_string(u.track),
-                    {{"timeline.set_keys",
-                      Json::object({{"path", u.path}, {"track", u.track}, {"keys", Json::array({kj})}})}});
-            }
-        } else if (auto j = field_json(u, "value", "value (JSON)", key->raw, problem)) {
-            kj["value"] = *j;
-            (void)timeline_edit("tl:keyvalue:" + u.path + ":" + std::to_string(u.track),
-                                {{"timeline.set_keys",
-                                  Json::object({{"path", u.path}, {"track", u.track}, {"keys", Json::array({kj})}})}});
-        }
-        if (!problem.empty()) u.error = problem;
-        if (!ct.stepped) {
-            label_column("interpolation");
-            std::vector<std::string> names = {"linear", "step", "bezier"};
-            for (const std::string& e : clip_ease_names()) names.push_back(e);
-            const std::string current = key_interp_name(*key);
-            ImGui::SetNextItemWidth(160);
-            if (ImGui::BeginCombo("##tlinterp", current.c_str())) {
-                for (const std::string& n : names)
-                    if (ImGui::Selectable(n.c_str(), n == current)) {
-                        Json k2 = kj;
-                        k2["interp"] = n;
-                        (void)timeline_edit(
-                            "tl:interp:" + std::to_string(uiFrame_),
-                            {{"timeline.set_keys",
-                              Json::object({{"path", u.path}, {"track", u.track}, {"keys", Json::array({k2})}})}});
-                    }
-                ImGui::EndCombo();
-            }
-            at_track("tl:interp");
-            ImGui::SetItemTooltip("How the value gets from this key to the next one");
-        }
-        return;
+        const double t = snap_ ? snap_to_frames(host.playhead, kFps) : host.playhead;
+        args["keys"] = Json::array({Json::object({{"t", clip_round_time(t)}, {"value", *value}})});
+    } else {
+        args["items"] = Json::array();
     }
-    // ---- the track itself
-    ImGui::TextDisabled("%s track '%s'", timeline_track_kind_name(tr.kind), tr.name.c_str());
-    if (auto v = field_text(u, "trackname", "name", tr.name))
-        (void)timeline_edit(
-            "tl:rename:" + u.path + ":" + std::to_string(u.track),
-            {{"timeline.set_track", Json::object({{"path", u.path}, {"track", u.track}, {"name", *v}})}});
-    if (tr.kind == TimelineTrackKind::Property || tr.kind == TimelineTrackKind::Animation) {
-        if (auto v = field_text(u, "trackentity", "entity", tr.entity))
-            (void)timeline_edit(
-                "tl:aim:" + u.path + ":" + std::to_string(u.track),
-                {{"timeline.set_track", Json::object({{"path", u.path}, {"track", u.track}, {"entity", *v}})}});
-        ImGui::TextDisabled("empty = the entity that has the Timeline");
-    }
-    if (tr.kind == TimelineTrackKind::Property)
-        ImGui::TextDisabled("%s.%s, %zu keys", tr.property.component.c_str(), tr.property.spelled.c_str(),
-                            tr.property.keys.size());
-    else
-        ImGui::TextDisabled("%zu items", tr.items.size());
-    if (auto v = field_bool(u, "muted", "muted", tr.muted))
-        (void)timeline_edit(
-            "tl:mute:" + std::to_string(uiFrame_),
-            {{"timeline.set_track", Json::object({{"path", u.path}, {"track", u.track}, {"muted", *v}})}});
+    const int added = int(m.doc()->tracks.size());
+    if (!run(host, once("tl:addtrack"), {{"timeline.add_track", std::move(args)}})) return;
+    form_ = Form::None;
+    m.select_track(added);
 }
 
-// --------------------------------------------------------------------------------------------------------- overlay --
-// The cards and fades at the playhead, over the viewport picture (sizes are fractions of the picture, like the game's).
-void Editor::timeline_draw_overlay(ImDrawList* dl, ImVec2 imgMin, ImVec2 size) {
-    TimelineUi& u = timeline_;
-    u.overlayCards = u.overlayFades = 0;
-    if (!showTimeline_ || !u.doc || !u.preview || play_ != PlayState::Edit || size.x <= 1 || size.y <= 1) return;
-    const TimelineSample sample = sample_timeline(*u.doc, u.playhead);
-    const ImVec2 imgMax(imgMin.x + size.x, imgMin.y + size.y);
-    dl->PushClipRect(imgMin, imgMax, true);
-    for (const TimelineFadeState& f : sample.fades) {
-        dl->AddRectFilled(imgMin, imgMax, to_u32(f.color));
-        ++u.overlayFades;
+void TimelinePanel::remove_selected(const CutsceneHost& host) {
+    CutsceneModel& m = *host.model;
+    std::vector<std::string> clips(m.selection.keys.begin(), m.selection.keys.end());
+    std::string why;
+    const std::vector<ModelCall> calls = m.remove(clips, &why);
+    if (calls.empty()) {
+        if (!why.empty()) m.error = why;
+        return;
     }
-    ImFont* font = ImGui::GetFont();
-    for (const TimelineCardState& c : sample.cards) {
-        if (c.track < 0 || std::size_t(c.track) >= u.doc->tracks.size()) continue;
-        const TimelineTrack& tr = u.doc->tracks[std::size_t(c.track)];
-        if (c.item < 0 || std::size_t(c.item) >= tr.items.size() || c.text.empty()) continue;
-        const TimelineItem& it = tr.items[std::size_t(c.item)];
-        const float px = std::clamp(it.style.size * size.y, 6.0f, 400.0f);
-        const ImVec2 ts = font->CalcTextSizeA(px, 1e9f, 0.0f, c.text.c_str());
-        float x = imgMin.x + it.position.x * size.x;
-        const float y = imgMin.y + it.position.y * size.y - ts.y * 0.5f;
-        if (it.style.align == TimelineAlign::Center) x -= ts.x * 0.5f;
-        if (it.style.align == TimelineAlign::Right) x -= ts.x;
-        const float a = float(c.alpha);
-        if (it.style.background.a > 0.0f)
-            dl->AddRectFilled(ImVec2(x - px * 0.3f, y - px * 0.15f),
-                              ImVec2(x + ts.x + px * 0.3f, y + ts.y + px * 0.15f), to_u32(it.style.background, a));
-        dl->AddText(font, px, ImVec2(x, y), to_u32(it.style.color, a), c.text.c_str());
-        ++u.overlayCards;
+    if (run(host, once("tl:delete"), calls)) {
+        m.selection.clear();
+        m.selection_changed();
     }
-    dl->PopClipRect();
+}
+
+// ----------------------------------------------------------------------------------------------------------------- tracks
+
+void TimelinePanel::declare_header(toolui::Ui& ui, const CutsceneHost& host, std::string_view rowKey) {
+    CutsceneModel& m = *host.model;
+    ui.row("line", line());
+    if (rowKey.starts_with("g:")) {
+        const std::string group(rowKey.substr(2));
+        toolui::ButtonProps p;
+        p.name = literal_text(group);
+        p.icon = m.folded(group) ? toolui::Icon::ChevronRight : toolui::Icon::ChevronDown;
+        p.tooltip = "editor.timeline.foldTip"_k;
+        p.layout.shrink = 1.0f;
+        node("tl:group:" + group, ui.child_id("fold"));
+        if (toolui::button(ui, "fold", p).clicked) later_ = [&m, group] { m.set_folded(group, !m.folded(group)); };
+        ui.close();
+        return;
+    }
+    const int track = track_of_row(rowKey);
+    const TimelineDoc* doc = m.doc();
+    if (track < 0 || !doc || std::size_t(track) >= doc->tracks.size()) {
+        ui.close();
+        return;
+    }
+    const TimelineTrack& tr = doc->tracks[std::size_t(track)];
+    toolui::ButtonProps name;
+    name.name = literal_text(tr.name);
+    name.style = toolui::ButtonStyle::Toggle;
+    name.on = m.selectedTrack == track;
+    name.tooltip = kind_text(tr.kind);
+    name.layout.grow = 1.0f;
+    name.layout.shrink = 1.0f;
+    name.layout.minWidth = 0.0f;
+    node("tl:track:" + std::to_string(track), ui.child_id("name"));
+    if (toolui::button(ui, "name", name).clicked) later_ = [&m, track] { m.select_track(track); };
+    toolui::ButtonProps mute;
+    mute.name = "editor.timeline.mute"_k;
+    mute.style = toolui::ButtonStyle::Toggle;
+    mute.on = tr.muted;
+    mute.tooltip = "editor.timeline.muteTip"_k;
+    mute.enabled = host.canEdit;
+    mute.reason = "editor.timeline.stopFirst"_k;
+    node("tl:mute:" + std::to_string(track), ui.child_id("mute"));
+    if (toolui::button(ui, "mute", mute).clicked)
+        later_ = [this, &host, track, muted = !tr.muted] {
+            run(host, once("tl:mute"), host.model->set_track(track, "muted", muted));
+        };
+    ui.close();
+}
+
+void TimelinePanel::declare_tracks(toolui::Ui& ui, const CutsceneHost& host) {
+    CutsceneModel& m = *host.model;
+    toolui::TimelineViewProps view;
+    view.name = "editor.timeline.tracks"_k;
+    view.model = &m;
+    view.view = &view_;
+    view.selection = &m.selection;
+    view.playhead = host.playhead;
+    view.fps = snap_ ? double(kFps) : 0.0;
+    view.snap = snap_;
+    view.names = kNames;
+    view.header = [&](toolui::Ui& inside, std::string_view row) { declare_header(inside, host, row); };
+    view.placeholder = "editor.timeline.noTracks"_k;
+    view.tooltip = "editor.timeline.tracksTip"_k;
+    view.enabled = true;
+    view.layout = filling();
+    tracksId_ = ui.child_id("tracks");
+    node("tl:ruler", tracksId_);
+    const toolui::TimelineViewResult r = toolui::timeline_view(ui, "tracks", view);
+
+    if (r.changed) m.selection_changed();
+    if (r.seek && host.seek) host.seek(*r.seek);
+    if (r.playPause && host.togglePlay && host.canEdit) host.togglePlay();
+    if (r.activated) tab_ = "inspector";
+    if (!r.refused.empty() && host.notify) host.notify(toolui::literal_text(r.refused), 1);
+    if (host.canEdit) {
+        if (r.move) {
+            std::vector<std::string> moved;
+            if (run(host, once("tl:move"), m.move(r.move->keys, r.move->seconds, &moved)) && !moved.empty()) {
+                m.selection.clear();
+                for (const std::string& k : moved) m.selection.keys.insert(k);
+                m.selection_changed();
+            }
+        }
+        if (r.trim) {
+            std::vector<std::string> moved;
+            run(host, once("tl:trim"), m.trim(r.trim->key, r.trim->start, r.trim->length, &moved));
+        }
+        if (!r.remove.empty()) {
+            std::string why;
+            const std::vector<ModelCall> calls = m.remove(r.remove, &why);
+            if (calls.empty() && !why.empty()) m.error = why;
+            if (run(host, once("tl:delete"), calls)) {
+                m.selection.clear();
+                m.selection_changed();
+            }
+        }
+        if (r.doubleClicked) {
+            const int track = track_of_row(r.doubleClickedTrack);
+            if (track >= 0 && m.doc() && std::size_t(track) < m.doc()->tracks.size() &&
+                m.doc()->tracks[std::size_t(track)].kind == TimelineTrackKind::Property) {
+                const double t = snap_ ? snap_to_frames(*r.doubleClicked, kFps) : *r.doubleClicked;
+                const Json key = Json::object(
+                    {{"t", clip_round_time(t)}, {"value", value_at(m.doc()->tracks[std::size_t(track)].property, t)}});
+                if (run(host, once("tl:add"), m.set_key(track, key))) m.select_clip(CutsceneModel::key_id(track, t));
+            }
+        }
+    }
+
+    // The menu of what was pressed on. Its items are made when it is asked for.
+    if (r.context) {
+        menuClip_ = r.context->key;
+        menuRow_ = r.contextTrack;
+        menuTime_ = std::max(0.0, r.context->at.x);
+        menu_.clear();
+        const auto item = [&](const char* id, const Text& label, const char* at = "") {
+            toolui::menus::Item i = toolui::menus::action(ui.strings().resolve(label), {}, host.canEdit);
+            i.key = id;
+            i.atName = at;
+            i.reason = host.canEdit ? std::string() : ui.strings().resolve("editor.timeline.stopFirst"_k);
+            menu_.push_back(std::move(i));
+        };
+        if (!menuClip_.empty()) item("delete", "editor.timeline.delete"_k);
+        const int track = track_of_row(menuRow_);
+        if (track >= 0 && m.doc() && std::size_t(track) < m.doc()->tracks.size()) {
+            item("mute",
+                 m.doc()->tracks[std::size_t(track)].muted ? Text("editor.timeline.unmute"_k)
+                                                           : Text("editor.timeline.mute"_k),
+                 "tl:ctx:mute");
+            item("removeTrack", "editor.timeline.removeTrack"_k, "tl:ctx:remove");
+        }
+        item("marker", "editor.timeline.markerHere"_k);
+    }
+    toolui::ContextMenuProps menu;
+    menu.target = tracksId_;
+    menu.name = "editor.timeline.tracksMenu"_k;
+    menu.items = menu_;
+    const toolui::MenuResult chosen = toolui::context_menu(ui, "menu", menu);
+    if (chosen.chosen.empty() || !host.canEdit) return;
+    const int track = track_of_row(menuRow_);
+    if (chosen.chosen == "delete") {
+        if (!m.selection.contains(menuClip_)) m.select_clip(menuClip_);
+        remove_selected(host);
+    } else if (chosen.chosen == "marker") {
+        run(host, once("tl:marker"),
+            m.add_marker(snap_ ? snap_to_frames(menuTime_, kFps) : menuTime_,
+                         "marker" + std::to_string(m.marker_count() + 1)));
+    } else if (track >= 0 && m.doc() && std::size_t(track) < m.doc()->tracks.size()) {
+        if (chosen.chosen == "mute")
+            run(host, once("tl:mute"), m.set_track(track, "muted", !m.doc()->tracks[std::size_t(track)].muted));
+        else if (chosen.chosen == "removeTrack")
+            if (run(host, once("tl:removetrack"), m.remove_track(track))) m.select_track(-1);
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------------- side
+
+void TimelinePanel::declare_side(toolui::Ui& ui, const CutsceneHost& host) {
+    toolui::Layout column = filling();
+    column.gap = toolui::Space::X4;
+    ui.column("side", column);
+    const std::size_t count = host.issues ? host.issues->size() : 0;
+    const std::vector<toolui::TabItem> tabs{{"inspector", "editor.timeline.inspector"_k},
+                                            {"markers", "editor.timeline.markers"_k},
+                                            {"curve", "editor.timeline.curve"_k},
+                                            {"check", count
+                                                          ? Text("editor.timeline.checkCount"_k, Json{{"count", count}})
+                                                          : Text("editor.timeline.check"_k)}};
+    toolui::TabsProps tp;
+    tp.name = "editor.timeline.sideTabs"_k;
+    tp.tabs = tabs;
+    tp.value = tab_;
+    const toolui::TabsResult t = toolui::tabs(ui, "tabs", tp);
+    if (t.changed) tab_ = t.value;
+    for (const toolui::TabPlace& p : t.places) node("tl:tab:" + p.key, p.id);
+    if (tab_ == "markers") {
+        declare_markers(ui, host);
+    } else if (tab_ == "curve") {
+        declare_curve(ui, host);
+    } else if (tab_ == "check") {
+        declare_check(ui, host);
+    } else {
+        toolui::ScrollAreaProps sp;
+        sp.name = "editor.timeline.inspector"_k;
+        sp.layout = filling();
+        toolui::scroll_area(ui, "body", sp, [&] { declare_inspector(ui, host); });
+    }
+    ui.close();
+}
+
+void TimelinePanel::declare_inspector(toolui::Ui& ui, const CutsceneHost& host) {
+    CutsceneModel& m = *host.model;
+    const TimelineDoc* doc = m.doc();
+    if (!doc) return;
+    std::optional<CutsceneModel::ClipRef> one;
+    if (m.selection.size() == 1) one = m.ref(*m.selection.keys.begin());
+    if (m.selection.size() > 1) {
+        note(ui, "many", Text("editor.timeline.many"_k, Json{{"count", m.selection.size()}}));
+    } else if (one && !one->item) {
+        inspect_key(ui, host, *one);
+    } else if (one) {
+        inspect_item(ui, host, one->track, one->source);
+    } else if (m.selectedTrack >= 0 && std::size_t(m.selectedTrack) < doc->tracks.size()) {
+        inspect_track(ui, host, m.selectedTrack);
+    } else {
+        note(ui, "empty", "editor.timeline.inspectorHelp"_k);
+    }
+}
+
+void TimelinePanel::inspect_key(toolui::Ui& ui, const CutsceneHost& host, const CutsceneModel::ClipRef& ref) {
+    CutsceneModel& m = *host.model;
+    const TimelineDoc* doc = m.doc();
+    const TimelineTrack& tr = doc->tracks[std::size_t(ref.track)];
+    const ClipKey* key = m.key_near(ref.track, ref.t);
+    if (!key) return;
+    const ClipTrack& ct = tr.property;
+    const bool edit = host.canEdit;
+    // Keyed by the key: what a field was being given is not given to another one.
+    const std::string scope = "key:" + CutsceneModel::key_id(ref.track, ref.t);
+    toolui::Layout column;
+    column.gap = toolui::Space::X4;
+    column.shrink = 0.0f;
+    ui.column(scope, column);
+    note(ui, "header",
+         Text("editor.timeline.keyAt"_k, Json{{"time", std::format("{:.3f}", ref.t)},
+                                              {"track", tr.name},
+                                              {"field", ct.component + "." + ct.spelled}}));
+    const std::string path = m.path;
+    const int track = ref.track;
+    field_row(ui, "time", "editor.timeline.time"_k, [&] {
+        node("tl:keytime", ui.child_id("value"));
+        if (const auto v =
+                number_edit(ui, "value", "editor.timeline.time"_k, ref.t, {0.0, doc->duration, 4, "s", edit}))
+            later_ = [this, &host, &m, track, from = ref.t, to = *v] {
+                if (run(host, once("tl:keytime"), m.move_key(track, from, to)))
+                    m.select_clip(CutsceneModel::key_id(track, to));
+            };
+    });
+    // The key as it is, with what was given instead of its value or its way on.
+    const auto put = [this, &host, &m, track](Json next) {
+        later_ = [this, &host, &m, track, next = std::move(next)] {
+            run(host, once("tl:value"), m.set_key(track, next));
+        };
+    };
+    const Json now = key_json(ct, *key, ref.t);
+    field_row(ui, "value", "editor.timeline.value"_k, [&] {
+        node("tl:value", ui.child_id("value"));
+        if (ct.stepped) {
+            if (const auto s = text_edit(ui, "value", "editor.timeline.value"_k, key->raw.dump(), edit)) {
+                auto parsed = parse_json(*s, "value");
+                if (!parsed.ok()) {
+                    m.error = "value is not valid JSON: " + parsed.error().to_string();
+                    return;
+                }
+                Json next = now;
+                next["value"] = *parsed;
+                put(std::move(next));
+            }
+        } else if (ct.channels <= 1) {
+            if (const auto v = number_edit(ui, "value", "editor.timeline.value"_k, double(key->value[0]),
+                                           {-1e9, 1e9, -1, {}, edit})) {
+                Json next = now;
+                next["value"] = std::round(*v * 1e5) / 1e5;
+                put(std::move(next));
+            }
+        } else {
+            toolui::VectorFieldProps p;
+            p.name = "editor.timeline.value"_k;
+            p.count = std::clamp(ct.channels, 2, 4);
+            for (int c = 0; c < p.count; ++c) p.values[std::size_t(c)] = double(key->value[std::size_t(c)]);
+            p.enabled = edit;
+            p.layout.grow = 1.0f;
+            const toolui::VectorFieldResult r = toolui::vector_field(ui, "value", p);
+            if (r.committed) {
+                Json values = Json::array();
+                for (int c = 0; c < p.count; ++c) values.push_back(std::round(r.values[std::size_t(c)] * 1e5) / 1e5);
+                Json next = now;
+                next["value"] = std::move(values);
+                put(std::move(next));
+            }
+        }
+    });
+    if (!ct.stepped) {
+        field_row(ui, "interp", "editor.timeline.interp"_k, [&] {
+            std::vector<toolui::DropOption> options;
+            for (const char* n : {"linear", "step", "bezier"}) options.push_back(option(n, literal_text(n)));
+            for (const std::string& n : clip_ease_names())
+                if (n != "linear") options.push_back(option(n, literal_text(n)));
+            node("tl:interp", ui.child_id("value"));
+            lists_.emplace_back("tl:interp:", ui.child_id("value.list"));
+            toolui::DropDownProps p;
+            p.name = "editor.timeline.interp"_k;
+            p.options = options;
+            p.value = key_interp_name(*key);
+            p.enabled = edit;
+            p.reason = "editor.timeline.stopFirst"_k;
+            p.layout.grow = 1.0f;
+            const toolui::DropDownResult r = toolui::drop_down(ui, "value", p);
+            if (r.changed && r.value != p.value) {
+                Json next = Json::object({{"t", now["t"]}, {"value", now["value"]}});
+                if (r.value != "linear") next["interp"] = r.value;
+                put(std::move(next));
+            }
+        });
+    }
+    ui.close();
+}
+
+void TimelinePanel::inspect_item(toolui::Ui& ui, const CutsceneHost& host, int track, int source) {
+    CutsceneModel& m = *host.model;
+    const TimelineDoc* doc = m.doc();
+    const TimelineItem* item = m.item_at(track, source);
+    if (!item) return;
+    const TimelineTrack& tr = doc->tracks[std::size_t(track)];
+    const bool edit = host.canEdit;
+    toolui::Layout column;
+    column.gap = toolui::Space::X4;
+    column.shrink = 0.0f;
+    ui.column("item:" + CutsceneModel::item_id(track, source), column);
+    note(ui, "header", Text("editor.timeline.itemOf"_k, Json{{"track", tr.name}}));
+    const std::string keyOf = m.path + ":" + std::to_string(track) + ":" + std::to_string(source);
+    const auto set = [this, &host, &m, track, source, keyOf](const char* field, Json value) {
+        later_ = [this, &host, &m, track, source, keyOf, field, value = std::move(value)] {
+            run(host, std::string("tl:item:") + field + ":" + keyOf,
+                m.set_item(track, source, Json::object({{field, value}})));
+        };
+    };
+    const auto number = [&](const char* field, const Text& label, double value, double lo, double hi,
+                            const char* unit) {
+        field_row(ui, field, label, [&] {
+            node(std::string("tl:item-field:") + field, ui.child_id("value"));
+            if (const auto v = number_edit(ui, "value", label, value, {lo, hi, -1, unit, edit})) set(field, *v);
+        });
+    };
+    const auto text = [&](const char* field, const Text& label, const std::string& value) {
+        field_row(ui, field, label, [&] {
+            node(std::string("tl:item-field:") + field, ui.child_id("value"));
+            if (const auto s = text_edit(ui, "value", label, value, edit)) set(field, *s);
+        });
+    };
+    const auto color = [&](const char* field, const Text& label, const Color& value) {
+        field_row(ui, field, label, [&] {
+            node(std::string("tl:item-field:") + field, ui.child_id("value"));
+            if (const auto c = color_edit(ui, "value", label, value, edit)) set(field, *c);
+        });
+    };
+    const auto json = [&](const char* field, const Text& label, const Json& value) {
+        field_row(ui, field, label, [&] {
+            node(std::string("tl:item-field:") + field, ui.child_id("value"));
+            if (const auto s = text_edit(ui, "value", label, value.is_null() ? "{}" : value.dump(), edit)) {
+                auto parsed = parse_json(*s, field);
+                if (parsed.ok())
+                    set(field, *parsed);
+                else
+                    m.error = std::string(field) + " is not valid JSON: " + parsed.error().to_string();
+            }
+        });
+    };
+    const double end = doc->duration;
+    number("at", "editor.timeline.at"_k, item->at, 0.0, end, "s");
+    switch (tr.kind) {
+        case TimelineTrackKind::Card: {
+            number("duration", "editor.timeline.duration"_k, item->duration, 0.05, end, "s");
+            text("text", "editor.timeline.text"_k, item->text);
+            number("fadeIn", "editor.timeline.fadeIn"_k, item->fadeIn, 0.0, 60.0, "s");
+            number("fadeOut", "editor.timeline.fadeOut"_k, item->fadeOut, 0.0, 60.0, "s");
+            field_row(ui, "position", "editor.timeline.position"_k, [&] {
+                toolui::VectorFieldProps p;
+                p.name = "editor.timeline.position"_k;
+                p.count = 2;
+                p.values = {double(item->position.x), double(item->position.y), 0.0, 0.0};
+                p.min = 0.0;
+                p.max = 1.0;
+                p.decimals = 3;
+                p.enabled = edit;
+                p.layout.grow = 1.0f;
+                const toolui::VectorFieldResult r = toolui::vector_field(ui, "value", p);
+                auto unit = [](double v) { return std::round(std::clamp(v, 0.0, 1.0) * 1000.0) / 1000.0; };
+                if (r.committed) set("position", Json::array({unit(r.values[0]), unit(r.values[1])}));
+            });
+            // The style is one object: what the file has, with the one value changed.
+            Json style = Json::object();
+            const Json& raw = m.raw();
+            if (raw.is_object() && raw.contains("tracks") && raw["tracks"].is_array() &&
+                std::size_t(track) < raw["tracks"].size()) {
+                const Json& items = raw["tracks"][std::size_t(track)];
+                if (items.is_object() && items.contains("items") && items["items"].is_array() &&
+                    std::size_t(source) < items["items"].size()) {
+                    const Json& it = items["items"][std::size_t(source)];
+                    if (it.is_object() && it.contains("style") && it["style"].is_object()) style = it["style"];
+                }
+            }
+            field_row(ui, "size", "editor.timeline.size"_k, [&] {
+                if (const auto v = number_edit(ui, "value", "editor.timeline.size"_k, double(item->style.size),
+                                               {0.01, 0.5, 3, {}, edit})) {
+                    Json next = style;
+                    next["size"] = *v;
+                    set("style", std::move(next));
+                }
+            });
+            field_row(ui, "color", "editor.timeline.color"_k, [&] {
+                if (const auto c = color_edit(ui, "value", "editor.timeline.color"_k, item->style.color, edit)) {
+                    Json next = style;
+                    next["color"] = *c;
+                    set("style", std::move(next));
+                }
+            });
+            if (!item->words.empty())
+                note(ui, "words", Text("editor.timeline.words"_k, Json{{"count", item->words.size()}}));
+            break;
+        }
+        case TimelineTrackKind::Fade:
+            number("duration", "editor.timeline.duration"_k, item->duration, 0.05, end, "s");
+            color("color", "editor.timeline.color"_k, item->color);
+            number("from", "editor.timeline.from"_k, double(item->from), 0.0, 1.0, "");
+            number("to", "editor.timeline.to"_k, double(item->to), 0.0, 1.0, "");
+            break;
+        case TimelineTrackKind::Sound:
+            text("sound", "editor.timeline.soundFile"_k, item->file);
+            number("volume", "editor.timeline.volume"_k, double(item->volume), 0.0, 4.0, "");
+            text("bus", "editor.timeline.bus"_k, item->bus);
+            break;
+        case TimelineTrackKind::Music:
+            text("music", "editor.timeline.musicFile"_k, item->file);
+            number("volume", "editor.timeline.volume"_k, double(item->volume), 0.0, 4.0, "");
+            number("duration", "editor.timeline.duration"_k, item->duration, 0.0, end, "s");
+            number("fadeIn", "editor.timeline.fadeIn"_k, item->fadeIn, 0.0, 60.0, "s");
+            number("fadeOut", "editor.timeline.fadeOut"_k, item->fadeOut, 0.0, 60.0, "s");
+            break;
+        case TimelineTrackKind::Event:
+            text("name", "editor.timeline.eventName"_k, item->name);
+            json("data", "editor.timeline.data"_k, item->data);
+            break;
+        case TimelineTrackKind::Command:
+            field_row(ui, "command", "editor.timeline.command"_k, [&] {
+                std::vector<toolui::DropOption> commands;
+                for (const std::string& c : timeline_allowed_commands()) commands.push_back(option(c, literal_text(c)));
+                toolui::DropDownProps p;
+                p.name = "editor.timeline.command"_k;
+                p.options = commands;
+                p.value = item->command;
+                p.enabled = edit;
+                p.reason = "editor.timeline.stopFirst"_k;
+                p.layout.grow = 1.0f;
+                const toolui::DropDownResult r = toolui::drop_down(ui, "value", p);
+                if (r.changed && r.value != item->command) set("command", r.value);
+            });
+            json("args", "editor.timeline.args"_k, item->data);
+            break;
+        case TimelineTrackKind::Animation:
+            text("clip", "editor.timeline.clip"_k, item->clip);
+            text("entity", "editor.timeline.entity"_k, item->entity);
+            number("speed", "editor.timeline.speed"_k, double(item->speed), 0.01, 16.0, "");
+            field_row(ui, "loop", "editor.timeline.loop"_k, [&] {
+                toolui::CheckboxProps p;
+                p.name = "editor.timeline.loop"_k;
+                p.hideName = true;
+                p.value = item->loop ? toolui::CheckState::On : toolui::CheckState::Off;
+                p.enabled = edit;
+                p.reason = "editor.timeline.stopFirst"_k;
+                const toolui::CheckResult r = toolui::checkbox(ui, "value", p);
+                if (r.changed) set("loop", r.checked);
+            });
+            break;
+        case TimelineTrackKind::Property: break;
+    }
+    ui.close();
+}
+
+void TimelinePanel::inspect_track(toolui::Ui& ui, const CutsceneHost& host, int track) {
+    CutsceneModel& m = *host.model;
+    const TimelineTrack& tr = m.doc()->tracks[std::size_t(track)];
+    const bool edit = host.canEdit;
+    toolui::Layout column;
+    column.gap = toolui::Space::X4;
+    column.shrink = 0.0f;
+    ui.column("track:" + std::to_string(track), column);
+    note(ui, "header", kind_text(tr.kind));
+    const auto set = [this, &host, &m, track](const char* field, Json value) {
+        later_ = [this, &host, &m, track, field, value = std::move(value)] {
+            run(host, once("tl:track"), m.set_track(track, field, value));
+        };
+    };
+    field_row(ui, "name", "editor.timeline.name"_k, [&] {
+        node("tl:rename", ui.child_id("value"));
+        if (const auto s = text_edit(ui, "value", "editor.timeline.name"_k, tr.name, edit))
+            if (!s->empty()) set("name", *s);
+    });
+    const bool property = tr.kind == TimelineTrackKind::Property;
+    if (property || tr.kind == TimelineTrackKind::Animation)
+        field_row(ui, "entity", "editor.timeline.entity"_k, [&] {
+            node("tl:aim", ui.child_id("value"));
+            if (const auto s =
+                    text_edit(ui, "value", "editor.timeline.entity"_k, tr.entity, edit, "editor.timeline.ownEntity"_k))
+                set("entity", *s);
+        });
+    if (property)
+        note(ui, "what",
+             Text("editor.timeline.fieldKeys"_k, Json{{"field", tr.property.component + "." + tr.property.spelled},
+                                                      {"count", tr.property.keys.size()}}));
+    else
+        note(ui, "what", Text("editor.timeline.items"_k, Json{{"count", tr.items.size()}}));
+    toolui::CheckboxProps muted;
+    muted.name = "editor.timeline.muted"_k;
+    muted.value = tr.muted ? toolui::CheckState::On : toolui::CheckState::Off;
+    muted.enabled = edit;
+    muted.reason = "editor.timeline.stopFirst"_k;
+    node("tl:muted", ui.child_id("muted"));
+    const toolui::CheckResult r = toolui::checkbox(ui, "muted", muted);
+    if (r.changed) set("muted", r.checked);
+    ui.close();
+}
+
+void TimelinePanel::declare_markers(toolui::Ui& ui, const CutsceneHost& host) {
+    CutsceneModel& m = *host.model;
+    const TimelineDoc* doc = m.doc();
+    toolui::ButtonProps add;
+    add.name = "editor.timeline.addMarker"_k;
+    add.icon = toolui::Icon::Add;
+    add.tooltip = "editor.timeline.addMarkerTip"_k;
+    add.enabled = host.canEdit;
+    add.reason = "editor.timeline.stopFirst"_k;
+    node("tl:addmarker", ui.child_id("add"));
+    if (toolui::button(ui, "add", add).clicked)
+        later_ = [this, &host, &m] {
+            run(host, once("tl:marker"),
+                m.add_marker(snap_ ? snap_to_frames(host.playhead, kFps) : host.playhead,
+                             "marker" + std::to_string(m.marker_count() + 1)));
+        };
+    if (markersOf_.lock() != m.shared()) {
+        markersOf_ = m.shared();
+        markerRows_.items.clear();
+        for (std::size_t i = 0; i < doc->markers.size(); ++i)
+            markerRows_.items.push_back({"m" + std::to_string(i), doc->markers[i].name, {}});
+        markerRows_.changed();
+    }
+    toolui::ListProps list;
+    list.name = "editor.timeline.markers"_k;
+    list.model = &markerRows_;
+    list.selection = &markerSelection_;
+    list.multiple = false;
+    list.typeToFind = false;
+    list.placeholder = "editor.timeline.noMarkers"_k;
+    list.layout = filling();
+    list.content = [&](toolui::Ui& inside, const toolui::RowInfo& row) {
+        const int i = int(row.row);
+        const TimelineDoc* d = m.doc();
+        if (!d || std::size_t(i) >= d->markers.size()) return;
+        const auto& marker = d->markers[std::size_t(i)];
+        if (const auto s = text_edit(inside, "name", "editor.timeline.name"_k, marker.name, host.canEdit))
+            later_ = [this, &host, &m, i, name = *s] { run(host, once("tl:marker"), m.rename_marker(i, name)); };
+        if (const auto v = number_edit(inside, "time", "editor.timeline.time"_k, marker.t,
+                                       {0.0, d->duration, 3, "s", host.canEdit, 88.0f}))
+            later_ = [this, &host, &m, i, t = *v] { run(host, once("tl:marker"), m.move_marker(i, t)); };
+        toolui::ButtonProps del;
+        del.name = "editor.timeline.delete"_k;
+        del.icon = toolui::Icon::Close;
+        del.bare = true;
+        del.tooltip = "editor.timeline.removeMarker"_k;
+        del.enabled = host.canEdit;
+        del.reason = "editor.timeline.stopFirst"_k;
+        if (toolui::button(inside, "remove", del).clicked)
+            later_ = [this, &host, &m, i] { run(host, once("tl:marker"), m.remove_marker(i)); };
+    };
+    const toolui::ListResult r = toolui::list(ui, "markers", list);
+    if (r.activated && host.seek) {
+        const std::optional<std::size_t> i = markerRows_.index_of(*r.activated);
+        if (i && *i < doc->markers.size()) host.seek(doc->markers[*i].t);
+    }
+}
+
+void TimelinePanel::declare_curve(toolui::Ui& ui, const CutsceneHost& host) {
+    CutsceneModel& m = *host.model;
+    const TimelineDoc* doc = m.doc();
+    const int track = m.selectedTrack;
+    if (track < 0 || std::size_t(track) >= doc->tracks.size() ||
+        doc->tracks[std::size_t(track)].kind != TimelineTrackKind::Property) {
+        note(ui, "curve-help", "editor.timeline.curveNeedsTrack"_k);
+        return;
+    }
+    curves_.show(m.shared(), track);
+    if (!curves_.editable()) {
+        note(ui, "curve-stepped", "editor.timeline.curveStepped"_k);
+        return;
+    }
+    const std::string of = m.path + "#" + std::to_string(track);
+    if (of != curveOf_) {
+        curveOf_ = of;
+        curveView_ = {};
+        curveSelection_.clear();
+    }
+    toolui::CurveEditorProps p;
+    p.name = "editor.timeline.curve"_k;
+    p.model = &curves_;
+    p.view = &curveView_;
+    p.selection = &curveSelection_;
+    p.fps = snap_ ? double(kFps) : 0.0;
+    p.playhead = host.playhead;
+    p.enabled = host.canEdit;
+    p.reason = "editor.timeline.stopFirst"_k;
+    p.layout = filling();
+    node("tl:curve", ui.child_id("curve"));
+    const toolui::CurveEditorResult r = toolui::curve_editor(ui, "curve", p);
+    if (r.edit) {
+        curves_.apply(*r.edit);
+        if (r.edit->ended) {
+            if (r.edit->cancelled) {
+                curves_.give_up();
+            } else {
+                const std::vector<ModelCall> calls = m.replace_keys(track, curves_.take());
+                if (!run(host, once("tl:curve"), calls)) curves_.give_up();
+            }
+        }
+    }
+    if (r.add) run(host, once("tl:curve"), m.replace_keys(track, curves_.with_key(*r.add)));
+    if (!r.remove.empty()) {
+        Json keys = curves_.without(r.remove);
+        if (keys.empty())
+            m.error = ui.strings().resolve("editor.timeline.keepOneKey"_k);
+        else
+            run(host, once("tl:curve"), m.replace_keys(track, std::move(keys)));
+    }
+}
+
+void TimelinePanel::declare_check(toolui::Ui& ui, const CutsceneHost& host) {
+    if (!host.checkNote.empty())
+        note(ui, "note", literal_text(host.checkNote));
+    else
+        note(ui, "help", "editor.timeline.checkHelp"_k);
+    if (issuesSeen_ != host.issuesRevision) {
+        issuesSeen_ = host.issuesRevision;
+        issueRows_.items.clear();
+        if (host.issues)
+            for (std::size_t i = 0; i < host.issues->size(); ++i) {
+                const CutsceneIssue& is = (*host.issues)[i];
+                issueRows_.items.push_back(
+                    {std::to_string(i), std::string(is.error ? "error " : "warning ") + is.pointer + ": " + is.message,
+                     is.error ? toolui::Icon::Error : toolui::Icon::Warning});
+            }
+        issueRows_.changed();
+        issueSelection_.clear();
+    }
+    toolui::ListProps list;
+    list.name = "editor.timeline.check"_k;
+    list.model = &issueRows_;
+    list.selection = &issueSelection_;
+    list.multiple = false;
+    list.layout = filling();
+    const std::string listId = ui.child_id("issues");
+    for (std::size_t i = 0; i < issueRows_.items.size() && i < 16; ++i)
+        node("tl:issue:" + std::to_string(i), toolui::view_row_id(listId, issueRows_.items[i].key));
+    const toolui::ListResult r = toolui::list(ui, "issues", list);
+    if ((r.changed || r.activated) && host.issues && host.showIssue && !issueSelection_.cursor.empty()) {
+        const std::optional<std::size_t> i = issueRows_.index_of(issueSelection_.cursor);
+        if (i && *i < host.issues->size()) host.showIssue((*host.issues)[*i]);
+    }
 }
 
 }  // namespace fa::editor

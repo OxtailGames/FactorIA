@@ -2,6 +2,7 @@
 // When the editor needs another frame: the answer it gives the platform loop (AppDesc::needs_frame, fa/platform/frame_pacer.h). The
 // events and the wakes are the platform's business; here is what the editor knows: what waits, what moves, what has a deadline. Pure
 // logic, tested headless; Editor::frame_activity fills it.
+#include <array>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -19,8 +20,6 @@ struct EditorActivity {
     // when it ends; until then a frame every kProgressSeconds.
     const char* job = nullptr;
     bool jobEnded = false;  // a job was running and none is now: one frame takes what it left
-    double caretIn = -1.0;  // seconds until a text field's caret changes (< 0: no caret blinks)
-    double toastIn = -1.0;  // seconds until a message goes away (< 0: there is none)
     double wakeIn = -1.0;   // the earliest time something else asked for (< 0: none)
     // Names for the record of why a frame ran (static strings; null: the app).
     const char* waitingFor = nullptr;
@@ -36,12 +35,6 @@ inline constexpr double kPlaySeconds = 1.0 / 120.0;
 
 FrameRequest frame_request(const EditorActivity& a);
 
-// Seconds until the text caret of ImGui changes between shown and not shown, given its blink clock `anim` (ImGui draws
-// it while anim <= 0 or in the first 0.8 s of every 1.2 s). < 0: no frame is needed for it, which is what it answers
-// with the caret shown and `idleSeconds` (since the last key) past kCaretRestSeconds: it then stays shown.
-inline constexpr double kCaretRestSeconds = 30.0;
-double caret_change_in(double anim, double idleSeconds);
-
 // Whether a panel that shows files looks at them now (Editor::files_due), `age` seconds after its last look: when a
 // file changed (kFilesFloorSeconds at most often) or `seconds` passed. `wakeIn` >= 0: it wants a frame then, which is
 // how it keeps looking where nothing tells of changes (`watched` false) or how it takes a change that came too soon.
@@ -53,9 +46,58 @@ struct FilesDue {
 inline constexpr double kFilesFloorSeconds = 0.2;
 FilesDue files_look(double age, bool changed, bool watched, double seconds);
 
+// The picture of the scene in the edit view is a texture the editor keeps: a frame draws the world again only when the
+// picture can have changed, so a pointer over a panel, a caret or a message does not pay for the scene. What the picture
+// depends on and can be compared:
+struct SceneKey {
+    std::uint64_t world = 0, entities = 0, generation = 0, files = 0;
+    std::uint64_t draws = 0;          // Engine::draw_count: a capture draws into the same target
+    std::uint64_t hidden = 0;         // the layers the Tilemap tool hides
+    int width = 0, height = 0;        // of the game's target
+    int view = 0;                     // the viewport's debug view
+    bool fxClock = false;             // "Animate effects in edit view": the renderer's effects clock runs or not
+    std::array<double, 12> camera{};  // the free camera (all zero: the game's camera, which is part of the world)
+    bool operator==(const SceneKey&) const = default;
+};
+class ScenePicture {
+public:
+    // Something that may change the picture without showing in the key: input that reaches the view or that a panel acts
+    // on, a command, a job's result. The next frames draw, since the panels act after the scene of a frame was drawn.
+    void touch() { left_ = kTouchedFrames; }
+    // True: this frame draws the world. `moving`: whatever the key says (a preview, a held button, the game).
+    // `always`: a frame that runs draws, but that alone is not a change: a paused game, whose picture still settles.
+    bool wants(const SceneKey& key, bool moving, bool always = false) {
+        changed_ = moving || left_ > 0 || !(key == last_);
+        if (!changed_ && still_ == 0) return always;
+        if (left_ > 0)
+            --left_;
+        else if (!changed_)
+            --still_;
+        return true;
+    }
+    // The world was drawn: `key` as it is after the draw, `still` what the renderer says is left to do if nothing else
+    // changes (Renderer::still_work().frames()). It counts from the last change: the frames drawn for it count it down.
+    void drawn(const SceneKey& key, int still = 0) {
+        last_ = key;
+        if (changed_) still_ = still;
+    }
+    // Frames the renderer still owes a world that no longer changes: the editor asks for them while there are any.
+    bool settling() const { return still_ > 0; }
+
+private:
+    static constexpr int kTouchedFrames = 3;
+    SceneKey last_;
+    int left_ = kTouchedFrames;
+    int still_ = 0;
+    bool changed_ = true;
+};
+// Whether a frame that ran for this cause draws the world: a wake from another thread or a panel's timer may bring or
+// pose something, a caret or a message going away does not.
+bool wake_draws_scene(FrameCause cause, const char* owner);
+
 // The two steps of a frame. `dt` is the loop's own, `real` the wall time since the frame before (< 0: there was none).
 // The editor's clock (its timers: messages, retries, looks at files) takes all the time that passed, however long it
-// drew nothing or the computer slept: whatever is due runs once. ImGui's step (animations, its own clock) takes
+// drew nothing or the computer slept: whatever is due runs once. The scene tools' step (SceneInput::next) takes
 // kUiStepCap at most. Not on demand, both are `dt`.
 inline constexpr double kUiStepCap = 2.0;
 struct FrameStep {
@@ -72,6 +114,7 @@ public:
     void begin_frame(double now);  // a frame runs: what is due by `now` is gone
     void ask(const char* owner, double at);
     void cancel(const char* owner);
+    bool asked(const char* owner) const;  // it has a time that has not come
     // The earliest time and its owner; {-1, nullptr} without one.
     std::pair<double, const char*> next() const;
 

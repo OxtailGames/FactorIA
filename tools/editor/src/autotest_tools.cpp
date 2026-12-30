@@ -1,6 +1,6 @@
 // Autotest, second half (FA_EDITOR_AUTOTEST=1): what is left of the editor's UI, driven through the REAL window.
 //
-// The editor has no manual editing tools (the AI edits), so this half covers the Audio panel (View > Audio), commands that rebuild
+// The editor has no manual editing tools (the AI edits), so this half covers the Console's Audio and Validation tabs, commands that rebuild
 // the open scene file (the Console and the AI call them), picking and the selection outline against the real renderer, and bloom in
 // the viewport. Widgets publish where they are (Editor::at_track); the script moves, presses and releases the injected mouse over
 // them exactly as a person would. After each action it checks the effect on disk, in the world and in the editor state, and takes
@@ -30,7 +30,6 @@
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -131,6 +130,17 @@ void Editor::at_build_tools_script() {
         step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name)); });
         step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name)); });
     };
+    auto panel = [this, &step, &click](const std::string& name) {
+        click("toolbar:panels");
+        step(4, [this, name] {
+            for (char c : name) inject_char(unsigned(static_cast<unsigned char>(c)));
+        });
+        step(4, [this] {
+            inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ENTER);
+            inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ENTER);
+        });
+        step(2, [] {});
+    };
     // A screenshot: first the mouse is parked on the status bar (no hover tooltip) and the toasts are cleared, three frames
     // later the window is captured (after the UI of that frame was drawn).
     auto snap = [this, &step](const std::string& file) {
@@ -151,7 +161,6 @@ void Editor::at_build_tools_script() {
         step(2, [this, at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at()); });
         struct Wheel {
             float dy, lastY = -1e9f;
-            bool lastOfWidget = false;
             int stuck = 0;
         };
         auto wheel = std::make_shared<Wheel>(Wheel{dy});
@@ -160,16 +169,10 @@ void Editor::at_build_tools_script() {
                 const std::string name = nameOf();
                 auto it = atWidgets_.find(name);
                 if (at_shown(name) && it != atWidgets_.end() && it->second.y < maxY && it->second.y > minY) return;
-                // Whether the wheel still moves anything: the widget's y while it is drawn, else the scroll of the window
-                // being wheeled (a widget scrolled out of a child window is not drawn at all, so its y never changes).
-                const bool ofWidget = it != atWidgets_.end() && at_visible(name);
-                const ImGuiContext& g = *ImGui::GetCurrentContext();
-                const ImGuiWindow* wheeled = g.WheelingWindow ? g.WheelingWindow : g.HoveredWindow;
-                if (ofWidget || wheeled) {
-                    const float y = ofWidget ? it->second.y : wheeled->Scroll.y;
-                    wheel->stuck = ofWidget == wheel->lastOfWidget && y == wheel->lastY ? wheel->stuck + 1 : 0;
-                    wheel->lastY = y;
-                    wheel->lastOfWidget = ofWidget;
+                // Whether the wheel still moves anything: the widget's y while it is drawn.
+                if (it != atWidgets_.end() && at_visible(name)) {
+                    wheel->stuck = it->second.y == wheel->lastY ? wheel->stuck + 1 : 0;
+                    wheel->lastY = it->second.y;
                     if (wheel->stuck == 2) wheel->dy = -wheel->dy;
                 }
                 const Vec2 where = at();
@@ -186,12 +189,12 @@ void Editor::at_build_tools_script() {
     };
     // The visible middle of a window, wherever this display put it: where the wheel goes to scroll that window. A widget
     // below the fold of a small display (the macOS runner's 1024x642) needs it before a click.
-    auto window_middle = [](const char* window) {
-        const ImGuiWindow* w = ImGui::FindWindowByName(window);
+    auto window_middle = [this](const char* window) {
+        const std::optional<Rect> w = at_panel_rect(window);
         if (!w) return Vec2{500, 300};
-        const ImVec2 d = ImGui::GetIO().DisplaySize;
-        const float top = std::max(w->Pos.y, 0.0f), bottom = std::min(w->Pos.y + w->Size.y, d.y - 24.0f);
-        return Vec2{std::clamp(w->Pos.x + w->Size.x * 0.5f, 0.0f, d.x), (top + bottom) * 0.5f};
+        const Vec2 d{float(sapp_width()) / dpi_, float(sapp_height()) / dpi_};
+        const float top = std::max(w->y, 0.0f), bottom = std::min(w->y + w->h, d.y - 24.0f);
+        return Vec2{std::clamp(w->x + w->w * 0.5f, 0.0f, d.x), (top + bottom) * 0.5f};
     };
     // Scroll the window `window` until `name` is shown: the way to try first is down (a form's buttons are at its end).
     // `window` is copied: the steps run later, after the code that built the script returned (a `const char*` into a local
@@ -210,6 +213,7 @@ void Editor::at_build_tools_script() {
     at.scroll_until = scroll_until;
     at.window_middle = window_middle;
     at.scroll_to = scroll_to;
+    at.panel = panel;
 
     // FA_EDITOR_AUTOTEST_REAL_CMAKE=1 (a manual end-to-end check, never set by ctest): the editor's setup context is the real
     // one, so this script does only one thing, press the CMake button of the Set Up window and let it install CMake for real
@@ -296,8 +300,8 @@ void Editor::at_build_tools_script() {
             at_section_begin(id);
             stop();
             select_id("");
-            showExport_ = showPlatformSettings_ = platformCloseAsk_ = keystoreOpen_ = false;
-            showSetup_ = setupLicenseOpen_ = showProjectDialog_ = showAudio_ = showProfiler_ = false;
+            showExport_ = showSettings_ = platformCloseAsk_ = keystoreOpen_ = false;
+            showSettings_ = setupLicenseOpen_ = showProjectDialog_ = showProfiler_ = false;
             showProject_ = showHierarchy_ = showInspector_ = true;
             if (showAnimation_ || anim_.posed)
                 anim_unpose();  // sections B2 and C2: the panels, the pose and the tools are not carried over
@@ -310,86 +314,62 @@ void Editor::at_build_tools_script() {
             showTable_ = false;
             dialogue_ = DialogueUi{};  // section D3: the Dialogue panel, its file and its buffer are not carried over
             showDialogue_ = false;
-            dressup_ = DressupUi{};  // section D4: the Dress-up window and its message are not carried over
-            showDressup_ = false;
+            dressup_ = DressupUi{};  // section D4: the Dress-up section's message is not carried over
             anim_ = AnimUi{};
             bone_ = BoneUi{};
-            terrain_ = TerrainUi{};  // section T3: the terrain tool is not carried over
-            showTerrainTool_ = false;
-            foliage_ = FoliageUi{};  // section F3: the foliage tool is not carried over
-            showFoliageTool_ = false;
-            tilemap_ = TilemapUi{};  // the tilemap tool is not carried over either
-            showTilemapTool_ = false;
-            spline_ = SplineUi{};  // section SP: the spline tool is not carried over
-            showSplineTool_ = false;
+            terrain_ = TerrainUi{};    // section T3: the terrain tool is not carried over
+            foliage_ = FoliageUi{};    // section F3: the foliage tool is not carried over
+            tilemap_ = TilemapUi{};    // the tilemap tool is not carried over either
+            spline_ = SplineUi{};      // section SP: the spline tool is not carried over
             softTool_ = SoftBodyUi{};  // section SB: the soft body tool is not carried over
-            showSoftTool_ = false;
-            worldMap_ = WorldMapUi{};  // section WM: the World Map panel is not carried over
-            showWorldMap_ = false;
-            voxel_ = VoxelUi{};  // the Voxel panel's document and stroke are not carried over
+            worldMap_ = WorldMapUi{};  // section WM: the World Map is not carried over
+            voxel_forget_panel();      // the Voxel panel's document and stroke are not carried over
             showVoxel_ = false;
-            level_ = LevelUi{};  // the Level panel's document is not carried over
+            level_forget_panel();  // the Blockout panel's document is not carried over
             showLevel_ = false;
-            showVehicle_ = false;
-            showAnimation_ = showBoneTools_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ =
-                showModelCompare_ = false;
+            showAnimation_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ = false;
             particle_close_document();  // section P3: the Particles panel, its effect and its preview are not carried over
             particle_ = ParticleUi{};
             showParticle_ = false;
             graph_close_document();  // section G3: the Graph panel, its material and its preview are not carried over
             graph_release_textures();
-            graph_ = GraphUi{};
             showGraph_ = false;
-            showSceneSettings_ = false;  // section Q3: the Scene settings panel is not carried over
-            showGraphics_ = false;       // section Q4: the Graphics settings window is not carried over
+            levelAt_.reset();       // section Q3: the level is not left selected
+            showSettings_ = false;  // section Q4: the Settings window is not carried over
             lightmap_cancel();
             lightmap_ = LightmapUi{};  // section L4: the Lightmap panel and its job are not carried over
-            showLightmap_ = false;
-            cells_.reset();  // section W2: the Cells panel and its loaded cells are not carried over
+            cells_.reset();            // section W2: the Cells section and its loaded cells are not carried over
             cellsUi_ = CellsUi{};
-            showCells_ = false;
             reset_ai_memory_state();  // section M7: the Memory window and its Tidy are not carried over
-            reset_auto_play_state();  // section S3: the Play sessions window, its list and a run still going are not carried over
-            reset_review_state();  // section R4: the Review window, its sheet, its pictures and a sheet of seeds still being made are not carried over
-            showPostFx_ =
-                false;  // section G2: the Post-processing panel, its target and its A/B switch are not carried over
-            postfx_release();
+            reset_auto_play_state();  // section S3: the Reports panel, its list and a run still going are not carried over
+            reset_review_state();  // section R4: the review sheets view, its sheet, its pictures and a sheet of seeds still being made are not carried over
+            postfx_release();  // section G2: the Post-processing section, its target and A/B switch are not carried over
             postFx_ = PostFxUi{};
-            showLevelGen_ =
-                false;  // section R3: the Level generator window, its sample, its preview and its history are not carried over
-            levelGen_.clear(level_gen_caller());
-            levelGenOpt_ = LevelGenOptions{};
-            levelGenMessage_.clear();
-            levelGenSelId_.clear();
+            levelGenUi_.session.clear(
+                level_gen_caller());  // section R3: the Level generator section is not carried over
+            level_gen_drop_picture();
+            levelGenUi_ = LevelGenUi{};
             sound_close_document();  // section K3: the Sound panel, its sound and its playback are not carried over
-            sound_release_textures();
-            if (sound_.player) sound_.player->stop();
+            sound_release();
             sound_ = SoundUi{};
             music_close_document();  // section M3: the Music panel, its song and its playback are not carried over
-            music_.preview.reset();
-            music_.model.reset();
+            music_release();
             music_ = MusicUi{};
-            modeler_cancel_variants();
-            modeler_cancel_tree();
-            modeler_cancel_compare();
-            modeler_close_document();  // section N3: the Model panel and its document are not carried over
-            modeler_release_textures();
-            modeler_.pair.reset();
-            modeler_.model.reset();
+            modeler_release();  // section N3: the Model panel, its document and its runs are not carried over
             modeler_ = ModelerUi{};
-            vector_release_textures();
-            vector_ = VectorUi{};      // section J2: the Vector panel, its drawing and its tools are not carried over
-            image_release_textures();  // section I2: the Image panel, its document and its tools are not carried over
-            image_ = ImageUi{};
-            artCheck_ = ArtCheckUi{};  // the Art check window is not carried over either
+            vector_release_textures();  // section J2: the Vector panel, its drawing and its tools are not carried over
+            image_release_textures();   // section I2: the Image panel, its document and its tools are not carried over
+            image_.reset();
             anim3d_release_textures();  // section O3: the Animation panel's 3D mode, its clip and its sheets are not carried over
             anim3d_ = Anim3DUi{};
             projBrowser_.query = BrowserQuery{};
-            exportLast_.reset();
-            exportChecked_ = -100;
+            export_.last.reset();
+            export_.invalidate();
             atMods_ = 0;
             toasts_.clear();
-            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{900, 884});
+            // Over the Console, not the frame's status line: a pointer that comes back from the frame's own parts is new to the
+            // panels, and they take its first move as no move (no hover until the next one after keys were used).
+            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{900, 860});
             focus_window("Console");  // the tab in front where the Console is docked: the same in every section
         });
         step(2, [this, id, project_file, projectJson] {
@@ -591,6 +571,24 @@ void Editor::at_build_tools_script() {
     at_section_DV(at);
     section("DR");
     at_section_DR(at);
+    section("FR");
+    at_section_FR(at);
+    section("EN");
+    at_section_EN(at);
+    section("AU");
+    at_section_AU(at);
+    section("PW");
+    at_section_PW(at);
+    section("EX");
+    at_section_EX(at);
+    section("PF");
+    at_section_PF(at);
+    section("EF");
+    at_section_EF(at);
+    section("EY");
+    at_section_EY(at);
+    section("EZ");
+    at_section_EZ(at);
     section("J3");
     at_section_J3(at);
     section("WC");

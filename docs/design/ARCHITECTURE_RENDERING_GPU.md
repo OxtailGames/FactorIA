@@ -556,10 +556,10 @@ frame). It is null on every device that is not Metal, RecordingDevice included. 
 metalfx.cpp and its tests include no `sokol_gfx.h`.
 
 **The 2D painter** (`engine/render/include/fa/render/ui_painter.h`, implemented in `src/ui_painter.cpp`, private parts in
-`src/ui_painter_internal.h`) draws what a client with its own interface needs, and the editor's Dear ImGui is the one such
-client. The public header has no ImGui and no sokol type:
+`src/ui_painter_internal.h`) draws what a client with its own interface needs, and the editor (its toolkit, tools/toolui) is the one
+such client. The public header has no sokol type:
 
-- the input is a `UiFrame`: draw lists of `UiVertex` (position, uv, packed colour; the layout of an `ImDrawVert`), 16-bit
+- the input is a `UiFrame`: draw lists of `UiVertex` (position, uv, packed colour), 16-bit
   indices, and `UiDrawCommand`s (a texture view, a nearest-or-linear flag, a clip rectangle, an index range and a vertex
   offset);
 - pictures are `UiTexture` ids made by `make_texture` (RGBA8 pixels) or `make_updatable_texture` + `update_texture` (a glyph
@@ -568,7 +568,7 @@ client. The public header has no ImGui and no sokol type:
 - a frame is `upload(frame)` outside a pass (vertices, indices, the queued texture updates through a staging buffer: all the
   writes, then all the copies), `Renderer::begin_window_pass`, `draw(swapchain, frame)`, `Renderer::end_window_pass`,
   `Renderer::commit_context()`. The pipeline is made per `TargetFormat` of the window, with SrcAlpha / OneMinusSrcAlpha blend
-  and no depth; an sRGB window gets a gamma of 2.2 on the vertex colour, as sokol_imgui did.
+  and no depth; an sRGB window gets a gamma of 2.2 on the vertex colour.
 
 `UiPainter::create` makes a `SokolDevice` of its own on the open context (sokol's ids are shared by every device on it).
 `make_ui_painter_on(Device&)` is the private way in for tests: the doctest "UiPainter: a frame is a pipeline, bindings per
@@ -580,7 +580,7 @@ bindings per texture change, a scissor and a draw per command, commands outside 
 `native_window_handles(swapchain)` returns what a window screenshot needs (the frame's `CAMetalDrawable` and the
 `id<MTLCommandQueue>` on Metal, the `ID3D11Device` and its context on D3D11). It is the editor's only native graphics access: the
 Metal capture in tools/editor/src/backbuffer_apple.mm is a blit on that queue, which has no portable form, and the editor's
-imgui_backend.cpp holds no `sg_` or `simgui_` call (its input still comes from `sapp_event`).
+ui_backend.cpp holds no `sg_` call.
 
 History: after P5c `Gpu::begin_pass`, the window pass of `Renderer::begin_window_pass` and the context lifecycle
 (`open_context`, `close_context`, `commit_context`) were still on sokol. P5d removed them: `Gpu::begin_pass` went (passes

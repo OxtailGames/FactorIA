@@ -20,7 +20,7 @@ role (see [Roles](ai-providers/AI_PROVIDERS_CONFIG.md#roles)) and can mix them.
 ## Pages
 
 - [AI providers: configuration, roles and reviews](ai-providers/AI_PROVIDERS_CONFIG.md): The config file, roles and reviews.
-- [AI providers: the built-in agent and its settings](ai-providers/AI_PROVIDERS_AGENT.md): Agent behaviour, conversations, asset providers, permission mode, the AI settings window and asset sources.
+- [AI providers: the built-in agent and its settings](ai-providers/AI_PROVIDERS_AGENT.md): Agent behaviour, conversations, asset providers, permission mode, the AI pages of Settings and asset sources.
 - [AI providers: tools, savers, retrospective and extensions](ai-providers/AI_PROVIDERS_EXTENSIONS.md): External MCP tools, token savers, the retrospective and extensions.
 
 ## Quick start
@@ -186,8 +186,8 @@ What a whole game cost, what drives it and how to see it: [AI_COSTS.md](AI_COSTS
   that looks like a key (`sk-...`, `sk-ant-...`, `AIza...`, `gsk_...`).
 * Prefer `apiKeyEnv` over `apiKey`; if the file holds a key, `chmod 600` it
   (FactorIA warns when it is world-readable). A key pasted into the editor's
-  [AI settings window](ai-providers/AI_PROVIDERS_AGENT.md#the-ai-settings-window) is stored as `apiKey` in this same
-  user-level file, which the window writes readable only by you (the file is created private before the key goes in:
+  [AI settings pages](ai-providers/AI_PROVIDERS_AGENT.md#the-ai-pages-of-settings) is stored as `apiKey` in this same
+  user-level file, which the editor writes readable only by you (the file is created private before the key goes in:
   mode 0600 on Linux and macOS, a protected ACL with your account as the only entry on Windows), and the box never shows a stored key
   again. The key is not written to a game project, a log, a notification or a command
   result, and is forgotten from the window once saved or closed.

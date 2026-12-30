@@ -25,7 +25,6 @@
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -302,6 +301,7 @@ void Editor::at_section_K(AtScript& at) {
             showOverlay_ = false;  // no selection outline in the pictures compared below
             select_id("gem");      // the Inspector shows the build error under MeshRenderer.material
         });
+        step(2, [this] { inspScrollTo_ = "MeshRenderer.material"; });  // a row off the screen carries no note
         step(1, [this, ms] {  // the Inspector reads the renderer's report twice a second: wait for it (bounded)
             atWaitCount_ = 0;
             atWaitUntil_ = [this, ms] { return ms->skip || at_visible("insp:material:error"); };
@@ -380,7 +380,7 @@ void Editor::at_section_L(AtScript& at) {
             step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name), 1); });
             step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name), 1); });
         };
-        // Drag `from` over `to` and let go: ImGui's drag and drop needs the mouse to travel with the button held.
+        // Drag `from` over `to` and let go: a drag starts only once the mouse has travelled with the button held.
         auto drag = [this, &step](const std::string& from, const std::string& to) {
             auto start = std::make_shared<Vec2>();
             step(2, [this, from, start] {
@@ -432,7 +432,7 @@ void Editor::at_section_L(AtScript& at) {
         step(2, [this, he] { he->undo = undo_depth(); });
         click("insp:Transform.position.0");
         step(4, [this] {
-            at_check(ImGui::GetIO().WantTextInput, "clicking a number in the Inspector opens it for typing");
+            at_check(shell_->ui().text_input().wanted, "clicking a number in the Inspector opens it for typing");
         });
         type_text("300");
         press_enter();
@@ -442,7 +442,9 @@ void Editor::at_section_L(AtScript& at) {
                      "typing 300 and Enter sets Transform.position.x of the selected entity (y is kept)");
             at_check(undo_depth() == he->undo + 1 && dirty(), "...as ONE undo step, and the scene is dirty");
         });
-        click("toolbar:save");
+        click("menu:file");
+        step(2, [] {});
+        click("menu:save");
         step(4, [this, scene_file] {
             at_check(!dirty(), "Save clears the dirty flag");
             const Json scene = scene_file();
@@ -450,7 +452,9 @@ void Editor::at_section_L(AtScript& at) {
             at_check(coin && coin->contains("components") && (*coin)["components"]["Transform"]["position"][0] == 300,
                      "the scene file has the value typed in the Inspector");
         });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(4, [this, position_of] {
             at_check(std::fabs(position_of("coin_2").x - 250.0f) < 0.01f, "the Undo button takes the typed value back");
         });
@@ -495,7 +499,9 @@ void Editor::at_section_L(AtScript& at) {
             at_check(sh && sh->lightLayers == 5, "clicking the toggle of layer 2 adds it to the mask (1 -> 5)");
             at_check(undo_depth() == he->undo + 1, "...as ONE undo step");
         });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(4, [this, he] {
             const Shape2D* sh = world().get<Shape2D>(world().find_by_id("coin_2"));
             at_check(sh && sh->lightLayers == 1 && undo_depth() == he->undo, "Undo takes the toggle back");
@@ -505,7 +511,9 @@ void Editor::at_section_L(AtScript& at) {
             const Shape2D* sh = world().get<Shape2D>(world().find_by_id("coin_2"));
             at_check(sh && sh->lightLayers == 0, "clicking a lit toggle takes its layer out of the mask (1 -> 0)");
         });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(4, [this] {
             const Shape2D* sh = world().get<Shape2D>(world().find_by_id("coin_2"));
             at_check(sh && sh->lightLayers == 1, "...and Undo puts it back");
@@ -515,7 +523,9 @@ void Editor::at_section_L(AtScript& at) {
             const Shape2D* sh = world().get<Shape2D>(world().find_by_id("coin_2"));
             at_check(sh && sh->lightLayers == 129, "the last toggle (layer 7) can be clicked too (1 -> 129)");
         });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(4, [this, he] {
             const Shape2D* sh = world().get<Shape2D>(world().find_by_id("coin_2"));
             at_check(sh && sh->lightLayers == 1 && undo_depth() == he->undo, "...and Undo puts it back");
@@ -538,7 +548,9 @@ void Editor::at_section_L(AtScript& at) {
                      "(10 -> 14, 1 -> 5)");
             at_check(undo_depth() == he->undo + 1, "...as ONE undo step");
         });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(4, [this, he] {
             const Shape2D* a = world().get<Shape2D>(world().find_by_id("coin_1"));
             const Shape2D* b = world().get<Shape2D>(world().find_by_id("coin_2"));
@@ -550,6 +562,8 @@ void Editor::at_section_L(AtScript& at) {
 
         // 4. Add and remove a component.
         click("insp:add");
+        step(2, [] {});
+        type_text("Sprite");  // a search box: a long list shows what is in sight
         step(3, [this] {
             at_check(at_visible("insp:add:Sprite"), "the Add Component list offers the components the entity lacks");
         });
@@ -582,7 +596,9 @@ void Editor::at_section_L(AtScript& at) {
             at_check(std::fabs(now.x - he->coinWorld.x) < 0.01f && std::fabs(now.y - he->coinWorld.y) < 0.01f,
                      "...and the entity stays where it was on screen");
         });
-        click("toolbar:save");
+        click("menu:file");
+        step(2, [] {});
+        click("menu:save");
         step(4, [this, scene_file] {
             const Json scene = scene_file();
             const Json* plat = find_saved_entity(scene["entities"], "platform_1");
@@ -636,7 +652,9 @@ void Editor::at_section_L(AtScript& at) {
         step(3, [] {});
         click("tree:ctx:delete");
         step(4, [this] { at_check(world().find_by_id("coin_3").is_null(), "Delete removes the entity"); });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(4, [this] { at_check(!world().find_by_id("coin_3").is_null(), "Undo brings the deleted entity back"); });
 
         // 7. While the game plays an edit changes the running game, and Stop takes it back.
@@ -891,7 +909,7 @@ void Editor::at_section_L(AtScript& at) {
             at_check(pos_x() == 99.0f, "(L2) a step that fails midway leaves the scene as it was, not half undone");
             at_check(undo_depth() == ce->depth - 1 && redo_depth() == 0, "(L2) ...and drops the entry");
             at_check(!toasts_.empty() && toasts_.back().level == 2 &&
-                         toasts_.back().text.find("no.such.command") != std::string::npos,
+                         english(toasts_.back().text).find("no.such.command") != std::string::npos,
                      "(L2) ...with an error that names the command");
             toasts_.clear();
             select_id("");
@@ -1062,7 +1080,7 @@ void Editor::at_section_M(AtScript& at) {
         auto ctrl = [this, &step](bool down) {
             step(2, [this, down] {
 #if defined(__APPLE__)
-                // Dear ImGui swaps Cmd and Ctrl on macOS (io.KeyCtrl is Cmd): the key a Mac user holds to snap is Cmd.
+                // The scene's tools read Cmd as Ctrl on macOS: the key a Mac user holds to snap is Cmd.
                 atMods_ = down ? SAPP_MODIFIER_SUPER : 0;
                 inject_key(down ? SAPP_EVENTTYPE_KEY_DOWN : SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_SUPER);
 #else
@@ -1544,7 +1562,7 @@ void Editor::at_section_M(AtScript& at) {
 
 void Editor::at_section_N(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // ------------------------------------------------------------------------------------------ N. Project panel (View > Project)
+    // ------------------------------------------------------------------------------------------ N. Project panel (Panels > Project)
     // The acceptance of the file browser: the panel lists the project's files, the type filter and the search narrow the list, a
     // prefab dragged onto the Viewport spawns an entity at the point under the mouse (one undo step, Ctrl+Z removes it), a picture
     // dragged onto a Sprite's texture field sets the field (and a sound dragged there does nothing), Delete goes through fs.delete,
@@ -1573,7 +1591,7 @@ void Editor::at_section_N(AtScript& at) {
                 atWaitUntil_ = cond;
             });
         };
-        // Drag a tile (or any tracked widget) to a point: the mouse travels with the button held, as ImGui's drag and drop needs.
+        // Drag a tile (or any tracked widget) to a point: the mouse travels with the button held, as a drag needs.
         auto drag_to = [this, &step, bz](const std::string& from, std::function<Vec2()> target) {
             step(2, [this, from, bz] {
                 bz->from = at_widget(from);
@@ -1596,7 +1614,7 @@ void Editor::at_section_N(AtScript& at) {
         auto ctrl_z = [this, &step] {
             step(2, [this] {
 #if defined(__APPLE__)
-                atMods_ = SAPP_MODIFIER_SUPER;  // Dear ImGui swaps Cmd and Ctrl on macOS
+                atMods_ = SAPP_MODIFIER_SUPER;  // Cmd is Ctrl to the scene's tools on macOS
                 inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_LEFT_SUPER);
 #else
                 atMods_ = SAPP_MODIFIER_CTRL;
@@ -1777,6 +1795,24 @@ void Editor::at_section_N(AtScript& at) {
                      "a sound dropped on a texture field is refused (the field keeps its value)");
         });
 
+        // An entity of the Hierarchy dropped on a folder is saved there as a prefab; over a file that exists it is refused.
+        wait_until([this] { return at_visible("tree:coin_1") && at_visible("proj:folder:assets"); });
+        step(2, [this, bz] { bz->undo = undo_depth(); });
+        drag_to("tree:coin_1", [this] { return at_widget("proj:folder:assets"); });
+        step(5, [this, bz] {
+            at_check(stdfs::exists(projectDir_ + "/assets/coin_1.prefab.json") && undo_depth() == bz->undo + 1,
+                     "an entity dropped on a folder is saved there as a prefab, as one undo step");
+        });
+        drag_to("tree:coin_1", [this] { return at_widget("proj:folder:assets"); });
+        step(5, [this, bz] {
+            at_check(undo_depth() == bz->undo + 1, "...a second drop over the file that exists does nothing");
+        });
+        ctrl_z();
+        step(5, [this, bz] {
+            at_check(!stdfs::exists(projectDir_ + "/assets/coin_1.prefab.json") && undo_depth() == bz->undo,
+                     "...and Undo deletes the file");
+        });
+
         // Delete: the right-click menu, a confirmation, fs.delete; the listing follows without Refresh.
         search_for("autotest_trash");
         wait_until([this] { return at_visible("proj:file:assets/autotest_trash.txt"); });
@@ -1788,8 +1824,7 @@ void Editor::at_section_N(AtScript& at) {
         snap("editor_project_menu.png");
         click_widget("proj:ctx:copy");
         step(4, [this] {
-            at_check(std::string(ImGui::GetClipboardText() ? ImGui::GetClipboardText() : "") ==
-                         "assets/autotest_trash.txt",
+            at_check(std::string(clipboard_get_text()) == "assets/autotest_trash.txt",
                      "Copy path puts the project-relative path on the clipboard");
         });
         right_click_widget("proj:file:assets/autotest_trash.txt");
@@ -1907,7 +1942,7 @@ void Editor::at_section_M4(AtScript& at) {
             step(2, [this, shift, down] {
 #if defined(__APPLE__)
                 const int mod =
-                    shift ? SAPP_MODIFIER_SHIFT : SAPP_MODIFIER_SUPER;  // Dear ImGui swaps Cmd and Ctrl on macOS
+                    shift ? SAPP_MODIFIER_SHIFT : SAPP_MODIFIER_SUPER;  // Cmd is Ctrl to the scene's tools on macOS
                 const int key = shift ? SAPP_KEYCODE_LEFT_SHIFT : SAPP_KEYCODE_LEFT_SUPER;
 #else
                 const int mod = shift ? SAPP_MODIFIER_SHIFT : SAPP_MODIFIER_CTRL;
@@ -2106,8 +2141,9 @@ void Editor::at_section_M4(AtScript& at) {
         });
         snap("editor_multi_inspector.png");
         click("insp:Transform.position.0");
-        step(3,
-             [this] { at_check(ImGui::GetIO().WantTextInput, "a number of a field that differs opens for typing"); });
+        step(3, [this] {
+            at_check(shell_->ui().text_input().wanted, "a number of a field that differs opens for typing");
+        });
         step(3, [this] {
             for (char c : std::string("100")) inject_char(unsigned(static_cast<unsigned char>(c)));
         });
@@ -2122,7 +2158,7 @@ void Editor::at_section_M4(AtScript& at) {
             undo();
             at_check(pos_of("player").x == m->player.x && pos_of("coin_3").x == m->coin3.x, "Undo restores both");
         });
-        // Typing exactly the primary's own value into the "—" number still writes it to the others (ImGui reports no change).
+        // Typing exactly the primary's own value into the "—" number still writes it to the others (the field reports no change).
         step(2, [this, m, pos_of] {
             at_check(pos_of("player").x != pos_of("coin_3").x, "the two entities differ in x again");
             m->undo = undo_depth();
@@ -2169,6 +2205,10 @@ void Editor::at_section_M4(AtScript& at) {
         // 5. Add Component with several selected: added to each entity that lacks it, one undo step.
         step(2, [this, m] { m->undo = undo_depth(); });
         click("insp:add");
+        step(2, [] {});
+        step(3, [this] {  // a search box: a long list shows what is in sight
+            for (const char c : std::string("Sprite")) inject_char(unsigned(static_cast<unsigned char>(c)));
+        });
         step(3, [this] {
             at_check(at_visible("insp:add:Sprite"), "Add Component lists what some of the selected entities lack");
         });
@@ -2276,7 +2316,7 @@ void Editor::at_section_M5(AtScript& at) {
         auto hold_ctrl = [this, &step](bool down) {
             step(2, [this, down] {
 #if defined(__APPLE__)
-                atMods_ = down ? SAPP_MODIFIER_SUPER : 0;  // Dear ImGui swaps Cmd and Ctrl on macOS
+                atMods_ = down ? SAPP_MODIFIER_SUPER : 0;  // Cmd is Ctrl to the scene's tools on macOS
                 inject_key(down ? SAPP_EVENTTYPE_KEY_DOWN : SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_SUPER);
 #else
                 atMods_ = down ? SAPP_MODIFIER_CTRL : 0;
@@ -2284,8 +2324,7 @@ void Editor::at_section_M5(AtScript& at) {
 #endif
             });
         };
-        // Ctrl+C and Ctrl+X arrive as key events; sokol_app turns Ctrl+V into CLIPBOARD_PASTED, which imgui_backend.cpp
-        // presses for ImGui.
+        // Ctrl+C and Ctrl+X arrive as key events; Ctrl+V too, and after it a CLIPBOARD_PASTED.
         auto chord = [this, &step, hold_ctrl](int keyCode) {
             hold_ctrl(true);
             step(3, [this, keyCode] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, keyCode); });
@@ -2328,9 +2367,63 @@ void Editor::at_section_M5(AtScript& at) {
             at_check(selection_peek().size() == 2 && selected_id() == "coin_2", "...and keeps the selection");
         });
 
+        // 1b. In a text field of the toolkit's the same chord pastes text and no entities: sokol_app sends the key and
+        // CLIPBOARD_PASTED: the box takes the text once.
+        auto right_click = [this, &step](const std::string& name) {
+            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget(name)); });
+            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name), 1); });
+            step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name), 1); });
+        };
+        auto press_enter = [this, &step] {
+            step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ENTER); });
+            step(4, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ENTER); });
+        };
+        // The whole Ctrl+V as sokol_app sends it: the key and then CLIPBOARD_PASTED. The second one alone never comes on a
+        // desktop, and the editor reads the key.
+        auto system_paste = [this, &step, hold_ctrl, paste_key] {
+            hold_ctrl(true);
+            step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_V); });
+            paste_key();
+            step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_V); });
+            hold_ctrl(false);
+        };
+        // The text holds "factoria.entities" once: more means that the two events of a Ctrl+V pasted twice.
+        const auto pasted_once = [](const std::string& text) {
+            const std::size_t at = text.find("factoria.entities");
+            return at != std::string::npos && text.find("factoria.entities", at + 1) == std::string::npos;
+        };
+        click("tree:filter");
+        system_paste();
+        step(4, [this, m, pasted_once] {
+            at_check(pasted_once(hierarchy_search_text()),
+                     "Ctrl+V in the search of the Hierarchy puts the text in the field, once");
+            at_check(world().entities().size() == m->entities && undo_depth() == m->undo, "...and pastes no entity");
+        });
+        chord(SAPP_KEYCODE_A);
+        step(3, [this] {
+            inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_BACKSPACE);
+            inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_BACKSPACE);
+        });
+        right_click("tree:coin_1");
+        step(3, [] {});
+        click("tree:ctx:rename");
+        step(4, [this] { at_check(at_visible("tree:rename:text"), "a row's name is being typed"); });
+        system_paste();
+        step(4, [this, m] {
+            at_check(world().entities().size() == m->entities && undo_depth() == m->undo,
+                     "Ctrl+V while a name is typed pastes no entity");
+        });
+        press_enter();
+        step(4, [this, m, pasted_once] {
+            at_check(pasted_once(world().info(world().find_by_id("coin_1")).name),
+                     "...and the text arrives in the name, once");
+            undo();
+            at_check(undo_depth() == m->undo, "Undo takes the name back");
+        });
+
         // 2. Select the player and paste: two copies next to it, one undo step, the copy of coin_2 is the primary.
         click("tree:player");
-        paste_key();
+        system_paste();
         step(4, [this, m, pos_of_id] {
             at_check(world().entities().size() == m->entities + 2, "Ctrl+V creates a copy of every copied entity");
             at_check(undo_depth() == m->undo + 1, "...as one undo step");
@@ -2357,7 +2450,7 @@ void Editor::at_section_M5(AtScript& at) {
             at_check(undo_depth() == m->undo + 1, "...as one undo step");
             at_check(clip_has("factoria.entities/1"), "...after copying it to the clipboard");
         });
-        paste_key();
+        system_paste();
         step(4, [this, m] {
             at_check(!world().find_by_id("coin_1").is_null() && world().entities().size() == m->entities,
                      "Ctrl+V puts the cut entity back under its own id");
@@ -2385,7 +2478,7 @@ void Editor::at_section_M5(AtScript& at) {
                      "Undo of the Cut brings it back");
             select_id("");
         });
-        paste_key();
+        system_paste();
         step(4, [this, m] {
             at_check(world().entities().size() == m->entities + 1 && selected_id() != "coin_1" &&
                          !selected_id().empty(),
@@ -2404,7 +2497,7 @@ void Editor::at_section_M5(AtScript& at) {
             m->undo = undo_depth();
             m->entities = world().entities().size();
         });
-        paste_key();
+        system_paste();
         step(4, [this, m] {
             at_check(world().entities().size() == m->entities && undo_depth() == m->undo,
                      "Ctrl+V of text that is not entities creates nothing and leaves no undo step");
@@ -2451,11 +2544,6 @@ void Editor::at_section_M5(AtScript& at) {
         step(4, [] {});
 
         // 6. The context menu has Copy and Paste too.
-        auto right_click = [this, &step](const std::string& name) {
-            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget(name)); });
-            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name), 1); });
-            step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name), 1); });
-        };
         click("tree:coin_2");
         right_click("tree:coin_2");
         step(3, [this] {
@@ -2579,7 +2667,9 @@ void Editor::at_section_P4(AtScript& at) {
             at_check(undo_depth() == *undos + 1, "...as one undo step");
             at_check(prefab_override_count(inspOv_) == 0, "...and the Inspector shows no override");
         });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(8, [this, layer_of] {
             at_check(layer_of("panel_1") == 7, "Undo brings the override back");
             at_check(prefab_override_count(inspOv_) == 1, "...and the field is marked again");
@@ -2598,7 +2688,9 @@ void Editor::at_section_P4(AtScript& at) {
             at_check(layer_of("panel_2") == 7, "the other instance of the prefab follows");
             at_check(prefab_override_count(inspOv_) == 0, "the instance has nothing left to override");
         });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(8, [this, layer_of, prefab_json] {
             at_check(layer_of("panel_2") == 1 && layer_of("panel_1") == 7,
                      "Undo puts the scene back (the other instance keeps the old layer, this one its override)");

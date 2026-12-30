@@ -338,8 +338,8 @@ TEST_CASE("snapshot: every member of World is one a snapshot knows about") {
                                            "slots", "freeIndices", "aliveCount", "pools", "ids", "autoId", "pending",
                                            "layoutOffsets", "motionPoses", "boneFrames", "boneDependents",
                                            // caches and their locks
-                                           "revClock", "hstate", "hworld", "hlock", "hchain", "hversion", "infoPool",
-                                           "transformPool",
+                                           "revClock", "listClock", "hstate", "hworld", "hlock", "hchain", "hversion",
+                                           "infoPool", "transformPool",
                                            // whoever watches the World
                                            "observers", "removalObservers", "nextObserver", "flushing",
                                            // set only while World::unedited runs, never when a snapshot is taken

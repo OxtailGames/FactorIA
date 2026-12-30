@@ -55,6 +55,7 @@ void register_follow_camera_components(TypeRegistry& r) {
         .field("inputActions", &FollowCamera::inputActions,
                "Orbit: actions that turn it, e.g. {\"left\": \"lookLeft\", \"right\": \"lookRight\", \"up\": "
                "\"lookUp\", \"down\": \"lookDown\"}, and \"player\" (0..3) for that player's device.")
+        .elements("string")
         .field("orbitSpeed", &FollowCamera::orbitSpeed, "Degrees per second an action fully pressed turns the orbit.")
         .range(0, 720)
         .field("avoidObstacles", &FollowCamera::avoidObstacles,

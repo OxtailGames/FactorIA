@@ -10,7 +10,7 @@ window or another program, and the same document is the same text on every machi
 > the faces are fixed, the brush kernel makes the meshes (`brush_mesh`, `level_fold`, `level_world_uv` of
 > `fa/scene/level_brush.h`), the columns are built (`fa/scene/level_build.h`), `LevelGeometry` draws, collides and occludes
 > them (`fa/runtime/level_geometry_system.h`, "How a level is built and kept live" below) and the `level.*` commands edit, dress,
-> check, bake, fit a kit to and convert the file (`level.kit_fit` is "Fitting a kit"). The editor's Level panel, Level tool,
+> check, bake, fit a kit to and convert the file (`level.kit_fit` is "Fitting a kit"). The editor's Blockout panel, Level tool,
 > character guides, Check and Play from here are in [EDITOR_MODELING.md](../editor/EDITOR_MODELING.md), not here.
 
 ## The document
@@ -91,7 +91,7 @@ order is never changed for you, because `side<i>` names the i-th edge). A concav
 
 ## Editing a level
 
-The editor's **Level panel** (View > Level) runs these commands from buttons, one Undo step per edit: [Level panel](../editor/EDITOR_MODELING.md#level-panel).
+The editor's **Blockout panel** (Panels > Blockout) runs these commands from buttons, one Undo step per edit: [Blockout panel](../editor/EDITOR_MODELING.md#blockout-panel).
 
 Every edit is a command on the file (`factoria call level.add_brush '{...}'`, or the MCP tool of the same name). All of them take
 `path` (the `*.level.json`, project-relative) and share these rules:

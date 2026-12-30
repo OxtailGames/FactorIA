@@ -26,6 +26,10 @@ namespace fa {
 namespace frame_loop {
 namespace {
 
+#if defined(__APPLE__)
+constexpr double kRestSeconds = 0.05;  // without a frame, from which an event starts one at once
+#endif
+
 struct State {
     std::function<FrameRequest()> needs;
     FramePacer pacer;
@@ -49,7 +53,11 @@ bool frame_wanted() { return g_on.load() && g_loop.sleeping && !g_loop.inFrame; 
 
 void resume_if_sleeping() {
 #if defined(__APPLE__)
-    if (g_loop.sleeping) fa_sapp_loop_resume();
+    if (!g_loop.sleeping) return;
+    fa_sapp_loop_resume();
+    // After a rest the first frame does not wait for the display's next callback, which takes up to a whole one. Soon
+    // after a frame it does: a fast mouse must not draw more often than the display shows.
+    if (seconds() - g_loop.lastFrame > kRestSeconds) fa_sapp_loop_kick(frame_wanted);
 #endif
 }
 

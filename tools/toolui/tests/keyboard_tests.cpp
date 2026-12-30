@@ -96,6 +96,31 @@ TEST_CASE("toolui keyboard: Tab follows the tree, a group is one stop, what is o
     CHECK(tab_order(w, panel, 3, mods::kShift) == std::vector<std::string>{"panel/a", "panel/name", "panel/b"});
 }
 
+TEST_CASE("toolui keyboard: with nothing focused after a press, Tab goes on from what was pressed") {
+    Window w;
+    const auto build = [](Ui& ui) {
+        ui.leaf("first", button());
+        NodeDesc label;
+        label.layout.height = 20;
+        label.layout.width = 100;
+        ui.leaf("label", label);  // takes a press, not the keyboard
+        ui.leaf("after", button());
+        ui.leaf("last", button());
+    };
+    w.build(build);
+    click(w, "label");
+    w.build(build);
+    REQUIRE(w.ui.focus().empty());
+    key(w, UiKey::Tab);
+    CHECK(w.ui.focus() == "test/after");
+    w.build(build);
+    click(w, "label");
+    w.build(build);
+    REQUIRE(w.ui.focus().empty());
+    key(w, UiKey::Tab, mods::kShift);
+    CHECK(w.ui.focus() == "test/first");
+}
+
 TEST_CASE("toolui keyboard: arrows, Home and End move inside a group, which Tab comes back to") {
     Window w;
     Panel panel;
@@ -348,6 +373,36 @@ TEST_CASE("toolui keyboard: a dialog with nothing to focus holds back the node b
     CHECK(w.ui.keyboard_owner() == "test/game");
 }
 
+TEST_CASE("toolui keyboard: a build that gives the focus to a container gives it to its first control") {
+    Window w;
+    std::string to;
+    const auto declare = [&](Ui& ui) {
+        ui.leaf("before", button());
+        ui.column("group", {});
+        ui.leaf("title", box(40, 20));
+        NodeDesc off = button();
+        off.enabled = false;
+        ui.leaf("off", off);
+        ui.leaf("on", button());
+        ui.close();
+        ui.column("empty", {});
+        ui.leaf("title", box(40, 20));
+        ui.close();
+        ui.leaf("after", button());
+        if (!to.empty()) ui.set_focus(to);
+        to.clear();
+    };
+    w.build(declare);
+    w.ui.set_focus("test/before");
+    to = "test/group";
+    w.build(declare);
+    CHECK(w.ui.focus() == "test/group/on");
+    // nothing inside takes keys: what follows it does not get them either
+    to = "test/empty";
+    w.build(declare);
+    CHECK(w.ui.focus() != "test/after");
+}
+
 TEST_CASE("toolui keyboard: set_focus behind a dialog is ignored and the window comes to rest") {
     Window w;
     bool dialog = true;
@@ -479,4 +534,170 @@ TEST_CASE("toolui keyboard: a node that was turned off gets no keys") {
     CHECK(w.ui.focus() == "test/name");
     for (const UiKey k : {UiKey::Escape, UiKey::Left, UiKey::A, UiKey::Delete}) CHECK_FALSE(key(w, k).used);
     CHECK(w.ui.response("test/name").input.empty());
+}
+
+TEST_CASE("toolui keyboard: Escape and Enter reach a node that confirms from its panel and from under the pointer") {
+    Window w;
+    bool confirms = true, popup = false;
+    const auto declare = [&](Ui& ui) {
+        NodeDesc panel;
+        panel.input.shortcutScope = true;
+        ui.open("panel", panel);
+        ui.leaf("tool", button());
+        NodeDesc canvas = box(200, 100);
+        canvas.role = Role::Canvas;
+        canvas.input.focus = canvas.input.click = true;
+        canvas.input.confirms = confirms;
+        ui.leaf("canvas", canvas);
+        ui.leaf("name", field());
+        if (popup) {
+            NodeDesc d = box(100, 40);
+            d.overlay = Overlay{};
+            d.overlay->rect = Rect{300, 300, 0, 0};
+            d.input.dismiss = Dismiss::Escape;
+            ui.open("popup", d);
+            ui.leaf("item", button());
+            ui.close();
+        }
+        ui.close();
+        ui.leaf("outside", button());
+    };
+    w.build(declare);
+    const auto got = [&] { return w.ui.response("test/panel/canvas").input.size(); };
+    const auto pressed = [&](const char* id) { return w.ui.response(id).clicks; };
+    const auto away = [&] { w.ui.feed(InputEvent::move(700, 500)); };
+
+    // the keyboard on a button of the panel, got with the mouse: both keys are the canvas's
+    click(w, "panel/tool");
+    away();
+    w.build(declare);
+    CHECK(key(w, UiKey::Enter).used);
+    CHECK(key(w, UiKey::Escape).used);
+    CHECK(key(w, UiKey::Enter, mods::kShift).used);
+    CHECK(got() == 3);
+    CHECK(pressed("test/panel/tool") == 0);
+    w.build(declare);
+
+    // the same in a window whose presses take no keyboard: the last press says which panel it is
+    InputSettings settings = w.ui.input_settings();
+    settings.pressTakesKeyboard = false;
+    w.ui.set_input_settings(settings);
+    click(w, "panel/tool");
+    away();
+    w.build(declare);
+    REQUIRE(w.ui.focus().empty());
+    CHECK(key(w, UiKey::Enter).used);
+    CHECK(got() == 1);
+    w.build(declare);
+    click(w, "outside");
+    away();
+    w.build(declare);
+    key(w, UiKey::Escape);
+    CHECK(got() == 0);
+    w.build(declare);
+    settings.pressTakesKeyboard = true;
+    w.ui.set_input_settings(settings);
+    click(w, "panel/tool");
+    away();
+    w.build(declare);
+
+    // walked to with the keyboard, the button is pressed by Enter; Escape is still the canvas's
+    key(w, UiKey::Tab, mods::kShift);
+    key(w, UiKey::Tab);
+    w.build(declare);
+    REQUIRE(w.ui.focus() == "test/panel/tool");
+    key(w, UiKey::Enter);
+    key(w, UiKey::Escape);
+    CHECK(pressed("test/panel/tool") == 1);
+    CHECK(got() == 1);
+    w.build(declare);
+
+    // outside the panel: only with the pointer over the canvas
+    click(w, "outside");
+    away();
+    w.build(declare);
+    key(w, UiKey::Escape);
+    CHECK(got() == 0);
+    w.build(declare);
+    const Vec2 over = middle(w, "panel/canvas");
+    w.ui.feed(InputEvent::move(over.x, over.y));
+    w.build(declare);
+    CHECK(key(w, UiKey::Escape).used);
+    CHECK(key(w, UiKey::Enter).used);
+    CHECK(got() == 2);
+    CHECK(pressed("test/outside") == 0);
+    w.build(declare);
+
+    // a text being typed keeps them, wherever the pointer is
+    click(w, "panel/name");
+    w.ui.feed(InputEvent::move(over.x, over.y));
+    w.build(declare);
+    key(w, UiKey::Escape);
+    key(w, UiKey::Enter);
+    CHECK(got() == 0);
+    w.build(declare);
+
+    // a popup is closed first
+    click(w, "panel/tool");
+    away();
+    popup = true;
+    w.build(declare);
+    key(w, UiKey::Escape);
+    CHECK(w.ui.response("test/panel/popup").dismissed);
+    CHECK(got() == 0);
+
+    // nothing to confirm: the keys are as before
+    popup = false;
+    confirms = false;
+    w.build(declare);
+    click(w, "panel/tool");
+    w.build(declare);
+    key(w, UiKey::Enter);
+    key(w, UiKey::Escape);
+    CHECK(pressed("test/panel/tool") == 1);
+    CHECK(got() == 0);
+}
+
+TEST_CASE("toolui keyboard: a press anywhere in a panel that keeps the keyboard gives the keys to its canvas") {
+    Window w;
+    InputSettings settings = w.ui.input_settings();
+    settings.pressTakesKeyboard = false;  // as the editor's shell sets it
+    w.ui.set_input_settings(settings);
+    bool keeps = true, own = false;
+    const auto declare = [&](Ui& ui) {
+        ui.leaf("outside", button());
+        NodeDesc panel;
+        panel.input.keepsKeyboard = keeps;
+        panel.input.focus = own;
+        ui.open("panel", panel);
+        ui.leaf("tool", button());
+        ui.leaf("name", field());
+        NodeDesc canvas = box(200, 100);
+        canvas.role = Role::Canvas;
+        canvas.input.focus = canvas.input.pan = canvas.input.presses = true;
+        ui.leaf("canvas", canvas);
+        ui.close();
+    };
+    w.build(declare);
+    double time = 0;
+    const auto press = [&](const char* id) {
+        click(w, id, time += 1.0);
+        w.build(declare);
+        return std::string(w.ui.focus());
+    };
+    CHECK(press("panel/tool") == "test/panel/canvas");
+    CHECK(press("panel/name") == "test/panel/name");  // a text field still takes them
+    CHECK(press("panel/tool") == "test/panel/canvas");
+    CHECK(press("outside") == "");  // a press outside the panel takes them away from it
+    w.ui.set_focus("");
+    CHECK(press("panel/canvas") == "test/panel/canvas");
+    own = true;  // a panel that can have the keyboard itself: its canvas keeps it, any other press is the panel's
+    w.build(declare);
+    CHECK(press("panel/tool") == "test/panel/canvas");
+    w.ui.set_focus("");
+    CHECK(press("panel/tool") == "test/panel");
+    keeps = own = false;
+    w.build(declare);
+    w.ui.set_focus("");
+    CHECK(press("panel/tool") == "");
 }

@@ -269,7 +269,7 @@ Result<AndroidPlan> plan_android(const ExportOptions& o, const Project& p, const
         a.artifact = outRoot / name;
     }
 
-    // ---- icons: decoded for an export; a dry run (the editor's Export window repeats it every few seconds) only checks
+    // ---- icons: decoded for an export; a dry run (the editor's Export panel repeats it while it is used) only checks
     // that the files exist, and decodes them when one is missing, for the teaching error of load_icon_image ----
     bool decode = decodeIcons;
     if (const std::string icon = p.settings.icon_for("android"); !icon.empty() && !decode) {
@@ -474,12 +474,15 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
     for (const std::string& perm : s.permissions)
         if (perm != "android.permission.VIBRATE")  // the manifest template always has it (input.vibrate)
             permissions.push_back("<uses-permission android:name=\"" + xml_escape(perm) + "\" />");
-    bool eyeGaze = false;
+    HeadsetUses uses;
     if (!a.headset.empty()) {
         const Json game = project_json(p);
-        eyeGaze = game.is_object() && game.value(Json::json_pointer("/xr/eyeGaze"), Json()) == Json(true);
+        const auto on = [&game](const char* pointer) {
+            return game.is_object() && game.value(Json::json_pointer(pointer), Json()) == Json(true);
+        };
+        uses = {on("/xr/eyeGaze"), on("/xr/room"), on("/xr/anchors"), on("/xr/depth")};
     }
-    const HeadsetManifest headset = headset_manifest(a.headset, eyeGaze);
+    const HeadsetManifest headset = headset_manifest(a.headset, uses);
     for (const std::string& perm : headset.permissions)
         if (std::find(s.permissions.begin(), s.permissions.end(), perm) == s.permissions.end())
             permissions.push_back("<uses-permission android:name=\"" + perm + "\" />");

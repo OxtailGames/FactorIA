@@ -10,6 +10,7 @@
 #include "ai_project_edit.h"
 #include "auto_play_job.h"
 #include "autotest_common.h"
+#include "anim_clips_panel.h"
 #include "editor_internal.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
@@ -20,7 +21,6 @@
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -158,7 +158,11 @@ void Editor::at_section_Y(AtScript& at) {
             projBrowser_.stale = true;
             projBrowser_.inputsPolled = -100;
         });
-        step(30, [this, png] {
+        step(1, [this] {
+            atWaitCount_ = 0;
+            atWaitUntil_ = [this] { return projBrowser_.settled(); };
+        });
+        step(2, [this, png] {
             const AssetRecipeStatus* st = recipe_of_file(projBrowser_.listing, png);
             at_check(st && !st->missing.empty(), "a deleted source is a missing input");
             at_check(!at_enabled("proj:regenerate"), "...and Regenerate is off (it cannot be made again)");
@@ -527,11 +531,11 @@ void Editor::at_section_B2(AtScript& at) {
 
         // ---- move a key, undo it
         // On a small window the dopesheet rows scroll: bring the Position track's keys into the visible part first.
-        auto rows_point = [] {  // the visible bottom of the Animation window
-            const ImGuiWindow* w = ImGui::FindWindowByName("Animation");
+        auto rows_point = [this] {  // the visible bottom of the Animation panel
+            const std::optional<Rect> w = at_panel_rect("Animation");
             if (!w) return Vec2{500, 500};
-            const float bottom = std::min(w->Pos.y + w->Size.y, ImGui::GetIO().DisplaySize.y - 24.0f);
-            return Vec2{w->Pos.x + w->Size.x * 0.5f, bottom - 12.0f};
+            const float bottom = std::min(w->y + w->h, float(sapp_height()) / dpi_ - 24.0f);
+            return Vec2{w->x + w->w * 0.5f, bottom - 12.0f};
         };
         scroll_until_at([position_track] { return "anim:key:" + std::to_string(position_track()) + ":600"; }, -6,
                         rows_point, 100000, -1e9f);
@@ -546,7 +550,8 @@ void Editor::at_section_B2(AtScript& at) {
         });
         step(2, [this, b] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, b->grab); });
         step(3, [this, b] {
-            b->cur = Vec2{b->grab.x + float(anim_time_to_x(0.8) - anim_time_to_x(0.6)), b->grab.y};
+            const AnimSheet& sheet = anim_clips().sheet();
+            b->cur = Vec2{b->grab.x + (sheet.pixel_x(0.8) - sheet.pixel_x(0.6)) / dpi_, b->grab.y};
             inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, b->cur);
         });
         step(3, [this, b] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{b->cur.x + 0.5f, b->cur.y}); });
@@ -824,8 +829,7 @@ void Editor::at_section_C2(AtScript& at) {
                 &err);
             at_check(r.ok, "...and an IK target: " + err);
             select_id("rig");
-            showBoneTools_ = true;
-            focus_window("Bone tools");
+            open_panel("boneTools");  // what the menu entry, the command palette and the quick open call
             c->undo = undo_depth();
         });
         wait_until([this] { return at_visible("bone:tool:chain"); });
@@ -865,7 +869,6 @@ void Editor::at_section_C2(AtScript& at) {
             bone_.meshRows = 4;
             c->undo = undo_depth();
         });
-        scroll_to("bone:bind", "Bone tools");
         click_widget("bone:bind");
         step(5, [this, c] {
             const SpriteSkin* skin = world().get<SpriteSkin>(world().find_by_id("limb"));
@@ -877,7 +880,6 @@ void Editor::at_section_C2(AtScript& at) {
         });
 
         // ---- weights: the overlay, then a brush stroke
-        scroll_to("bone:tool:weights", "Bone tools", 6);
         click_widget("bone:tool:weights");
         step(2, [this] { select_id("limb"); });
         step(5, [this] {
@@ -885,7 +887,6 @@ void Editor::at_section_C2(AtScript& at) {
                      "the weights tool draws a dot on each of the 15 mesh vertices (" +
                          std::to_string(bone_.weightDots) + ")");
         });
-        scroll_to("bone:mode:set", "Bone tools");
         click_widget("bone:mode:set");
         step(3, [this, c] {
             at_check(bone_.mode == 1, "the Set brush mode is on");
@@ -942,7 +943,6 @@ void Editor::at_section_C2(AtScript& at) {
             at_check(r.ok, "an IK2D on bone_2 targets the Target: " + err);
             select_id("rig");
         });
-        scroll_to("bone:tool:ik", "Bone tools", 6);
         click_widget("bone:tool:ik");
         step(4, [this, c, bone_named] {
             at_check(bone_.tool == BoneTool::Ik && bone_.ikHandles == 1,
@@ -988,7 +988,7 @@ void Editor::at_section_C2(AtScript& at) {
             std::string why;
             at_check(write_rig_parts(engine_->commands(), project_file, "chain", "assets/autotest_chain", why),
                      "part pictures for a chain rig were written: " + why);
-            select_id("");
+            select_id("rig");
             bone_.rigSource = "assets/autotest_chain";
             bone_.rigOutEdited = false;
             bone_.rigTemplate = "chain";
@@ -996,7 +996,9 @@ void Editor::at_section_C2(AtScript& at) {
             bone_.rigError.clear();
             c->undo = undo_depth();
         });
-        scroll_to("bone:rig:create", "Bone tools");
+        // The form is in the Animation panel: the bone tools have a button to it.
+        click_widget("bone:rig:open");
+        wait_until([this] { return at_visible("bone:rig:create"); });
         step(2, [this] {
             at_check(bone_.rigTemplates.is_array() && bone_.rigTemplates.size() >= 5,
                      "the templates come from rig2d.templates (" + std::to_string(bone_.rigTemplates.size()) + ")");
@@ -1035,8 +1037,7 @@ void Editor::at_section_C2(AtScript& at) {
             bone_.rigError.clear();
         });
         step(2, [this] {
-            bone_.tool = BoneTool::Off;
-            showBoneTools_ = false;
+            set_bone_tool(BoneTool::Off);
             select_id("");
         });
     }

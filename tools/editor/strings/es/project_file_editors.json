@@ -1,0 +1,52 @@
+{
+  "editor": {
+    "project_file_editors": {
+      "say": {
+        "addField": "Añadir campo",
+        "addItem": "Añadir elemento",
+        "andMore": "y {number} más",
+        "cancel": "Cancelar",
+        "close": "Cerrar",
+        "compare": "Comparar",
+        "donTSave": "No guardar",
+        "editor": "Editor",
+        "fields": "Campos",
+        "hasChangesThatAreNot": "{file} tiene cambios sin guardar.",
+        "isNoLongerThereDeleted": "Ya no está {file} (borrado o renombrado). No se escribe nada hasta que lo digas.",
+        "isNotThereTheFile": "No está {path}: el archivo se muestra como campos.",
+        "itWasNeverRead": "No llegó a leerse",
+        "keepMine": "Conservar lo mío",
+        "loadingTheEditor": "Cargando el editor...",
+        "newField": "Campo nuevo",
+        "nothingToRedoInThis": "No hay nada que rehacer en este archivo",
+        "nothingToSave": "No hay nada que guardar",
+        "nothingToUndoInThis": "No hay nada que deshacer en este archivo",
+        "placesDoNotFitIt": "{number} sitios no cumplen {schemaPath}. Se puede guardar igualmente.",
+        "readingTheFile": "Leyendo el archivo...",
+        "redo": "Rehacer",
+        "remove": "Quitar",
+        "save": "Guardar",
+        "saveThisFileCtrlCmd": "Guardar este archivo (Ctrl/Cmd+S)",
+        "startAgain": "Empezar de nuevo",
+        "stillWorking": "Sigue trabajando...",
+        "stop": "Parar",
+        "takeTheirs": "Tomar lo de fuera",
+        "text": "Texto",
+        "thisFileIsReadOnly": "Este archivo es de solo lectura: no se puede guardar hasta que sus permisos lo dejen.",
+        "tooLargeToTypeHere": "Demasiado grande para escribirlo aquí: lo muestra su editor u otro programa.",
+        "tooManyFilesAreOpen": "Hay demasiados archivos abiertos: cierra uno para ver este.",
+        "typeANameTheObject": "Escribe un nombre que el objeto no tenga",
+        "undo": "Deshacer",
+        "unsavedChanges": "Cambios sin guardar",
+        "value": "Valor",
+        "view": "Vista",
+        "wasChangedOutsideAndYou": "{file} cambió por fuera y tienes cambios tuyos.",
+        "wholeDocument": "(documento)",
+        "writeItBack": "Volver a escribirlo"
+      },
+      "turnedOff": "{path} está apagado.",
+      "turnOn": "Encender",
+      "twoEditors": "Dos editores abren {ending} ({list}): se usa {used}.js."
+    }
+  }
+}

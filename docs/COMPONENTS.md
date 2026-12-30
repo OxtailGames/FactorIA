@@ -1,6 +1,6 @@
 # Components reference
 
-Generated from the engine's reflection data. Version marks: a component added after 0.1.0 has a "Since 0.1.x." line under its heading, and a field added later than its component ends with "(since 0.1.x)"; "Not released yet" means it is only on the main branch, in no download. Nothing is printed for what existed in 0.1.0; if your factoria is older than a mark, that item is missing there. The scripting API at the end marks its functions, types and members the same way, with a JSDoc `@since` tag. A deprecated component, field or command (it still works; it will be removed two minor versions after the one that deprecated it) has a bold "Deprecated since 0.x.y - use ..." line. In scene JSON a component is `"Name": { field: value, ... }` (omitted fields keep their defaults); in scripts use `entity.get("Name")`. Vectors accept `[x, y]` or `{x, y}`; colors accept `[r, g, b, a]` (0..1) or `"#rrggbb"`.
+Generated from the engine's reflection data. Version marks: a component added after 0.1.0 has a "Since 0.1.x." line under its heading, and a field added later than its component ends with "(since 0.1.x)"; "Not released yet" means it is only on the main branch, in no download. Nothing is printed for what existed in 0.1.0; if your factoria is older than a mark, that item is missing there. The scripting API at the end marks its functions, types and members the same way, with a JSDoc `@since` tag. A deprecated component, field or command (it still works; it will be removed two minor versions after the one that deprecated it) has a bold "Deprecated since 0.x.y - use ..." line. In scene JSON a component is `"Name": { field: value, ... }` (omitted fields keep their defaults); in scripts use `entity.get("Name")`. Vectors accept `[x, y]` or `{x, y}`; colors accept `[r, g, b, a]` (0..1) or `"#rrggbb"`; one brighter than white is written `{"r": 2, "g": 1, "b": 1, "a": 1}`, because an array with a channel over 1 is read as 0..255.
 
 ## Core
 
@@ -1774,6 +1774,7 @@ Single-line text input with a caret, a selection, the clipboard and IME composit
 | `pressed` | bool | `false` | Runtime: the pointer is held down on this widget. Read-only. Runtime-only (not saved). |
 | `text` | string | `""` | The text, UTF-8. Scripts may write it; no event is sent for a write. |
 | `placeholder` | string | `""` | Hint drawn at half alpha while `text` is empty. |
+| `keyboard` | string | `""` | Layout of the virtual keyboard for this field: "" (the game's language), "numeric", "email", a language ("fr") or a file of the project, keyboards/<name>.json (docs/UI_WORLD.md, "Virtual keyboard"). (since 0.82.0) |
 | `maxLength` | int | `64` | Longest text, in characters (code points). 0 = unlimited. Range 0..1000000. |
 | `password` | bool | `false` | Draws every character (and the composition) as '*'; Copy and Cut do nothing, the platform's input method is off, and the whole text is one word (word keys go to its ends, a double click selects all). `text` still holds what was typed and scripts can read it, and the composition. (since 0.30.0) |
 | `caret` | bool | `false` | Runtime: the caret is in the visible half of its blink (a 1 second cycle of the UI's own unscaled clock; it restarts visible on every edit). Drawn only while focused. Read-only. Runtime-only (not saved). |
@@ -2115,8 +2116,8 @@ A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, c
 | `bloomLensDirtIntensity` | float | `1.0` | Only used with a bloomLensDirt texture. How much the dirt shows in the glow, 0..10. Range 0.0..10.0. |
 | `colorGradingEnabled` | bool | `false` | Switches the colour grading on: white balance, lift/gamma/gain, contrast, saturation, hue shift and a .cube LUT, applied to the display picture (what the screen shows) in that order, without clipping above white. Cost: part of the final pass. |
 | `colorGradingLift` | color | `[0.0,0.0,0.0,1.0]` | Only used when colorGradingEnabled. Colour added to the shadows (rgb, -1..1; alpha ignored): full in black, fading to nothing at white. [0, 0, 0] = unchanged; a blue tint here gives cold shadows. |
-| `colorGradingGamma` | color | `[1.0,1.0,1.0,1.0]` | Only used when colorGradingEnabled. Midtones per channel (rgb, 0.1..10; alpha ignored). [1, 1, 1] = unchanged; above 1 lightens that channel's midtones (black and white stay). |
-| `colorGradingGain` | color | `[1.0,1.0,1.0,1.0]` | Only used when colorGradingEnabled. Multiplies the highlights per channel (rgb, 0..8; alpha ignored). [1, 1, 1] = unchanged. |
+| `colorGradingGamma` | color | `[1.0,1.0,1.0,1.0]` | Only used when colorGradingEnabled. Midtones per channel (rgb, 0.1..10; alpha ignored). [1, 1, 1] = unchanged; above 1 lightens that channel's midtones (black and white stay). Read as written, never as 0..255. |
+| `colorGradingGain` | color | `[1.0,1.0,1.0,1.0]` | Only used when colorGradingEnabled. Multiplies the highlights per channel (rgb, 0..8; alpha ignored). [1, 1, 1] = unchanged. Read as written, never as 0..255: [1.05, 1, 0.94] warms the light parts. |
 | `colorGradingTemperature` | float | `0.0` | Only used when colorGradingEnabled. White balance, -100 (cooler, blue) to 100 (warmer, orange): at +-100 red and blue gain 20% against each other, the brightness is kept. 0 = unchanged. Range -100.0..100.0. |
 | `colorGradingTint` | float | `0.0` | Only used when colorGradingEnabled. White balance, -100 (green) to 100 (magenta), the same strength as the temperature. 0 = unchanged. Range -100.0..100.0. |
 | `colorGradingSaturation` | float | `1.0` | Only used when colorGradingEnabled. 0 = greyscale, 1 = unchanged, above 1 more vivid. Range 0.0..3.0. |
@@ -2216,7 +2217,7 @@ A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, c
 | `radialBlurIntensity` | float | `0.3` | Only used when radialBlurEnabled. 0..1: how far the streaks reach. Range 0.0..1.0. |
 | `radialBlurCenter` | vec2 | `[0.5,0.5]` | Only used when radialBlurEnabled. The centre of the blur [x, y] as fractions of the picture, (0, 0) the top-left corner and (0.5, 0.5) the middle. |
 | `radialBlurSamples` | int | `12` | Only used when radialBlurEnabled. 4..32 taps; more is smoother and costs more. Range 4..32. |
-| `customPasses` | json | `[]` | Your own full-screen passes, drawn by kind "post" materials (docs/shaders/SHADERS_POST.md). An array (at most 8) of {material, materialParams, enabled, position, name}: `material` is the project path of a post *.material.json; `materialParams` overrides its params by name (`material.info` lists them); `enabled` (default true) false keeps the entry in the list but draws nothing; `position` (default "before:tonemap") puts the pass before or after a built-in effect. Scene-linear colour, before the tonemap: "after:ssao", "after:fog", "before:ssr", "after:ssr", "before:sunShafts", "after:sunShafts", "before:depthOfField", "after:motionBlur", "before:bloom", "after:bloom" or "before:" exposure, radialBlur, lensDistortion, chromaticAberration, tonemap (the last ones are the same place). Display-referred (the picture the tonemap made, sRGB-encoded, 0..1; HDR output above 1): "after:tonemap", "before:colorGrading", "after:colorGrading", "before:vignette", "after:vignette", "before:sharpen", "after:sharpen", "before:outline", "after:outline", "before:posterize", "after:posterize", "before:filmGrain", "after:filmGrain" or "before:colorFilter". Entries at the same position run in array order, and each reads the picture the one before wrote. A pass whose material is missing, broken or not a post material is skipped (the log says why once, and `render.stats.materialFallbacks` counts it). A volume adds its entries to the camera's when its weight times its influence is at least 0.5 (at most 32 entries together; the rest are dropped and the log says so once). Edit it with postprocess.set (the whole array) or the editor's Post-processing panel. (since 0.32.0) |
+| `customPasses` | json | `[]` | Your own full-screen passes, drawn by kind "post" materials (docs/shaders/SHADERS_POST.md). An array (at most 8) of {material, materialParams, enabled, position, name}: `material` is the project path of a post *.material.json; `materialParams` overrides its params by name (`material.info` lists them); `enabled` (default true) false keeps the entry in the list but draws nothing; `position` (default "before:tonemap") puts the pass before or after a built-in effect. Scene-linear colour, before the tonemap: "after:ssao", "after:fog", "before:ssr", "after:ssr", "before:sunShafts", "after:sunShafts", "before:depthOfField", "after:motionBlur", "before:bloom", "after:bloom" or "before:" exposure, radialBlur, lensDistortion, chromaticAberration, tonemap (the last ones are the same place). Display-referred (the picture the tonemap made, sRGB-encoded, 0..1; HDR output above 1): "after:tonemap", "before:colorGrading", "after:colorGrading", "before:vignette", "after:vignette", "before:sharpen", "after:sharpen", "before:outline", "after:outline", "before:posterize", "after:posterize", "before:filmGrain", "after:filmGrain" or "before:colorFilter". Entries at the same position run in array order, and each reads the picture the one before wrote. A pass whose material is missing, broken or not a post material is skipped (the log says why once, and `render.stats.materialFallbacks` counts it). A volume adds its entries to the camera's when its weight times its influence is at least 0.5 (at most 32 entries together; the rest are dropped and the log says so once). Edit it with postprocess.set (the whole array) or the editor's Post-processing section. (since 0.32.0) |
 
 ## 3D
 
@@ -3036,6 +3037,297 @@ Replicates the entity in a multiplayer session (docs/MULTIPLAYER.md): the server
 | `rewindHits` | bool | `false` | true: the server keeps where the colliders of this entity and of its children (hitboxes, bones) were for the last 0.4 s, and a raycast, shape cast or overlap made by a behaviour of another player's entity sees them where that player's machine drew them. For what players aim at; false (default) otherwise (docs/MULTIPLAYER.md, "Who judges a hit"). |
 | `precision` | json | `{}` | Quantization steps by field, e.g. {"Transform.position": 0.01}; 0 = exact. Defaults: position and scale 1/512, rotation 360/65536 degrees, colors 1/255, other numbers exact. |
 
+## UI
+
+### VirtualKeyboard
+
+Since 0.82.0.
+
+An on-screen keyboard that types into a TextField: the keys are built below this entity, which is a WorldCanvas or a Panel. The engine also opens one by itself when a TextField takes the focus and there is no physical keyboard (factoria.json "ui": {"virtualKeyboard"}). docs/UI_WORLD.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `target` | string | `""` | Id of the TextField it types into. Empty = the field that has, or last had, the focus. |
+| `layout` | string | `""` | Key layout: en, es, fr, de, pt, it, email, numeric or a file keyboards/<name>.json of the project. Empty = the field's TextField.keyboard, else the one of the language. |
+| `shift` | int | `0` | Runtime: 0 = off, 1 = capital for the next letter, 2 = caps lock. Range 0..2. |
+| `symbols` | bool | `false` | Runtime: the digits and symbols are showing. |
+| `accents` | string | `""` | Runtime: the key whose accented letters are showing. |
+| `automatic` | bool | `false` | Runtime: the engine opened it, and takes it away when its field goes or the player is done. |
+
+### WorldCanvas
+
+Since 0.82.0.
+
+A rectangle in the world that shows the UI widgets below this entity (Panel, Button, Slider, ...): a menu on a wall, a watch, a computer screen. Its children are laid out in its pixels as screen UI is in the screen's (position, anchor, Panel layout). Pointed at with the mouse, a controller's ray or a finger. docs/UI_WORLD.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `size` | vec2 | `[0.8,0.6]` | Width and height of the rectangle in metres (times Transform.scale). |
+| `pixelsPerMetre` | float | `1000.0` | UI pixels in one metre; 1000 makes a pixel a millimetre, so a 24 px label is 24 mm tall. Each side of the picture is at most 4096 pixels. Range 1.0..100000.0. |
+| `curve` | float | `0.0` | Radius in metres of the vertical cylinder the rectangle is bent on, its ends towards the front (where the viewer is). 0 = flat. Range 0.0..1000.0. |
+| `doubleSided` | bool | `false` | True = seen from behind too (mirrored back so it reads). Only the front is pointed at and pressed. |
+| `onTop` | bool | `false` | True = drawn over the scene, never hidden by it (a marker, a wrist menu); `lit` is then ignored. |
+| `lit` | bool | `false` | True = the scene's lights shade it like a poster; false = it shows its own colours, like a display. |
+| `interactable` | bool | `true` | False = a display only: the mouse, rays and fingers go through it. |
+| `pokeDepth` | float | `0.004` | Metres a finger tip has to get past the surface to press. A finger that comes from behind never presses. Range 0.0..0.1. |
+| `pokeRelease` | float | `0.012` | Metres in front of the surface the finger tip has to come back to for the press to end. Range 0.0..0.1. |
+
+## XR
+
+### XROrigin
+
+Since 0.82.0.
+
+Where the player of a headset stands: the entity's place is the headset's tracking origin, and its Transform (and its parents') moves, turns and scales the player (the same number in x, y, z: 10 makes a giant, whose eyes are also ten times as far apart). Put the Camera on a child entity: while a headset or xr.simulate is on, the engine writes the head's pose into that child's Transform every simulation step, so scripts, sounds and physics queries read it there; move the player by moving this entity, never the camera. Without a headset nothing is written and the camera is an ordinary camera. docs/XR.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `camera` | entity |  | The entity (below this one, with a Camera) that is the player's head. Empty = the first active Camera below. |
+| `space` | enum: floor \| stage \| local | `"floor"` | Where the origin is wanted: floor (on the floor under the player), stage (the middle of the room the player marked, on its floor), local (at the height of the head when the session started: a seated game, so place this entity where the head should be). A runtime that lacks it gives the nearest one (xr.info). Read when a session starts. |
+| `heightWithoutFloor` | float | `1.6` | Metres added to the head's height when the runtime has no floor (space floor or stage), so a standing game still stands. Range 0.0..3.0. |
+| `heightOffset` | float | `0.0` | Metres added to the height of the head and hands: seated play of a standing game, or a calibration (game.xr.calibrate). Range -3.0..3.0. |
+| `nearClip` | float | `0.0` | Near clip of the two eyes, metres (times the origin's scale), when a headset's views need another than the head camera's; 0 = the camera's. Range 0.0..10.0. |
+| `farClip` | float | `0.0` | Far clip of the two eyes, metres (times the origin's scale); 0 = the camera's. Range 0.0..100000.0. |
+| `uiDistance` | float | `0.0` | Metres in front of the origin of a flat panel that shows the screen-space UI to both eyes: 1.2 times as wide as it is far, at heightWithoutFloor (at the origin's height with space local), fixed to the origin and not to the head. 0 = the eyes get no screen-space UI (the window still shows it). Range 0.0..100.0. |
+| `uiLayer` | enum: auto \| off | `"auto"` | How the uiDistance panel reaches the headset: auto = as a layer of the runtime's own (a quad), which the headset samples once instead of twice, where the session takes the engine's images and the items can be drawn on their own (no multiply blend or 2D effect among them); off = drawn into the two eyes. xr.info uiLayer says which way it went and why. |
+| `screenEffects` | bool | `false` | Also draw on the eyes the effects they leave out by default because the two pictures would not agree: depth of field, motion blur, film grain, vignette, chromatic aberration, lens distortion, radial blur and sun shafts. |
+| `background` | enum: scene \| passthrough | `"scene"` | What is behind the things of the scene for the player of a headset: scene (the sky or the camera's clearColor) or passthrough (the real world: no sky is drawn). A headset that cannot see through, and a game without a headset, draw the scene (xr.info says which). docs/XR_MIXED_REALITY.md. |
+| `realOcclusion` | bool | `true` | In mixed reality (background "passthrough"), real things nearer than a virtual one hide it, where the headset or browser measures how far they are (factoria.json "xr": {"depth": true}; xr.simulate "depth"). Elsewhere only the RealSurfaces of the scene hide things, the RealRoom's among them. |
+| `realOcclusionHands` | bool | `true` | With realOcclusion, the player's own hands hide virtual things too. false cuts them out of the measured depth, for a game that draws hands or tools in their place. Not every device can (xr.info environmentDepth.handsCanBeLeftOut): there the hands go on hiding. |
+| `lightEstimation` | bool | `false` | In mixed reality, light the scene as the room is lit where the headset or browser estimates it: its ambient colour becomes SceneSettings.ambientLight and its main direction, colour and strength the scene's directional light. Drawing only: nothing of the scene changes, and its own light is back when the estimate is lost. A browser gives one with factoria.json "xr": {"light": true}; xr.simulate "light" gives one anywhere. |
+
+### XRTracked
+
+Since 0.82.0.
+
+Keeps this entity at a hand (or the gaze) of the headset's player: give it to a child of the XROrigin and put a controller model, a tool or a pointer on it. Every simulation step the engine writes the tracked pose into its Transform (position and rotation, never scale), so scripts and physics read it there; drawing uses the newest pose of the frame. Without a headset nothing is written. -Z of an aim pose is the ray. docs/XR.md, "Controllers and hands".
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `track` | enum: leftHand \| rightHand \| gaze | `"rightHand"` | What to follow: the left or right hand (its controller, or the hand itself with hand tracking), or where the eyes look (factoria.json "xr": {"eyeGaze": true}). |
+| `pose` | enum: grip \| aim \| palm \| poke | `"grip"` | Which point of the hand: grip (where the hand holds: a tool, a controller model), aim (the pointer ray), palm (the middle of the palm; grip with a controller), poke (the tip of the index finger; the aim pose with a controller). Ignored for gaze. |
+| `whenLost` | enum: hold \| hide | `"hold"` | While the pose is not known (controller asleep, hand out of sight): hold (it stays where it was) or hide (inactive until it is back; the engine only switches on what it switched off itself, so an entity the game made inactive stays so). |
+
+### XRHand
+
+Since 0.82.0.
+
+Shows a hand of the headset's player: give it to a child of the XROrigin, one for each hand. With an Animator whose model is a skinned hand, its bones follow the 26 tracked joints (told apart by their names, or by `bones`); the model keeps its own size. Without an Animator the engine draws a hand of capsules it builds itself, in the entity's MeshRenderer (added if missing; give it one to choose colour and material). The entity is moved to the wrist every simulation step, and drawn at the newest pose of the frame. docs/XR.md, "Controllers and hands".
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `hand` | enum: left \| right | `"right"` | Which hand this is. |
+| `whenLost` | enum: hold \| hide | `"hide"` | While the hand is not known: hide (inactive until it is back; an entity the game made inactive stays so) or hold (it stays where it was). |
+| `controllers` | bool | `true` | Also show a hand while a controller is held: around the grip, closing with the trigger and the grip. Off: only a hand the headset itself sees (a game that draws its own controller models). |
+| `bones` | json | `{}` | For a model whose bone names the engine does not know: an object from joint name (palm, wrist, thumbMetacarpal, thumbProximal, thumbDistal, thumbTip, and Metacarpal, Proximal, Intermediate, Distal, Tip of index, middle, ring, little) to the name of the model's bone. Only the ones that differ. |
+
+### RealSurface
+
+Since 0.82.0.
+
+Shows the real world where this entity's mesh is, for a headset that can see through (or xr.simulate): the mesh of its MeshRenderer is used as a shape only, its material is not seen. What is in front of it is drawn as usual and what is behind it is hidden, so it is a window out of a virtual room (show hole), or stands for a real table that hides what goes under it. show shadows lets the real floor through and darkens it where the scene's directional light is blocked. While nothing can see through, the mesh draws as usual. Set MeshRenderer.castShadows false on a surface that stands for a real one. docs/XR_MIXED_REALITY.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `show` | enum: hole \| shadows | `"hole"` | hole: the real world, as it is. shadows: the real world, darkened where virtual things cast a shadow on this surface (needs a directional light with castShadows). |
+| `shadowStrength` | float | `0.6` | show shadows: how dark a full shadow makes the real world, 0 (nothing) to 1 (black). Range 0.0..1.0. |
+| `onlyInPassthrough` | bool | `false` | Drawn only while the XROrigin's background is the real world (passthrough) and something can see through; at any other time the mesh is not drawn at all. The surfaces of a RealRoom have it on. |
+
+### RealRoom
+
+Since 0.82.0.
+
+On the XROrigin: makes an entity under the origin for every piece of the player's real room (floor, walls, table, ...; a headset that knows the room, or xr.simulate {room}), moves it when the device corrects itself and destroys it when the piece is gone. Scripts hear roomAdded, roomChanged and roomRemoved. The entities are not saved with the scene. docs/XR_MIXED_REALITY.md, "The room".
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | false: no entities of the room (those there are destroyed). |
+| `prefabs` | json | `{}` | The prefab to make for a piece, by its label: {"table": "prefabs/table.prefab.json", "*": "..."}. Labels: unknown, floor, ceiling, wall, table, seat, bed, storage, door, window, screen, lamp, plant, art, mesh; "*" is every label not named. A label with no prefab gets the engine's entity (colliders, occluders below). The prefab's root takes the piece's position and rotation; it can read the size in its RealPiece. |
+| `colliders` | bool | `true` | The engine's entities have a static Collider3D. |
+| `occluders` | bool | `true` | The engine's entities hide what is behind them when the background is the real world (a RealSurface: the floor, tables and seats also take shadows). |
+| `navigation` | bool | `false` | Keeps a NavMesh3D under the origin that covers the room, baked from the static colliders. |
+
+### RealPiece
+
+Since 0.82.0.
+
+Written by the engine on the entity of one piece of the player's room (RealRoom): read it, do not set it.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `piece` | string | `""` | The piece's id: the same while the device follows the same thing. Read-only. |
+| `label` | string | `""` | What it is: floor, wall, table, ... (RealRoom.prefabs lists them). Read-only. |
+| `size` | vec3 | `[0.0,0.0,0.0]` | Metres: x width and z depth of the surface, y how far the thing goes below it (0: not known). Read-only. |
+| `polygon` | json | `[]` | The outline of the surface, [[x, z], ...] in the entity's local space; empty for a scanned mesh. Read-only. |
+| `version` | int | `0` | Grows each time the device changes the piece. Read-only. |
+| `made` | string | `""` | What RealRoom asked for when the entity was made: the prefab's path, or "default" followed by +colliders and +occluders. Read-only. |
+
+### RealAnchor
+
+Since 0.82.0.
+
+Puts the entity where an anchor is (game.xr.anchors.create or load): it takes the anchor's position and rotation while the headset tracks it, so it stays on the same spot of the real room when the headset corrects itself, and keeps its last pose while it does not. docs/XR_MIXED_REALITY.md, "Anchors".
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `anchor` | string | `""` | The anchor's name, as given to game.xr.anchors. |
+| `state` | string | `"none"` | Written by the engine: none (no anchor of that name), pending, tracked, lost, notFound or failed. Read-only. |
+
+### XRGrabber
+
+Since 0.82.0.
+
+Lets this entity grab XRGrabbable and XRMechanism things: on a hand of the headset (an XRTracked or XRHand child of the XROrigin) or, in a flat game, on a camera or player with a mouse or forward ray. docs/XR_INTERACTION.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | False = it grabs nothing and lets go of what it holds. |
+| `hand` | enum: auto \| left \| right \| none | `"auto"` | The headset hand that drives it. auto = the hand of the XRTracked or XRHand on this entity or above it; none = no headset hand (the entity's own pose and `action` or the left mouse button). |
+| `action` | string | `""` | Input action that grabs (input.actions). Empty = the controller's grip button, or a pinch or fist of a bare hand; without a headset hand, the left mouse button. |
+| `pointer` | enum: auto \| aim \| mouse \| forward | `"auto"` | Where the far ray goes: the hand's aim, the mouse through the camera, or this entity's forward (-Z). auto = aim with a headset hand, else mouse. |
+| `toggle` | bool | `false` | True = one press takes and the next lets go (nothing has to be held down). False = holds while down. |
+| `radius` | float | `0.12` | Reach of a near grab around the hand, metres. Range 0.0..5.0. |
+| `distance` | float | `3.0` | Length of the far ray, metres. 0 = near grabs only. Range 0.0..1000.0. |
+| `angle` | float | `6.0` | Half angle of the far ray's cone, degrees: how exactly one must point. Range 0.0..45.0. |
+| `farGrab` | enum: pull \| hold | `"pull"` | What a far grab does: pull the thing to the hand, or hold it where it is and move it from there. |
+| `strength` | float | `800.0` | Force of the hand on a body it holds, newtons (never more than 8 g of acceleration): a heavy body lags, one too heavy is not lifted and barely changes its motion when thrown. Range 0.0..100000.0. |
+| `torque` | float | `60.0` | Torque of the hand on a body it holds, newton metres. Range 0.0..100000.0. |
+| `throwScale` | float | `1.0` | Speed of a throw, times the hand's speed. 0 = drops. Range 0.0..10.0. |
+| `breakDistance` | float | `0.8` | A held body that stays this far from where it should be (stuck behind a wall) is let go, metres. 0 = never. Range 0.0..100.0. |
+| `haptics` | float | `0.3` | Strength of the buzz on grab and hover (0 = none). Range 0.0..1.0. |
+| `held` | entity |  | The thing it holds now (empty = nothing). Set `give` or `drop` to change it. Read-only. |
+| `heldPosition` | vec3 | `[0.0,0.0,0.0]` | Where the held thing is in the hand's frame, metres. Read-only. |
+| `heldRotation` | vec3 | `[0.0,0.0,0.0]` | How the held thing is turned in the hand's frame, degrees. Read-only. |
+| `memory` | arrayF32 | `[]` | Working numbers of the hold, kept for snapshots and saves. Read-only. |
+| `released` | entity |  | A thing just let go that still overlaps the player's body: the two pass through each other until they part. Read-only. |
+| `give` | entity |  | Write an entity here to put it in this grabber at the next step. |
+| `drop` | bool | `false` | Write true to let go at the next step (no throw). |
+| `hovered` | entity |  | What a grab now would take. Read-only. Runtime-only (not saved). |
+
+### XRGrabbable
+
+Since 0.82.0.
+
+A thing that XRGrabber hands can take. With a dynamic RigidBody3D it is pulled by a limited force, stops at walls and is thrown on release; without one it follows the hand exactly. docs/XR_INTERACTION.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | False = it cannot be taken. |
+| `mode` | enum: auto \| physics \| kinematic \| climb | `"auto"` | auto = physics with a dynamic body, else kinematic. climb = it does not move: holding it moves the player (a hold on a wall, a ladder rung). |
+| `nearGrab` | bool | `true` | Can be taken by hand (within the grabber's radius). |
+| `farGrab` | bool | `true` | Can be taken with the far ray. |
+| `attach` | bool | `false` | True = it sits in the hand at the attach point below (a tool, a weapon); false = as it was taken. |
+| `attachPosition` | vec3 | `[0.0,0.0,0.0]` | The point of this thing that goes to the hand, in its own space (right hand, and the left one unless leftAttach). |
+| `attachRotation` | vec3 | `[0.0,0.0,0.0]` | How the hand is turned at that point, in this thing's space, degrees. |
+| `leftAttach` | bool | `false` | True = the left hand uses the two fields below; false = the right hand's, mirrored in X. |
+| `leftAttachPosition` | vec3 | `[0.0,0.0,0.0]` | attachPosition for the left hand. |
+| `leftAttachRotation` | vec3 | `[0.0,0.0,0.0]` | attachRotation for the left hand. |
+| `secondHand` | enum: handOver \| steer \| scale \| none | `"handOver"` | What a second hand does: takes it over, steers it (rifle, bat, wheel: the first hand holds, the line between the hands turns it), scales it by the distance of the hands, or nothing. |
+| `minScale` | float | `0.25` | Smallest scale two hands can give, times the scale it had before they first scaled it. Range 0.01..1000.0. |
+| `maxScale` | float | `4.0` | Largest scale two hands can give, times the scale it had before they first scaled it. Range 0.01..1000.0. |
+| `throwScale` | float | `1.0` | Speed of a throw of this thing, times the grabber's. Range 0.0..10.0. |
+| `highlight` | bool | `true` | Draw it lighter while a hand could take it. |
+| `originalScale` | float | `0.0` | Transform.scale.x before two hands first scaled it, which minScale and maxScale are times (0 = never). Read-only. |
+
+### XRSocket
+
+Since 0.82.0.
+
+A place that takes a thing: a holster, a slot, a lock for a key. An XRGrabbable that is let go (or flies) into it and matches is moved into place and stays until a hand takes it. docs/XR_INTERACTION.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | False = takes nothing and lets go of what it has. |
+| `radius` | float | `0.1` | How close the thing's origin has to come, metres. Range 0.0..100.0. |
+| `tags` | json | `[]` | Takes only things with one of these tags, e.g. ["ammo"]. [] = any; not a list = none. |
+| `layer` | int | `-1` | Takes only things whose Collider3D.layer is this number. -1 = any. Range -1..31. |
+| `only` | entity |  | Takes only this thing (the one key of this lock). Empty = any. |
+| `snapTime` | float | `0.15` | Seconds it takes to move the thing into place. Range 0.0..10.0. |
+| `locked` | bool | `false` | True = what is in it cannot be taken out. |
+| `preview` | entity |  | Entity switched on while a hand holds a thing that would go in (a ghost of it), else off. |
+| `holds` | entity |  | The thing in it now; saved with the scene and save games. |
+| `progress` | float | `0.0` | 0..1: how far the thing has moved into place. Read-only. |
+| `fromPosition` | vec3 | `[0.0,0.0,0.0]` | Where the thing entered, for the move into place. Read-only. |
+| `fromRotation` | vec3 | `[0.0,0.0,0.0]` | How it was turned when it entered, degrees. Read-only. |
+| `captured` | entity |  | The thing fromPosition was taken from: a `holds` written by a script moves in from where it is. Read-only. |
+| `released` | entity |  | A thing just taken out that still overlaps what carries the socket: they pass through each other until they part. Read-only. |
+
+### XRMechanism
+
+Since 0.82.0.
+
+A lever, wheel, slider, door, push button or dial that hands move within real limits: put it on a body with a Joint3D (hinge for lever, wheel, door and dial; slider for slider and button). It gives `value` 0..1 and `step`, and a script that writes `value` moves it. docs/XR_INTERACTION.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | False = hands and `value` do not move it. |
+| `kind` | enum: lever \| wheel \| slider \| door \| button \| dial | `"lever"` | What it is. button = pressed by a finger (or a use ray), not grabbed, and springs back; dial = settles on a step when let go. |
+| `value` | float | `-1.0` | 0 at the joint's lowerLimit, 1 at its upperLimit (without limits: turns for a hinge, metres for a slider). Write it to move the mechanism there; -1 before the first step = it starts where the joint is. |
+| `steps` | int | `0` | Number of positions (2 or more) for `step`; 0 = continuous. Range 0..10000. |
+| `returns` | bool | `false` | True = goes back to `rest` when nothing holds it (a button does). |
+| `rest` | float | `0.0` | The value it returns to. |
+| `friction` | float | `5.0` | Force (N m for a hinge, N for a slider) that keeps it where it was left, so it does not drift or shake; of a button or with returns, the spring's. Range 0.0..100000.0. |
+| `strength` | float | `50.0` | Force with which a hand or a written value moves it. Range 0.0..100000.0. |
+| `speed` | float | `3.0` | How fast a written value or the spring moves it, value per second. Range 0.0..1000.0. |
+| `pressAt` | float | `0.7` | value at which `pressed` becomes true. Range 0.0..1.0. |
+| `releaseAt` | float | `0.3` | value at which `pressed` becomes false again (below pressAt; above it, it counts as pressAt). Range 0.0..1.0. |
+| `tick` | float | `0.1` | A buzz in the hand every this much value, when steps is 0 (0 = none). Range 0.0..100.0. |
+| `haptics` | float | `0.2` | Strength of those buzzes (0 = none). Range 0.0..1.0. |
+| `step` | int | `0` | The step it is at (0..steps-1). Read-only. |
+| `pressed` | bool | `false` | True between pressAt and releaseAt, with hysteresis. Read-only. |
+| `shown` | float | `-1000.0` | The value the engine last wrote. Read-only. |
+| `target` | float | `0.0` | Where a written value drives it. Read-only. |
+| `driving` | bool | `false` | True while a written value is moving it. Read-only. |
+| `motorOn` | bool | `false` | The engine drives the joint's motor. Read-only. |
+
+### XRLocomotion
+
+Since 0.82.0.
+
+Moving the player, on the XROrigin entity: teleport, smooth movement, snap or smooth turn, climbing and the comfort vignette. With a CharacterController3D on the same entity the player collides: the capsule follows the head. The defaults are the comfortable ones. docs/XR_INTERACTION.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | False = nothing moves the origin. |
+| `move` | enum: none \| smooth | `"none"` | Smooth movement with the stick of moveHand. none = off (the comfortable choice). |
+| `direction` | enum: head \| hand | `"head"` | Forward is where this points. |
+| `moveHand` | enum: left \| right | `"left"` | Whose stick moves. |
+| `speed` | float | `2.0` | Metres per second of smooth movement. Range 0.0..100.0. |
+| `teleport` | bool | `true` | Teleport: push the stick of teleportHand forward to aim an arc, let go to move there. |
+| `teleportHand` | enum: left \| right | `"right"` | Whose stick teleports. |
+| `arcSpeed` | float | `7.0` | Launch speed of the arc, m/s: how far it reaches. Range 1.0..100.0. |
+| `maxSlope` | float | `30.0` | Steepest ground one can land on, degrees. Range 0.0..90.0. |
+| `teleportMask` | int | `-1` | Land only on colliders of these layers (a bit mask, like Collider3D.mask). -1 = any. |
+| `teleportTags` | json | `[]` | Land only on entities with one of these tags. [] = any; not a list = nowhere. |
+| `navMesh` | bool | `false` | Land only where the navigation mesh has a path to. |
+| `fade` | float | `0.2` | Seconds of fade from black after a teleport (0 = none). Range 0.0..5.0. |
+| `marker` | entity |  | Entity shown at the aimed landing place, turned as one will face. |
+| `turn` | enum: none \| snap \| smooth | `"snap"` | Turning about the head with the stick of turnHand: in steps (comfortable) or smoothly. |
+| `turnHand` | enum: left \| right | `"right"` | Whose stick turns. |
+| `snapAngle` | float | `45.0` | Degrees of one snap turn. Range 1.0..180.0. |
+| `turnSpeed` | float | `90.0` | Degrees per second of a smooth turn. Range 0.0..720.0. |
+| `wall` | enum: push \| fade | `"push"` | Head leaning into a wall (needs a CharacterController3D): push the player back, or fade to black. |
+| `climb` | bool | `true` | Allows climbing XRGrabbable things of mode climb. |
+| `vignette` | float | `0.6` | Strength of the vignette that closes while the stick or a climb moves or turns the player (0 = off). Range 0.0..1.0. |
+| `teleportRequest` | bool | `false` | Write true to teleport to teleportTo now. |
+| `teleportTo` | vec3 | `[0.0,0.0,0.0]` | Where the player's feet go, world metres. |
+| `teleportYaw` | float | `0.0` | Yaw the player faces after it, degrees (teleportTurn). |
+| `teleportTurn` | bool | `false` | Also turn the player to teleportYaw. |
+| `turnBy` | float | `0.0` | Write degrees to turn the player about the head (+ = left). |
+| `moveBy` | vec3 | `[0.0,0.0,0.0]` | Write metres to move the player (with collisions) at the next step. |
+| `recentre` | bool | `false` | Write true: the head comes back over the origin's place, facing the origin's forward. |
+| `aiming` | bool | `false` | A teleport arc is out. Read-only. |
+| `aimValid` | bool | `false` | The arc ends where one can land. Read-only. |
+| `aimPoint` | vec3 | `[0.0,0.0,0.0]` | Where the arc ends. Read-only. |
+| `aimYaw` | float | `0.0` | The yaw one will face. Read-only. |
+| `turnLatched` | bool | `false` | A snap turn was made and the stick is still pushed. Read-only. |
+| `fallSpeed` | float | `0.0` | Speed of the fall, m/s. Read-only. |
+| `blocked` | bool | `false` | The head is past a wall the body cannot cross. Read-only. |
+| `vignetteNow` | float | `0.0` | The vignette drawn now, 0..1. Read-only. |
+| `darkened` | entity |  | The camera faded to black while blocked. Read-only. |
+| `climbing` | entity |  | The grabber that climbs now. Read-only. |
+| `navWarned` | bool | `false` | The missing navigation mesh was reported. Read-only. Runtime-only (not saved). |
+
 ## Scene
 
 ### TimeOfDay
@@ -3120,7 +3412,7 @@ Scene-wide settings stored under "settings" in the scene file: lighting, fog, gr
 | `hdrOutput` | enum: off \| auto | `"off"` | off (default): the picture is shown in the standard range. auto: use a high dynamic range display where the platform allows it (Windows scRGB or HDR10, macOS and iOS EDR); on any other display it is the standard range, with no error. Only the tonemap of a camera's PostProcess (exposure or tonemap on) goes above paper white, up to the display's headroom; the HUD, a camera without it and a colour-filtered frame stay at paper white. render.output says what the window shows and why; render.supports {"feature": "hdrOutput"} says whether the window's display could. (since 0.31.0) |
 | `paperWhiteNits` | float | `200.0` | Only used with hdrOutput auto on an HDR display: the brightness of white (1.0) in nits (cd/m2), 80..1000. 200 is comfortable indoors, 400 and more suits a bright room; the display shows brighter highlights above it. Range 80.0..1000.0. (since 0.31.0) |
 | `skyMaterial` | asset (material) | `""` | Project-relative path of a custom material of kind "sky" (a *.material.json), or "" (default) for the skyColor / horizonColor gradient. The material's sky() snippet receives the view direction, the direction of the sun (the scene's directional light of slot 0), the time and the colour the gradient would have drawn, so it can replace or tint it; it draws the background of a perspective camera, opaque. The reflections and the ambient light of the meshes keep following skyColor and horizonColor. `material.info` lists the material's params and `shader.compile` compiles it and reports errors with file:line; a material that does not compile (or is not of kind "sky") shows the gradient and logs why. Guide: docs/SHADERS.md (`factoria docs read shaders`, "Sky materials"). (since 0.32.0) |
-| `skyMaterialParams` | json | `{}` | Values for the params and textures of skyMaterial, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"horizonGlow": [1, 0.4, 0.1, 1], "stars": "textures/stars.png"}. Unnamed params keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings panel shows one control per param of the material. (since 0.32.0) |
+| `skyMaterialParams` | json | `{}` | Values for the params and textures of skyMaterial, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"horizonGlow": [1, 0.4, 0.1, 1], "stars": "textures/stars.png"}. Unnamed params keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings show one control per param of the material. (since 0.32.0) |
 | `shadowCascades` | int | `1` | Cascades of the directional light's shadow map, 1..4: each covers a longer stretch from the camera, so shadows stay sharp near it. Each is fitted to its slice of the view and keeps its texels still while the camera moves (no shimmer). 1 (default) = a single map. A GPU without float32Targets draws no shadow (render.supports cascadedShadows; docs/rendering/RENDERING_LIGHTING.md). Range 1..4. (since 0.33.0) |
 | `shadowCascadeSplit` | float | `0.5` | Where the cascades split along shadowDistance, 0..1: 0 = evenly spaced, 1 = logarithmic (a lot of detail near the camera), 0.5 (default) between. Range 0.0..1.0. (since 0.33.0) |
 | `shadowCascadeBlend` | float | `0.1` | Fraction 0..0.5 of a cascade over which it blends into the next, hiding the seam. 0 = a hard seam. Range 0.0..0.5. (since 0.33.0) |
@@ -3317,7 +3609,7 @@ Remember a fact, decision or preference about this project, edit an entry of the
 
 Capabilities: read, writeProject
 
-Adds an entry to the project memory (.factoria/ai/memory.json), or edits the one with `id`. Use it when the user states a decision or a preference that later chats should know ("always use the pixel font"), one short statement per entry. Text inside <private>...</private> (any letter case, spaces allowed inside the brackets) is cut out before anything is stored; a text that is only private stores nothing (stored:false). At most 1000 bytes of text and 500 entries. `links` are ids of related entries; an unknown id is an error with a did-you-mean. An edit WITHOUT `links` keeps the entry's links; `links:[]` clears them. `source` says who spoke: when an AI calls this command (an agent session, the editor's MCP endpoint, a CLI agent) the stored source is always `ai`, whatever is passed; `user` is only kept when the user's own call (the editor's Memory window, `factoria call`) passes it. `restore:id` brings back an entry that ai.memory_delete or the consolidation removed (ai.memory with deleted:true lists them); it needs no other field and the links other entries had to it do not come back. Returns {stored, id, created, privateRemoved, entry, note}. Example: {"kind":"preference","text":"Menus use the pixel font at 16 px"}
+Adds an entry to the project memory (.factoria/ai/memory.json), or edits the one with `id`. Use it when the user states a decision or a preference that later chats should know ("always use the pixel font"), one short statement per entry. Text inside <private>...</private> (any letter case, spaces allowed inside the brackets) is cut out before anything is stored; a text that is only private stores nothing (stored:false). At most 1000 bytes of text and 500 entries. `links` are ids of related entries; an unknown id is an error with a did-you-mean. An edit WITHOUT `links` keeps the entry's links; `links:[]` clears them. `source` says who spoke: when an AI calls this command (an agent session, the editor's MCP endpoint, a CLI agent) the stored source is always `ai`, whatever is passed; `user` is only kept when the user's own call (the editor's Memory page, `factoria call`) passes it. `restore:id` brings back an entry that ai.memory_delete or the consolidation removed (ai.memory with deleted:true lists them); it needs no other field and the links other entries had to it do not come back. Returns {stored, id, created, privateRemoved, entry, note}. Example: {"kind":"preference","text":"Menus use the pixel font at 16 px"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -3348,7 +3640,7 @@ Install a Claude Code marketplace plugin (the user's action) and add it to ai.js
 
 Capabilities: read, writeAnywhere, network, process
 
-Runs the Claude Code CLI's own commands with the executable of the claude-code provider: `claude plugin marketplace add <marketplace>`, then `claude plugin install <plugin> --scope user`; a step already done (the marketplace listed by `claude plugin marketplace list`, the plugin installed for the user by `claude plugin list`; an install for one folder does not count) is skipped. Then adds a plugin entry name@marketplace to the user's ai.json "extensions" (the other keys stay), with `roles`. It installs software, so only the USER starts it (the editor's AI settings > Extensions > Add TokenEconomizer, or the CLI); the built-in agent and the MCP server never offer it. `preset` "tokeneconomizer" fills marketplace microsoft/TokenEconomizer, plugin tokeneconomizer@tokeneconomizer and requiresPython 3.10 (checks python3 / python before installing). `dryRun` returns what it would do. Returns {ok, dryRun, provider, command, marketplace, plugin, python:{required, command, version, ok, message}, steps:[{id marketplace|plugin|entry, command, needed, status would_run|not_needed|done|skipped|failed, detail}], entry:{name, added, present, path}, message}. Failures name the step, what the CLI said and how to fix it. Example: {"preset":"tokeneconomizer","dryRun":true}
+Runs the Claude Code CLI's own commands with the executable of the claude-code provider: `claude plugin marketplace add <marketplace>`, then `claude plugin install <plugin> --scope user`; a step already done (the marketplace listed by `claude plugin marketplace list`, the plugin installed for the user by `claude plugin list`; an install for one folder does not count) is skipped. Then adds a plugin entry name@marketplace to the user's ai.json "extensions" (the other keys stay), with `roles`. It installs software, so only the USER starts it (the editor's Settings > AI > Token savers > Add TokenEconomizer, or the CLI); the built-in agent and the MCP server never offer it. `preset` "tokeneconomizer" fills marketplace microsoft/TokenEconomizer, plugin tokeneconomizer@tokeneconomizer and requiresPython 3.10 (checks python3 / python before installing). `dryRun` returns what it would do. Returns {ok, dryRun, provider, command, marketplace, plugin, python:{required, command, version, ok, message}, steps:[{id marketplace|plugin|entry, command, needed, status would_run|not_needed|done|skipped|failed, detail}], entry:{name, added, present, path}, message}. Failures name the step, what the CLI said and how to fix it. Example: {"preset":"tokeneconomizer","dryRun":true}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -3503,7 +3795,7 @@ Show the engine's token savers (loop guard, learned tool groups, project facts),
 
 Capabilities: read
 
-The engine has these savers, each with a switch in ai.json "savers" and in the editor's AI settings > Extensions tab (docs/AI_PROVIDERS.md, Token savers): the loop guard, learned tool groups and project facts of the built-in agent loop (the API providers) and the retrospective after a long run (ai.retrospective). Returns {switches:{loopGuard, loopGuardJudge, learnedToolGroups, projectFacts, retrospective, retrospectiveSteps, retrospectiveCostUsd}, thresholds, projectFile:{path, exists} (.factoria/ai/savers.json), runs:{<role>:n}, groups:{<role>:{<group>:{runs, commands:{<command>:n}, status accepted|declined|""}}} (the commands the runs loaded from the tool catalog), acceptedGroups:{<role>:[group]}, facts:{<id>:{runs, status, line}}, proposals:{toolGroups:[{role, group, runs, commands, definitionBytes}], facts:[{id, command, code, runs, line}]}}. A proposal changes nothing until it is accepted with ai.saver_group or ai.saver_fact; nothing is ever denied. Read-only. Example: {}
+The engine has these savers, each with a switch in ai.json "savers" and in the editor's Settings > AI > Token savers (docs/AI_PROVIDERS.md, Token savers): the loop guard, learned tool groups and project facts of the built-in agent loop (the API providers) and the retrospective after a long run (ai.retrospective). Returns {switches:{loopGuard, loopGuardJudge, learnedToolGroups, projectFacts, retrospective, retrospectiveSteps, retrospectiveCostUsd}, thresholds, projectFile:{path, exists} (.factoria/ai/savers.json), runs:{<role>:n}, groups:{<role>:{<group>:{runs, commands:{<command>:n}, status accepted|declined|""}}} (the commands the runs loaded from the tool catalog), acceptedGroups:{<role>:[group]}, facts:{<id>:{runs, status, line}}, proposals:{toolGroups:[{role, group, runs, commands, definitionBytes}], facts:[{id, command, code, runs, line}]}}. A proposal changes nothing until it is accepted with ai.saver_group or ai.saver_fact; nothing is ever denied. Read-only. Example: {}
 
 ### `ai.session_timeline`
 
@@ -3544,9 +3836,9 @@ Change one AI setting of this project; a project change waits for the user to ac
 
 Capabilities: read, writeProject
 
-Writes ONE value, named by its JSON pointer as ai.settings.get lists them (/roles/artist/enabled, /roles/worker/model, /limits/maxCostUsd, /limits/maxAssetCostUsd/perRun and /limits/maxAssetCostUsd/perDay (the most that paid asset generation may spend, estimated dollars, 0 = no limit), /limits/askAboveUsd (a generation estimated above this waits for the user's yes), /savers/loopGuard, /assets/image/provider, /assetSources/images, /mcpServers/<name> true or false, /extensions/plugins/<name> true or false). scope "project" writes <project>/.factoria/ai/settings.json (only what differs from your defaults is kept). scope "user" writes the user's own ~/.factoria/ai.json defaults and is only for the user (`factoria call`): an AI agent or MCP client that asks for it gets the error user_only, and the user changes them in the editor's AI settings window (Your defaults). `value` null removes the setting: from the project file (it goes back to your default) or from ai.json (it goes back to the engine's). Example: {"scope":"project","pointer":"/roles/artist/enabled","value":false} Do not raise the asset limits or askAboveUsd to get a generation past the guard: those are the user's decision.
+Writes ONE value, named by its JSON pointer as ai.settings.get lists them (/roles/artist/enabled, /roles/worker/model, /limits/maxCostUsd, /limits/maxAssetCostUsd/perRun and /limits/maxAssetCostUsd/perDay (the most that paid asset generation may spend, estimated dollars, 0 = no limit), /limits/askAboveUsd (a generation estimated above this waits for the user's yes), /savers/loopGuard, /assets/image/provider, /assetSources/images, /mcpServers/<name> true or false, /extensions/plugins/<name> true or false). scope "project" writes <project>/.factoria/ai/settings.json (only what differs from your defaults is kept). scope "user" writes the user's own ~/.factoria/ai.json defaults and is only for the user (`factoria call`): an AI agent or MCP client that asks for it gets the error user_only, and the user changes them in the editor (Settings > AI > Roles, Your defaults). `value` null removes the setting: from the project file (it goes back to your default) or from ai.json (it goes back to the engine's). Example: {"scope":"project","pointer":"/roles/artist/enabled","value":false} Do not raise the asset limits or askAboveUsd to get a generation past the guard: those are the user's decision.
 
-/providers/<name>/permissionMode (scope "user" only, never in a project's file) is what a CLI agent may do without asking: claude-code manual, plan, dontAsk, acceptEdits, auto or bypassPermissions; codex read-only, default, workspace-write or danger-full-access. ai.settings.get lists every value with what it allows; bypassPermissions and danger-full-access remove the guard rails, so only the user picks them. A new provider for a role or asset route drops its model, effort and voice. A project can only NAME providers, tool servers and extensions that your ai.json defines, and never holds a command, address, header, environment or key: such keys, and pointers that are not settings, are refused with where they belong and a "did you mean" (errors unknown_pointer, rejected_key, invalid_setting). Do not raise the asset limits or askAboveUsd to get a generation past the guard: those are the user's decision, and a project file you write waits for the user's acceptance anyway. IMPORTANT: this command NEVER accepts a project file: setting a value never writes ai-trust.json. A project file written here is NOT applied until the user accepts it once in the editor (AI settings, with this project open); until then the project runs with the user's settings. Setting a value in an already accepted file makes the whole file wait for acceptance again. Removing a value (null) from an accepted file keeps it accepted (it only gets smaller; its acceptance is updated to the smaller file), and a removal that empties the file deletes it and forgets its acceptance; removing a value from a file that is not accepted leaves it waiting. The result says so: needsAcceptance true plus a hint. Returns {ok, scope, pointer, removed (true only when a value was really taken out: null for a setting the file did not hold changes nothing, says removed false and a hint that nothing changed), value (what you asked for), runsWith (what the project runs with right now, which is unchanged while its file waits), source (where runsWith comes from), file, needsAcceptance, applied, hint}; scope "user" also returns changed: [{pointer, from, to}], every setting whose value is different now (a new provider for a role also drops its model, effort and voice).
+/providers/<name>/permissionMode (scope "user" only, never in a project's file) is what a CLI agent may do without asking: claude-code manual, plan, dontAsk, acceptEdits, auto or bypassPermissions; codex read-only, default, workspace-write or danger-full-access. ai.settings.get lists every value with what it allows; bypassPermissions and danger-full-access remove the guard rails, so only the user picks them. A new provider for a role or asset route drops its model, effort and voice. A project can only NAME providers, tool servers and extensions that your ai.json defines, and never holds a command, address, header, environment or key: such keys, and pointers that are not settings, are refused with where they belong and a "did you mean" (errors unknown_pointer, rejected_key, invalid_setting). Do not raise the asset limits or askAboveUsd to get a generation past the guard: those are the user's decision, and a project file you write waits for the user's acceptance anyway. IMPORTANT: this command NEVER accepts a project file: setting a value never writes ai-trust.json. A project file written here is NOT applied until the user accepts it once in the editor (Settings > AI > Roles, with this project open); until then the project runs with the user's settings. Setting a value in an already accepted file makes the whole file wait for acceptance again. Removing a value (null) from an accepted file keeps it accepted (it only gets smaller; its acceptance is updated to the smaller file), and a removal that empties the file deletes it and forgets its acceptance; removing a value from a file that is not accepted leaves it waiting. The result says so: needsAcceptance true plus a hint. Returns {ok, scope, pointer, removed (true only when a value was really taken out: null for a setting the file did not hold changes nothing, says removed false and a hint that nothing changed), value (what you asked for), runsWith (what the project runs with right now, which is unchanged while its file waits), source (where runsWith comes from), file, needsAcceptance, applied, hint}; scope "user" also returns changed: [{pointer, from, to}], every setting whose value is different now (a new provider for a role also drops its model, effort and voice).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5708,6 +6000,22 @@ Example: assets.list {"folder":"assets","extension":".png"}
 | `folder` | string | no | Project-relative folder. Default "assets". |
 | `extension` | string | no | Only files with this extension, e.g. .png |
 
+### `assets.move` (modifies state)
+
+Since 0.84.0.
+
+Rename or move files and folders, rewriting every reference to them
+
+Capabilities: read, writeProject
+
+Moves files or folders with their sidecar files and rewrites what names them: scenes, prefabs, data documents, factoria.json, path literals and imports in scripts, models, dialogues. All or nothing. `dryRun: true` answers the same and writes nothing. `notRewritten` lists the mentions it could not rewrite (a path built in code, a comment) with file and line: check them. Never use fs.write/fs.delete to rename.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `from` | any | yes | What moves: a project file or folder, or a list of them. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `to` | any | yes | The new path; or a folder that exists, to move into it ("" is the project root). A list gives one new path for each entry of `from`. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `dryRun` | boolean | no | Only answer what would happen. Default false. |
+
 ### `assets.optimize_report`
 
 Since 0.54.0.
@@ -5780,7 +6088,7 @@ Keep the candidate the person chose: it becomes the slot, the others are dropped
 
 Capabilities: read, writeProject
 
-Answers the review sheet that assets.generate_image {count} made for `slot` (its newest one: a newer sheet for the same slot replaces the older ones, which are refused as superseded) with the number the PERSON chose: never pick for them; show the sheet and ask. Candidate `n` is moved to `slot` and the slot's entry in assets.json gets its provenance (prompt, provider, model, seed, plus `candidates`: the sheet, the number picked, how many there were and the estimated cost of the batch); the candidates' own entries are removed. The other candidates move to .factoria/assets/candidates/<sheet id>/, where review.cleanup deletes them after 7 days. An existing slot file needs overwrite (here or in the generate call) and is kept in the same folder. All or nothing: when a file cannot be moved (open in another program: code busy) nothing changes. Refused: a slot whose newest sheet was already answered (already_picked), and a candidate file that is no longer the picture on the sheet (superseded). The editor's Review window calls it with {sheet, n, slot}. Example: {"slot":"assets/items/potion.png","n":2}
+Answers the review sheet that assets.generate_image {count} made for `slot` (its newest one: a newer sheet for the same slot replaces the older ones, which are refused as superseded) with the number the PERSON chose: never pick for them; show the sheet and ask. Candidate `n` is moved to `slot` and the slot's entry in assets.json gets its provenance (prompt, provider, model, seed, plus `candidates`: the sheet, the number picked, how many there were and the estimated cost of the batch); the candidates' own entries are removed. The other candidates move to .factoria/assets/candidates/<sheet id>/, where review.cleanup deletes them after 7 days. An existing slot file needs overwrite (here or in the generate call) and is kept in the same folder. All or nothing: when a file cannot be moved (open in another program: code busy) nothing changes. Refused: a slot whose newest sheet was already answered (already_picked), and a candidate file that is no longer the picture on the sheet (superseded). The review sheet in the editor's assistant calls it with {sheet, n, slot}. Example: {"slot":"assets/items/potion.png","n":2}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -7218,6 +7526,7 @@ Only the chosen device is touched: nothing is uninstalled or cleared and no emul
 |---|---|---|---|
 | `device` | string | no | Which attached device: an adb serial, a UDID or an iOS device's name. Left out: the only one attached. |
 | `platform` | string ["android","ios"] | no | Only devices of this platform. Left out: whatever the chosen device is. |
+| `headset` | string ["none","quest","pico","androidxr"] | no | Android: the headset the development app is made for, as `headset` of project.export; none = the phone app. Left out: export.android.headset of factoria.json. An iOS device ignores it. |
 | `lan` | boolean | no | The device reaches this computer over the network. An iPhone needs it; an Android device without it uses the cable. true needs the publish capability. Default false. |
 | `dryRun` | boolean | no | Check what the export checks and return the steps, without asking any device for anything (needs platform). Default false. |
 
@@ -7679,7 +7988,7 @@ Delete a closed feedback entry (rejected, wont-fix, duplicate, fixed) from the f
 
 Capabilities: read, writeProject
 
-Removes entry `id` from ENGINE_FEEDBACK.json or ENGINE_FEEDBACK.archive.json for good, and takes it out of the sharing outbox. Only a closed entry can go (any status but open), or an open one the engine developer refused (its `shared` says rejected or declined): an open entry is a question for the engine developers, so close it first with feedback.update. Its id is not given again. What was already sent to the engine developer stays with them. The editor's Feedback panel offers this with a confirmation. Example: {"id":"FB-0004"}
+Removes entry `id` from ENGINE_FEEDBACK.json or ENGINE_FEEDBACK.archive.json for good, and takes it out of the sharing outbox. Only a closed entry can go (any status but open), or an open one the engine developer refused (its `shared` says rejected or declined): an open entry is a question for the engine developers, so close it first with feedback.update. Its id is not given again. What was already sent to the engine developer stays with them. The editor's Engine Feedback tab offers this with a confirmation. Example: {"id":"FB-0004"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -8381,7 +8690,7 @@ Capabilities: read, state
 
 Names may be input actions from factoria.json, key names (Space, A, Left...) or MouseLeft/MouseRight/MouseMiddle. Forms: {"action":"jump","down":true}, {"key":"Space","down":false}, {"press":["jump"],"release":["fire"]}, {"mouse":{"position":[640,360]}}, {"gamepad":{"index":0,"buttons":{"A":true},"axes":{"LeftX":-1}}}, {"touch":{"id":1,"position":[200,300],"down":true}}. gamepad: index 0..3 (default 0), connected (bool), buttons {A, B, X, Y, Start, Back, Guide, DpadLeft/Right/Up/Down, LeftShoulder, RightShoulder, LeftThumb, RightThumb: bool}, axes {LeftX, LeftY, RightX, RightY: -1..1 with +Y up; LeftTrigger, RightTrigger: 0..1}; the state stays until set again (axes back to 0 to release the stick). touch: id (default 1), position in design pixels, down (default true: a new id begins, a known id moves; false lifts); the first finger also drives the mouse like a device. gamepad and touch also take an array for several pads/fingers. Example: game.input {"press":["jump"],"frames":1}
 
-{"back":true} presses the system Back button of Android: the input.onBack handlers of the game run at the next frame, and when none consumes it the game asks to quit (game.state shows quitRequested). The input is applied now and seen by the next frame: a button that goes up to down is `pressed` (and one that goes down to up `released`) exactly once there, whether that frame comes from game.step, the running game or the editor's Step button, and however many editor frames are drawn while the game is paused in between. `frames` (default 0, max 100000) steps that many frames right after applying the input, exactly like game.step (also while paused); the result then has `frames` and `frame` (the frame counter afterwards). A press stays held afterwards: release it with a later call.
+{"back":true} presses the system Back button of Android: the input.onBack handlers of the game run at the next frame, and when none consumes it the game asks to quit (game.state shows quitRequested). The input is applied now and seen by the next frame: a button that goes up to down is `pressed` (and one that goes down to up `released`) exactly once there, whether that frame comes from game.step, the running game or the editor's Step one frame (F10), and however many editor frames are drawn while the game is paused in between. `frames` (default 0, max 100000) steps that many frames right after applying the input, exactly like game.step (also while paused); the result then has `frames` and `frame` (the frame counter afterwards). A press stays held afterwards: release it with a later call.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -8434,7 +8743,7 @@ Capabilities: read
 
 Draws a frame first when none was drawn since the last change (a headless run or an on-demand render may not have drawn one yet), then returns {drawCalls, sprites, stacks, stackSlices, shapes, textGlyphs, particles, meshes, meshesCulled, meshBatches, triangles, views, shadowCasters, lights, lightsDropped, lightsCulled, lightClusters, lightClusterEntries, lightClusterClipped, lightMaxPerCluster, decals, decalsDropped, decalClusterClipped, volumetricCameras, volumetricLights, volumetricLightsDropped, contactShadowLights, subsurfaceCameras, subsurfaceDraws, lights2d, lights2dDropped, lights2dShadowed, sceneCopies, geometryCaches, geometryCacheVertices, geometryCacheBytes, materials, materialResolves, materialFallbacks, sortKeyFallbacks, textureMB, width, height, renderScale}. materialResolves is the 2D material lookups (one per material and params). sortKeyFallbacks counts, since the renderer started, the times the 3D scene of a frame (or of a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (the picture is the same; 0 is normal; it is not reset each frame, it only grows). For the time of each pass see render.frame_graph.
 
-sprites counts each Sprite and each SpriteStack drawn (a stack once); stacks counts the SpriteStack entities drawn and stackSlices their slices (quads), all summed over the cameras. lights and lightsDropped count the 3D lights of the main pass (at most 1024, 32 of them directional; lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view, lightClusters the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list and lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out (over 256 per view, or a texture that is unreadable or does not fit the atlas) and decalClusterClipped the decal-list entries lost to the 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out; contactShadowLights the lights whose contact-shadow ray (Light.contactShadowLength, SceneSettings.contactShadows) the meshes marched, counted once for each camera that drew them: 0 when no camera could make the depth prepass; subsurfaceCameras the cameras that scattered the light of MeshRenderer.subsurface and subsurfaceDraws the draw calls of the scattering meshes: 0 when no mesh scatters or the GPU cannot, see render.supports); lights2d and lights2dDropped count the Light2D lights (at most 256: the ones that reach the camera view are kept first), lights2dShadowed those with a shadow (castShadows, at most 256); sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made (at most 8 per camera; 0 when nothing reads it). terrainTiles counts the Terrain tiles drawn in the main pass (after the level of detail and the culling) and terrainTriangles their triangles (also in triangles; tiles are not counted in meshes). lodCrossFades counts the meshes drawn in the main view as one level of a dithered LOD cross-fade, summed over the cameras (a fading entity counts two; probe and GI captures do not count; MeshRenderer.lodCrossFade, LodGroup.crossFade). hlodProxies counts the HLOD proxy meshes drawn in the main view, summed over the cameras (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; one fading out counts too; and the proxy of a streamed cell that is not loaded, StreamedWorld.hlodDistance). occluders (the Occluders rasterised), occlusionTests (the meshes tested against them) and meshesOccluded (the ones hidden behind them and left out of the main pass, also in meshesCulled) count the CPU occlusion culling of docs/BIG_WORLDS_LOD.md: 0 when no enabled Occluder is in the scene. impostors counts the cards (MeshRenderer.impostor beyond impostorDistance, docs/BIG_WORLDS_LOD.md) drawn in the main pass, 0 when none is. portalsVisited (the distinct open OcclusionPortals the camera's walk went through, summed over the cameras) and meshesCulledByArea (the meshes left out of the main pass because no chain of open portals leads from the camera's area to theirs, also in meshesCulled) count the area and portal culling: 0 when no enabled OcclusionArea is in the scene. foliageInstances counts the instances of Foliage drawn in the main pass (not in meshes) and foliageInstancesCulled the ones left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too): both 0 with no Foliage (docs/BIG_WORLDS_TERRAIN.md). crowdFull, crowdBaked and crowdImpostors count the agents of every Crowd the main camera handed to the frame in each tier (a Full agent beyond the 256 nearest in view, or one with no clip to pose, counts as baked; an Impostor agent of a Crowd with no usable impostor atlas counts as baked), summed over the cameras and before the frustum culling: the first two are also in meshes, the cards also in impostors. crowdDropped counts the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent (also in drawCalls): all 0 with no Crowd (docs/animation/ANIMATION_3D.md, "Many characters of one model"). geometryCaches counts the entities that play a GeometryCache, geometryCacheVertices the vertices of the frames they hold and geometryCacheBytes their GPU buffers plus the decoded frames waiting in memory. views counts the CameraViews drawn. width and height are the size in pixels the game is drawn at (design size * window.renderScale * the upscaler quality's scale; the HUD and a screenshot are at the design size). Same as game.renderStats() in tests. Needs graphics. Example: game.render_stats {}
+sprites counts each Sprite and each SpriteStack drawn (a stack once); stacks counts the SpriteStack entities drawn and stackSlices their slices (quads), all summed over the cameras. lights and lightsDropped count the 3D lights of the main pass (at most 1024, 32 of them directional; lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view, lightClusters the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list and lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out (over 256 per view, or a texture that is unreadable or does not fit the atlas) and decalClusterClipped the decal-list entries lost to the 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out; contactShadowLights the lights whose contact-shadow ray (Light.contactShadowLength, SceneSettings.contactShadows) the meshes marched, counted once for each camera that drew them: 0 when no camera could make the depth prepass; subsurfaceCameras the cameras that scattered the light of MeshRenderer.subsurface and subsurfaceDraws the draw calls of the scattering meshes: 0 when no mesh scatters or the GPU cannot, see render.supports); lights2d and lights2dDropped count the Light2D lights (at most 256: the ones that reach the camera view are kept first), lights2dShadowed those with a shadow (castShadows, at most 256); sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made (at most 8 per camera; 0 when nothing reads it). terrainTiles counts the Terrain tiles drawn in the main pass (after the level of detail and the culling) and terrainTriangles their triangles (also in triangles; tiles are not counted in meshes). lodCrossFades counts the meshes drawn in the main view as one level of a dithered LOD cross-fade, summed over the cameras (a fading entity counts two; probe and GI captures do not count; MeshRenderer.lodCrossFade, LodGroup.crossFade). hlodProxies counts the HLOD proxy meshes drawn in the main view, summed over the cameras (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; one fading out counts too; and the proxy of a streamed cell that is not loaded, StreamedWorld.hlodDistance). occluders (the Occluders rasterised), occlusionTests (the meshes tested against them) and meshesOccluded (the ones hidden behind them and left out of the main pass, also in meshesCulled) count the CPU occlusion culling of docs/BIG_WORLDS_LOD.md: 0 when no enabled Occluder is in the scene. impostors counts the cards (MeshRenderer.impostor beyond impostorDistance, docs/BIG_WORLDS_LOD.md) drawn in the main pass, 0 when none is. portalsVisited (the distinct open OcclusionPortals the camera's walk went through, summed over the cameras) and meshesCulledByArea (the meshes left out of the main pass because no chain of open portals leads from the camera's area to theirs, also in meshesCulled) count the area and portal culling: 0 when no enabled OcclusionArea is in the scene. foliageInstances counts the instances of Foliage drawn in the main pass (not in meshes) and foliageInstancesCulled the ones left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too): both 0 with no Foliage (docs/BIG_WORLDS_TERRAIN.md). crowdFull, crowdBaked and crowdImpostors count the agents of every Crowd the main camera handed to the frame in each tier (a Full agent beyond the 256 nearest in view, or one with no clip to pose, counts as baked; an Impostor agent of a Crowd with no usable impostor atlas counts as baked), summed over the cameras and before the frustum culling: the first two are also in meshes, the cards also in impostors. crowdDropped counts the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent (also in drawCalls): all 0 with no Crowd (docs/animation/ANIMATION_3D.md, "Many characters of one model"). geometryCaches counts the entities that play a GeometryCache, geometryCacheVertices the vertices of the frames they hold and geometryCacheBytes their GPU buffers plus the decoded frames waiting in memory. uiCanvases counts the WorldCanvases drawn and uiCanvasRedraws those whose picture was drawn again this frame because something in them changed (both absent without any). With a headset on, stereoPasses is "onePass" or "twoPass" (both eyes drawn together, or one after the other) and stereoWhy says why; stereoSamples is the samples per pixel of the eyes' images ("xr": {"msaa"}). triangles counts what both eyes rasterise. In one pass a draw call covers both, and meshes, meshBatches and shadowCasters count once what two passes count once per eye; the way can change from one frame to the next, so compare them only between frames drawn the same way (docs/design/XR.md). views counts the CameraViews drawn. width and height are the size in pixels the game is drawn at (design size * window.renderScale * the upscaler quality's scale; the HUD and a screenshot are at the design size). Same as game.renderStats() in tests. Needs graphics. Example: game.render_stats {}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -8481,8 +8790,9 @@ Capabilities: read, state
 Draws the game view as it is now (design resolution) and returns it; clients display the image. Scripts only run when frames are stepped: step the game first so the picture shows what you expect.
 WITHOUT `path` the picture is temporary: the result is {width, height, frame, temporary: true, $image: {path, mimeType, temporary: true}}, the MCP server and the AI assistant attach the image to the message and then DELETE the file, so do not keep or read that path later. (`factoria call` only prints the result and leaves the file; the engine removes engine-named files `.factoria/screenshots/frame_<n>*.png` older than 3 days or beyond the newest 200 when a project opens.) WITH `path` the file is written there and kept, and the result has `path`. Use `path` when your client cannot show images (then open the file yourself) or when you want to compare pictures later.
 
-Examples: game.screenshot {"path":"shots/start.png","scale":1.5}; game.screenshot {"region":[600,0,80,720],"zoom":8}; game.screenshot {"frames":48,"everyFrames":4,"region":[400,200,480,300]}
+Examples: game.screenshot {"path":"shots/start.png","scale":1.5}; game.screenshot {"region":[600,0,80,720],"zoom":8}; game.screenshot {"frames":48,"everyFrames":4,"region":[400,200,480,300]}. `view` looks from another place without touching the game's camera.
 
+`view` draws this picture (or every tile of the filmstrip) from a camera of its own: {from: [x,y,z], to: [x,y,z], fov?} looks from `from` at `to` in perspective (fov: vertical degrees, default 60), {center: [x,y], height} frames that rectangle of the XY plane head on (2D). The points are scene coordinates: a root entity's Transform position (with a floating origin, the absolute position). The scene, the game's Camera, what scripts see and the state hash stay as they are; clear colour, post processing, studio and showTags/hideTags are the game camera's. The HUD and the touch controls are left out unless `hud` is true. Not with `eye`.
 `keep` (1 to 32 characters of a-z 0-9 _ -) keeps the picture as `.factoria/screenshots/keep_<name>.png` (the result has `path` and `kept`): nobody deletes it after showing it and it needs no writeProject, so a read-only role can take a before and an after and pass them to game.screenshot_diff (as "keep:<name>"); the newest 16 kept pictures stay, older ones are removed, and the same name replaces its file. Not with `path`.
 `scale` (0.25 to 4, default 1) draws the same frame into an image scale times larger, sharp and not upscaled, for store screenshots: HUD, camera and visible area stay the same, so a 1280x720 game at scale 1.5 gives a 1920x1080 PNG.
 A PNG holds 8 bits, at most paper white. In a window on an HDR display the frame is drawn with the HDR tonemap and what it puts above white is clipped, so the brightest areas look flatter than on the screen; a run without a window draws in the standard range, the SDR look (see docs/RENDERING.md, "HDR output").
@@ -8490,9 +8800,12 @@ A PNG holds 8 bits, at most paper white. In a window on an HDR display the frame
 `frames` makes a FILMSTRIP: one PNG with a grid of pictures, each labelled with its frame number ("f130 +4" = game frame 130, 4 frames after the start). The first picture is the game now, then the game is STEPPED `everyFrames` frames (default 1) and captured again until `frames` frames have passed, so frames 48 and everyFrames 4 give 13 tiles and leave the game 48 frames further. At most 64 tiles. `region` and `zoom` apply to every tile (the same region each time); without `zoom` the tiles are sized so the sheet is about 2048 px wide (never enlarged). `columns` sets the grid width (default: nearly square). Use it to see a whole transition or animation at once. A tween or script keeps running while it steps: it shows what the game does, it does not freeze anything. The result adds `tiles` [{frame, offset}], `columns`, `rows`, `tileWidth`, `tileHeight` and `zoom`.
 `simulate` (greyscale, protanopia, deuteranopia, tritanopia) converts the picture to what a colour-blind viewer sees (Machado 2009 matrices, severity 1.0, applied to the sRGB pixels in linear light; greyscale = Rec. 709 luminance) without changing what the player sees: use it to check that hazards, pickups and buttons read without their colour. Needs graphics.
 `forceTouch` true shows the touch interface first (the touch-only TouchStick and TouchButton, which a desktop hides): it is set just before the picture and put back afterwards (ui.force_touch {"enabled":true} keeps it on).
+`eye` ("left", "right" or "both", side by side) captures what a headset's eye sees instead of the window: it needs a headset on (xr.start or xr.simulate), an XROrigin over a perspective camera and a frame stepped since. The picture has the eye's own size (times `scale`); not with `region`, `zoom`, `frames` or .exr. See docs/XR.md.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `eye` | string ["left","right","both"] | no | Capture an eye of the headset (simulated or real) instead of the window: left, right, or both side by side. Needs a stereo frame: xr.simulate, step, then this. |
+| `view` | object | no | Look from another place without touching the game's camera: {from:[x,y,z], to:[x,y,z], fov?} (perspective) or {center:[x,y], height} (2D, head on), plus hud (boolean, default false: draw the HUD flat over it). Scene coordinates. |
 | `path` | string | no | Output PNG (or .exr, see format), inside the project (needs the writeProject capability; absolute paths need writeAnywhere, and the managed folders are refused). Given: the file is kept. Omitted: a temporary PNG that the client deletes after reading it. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `format` | string ["png","exr"] | no | png = the picture as shown, 8 bits. exr = OpenEXR half floats of the scene's linear light before exposure, tone mapping, colour grading and the interface, so bright areas stay above 1; needs `path` ending in .exr, a linear colour space and float render targets, and returns no image to look at. Default: what the extension of `path` says, else png. |
 | `keep` | string | no | Keep the picture as .factoria/screenshots/keep_<name>.png: not deleted after it is shown, needs no writeProject, the newest 16 stay. Pass the path it returns (or "keep:<name>") to game.screenshot_diff. Not together with path. |
@@ -12448,6 +12761,9 @@ The server is the engine that runs the game: it simulates, and the clients are t
 | `port` | integer | no | UDP port; default 7777, 0 takes a free one. |
 | `address` | string | no | Address to listen on; default 127.0.0.1 (this machine only), "*" every address. |
 | `radius` | number | no | How far from a client's entities an entity with relevance distance still travels; 0 (default) is no limit, or the camera load radius of a streamed world. |
+| `grabReach` | number | no | Replicate mode: how far (m) a grabbable may be from something a client owns for it to take it in an XR hand; 0 is no limit, default 6. |
+| `rigMaxSpeed` | number | no | Replicate mode: the speed (m/s) a client may move its XROrigin at, with 1.5 seconds of it saved up for a teleport; 0 is no limit, default 20. |
+| `rigMaxReach` | number | no | Replicate mode: how far (m) from its XROrigin a client may say its head and hands are; 0 is no limit, default 5. |
 | `maxPeers` | integer | no | Clients at once; default 32. |
 | `kilobytesPerSecond` | integer | no | State sent to each client at most; default 64. |
 | `sendRate` | integer | no | State packets per second at most; default 30. |
@@ -12704,6 +13020,9 @@ The members join with the server's key, so nobody else passes for it. A server a
 | `address` | string | no | Reached directly: the address to listen on (default "*"). |
 | `advertise` | string | no | Reached directly: the "host:port" the members join, when address does not say it. |
 | `radius` | number | no | As in net.host. |
+| `grabReach` | number | no | As in net.host. |
+| `rigMaxSpeed` | number | no | As in net.host. |
+| `rigMaxReach` | number | no | As in net.host. |
 | `maxPeers` | integer | no | As in net.host; default the lobby's players. |
 | `kilobytesPerSecond` | integer | no | As in net.host. |
 | `sendRate` | integer | no | As in net.host. |
@@ -12919,7 +13238,7 @@ Capabilities: read
 
 Use it when the game is slow and you need to know WHY (perf.measure only says how slow). Runs the project like perf.measure (drawing every frame with the GPU renderer when there is one) with the profiler on and returns {runner, graphics, profile}. profile = {frames, clock:"wall", frameMs:{avg,p95,max} (engine time of a frame), systems: {platform, physics, scriptsFixedUpdate, animation, scriptsEvents, ui, scriptsUpdate, audio, scriptsLateUpdate, localization, render, endOfFrame: {avgMs, p95Ms, maxMs}}, behaviours: [{class, path, avgMs (per frame, counting the frames it did not run), maxMs, callsPerFrame}] slowest first (every per-behaviour callback counts: onStart, onUpdate, onFixedUpdate, onLateUpdate, collision/trigger handlers, onEvent; timers, world.on handlers and promise jobs are the bucket "(timers, events and promises)"), gpu: {avgMs, p95Ms, maxMs, samples, reason} (milliseconds the GPU took to draw the world; null with a `reason` where the graphics backend has no timer queries: Metal, GLES3, WebGL2, or no GPU), memory: {start, end, peak: {processMB, jsHeapMB, textureMB, geometryCacheMB, audioDecodedMB, musicMB, entities}}}. Example: {"frames":300,"input":"replays/play.json"}.
 
-profile also has zones: [{name, avgMs, maxMs, callsPerFrame}], the 30 slowest named stretches inside a system: each pass of the renderer's frame graph, named `<job>/<pass>` like `camera:0/bloom-bright` (its CPU time; render.frame_graph shows every pass with its GPU time too). Times are wall-clock milliseconds and vary a little from run to run: compare the ORDER and the big gaps, not the decimals. A system's time includes the behaviours it runs (scriptsUpdate holds every onUpdate). `warmup` frames (default 30) run first and are not counted, because the first frames load assets. Use `input` (an input replay) to reach the heavy part of the game. The profiler only measures: game.state, replays and saves are identical with it on. The editor's play sessions record the same section in play.report, and View > Profiler shows it live. profile also has overBudget: [{name:"scripts", limitMs, frames, maxMs}], the frames of the run whose script time went over runtime.scriptFrameBudgetMs (default 8 ms, set per platform in factoria.json; frames that load a scene are not counted; [] when none). With the profiler off the same frames only log one warning in the category `script.budget` (at most every 5 s of game time), which game.logs and play.report list but game.state leaves out.
+profile also has zones: [{name, avgMs, maxMs, callsPerFrame}], the 30 slowest named stretches inside a system: each pass of the renderer's frame graph, named `<job>/<pass>` like `camera:0/bloom-bright` (its CPU time; render.frame_graph shows every pass with its GPU time too). Times are wall-clock milliseconds and vary a little from run to run: compare the ORDER and the big gaps, not the decimals. A system's time includes the behaviours it runs (scriptsUpdate holds every onUpdate). `warmup` frames (default 30) run first and are not counted, because the first frames load assets. Use `input` (an input replay) to reach the heavy part of the game. The profiler only measures: game.state, replays and saves are identical with it on. The editor's play sessions record the same section in play.report, and Panels > Performance shows it live. profile also has overBudget: [{name:"scripts", limitMs, frames, maxMs}], the frames of the run whose script time went over runtime.scriptFrameBudgetMs (default 8 ms, set per platform in factoria.json; frames that load a scene are not counted; [] when none). With the profiler off the same frames only log one warning in the category `script.budget` (at most every 5 s of game time), which game.logs and play.report list but game.state leaves out.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -13610,7 +13929,7 @@ Creates `dir` (relative to the server's working directory unless absolute) with 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `dir` | string | yes | Target folder (created; must be empty or new). With a project open, a caller that may not write anywhere (an agent, an MCP client) gives a folder inside the project, relative to it; the command line may name any folder. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `template` | string | no | 2d-empty, 2d-platformer, 3d-empty, 3d-racing, retro-2d, retro-3d or diorama (see project.templates). Default 2d-empty; not together with `example`. |
+| `template` | string | no | 2d-empty, 2d-platformer, 3d-empty, 3d-racing, retro-2d, retro-3d, diorama or xr-room (see project.templates). Default 2d-empty; not together with `example`. |
 | `example` | string | no | Start from this example game of the installed version instead of a template (names: project.examples). Downloads it the first time. Not together with `template`. |
 | `name` | string | no | Display name (default: folder name; an example keeps its own unless given). |
 | `id` | string | no | Reverse-DNS id, e.g. com.example.mygame (an example keeps its own unless given). |
@@ -13667,12 +13986,13 @@ Capabilities: read, writeProject, network, process
 
 Validates the project and writes a fresh <out>/<game-slug>-<platform>/ folder, replaced on every call but only when it is empty or an earlier export wrote it; any other existing folder of that name is an error that says how to proceed, never deleted. The project itself is not modified, except that a layered image document (*.image.json) whose PNG is missing or stale is baked first. linux/windows/macos: the game plus the factoria_player runtime next to the running factoria binary, so exporting for another OS than this machine's fails with a hint. android: a Gradle project that is then BUILT with its own wrapper (needs a JDK 17+ and the Android SDK, found automatically; the first build takes minutes): `format` "apk" (default) or "aab" leaves <slug>[-debug].apk/.aab, reported as `artifact`; "gradle" only writes the project. ios: the game plus an Xcode/CMake project. web: a folder with index.html, the player and game.pak, and a zip. `release` builds the release variant (android: signed with export.android.signing), `dryRun` true checks everything and writes nothing. Examples: {"platform":"windows","release":true}, {"platform":"android","format":"aab","release":true}.
 
-`singleFile` true (web) writes one html page; `platform` "playable" writes a playable ad for an ad network (`network`, `storeUrl`, `endCard`...: docs_read {"name":"exporting"}, "Playable ads"); the first Android build needs network. Every export leaves a .factoria-export file at the top of its folder, which is how a later call knows it may replace it; the image documents are described in docs/IMAGES.md. Checked first: factoria.json, the name, mainScene, the reverse-DNS id, the icon and the export settings. android: the first build downloads Gradle and the Android Gradle plugin; "aab" is the Google Play bundle, and "gradle" only writes the project and builds nothing. `release` builds the release variant (signed with export.android.signing; without a keystore it is an error unless `allowDebugKey` is true); on linux, windows and macos it packs the whole game into one archive, game.pak, next to the executable (no game/ folder; the pack is marked release, so the player runs only it and ignores a game/ folder, a project argument and --scene; no loose scripts: they become bytecode unless export.scriptBytecode is false; each file compressed with its type's codec, export.pack.codecs overrides it per extension; the files in the order play sessions first read them unless export.pack.useLoadOrder is false) and reports it as `pack` with the packed paths in `packed` and `packStats` {bytes, fileBytes, codecs: [{codec, files, bytes, storedBytes}], order: "firstUse"|"path", orderedFiles}. A release export of a desktop game, a web page, an android app or an ios app also SIGNS the pack, and encrypts it when factoria.json export.protect.encrypt is true (export.protect.sign false turns the signature off): the pack's key and the public key of its signature go into the exported player, which refuses a pack that was changed or is signed by anyone else; the keys are the project's (project.keys; made in the key store the first time, or FACTORIA_PACK_KEY / FACTORIA_PACK_SIGNING_SEED from the environment) and `protect` {encrypted, signed, keyId, keysCreated, loadCost, directStorage, storageSecretInPlayer} reports it; when the project has a storage secret (storage.encryptionSecret, 128 bytes at most) a protected release export also writes it into the player slot and leaves it out of the pack's factoria.json, which is then rewritten (key order and spacing differ from the project's file; storageSecretInPlayer true). A development export (no `release`) never encrypts or signs. An android release export protects the game as a desktop one does: game.pak goes (uncompressed) into the APK's assets in place of loose game files and the keys go into libfactoria_player.so of every ABI before Gradle signs the APK (a source build does it with a Gradle task that runs project.protect_player). An ios release export puts game.pak in the app instead of the game/ folder: the keys go to the build of the app as player_slot.bin, which a build phase writes into the linked player before Xcode signs it. Code-sign the player AFTER the export (it carries the keys). Those scripts have no line tables unless export.scriptDebugInfo is true, so the export (desktop release and web) also writes <out>/<slug>-<platform>.scriptmap.json NEXT TO the export folder (never inside the pack or the zip), reported as `scriptMap`: keep it, never ship it, and give it to `script.symbolicate` with a stack trace from a player's log (on the web, the browser's developer console). ios: the game plus an Xcode/CMake project and build_ios.sh. Android and iOS have a mode, reported as `mode`: "prebuilt" (the engine is the ready-made player in the mobile/ folder next to the factoria binary of the FactorIA download: no engine source, and for Android no NDK or CMake) or "source" (the engine is compiled from a source checkout, chosen by $FACTORIA_ENGINE_DIR or when factoria runs from a development build); with no players and no checkout the error says what to do. A failed Gradle build is an error that quotes what went wrong and where the log is (<out>/<slug>-android/build.log); the Gradle project stays on disk. linux with `format` "appimage" also builds the whole game as one <out>/<slug>-linux/<slug>-x86_64.AppImage (reported as `artifact`; needs Linux x86_64 or WSL and the tools of `setup.install` component appimage; the folder export stays). web: <slug>-web/ holds index.html (the loading page), factoria_player.js and factoria_player.wasm (the Emscripten player, found with `player`, else next to the factoria binary in web/, else installed by `setup.install` component players with platforms ["web"], else a web build of the engine source) and game.pak (the whole game, scripts as bytecode, always, whatever `release` says; with export.web allowedHosts or frameAncestors set the folder and the zip also hold _headers and vercel.json, the frame-ancestors header for Netlify, Cloudflare Pages and Vercel, but not with singleFile), and <out>/<slug>-web.zip next to the folder holds the same with index.html at its root: upload it to itch.io as an HTML5 game (`artifact`, format "zip"; `mode` says where the player came from: explicit, package, installed or build). windows with `format` "msix" (or export.windows.format) also writes <out>/<slug>-windows.msix next to the folder, the package of the Microsoft Store, from any computer (reported as `artifact`, format "msix"; identity in export.windows.msix; sign it with `sign.windows`, upload it with `publish.microsoft`). A browser needs the folder served over http, not opened as a file (nextSteps has the command; `project.serve_web` serves it for you, also to a phone), unless you pass singleFile: true, which writes <slug>-web/<slug>.html as ONE page with everything inlined that opens from a double click (`artifact`, format "html"; no zip; size limit singleFileMaxMb, default 64). macOS: sign and notarize the exported app with `sign.macos`. Every export also writes FACTORIA_NOTICES.txt, the licenses of the engine code inside the game, where it ships with it (`notices`). The built-in fonts that are files (builtin:serif, builtin:hand, builtin:blackletter, builtin:display) are copied to builtin-fonts/ only when a scene, prefab, script, data file or factoria.json names them in full, with their licenses in the notices (`builtinFonts` in the result). Returns {outputDir, mode (android/ios/web), format and artifact (android, web), pack (web too), notices, files[], nextSteps[], warnings[], secretScan{findings[]}}; before writing anything every export scans what it ships for secrets (keys, tokens, keystores, .env files: an ERROR with `release`, a warning otherwise) and for source art (.psd, .blend, .flp ...: a warning); each finding names the file, line and rule and gives the export.exclude line or the export.secretScan.allow entry that fixes it (docs/exporting/EXPORTING_CONTENTS.md, "Nothing private in the pack"). nextSteps lists what to do next (e.g. the adb install command). dryRun: true runs every check and writes nothing (no Gradle either): it returns {platform, outputDir (the folder an export would replace), mode, format, artifact (the file a build would write) and toolchain (android: the JDK and SDK found and where from), player (desktop), warnings[]} or the error the export would give (e.g. no JDK installed). Details: docs_read {"name":"exporting"}.
+`singleFile` true (web) writes one html page; `platform` "playable" writes a playable ad for an ad network (`network`, `storeUrl`, `endCard`...: docs_read {"name":"exporting"}, "Playable ads"); the first Android build needs network. Every export leaves a .factoria-export file at the top of its folder, which is how a later call knows it may replace it; the image documents are described in docs/IMAGES.md. Checked first: factoria.json, the name, mainScene, the reverse-DNS id, the icon and the export settings. android: the first build downloads Gradle and the Android Gradle plugin; "aab" is the Google Play bundle, and "gradle" only writes the project and builds nothing. `release` builds the release variant (signed with export.android.signing; without a keystore it is an error unless `allowDebugKey` is true); on linux, windows and macos it packs the whole game into one archive, game.pak, next to the executable (no game/ folder; the pack is marked release, so the player runs only it and ignores a game/ folder, a project argument and --scene; no loose scripts: they become bytecode unless export.scriptBytecode is false; each file compressed with its type's codec, export.pack.codecs overrides it per extension; the files in the order play sessions first read them unless export.pack.useLoadOrder is false) and reports it as `pack` with the packed paths in `packed` and `packStats` {bytes, fileBytes, codecs: [{codec, files, bytes, storedBytes}], order: "firstUse"|"path", orderedFiles}. A release export of a desktop game, a web page, an android app or an ios app also SIGNS the pack, and encrypts it when factoria.json export.protect.encrypt is true (export.protect.sign false turns the signature off): the pack's key and the public key of its signature go into the exported player, which refuses a pack that was changed or is signed by anyone else; the keys are the project's (project.keys; made in the key store the first time, or FACTORIA_PACK_KEY / FACTORIA_PACK_SIGNING_SEED from the environment) and `protect` {encrypted, signed, keyId, keysCreated, loadCost, directStorage, storageSecretInPlayer} reports it; when the project has a storage secret (storage.encryptionSecret, 128 bytes at most) a protected release export also writes it into the player slot and leaves it out of the pack's factoria.json, which is then rewritten (key order and spacing differ from the project's file; storageSecretInPlayer true). A development export (no `release`) never encrypts or signs. An android release export protects the game as a desktop one does: game.pak goes (uncompressed) into the APK's assets in place of loose game files and the keys go into libfactoria_player.so of every ABI before Gradle signs the APK (a source build does it with a Gradle task that runs project.protect_player). An ios release export puts game.pak in the app instead of the game/ folder: the keys go to the build of the app as player_slot.bin, which a build phase writes into the linked player before Xcode signs it. Code-sign the player AFTER the export (it carries the keys). Those scripts have no line tables unless export.scriptDebugInfo is true, so the export (desktop release and web) also writes <out>/<slug>-<platform>.scriptmap.json NEXT TO the export folder (never inside the pack or the zip), reported as `scriptMap`: keep it, never ship it, and give it to `script.symbolicate` with a stack trace from a player's log (on the web, the browser's developer console). ios: the game plus an Xcode/CMake project and build_ios.sh. Android and iOS have a mode, reported as `mode`: "prebuilt" (the engine is the ready-made player in the mobile/ folder next to the factoria binary of the FactorIA download: no engine source, and for Android no NDK or CMake) or "source" (the engine is compiled from a source checkout, chosen by $FACTORIA_ENGINE_DIR or when factoria runs from a development build); with no players and no checkout the error says what to do. A failed Gradle build is an error that quotes what went wrong and where the log is (<out>/<slug>-android/build.log, <slug>-android-<headset>/build.log for a headset); the Gradle project stays on disk. linux with `format` "appimage" also builds the whole game as one <out>/<slug>-linux/<slug>-x86_64.AppImage (reported as `artifact`; needs Linux x86_64 or WSL and the tools of `setup.install` component appimage; the folder export stays). web: <slug>-web/ holds index.html (the loading page), factoria_player.js and factoria_player.wasm (the Emscripten player, found with `player`, else next to the factoria binary in web/, else installed by `setup.install` component players with platforms ["web"], else a web build of the engine source) and game.pak (the whole game, scripts as bytecode, always, whatever `release` says; with export.web allowedHosts or frameAncestors set the folder and the zip also hold _headers and vercel.json, the frame-ancestors header for Netlify, Cloudflare Pages and Vercel, but not with singleFile), and <out>/<slug>-web.zip next to the folder holds the same with index.html at its root: upload it to itch.io as an HTML5 game (`artifact`, format "zip"; `mode` says where the player came from: explicit, package, installed or build). windows with `format` "msix" (or export.windows.format) also writes <out>/<slug>-windows.msix next to the folder, the package of the Microsoft Store, from any computer (reported as `artifact`, format "msix"; identity in export.windows.msix; sign it with `sign.windows`, upload it with `publish.microsoft`). A browser needs the folder served over http, not opened as a file (nextSteps has the command; `project.serve_web` serves it for you, also to a phone), unless you pass singleFile: true, which writes <slug>-web/<slug>.html as ONE page with everything inlined that opens from a double click (`artifact`, format "html"; no zip; size limit singleFileMaxMb, default 64). macOS: sign and notarize the exported app with `sign.macos`. Every export also writes FACTORIA_NOTICES.txt, the licenses of the engine code inside the game, where it ships with it (`notices`). The built-in fonts that are files (builtin:serif, builtin:hand, builtin:blackletter, builtin:display) are copied to builtin-fonts/ only when a scene, prefab, script, data file or factoria.json names them in full, with their licenses in the notices (`builtinFonts` in the result). Returns {outputDir, mode (android/ios/web), format and artifact (android, web), pack (web too), notices, files[], nextSteps[], warnings[], secretScan{findings[]}}; before writing anything every export scans what it ships for secrets (keys, tokens, keystores, .env files: an ERROR with `release`, a warning otherwise) and for source art (.psd, .blend, .flp ...: a warning); each finding names the file, line and rule and gives the export.exclude line or the export.secretScan.allow entry that fixes it (docs/exporting/EXPORTING_CONTENTS.md, "Nothing private in the pack"). nextSteps lists what to do next (e.g. the adb install command). dryRun: true runs every check and writes nothing (no Gradle either): it returns {platform, outputDir (the folder an export would replace), mode, format, artifact (the file a build would write) and toolchain (android: the JDK and SDK found and where from), player (desktop), warnings[]} or the error the export would give (e.g. no JDK installed). Details: docs_read {"name":"exporting"}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `platform` | string | no | linux, windows, macos, android, ios, web or playable (aliases win, mac, osx, html5, playable-ad, ad also work). playable: a playable ad for an ad network: ONE html page (a zip with index.html for network google or tiktok) with the game inside and the ad wrapper around it (MRAID start and pause, the network's Install call, end card, Install button, hint hand; docs/exporting/EXPORTING_PLAYABLE.md); built like web with singleFile (a threaded player is refused, the size limit is singleFileMaxMb). Its options: network, storeUrl, iosUrl, androidUrl, endCard, maxSeconds, hintHand, hintPosition, installButton. web: a folder with index.html, the web player and game.pak, plus <slug>-web.zip next to it for itch.io. Default: the machine running factoria. |
+| `platform` | string | no | linux, windows, macos, android, ios, visionos, web or playable (aliases win, mac, osx, html5, xros, visionpro, playable-ad, ad also work). visionos (Apple Vision Pro): the game plus build_visionos.sh, an Xcode project compiled from a FactorIA source checkout (there are no prebuilt players): an immersive space for a game with xr.start, a window otherwise; export.visionos.immersion, and export.ios for signing and the icon (docs/EXPORTING.md, Apple Vision Pro). playable: a playable ad for an ad network: ONE html page (a zip with index.html for network google or tiktok) with the game inside and the ad wrapper around it (MRAID start and pause, the network's Install call, end card, Install button, hint hand; docs/exporting/EXPORTING_PLAYABLE.md); built like web with singleFile (a threaded player is refused, the size limit is singleFileMaxMb). Its options: network, storeUrl, iosUrl, androidUrl, endCard, maxSeconds, hintHand, hintPosition, installButton. web: a folder with index.html, the web player and game.pak, plus <slug>-web.zip next to it for itch.io. Default: the machine running factoria. |
 | `out` | string | no | Parent folder of the export, relative to the project folder and inside it (an absolute path only from the command line). Default: build/export. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `headset` | string ["none","quest","pico","androidxr"] | no | Android: the headset the app is made for (export.android.headset when absent; none = phones and tablets): its manifest, processors, SDK levels and shop checks (docs/EXPORTING.md, Android headsets). Other platforms ignore it. |
 | `format` | string ["apk","aab","gradle","appimage","msix","folder"] | no | Windows: msix also writes <slug>-windows.msix next to the export folder, the Microsoft Store package (any host; identity in export.windows.msix); folder (the default unless export.windows.format says otherwise) writes only the folder. Android: apk (an installable app, the default unless export.android.format says otherwise), aab (the Google Play bundle) or gradle (only the Gradle project, nothing is built and no JDK or SDK is needed); apk and aab run Gradle and need a JDK 17+ and the Android SDK. Linux: appimage also builds <slug>-x86_64.AppImage, the whole game as one file (needs Linux x86_64 or WSL, and `setup.install` component appimage once). Other platforms ignore it. |
 | `release` | boolean | no | Android: build the release APK/AAB (signed with export.android.signing and the keystore passwords from FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json; without a keystore it is an error, see allowDebugKey). Desktop (linux, windows, macos): the game ships as ONE archive, game.pak, instead of the game/ folder, with the scripts compiled to bytecode unless export.scriptBytecode is false in factoria.json. iOS: only changes the build commands of the iOS script. Default false. |
 | `server` | boolean | no | linux, windows and macos only: export a dedicated server into <out>/<slug>-<platform>-server/, a plain folder whose player starts with no window, graphics or sound and hosts the game at once (factoria.json "net": {"server": {...}}; its command line takes --port, --address, --max-peers and --scene). A console program on Windows. Pictures and sounds become stand-ins of the same size and length, except the pictures a Terrain reads; the report's `server` {standIns, leftOut, keptForSimulation, savedBytes} lists them. Export the client separately, without it. Default false. |
@@ -13708,7 +14028,7 @@ Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materia
 Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "rewrite", "table", "song", "material", "string"...); the `document` of a VoxelVolume ("voxel") and the `document` of a LevelGeometry ("level"), whose material slots' `texture` and `material` strings are edges of their own; the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
 `unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every *.worldmap.json (so the pictures and biomes it names are used). A candidate is an asset (picture, sound, model, font, video, hdri, material, palette, voxel and level document), scene, prefab, timeline, rewrite rules, table, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
 A .voxel.json is a candidate and a target of references, but it is not scanned for references itself.
-`rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). No command moves a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference listed (scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how many).
+`rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). To rename or move, call assets.move: it rewrites these references. Lists are cut at 200 entries (`total` says how many).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -13725,7 +14045,7 @@ Reads or writes the graphics preset, the upscaler, the dynamic resolution, the l
 
 Capabilities: read, writeProject
 
-Edits the keys `render.graphicsPreset`, `render.upscaler`, `render.dynamicResolution`, `render.latency`, `render.frameGeneration`, `render.rayTracing`, `render.pathTracer`, `render.lowRes` and `render.screen` of factoria.json (docs/UPSCALING_PRESETS.md, "Graphics presets"; docs/UPSCALING.md, "Low-resolution rendering"; docs/LATENCY.md; docs/FRAME_GENERATION.md; docs/RAY_TRACING.md; docs/rendering/RENDERING_SCREENS.md): the settings the run starts with, the ones the editor's View > Graphics window edits. With no argument it only reads and writes nothing. The keys you give replace those of the file, the others stay. A value at its default removes its key (a `render` object left empty is removed) and the rest of the file stays as it is. Every value is checked by the code that loads the project, so a wrong one is named with its JSON pointer and a "did you mean", and nothing is written. Examples: {"preset":"medium"}, {"upscaler":{"mode":"auto","quality":"balanced"}}.
+Edits the keys `render.graphicsPreset`, `render.upscaler`, `render.dynamicResolution`, `render.latency`, `render.frameGeneration`, `render.rayTracing`, `render.pathTracer`, `render.lowRes` and `render.screen` of factoria.json (docs/UPSCALING_PRESETS.md, "Graphics presets"; docs/UPSCALING.md, "Low-resolution rendering"; docs/LATENCY.md; docs/FRAME_GENERATION.md; docs/RAY_TRACING.md; docs/rendering/RENDERING_SCREENS.md): the settings the run starts with, the ones the editor's File > Graphics Settings... page edits. With no argument it only reads and writes nothing. The keys you give replace those of the file, the others stay. A value at its default removes its key (a `render` object left empty is removed) and the rest of the file stays as it is. Every value is checked by the code that loads the project, so a wrong one is named with its JSON pointer and a "did you mean", and nothing is written. Examples: {"preset":"medium"}, {"upscaler":{"mode":"auto","quality":"balanced"}}.
 
 `preset` is low, medium, high, ultra or custom; `upscaler` is {mode, quality, sharpness}, `dynamicResolution` is {enabled, targetMs, minScale, maxScale}, `latency` is {mode, boost} (mode: off, auto, reflex, antilag2 or xell), `frameGeneration` is {mode, minBaseFps} (mode: off, auto, dlss, fsr or xess; minBaseFps a whole number of 0 to 1000), `rayTracing` is {enabled, shadows, ao, reflections, translucency, gi, raysPerPixel, maxInstances} and `pathTracer` is {enabled, maxBounces, samplesPerFrame, maxSamples, fireflyClamp, lights, seed} (the keys of render.ray_tracing and render.path_tracer), `lowRes` is {enabled, width, height, scaling, filter, pixelAspect, hud} (the keys of window.lowRes) and `screen` is {mode, crt, lcd, composite, vhs, ...} (the keys of window.screen; a mode's own object takes any of its keys). It does not change a running game: graphics.preset, render.upscaler, render.dynamic_resolution, render.latency, render.frame_generation, render.ray_tracing, render.path_tracer, window.lowRes and window.screen do that, and the engine does not save the player's choice. Returns {file, preset, upscaler: {mode, quality, sharpness}, dynamicResolution: {enabled, targetMs, minScale, maxScale}, latency: {mode, boost}, frameGeneration: {mode, minBaseFps}, rayTracing: {...}, pathTracer: {...}, lowRes: {...}, screen: {...}, written}; `written` is false when the file's bytes did not change (a read, or the same values written the same way; a key given at its default that the file spelled out is removed, so that counts as a write). Errors: `invalid_argument` (unknown key or wrong value), `failed` (no factoria.json, a file that is not valid JSON, or one that cannot be written).
 
@@ -13784,6 +14104,22 @@ The player dials the computer (it never listens). It listens on 127.0.0.1 unless
 | `port` | integer | no | The TCP port. Left out or 0: the running server's; without one, the one the pairing file had when it is free, else any free port. |
 | `stop` | boolean | no | Stop the server and close its connections. Cannot be combined with the other arguments. Default false. |
 
+### `project.new_action` (modifies state)
+
+Since 0.84.0.
+
+Write a new menu action of the editor (tools/actions/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes an action that runs as it is: it moves the selected entities to whole units, offered in the menus of entities that have a Transform. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, text?, nextSteps[], dryRun?}. Example: {"name": "snap", "title": "Snap to grid"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What the menus say. Default: the name in words. |
+
 ### `project.new_ci_workflow` (modifies state)
 
 Since 0.2.0.
@@ -13802,6 +14138,39 @@ Writes .github/workflows/factoria.yml into the game's folder. On every push to m
 | `version` | string | no | The FactorIA release the workflow downloads: "latest" or a version such as 0.1.6. Default: the version of this factoria (a build from source: latest, with a warning). |
 | `overwrite` | boolean | no | Replace the file when it exists and differs. Without it that is an error. Default false. |
 | `dryRun` | boolean | no | Return the workflow and what would happen; write nothing. Default false. |
+
+### `project.new_control` (modifies state)
+
+Since 0.84.0.
+
+Write a new Inspector control of the project (tools/inspector/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a control that runs as it is: how many are selected, and the Inspector's own editor of each field of what `for` names. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, for, text?, nextSteps[], dryRun?}. Example: {"name": "surface", "for": "MeshRenderer"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `for` | string | no | What it draws: a component, "Component.field", a script ("scripts/enemy.js") or a property of one ("scripts/enemy.js#patrol"). Default "Transform". |
+
+### `project.new_editor` (modifies state)
+
+Since 0.84.0.
+
+Write a new file editor of the project (tools/editors/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes an editor that runs as it is, for the files ending in `ending`: a name and a count, with New in the Project panel. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, ending, text?, nextSteps[], dryRun?}. Example: {"name": "recipe", "ending": ".recipe.json"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What the panel's tab says. Default: the name in words. |
+| `ending` | string | no | The ending of its files, ".recipe.json". Default: ".<name>.json". |
 
 ### `project.new_plugin` (modifies state)
 
@@ -13823,6 +14192,56 @@ With `dryRun` true nothing is written: the result lists the `files` and the `key
 | `platforms` | array | no | The platforms it will be built for (default: this computer's). |
 | `optional` | boolean | no | Written as "optional" in factoria.json: true = the game runs without the plugin (a missing build is a validate warning, not an error). Pass false when the game cannot work without it. Default true. |
 | `dryRun` | boolean | no | true = write nothing: list the files and the factoria.json keys it would write. Default false. |
+
+### `project.new_scene` (modifies state)
+
+Since 0.84.0.
+
+Write a new drawing or brush of the scene view (tools/scene/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a scene file that runs as it is: a circle and the name around each selected entity of what `for` names, or with `brush` true a brush that spawns a sphere at each dab of a stroke. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, for?, text?, nextSteps[], dryRun?}. Example: {"name": "reach", "for": "Light"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What View > Project drawings and the brush's button say. Default: the name in words. |
+| `for` | string | no | What it is for: a component or a script ("scripts/enemy.js"). Default: Transform. Not with `brush`. |
+| `brush` | boolean | no | true = a brush instead of a drawing. Default false. |
+
+### `project.new_tool` (modifies state)
+
+Since 0.84.0.
+
+Write a new command of the project (tools/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a tool that runs as it is: the command project.<name>, which lists the scene's entities, with `capabilities: ["read"]` and an `input` schema. The editor gives it a panel with a form. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, command, text?, nextSteps[], dryRun?}. Example: {"name": "count_coins"}. Details: docs_read {"name":"extending"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The command's name after "project.": letters, digits and _ (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `summary` | string | no | One line that says what the command does. Default: the name in words. |
+
+### `project.new_window` (modifies state)
+
+Since 0.84.0.
+
+Write a new window of the editor (tools/windows/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a window that runs as it is: a button, a count and a list of the scene's entities, with `capabilities: ["read"]`. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, panel, text?, nextSteps[], dryRun?}. Then drive it without the editor with window_test.open, window_test.read, window_test.press and window_test.type, or open it in the editor (Panels, under the project's group). Example: {"name": "level_check", "title": "Level check"}. Details: docs_read {"name":"project-windows"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What the Panels menu and the panel's tab say. Default: the name in words. |
 
 ### `project.package_examples` (modifies state)
 
@@ -13871,7 +14290,7 @@ Serve the game's web build on this computer, or on the Wi-Fi to try it on a phon
 
 Capabilities: read, writeProject, network
 
-Exports the web build (the same as project.export {platform:"web"}, into build/serve-web/, so the real export folder is not touched; the web player must be installed: `factoria setup players --platforms web`) and serves it from a small HTTP server inside this process. It listens on 127.0.0.1 (this computer only) unless `lan` is true, on a random port, and the URL has a random token in its path: http://<address>:<port>/<token>/ (a request without the token is a 404). Returns {running, state, url (this computer), lanUrl and urls[] (lan), port, version, warnings[]}. While the server runs, a changed script, scene, asset or factoria.json exports the build again and every open page reloads itself (a banner on the page says when it is rebuilding or when the export failed); what the page logs (console.log/warn/error and uncaught errors) comes back to the log with category "phone" (read it with game.logs or in the editor console). With lan, open the URL on a phone on the same Wi-Fi; the editor's File > Play on Phone... window shows it as a QR code.
+Exports the web build (the same as project.export {platform:"web"}, into build/serve-web/, so the real export folder is not touched; the web player must be installed: `factoria setup players --platforms web`) and serves it from a small HTTP server inside this process. It listens on 127.0.0.1 (this computer only) unless `lan` is true, on a random port, and the URL has a random token in its path: http://<address>:<port>/<token>/ (a request without the token is a 404). Returns {running, state, url (this computer), lanUrl and urls[] (lan), port, version, warnings[]}. While the server runs, a changed script, scene, asset or factoria.json exports the build again and every open page reloads itself (a banner on the page says when it is rebuilding or when the export failed); what the page logs (console.log/warn/error and uncaught errors) comes back to the log with category "phone" (read it with game.logs or in the editor console). With lan, open the URL on a phone on the same Wi-Fi; the editor's File > Play on Phone... (in its Devices panel) shows it as a QR code.
 
 Opening the address answers a redirect to / and a session cookie (HttpOnly, SameSite=Lax) that carries the token from then on, so it is not in the browser's address bar; a request with neither the token nor the cookie is a 404, and without lan a Host that is not 127.0.0.1, localhost or [::1] on this port is a 403. With lan the traffic is plain HTTP: anyone on the same network can read the build and the token, so use it on a network you trust. The server stops with the process or with {"stop":true}; it lives in the process that runs it: the editor, `factoria mcp` and `factoria session` keep it, a one-shot `factoria call` ends it when the call returns. Calling it again with the same project and `lan` returns the current status; with another `lan` it restarts the server (new port and token). In the editor the call never waits: it answers {running:false, state:"starting"} while the server starts and exports on a helper thread; call it again (same arguments) until state is "ready" (a start that failed is reported as an error by that call). Elsewhere (CLI, MCP, session) it waits for the first export. Limits: 8 connections answered at a time (32 waiting), requests bounded to 32 KB. Details: docs_read {"name":"exporting"}, section Web, and MOBILE.md.
 
@@ -14007,11 +14426,11 @@ Capabilities: read, writeProject, network, process, publish
 
 Runs `fastlane supply --aab <aab> --track <track> --release_status <draft|completed> --package_name <id of factoria.json> --json_key <service account key>` on the bundle `factoria export --platform android --format aab --release` writes (build/export/<game-slug>-android/<game-slug>.aab), or on `artifact`. A bundle signed with the debug key (no export.android.signing keystore, or a -debug.aab) is refused: Google Play rejects it. Needs: id (the package name), optionally factoria.json publish.googleplay {track (default internal), releaseStatus (draft, the default, or completed), changelogs: {"en-US": "store/whats-new-en.txt"} (files of up to 500 characters, uploaded as the release notes)}, fastlane (PATH, FACTORIA_FASTLANE, or publish.fastlane of ~/.factoria/export.json), and a Google Cloud service account JSON key with access to the app in the Play Console: its path in FACTORIA_GOOGLEPLAY_JSON_KEY (SUPPLY_JSON_KEY also works); the key is never copied, written, shown or logged. The first bundle of a new app must be uploaded by hand in the Play Console; this command works from the second one. Examples: {"dryRun":true}, {"track":"beta","releaseStatus":"completed"}. Details: docs_read {"name":"exporting"}.
 
-Returns {store, dryRun, uploaded, version, tool, uploads[{platform, folder, destination, files, bytes, uploaded}], steps[{title, command, commandLine, files, ran, exitCode, env}], exitCode, log, warnings[], nextSteps[]}; a failed fastlane is an error whose data is that report.
+With export.android.headset "androidxr" the bundle is build/export/<game-slug>-android-androidxr/<game-slug>-androidxr.aab. Returns {store, dryRun, uploaded, version, tool, uploads[{platform, folder, destination, files, bytes, uploaded}], steps[{title, command, commandLine, files, ran, exitCode, env}], exitCode, log, warnings[], nextSteps[]}; a failed fastlane is an error whose data is that report.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `artifact` | string | no | The .aab to upload, relative to the project. Default: build/export/<game-slug>-android/<game-slug>.aab, which `factoria export --platform android --format aab --release` writes. Path the command reads. |
+| `artifact` | string | no | The .aab to upload, relative to the project. Default: build/export/<game-slug>-android/<game-slug>.aab, which `factoria export --platform android --format aab --release` writes; with export.android.headset 'androidxr', build/export/<game-slug>-android-androidxr/<game-slug>-androidxr.aab. Path the command reads. |
 | `out` | string | no | Folder that holds the build, relative to the project (the `out` of project.export). Default: build/export. |
 | `dryRun` | boolean | no | Write the build files into .factoria/publish/<store>/ and return the exact command line, what would be uploaded where and the warnings; start nothing and send nothing. A missing uploader, secret or id is a warning and the plan is still returned. Secrets are never in the result. Default false. |
 | `track` | string | no | Release track: internal, alpha, beta, production or the name of a closed testing track. Default: publish.googleplay.track, else internal. |
@@ -14241,9 +14660,9 @@ Where the last frame's time went, pass by pass: the frame graph with the CPU and
 
 Capabilities: read
 
-Returns the frame graph of the last frame the renderer drew and what each of its passes cost, so you can see which job and which pass makes a frame slow. Result: {source, backend, frame, profileFrames, graph, passTimes, jobTimes, gpu, postProcess}. `passTimes` has one {name, job, cpuMs, gpuMs} per pass that ran, in order (cpuMs: time to record the pass on the CPU; gpuMs: GPU time, or -1 when not measured: D3D11 and desktop OpenGL only, while the profiler is on); `jobTimes` adds them per job; `gpu` says whether GPU times exist and why not. Compare passes with each other, not the decimals. Draws a frame first when none is current. The GPU times need the profiler: with `profileFrames` (default 8, 0 to 60) this command switches it on for the call when it is off and the backend can time the GPU, draws the current state up to that many times until the GPU times arrive, and puts the profiler back; `profileFrames: 0` is the call that only reads: it neither switches the profiler on nor draws a frame again (gpuMs is then -1 unless a profile or the editor's Profiler panel already runs). Example: render.frame_graph {"profileFrames":8}
+Returns the frame graph of the last frame the renderer drew and what each of its passes cost, so you can see which job and which pass makes a frame slow. Result: {source, backend, frame, profileFrames, graph, passTimes, jobTimes, gpu, postProcess}. `passTimes` has one {name, job, cpuMs, gpuMs} per pass that ran, in order (cpuMs: time to record the pass on the CPU; gpuMs: GPU time, or -1 when not measured: D3D11 and desktop OpenGL only, while the profiler is on); `jobTimes` adds them per job; `gpu` says whether GPU times exist and why not. Compare passes with each other, not the decimals. Draws a frame first when none is current. The GPU times need the profiler: with `profileFrames` (default 8, 0 to 60) this command switches it on for the call when it is off and the backend can time the GPU, draws the current state up to that many times until the GPU times arrive, and puts the profiler back; `profileFrames: 0` is the call that only reads: it neither switches the profiler on nor draws a frame again (gpuMs is then -1 unless a profile or the editor's Performance panel already runs). Example: render.frame_graph {"profileFrames":8}
 
-`frame` is the engine's frame counter (the same number as game.state's `frame`) when the graph was read: the graph itself is the one of the last frame drawn. `profileFrames` is how many frames this call drew with the profiler switched on to get the GPU times (0 when it did not need to: the profiler was already on, or profileFrames was 0, or the backend has no GPU timer; `gpu.reason` says which). `source` is "frame" (a normal frame) or "capture" (the last graph was the picture of one entity's subtree, not a frame of the game: the next frame shows the game's own). `backend` is the graphics backend (metal, d3d11, glcore, gles3, dummy). READ `graph` like this: a JOB is one picture the frame draws: `camera:<i>` (a camera of the frame, in depth order), `screen` (the screen-space items of a split frame), `view:<n>` (a CameraView's image), `target:<name>` (a Camera.renderTarget texture) or `capture`; a PASS is named `<job>/<pass>` (`game` draws the world, `light-buffer` the 2D lights, `shadow` the shadow map, `bloom-*` the glow, `hud-over-bloom`, `color-filter`, `flip`). graph.resources are the images the passes read and write: `imported` ones are owned by the renderer and persist (the game image, a view's image, the light buffer, the shadow map); `transient` ones exist only inside the frame (the bloom levels) and share a physical target when their lifetimes do not overlap (`aliasSlot`, listed in graph.aliasSlots; `firstUse` and `lastUse` are positions in `order`). graph.passes lists every declared pass with what it reads and writes; a pass is `culled` when nothing reads what it writes and it has no side effect, so it did not run (graph.culled names them) and it has no time. graph.order is the order the live passes ran. graph.cycleBreaks lists passes that ran before a pass they waited for because two render targets show each other: the one that went first shows the other's picture of the PREVIOUS frame (empty is normal). `passTimes` has one entry per pass that ran, in `order`: {name, job, cpuMs, gpuMs}. cpuMs is the wall-clock time the pass took to record its GPU commands on the CPU (a pass that is cheap here can still be slow on the GPU). gpuMs is the GPU time of that pass in a recent frame (timer queries are read a few frames late and never waited for), or -1 when it was not measured; the numbers jitter from frame to frame, so compare passes against each other rather than reading the decimals. `jobTimes` adds the passes of each job: {job, passes, cpuMs, gpuMs} (gpuMs is -1 when no pass of the job has one). `gpu` says whether GPU times exist: {supported, measuring, reason, maxTimedPasses}: they exist on Direct3D 11 (Windows) and desktop OpenGL (Linux), only while the profiler is on (this command's profileFrames, perf.profile, play.report's profile, the editor's Profiler panel), and at most maxTimedPasses passes per frame are timed; `reason` says why there are none (Metal, GLES3 and WebGL2 have no timer queries here). `postProcess` is the post-processing alone: {passes: [{name, job, cpuMs, gpuMs}], cpuMs, gpuMs, gpuStatus, gpuReason, gpuPassesTimed, gpuPartial, note}, the passes named bloom-*, exposure-*, post and the other effect passes (prepass and sprite-coverage are not in it), with their summed times. `gpuMs` is null, `gpuStatus` "unavailable" and `gpuReason` the reason (the `gpu.reason` text, which says when the profiler is off, or that the frame has no post pass) when no GPU time exists, never 0. When only some passes came back with a time, `gpuMs` is their sum, `gpuPassesTimed` counts them and `gpuPartial` is true: a lower bound, not the whole cost. The effects folded into the single `post` pass (vignette, grain, grading, sharpen, outline...) are not timed one by one: `post` is their total, and no per-effect estimate is made. The same pass times are in the profiler's `zones`. Like game.render_stats it draws a frame first when none was drawn since the last change (a headless run draws on demand). Errors: `unavailable` without graphics, or when no frame could be drawn, and `invalid_argument` for a profileFrames that is not an integer from 0 to 60. Example: render.frame_graph {"profileFrames":8}
+`frame` is the engine's frame counter (the same number as game.state's `frame`) when the graph was read: the graph itself is the one of the last frame drawn. `profileFrames` is how many frames this call drew with the profiler switched on to get the GPU times (0 when it did not need to: the profiler was already on, or profileFrames was 0, or the backend has no GPU timer; `gpu.reason` says which). `source` is "frame" (a normal frame) or "capture" (the last graph was the picture of one entity's subtree, not a frame of the game: the next frame shows the game's own). `backend` is the graphics backend (metal, d3d11, glcore, gles3, dummy). READ `graph` like this: a JOB is one picture the frame draws: `camera:<i>` (a camera of the frame, in depth order), `screen` (the screen-space items of a split frame), `view:<n>` (a CameraView's image), `target:<name>` (a Camera.renderTarget texture) or `capture`; a PASS is named `<job>/<pass>` (`game` draws the world, `light-buffer` the 2D lights, `shadow` the shadow map, `bloom-*` the glow, `hud-over-bloom`, `color-filter`, `flip`). graph.resources are the images the passes read and write: `imported` ones are owned by the renderer and persist (the game image, a view's image, the light buffer, the shadow map); `transient` ones exist only inside the frame (the bloom levels) and share a physical target when their lifetimes do not overlap (`aliasSlot`, listed in graph.aliasSlots; `firstUse` and `lastUse` are positions in `order`). graph.passes lists every declared pass with what it reads and writes; a pass is `culled` when nothing reads what it writes and it has no side effect, so it did not run (graph.culled names them) and it has no time. graph.order is the order the live passes ran. graph.cycleBreaks lists passes that ran before a pass they waited for because two render targets show each other: the one that went first shows the other's picture of the PREVIOUS frame (empty is normal). `passTimes` has one entry per pass that ran, in `order`: {name, job, cpuMs, gpuMs}. cpuMs is the wall-clock time the pass took to record its GPU commands on the CPU (a pass that is cheap here can still be slow on the GPU). gpuMs is the GPU time of that pass in a recent frame (timer queries are read a few frames late and never waited for), or -1 when it was not measured; the numbers jitter from frame to frame, so compare passes against each other rather than reading the decimals. `jobTimes` adds the passes of each job: {job, passes, cpuMs, gpuMs} (gpuMs is -1 when no pass of the job has one). `gpu` says whether GPU times exist: {supported, measuring, reason, maxTimedPasses}: they exist on Direct3D 11 (Windows) and desktop OpenGL (Linux), only while the profiler is on (this command's profileFrames, perf.profile, play.report's profile, the editor's Performance panel), and at most maxTimedPasses passes per frame are timed; `reason` says why there are none (Metal, GLES3 and WebGL2 have no timer queries here). `postProcess` is the post-processing alone: {passes: [{name, job, cpuMs, gpuMs}], cpuMs, gpuMs, gpuStatus, gpuReason, gpuPassesTimed, gpuPartial, note}, the passes named bloom-*, exposure-*, post and the other effect passes (prepass and sprite-coverage are not in it), with their summed times. `gpuMs` is null, `gpuStatus` "unavailable" and `gpuReason` the reason (the `gpu.reason` text, which says when the profiler is off, or that the frame has no post pass) when no GPU time exists, never 0. When only some passes came back with a time, `gpuMs` is their sum, `gpuPassesTimed` counts them and `gpuPartial` is true: a lower bound, not the whole cost. The effects folded into the single `post` pass (vignette, grain, grading, sharpen, outline...) are not timed one by one: `post` is their total, and no per-effect estimate is made. The same pass times are in the profiler's `zones`. Like game.render_stats it draws a frame first when none was drawn since the last change (a headless run draws on demand). Errors: `unavailable` without graphics, or when no frame could be drawn, and `invalid_argument` for a profileFrames that is not an integer from 0 to 60. Example: render.frame_graph {"profileFrames":8}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -14524,11 +14943,11 @@ Capabilities: read
 
 Answers from the renderer's table per backend (GL, GLES3, WebGL2, D3D11, Metal, headless) and from what the GPU reports, so a game or a tool can ask before it relies on a feature. Without `feature`: {backend, backendLabel, features: [{name, kind, supported, status, doc, backends}]}; with `feature`: {feature, backend, supported, status}. A feature the renderer does not draw is false with the status "planned (<milestone>)" (the lighting of M73 is, until each part lands): this command never claims what is not drawn. Example: render.supports {"feature":"floatTargets"}
 
-`kind` is capability (a fact of the GPU: floatTargets, r11g11b10, sampledDepth, computeShaders, float32Targets), engine (linearColor, hdrOutput, and the lighting rows of M73: clusteredLights, areaLights, lightCookies, iesProfiles, cascadedShadows, pointShadows, spotShadows, contactShadows, environmentMap, reflectionProbes, physicalSky, lightmaps, lightProbes, volumetricFog, decals, subsurface, realtimeGI, clearCoat, sheen, anisotropy, transmission, and the 2D rows of M74: 2dSoftShadows, 2dShadowCasters, 2dEmission, 2dLightLayers, 2dLightCookies, 2dRimLight, 2dGeneratedNormals, 2dGlobalIllumination, 2dWater, spriteSceneColor, and the big-world rows of M75: lodCrossFade, hlod, impostors, occlusionCpu, occlusionPortals, occlusionGpu, terrain, foliage, the retro 3D row of M80 (retro3d), and the upscaling rows of M76, drawn: motionVectors, spatialUpscaler, lowRes, temporalUpscaler, dynamicResolution, metalfx (Metal only: the reason says when this OS or GPU lacks it), and the vendor upscalers of M78: dlss, xess, fsr (the reason says what is missing: the GPU, the backend, or the SDK to install with `factoria setup`), and the display screens of M80.3: screen.crt, screen.lcd, screen.composite, screen.vhs, screen.text (render.screen); temporalAA is the effect row of the same name) or effect (one per PostProcess effect: ssao, ssr, fog, sunShafts, underwater, exposure, depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom, tonemap, colorGrading, vignette, sharpen, outline, pixelate, posterize, filmGrain, palette, colorFilter, temporalAA); `backends` says on which backends the feature can ever run. `status` is "supported", "planned (<milestone>)" for an engine feature or effect the renderer does not draw (the M73 lighting rows until their step lands; clusteredLights, areaLights, lightCookies, iesProfiles, lightmaps, lightProbes, reflectionProbes, volumetricFog, subsurface and transmission are drawn), or one sentence that names the backend or the missing GPU capability. hdrOutput is true when the display the window showed its last frame on can show HDR in an encoding the renderer writes (EDR on Metal, scRGB or HDR10 on D3D11), whatever the scene asks; its status otherwise says why (the display or the OS setting); render.output says what the window shows. The headless dummy backend (no GPU) answers false to everything; a headless run with Mesa/EGL is a GL or GLES3 backend like any other. Errors: `invalid_argument` for a `feature` that is not in the list (with a did-you-mean); `unavailable` without graphics (graphics=false). The same answer is Renderer::supports(name) in C++. The whole list also has `limits` {maxTextureSize, maxArrayLayers, maxArrayTextureSize}: the sizes this GPU reports (the Terrain's heightmap, layers, splat maps and holes must fit them).
+`kind` is capability (a fact of the GPU: floatTargets, r11g11b10, sampledDepth, computeShaders, float32Targets, singlePassStereo), engine (linearColor, hdrOutput, and the lighting rows of M73: clusteredLights, areaLights, lightCookies, iesProfiles, cascadedShadows, pointShadows, spotShadows, contactShadows, environmentMap, reflectionProbes, physicalSky, lightmaps, lightProbes, volumetricFog, decals, subsurface, realtimeGI, clearCoat, sheen, anisotropy, transmission, and the 2D rows of M74: 2dSoftShadows, 2dShadowCasters, 2dEmission, 2dLightLayers, 2dLightCookies, 2dRimLight, 2dGeneratedNormals, 2dGlobalIllumination, 2dWater, spriteSceneColor, and the big-world rows of M75: lodCrossFade, hlod, impostors, occlusionCpu, occlusionPortals, occlusionGpu, terrain, foliage, the retro 3D row of M80 (retro3d), and the upscaling rows of M76, drawn: motionVectors, spatialUpscaler, lowRes, temporalUpscaler, dynamicResolution, metalfx (Metal only: the reason says when this OS or GPU lacks it), and the vendor upscalers of M78: dlss, xess, fsr (the reason says what is missing: the GPU, the backend, or the SDK to install with `factoria setup`), and the display screens of M80.3: screen.crt, screen.lcd, screen.composite, screen.vhs, screen.text (render.screen); temporalAA is the effect row of the same name, and xr, the headsets of xr.info, planned until the engine draws into one) or effect (one per PostProcess effect: ssao, ssr, fog, sunShafts, underwater, exposure, depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom, tonemap, colorGrading, vignette, sharpen, outline, pixelate, posterize, filmGrain, palette, colorFilter, temporalAA); `backends` says on which backends the feature can ever run. `status` is "supported", "planned (<milestone>)" for an engine feature or effect the renderer does not draw (the M73 lighting rows until their step lands; clusteredLights, areaLights, lightCookies, iesProfiles, lightmaps, lightProbes, reflectionProbes, volumetricFog, subsurface and transmission are drawn), or one sentence that names the backend or the missing GPU capability. hdrOutput is true when the display the window showed its last frame on can show HDR in an encoding the renderer writes (EDR on Metal, scRGB or HDR10 on D3D11), whatever the scene asks; its status otherwise says why (the display or the OS setting); render.output says what the window shows. The headless dummy backend (no GPU) answers false to everything; a headless run with Mesa/EGL is a GL or GLES3 backend like any other. Errors: `invalid_argument` for a `feature` that is not in the list (with a did-you-mean); `unavailable` without graphics (graphics=false). The same answer is Renderer::supports(name) in C++. The whole list also has `limits` {maxTextureSize, maxArrayLayers, maxArrayTextureSize}: the sizes this GPU reports (the Terrain's heightmap, layers, splat maps and holes must fit them).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `feature` | string | no | One feature name (floatTargets, r11g11b10, sampledDepth, computeShaders, float32Targets, linearColor, hdrOutput, a lighting feature of M73 such as cascadedShadows, or a post effect such as bloom or ssao). Omitted: every feature. |
+| `feature` | string | no | One feature name (floatTargets, r11g11b10, sampledDepth, computeShaders, float32Targets, singlePassStereo, linearColor, hdrOutput, a lighting feature of M73 such as cascadedShadows, or a post effect such as bloom or ssao). Omitted: every feature. |
 | `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `render.upscaler` (modifies state)
@@ -15337,6 +15756,45 @@ Capabilities: read, state
 | `fields` | object | no | Field name -> value. |
 | `merge` | boolean | no | true = read `fields` as an RFC 7386 JSON merge-patch: objects (Script.props) merge into the current value recursively, null deletes a key (or resets a plain field to its default). false = every given field is replaced as a whole. Default false. |
 | `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision (the hint has the current component). Omitted: no check. Not for SceneSettings. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+
+### `scene.set_components` (modifies state)
+
+Since 0.84.0.
+
+Set fields of one component on several entities at once, all of them or none.
+
+Capabilities: read, state
+
+What scene.set_component does to one entity, done to each of `entities` in one call: each has its own `fields` (a partial object, as there) and, when you read it before, its `expectedRevision`. The component is added where it is missing. Everything is checked as scene.set_component checks it; one entity that is not there, is listed twice, changed since you read it or refuses a value fails the call with its place in the list (/entities/3) and nothing is written. In the editor the call is one undo step. Not for SceneSettings. Example: scene.set_components {"component":"Transform","entities":[{"id":"a","fields":{"position":[1,0,0]}},{"id":"b","fields":{"position":[2,0,0]}}]}. The result has `count` and the new `revisions`, in the order of the list.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `diff` | boolean | no | true = the result also carries `diff`: what this call changed, in the shape of scene.diff. Default: no diff. |
+| `component` | string | yes | Component name, e.g. Transform, Sprite. |
+| `entities` | array | yes | The entities to write, each once. |
+| `merge` | boolean | no | true = read every `fields` as an RFC 7386 JSON merge-patch, as scene.set_component does. Default false. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+
+### `scene.set_element` (modifies state)
+
+Since 0.84.0.
+
+Set one element of an array field of a component.
+
+Capabilities: read, state
+
+For a long array (Tilemap tiles, MorphWeights weights, a list of points) this writes the one element where it is, where scene.set_component takes the whole array again. The value is checked as scene.set_component checks it, the array keeps its size (an index past the end is refused) and a bad value changes nothing. Example: scene.set_element {"id":"level","component":"Tilemap","field":"tiles","index":12,"value":3}. The result has the `value` now there, the `previous` one and the new `revision`.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `diff` | boolean | no | true = the result also carries `diff`: what this call changed, in the shape of scene.diff. Default: no diff. |
+| `id` | string | yes | Entity id (or name). |
+| `component` | string | yes | Component name, e.g. Tilemap. |
+| `field` | string | yes | An array field of it, or a field that holds a JSON list. |
+| `index` | integer | yes | The element, from 0. |
+| `value` | any | yes | Its new value: a number for a number array, any JSON for a JSON list. |
+| `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision. Omitted: no check. |
 | `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `scene.set_parent` (modifies state)
@@ -17387,7 +17845,7 @@ Capabilities: read, state
 
 For every scene (default: each scene with UI) and every case it loads the scene, switches the language, sets the text size, lets the scripts settle (a few frames) and reads ui.state. A text is reported when (1) `overflow`: it still does not fit its box at its effective size (the same test as ui.overflowed(id): after autoShrink and maxTextScale, see docs/TEXT.md), (2) `overlap`: two visible texts or labelled widgets (Text, Button, Toggle, Slider, TouchButton, neither the parent of the other) cover each other, (3) `offscreen`: its rectangle leaves the screen, or (4) `tooltip`: the `tooltip` of a visible widget is not a valid tooltip, or its box (the project's ui.tooltip style: maxWidth, font sizes, padding) is larger than the screen, so it cannot be placed inside it. Example: ui.check_layout {"textScales":[1,2],"uiScales":[0.75,1,1.5],"pseudo":true}
 
-The cases are every language x every text scale x every interface scale (`uiScales`, default: the current ui.scale), plus (with `pseudo`) a pseudo-localized pass in the default language where each translation is lengthened ("[" + vowels doubled + "]", at least 40 % longer) to show where an unknown, longer language would break. Returns {ok, checked: [{scene, cases}], skipped: [scenes with no UI], issueCount, issues: [{scene, kind, entity, path, key, text, rect, other?: {entity, path, key, text, rect}, cases: [{language, textScale, uiScale, pseudo}]}]}: one issue per problem with every case where it happens, so the fix is to the widget (autoSize, autoShrink + minFontSize, maxWidth, a bigger box, a shorter string). A widget inside a ScrollList is checked on the part the list shows (its rectangle intersected with the list's), so a row half scrolled out is not reported for the half that is clipped, and a row fully outside is skipped. `steps` runs actions per scene (clicks on widgets by name or id, keys, actions, frames) before the checks, with a layout pass between them, so a panel a click opens is checked too; the state they reach stays for every case of that scene. Only texts with a localization `key` follow the language and the pseudo pass; a text a script writes is checked at each text scale only (and in the state the steps reach). It RELOADS scenes: afterwards the running scene is loaded again and the language, text size, interface scale and pseudo mode are restored, but the game state is lost, so run it on a fresh game or session. Refused while a frame runs. The warnings, errors and scripts of each load behave as in scene.load. With `current: true` it does not load anything: it measures the scene that runs, with the panels a test or the player has opened, in every language, text size and interface scale of the cases (it steps a few frames per case so the layout settles, then puts the language, text size and scale back; the game state is kept), and `scenes` and `steps` are not allowed. A test calls it as game.checkLayout() after opening a panel.
+The cases are every language x every text scale x every interface scale (`uiScales`, default: the current ui.scale), plus (with `pseudo`) a pseudo-localized pass in the default language where each translation is lengthened ("[" + vowels doubled + "]", at least 40 % longer) to show where an unknown, longer language would break. Returns {ok, checked: [{scene, cases}], skipped: [scenes with no UI], issueCount, issues: [{scene, kind, entity, path, key, text, rect, other?: {entity, path, key, text, rect}, cases: [{language, textScale, uiScale, pseudo}]}]}: one issue per problem with every case where it happens, so the fix is to the widget (autoSize, autoShrink + minFontSize, maxWidth, a bigger box, a shorter string). A widget inside a ScrollList is checked on the part the list shows (its rectangle intersected with the list's), so a row half scrolled out is not reported for the half that is clipped, and a row fully outside is skipped. `steps` runs actions per scene (clicks on widgets by name or id, keys, actions, frames) before the checks, with a layout pass between them, so a panel a click opens is checked too; the state they reach stays for every case of that scene. Only texts with a localization `key` follow the language and the pseudo pass; a text a script writes is checked at each text scale only (and in the state the steps reach). It RELOADS scenes: afterwards the running scene is loaded again and the language, text size, interface scale and pseudo mode are restored, but the game state is lost, so run it on a fresh game or session. Refused while a frame runs. The warnings, errors and scripts of each load behave as in scene.load. A scene with an XROrigin (a headset game) also gets the headset rules, once, from where the player starts: `xrTextSize` (text under about 1 degree tall at the distance it is read, a rule of thumb: 20 pixels of a headset), `xrTargetSize` (a widget of a WorldCanvas under 2 cm within reach, or under 1.5 degrees further), `xrDistance` (a canvas under 0.35 m from the eyes), `xrOutOfView` and `xrHud` (screen-space UI the eyes never see, XROrigin.uiDistance 0, or see too close); those issues carry {scene, kind, entity, path, value, message, fix} and no cases (docs/UI_WORLD.md, "Layout checks"). With `current: true` it does not load anything: it measures the scene that runs, with the panels a test or the player has opened, in every language, text size and interface scale of the cases (it steps a few frames per case so the layout settles, then puts the language, text size and scale back; the game state is kept), and `scenes` and `steps` are not allowed. A test calls it as game.checkLayout() after opening a panel.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -18658,7 +19116,7 @@ Write a new effect document (*.vfx.json) with one burst emitter, as a starting p
 
 Capabilities: read, writeProject
 
-Writes `path` (under assets/, ending in .vfx.json; format factoria.vfx/1, docs/PARTICLES.md "Effect documents") with one emitter part that bursts 16 soft dots, so there is something to see and edit. An existing file is an error unless `overwrite` is true. Change it with vfx.edit, play it with vfx.play, list its problems with vfx.check. The editor's Particle panel (View > Particles) edits the same file. Example: {"path":"assets/vfx/hit.vfx.json","doc":"A hit: sparks."}
+Writes `path` (under assets/, ending in .vfx.json; format factoria.vfx/1, docs/PARTICLES.md "Effect documents") with one emitter part that bursts 16 soft dots, so there is something to see and edit. An existing file is an error unless `overwrite` is true. Change it with vfx.edit, play it with vfx.play, list its problems with vfx.check. The editor's Particle panel (Panels > Particles) edits the same file. Example: {"path":"assets/vfx/hit.vfx.json","doc":"A hit: sparks."}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -19533,6 +19991,111 @@ Creates the document that Weather.state (or a schedule or pool entry) names (doc
 | `preset` | string ["clear","cloudy","rain","storm","snow","fog","sandstorm"] | no | The built-in state whose values the file starts with. Default "rain". |
 | `overwrite` | boolean | no | Replace the file if it exists. Default false. |
 
+## project
+
+### `window_test.close` (modifies state)
+
+Since 0.84.0.
+
+Close a window opened with window_test.open.
+
+Capabilities: read, state
+
+Returns {closed}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window. |
+
+### `window_test.open` (modifies state)
+
+Since 0.84.0.
+
+Open a window of the project (tools/windows/<id>.js) without the editor.
+
+Capabilities: read, state
+
+Loads the window's file, runs its `open` and `view`, and keeps it for window_test.read, press, type and set until window_test.close (opening it again starts it anew). Its commands run for real, with your rights, no wider than the window declares; a command named in `answers` is not run: the window gets that answer. A project that is not trusted runs a window that asks for more than {read, state} only for who has no more than that (a test). Returns {window, title?, fault?, errors?[], warnings?[], calls[], callsLeftOut?}: what the window called while it opened (the last 1000; `callsLeftOut` counts those before them). Example: {"window": "level_check", "answers": {"project.validate": {"result": {"errors": []}}}}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `width` | integer | no | Of the panel, in points. Default 800. |
+| `height` | integer | no | Of the panel, in points. Default 600. |
+| `answers` | object | no | Stand-in answers by command name: those commands do not run. |
+
+### `window_test.press` (modifies state)
+
+Since 0.84.0.
+
+Press a widget of a window opened with window_test.open.
+
+Capabilities: read, state
+
+By `id`, or by `role` and `name` (window_test.read gives them). A widget that is off, hidden or covered is an error that says why, as for a person. Returns {window, fault?, errors?, warnings?, calls[]}: what the window called because of it. Example: {"window": "level_check", "role": "button", "name": "Check"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `id` | string | no | The widget, by the id window_test.read gives ("root/form/apply"). |
+| `role` | string | no | Or by role ("button", "textField"...), with `name`. |
+| `name` | string | no | Its accessible name: the words it shows. |
+| `button` | string ["primary","secondary","middle"] | no | secondary: the context menu. Default "primary". |
+| `times` | integer | no | 2: a double click. Default 1. |
+
+### `window_test.read` (modifies state)
+
+Since 0.84.0.
+
+The tree of a window opened with window_test.open: what a person sees, by role and name.
+
+Capabilities: read, state
+
+Returns {window, title?, fault?, errors?[{widget, message, hint, at}], warnings?[], nodes[], more?}. A node is {id, role, name, value?, enabled, reason?, shown, actions?}; `role` and `name` narrow the list. `at` of an error is the line of the window's file, as near as it can be told. Example: {"window": "level_check", "role": "button"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `role` | string | no | Only the nodes of this role ("button", "textField", "listItem"...). |
+| `name` | string | no | Only the nodes with this name. |
+
+### `window_test.set` (modifies state)
+
+Since 0.84.0.
+
+Give a value to a widget of a window opened with window_test.open.
+
+Capabilities: read, state
+
+For what is not pressed or typed: a slider or a number (a number), a checkbox or a switch (true/false), a choice (its id). By `id`, or by `role` and `name`; the widget's "actions" say "set". Returns {window, fault?, errors?, warnings?, calls[]}. Example: {"window": "batch", "role": "slider", "name": "Quality", "value": 0.5}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `id` | string | no | The widget, by the id window_test.read gives ("root/form/apply"). |
+| `role` | string | no | Or by role ("button", "textField"...), with `name`. |
+| `name` | string | no | Its accessible name: the words it shows. |
+| `value` | any | yes | The value, as the widget reports it in an event. |
+
+### `window_test.type` (modifies state)
+
+Since 0.84.0.
+
+Type a text into a field of a window opened with window_test.open.
+
+Capabilities: read, state
+
+The field's text is replaced with `text`, as typed by a person; with `submit` Enter is pressed after it. By `id`, or by `role` and `name`. Returns {window, fault?, errors?, warnings?, calls[]}. Example: {"window": "table", "role": "textField", "name": "Search", "text": "sword"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `id` | string | no | The widget, by the id window_test.read gives ("root/form/apply"). |
+| `role` | string | no | Or by role ("button", "textField"...), with `name`. |
+| `name` | string | no | Its accessible name: the words it shows. |
+| `text` | string | yes | What the field holds afterwards. |
+| `submit` | boolean | no | Press Enter after it. Default false. |
+
 ## world
 
 ### `world.absolute_position`
@@ -19698,7 +20261,7 @@ Write a new world map file (*.worldmap.json) and, without `elevation`, a blank e
 
 Capabilities: read, writeProject
 
-Creates the document that terrain.from_map reads (docs/BIG_WORLDS_WORLDMAP.md, "The *.worldmap.json document"): the painted elevation picture (and optionally a rainfall picture), the seed, the size in metres, the height of a white pixel and the biome set. When `elevation` is not given it writes a gentle island as a 16-bit grayscale PNG of `resolution` x `resolution` pixels (default 129) next to the document (same name, .png) and names it, so the World Map panel has something to paint on; an existing picture is only replaced with `overwrite`. A given `elevation`, `rainfall` or `biomes` path is written as is (project.validate checks it; it need not exist yet). The document is checked with the game's own parser before anything is written; with `dryRun` nothing is written and the result says what would be. Result: {path, elevation, elevationWritten, resolution (only for a blank picture), written, dryRun}. Example: worldmap.create {"path":"assets/maps/island.worldmap.json","size":4096,"seed":7}
+Creates the document that terrain.from_map reads (docs/BIG_WORLDS_WORLDMAP.md, "The *.worldmap.json document"): the painted elevation picture (and optionally a rainfall picture), the seed, the size in metres, the height of a white pixel and the biome set. When `elevation` is not given it writes a gentle island as a 16-bit grayscale PNG of `resolution` x `resolution` pixels (default 129) next to the document (same name, .png) and names it, so the World Map section has something to paint on; an existing picture is only replaced with `overwrite`. A given `elevation`, `rainfall` or `biomes` path is written as is (project.validate checks it; it need not exist yet). The document is checked with the game's own parser before anything is written; with `dryRun` nothing is written and the result says what would be. Result: {path, elevation, elevationWritten, resolution (only for a blank picture), written, dryRun}. Example: worldmap.create {"path":"assets/maps/island.worldmap.json","size":4096,"seed":7}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -19712,6 +20275,101 @@ Creates the document that terrain.from_map reads (docs/BIG_WORLDS_WORLDMAP.md, "
 | `resolution` | integer | no | Pixels per side of the blank elevation picture; only used when `elevation` is omitted. Default 129. |
 | `overwrite` | boolean | no | Replace the document and the blank picture if they exist. Default false. |
 | `dryRun` | boolean | no | Only report what would be written; write nothing. Default false. |
+
+## xr
+
+### `xr.anchor` (modifies state)
+
+Since 0.82.0.
+
+The game's anchors: list them, or create, save, load and remove one.
+
+Capabilities: read, state
+
+The same as game.xr.anchors in a script (docs/XR_MIXED_REALITY.md, "Anchors"): an anchor is a place of the real room the headset keeps track of, under a name of the game's. `do`: "list" (default), "create" (name, position, rotation), "save" (name), "load" (name), "remove" (name). A request takes effect with the next frames: list again to see it. It needs a session (xr.simulate {} in a test). Answers {anchors: [{name, state, position, rotation, saved, error, entity}], saved: [names in the save data]}. Example: xr.anchor {"do": "create", "name": "poster", "position": [0, 1.5, -2]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `do` | string | no | list, create, save, load or remove. |
+| `name` | string | no | The anchor's name, 1 to 64 bytes. |
+| `position` | array | no | create: [x, y, z] in the world. |
+| `rotation` | array | no | create: [pitch, yaw, roll] degrees. |
+
+### `xr.info`
+
+Since 0.82.0.
+
+Whether a headset runtime (OpenXR) is installed, what it and the headset offer, and the game's session.
+
+Capabilities: read
+
+Returns {installed, headset, state, tested, source, manifest, library, runtime: {name, version}, apiVersion, extensions, system: {name, vendorId, orientationTracking, positionTracking}, views: {count, width, height, maxWidth, maxHeight}, blendMode, blendModes, spaces, originSpace, floorOrigin, bounds: {width, depth}, images: {api, gpu, format, width, height, count}, problem: {message, hint}, origin, camera}; a member is absent when it is not known. `installed` false: no runtime. `origin` and `camera` are the scene's XROrigin and the entity that follows the head. With a session or xr.simulate on it also has {simulated, recentred, head: {position, rotation, tracked}, hands: {left, right: {source: "none"|"controller"|"hand", profile, position, tracked}}, eyeGaze (the eyes are followed: factoria.json asks and the headset, or the simulated one, grants it)}, and a real session {handTracking, hover (false: a bare hand points only while it pinches, as on visionOS), eyeGazeProblem, inputProblem, refreshRate and refreshRates (Hz, when the runtime tells them), performanceProblem (what of factoria.json's refreshRate, cpuLevel and gpuLevel the headset did not take)}, and permissions {room, anchors} once the game uses them. Example: xr.info {}
+
+Without a session it opens the runtime, asks and closes it again (some runtimes start their own software when opened). `spaces` and `bounds` (the play area, metres) need a session. Discovery reads XR_RUNTIME_JSON, else the Windows registry, the Linux XDG folders or Android's system folders; macOS has none. With the simulated headset the runtime is not opened and it answers {headset: true, simulated: true, state, views, refreshRate, eyeDistance, ...}. In a replay (and while play.restore runs steps again) it answers {headset, replay: true, state} of the recording and asks no runtime; xr.start then succeeds only if the recording has a headset, and xr.stop, xr.recenter and xr.simulate change nothing. `stereo` (with a headset on): the last picture was drawn in two eyes; game.screenshot {"eye"} shows them. `stereoPasses` then says whether both were drawn in one pass ("onePass") or one after the other ("twoPass") and `stereoWhy` why (factoria.json "xr": {"stereo"}). `foveation`: {setting, method: "shadingRate" or "none", level 0-3, eyeTracked, why}. `uiLayer` (a scene with a XROrigin): {setting, drawn: "layer", "eyes" or "none", why}. `depthLayer`: {setting, sent (the last picture reached the headset with its depth), why}. `timing` (a real session): {frames, missedFrames, periodMs, budgetMs, waitMs, cpuMs, gpuMs, latencyMs: from the poses read to the frame seen, or "unknown"}. `images` (a real session that draws into the headset): the graphics API, the GPU, the format and size of each eye's images and how many there are; absent in the editor, in a run with no window, on Metal, the web and OpenGL ES outside Android. A real session has been tried only with the simulated runtime of its tests: not yet verified on a headset (`factoria feedback` sends what you see on one). `passthrough` (with a headset on): {available (it can show the real world), on (the eyes' pictures are see-through now), method: "alphaBlend"|"additive"|"layer"|"simulated", realWorld (the simulated one)}. `environmentDepth` {available (it measures the surroundings), on (real things hide virtual ones now), handsCanBeLeftOut (XROrigin.realOcclusionHands: false can be followed), size [width, height] of what it measures}. `lightEstimation` {available, on; while on: weight (0 to 1, how much of the estimate is shown), ambient [r, g, b], direction (to the main light), color}. See docs/XR.md and docs/XR_MIXED_REALITY.md.
+
+### `xr.recenter` (modifies state)
+
+Since 0.82.0.
+
+Make where the player stands and looks the centre.
+
+Capabilities: read, state
+
+Returns {recentred}: false without a session. At the next frame the head's place on the floor becomes the XROrigin's and the way it looks its forward; height and tilt stay as they are. game.on("xrRecentred") hears it. Example: xr.recenter {}
+
+### `xr.simulate` (modifies state)
+
+Since 0.82.0.
+
+A headset without a headset: put its head somewhere, walk it, change its state.
+
+Capabilities: read, state
+
+Starts the simulated headset, or changes what the call names of it; the game then runs as with a real one (XROrigin, poses in replays, xrState). {position: [x, y, z] metres from the origin (start: 0, 1.7, 0), rotation: [pitch, yaw, roll] degrees or lookAt: [x, y, z], state: "focused"|"visible"|"asleep"|"lost"|"quit", path: [{step, position?, rotation?}]}. A path moves the head over fixed steps counted from the call, and is read once per frame (at its last step): in a window the pose each step gets depends on the frame rate, headless and in tests every step is a frame. Examples: xr.simulate {"lookAt": [0, 1, -2]}; xr.simulate {"path": [{"step": 60, "position": [1, 1.7, 0], "rotation": [0, 90, 0]}]}; xr.simulate {"hands": {"right": {"position": [0.2, 1.3, -0.4], "trigger": 1}, "left": {"gesture": "pinch"}}}
+
+Also: room {width, depth} metres of the marked play area (0: none), floor (false: a runtime with no floor), eyeDistance (0.063 m), fov {left, right, up, down} degrees (45), size [width, height] of one eye's image (1024), refreshRate (90), controls (default true: in Play the right mouse button looks, W A S D walk inside the room and Q E crouch and rise; holding Z (left hand) or C (right) the mouse moves that hand, the wheel takes it further or nearer and the left and right buttons are its trigger and grip; only while no path runs and the state is focused). hands {left, right: {source: "controller" (default)|"hand"|"none", position and rotation of the grip, aim: {position, rotation} (default: the grip's), trigger, grip (0 to 1), stick and pad [x, y], buttons ["primary", "secondary", "menu", "stickClick", "triggerTouch"...], gesture "open"|"pinch"|"fist"|"point" and amount (0 to 1) of a bare hand, tracked}; false takes a hand away. A path key may have `hands` too: places and amounts move between keys, buttons and gestures change at them. gaze {rotation} or {lookAt}, false: none (factoria.json "xr": {"eyeGaze": true}). realWorld: what the simulated headset has behind the scene in the window (XROrigin.background "passthrough" and RealSurface; game.screenshot {"eye"} keeps the alpha): "pattern" (default), a colour ("#406080"), the project path of a picture, or "none": a headset that cannot show the real world. room: what the headset knows of the real room (docs/XR_MIXED_REALITY.md, "The room"): a preset, a .json file of the project with {pieces}, {pieces: [{id, label, position, rotation, size, polygon, mesh}]}, {set: [pieces], remove: [ids]} to change it, or "none". anchors: the headset corrects the game's anchors: {move: {name: {position, rotation}}, lose: [names], find: [names], missing: [names it cannot load]} (game.xr.anchors). depth: how far the real things are, for XROrigin.realOcclusion: {meters (all of the picture, 0: not measured), boxes: [{at: [left, top, right, bottom] in 0..1 of the picture, meters}], size [width, height] (128), offset [x, y, z] of its cameras from the eyes}; false: none. light: what the room is lit with, for XROrigin.lightEstimation: {ambient [r, g, b] (linear, 0.2), direction [x, y, z] to the main light (none without it), color [r, g, b], intensity}; false: none. permissions {room, anchors}: what the player answers: granted (the start), refused, asking or unavailable. The pose takes effect at the next frame. A scene whose XROrigin.space is "local" starts at 0, 0, 0 with no floor. It answers what xr.info answers. Stop it with xr.stop. Refused while a real session runs.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `position` | array | no | [x, y, z] metres from the origin. |
+| `rotation` | array | no | [pitch, yaw, roll] degrees. |
+| `lookAt` | array | no | A point to look at, from the origin. |
+| `room` | any | no | The real room: "livingRoom", "office", "hall", a .json file, "none", {pieces}, {set, remove}; {width, depth} is the play area. |
+| `anchors` | object | no | {move: {name: {position, rotation}}, lose, find, missing: [names]}. |
+| `permissions` | object | no | {room, anchors}: granted (the start), refused, asking or unavailable. |
+| `floor` | boolean | no | false: the runtime has no floor. |
+| `eyeDistance` | number | no | Metres between the eyes. |
+| `realWorld` | string | no | pattern, a colour, the path of a picture or none. |
+| `fov` | object | no | {left, right, up, down} degrees of each eye. |
+| `size` | array | no | [width, height] of one eye's image. |
+| `refreshRate` | number | no | Frames per second of the display. |
+| `state` | string | no | focused, visible, asleep, lost or quit. |
+| `path` | array | no | [{step, position?, rotation?, hands?}] |
+| `hands` | object | no | {left, right} controllers or bare hands. |
+| `gaze` | any | no | {rotation} or {lookAt} of the eyes; false: none. |
+| `depth` | any | no | {meters, boxes: [{at, meters}], size, offset} of the measured surroundings; false: none. |
+| `light` | any | no | {ambient, direction, color, intensity} of the room's light; false: none. |
+| `controls` | boolean | no | The keyboard and mouse move the head. |
+
+### `xr.start` (modifies state)
+
+Since 0.82.0.
+
+Start a session with the machine's headset.
+
+Capabilities: read, state
+
+Returns what xr.info returns. The game's frames then follow the headset's, its pose reaches the XROrigin's camera every step and game.on("xrState") hears the state. Fails, and changes nothing, when there is no runtime, no headset or the runtime cannot make the session. With xr.simulate on it succeeds and keeps the simulated headset, so a game's own start button can be tried without one. A game may also start at launch: factoria.json "xr": {"start": "auto"}. A game window that draws with Direct3D 11, Direct3D 12, Vulkan or desktop OpenGL gives the session its pictures (xr.info `images`); it fails when the headset is on another GPU than the game draws with, which "start": "auto" avoids by asking before the graphics device is made. Any other session (the editor's, a run with no window) draws nothing into the headset and needs a runtime with headless sessions (XR_MND_headless). In a web export the browser enters only from a click: unless the call comes from one, the page shows its "Enter VR" button and the state stays "off" until it is pressed. Example: xr.start {}
+
+### `xr.stop` (modifies state)
+
+Since 0.82.0.
+
+End the headset session (real or simulated).
+
+Capabilities: read, state
+
+Returns {stopping}: false when there was none. The next frames take the game back to the screen; the head camera stays at its last pose. Example: xr.stop {}
 
 
 ## Scripting API (TypeScript declarations)
@@ -19769,7 +20427,7 @@ declare module "factoria" {
    * The kind of device that produced input last (input.lastDevice): choose keyboard or gamepad button prompts with it.
    * @since 0.1.6
    */
-  export type InputDevice = "keyboard" | "mouse" | "gamepad" | "touch";
+  export type InputDevice = "keyboard" | "mouse" | "gamepad" | "touch" | "xr";
 
   /**
    * Plain JSON data (objects, arrays, numbers, strings, booleans, null).
@@ -20287,6 +20945,46 @@ declare module "factoria" {
     onTriggerEnter?(other: Entity): void;
     onTriggerExit?(other: Entity): void;
     /**
+     * A free hand begins or ends to point at or touch this entity (XRGrabbable), or this hand what it would take.
+     * @since 0.82.0
+     */
+    onHover?(by: Entity | null, on: boolean): void;
+    /**
+     * A hand takes this entity (other: the hand), or this hand takes something.
+     * @since 0.82.0
+     */
+    onGrab?(other: Entity | null): void;
+    /**
+     * A hand lets this entity go, or this hand lets something go.
+     * @since 0.82.0
+     */
+    onRelease?(other: Entity | null): void;
+    /**
+     * A thing goes into a socket; on both entities.
+     * @since 0.82.0
+     */
+    onSocket?(other: Entity | null): void;
+    /**
+     * A thing leaves a socket; on both entities.
+     * @since 0.82.0
+     */
+    onUnsocket?(other: Entity | null): void;
+    /**
+     * This XRMechanism's value changed.
+     * @since 0.82.0
+     */
+    onValue?(by: Entity | null, value: number): void;
+    /**
+     * This XRMechanism button went down or came up.
+     * @since 0.82.0
+     */
+    onPress?(by: Entity | null, pressed: boolean): void;
+    /**
+     * This XRLocomotion player was teleported to point (its feet, world metres).
+     * @since 0.82.0
+     */
+    onTeleport?(by: null, point: [number, number, number]): void;
+    /**
      * Any world.emit event.
      */
     onEvent?(name: string, data: any, source: Entity | null): void;
@@ -20641,10 +21339,20 @@ declare module "factoria" {
      */
     rumble(pad: number, low: number, high: number, seconds: number): void;
     /**
-     * Stops the rumble of gamepad pad (0..3) now; without an argument, of every pad. Does nothing for a pad that is not rumbling. A pad outside 0..3 throws.
+     * Vibrates the headset's controller of one hand: amplitude 0..1 (a value outside is clamped, 0 stops it), for seconds above 0 and up to 10, at frequency Hz (0 or left out: the controller's own; most ignore it or round it). A new call on the same hand replaces the one playing. The engine stops it when the game pauses itself, changes scene or quits, and while the headset's session has no focus nothing vibrates. Without a headset, and with a tracked bare hand, it does nothing; a headless run or test records the request (game.haptics()). Example: input.rumble("right", 0.6, 0.05) when the trigger clicks.
+     * @since 0.30.0
+     */
+    rumble(hand: "left" | "right", amplitude: number, seconds: number, frequency?: number): void;
+    /**
+     * Stops the rumble of gamepad pad (0..3) now; without an argument, of every pad and both hands. Does nothing for one that is not rumbling. A pad outside 0..3 throws.
      * @since 0.30.0
      */
     stopRumble(pad?: number): void;
+    /**
+     * Stops the vibration of the headset's controller of one hand now. Does nothing when it is not vibrating.
+     * @since 0.30.0
+     */
+    stopRumble(hand: "left" | "right"): void;
     /**
      * One pulse of the vibration motor of a phone, seconds above 0 and up to 5 (default 0.1): 0.02 to 0.05 is a tap, 0.2 a buzz. iOS cannot pick a length: a short pulse is a haptic tap, a long one the system vibration; iPads have no motor. Android needs the VIBRATE permission, which the FactorIA Android template declares. A no-op on desktop; a headless run or test records the pulse (game.vibrations()). Throws for anything but a number in range.
      * @since 0.2.0
@@ -23087,7 +23795,419 @@ declare module "factoria" {
     toJSON(): number;
   }
 
+  /**
+   * @since 0.82.0
+   */
+  export interface XrRoomPiece {
+    /**
+     * The same while the device follows the same thing.
+     * @since 0.82.0
+     */
+    readonly id: string;
+    /**
+     * What it is.
+     * @since 0.82.0
+     */
+    readonly label: "unknown" | "floor" | "ceiling" | "wall" | "table" | "seat" | "bed" | "storage" | "door" | "window" | "screen" | "lamp" | "plant" | "art" | "mesh";
+    /**
+     * The middle of its surface in the world, metres.
+     * @since 0.82.0
+     */
+    readonly position: { x: number; y: number; z: number };
+    /**
+     * Degrees. The piece's local +Y is the normal of its surface.
+     * @since 0.82.0
+     */
+    readonly rotation: { x: number; y: number; z: number };
+    /**
+     * Metres: x width and z depth of the surface, y how far the thing goes below it (0: not known).
+     * @since 0.82.0
+     */
+    readonly size: { x: number; y: number; z: number };
+    /**
+     * The entity RealRoom made for it, or null.
+     * @since 0.82.0
+     */
+    readonly entity: Entity | null;
+  }
+
+  /**
+   * @since 0.82.0
+   */
+  export interface XrAnchor {
+    /**
+     * The name the game gave it.
+     * @since 0.82.0
+     */
+    readonly name: string;
+    /**
+     * Where it stands: "tracked" the headset sees where it is, "lost" it does not for now (the pose stays the last one).
+     * @since 0.82.0
+     */
+    readonly state: "pending" | "tracked" | "lost" | "notFound" | "failed";
+    /**
+     * In the world, metres.
+     * @since 0.82.0
+     */
+    readonly position: { x: number; y: number; z: number };
+    /**
+     * In the world, degrees.
+     * @since 0.82.0
+     */
+    readonly rotation: { x: number; y: number; z: number };
+    /**
+     * The headset keeps it for later runs.
+     * @since 0.82.0
+     */
+    readonly saved: boolean;
+    /**
+     * Why it failed, or null.
+     * @since 0.82.0
+     */
+    readonly error: string | null;
+    /**
+     * The first entity whose RealAnchor names it, or null.
+     * @since 0.82.0
+     */
+    readonly entity: Entity | null;
+  }
+
+  /**
+   * @since 0.82.0
+   */
+  export interface XrAnchorsAPI {
+    /**
+     * Keeps a place of the real room under a name (1 to 64 bytes), given in the world; an anchor of that name moves there. anchorFound or anchorFailed follows, also when it was there already (with 64 anchors a new name fails). It takes factoria.json "xr": {"anchors": true} and a headset session (xr.simulate {} in a test). docs/XR_MIXED_REALITY.md, "Anchors". Example: game.xr.anchors.create("poster", { position: [0, 1.5, -2] });
+     * @since 0.82.0
+     */
+    create(name: string, pose: { position: Vec3Like; rotation?: Vec3Like }): void;
+    /**
+     * Keeps a tracked anchor for later runs: anchorSaved or anchorFailed follows.
+     * @since 0.82.0
+     */
+    save(name: string): void;
+    /**
+     * Asks for an anchor an earlier run saved; false when the save data holds none of that name. anchorFound or anchorNotFound follows.
+     * @since 0.82.0
+     */
+    load(name: string): boolean;
+    /**
+     * The headset and the save data forget it: anchorRemoved follows, also when there is no anchor of that name here. With no headset session it throws and nothing is forgotten.
+     * @since 0.82.0
+     */
+    remove(name: string): void;
+    /**
+     * The anchor as this step knows it, or null.
+     * @since 0.82.0
+     */
+    get(name: string): XrAnchor | null;
+    /**
+     * Every anchor of this session.
+     * @since 0.82.0
+     */
+    list(): XrAnchor[];
+    /**
+     * The names the save data holds.
+     * @since 0.82.0
+     */
+    saved(): string[];
+  }
+
+  /**
+   * @since 0.82.0
+   */
+  export interface XrPose {
+    /**
+     * Where it is in the world, metres: the tracked place below the scene's XROrigin, as the last fixed step knows it.
+     * @since 0.82.0
+     */
+    readonly position: { x: number; y: number; z: number };
+    /**
+     * How it is turned in the world, degrees, like Transform.rotation.
+     * @since 0.82.0
+     */
+    readonly rotation: { x: number; y: number; z: number };
+    /**
+     * The unit vector it points along (-Z of the pose): the ray of an aim or a gaze.
+     * @since 0.82.0
+     */
+    readonly forward: { x: number; y: number; z: number };
+    /**
+     * False while the headset is guessing (a hand behind the back): good to draw, not to judge a hit by.
+     * @since 0.82.0
+     */
+    readonly tracked: boolean;
+    /**
+     * Metres per second in the world (all 0 when the runtime does not say): what a thrown object gets.
+     * @since 0.82.0
+     */
+    readonly velocity: { x: number; y: number; z: number };
+    /**
+     * Degrees per second around the world's axes, like RigidBody3D.angularVelocity.
+     * @since 0.82.0
+     */
+    readonly angularVelocity: { x: number; y: number; z: number };
+  }
+
+  /**
+   * @since 0.82.0
+   */
+  export interface XrHand {
+    /**
+     * What gives this hand its controls now: a controller, the tracked bare hand, or nothing (no controller in it, asleep, or the session has no focus).
+     * @since 0.82.0
+     */
+    readonly source: "none" | "controller" | "hand";
+    /**
+     * Where the hand holds: the pose of an object in the fist. null while unknown.
+     * @since 0.82.0
+     */
+    readonly grip: XrPose | null;
+    /**
+     * Where the hand points: a ray from position along forward. null while unknown.
+     * @since 0.82.0
+     */
+    readonly aim: XrPose | null;
+    /**
+     * The palm: the tracked joint, or the grip with a controller.
+     * @since 0.82.0
+     */
+    readonly palm: XrPose | null;
+    /**
+     * The point that presses a button in the air: the tip of the index finger, or the aim with a controller.
+     * @since 0.82.0
+     */
+    readonly poke: XrPose | null;
+    /**
+     * 0..1. A bare hand's pinch (unless factoria.json xr.handsAsControllers is false).
+     * @since 0.82.0
+     */
+    readonly trigger: number;
+    /**
+     * 0..1, how hard the grip button or the bare hand's fist is closed.
+     * @since 0.82.0
+     */
+    readonly gripValue: number;
+    /**
+     * The thumbstick, -1..1, +y away from the player.
+     * @since 0.82.0
+     */
+    readonly stick: { x: number; y: number };
+    /**
+     * The trackpad, -1..1, +y away from the player.
+     * @since 0.82.0
+     */
+    readonly pad: { x: number; y: number };
+    /**
+     * The buttons held or touched: "primary" (A or X), "secondary" (B or Y), "menu", "stickClick", "triggerTouch", "stickTouch", "padClick", "padTouch", "primaryTouch", "secondaryTouch", "thumbrestTouch". Actions bound to XR... names (input.pressed) are the usual way to read them.
+     * @since 0.82.0
+     */
+    readonly buttons: string[];
+    /**
+     * 0..1, how near the thumb tip is to the index and middle tips of a bare hand; with a controller, index is the trigger.
+     * @since 0.82.0
+     */
+    readonly pinch: { index: number; middle: number };
+    /**
+     * 0..1, how closed a bare hand is; with a controller, the grip.
+     * @since 0.82.0
+     */
+    readonly grab: number;
+  }
+
+  /**
+   * @since 0.82.0
+   */
+  export interface XrComfort {
+    /**
+     * Stick movement (XRLocomotion.move).
+     * @since 0.82.0
+     */
+    move: "none" | "smooth";
+    /**
+     * What forward is for the stick.
+     * @since 0.82.0
+     */
+    direction: "head" | "hand";
+    /**
+     * The stick that moves.
+     * @since 0.82.0
+     */
+    moveHand: "left" | "right";
+    /**
+     * Meters a second.
+     * @since 0.82.0
+     */
+    speed: number;
+    /**
+     * Whether the stick teleports.
+     * @since 0.82.0
+     */
+    teleport: boolean;
+    /**
+     * The stick that teleports.
+     * @since 0.82.0
+     */
+    teleportHand: "left" | "right";
+    /**
+     * How the stick turns.
+     * @since 0.82.0
+     */
+    turn: "none" | "snap" | "smooth";
+    /**
+     * The stick that turns.
+     * @since 0.82.0
+     */
+    turnHand: "left" | "right";
+    /**
+     * Degrees of one snap turn.
+     * @since 0.82.0
+     */
+    snapAngle: number;
+    /**
+     * Degrees a second of smooth turning.
+     * @since 0.82.0
+     */
+    turnSpeed: number;
+    /**
+     * What happens when the head leans into a wall.
+     * @since 0.82.0
+     */
+    wall: "push" | "fade";
+    /**
+     * 0 none .. 1: how much the view closes while moved.
+     * @since 0.82.0
+     */
+    vignette: number;
+  }
+
+  /**
+   * @since 0.82.0
+   */
+  export interface XrAPI {
+    /**
+     * The headset's session as this step knows it; "off" without a headset. game.on("xrState") says when it changes.
+     * @since 0.82.0
+     */
+    readonly state: "off" | "waiting" | "visible" | "focused" | "stopping" | "lost" | "error";
+    /**
+     * The pieces of the player's real room (floor, walls, a table) as this step knows them, or null when nothing is known of it (no headset, one that does not know the room, or the first frames: calling this, a room* listener or a RealRoom asks the headset, and the player, for it). Place things on them after game.on("roomAdded") or at the start of a scene. docs/XR_MIXED_REALITY.md, "The room". Example: const table = game.xr.room()?.find((p) => p.label === "table");
+     * @since 0.82.0
+     */
+    room(): XrRoomPiece[] | null;
+    /**
+     * Places of the real room the headset keeps track of, by name (docs/XR_MIXED_REALITY.md, "Anchors").
+     * @since 0.82.0
+     */
+    readonly anchors: XrAnchorsAPI;
+    /**
+     * What the player answered about the room or the anchors; "notAsked" until the game uses it. game.on("xrPermission") says each change. docs/XR_MIXED_REALITY.md, "Permissions". Example: if (game.xr.permission("room") === "refused") playWithoutTheRoom();
+     * @since 0.82.0
+     */
+    permission(feature: "room" | "anchors"): "notAsked" | "asking" | "granted" | "refused" | "unavailable";
+    /**
+     * The player's head; null without a headset.
+     * @since 0.82.0
+     */
+    readonly head: XrPose | null;
+    /**
+     * Where the eyes look (factoria.json xr.eyeGaze, on a headset that follows them), from the eyes along forward; null otherwise. It is personal data: recordings do not keep it, so a game whose rules depend on it does not replay.
+     * @since 0.82.0
+     */
+    readonly gaze: XrPose | null;
+    /**
+     * The 26 joints of a hand: "palm", "wrist", "thumbMetacarpal" ... "littleTip".
+     * @since 0.82.0
+     */
+    readonly jointNames: string[];
+    /**
+     * One hand of this step, a fresh object. Example: const right = game.xr.hand("right"); if (right.aim) world.raycast(right.aim.position, right.aim.forward, 5);
+     * @since 0.82.0
+     */
+    hand(side: "left" | "right"): XrHand;
+    /**
+     * One joint of a tracked bare hand, in the world; null with a controller or no hand.
+     * @since 0.82.0
+     */
+    joint(side: "left" | "right", name: string): { position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number }; radius: number } | null;
+    /**
+     * The entity with XRLocomotion (the player's XROrigin), or null.
+     * @since 0.82.0
+     */
+    readonly player: Entity | null;
+    /**
+     * The entity whose XRGrabber is that hand, or null.
+     * @since 0.82.0
+     */
+    grabber(side: "left" | "right"): Entity | null;
+    /**
+     * What that hand holds (XRGrabber.held), or null. Example: const tool = game.xr.holding("right");
+     * @since 0.82.0
+     */
+    holding(side: "left" | "right"): Entity | null;
+    /**
+     * Puts an entity with XRGrabbable in that hand at the next step, from any distance.
+     * @since 0.82.0
+     */
+    grab(side: "left" | "right", entity: Entity | string): void;
+    /**
+     * Makes that hand let go at the next step, with the velocity it has.
+     * @since 0.82.0
+     */
+    release(side: "left" | "right"): void;
+    /**
+     * Moves the player at the next step so that the feet are at `position`, facing `yaw` degrees if given, with the fade of XRLocomotion. Example: game.xr.teleport([4, 0, -2], 90);
+     * @since 0.82.0
+     */
+    teleport(position: Vec3Like, yaw?: number): void;
+    /**
+     * Turns the player about the head at the next step; positive is to the left.
+     * @since 0.82.0
+     */
+    turn(degrees: number): void;
+    /**
+     * Moves the player by `delta` at the next step, stopped by walls when the player has a CharacterController.
+     * @since 0.82.0
+     */
+    move(delta: Vec3Like): void;
+    /**
+     * At the next step turns and moves the origin so that the head is over it, facing its forward.
+     * @since 0.82.0
+     */
+    recenter(): void;
+    /**
+     * Sets XROrigin.heightOffset so that the eyes are now `eyeHeight` meters (1.6) above the origin: for seated play, or a height that reads wrong. False without a head pose.
+     * @since 0.82.0
+     */
+    calibrate(eyeHeight?: number): boolean;
+    /**
+     * The movement and comfort options in use, for an options menu; null without XRLocomotion.
+     * @since 0.82.0
+     */
+    readonly comfort: XrComfort | null;
+    /**
+     * Applies options to the player and saves them in the player's storage. Example: game.xr.setComfort({ turn: "smooth", vignette: 0.3 });
+     * @since 0.82.0
+     */
+    setComfort(options: Partial<XrComfort>): void;
+    /**
+     * Applies the options setComfort saved, e.g. in the onStart of a behaviour of the player; false when there are none.
+     * @since 0.82.0
+     */
+    restoreComfort(): boolean;
+    /**
+     * input.rumble(side, amplitude, seconds, frequency): vibrates that hand's controller.
+     * @since 0.82.0
+     */
+    haptic(side: "left" | "right", amplitude: number, seconds: number, frequency?: number): void;
+  }
+
   export interface GameAPI {
+    /**
+     * The headset: its state, the head, the hands and the gaze, and the controllers' vibration (docs/XR.md, "Controllers and hands"). Simulation reads it from the step's input, so a replay says the same with no headset.
+     * @since 0.82.0
+     */
+    readonly xr: XrAPI;
     /**
      * Ends the game: the analytics events that wait are sent first (up to 3 seconds for the request), then the window closes (desktop) or the activity finishes (Android: the system destroys it and the process ends). Does not raise game.on("quit"). In a test it only sets game.quitRequested. Example: if (input.pressed("quit")) game.quit();
      */
@@ -23146,6 +24266,31 @@ declare module "factoria" {
      * @since 0.3.0
      */
     on(event: "gamepadConnected" | "gamepadDisconnected", fn: (pad: { readonly slot: number; readonly id: string; readonly name: string; readonly type: GamepadType }) => void): () => void;
+    /**
+     * Listens to the headset changing state (docs/XR.md): "focused" the game is on the display and has the input, "visible" it is on the display under a system menu, "waiting" the headset shows nothing of it (taken off, asleep), "lost" the runtime or the headset went away, "off" no session (closed is true when the player ended it from the headset's menu). With factoria.json "xr": {"pauseUnfocused": true} (the default) the game clock already stands still while the state is not "focused". Listeners end with the scene, like world.on. Example: game.on("xrState", (e) => { if (e.state === "off" && e.closed) game.quit(); });
+     * @since 0.3.0
+     */
+    on(event: "xrState", fn: (event: { readonly state: "off" | "waiting" | "visible" | "focused" | "stopping" | "lost" | "error"; readonly previous: string; readonly closed: boolean }) => void): () => void;
+    /**
+     * Listens for the player recentring the headset (from its menu, or xr.recenter): what was in front of them is now what they look at, so re-place a menu panel that followed the old centre. Returns a function that stops listening. Example: game.on("xrRecentred", () => placeMenu());
+     * @since 0.3.0
+     */
+    on(event: "xrRecentred", fn: () => void): () => void;
+    /**
+     * Listens for a piece of the player's real room being found, changing or going away. entity is the one RealRoom made for it (null without a RealRoom, and in roomRemoved). A scene that starts when the room is already known gets no roomAdded: read game.xr.room() too. Listeners end with the scene, like world.on. Example: game.on("roomAdded", (piece) => { if (piece.label === "table" && piece.entity) spawnOn(piece.entity); });
+     * @since 0.3.0
+     */
+    on(event: "roomAdded" | "roomChanged" | "roomRemoved", fn: (piece: { readonly id: string; readonly label: string; readonly entity: Entity | null }) => void): () => void;
+    /**
+     * Listens for what happens to an anchor of game.xr.anchors: found or seen again, lost, saved, not found when loading, failed (error says why) or removed. Listeners end with the scene, like world.on. Example: game.on("anchorFound", (a) => game.xr.anchors.save(a.name));
+     * @since 0.3.0
+     */
+    on(event: "anchorFound" | "anchorLost" | "anchorSaved" | "anchorNotFound" | "anchorFailed" | "anchorRemoved", fn: (anchor: { readonly name: string; readonly entity: Entity | null; readonly error: string | null }) => void): () => void;
+    /**
+     * Listens for the player's answer about the room or the anchors (docs/XR_MIXED_REALITY.md, "Permissions"). Refused or unavailable, the feature is off and nothing else happens. Example: game.on("xrPermission", (p) => { if (p.state === "refused") playWithoutTheRoom(); });
+     * @since 0.3.0
+     */
+    on(event: "xrPermission", fn: (event: { readonly feature: "room" | "anchors"; readonly state: "asking" | "granted" | "refused" | "unavailable" }) => void): () => void;
     /**
      * Listens for the game having been taken back (game.restore, game.rewind, play.restore): the handler runs at the next frame, in the game as it was then, with the step it came back to (and the snapshot's name). Returns a function that stops listening. Example: game.on("restored", (e) => console.log("back at step", e.step));
      * @since 0.3.0
@@ -24129,6 +25274,11 @@ declare module "factoria" {
      */
     call(name: string, args?: Json): any;
     commands(): CommandInfoJS[];
+    /**
+     * Says how far a long tool is, in a short sentence ("120 of 400 scenes"). `factoria call` prints it to stderr, MCP sends it to a client that asked for progress, and the editor lists the last ones with the tool's result. With nobody listening it does nothing.
+     * @since 0.84.0
+     */
+    progress(message: string): void;
   }
 
   /**
@@ -26689,7 +27839,7 @@ declare module "factoria" {
      * Turns the lobby into a game (owner only): this engine hosts, through a relay or on address and port (advertise is what the members join), and every member joins. A start that fails ends the session it opened.
      * @since 0.81.0
      */
-    start(options?: { relay?: string; token?: string; code?: string; port?: number; address?: string; advertise?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number }): Promise<object>;
+    start(options?: { relay?: string; token?: string; code?: string; port?: number; address?: string; advertise?: string; radius?: number; grabReach?: number; rigMaxSpeed?: number; rigMaxReach?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number }): Promise<object>;
     /**
      * The lobby this game is in, at once.
      * @since 0.81.0
@@ -26748,7 +27898,7 @@ declare module "factoria" {
      * Makes this game the server, like the command net.host (same options). address "*" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network. mode "rollback" or "lockstep" makes every machine run the whole game and only the inputs travel (docs/MULTIPLAYER.md, "Games that run the same on every machine"). migration ("known" or "full"; default network.migration of factoria.json) lets a player take this server's place when it leaves (netHost).
      * @since 0.81.0
      */
-    host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: "replicate" | "rollback" | "lockstep"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: "stop" | "continue"; spectatorDelay?: number; dropSeconds?: number; migration?: "off" | "known" | "full" }): { role: "server"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } };
+    host(options?: { port?: number; address?: string; radius?: number; grabReach?: number; rigMaxSpeed?: number; rigMaxReach?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: "replicate" | "rollback" | "lockstep"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: "stop" | "continue"; spectatorDelay?: number; dropSeconds?: number; migration?: "off" | "known" | "full" }): { role: "server"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } };
     /**
      * Games of this project on the local network, listed after `seconds` (1.5) while the game runs; `address` joins with net.join. Not in a web build; phones need network.lan in factoria.json.
      * @since 0.81.0
@@ -34463,6 +35613,11 @@ declare module "factoria" {
      */
     placeholder: string;
     /**
+     * Layout of the virtual keyboard for this field: "" (the game's language), "numeric", "email", a language ("fr") or a file of the project, keyboards/<name>.json (docs/UI_WORLD.md, "Virtual keyboard").
+     * @since 0.82.0
+     */
+    keyboard: string;
+    /**
      * Longest text, in characters (code points). 0 = unlimited.
      * @since 0.1.6
      */
@@ -35738,13 +36893,13 @@ declare module "factoria" {
     get colorGradingLift(): Color;
     set colorGradingLift(value: ColorLike);
     /**
-     * Only used when colorGradingEnabled. Midtones per channel (rgb, 0.1..10; alpha ignored). [1, 1, 1] = unchanged; above 1 lightens that channel's midtones (black and white stay).
+     * Only used when colorGradingEnabled. Midtones per channel (rgb, 0.1..10; alpha ignored). [1, 1, 1] = unchanged; above 1 lightens that channel's midtones (black and white stay). Read as written, never as 0..255.
      * @since 0.31.0
      */
     get colorGradingGamma(): Color;
     set colorGradingGamma(value: ColorLike);
     /**
-     * Only used when colorGradingEnabled. Multiplies the highlights per channel (rgb, 0..8; alpha ignored). [1, 1, 1] = unchanged.
+     * Only used when colorGradingEnabled. Multiplies the highlights per channel (rgb, 0..8; alpha ignored). [1, 1, 1] = unchanged. Read as written, never as 0..255: [1.05, 1, 0.94] warms the light parts.
      * @since 0.31.0
      */
     get colorGradingGain(): Color;
@@ -36257,7 +37412,7 @@ declare module "factoria" {
      */
     radialBlurSamples: number;
     /**
-     * Your own full-screen passes, drawn by kind "post" materials (docs/shaders/SHADERS_POST.md). An array (at most 8) of {material, materialParams, enabled, position, name}: `material` is the project path of a post *.material.json; `materialParams` overrides its params by name (`material.info` lists them); `enabled` (default true) false keeps the entry in the list but draws nothing; `position` (default "before:tonemap") puts the pass before or after a built-in effect. Scene-linear colour, before the tonemap: "after:ssao", "after:fog", "before:ssr", "after:ssr", "before:sunShafts", "after:sunShafts", "before:depthOfField", "after:motionBlur", "before:bloom", "after:bloom" or "before:" exposure, radialBlur, lensDistortion, chromaticAberration, tonemap (the last ones are the same place). Display-referred (the picture the tonemap made, sRGB-encoded, 0..1; HDR output above 1): "after:tonemap", "before:colorGrading", "after:colorGrading", "before:vignette", "after:vignette", "before:sharpen", "after:sharpen", "before:outline", "after:outline", "before:posterize", "after:posterize", "before:filmGrain", "after:filmGrain" or "before:colorFilter". Entries at the same position run in array order, and each reads the picture the one before wrote. A pass whose material is missing, broken or not a post material is skipped (the log says why once, and `render.stats.materialFallbacks` counts it). A volume adds its entries to the camera's when its weight times its influence is at least 0.5 (at most 32 entries together; the rest are dropped and the log says so once). Edit it with postprocess.set (the whole array) or the editor's Post-processing panel. Returns a plain-object COPY; assign a new value to write.
+     * Your own full-screen passes, drawn by kind "post" materials (docs/shaders/SHADERS_POST.md). An array (at most 8) of {material, materialParams, enabled, position, name}: `material` is the project path of a post *.material.json; `materialParams` overrides its params by name (`material.info` lists them); `enabled` (default true) false keeps the entry in the list but draws nothing; `position` (default "before:tonemap") puts the pass before or after a built-in effect. Scene-linear colour, before the tonemap: "after:ssao", "after:fog", "before:ssr", "after:ssr", "before:sunShafts", "after:sunShafts", "before:depthOfField", "after:motionBlur", "before:bloom", "after:bloom" or "before:" exposure, radialBlur, lensDistortion, chromaticAberration, tonemap (the last ones are the same place). Display-referred (the picture the tonemap made, sRGB-encoded, 0..1; HDR output above 1): "after:tonemap", "before:colorGrading", "after:colorGrading", "before:vignette", "after:vignette", "before:sharpen", "after:sharpen", "before:outline", "after:outline", "before:posterize", "after:posterize", "before:filmGrain", "after:filmGrain" or "before:colorFilter". Entries at the same position run in array order, and each reads the picture the one before wrote. A pass whose material is missing, broken or not a post material is skipped (the log says why once, and `render.stats.materialFallbacks` counts it). A volume adds its entries to the camera's when its weight times its influence is at least 0.5 (at most 32 entries together; the rest are dropped and the log says so once). Edit it with postprocess.set (the whole array) or the editor's Post-processing section. Returns a plain-object COPY; assign a new value to write.
      * @since 0.32.0
      */
     customPasses: any;
@@ -39102,6 +40257,936 @@ declare module "factoria" {
     precision: any;
   }
   /**
+   * An on-screen keyboard that types into a TextField: the keys are built below this entity, which is a WorldCanvas or a Panel. The engine also opens one by itself when a TextField takes the focus and there is no physical keyboard (factoria.json "ui": {"virtualKeyboard"}). docs/UI_WORLD.md.
+   * 
+   * Category: UI
+   * @since 0.82.0
+   */
+  export interface VirtualKeyboardComponent {
+    /**
+     * Id of the TextField it types into. Empty = the field that has, or last had, the focus.
+     * @since 0.82.0
+     */
+    target: string;
+    /**
+     * Key layout: en, es, fr, de, pt, it, email, numeric or a file keyboards/<name>.json of the project. Empty = the field's TextField.keyboard, else the one of the language.
+     * @since 0.82.0
+     */
+    layout: string;
+    /**
+     * Runtime: 0 = off, 1 = capital for the next letter, 2 = caps lock.
+     * @since 0.82.0
+     */
+    shift: number;
+    /**
+     * Runtime: the digits and symbols are showing.
+     * @since 0.82.0
+     */
+    symbols: boolean;
+    /**
+     * Runtime: the key whose accented letters are showing.
+     * @since 0.82.0
+     */
+    accents: string;
+    /**
+     * Runtime: the engine opened it, and takes it away when its field goes or the player is done.
+     * @since 0.82.0
+     */
+    automatic: boolean;
+  }
+  /**
+   * A rectangle in the world that shows the UI widgets below this entity (Panel, Button, Slider, ...): a menu on a wall, a watch, a computer screen. Its children are laid out in its pixels as screen UI is in the screen's (position, anchor, Panel layout). Pointed at with the mouse, a controller's ray or a finger. docs/UI_WORLD.md.
+   * 
+   * Category: UI
+   * @since 0.82.0
+   */
+  export interface WorldCanvasComponent {
+    /**
+     * Width and height of the rectangle in metres (times Transform.scale).
+     * @since 0.82.0
+     */
+    get size(): Vec2;
+    set size(value: Vec2Like);
+    /**
+     * UI pixels in one metre; 1000 makes a pixel a millimetre, so a 24 px label is 24 mm tall. Each side of the picture is at most 4096 pixels.
+     * @since 0.82.0
+     */
+    pixelsPerMetre: number;
+    /**
+     * Radius in metres of the vertical cylinder the rectangle is bent on, its ends towards the front (where the viewer is). 0 = flat.
+     * @since 0.82.0
+     */
+    curve: number;
+    /**
+     * True = seen from behind too (mirrored back so it reads). Only the front is pointed at and pressed.
+     * @since 0.82.0
+     */
+    doubleSided: boolean;
+    /**
+     * True = drawn over the scene, never hidden by it (a marker, a wrist menu); `lit` is then ignored.
+     * @since 0.82.0
+     */
+    onTop: boolean;
+    /**
+     * True = the scene's lights shade it like a poster; false = it shows its own colours, like a display.
+     * @since 0.82.0
+     */
+    lit: boolean;
+    /**
+     * False = a display only: the mouse, rays and fingers go through it.
+     * @since 0.82.0
+     */
+    interactable: boolean;
+    /**
+     * Metres a finger tip has to get past the surface to press. A finger that comes from behind never presses.
+     * @since 0.82.0
+     */
+    pokeDepth: number;
+    /**
+     * Metres in front of the surface the finger tip has to come back to for the press to end.
+     * @since 0.82.0
+     */
+    pokeRelease: number;
+  }
+  /**
+   * Where the player of a headset stands: the entity's place is the headset's tracking origin, and its Transform (and its parents') moves, turns and scales the player (the same number in x, y, z: 10 makes a giant, whose eyes are also ten times as far apart). Put the Camera on a child entity: while a headset or xr.simulate is on, the engine writes the head's pose into that child's Transform every simulation step, so scripts, sounds and physics queries read it there; move the player by moving this entity, never the camera. Without a headset nothing is written and the camera is an ordinary camera. docs/XR.md.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XROriginComponent {
+    /**
+     * The entity (below this one, with a Camera) that is the player's head. Empty = the first active Camera below.
+     * @since 0.82.0
+     */
+    get camera(): Entity | null;
+    set camera(value: EntityLike);
+    /**
+     * Where the origin is wanted: floor (on the floor under the player), stage (the middle of the room the player marked, on its floor), local (at the height of the head when the session started: a seated game, so place this entity where the head should be). A runtime that lacks it gives the nearest one (xr.info). Read when a session starts.
+     * @since 0.82.0
+     */
+    space: "floor" | "stage" | "local";
+    /**
+     * Metres added to the head's height when the runtime has no floor (space floor or stage), so a standing game still stands.
+     * @since 0.82.0
+     */
+    heightWithoutFloor: number;
+    /**
+     * Metres added to the height of the head and hands: seated play of a standing game, or a calibration (game.xr.calibrate).
+     * @since 0.82.0
+     */
+    heightOffset: number;
+    /**
+     * Near clip of the two eyes, metres (times the origin's scale), when a headset's views need another than the head camera's; 0 = the camera's.
+     * @since 0.82.0
+     */
+    nearClip: number;
+    /**
+     * Far clip of the two eyes, metres (times the origin's scale); 0 = the camera's.
+     * @since 0.82.0
+     */
+    farClip: number;
+    /**
+     * Metres in front of the origin of a flat panel that shows the screen-space UI to both eyes: 1.2 times as wide as it is far, at heightWithoutFloor (at the origin's height with space local), fixed to the origin and not to the head. 0 = the eyes get no screen-space UI (the window still shows it).
+     * @since 0.82.0
+     */
+    uiDistance: number;
+    /**
+     * How the uiDistance panel reaches the headset: auto = as a layer of the runtime's own (a quad), which the headset samples once instead of twice, where the session takes the engine's images and the items can be drawn on their own (no multiply blend or 2D effect among them); off = drawn into the two eyes. xr.info uiLayer says which way it went and why.
+     * @since 0.82.0
+     */
+    uiLayer: "auto" | "off";
+    /**
+     * Also draw on the eyes the effects they leave out by default because the two pictures would not agree: depth of field, motion blur, film grain, vignette, chromatic aberration, lens distortion, radial blur and sun shafts.
+     * @since 0.82.0
+     */
+    screenEffects: boolean;
+    /**
+     * What is behind the things of the scene for the player of a headset: scene (the sky or the camera's clearColor) or passthrough (the real world: no sky is drawn). A headset that cannot see through, and a game without a headset, draw the scene (xr.info says which). docs/XR_MIXED_REALITY.md.
+     * @since 0.82.0
+     */
+    background: "scene" | "passthrough";
+    /**
+     * In mixed reality (background "passthrough"), real things nearer than a virtual one hide it, where the headset or browser measures how far they are (factoria.json "xr": {"depth": true}; xr.simulate "depth"). Elsewhere only the RealSurfaces of the scene hide things, the RealRoom's among them.
+     * @since 0.82.0
+     */
+    realOcclusion: boolean;
+    /**
+     * With realOcclusion, the player's own hands hide virtual things too. false cuts them out of the measured depth, for a game that draws hands or tools in their place. Not every device can (xr.info environmentDepth.handsCanBeLeftOut): there the hands go on hiding.
+     * @since 0.82.0
+     */
+    realOcclusionHands: boolean;
+    /**
+     * In mixed reality, light the scene as the room is lit where the headset or browser estimates it: its ambient colour becomes SceneSettings.ambientLight and its main direction, colour and strength the scene's directional light. Drawing only: nothing of the scene changes, and its own light is back when the estimate is lost. A browser gives one with factoria.json "xr": {"light": true}; xr.simulate "light" gives one anywhere.
+     * @since 0.82.0
+     */
+    lightEstimation: boolean;
+  }
+  /**
+   * Keeps this entity at a hand (or the gaze) of the headset's player: give it to a child of the XROrigin and put a controller model, a tool or a pointer on it. Every simulation step the engine writes the tracked pose into its Transform (position and rotation, never scale), so scripts and physics read it there; drawing uses the newest pose of the frame. Without a headset nothing is written. -Z of an aim pose is the ray. docs/XR.md, "Controllers and hands".
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XRTrackedComponent {
+    /**
+     * What to follow: the left or right hand (its controller, or the hand itself with hand tracking), or where the eyes look (factoria.json "xr": {"eyeGaze": true}).
+     * @since 0.82.0
+     */
+    track: "leftHand" | "rightHand" | "gaze";
+    /**
+     * Which point of the hand: grip (where the hand holds: a tool, a controller model), aim (the pointer ray), palm (the middle of the palm; grip with a controller), poke (the tip of the index finger; the aim pose with a controller). Ignored for gaze.
+     * @since 0.82.0
+     */
+    pose: "grip" | "aim" | "palm" | "poke";
+    /**
+     * While the pose is not known (controller asleep, hand out of sight): hold (it stays where it was) or hide (inactive until it is back; the engine only switches on what it switched off itself, so an entity the game made inactive stays so).
+     * @since 0.82.0
+     */
+    whenLost: "hold" | "hide";
+  }
+  /**
+   * Shows a hand of the headset's player: give it to a child of the XROrigin, one for each hand. With an Animator whose model is a skinned hand, its bones follow the 26 tracked joints (told apart by their names, or by `bones`); the model keeps its own size. Without an Animator the engine draws a hand of capsules it builds itself, in the entity's MeshRenderer (added if missing; give it one to choose colour and material). The entity is moved to the wrist every simulation step, and drawn at the newest pose of the frame. docs/XR.md, "Controllers and hands".
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XRHandComponent {
+    /**
+     * Which hand this is.
+     * @since 0.82.0
+     */
+    hand: "left" | "right";
+    /**
+     * While the hand is not known: hide (inactive until it is back; an entity the game made inactive stays so) or hold (it stays where it was).
+     * @since 0.82.0
+     */
+    whenLost: "hold" | "hide";
+    /**
+     * Also show a hand while a controller is held: around the grip, closing with the trigger and the grip. Off: only a hand the headset itself sees (a game that draws its own controller models).
+     * @since 0.82.0
+     */
+    controllers: boolean;
+    /**
+     * For a model whose bone names the engine does not know: an object from joint name (palm, wrist, thumbMetacarpal, thumbProximal, thumbDistal, thumbTip, and Metacarpal, Proximal, Intermediate, Distal, Tip of index, middle, ring, little) to the name of the model's bone. Only the ones that differ. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.82.0
+     */
+    bones: any;
+  }
+  /**
+   * Shows the real world where this entity's mesh is, for a headset that can see through (or xr.simulate): the mesh of its MeshRenderer is used as a shape only, its material is not seen. What is in front of it is drawn as usual and what is behind it is hidden, so it is a window out of a virtual room (show hole), or stands for a real table that hides what goes under it. show shadows lets the real floor through and darkens it where the scene's directional light is blocked. While nothing can see through, the mesh draws as usual. Set MeshRenderer.castShadows false on a surface that stands for a real one. docs/XR_MIXED_REALITY.md.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface RealSurfaceComponent {
+    /**
+     * hole: the real world, as it is. shadows: the real world, darkened where virtual things cast a shadow on this surface (needs a directional light with castShadows).
+     * @since 0.82.0
+     */
+    show: "hole" | "shadows";
+    /**
+     * show shadows: how dark a full shadow makes the real world, 0 (nothing) to 1 (black).
+     * @since 0.82.0
+     */
+    shadowStrength: number;
+    /**
+     * Drawn only while the XROrigin's background is the real world (passthrough) and something can see through; at any other time the mesh is not drawn at all. The surfaces of a RealRoom have it on.
+     * @since 0.82.0
+     */
+    onlyInPassthrough: boolean;
+  }
+  /**
+   * On the XROrigin: makes an entity under the origin for every piece of the player's real room (floor, walls, table, ...; a headset that knows the room, or xr.simulate {room}), moves it when the device corrects itself and destroys it when the piece is gone. Scripts hear roomAdded, roomChanged and roomRemoved. The entities are not saved with the scene. docs/XR_MIXED_REALITY.md, "The room".
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface RealRoomComponent {
+    /**
+     * false: no entities of the room (those there are destroyed).
+     * @since 0.82.0
+     */
+    enabled: boolean;
+    /**
+     * The prefab to make for a piece, by its label: {"table": "prefabs/table.prefab.json", "*": "..."}. Labels: unknown, floor, ceiling, wall, table, seat, bed, storage, door, window, screen, lamp, plant, art, mesh; "*" is every label not named. A label with no prefab gets the engine's entity (colliders, occluders below). The prefab's root takes the piece's position and rotation; it can read the size in its RealPiece. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.82.0
+     */
+    prefabs: any;
+    /**
+     * The engine's entities have a static Collider3D.
+     * @since 0.82.0
+     */
+    colliders: boolean;
+    /**
+     * The engine's entities hide what is behind them when the background is the real world (a RealSurface: the floor, tables and seats also take shadows).
+     * @since 0.82.0
+     */
+    occluders: boolean;
+    /**
+     * Keeps a NavMesh3D under the origin that covers the room, baked from the static colliders.
+     * @since 0.82.0
+     */
+    navigation: boolean;
+  }
+  /**
+   * Written by the engine on the entity of one piece of the player's room (RealRoom): read it, do not set it.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface RealPieceComponent {
+    /**
+     * The piece's id: the same while the device follows the same thing. Read-only.
+     * @since 0.82.0
+     */
+    readonly piece: string;
+    /**
+     * What it is: floor, wall, table, ... (RealRoom.prefabs lists them). Read-only.
+     * @since 0.82.0
+     */
+    readonly label: string;
+    /**
+     * Metres: x width and z depth of the surface, y how far the thing goes below it (0: not known). Read-only.
+     * @since 0.82.0
+     */
+    readonly size: Vec3;
+    /**
+     * The outline of the surface, [[x, z], ...] in the entity's local space; empty for a scanned mesh. Read-only. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.82.0
+     */
+    readonly polygon: any;
+    /**
+     * Grows each time the device changes the piece. Read-only.
+     * @since 0.82.0
+     */
+    readonly version: number;
+    /**
+     * What RealRoom asked for when the entity was made: the prefab's path, or "default" followed by +colliders and +occluders. Read-only.
+     * @since 0.82.0
+     */
+    readonly made: string;
+  }
+  /**
+   * Puts the entity where an anchor is (game.xr.anchors.create or load): it takes the anchor's position and rotation while the headset tracks it, so it stays on the same spot of the real room when the headset corrects itself, and keeps its last pose while it does not. docs/XR_MIXED_REALITY.md, "Anchors".
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface RealAnchorComponent {
+    /**
+     * The anchor's name, as given to game.xr.anchors.
+     * @since 0.82.0
+     */
+    anchor: string;
+    /**
+     * Written by the engine: none (no anchor of that name), pending, tracked, lost, notFound or failed. Read-only.
+     * @since 0.82.0
+     */
+    readonly state: string;
+  }
+  /**
+   * Lets this entity grab XRGrabbable and XRMechanism things: on a hand of the headset (an XRTracked or XRHand child of the XROrigin) or, in a flat game, on a camera or player with a mouse or forward ray. docs/XR_INTERACTION.md.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XRGrabberComponent {
+    /**
+     * False = it grabs nothing and lets go of what it holds.
+     * @since 0.82.0
+     */
+    enabled: boolean;
+    /**
+     * The headset hand that drives it. auto = the hand of the XRTracked or XRHand on this entity or above it; none = no headset hand (the entity's own pose and `action` or the left mouse button).
+     * @since 0.82.0
+     */
+    hand: "auto" | "left" | "right" | "none";
+    /**
+     * Input action that grabs (input.actions). Empty = the controller's grip button, or a pinch or fist of a bare hand; without a headset hand, the left mouse button.
+     * @since 0.82.0
+     */
+    action: string;
+    /**
+     * Where the far ray goes: the hand's aim, the mouse through the camera, or this entity's forward (-Z). auto = aim with a headset hand, else mouse.
+     * @since 0.82.0
+     */
+    pointer: "auto" | "aim" | "mouse" | "forward";
+    /**
+     * True = one press takes and the next lets go (nothing has to be held down). False = holds while down.
+     * @since 0.82.0
+     */
+    toggle: boolean;
+    /**
+     * Reach of a near grab around the hand, metres.
+     * @since 0.82.0
+     */
+    radius: number;
+    /**
+     * Length of the far ray, metres. 0 = near grabs only.
+     * @since 0.82.0
+     */
+    distance: number;
+    /**
+     * Half angle of the far ray's cone, degrees: how exactly one must point.
+     * @since 0.82.0
+     */
+    angle: number;
+    /**
+     * What a far grab does: pull the thing to the hand, or hold it where it is and move it from there.
+     * @since 0.82.0
+     */
+    farGrab: "pull" | "hold";
+    /**
+     * Force of the hand on a body it holds, newtons (never more than 8 g of acceleration): a heavy body lags, one too heavy is not lifted and barely changes its motion when thrown.
+     * @since 0.82.0
+     */
+    strength: number;
+    /**
+     * Torque of the hand on a body it holds, newton metres.
+     * @since 0.82.0
+     */
+    torque: number;
+    /**
+     * Speed of a throw, times the hand's speed. 0 = drops.
+     * @since 0.82.0
+     */
+    throwScale: number;
+    /**
+     * A held body that stays this far from where it should be (stuck behind a wall) is let go, metres. 0 = never.
+     * @since 0.82.0
+     */
+    breakDistance: number;
+    /**
+     * Strength of the buzz on grab and hover (0 = none).
+     * @since 0.82.0
+     */
+    haptics: number;
+    /**
+     * The thing it holds now (empty = nothing). Set `give` or `drop` to change it. Read-only.
+     * @since 0.82.0
+     */
+    readonly held: Entity | null;
+    /**
+     * Where the held thing is in the hand's frame, metres. Read-only.
+     * @since 0.82.0
+     */
+    readonly heldPosition: Vec3;
+    /**
+     * How the held thing is turned in the hand's frame, degrees. Read-only.
+     * @since 0.82.0
+     */
+    readonly heldRotation: Vec3;
+    /**
+     * Working numbers of the hold, kept for snapshots and saves. Read-only. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since 0.82.0
+     */
+    readonly memory: Float32Array;
+    /**
+     * A thing just let go that still overlaps the player's body: the two pass through each other until they part. Read-only.
+     * @since 0.82.0
+     */
+    readonly released: Entity | null;
+    /**
+     * Write an entity here to put it in this grabber at the next step.
+     * @since 0.82.0
+     */
+    get give(): Entity | null;
+    set give(value: EntityLike);
+    /**
+     * Write true to let go at the next step (no throw).
+     * @since 0.82.0
+     */
+    drop: boolean;
+    /**
+     * What a grab now would take. Read-only.
+     * @since 0.82.0
+     */
+    readonly hovered: Entity | null;
+  }
+  /**
+   * A thing that XRGrabber hands can take. With a dynamic RigidBody3D it is pulled by a limited force, stops at walls and is thrown on release; without one it follows the hand exactly. docs/XR_INTERACTION.md.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XRGrabbableComponent {
+    /**
+     * False = it cannot be taken.
+     * @since 0.82.0
+     */
+    enabled: boolean;
+    /**
+     * auto = physics with a dynamic body, else kinematic. climb = it does not move: holding it moves the player (a hold on a wall, a ladder rung).
+     * @since 0.82.0
+     */
+    mode: "auto" | "physics" | "kinematic" | "climb";
+    /**
+     * Can be taken by hand (within the grabber's radius).
+     * @since 0.82.0
+     */
+    nearGrab: boolean;
+    /**
+     * Can be taken with the far ray.
+     * @since 0.82.0
+     */
+    farGrab: boolean;
+    /**
+     * True = it sits in the hand at the attach point below (a tool, a weapon); false = as it was taken.
+     * @since 0.82.0
+     */
+    attach: boolean;
+    /**
+     * The point of this thing that goes to the hand, in its own space (right hand, and the left one unless leftAttach).
+     * @since 0.82.0
+     */
+    get attachPosition(): Vec3;
+    set attachPosition(value: Vec3Like);
+    /**
+     * How the hand is turned at that point, in this thing's space, degrees.
+     * @since 0.82.0
+     */
+    get attachRotation(): Vec3;
+    set attachRotation(value: Vec3Like);
+    /**
+     * True = the left hand uses the two fields below; false = the right hand's, mirrored in X.
+     * @since 0.82.0
+     */
+    leftAttach: boolean;
+    /**
+     * attachPosition for the left hand.
+     * @since 0.82.0
+     */
+    get leftAttachPosition(): Vec3;
+    set leftAttachPosition(value: Vec3Like);
+    /**
+     * attachRotation for the left hand.
+     * @since 0.82.0
+     */
+    get leftAttachRotation(): Vec3;
+    set leftAttachRotation(value: Vec3Like);
+    /**
+     * What a second hand does: takes it over, steers it (rifle, bat, wheel: the first hand holds, the line between the hands turns it), scales it by the distance of the hands, or nothing.
+     * @since 0.82.0
+     */
+    secondHand: "handOver" | "steer" | "scale" | "none";
+    /**
+     * Smallest scale two hands can give, times the scale it had before they first scaled it.
+     * @since 0.82.0
+     */
+    minScale: number;
+    /**
+     * Largest scale two hands can give, times the scale it had before they first scaled it.
+     * @since 0.82.0
+     */
+    maxScale: number;
+    /**
+     * Speed of a throw of this thing, times the grabber's.
+     * @since 0.82.0
+     */
+    throwScale: number;
+    /**
+     * Draw it lighter while a hand could take it.
+     * @since 0.82.0
+     */
+    highlight: boolean;
+    /**
+     * Transform.scale.x before two hands first scaled it, which minScale and maxScale are times (0 = never). Read-only.
+     * @since 0.82.0
+     */
+    readonly originalScale: number;
+  }
+  /**
+   * A place that takes a thing: a holster, a slot, a lock for a key. An XRGrabbable that is let go (or flies) into it and matches is moved into place and stays until a hand takes it. docs/XR_INTERACTION.md.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XRSocketComponent {
+    /**
+     * False = takes nothing and lets go of what it has.
+     * @since 0.82.0
+     */
+    enabled: boolean;
+    /**
+     * How close the thing's origin has to come, metres.
+     * @since 0.82.0
+     */
+    radius: number;
+    /**
+     * Takes only things with one of these tags, e.g. ["ammo"]. [] = any; not a list = none. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.82.0
+     */
+    tags: any;
+    /**
+     * Takes only things whose Collider3D.layer is this number. -1 = any.
+     * @since 0.82.0
+     */
+    layer: number;
+    /**
+     * Takes only this thing (the one key of this lock). Empty = any.
+     * @since 0.82.0
+     */
+    get only(): Entity | null;
+    set only(value: EntityLike);
+    /**
+     * Seconds it takes to move the thing into place.
+     * @since 0.82.0
+     */
+    snapTime: number;
+    /**
+     * True = what is in it cannot be taken out.
+     * @since 0.82.0
+     */
+    locked: boolean;
+    /**
+     * Entity switched on while a hand holds a thing that would go in (a ghost of it), else off.
+     * @since 0.82.0
+     */
+    get preview(): Entity | null;
+    set preview(value: EntityLike);
+    /**
+     * The thing in it now; saved with the scene and save games.
+     * @since 0.82.0
+     */
+    get holds(): Entity | null;
+    set holds(value: EntityLike);
+    /**
+     * 0..1: how far the thing has moved into place. Read-only.
+     * @since 0.82.0
+     */
+    readonly progress: number;
+    /**
+     * Where the thing entered, for the move into place. Read-only.
+     * @since 0.82.0
+     */
+    readonly fromPosition: Vec3;
+    /**
+     * How it was turned when it entered, degrees. Read-only.
+     * @since 0.82.0
+     */
+    readonly fromRotation: Vec3;
+    /**
+     * The thing fromPosition was taken from: a `holds` written by a script moves in from where it is. Read-only.
+     * @since 0.82.0
+     */
+    readonly captured: Entity | null;
+    /**
+     * A thing just taken out that still overlaps what carries the socket: they pass through each other until they part. Read-only.
+     * @since 0.82.0
+     */
+    readonly released: Entity | null;
+  }
+  /**
+   * A lever, wheel, slider, door, push button or dial that hands move within real limits: put it on a body with a Joint3D (hinge for lever, wheel, door and dial; slider for slider and button). It gives `value` 0..1 and `step`, and a script that writes `value` moves it. docs/XR_INTERACTION.md.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XRMechanismComponent {
+    /**
+     * False = hands and `value` do not move it.
+     * @since 0.82.0
+     */
+    enabled: boolean;
+    /**
+     * What it is. button = pressed by a finger (or a use ray), not grabbed, and springs back; dial = settles on a step when let go.
+     * @since 0.82.0
+     */
+    kind: "lever" | "wheel" | "slider" | "door" | "button" | "dial";
+    /**
+     * 0 at the joint's lowerLimit, 1 at its upperLimit (without limits: turns for a hinge, metres for a slider). Write it to move the mechanism there; -1 before the first step = it starts where the joint is.
+     * @since 0.82.0
+     */
+    value: number;
+    /**
+     * Number of positions (2 or more) for `step`; 0 = continuous.
+     * @since 0.82.0
+     */
+    steps: number;
+    /**
+     * True = goes back to `rest` when nothing holds it (a button does).
+     * @since 0.82.0
+     */
+    returns: boolean;
+    /**
+     * The value it returns to.
+     * @since 0.82.0
+     */
+    rest: number;
+    /**
+     * Force (N m for a hinge, N for a slider) that keeps it where it was left, so it does not drift or shake; of a button or with returns, the spring's.
+     * @since 0.82.0
+     */
+    friction: number;
+    /**
+     * Force with which a hand or a written value moves it.
+     * @since 0.82.0
+     */
+    strength: number;
+    /**
+     * How fast a written value or the spring moves it, value per second.
+     * @since 0.82.0
+     */
+    speed: number;
+    /**
+     * value at which `pressed` becomes true.
+     * @since 0.82.0
+     */
+    pressAt: number;
+    /**
+     * value at which `pressed` becomes false again (below pressAt; above it, it counts as pressAt).
+     * @since 0.82.0
+     */
+    releaseAt: number;
+    /**
+     * A buzz in the hand every this much value, when steps is 0 (0 = none).
+     * @since 0.82.0
+     */
+    tick: number;
+    /**
+     * Strength of those buzzes (0 = none).
+     * @since 0.82.0
+     */
+    haptics: number;
+    /**
+     * The step it is at (0..steps-1). Read-only.
+     * @since 0.82.0
+     */
+    readonly step: number;
+    /**
+     * True between pressAt and releaseAt, with hysteresis. Read-only.
+     * @since 0.82.0
+     */
+    readonly pressed: boolean;
+    /**
+     * The value the engine last wrote. Read-only.
+     * @since 0.82.0
+     */
+    readonly shown: number;
+    /**
+     * Where a written value drives it. Read-only.
+     * @since 0.82.0
+     */
+    readonly target: number;
+    /**
+     * True while a written value is moving it. Read-only.
+     * @since 0.82.0
+     */
+    readonly driving: boolean;
+    /**
+     * The engine drives the joint's motor. Read-only.
+     * @since 0.82.0
+     */
+    readonly motorOn: boolean;
+  }
+  /**
+   * Moving the player, on the XROrigin entity: teleport, smooth movement, snap or smooth turn, climbing and the comfort vignette. With a CharacterController3D on the same entity the player collides: the capsule follows the head. The defaults are the comfortable ones. docs/XR_INTERACTION.md.
+   * 
+   * Category: XR
+   * @since 0.82.0
+   */
+  export interface XRLocomotionComponent {
+    /**
+     * False = nothing moves the origin.
+     * @since 0.82.0
+     */
+    enabled: boolean;
+    /**
+     * Smooth movement with the stick of moveHand. none = off (the comfortable choice).
+     * @since 0.82.0
+     */
+    move: "none" | "smooth";
+    /**
+     * Forward is where this points.
+     * @since 0.82.0
+     */
+    direction: "head" | "hand";
+    /**
+     * Whose stick moves.
+     * @since 0.82.0
+     */
+    moveHand: "left" | "right";
+    /**
+     * Metres per second of smooth movement.
+     * @since 0.82.0
+     */
+    speed: number;
+    /**
+     * Teleport: push the stick of teleportHand forward to aim an arc, let go to move there.
+     * @since 0.82.0
+     */
+    teleport: boolean;
+    /**
+     * Whose stick teleports.
+     * @since 0.82.0
+     */
+    teleportHand: "left" | "right";
+    /**
+     * Launch speed of the arc, m/s: how far it reaches.
+     * @since 0.82.0
+     */
+    arcSpeed: number;
+    /**
+     * Steepest ground one can land on, degrees.
+     * @since 0.82.0
+     */
+    maxSlope: number;
+    /**
+     * Land only on colliders of these layers (a bit mask, like Collider3D.mask). -1 = any.
+     * @since 0.82.0
+     */
+    teleportMask: number;
+    /**
+     * Land only on entities with one of these tags. [] = any; not a list = nowhere. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.82.0
+     */
+    teleportTags: any;
+    /**
+     * Land only where the navigation mesh has a path to.
+     * @since 0.82.0
+     */
+    navMesh: boolean;
+    /**
+     * Seconds of fade from black after a teleport (0 = none).
+     * @since 0.82.0
+     */
+    fade: number;
+    /**
+     * Entity shown at the aimed landing place, turned as one will face.
+     * @since 0.82.0
+     */
+    get marker(): Entity | null;
+    set marker(value: EntityLike);
+    /**
+     * Turning about the head with the stick of turnHand: in steps (comfortable) or smoothly.
+     * @since 0.82.0
+     */
+    turn: "none" | "snap" | "smooth";
+    /**
+     * Whose stick turns.
+     * @since 0.82.0
+     */
+    turnHand: "left" | "right";
+    /**
+     * Degrees of one snap turn.
+     * @since 0.82.0
+     */
+    snapAngle: number;
+    /**
+     * Degrees per second of a smooth turn.
+     * @since 0.82.0
+     */
+    turnSpeed: number;
+    /**
+     * Head leaning into a wall (needs a CharacterController3D): push the player back, or fade to black.
+     * @since 0.82.0
+     */
+    wall: "push" | "fade";
+    /**
+     * Allows climbing XRGrabbable things of mode climb.
+     * @since 0.82.0
+     */
+    climb: boolean;
+    /**
+     * Strength of the vignette that closes while the stick or a climb moves or turns the player (0 = off).
+     * @since 0.82.0
+     */
+    vignette: number;
+    /**
+     * Write true to teleport to teleportTo now.
+     * @since 0.82.0
+     */
+    teleportRequest: boolean;
+    /**
+     * Where the player's feet go, world metres.
+     * @since 0.82.0
+     */
+    get teleportTo(): Vec3;
+    set teleportTo(value: Vec3Like);
+    /**
+     * Yaw the player faces after it, degrees (teleportTurn).
+     * @since 0.82.0
+     */
+    teleportYaw: number;
+    /**
+     * Also turn the player to teleportYaw.
+     * @since 0.82.0
+     */
+    teleportTurn: boolean;
+    /**
+     * Write degrees to turn the player about the head (+ = left).
+     * @since 0.82.0
+     */
+    turnBy: number;
+    /**
+     * Write metres to move the player (with collisions) at the next step.
+     * @since 0.82.0
+     */
+    get moveBy(): Vec3;
+    set moveBy(value: Vec3Like);
+    /**
+     * Write true: the head comes back over the origin's place, facing the origin's forward.
+     * @since 0.82.0
+     */
+    recentre: boolean;
+    /**
+     * A teleport arc is out. Read-only.
+     * @since 0.82.0
+     */
+    readonly aiming: boolean;
+    /**
+     * The arc ends where one can land. Read-only.
+     * @since 0.82.0
+     */
+    readonly aimValid: boolean;
+    /**
+     * Where the arc ends. Read-only.
+     * @since 0.82.0
+     */
+    readonly aimPoint: Vec3;
+    /**
+     * The yaw one will face. Read-only.
+     * @since 0.82.0
+     */
+    readonly aimYaw: number;
+    /**
+     * A snap turn was made and the stick is still pushed. Read-only.
+     * @since 0.82.0
+     */
+    readonly turnLatched: boolean;
+    /**
+     * Speed of the fall, m/s. Read-only.
+     * @since 0.82.0
+     */
+    readonly fallSpeed: number;
+    /**
+     * The head is past a wall the body cannot cross. Read-only.
+     * @since 0.82.0
+     */
+    readonly blocked: boolean;
+    /**
+     * The vignette drawn now, 0..1. Read-only.
+     * @since 0.82.0
+     */
+    readonly vignetteNow: number;
+    /**
+     * The camera faded to black while blocked. Read-only.
+     * @since 0.82.0
+     */
+    readonly darkened: Entity | null;
+    /**
+     * The grabber that climbs now. Read-only.
+     * @since 0.82.0
+     */
+    readonly climbing: Entity | null;
+    /**
+     * The missing navigation mesh was reported. Read-only.
+     * @since 0.82.0
+     */
+    readonly navWarned: boolean;
+  }
+  /**
    * The clock of the game day and the sun and moon it drives (docs/OUTDOORS.md). Every step the engine advances `time` with the game clock, turns it into the direction of the sun and the moon (from `latitude`, `dayOfYear` and `north`), aims the entities `sun` and `moon` (their Transform rotation) and sets their Light colour and intensity, and sets SceneSettings.ambientLight (also the base light of lit 2D visuals), fogColor, skyStars, skyMoonDirection, skyMoonPhase and tint2D (the colour of every 2D visual); a `cycle` document (*.daycycle.json) replaces the built-in day with curves over the 24 hours and names events. It sends the game events timeOfDay.hour, timeOfDay.sunrise and timeOfDay.sunset (data {hour}) and the cycle's own, so scripts can open the shops at nine. A world has ONE TimeOfDay: the first active one drives and a second one is ignored with a warning. The values it writes are the base the author chose adopted again whenever a script or the editor changes them, so edit the sun Light or the ambient light as you always did. The same time at the same steps gives the same sky on every platform.
    * 
    * Category: Scene
@@ -39417,7 +41502,7 @@ declare module "factoria" {
      */
     skyMaterial: string;
     /**
-     * Values for the params and textures of skyMaterial, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"horizonGlow": [1, 0.4, 0.1, 1], "stars": "textures/stars.png"}. Unnamed params keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings panel shows one control per param of the material. Returns a plain-object COPY; assign a new value to write.
+     * Values for the params and textures of skyMaterial, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"horizonGlow": [1, 0.4, 0.1, 1], "stars": "textures/stars.png"}. Unnamed params keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings show one control per param of the material. Returns a plain-object COPY; assign a new value to write.
      * @since 0.32.0
      */
     skyMaterialParams: any;
@@ -39795,6 +41880,20 @@ declare module "factoria" {
     Rotor: RotorComponent;
     Aircraft: AircraftComponent;
     Networked: NetworkedComponent;
+    VirtualKeyboard: VirtualKeyboardComponent;
+    WorldCanvas: WorldCanvasComponent;
+    XROrigin: XROriginComponent;
+    XRTracked: XRTrackedComponent;
+    XRHand: XRHandComponent;
+    RealSurface: RealSurfaceComponent;
+    RealRoom: RealRoomComponent;
+    RealPiece: RealPieceComponent;
+    RealAnchor: RealAnchorComponent;
+    XRGrabber: XRGrabberComponent;
+    XRGrabbable: XRGrabbableComponent;
+    XRSocket: XRSocketComponent;
+    XRMechanism: XRMechanismComponent;
+    XRLocomotion: XRLocomotionComponent;
     TimeOfDay: TimeOfDayComponent;
     Weather: WeatherComponent;
     SceneSettings: SceneSettingsComponent;
@@ -39869,7 +41968,7 @@ declare module "factoria" {
     UiMotion: { appear?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; appearDuration?: number; appearDelay?: number; appearEasing?: string; appearAmount?: number; leave?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; leaveDuration?: number; leaveDelay?: number; leaveEasing?: string; leaveAmount?: number; hover?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; hoverDuration?: number; hoverDelay?: number; hoverEasing?: string; hoverAmount?: number; press?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; pressDuration?: number; pressDelay?: number; pressEasing?: string; pressAmount?: number; focus?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; focusDuration?: number; focusDelay?: number; focusEasing?: string; focusAmount?: number; disabled?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; disabledDuration?: number; disabledDelay?: number; disabledEasing?: string; disabledAmount?: number; valueChanged?: "none" | "fade" | "scale" | "pop" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "bounce" | "shake" | "pulse"; valueChangedDuration?: number; valueChangedDelay?: number; valueChangedEasing?: string; valueChangedAmount?: number; stagger?: number; onLeave?: "hide" | "destroy" | "none"; leaving?: boolean };
     UiMeter: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; value?: number; min?: number; max?: number; fillColor?: ColorLike; trailColor?: ColorLike; gainColor?: ColorLike; trailDelay?: number; trailSpeed?: number; direction?: "leftToRight" | "rightToLeft" | "bottomToTop" | "topToBottom"; segments?: number; segmentColor?: ColorLike; padding?: number };
     NumberCounter: { value?: number; duration?: number; easing?: string; decimals?: number; prefix?: string; suffix?: string; thousandsSeparator?: boolean };
-    TextField: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; font?: string; key?: string; keyArgs?: any; fontSize?: number; maxTextScale?: number; textColor?: ColorLike; accentColor?: ColorLike; interactable?: boolean; autoFocus?: boolean; text?: string; placeholder?: string; maxLength?: number; password?: boolean; caretIndex?: number; selectionStart?: number; selectionEnd?: number };
+    TextField: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; font?: string; key?: string; keyArgs?: any; fontSize?: number; maxTextScale?: number; textColor?: ColorLike; accentColor?: ColorLike; interactable?: boolean; autoFocus?: boolean; text?: string; placeholder?: string; keyboard?: string; maxLength?: number; password?: boolean; caretIndex?: number; selectionStart?: number; selectionEnd?: number };
     ScrollList: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; spacing?: number; padding?: readonly number[] | { x: number; y: number; z: number; w: number }; scroll?: number; scrollSpeed?: number; fill?: boolean; shrink?: boolean };
     TouchStick: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; stick?: "left" | "right"; knobColor?: ColorLike; touchOnly?: boolean };
     TouchButton: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; button?: "A" | "B" | "X" | "Y" | "Start" | "Back" | "Guide" | "DpadLeft" | "DpadRight" | "DpadUp" | "DpadDown" | "LeftShoulder" | "RightShoulder" | "LeftThumb" | "RightThumb"; text?: string; key?: string; keyArgs?: any; font?: string; fontSize?: number; autoShrink?: boolean; minFontSize?: number; maxTextScale?: number; markup?: boolean; bold?: boolean; textColor?: ColorLike; touchOnly?: boolean };
@@ -39915,6 +42014,20 @@ declare module "factoria" {
     Rotor: { role?: "main" | "tail"; radius?: number; maxThrust?: number; spin?: "ccw" | "cw"; torqueRatio?: number; cyclicAngle?: number; hubMoment?: number; damping?: number; spoolTime?: number; inflowSpeed?: number; groundEffect?: number; visual?: EntityLike };
     Aircraft: { pitch?: number; roll?: number; flaps?: number; climb?: number; engine?: boolean; arcade?: boolean; aimYaw?: number; aimPitch?: number; inputActions?: any; aid?: number; coordination?: number; stallGuard?: number; maxBank?: number; maxClimbAngle?: number; maxTilt?: number; climbRate?: number; yawRate?: number; cruiseSpeed?: number; dragArea?: number; airDensity?: number; scaleHeight?: number };
     Networked: { fields?: any; rate?: number; priority?: number; owner?: number; relevance?: "distance" | "team" | "always" | "owner"; distance?: number; team?: number; interpolate?: boolean; onOwnerLeft?: "keep" | "despawn"; predict?: boolean; rewindHits?: boolean; precision?: any };
+    VirtualKeyboard: { target?: string; layout?: string; shift?: number; symbols?: boolean; accents?: string; automatic?: boolean };
+    WorldCanvas: { size?: Vec2Like; pixelsPerMetre?: number; curve?: number; doubleSided?: boolean; onTop?: boolean; lit?: boolean; interactable?: boolean; pokeDepth?: number; pokeRelease?: number };
+    XROrigin: { camera?: EntityLike; space?: "floor" | "stage" | "local"; heightWithoutFloor?: number; heightOffset?: number; nearClip?: number; farClip?: number; uiDistance?: number; uiLayer?: "auto" | "off"; screenEffects?: boolean; background?: "scene" | "passthrough"; realOcclusion?: boolean; realOcclusionHands?: boolean; lightEstimation?: boolean };
+    XRTracked: { track?: "leftHand" | "rightHand" | "gaze"; pose?: "grip" | "aim" | "palm" | "poke"; whenLost?: "hold" | "hide" };
+    XRHand: { hand?: "left" | "right"; whenLost?: "hold" | "hide"; controllers?: boolean; bones?: any };
+    RealSurface: { show?: "hole" | "shadows"; shadowStrength?: number; onlyInPassthrough?: boolean };
+    RealRoom: { enabled?: boolean; prefabs?: any; colliders?: boolean; occluders?: boolean; navigation?: boolean };
+    RealPiece: { };
+    RealAnchor: { anchor?: string };
+    XRGrabber: { enabled?: boolean; hand?: "auto" | "left" | "right" | "none"; action?: string; pointer?: "auto" | "aim" | "mouse" | "forward"; toggle?: boolean; radius?: number; distance?: number; angle?: number; farGrab?: "pull" | "hold"; strength?: number; torque?: number; throwScale?: number; breakDistance?: number; haptics?: number; give?: EntityLike; drop?: boolean };
+    XRGrabbable: { enabled?: boolean; mode?: "auto" | "physics" | "kinematic" | "climb"; nearGrab?: boolean; farGrab?: boolean; attach?: boolean; attachPosition?: Vec3Like; attachRotation?: Vec3Like; leftAttach?: boolean; leftAttachPosition?: Vec3Like; leftAttachRotation?: Vec3Like; secondHand?: "handOver" | "steer" | "scale" | "none"; minScale?: number; maxScale?: number; throwScale?: number; highlight?: boolean };
+    XRSocket: { enabled?: boolean; radius?: number; tags?: any; layer?: number; only?: EntityLike; snapTime?: number; locked?: boolean; preview?: EntityLike; holds?: EntityLike };
+    XRMechanism: { enabled?: boolean; kind?: "lever" | "wheel" | "slider" | "door" | "button" | "dial"; value?: number; steps?: number; returns?: boolean; rest?: number; friction?: number; strength?: number; speed?: number; pressAt?: number; releaseAt?: number; tick?: number; haptics?: number };
+    XRLocomotion: { enabled?: boolean; move?: "none" | "smooth"; direction?: "head" | "hand"; moveHand?: "left" | "right"; speed?: number; teleport?: boolean; teleportHand?: "left" | "right"; arcSpeed?: number; maxSlope?: number; teleportMask?: number; teleportTags?: any; navMesh?: boolean; fade?: number; marker?: EntityLike; turn?: "none" | "snap" | "smooth"; turnHand?: "left" | "right"; snapAngle?: number; turnSpeed?: number; wall?: "push" | "fade"; climb?: boolean; vignette?: number; teleportRequest?: boolean; teleportTo?: Vec3Like; teleportYaw?: number; teleportTurn?: boolean; turnBy?: number; moveBy?: Vec3Like; recentre?: boolean };
     TimeOfDay: { time?: number; dayLength?: number; latitude?: number; dayOfYear?: number; north?: number; sun?: EntityLike; moon?: EntityLike; tint2D?: boolean; cycle?: string; outdoorBase?: any };
     Weather: { enabled?: boolean; state?: string; transition?: number; mode?: "manual" | "schedule" | "seeded"; schedule?: any; seed?: number; pool?: any; minDuration?: number; maxDuration?: number; dayLength?: number; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; ambience?: boolean; ambienceVolume?: number; ambienceBus?: string; ambienceClips?: any; thunder?: any; precipitationParticles?: boolean; precipitationLooks?: any; wetnessRise?: number; wetnessFall?: number; snowRise?: number; snowFall?: number; puddleRise?: number; puddleFall?: number; sun?: EntityLike; moon?: EntityLike; weatherState?: any; outdoorBase?: any };
     SceneSettings: { ambientLight?: ColorLike; tint2D?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; ragdollBudget?: number; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; skyMoonDirection?: Vec3Like; skyMoonPhase?: number; skyStars?: number; skyMoonSize?: number; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; wind?: Vec3Like; windGust?: number; windGustFrequency?: number; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean; skidMarkPoints?: number };
@@ -40561,6 +42674,11 @@ declare module "factoria:test" {
      * @since 0.30.0
      */
     rumbles(): { pad: number; low: number; high: number; seconds: number }[];
+    /**
+     * The requests input.rumble("left" | "right", ...) and input.stopRumble() made of the headset's controllers since the test started, oldest first (at most 256): the hand, the amplitude clamped to 0..1, seconds (0 for a stop) and the frequency (0: the controller's own).
+     * @since 0.82.0
+     */
+    haptics(): { hand: "left" | "right"; amplitude: number; seconds: number; frequency: number }[];
     /**
      * What the motors of pad (default 0) do now: the strengths and the seconds left (game.step runs it down with the frames' own duration, not scaled by time.scale). All 0 for a pad that is not connected and once the rumble ended by itself, was stopped, or was cut by the game pausing, a scene change or the window losing focus.
      * @since 0.30.0

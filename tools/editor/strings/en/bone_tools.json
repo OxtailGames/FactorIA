@@ -1,0 +1,11 @@
+{
+  "editor": {
+    "bone_tools": {
+      "say": {
+        "couldNotMakeTheBones": "Could not make the bones: {err}",
+        "madeBoneUnder": "Made {chain} bone{chain2} under '{name}'.",
+        "skinAutoWeights": "skin.auto_weights: {err}"
+      }
+    }
+  }
+}

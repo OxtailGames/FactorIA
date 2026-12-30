@@ -165,6 +165,15 @@ void Renderer::Impl::gi_plan(World& world, bool atlasRemade) {
     // The ray traced mode (render.rayTracing.gi "probes"): the kernel updates the probes of every grid and the raster captures rest this frame.
     // When it cannot (the reason is kept for `render.ray_tracing`) the grids are captured the way they always were.
     const bool rays = g.wants.size() && g.rtWanted && gi_plan_rays();
+    // A new capture keeps `hysteresis` of a probe's old value: that many rounds over every probe until the old light is gone.
+    for (const auto& [id, gr] : g.grids) {
+        if (!gr.valid || gr.base < 0) continue;
+        const int each =
+            std::max(1, rays ? gr.layout.rtProbesPerFrame : std::min(gr.probesPerFrame, kGiMaxFrameProbes));
+        const int rounds = 1 + render::still_frames(double(gr.layout.hysteresis));
+        const int frames = rounds * ((gr.layout.count + each - 1) / each);
+        stillWork.gi = std::min(stillWork.gi + frames, render::kStillFramesMax);
+    }
     // A frame whose rays may not run (the retry after a failure, the frame after one that did not run) also plans the raster captures of the
     // same probes: gi_finish drops them when the rays ran and keeps them when they did not, so that frame updates the grids too.
     if (rays && !g.rtInsured) return;

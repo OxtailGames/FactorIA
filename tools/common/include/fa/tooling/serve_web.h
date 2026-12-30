@@ -105,7 +105,7 @@ private:
         lifecycleMutex_;  // one start()/stop() at a time (the editor's window and the command can both call them)
 };
 
-// The server of this process: the one project.serve_web and the editor's "Play on phone" window share.
+// The server of this process: the one project.serve_web and the editor's "Play on phone" (in the Devices panel) share.
 WebServer& web_server();
 
 // Registers command "project.serve_web" for the project at `projectDir`. It starts web_server() (or reuses it when it already

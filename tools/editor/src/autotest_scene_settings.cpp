@@ -1,9 +1,11 @@
-// Autotest section Q3: the Scene settings panel (View > Scene settings, scene_settings_panel.cpp). It opens the panel
+// Autotest section Q3: the Scene settings panel (Panels > Scene settings, scene_settings_panel.cpp). It opens the panel
 // from the menu, picks a sky material (the panel's own scene.set_component path), sees the material's params typed by
 // material.info, sets one, takes it back with the param's Reset button and the material back with the field's Reset
 // button (real clicks), undoes every step, and checks that a refused value changes nothing and leaves no undo step.
 // Every wait counts frames or state; the panel is made to fit a 1024 x 642 window.
 #include <memory>
+
+#include <sokol_app.h>
 
 #include "autotest_common.h"
 #include "editor_internal.h"
@@ -38,22 +40,20 @@ void Editor::at_section_Q3(AtScript& at) {
         write_file(project_file("materials/at_sky.material.json"), kAtSkyMaterial);
         write_file(project_file("shaders/at_sky.sky.glsl"), kAtSkySnippet);
         project_files_changed();
-        showSceneSettings_ = false;
+        levelAt_.reset();
         *depth0 = undo_depth();
     });
-    click("menu:view");
-    step(3, [] {});
-    click("menu:scenesettings");
+    open_panel_by_name("Scene settings");
     step(4, [this] {
-        at_check(showSceneSettings_, "View > Scene settings shows the Scene settings panel");
-        pendingFocus_ = "Scene settings";
+        at_check(level_selected(), "Panels > Scene settings selects the level and shows its section");
+        pendingFocus_ = "Inspector";
     });
     step(4, [this] {
         at_check(at_visible("sset:label:skyColor") && at_visible("sset:label:skyMaterial") &&
                      at_visible("sset:label:skyMaterialParams"),
-                 "the panel lists the sky fields: skyColor, skyMaterial and skyMaterialParams");
+                 "the section lists the sky fields: skyColor, skyMaterial and skyMaterialParams");
         at_check(!at_visible("sset:reset:skyMaterial"), "...and offers no Reset for a field at its default");
-        pendingFocus_ = "Scene settings";
+        pendingFocus_ = "Inspector";
     });
 
     // A sky material picked through the panel's own path: one undo step, and the params appear typed by material.info.
@@ -70,7 +70,7 @@ void Editor::at_section_Q3(AtScript& at) {
                  "the panel shows one control per param of the sky material, typed by material.info");
         at_check(at_visible("sset:note"), "...and says what the material is (a sky one)");
         at_check(at_visible("sset:reset:skyMaterial"), "...and a Reset appears for the field that changed");
-        pendingFocus_ = "Scene settings";
+        pendingFocus_ = "Inspector";
     });
     snap("editor_scene_settings.png");
 
@@ -87,19 +87,19 @@ void Editor::at_section_Q3(AtScript& at) {
     step(6, [this] {
         at_check(at_enabled("insp:SceneSettings:matreset:strength") && !at_enabled("insp:SceneSettings:matreset:tint"),
                  "the param's Reset is enabled for the overridden param only");
-        pendingFocus_ = "Scene settings";
+        pendingFocus_ = "Inspector";
     });
-    scroll_to("insp:SceneSettings:matreset:strength", "Scene settings");
+    scroll_to("insp:SceneSettings:matreset:strength", "Inspector");
     click("insp:SceneSettings:matreset:strength");
     step(4, [this, depth0] {
         const Json& p = world().settings().skyMaterialParams;
         at_check(!p.contains("strength"), "the param's Reset button removes the override from the scene settings");
         at_check(undo_depth() == *depth0 + 3, "...as one undo step");
-        pendingFocus_ = "Scene settings";
+        pendingFocus_ = "Inspector";
     });
 
     // The field's Reset: the material goes back to "" (the gradient), one step.
-    scroll_to("sset:reset:skyMaterial", "Scene settings");
+    scroll_to("sset:reset:skyMaterial", "Inspector");
     click("sset:reset:skyMaterial");
     step(4, [this, depth0] {
         at_check(world().settings().skyMaterial.empty(), "the field's Reset button puts skyMaterial back to \"\"");
@@ -107,7 +107,7 @@ void Editor::at_section_Q3(AtScript& at) {
     });
     step(4, [this] {
         at_check(!at_visible("insp:SceneSettings:matparam:tint"), "with no sky material the typed params are gone");
-        pendingFocus_ = "Scene settings";
+        pendingFocus_ = "Inspector";
     });
 
     // Undo walks the four steps back, redo forward again.
@@ -155,7 +155,7 @@ void Editor::at_section_Q3(AtScript& at) {
                  "an unknown setting is refused and named: " + err);
         at_check(undo_depth() == depth, "...and a refused edit leaves no undo step");
         undo();
-        pendingFocus_ = "Scene settings";
+        pendingFocus_ = "Inspector";
     });
     step(3, [this, depth0] {
         at_check(world().settings().skyColor.r != 1.0f && undo_depth() == *depth0, "Undo brings the old colour back");
@@ -192,7 +192,7 @@ void Editor::at_section_Q3(AtScript& at) {
         at_check(r.ok, "a TimeOfDay was spawned: " + err);
         at_check(undo_depth() == *depth0 + 3, "...three undo steps for the three entities");
         dirty_ = false;
-        pendingFocus_ = "Scene settings";
+        pendingFocus_ = "Inspector";
     });
     step(4, [this, sunPitch] {
         at_check(at_visible("tod:hour"), "a scene with a TimeOfDay shows the hour slider of the Time of day section");
@@ -251,6 +251,35 @@ void Editor::at_section_Q3(AtScript& at) {
                      world().get<Light>(sun)->intensity == 2.0f,
                  "...and gives the authored sun back exactly");
     });
+    // Leaving the level ends a preview too: an entity selected is not the level.
+    step(3, [this] {
+        std::string err;
+        at_check(tod_preview(3.0, &err), "a preview is on: " + err);
+    });
+    step(3, [this] { select_id("at_sun"); });
+    step(4, [this] {
+        at_check(!level_selected() && !at_visible("sset:label:skyColor"), "selecting an entity leaves the level");
+        at_check(!todUi_.active && !todPreview_.posed(), "...and ends the preview");
+    });
+    // The level's row of the Hierarchy: a press selects it and no entity, Down goes back to the first entity.
+    click("tree:level");
+    step(4, [this] {
+        at_check(level_selected() && selection_.empty(), "the level's row selects the level and no entity");
+        at_check(at_visible("sset:label:skyColor"), "...and the Inspector shows its Scene settings");
+    });
+    step(2, [this] {
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_DOWN);
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_DOWN);
+    });
+    step(4, [this] {
+        at_check(!level_selected() && !selection_.empty(), "Down on the level's row selects the first entity");
+    });
+    step(2, [this] {
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_HOME);
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_HOME);
+    });
+    step(4, [this] { at_check(level_selected(), "Home in the Hierarchy goes to the level's row"); });
+
     // Another scene (Revert here) ends a preview that is on, and never poses the new scene at the old hour.
     step(3, [this] {
         std::string err;
@@ -263,8 +292,8 @@ void Editor::at_section_Q3(AtScript& at) {
                  "...and the reloaded scene has no TimeOfDay, nothing was posed on it");
         at_check(!dirty_, "...and the scene stays unchanged");
     });
-    step(3, [this] { showSceneSettings_ = false; });
-    step(3, [this] { at_check(!at_visible("sset:label:skyColor"), "closing the panel removes it"); });
+    step(3, [this] { levelAt_.reset(); });
+    step(3, [this] { at_check(!at_visible("sset:label:skyColor"), "leaving the level removes it"); });
 }
 
 }  // namespace fa::editor

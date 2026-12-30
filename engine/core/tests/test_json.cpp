@@ -175,6 +175,19 @@ TEST_CASE("json: colors") {
     CHECK(!json_to(Json::parse("5"), c, &err));
 }
 
+TEST_CASE("json: a colour brighter than white reads back as it was written") {
+    for (const Color& c : {Color{2, 1, 1, 1}, Color{0.5f, 4.25f, 0, 0.5f}, Color{1, 1, 1, 1.5f}, Color{300, 2, 0, 1}}) {
+        const Json written = to_json(c);
+        CHECK(written.is_object());
+        Color back;
+        std::string err;
+        REQUIRE(json_to(written, back, &err));
+        CHECK(back == c);
+    }
+    CHECK(to_json(Color{1, 1, 1, 1}).is_array());
+    CHECK(to_json(Color{1.00001f, 0, 0, 1}).dump() == "[1.0,0.0,0.0,1.0]");  // over 1 by less than what is written
+}
+
 TEST_CASE("json: writers round floats to 4 decimals") {
     CHECK(to_json(Vec3{0.1f, 1.0f / 3.0f, 2}).dump() == "[0.1,0.3333,2.0]");
     CHECK(to_json(Color{0.2f, 0.4f, 0.6f, 1.0f}).dump() == "[0.2,0.4,0.6,1.0]");

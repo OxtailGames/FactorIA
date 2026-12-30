@@ -28,7 +28,7 @@ It builds for Windows, macOS, Linux, iOS and Android from a single codebase.
 
 ## Status
 
-Version 0.81 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
+Version 0.84 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
 hub and the editor work, and the 13 example games in `examples/` (counted on 2026-12-25) were built by AI agents through
 the public interface; their tests run with the test suite on a Release build (`ctest -L example`). Six are reference
 games: Lantern Keep (a 2D platformer with menus, save slots, store services, accessibility options and four languages),
@@ -168,7 +168,7 @@ Topics, one page each:
 - Floating on water: [docs/WATER_PHYSICS.md](docs/WATER_PHYSICS.md) (a RigidBody3D with a Buoyancy floats on Water: float points, lift, drag, the current).
 - Multiplayer: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) (host and join, the `Networked` component, prediction, remote calls, lobbies, host migration), [docs/multiplayer/MULTIPLAYER_MATCH.md](docs/multiplayer/MULTIPLAYER_MATCH.md) (rollback and lockstep), [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md) (the connections, the relay, web players).
 - Vehicles: [docs/VEHICLES.md](docs/VEHICLES.md) (`Vehicle` and `Wheel` components, tyres and ground surfaces).
-- Headsets (VR/AR): [docs/XR.md](docs/XR.md) (the OpenXR runtime and `xr.info`; what works on each platform, so far only tried with a simulated runtime; nothing is drawn to a headset yet).
+- Headsets (VR/AR): [docs/XR.md](docs/XR.md) (the OpenXR runtime and `xr.info`; what works on each platform, so far only tried with a simulated runtime; nothing is drawn to a headset yet). Mixed reality: [docs/XR_MIXED_REALITY.md](docs/XR_MIXED_REALITY.md).
 - Soft bodies in 2D: [docs/SOFT_BODIES_2D.md](docs/SOFT_BODIES_2D.md) (`SoftBody2D`: jelly, slime, balloons and tyres that squash, push and are pushed).
 - Outdoors: [docs/OUTDOORS.md](docs/OUTDOORS.md) (a time of day: sun, moon and stars from a clock, `*.daycycle.json` curves over the hours, hour events; one scene wind for foliage, sprites, particles, hair and clouds; weather states that blend over the day: rain, storm, snow, fog).
 - Dialogue and data: [docs/DIALOGUE.md](docs/DIALOGUE.md) (conversations written like a script: nodes, choices, conditions, line ids, localization, voice; the expression language), [docs/DATA_TABLES.md](docs/DATA_TABLES.md) (typed tables of game data in `*.table.json`, with computed columns and CSV).
@@ -186,6 +186,8 @@ Topics, one page each:
 ### Using the editor
 
 - [docs/EDITOR.md](docs/EDITOR.md): the AI-first visual editor: viewport, AI chat, picking, audio log.
+- [docs/PROJECT_WINDOWS.md](docs/PROJECT_WINDOWS.md): windows of the editor that a project makes in JavaScript (`tools/windows/<id>.js`).
+- [docs/EXTENDING_EDITOR.md](docs/EXTENDING_EDITOR.md): a project's own controls in the Inspector, actions in the menus, drawings and brushes in the scene, and editors of its own kinds of file.
 - [docs/AI_PROVIDERS.md](docs/AI_PROVIDERS.md): AI providers (Claude Code, Codex, API keys) and roles.
 - [docs/AI_COSTS.md](docs/AI_COSTS.md): what making a game with AI costs (measured on a real game), what drives it, how to cap and check it.
 - The tutorials above ([docs/FIRST_GAME_WITH_AI.md](docs/FIRST_GAME_WITH_AI.md)), [docs/HOOKS.md](docs/HOOKS.md) and [docs/SKILLS.md](docs/SKILLS.md) are for editor users too.

@@ -253,6 +253,13 @@ TEST_CASE("postprocess.presets lists the looks, and every field of every preset 
                 CHECK(it->get<double>() >= double(f->minValue));
                 CHECK(it->get<double>() <= double(f->maxValue));
             }
+            // A gain of 1.05 stays 1.05: read as 0..255 it is 0.004, and the look is a black picture.
+            if (f->kind == FieldKind::Color) {
+                const Color& got = *static_cast<const Color*>(f->ptr(&scratch));
+                CHECK(got.r == doctest::Approx((*it)[0].get<double>()));
+                CHECK(got.g == doctest::Approx((*it)[1].get<double>()));
+                CHECK(got.b == doctest::Approx((*it)[2].get<double>()));
+            }
         }
     }
     e.shutdown();
@@ -447,9 +454,9 @@ TEST_CASE("render.supports answers with a status, or says there is no renderer, 
     } else {
         CHECK(
             r.result["features"].size() ==
-            81 +
+            83 +
                 std::size_t(
-                    kPostEffectCount));  // 8 capabilities and engine features, 21 lighting rows of M73, 10 of M74, 8 of M75, 5 of M76, 3 of M78, 3 low-latency rows, 3 frame generation rows, 1 DLSS Ray Reconstruction row, 2 ray tracing rows of M79, lowRes, retro3d and 5 display screen rows of M80, the hair row of M82, the billboards row of M109, the water3d row of M109, the xr, xrQuadLayer, xrDepthLayer, xrEyes, singlePassStereo and xrFoveation rows of M124, the raytracingTextures row of M125
+                    kPostEffectCount));  // 8 capabilities and engine features, 21 lighting rows of M73, 10 of M74, 8 of M75, 5 of M76, 3 of M78, 3 low-latency rows, 3 frame generation rows, 1 DLSS Ray Reconstruction row, 2 ray tracing rows of M79, lowRes, retro3d and 5 display screen rows of M80, the hair row of M82, the billboards row of M109, the water3d row of M109, the xr, xrQuadLayer, xrDepthLayer, xrEyes, singlePassStereo, xrFoveation, environmentDepth and lightEstimation rows of M124, the raytracingTextures row of M125
         r = c.call("render.supports", Json::parse(R"({"feature":"bloom"})"));
         REQUIRE_MESSAGE(r.ok, r.error.dump());
         CHECK(r.result["feature"] == "bloom");

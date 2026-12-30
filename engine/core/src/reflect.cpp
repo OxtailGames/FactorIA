@@ -225,38 +225,65 @@ constexpr double element_max() {
     return std::is_floating_point_v<T> ? double(FLT_MAX) : double(std::numeric_limits<T>::max());
 }
 
+template <class T>
+FieldRange array_range(const TypedArray<T>& a, std::size_t from, std::size_t count) {
+    FieldRange out;
+    out.total = a.size();
+    const std::size_t end = from < a.size() ? from + std::min(count, a.size() - from) : from;
+    for (std::size_t i = from; i < end; ++i) {
+        if constexpr (std::is_floating_point_v<T>)
+            out.elements.push_back(to_json(a[i]));
+        else
+            out.elements.push_back(std::int64_t(a[i]));
+    }
+    return out;
+}
+
+// One number as an element of the array: the checks of a whole array, for element `i`.
+template <class T>
+Result<T> element_from_json(const FieldInfo& f, const Json& e, std::size_t i) {
+    constexpr bool integral = std::is_integral_v<T>;
+    const std::string which = "element " + std::to_string(i);
+    if (!e.is_number()) return field_error(f, which + " is " + describe_json_value(e) + ", expected a number");
+    const double d = e.get<double>();
+    if constexpr (integral) {
+        if (d != std::floor(d)) return field_error(f, which + " is " + e.dump() + ", expected an integer");
+    }
+    if (d < element_min<T>() || d > element_max<T>()) {
+        std::string bounds = "of a 32-bit float";
+        if constexpr (integral)  // not compiled for float: its bounds overflow an int64_t (MSVC C4056)
+            bounds = "from " + std::to_string(std::int64_t(element_min<T>())) + " to " +
+                     std::to_string(std::int64_t(element_max<T>()));
+        return field_error(f, which + " is " + e.dump() + ", outside the values " + bounds + " this array can hold");
+    }
+    if (has_range(f) && (d < f.minValue || d > f.maxValue)) return range_error(f, d, static_cast<long long>(i));
+    return static_cast<T>(d);
+}
+
+template <class T>
+Result<void> write_element(const FieldInfo& f, TypedArray<T>& a, std::size_t i, const Json& value) {
+    if (i >= a.size())
+        return field_error(f, "element " + std::to_string(i) + " is past the end: the array has " +
+                                  std::to_string(a.size()));
+    const Result<T> v = element_from_json<T>(f, value, i);
+    if (!v) return v.error();
+    a.set(i, v.value());
+    return {};
+}
+
 // Validates the whole array first and writes it only when every element is good (a bad element changes nothing).
 template <class T>
 Result<void> array_from_json(const FieldInfo& f, TypedArray<T>& dst, const Json& value) {
-    constexpr bool integral = std::is_integral_v<T>;
     if (!value.is_array()) return field_error(f, "expected an array of numbers, got " + describe_json_value(value));
     if (value.size() > kMaxTypedArrayElements)
         return field_error(f, "the array has " + std::to_string(value.size()) + " elements, more than the " +
                                   std::to_string(kMaxTypedArrayElements) + " an array field can hold");
-    const bool ranged = has_range(f);
-    const double lo = element_min<T>(), hi = element_max<T>();
     std::vector<T> out;
     out.reserve(value.size());
-    long long i = 0;
     for (const Json& e : value) {
-        if (!e.is_number())
-            return field_error(f, "element " + std::to_string(i) + " is " + describe_json_value(e) +
-                                      ", expected a number");
-        const double d = e.get<double>();
-        if constexpr (integral) {
-            if (d != std::floor(d))
-                return field_error(f, "element " + std::to_string(i) + " is " + e.dump() + ", expected an integer");
-        }
-        if (d < lo || d > hi) {
-            std::string bounds = "of a 32-bit float";
-            if constexpr (integral)  // not compiled for float: its bounds overflow an int64_t (MSVC C4056)
-                bounds = "from " + std::to_string(std::int64_t(lo)) + " to " + std::to_string(std::int64_t(hi));
-            return field_error(f, "element " + std::to_string(i) + " is " + e.dump() + ", outside the values " +
-                                      bounds + " this array can hold");
-        }
-        if (ranged && (d < f.minValue || d > f.maxValue)) return range_error(f, d, i);
-        out.push_back(static_cast<T>(d));
-        ++i;
+        const Result<T> v = element_from_json<T>(f, e, out.size());
+        if (!v) return v.error();
+        out.push_back(v.value());
     }
     dst.assign(out.data(), out.size());
     return {};
@@ -327,6 +354,47 @@ Json field_to_json(const FieldInfo& f, const void* o) {
     return nullptr;
 }
 
+FieldRange field_range(const FieldInfo& f, const void* o, std::size_t from, std::size_t count) {
+    switch (f.kind) {
+        case FieldKind::ArrayI32: return array_range(as<ArrayI32>(f, o), from, count);
+        case FieldKind::ArrayF32: return array_range(as<ArrayF32>(f, o), from, count);
+        case FieldKind::ArrayU8: return array_range(as<ArrayU8>(f, o), from, count);
+        case FieldKind::Json: break;
+        default: return {};
+    }
+    const Json& list = as<Json>(f, o);
+    FieldRange out;
+    if (!list.is_array()) return out;
+    out.total = list.size();
+    for (std::size_t i = from; i < list.size() && i - from < count; ++i) out.elements.push_back(list[i]);
+    return out;
+}
+
+Result<void> field_element_from_json(const FieldInfo& f, void* o, std::size_t index, const Json& value) {
+    switch (f.kind) {
+        case FieldKind::ArrayI32: return write_element(f, as<ArrayI32>(f, o), index, value);
+        case FieldKind::ArrayF32: return write_element(f, as<ArrayF32>(f, o), index, value);
+        case FieldKind::ArrayU8: return write_element(f, as<ArrayU8>(f, o), index, value);
+        case FieldKind::Json: break;
+        default: return field_error(f, "it is not an array");
+    }
+    Json& list = as<Json>(f, o);
+    if (!list.is_array()) return field_error(f, "it holds " + describe_json_value(list) + ", not a list");
+    if (index >= list.size())
+        return field_error(f, "element " + std::to_string(index) + " is past the end: the list has " +
+                                  std::to_string(list.size()));
+    list[index] = value;
+    return {};
+}
+
+bool color_field_from_json(const FieldInfo& f, const Json& value, Color& out, std::string* err) {
+    if (!f.multiplier || !value.is_array() || value.size() < 3 || value.size() > 4) return json_to(value, out, err);
+    // The object form is the one that is read as written.
+    Json asWritten = Json::object({{"r", value[0]}, {"g", value[1]}, {"b", value[2]}});
+    if (value.size() == 4) asWritten["a"] = value[3];
+    return json_to(asWritten, out, err);
+}
+
 Result<void> field_from_json(const FieldInfo& f, void* o, const Json& value) {
     std::string err;
     auto bad = [&]() -> Result<void> { return field_error(f, err); };
@@ -378,7 +446,7 @@ Result<void> field_from_json(const FieldInfo& f, void* o, const Json& value) {
         }
         case FieldKind::Color: {
             Color v;
-            if (!json_to(value, v, &err)) return bad();
+            if (!color_field_from_json(f, value, v, &err)) return bad();
             as<Color>(f, o) = v;
             return {};
         }
@@ -496,6 +564,27 @@ Json number_array_schema(int n) {
         {{"type", "array"}, {"items", Json::object({{"type", "number"}})}, {"minItems", n}, {"maxItems", n}});
 }
 
+// FieldInfo::element as a schema of the elements of a list (or the values of a map: by what the default is).
+void element_schema(const FieldInfo& f, const Json& def, Json& s) {
+    if (f.element.empty() || !def.is_structured()) return;
+    Json one = Json::object();
+    const auto type = [](const char* name) { return Json::object({{"type", name}}); };
+    if (f.element == "bool")
+        one["type"] = "boolean";
+    else if (f.element == "integer" || f.element == "number" || f.element == "string" || f.element == "object")
+        one["type"] = f.element;
+    else if (f.element == "list")
+        one["type"] = "array";
+    else if (f.element == "vec2" || f.element == "vec3")
+        one["anyOf"] = Json::array({number_array_schema(f.element == "vec2" ? 2 : 3), type("object")});
+    else if (f.element == "color")
+        one["anyOf"] = Json::array({type("array"), type("string"), type("object")});
+    if (def.is_array())
+        s["items"] = std::move(one);
+    else
+        s["additionalProperties"] = std::move(one);
+}
+
 Json field_schema(const FieldInfo& f, const Json& def) {
     Json s = Json::object();
     switch (f.kind) {
@@ -522,7 +611,7 @@ Json field_schema(const FieldInfo& f, const Json& def) {
                                                     {"items", Json::object({{"type", "number"}})},
                                                     {"minItems", 3},
                                                     {"maxItems", 4}}),
-                                      Json::object({{"type", "string"}})});
+                                      Json::object({{"type", "string"}}), Json::object({{"type", "object"}})});
             break;
         case FieldKind::Entity: s["type"] = Json::array({"string", "null"}); break;
         case FieldKind::Enum: {
@@ -532,7 +621,7 @@ Json field_schema(const FieldInfo& f, const Json& def) {
             s["enum"] = names;
             break;
         }
-        case FieldKind::Json: break;
+        case FieldKind::Json: element_schema(f, def, s); break;
         case FieldKind::ArrayI32:
         case FieldKind::ArrayF32:
         case FieldKind::ArrayU8:
@@ -586,6 +675,7 @@ Json type_describe(const TypeInfo& t) {
             j["max"] = to_json(f.maxValue);
         }
         if (f.kind == FieldKind::Asset) j["assetType"] = f.assetType;
+        if (!f.element.empty()) j["element"] = f.element;
         if (f.readOnly) j["readOnly"] = true;
         if (!f.serialized) j["runtimeOnly"] = true;
         fields.push_back(std::move(j));

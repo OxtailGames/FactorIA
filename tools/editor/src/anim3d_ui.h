@@ -1,4 +1,4 @@
-// The state of the Animation panel's 3D mode (anim3d_panel.cpp): which 3D clip and rig are open, what the user picked, what is being dragged, and the
+// The state of the Animation panel's 3D mode (anim3d_view.h): which 3D clip and rig are open, what the user picked, what is being dragged, and the
 // pictures of the viewport and of the filmstrip. The rules that need no window are in anim3d_model.h. Lives inside the Editor.
 #pragma once
 
@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "fa/toolui/text.h"
 
 #include "anim3d_model.h"
 #include "fa/core/json.h"
@@ -24,7 +25,7 @@ struct Anim3DUi {
     std::uint64_t seen = 0;
     std::string openError;
     std::string lastRig;     // the rig that posed the last clip (a clip that names none is posed with it)
-    bool floatNext = false;  // the next frame lifts the panel out of its dock and gives it room
+    bool floatNext = false;  // the next frame maximizes the panel if it is small
     std::vector<std::string> clipList, rigList;  // the project's 3D clips and rigs (read when a chooser opens)
     std::string generateOut, retargetOut;        // the file names the forms propose ("" = derive from the rig)
     bool generateOutEdited = false, retargetOutEdited = false;
@@ -37,8 +38,6 @@ struct Anim3DUi {
     float speed = 1.0f;
     int fps = 30;
     bool snap = true;
-    float pps = 220.0f;  // pixels per second in the dopesheet
-    double viewStart = 0;
     bool fitNext = true;
 
     // ---- what is picked
@@ -67,7 +66,6 @@ struct Anim3DUi {
     std::string frameRig;  // the rig the frame was made for
     ModelViewCamera cam;   // the camera of the last picture (pixels of the picture)
     bool camValid = false;
-    float viewX0 = 0, viewY0 = 0, viewW = 0, viewH = 0;  // the picture in screen coordinates (last frame)
     struct Texture {
         std::uint32_t image = 0, view = 0;
         int w = 0, h = 0;
@@ -104,14 +102,6 @@ struct Anim3DUi {
     std::string lookBone;
     double lookTime = -1;
 
-    // ---- a drag in the dopesheet
-    enum class SheetDrag { None, Scrub, Keys, Event, Marker } sheetDrag = SheetDrag::None;
-    double sheetPressT = 0, sheetDt = 0;
-    int sheetEvent = -1;
-    int sheetMarker = -1;
-    bool sheetMoved = false;
-    float timeX0 = 0, timeX1 = 0, rulerY = 0, rowsY0 = 0;  // layout of the last frame (the autotest clicks by these)
-
     // ---- forms
     std::string newClipName = "pose";
     float newClipDuration = 1.0f;
@@ -123,23 +113,20 @@ struct Anim3DUi {
     std::string generateParams;  // optional JSON object of generator parameters
     bool replaceOutput = false;  // generate / retarget may replace an existing file
     std::string eventName = "footstep";
-    std::string eventText,
-        eventTextKey;  // the picked event's name as edited, and the (clip, index, revision) it was read for
-    std::string eventData, eventDataError;  // its data as JSON text
-    std::string newEventFeel,
-        newEventError;  // the new-event row: feel actions as JSON text (optional when there is a name), and why Add refused
-    std::string eventFeel, eventFeelError;  // its game feel actions as JSON text (an object or an array)
-    float eventTime = 0;
-    std::string markerName = "footL";       // what a new sync marker is called
-    std::string markerText, markerTextKey;  // the picked marker's name as edited, and what it was read for
-    float markerTime = 0;
-    std::array<float, 4> keyVals{};  // the picked key's value as edited
-    Key3D keyShown;                  // the key keyVals was read from
-    std::uint64_t keyShownRev = ~0ULL;
+    std::string eventTextKey;          // the picked event the errors below are about
+    std::string eventData;             // its data as JSON text
+    toolui::Text eventDataError;       // why that text was not taken
+    std::string newEventFeel;          // the new-event row: feel actions as JSON text (optional when there is a name)
+    toolui::Text newEventError;        // why Add refused
+    std::string eventFeel;             // its game feel actions as JSON text (an object or an array)
+    toolui::Text eventFeelError;       // why the game feel actions typed there were not taken
+    std::string markerName = "footL";  // what a new sync marker is called
+    std::array<float, 4> keyVals{};    // the picked key's value as shown
 
     // ---- the form that adds a chain to the rig (rig.add_chain)
     bool addChainOpen = false;
-    std::string chainPart, chainFrom, chainName, chainError;
+    std::string chainPart, chainFrom, chainName;
+    toolui::Text chainError;
     int chainSegments = 3;
 
     // ---- the sheets the preview commands draw (filmstrip, weights)
@@ -159,8 +146,8 @@ struct Anim3DUi {
     int bonesDrawn = 0;    // bone outlines the viewport drew in the last frame
     int handlesDrawn = 0;  // gizmo and IK handles drawn in the last frame
     int keysDrawn = 0;
-    int commits = 0;     // edits the panel sent as commands
-    std::string status;  // the last problem or note
+    int commits = 0;      // edits the panel sent as commands
+    toolui::Text status;  // the last problem or note
 };
 
 }  // namespace fa::editor

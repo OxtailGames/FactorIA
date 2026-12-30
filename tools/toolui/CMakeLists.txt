@@ -1,16 +1,19 @@
 # The developer tools' own interface (docs/design/TOOLUI.md): the tree of a window, its layout, texts and registry, and
-# the drawing helpers, theme and icons (docs/design/TOOLUI_DRAWING.md). It draws with render::UiPainter and knows nothing of ImGui, a World or the editor, and players never link it.
+# the drawing helpers, theme and icons (docs/design/TOOLUI_DRAWING.md). It draws with render::UiPainter and knows nothing of a World or the editor, and players never link it.
 fa_add_module(toolui
     DEPS fa_core fa_platform fa_render fa_scene
 )
 
-# The tools' own string tables (docs/design/TOOLUI.md, "Texts").
+# The tools' own string tables, one per language (docs/design/TOOLUI.md, "Texts").
+file(GLOB toolui_string_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/strings/*.json)
 fa_embed_files(fa_toolui fa::toolui_strings embedded_toolui_strings
-    FILES ${CMAKE_CURRENT_SOURCE_DIR}/strings/en.json ${CMAKE_CURRENT_SOURCE_DIR}/strings/es.json
+    FILES ${toolui_string_files}
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/strings)
 
 fa_add_tests(toolui)
 if(TARGET fa_test_toolui)
+    # The curve editor is checked against the curves the engine evaluates.
+    target_link_libraries(fa_test_toolui PRIVATE fa_scene)
     # fa_toolui_gallery: everything the helpers draw, dark and light at 1x and 2x, as PNG files (tests/programs/). It
     # reads the picture back with the painter's private headers, as the renderer's own tests do.
     add_executable(fa_toolui_gallery tests/programs/gallery.cpp tests/programs/gallery_widgets.cpp

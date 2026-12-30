@@ -1,7 +1,7 @@
 # The tools' own interface: drawing, theme and icons
 
 `tools/toolui` (`fa_toolui`, namespace `fa::toolui`) is the base of the developer tools' own interface. It draws with
-`render::UiPainter` and depends on `fa_core`, `fa_platform` and `fa_render` only: no ImGui, no World, nothing of the
+`render::UiPainter` and depends on `fa_core`, `fa_platform` and `fa_render` only: no World, nothing of the
 editor. Players never link it (the root `CMakeLists.txt` fails the configure when one does).
 
 What a window is made of (the tree, layout, texts) is in [TOOLUI.md](TOOLUI.md). The drawing side holds three things,
@@ -16,8 +16,7 @@ and none of them is a widget:
 ## Drawing
 
 Every length and position is in **pixels of the framebuffer**, x to the right and y down, the same space as the text
-API's. `DrawList::frame()` writes the vertices in display units (pixels / scale), which is what `UiPainter` and a
-producer of lists of its own (ImGui's) use.
+API's. `DrawList::frame()` writes the vertices in display units (pixels / scale), which is what `UiPainter` takes.
 
 One frame, with a text atlas (`render::UiGlyphAtlas`) and the icons:
 
@@ -47,7 +46,6 @@ painter.upload(frame, &error);       // then painter.draw(swapchain, frame) insi
 - **Clips** are a stack per layer, intersected and rounded to whole pixels. An empty clip drops everything until its
   `pop_clip()`. `visible(rect)` lets a widget skip its work.
 - **Layers** are `Content`, `Overlay` (popups) and `Tooltip`, drawn in that order whatever the order of the calls.
-  `frame(others, below)` places another producer's lists just above the layer `below`.
 - **Commands**: consecutive shapes with the same picture, filter and clip are one draw command. Solid shapes sample the
   `WhiteTexel` given to `begin()`: with `IconAtlas::white()` they share their command with the icons. A command that
   would pass what 16-bit indices reach is split.
@@ -107,6 +105,8 @@ it is shown at (never a scaled picture) and takes its colour when drawn.
 `IconAtlas` is one 512 x 512 picture: `create(painter)` once, then each frame `begin_frame()`, `draw()` or `slot()`, and
 `flush(painter)` before the frame is uploaded. When an icon finds no room the page is emptied at the next
 `begin_frame()`, never in the middle of a frame. After a lost graphics context: `device_lost()` and `create()` again.
+Neither this atlas nor the glyph atlas (512 x 512 pages) keeps a copy of its pictures in memory: an icon or a glyph is
+written to the texture and its pixels are let go, and after `device_lost()` it is rasterized again when asked for.
 
 To add one: a value in `Icon` (before `Count`), and its name and outline in the table of `icons.cpp`, in the same
 order. The commands of an outline are described above the table.

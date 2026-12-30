@@ -41,12 +41,17 @@ void give_keyboard_back() {
 
 }  // namespace
 
-void metal_make_window_readable(bool show) {
+void metal_allow_readback() {
     // sokol_app creates the layer framebuffer-only (drawables can only be render targets); a blit needs them readable.
     // Drawables created from now on are; the current one may not be yet.
     NSWindow* window = (__bridge NSWindow*)sapp_macos_get_window();
     CALayer* layer = window.contentView.layer;
     if ([layer isKindOfClass:[CAMetalLayer class]]) ((CAMetalLayer*)layer).framebufferOnly = NO;
+}
+
+void metal_make_window_readable(bool show) {
+    metal_allow_readback();
+    NSWindow* window = (__bridge NSWindow*)sapp_macos_get_window();
     // macOS gives a window that other windows cover completely no drawable, so nothing to read: above them, it gets one.
     window.level = NSFloatingWindowLevel;
     if (show) return;

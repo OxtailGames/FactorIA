@@ -128,7 +128,7 @@ void read_pilot(const Input& input, Aircraft& a) {
     if (!a.inputActions.is_object() || a.inputActions.empty()) return;
     int player = -1;
     if (const auto it = a.inputActions.find("player"); it != a.inputActions.end() && it->is_number())
-        player = static_cast<int>(clamp(it->get<double>(), 0.0, static_cast<double>(kMaxPlayers - 1)));
+        player = static_cast<int>(std::clamp(it->get<double>(), 0.0, static_cast<double>(kMaxPlayers - 1)));
     const auto action = [&](const char* key) -> const std::string* {
         const auto it = a.inputActions.find(key);
         return it != a.inputActions.end() && it->is_string() ? it->get_ptr<const std::string*>() : nullptr;

@@ -19,6 +19,13 @@ namespace {
 
 constexpr std::uint32_t kWhite = 0xFFFFFFFFu, kRed = 0xFF0000FFu, kGreen = 0xFF00FF00u;
 
+// An atlas that keeps the pixels it writes, to read them back without a GPU.
+UiGlyphAtlas::Options keeping_pixels() {
+    UiGlyphAtlas::Options o;
+    o.keepPixels = true;
+    return o;
+}
+
 UiTextStyle atlas_style(float size) {
     UiTextStyle s;
     s.size = size;
@@ -46,7 +53,7 @@ long ink(const std::vector<std::uint8_t>& pixels) {
 }  // namespace
 
 TEST_CASE("glyph atlas: whole pixel quads, each glyph rasterized once per subpixel position") {
-    UiGlyphAtlas atlas;
+    UiGlyphAtlas atlas(keeping_pixels());
     const UiTextLayout l = layout_text("abba", atlas_style(16.0f));
     std::vector<UiGlyphQuad> quads;
     atlas.add(l, 10.0f, 20.3f, kWhite, quads);
@@ -102,7 +109,7 @@ TEST_CASE("glyph atlas: whole pixel quads, each glyph rasterized once per subpix
 }
 
 TEST_CASE("glyph atlas: synthetic bold is heavier than the face") {
-    UiGlyphAtlas atlas;
+    UiGlyphAtlas atlas(keeping_pixels());
     UiTextStyle bold = atlas_style(20.0f);
     bold.bold = true;
     std::vector<UiGlyphQuad> thin, thick;
@@ -160,7 +167,7 @@ TEST_CASE("glyph atlas: lines outside the clip rectangle are skipped") {
 }
 
 TEST_CASE("glyph atlas: it grows page by page, drops what does not fit and makes room at the next frame") {
-    UiGlyphAtlas::Options tiny;
+    UiGlyphAtlas::Options tiny = keeping_pixels();
     tiny.pageSize = 64;
     tiny.maxPages = 2;
     tiny.subpixelPhases = 1;
@@ -212,7 +219,7 @@ TEST_CASE("glyph atlas: it grows page by page, drops what does not fit and makes
     std::vector<UiGlyphQuad> narrow;
     atlas.add(layout_text("i", atlas_style(24.0f)), 0.0f, 0.0f, kWhite, narrow);
     REQUIRE(narrow.size() == 1);
-    UiGlyphAtlas fresh;
+    UiGlyphAtlas fresh(keeping_pixels());
     std::vector<UiGlyphQuad> reference;
     fresh.add(layout_text("i", atlas_style(24.0f)), 0.0f, 0.0f, kWhite, reference);
     CHECK(coverage(atlas, narrow[0]) == coverage(fresh, reference[0]));
@@ -319,9 +326,15 @@ TEST_CASE("glyph atlas: its pictures live in the painter and are made again afte
     CHECK(atlas.flush(*painter, &error));
     CHECK(atlas.view(0) == view);
 
-    // The device is lost: the pictures are forgotten (they died with it) and the next flush makes them again.
+    // The device is lost: the pictures are forgotten (they died with it), and so are the glyphs, which the atlas keeps
+    // no pixels of: the next frame draws them again and the flush makes the pictures again.
+    const std::uint64_t drawn = atlas.rasterized();
     atlas.device_lost();
     CHECK(atlas.view(0) == 0);
+    CHECK(atlas.glyphs() == 0);
+    CHECK(atlas.pixels(0).empty());
+    atlas.add(layout_text("ho", atlas_style(14.0f)), 0.0f, 0.0f, kWhite, quads);
+    CHECK(atlas.rasterized() == drawn + 2);
     CHECK(atlas.flush(*painter, &error));
     CHECK(atlas.view(0) != 0);
     CHECK(atlas.view(0) != view);

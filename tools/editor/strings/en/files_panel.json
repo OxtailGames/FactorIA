@@ -1,0 +1,17 @@
+{
+    "editor": {
+        "files_panel": {
+            "say": {
+                "new": "New {kind}",
+                "rename": "Rename",
+                "showIn": "Show in {app}",
+                "copyPath": "Copy path",
+                "regenerate": "Regenerate",
+                "checkArt": "Check art",
+                "delete": "Delete...",
+                "anotherArtActionIsStillRunning": "Another art action is still running.",
+                "inputNoLongerExists": "Input '{front}' no longer exists: restore it, or run {command} again with the new path."
+            }
+        }
+    }
+}

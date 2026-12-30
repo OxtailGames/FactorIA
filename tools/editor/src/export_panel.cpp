@@ -1,429 +1,462 @@
-// The Export window (File > Export Game..., Export Game in the menu bar): the output folder, one button per platform with what an
-// export there would do or why it cannot run, and the last export's report (output folder, warnings, next steps).
-// The logic is export_job.h (fa::plan_export, fa::export_project on a worker thread); this file only draws it.
+#include "export_panel.h"
+
+#include "editor_strings.h"
+
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
-#include <filesystem>
+#include <format>
 
-#include "editor_internal.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/feedback.h"
+#include "fa/toolui/widgets/fields.h"
+#include "fa/toolui/widgets/layout.h"
+#include "fa/toolui/widgets/menus.h"
+#include "panel_parts.h"
+#include "platform_settings.h"
+#include "settings_platform_page.h"
 
 namespace fa::editor {
 
+using toolui::literal_text;
+using toolui::operator""_k;
+using toolui::Text;
+
 namespace {
 
-const ImVec4& kReady = kStatusReady;
-const ImVec4& kFailed = kStatusFailed;
-const ImVec4& kWarn = kStatusWarn;
+constexpr float kOutputHeight = 160.0f;  // of the build's output, logical units
 
 const char* label_of(const std::string& platform) {
     const ExportTarget* t = find_export_target(platform);
     return t ? t->label : platform.c_str();
 }
 
-std::string show_folder_label() { return std::string("Show in ") + file_manager_name(); }
+Text said(toolui::Ui& ui, toolui::TextKey key, const std::string& after) {
+    return literal_text(std::string(ui.strings().resolve(key)) + after);
+}
 
-std::string seconds_text(double s) {
-    char buf[32];
-    if (s < 1.0)
-        std::snprintf(buf, sizeof buf, "%.0f ms", s * 1000.0);
-    else if (s < 60.0)
-        std::snprintf(buf, sizeof buf, "%.1f s", s);
-    else
-        std::snprintf(buf, sizeof buf, "%dm %02ds", int(s / 60.0), int(std::fmod(s, 60.0)));
-    return buf;
+std::string id_of(toolui::Ui& ui, toolui::NodeIndex node) {
+    return node == toolui::kNoNode ? std::string() : std::string(ui.node(node).id);
 }
 
 }  // namespace
 
-void Editor::open_export_window() {
-    showExport_ = true;
-    exportFocus_ = true;
-    exportChecked_ = -100;  // check every platform again now: a player may have been built meanwhile
-    forget_script_check();  // and the scripts: they may have been edited outside the editor
+std::string export_time_text(double s) {
+    if (s < 1.0) return std::format("{:.0f} ms", s * 1000.0);
+    if (s < 60.0) return std::format("{:.1f} s", s);
+    return std::format("{}m {:02}s", int(s / 60.0), int(std::fmod(s, 60.0)));
 }
 
-void Editor::reset_export_state() {
-    exportJob_.wait();
-    (void)exportJob_.take_result();
-    exportSettings_ = ExportSettings{};
-    exportStatus_.clear();
-    exportSaved_ = {};
-    exportSavedError_.clear();
-    exportLast_.reset();
-    exportChecked_ = -100;
-    forget_script_check();  // another project, or the same one reloaded
-    showExport_ = false;
-}
-
-void Editor::refresh_export_status() {
-    exportStatus_.clear();
-    for (const ExportTarget& t : export_targets())
-        exportStatus_.push_back(check_export(export_options(projectDir_, t.platform, exportSettings_)));
-    // What factoria.json says (the Android row's format), read like the export reads it.
-    if (auto saved = load_export_settings(projectDir_); saved.ok()) {
-        exportSaved_ = std::move(*saved);
-        exportSavedError_.clear();
-    } else {
-        exportSaved_ = ProjectExportSettings{};
-        exportSavedError_ = saved.error().message + " " + saved.error().hint;
+std::string export_problem_row(const std::string& text) {
+    // "factoria.json#/export/android/signing/alias: ..." or "export.android.format".
+    std::string pointer;
+    auto part = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' || c == '-'; };
+    auto take = [&](std::size_t at, char separator) {
+        std::string out;
+        while (at < text.size() &&
+               (part(text[at]) || (text[at] == separator && at + 1 < text.size() && part(text[at + 1]))))
+            out += text[at] == separator ? '/' : text[at], ++at;
+        return out;
+    };
+    if (const std::size_t at = text.find("factoria.json#/"); at != std::string::npos)
+        pointer = "/" + take(at + 15, '/');
+    else if (const std::size_t dot = text.find("export."); dot != std::string::npos)
+        pointer = "/export/" + take(dot + 7, '.');
+    if (pointer.ends_with("/signing")) pointer += "/keystore";  // the first thing to give
+    // The longest prefix that has a row: "/export/android/permissions/x" goes to the permissions.
+    while (pointer.size() > 1) {
+        if (const std::string_view row = settings_row_of(pointer); !row.empty()) return std::string(row);
+        pointer.resize(pointer.rfind('/'));
     }
-    exportChecked_ = time_;
+    return {};
 }
 
-void Editor::poll_export() {
-    std::optional<ExportOutcome> done = exportJob_.take_result();
-    if (!done) return;
-    notify(export_summary(*done), done->ok ? (done->report.warnings.empty() ? 0 : 1) : 2);
-    exportLast_ = std::move(done);
-    exportChecked_ = -100;  // the output folder exists now
-    forget_script_check();
-    exportScroll_ = true;
+bool ExportPanel::press(toolui::Ui& ui, std::string name, std::string_view key, const Text& label, bool enabled,
+                        const Text& reason, const Text& tip) {
+    toolui::ButtonProps props;
+    props.name = label;
+    props.enabled = enabled;
+    props.reason = reason;
+    props.tooltip = tip;
+    const toolui::ToggleResult button = toolui::button(ui, key, props);
+    mark(std::move(name), id_of(ui, button.node));
+    return button.clicked;
 }
 
-void Editor::draw_export_window() {
-    if (!showExport_ || !engine_) return;
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowSize(fit_work_area(ImVec2(900, 720)), ImGuiCond_FirstUseEver);  // a small screen scrolls it
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
-                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (exportFocus_) {
-        ImGui::SetNextWindowFocus();
-        exportFocus_ = false;
-    }
-    const bool open = ImGui::Begin("Export game###Export", &showExport_, ImGuiWindowFlags_NoDocking);
-    if (!open) {
-        ImGui::End();
+void ExportPanel::declare(toolui::Ui& ui, const ExportViewState& view) {
+    nodes_.clear();
+    toolui::Layout body = panel_filling();
+    body.padding(toolui::Space::X8);
+    body.gap = toolui::Space::X6;
+    ui.scroll("body", body);
+    if (!view.hasProject) {
+        panel_note(ui, "noProject", "editor.exportPanel.noProject"_k);
+        ui.close();
         return;
     }
-    // A few file checks per platform, repeated while the window is open (a player built meanwhile shows up). The scripts are
-    // not read each time: the playable row walks the shipped files and stats them (it reads them only when the key changes),
-    // and the check of their fa.call names is reused for ten seconds at most, and dropped at once by a save or a change the editor made to the project files (project_files_changed), by opening
-    // this window, a project reload and an export (forget_script_check); factoria.json changing drops it too.
-    if (files_due(exportChecked_, exportSeen_, 2.0)) refresh_export_status();
-    const bool busy = exportJob_.running();
-    ImGui::PushTextWrapPos(0);
-
-    ImGui::TextDisabled("Packages \"%s\" with the same export as `factoria export` and the project.export command. "
-                        "It reads the project's files on disk.",
-                        projectName_.c_str());
-    if (ImGui::Button("Platform settings...")) open_platform_settings(SettingsTab::General);
-    at_track("export:settings");
-    ImGui::SetItemTooltip("The game icon and what each platform needs: Android version and signing key, macOS "
-                          "category, iOS team... (File > Platform Settings...)");
-    if (platformSettings_.loaded() && platformSettings_.dirty()) {
-        ImGui::SameLine();
-        ImGui::TextColored(kWarn, "Platform settings have unsaved changes: an export uses the saved ones.");
+    panel_note(ui, "intro", Text("editor.exportPanel.intro"_k, Json{{"project", view.projectName}}));
+    ui.row("top", panel_wrapping_row());
+    if (press(ui, "exp:settings", "settings", "editor.exportPanel.platformSettings"_k, true, {},
+              "editor.exportPanel.platformSettingsTip"_k))
+        act(ExportAct::PlatformSettings);
+    ui.close();
+    if (view.settingsUnsaved)
+        panel_note(ui, "unsavedSettings", "editor.exportPanel.unsavedSettings"_k, false, true, false);
+    if (view.sceneUnsaved) {
+        panel_note(ui, "unsavedScene", "editor.exportPanel.unsavedScene"_k, false, true, false);
+        ui.row("save", panel_wrapping_row());
+        if (press(ui, "exp:save-scene", "scene", "editor.exportPanel.saveScene"_k, view.canSaveScene,
+                  "editor.exportPanel.saveSceneReason"_k))
+            act(ExportAct::SaveScene);
+        ui.close();
     }
-    if (has_unsaved_scene()) {  // the scene, its cells, or terrain data not written yet (the same check as the quit dialog)
-        ImGui::TextColored(kWarn, "The scene has unsaved changes: the export packages the version on disk.");
-        ImGui::SameLine();
-        ImGui::BeginDisabled(play_ != PlayState::Edit);
-        if (ImGui::SmallButton("Save scene")) save_scene_now();
-        ImGui::EndDisabled();
-    }
-    ImGui::Spacing();
+    declare_folder(ui, view);
+    toolui::separator(ui, "split");
+    for (std::size_t i = 0; i < export_targets().size(); ++i) declare_platform(ui, view, i);
+    declare_report(ui, view);
+    ui.close();
+}
 
-    // ---- output folder
-    const std::string parent = export_parent_dir(projectDir_, exportSettings_);
-    std::error_code ec;
-    const bool parentExists = std::filesystem::is_directory(utf8_path(parent), ec);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Output folder");
-    ImGui::SameLine();
-    const std::string showLabel = show_folder_label();
-    const ImGuiStyle& style = ImGui::GetStyle();
-    const float buttonsW = ImGui::CalcTextSize("Choose...").x + ImGui::CalcTextSize("Default").x +
-                           ImGui::CalcTextSize(showLabel.c_str()).x + style.FramePadding.x * 6 +
-                           style.ItemSpacing.x * 3;
-    ImGui::SetNextItemWidth(std::max(160.0f, ImGui::GetContentRegionAvail().x - buttonsW));
-    if (ImGui::InputTextWithHint("##exportout", parent.c_str(), &exportSettings_.outDir)) exportChecked_ = -100;
-    ImGui::SetItemTooltip("Parent folder of the exports (relative paths are relative to the project). Empty: %s",
-                          parent.c_str());
-    ImGui::SameLine();
-    if (ImGui::Button("Choose...")) {
-        const std::string picked = pick_folder("Export the game into", parentExists ? parent : projectDir_);
-        if (!picked.empty()) {
-            exportSettings_.outDir = picked;
-            exportChecked_ = -100;
+void ExportPanel::declare_folder(toolui::Ui& ui, const ExportViewState& view) {
+    ExportModel& model = *view.model;
+    toolui::heading(ui, "folder", {.text = "editor.exportPanel.folder"_k});
+    toolui::TextFieldProps field;
+    field.name = "editor.exportPanel.folder"_k;
+    field.value = model.settings.outDir;
+    field.placeholder = literal_text(view.parent);
+    field.tooltip = Text("editor.exportPanel.folderTip"_k, Json{{"path", view.parent}});
+    const toolui::TextFieldResult out = toolui::text_field(ui, "outdir", field);
+    mark("exp:outdir", id_of(ui, out.node));
+    if (out.changed) {
+        model.settings.outDir = out.value;
+        model.invalidate();
+    }
+    ui.row("folderButtons", panel_wrapping_row());
+    if (press(ui, "exp:choose-dir", "choose", "editor.exportPanel.choose"_k)) act(ExportAct::ChooseFolder);
+    if (press(ui, "exp:default-dir", "default", "editor.exportPanel.default"_k, !model.settings.outDir.empty(),
+              "editor.exportPanel.defaultReason"_k, "editor.exportPanel.defaultTip"_k)) {
+        model.settings.outDir.clear();
+        model.invalidate();
+    }
+    if (press(ui, "exp:show-dir", "show", Text("editor.exportPanel.showIn"_k, Json{{"manager", view.fileManager}}),
+              model.found.folderExists, "editor.exportPanel.showInReason"_k))
+        act(ExportAct::ShowFolder);
+    ui.close();
+    toolui::LabelProps note;
+    note.text = "editor.exportPanel.replaces"_k;
+    note.tooltip = "editor.exportPanel.replacesTip"_k;
+    note.wrap = note.dim = true;
+    toolui::label(ui, "replaces", note);
+    toolui::CheckboxProps release;
+    release.name = "editor.exportPanel.release"_k;
+    release.value = model.settings.release ? toolui::CheckState::On : toolui::CheckState::Off;
+    release.tooltip = "editor.exportPanel.releaseTip"_k;
+    release.enabled = !model.job.running();
+    release.reason = "editor.exportPanel.running"_k;
+    const toolui::CheckResult box = toolui::checkbox(ui, "release", release);
+    mark("exp:release", id_of(ui, box.node));
+    if (box.changed) {
+        model.settings.release = box.checked;
+        model.invalidate();
+    }
+}
+
+void ExportPanel::declare_platform(toolui::Ui& ui, const ExportViewState& view, std::size_t index) {
+    ExportModel& model = *view.model;
+    const ExportTarget& t = export_targets()[index];
+    const std::string platform = t.platform;
+    const ExportStatus* status = model.row(platform);
+    const bool busy = model.job.running();
+    const bool android = platform == "android", windows = platform == "windows";
+
+    toolui::Layout block;
+    block.gap = toolui::Space::X4;
+    block.shrink = 0.0f;
+    ui.column(platform, block);
+    ui.row("head", panel_wrapping_row());
+    toolui::heading(ui, "name", {.text = literal_text(t.label)});
+    toolui::BadgeProps badge;
+    badge.text = !status         ? Text("editor.exportPanel.checking"_k)
+                 : status->ready ? Text("editor.exportPanel.ready"_k)
+                                 : Text("editor.exportPanel.unavailable"_k);
+    badge.tone = !status ? toolui::Tone::Neutral : status->ready ? toolui::Tone::Success : toolui::Tone::Error;
+    toolui::badge(ui, "state", badge);
+    ui.close();
+    ui.row("go", panel_wrapping_row());
+    if (press(ui, "exp:" + platform, "export", Text("editor.exportPanel.export"_k, Json{{"platform", t.label}}),
+              !busy && status && status->ready,
+              busy      ? Text("editor.exportPanel.running"_k)
+              : !status ? Text("editor.exportPanel.checking"_k)
+                        : Text("editor.exportPanel.unavailableReason"_k)))
+        act(ExportAct::Export, platform);
+    ui.close();
+
+    const std::string format = android   ? model.found.saved.android.format
+                               : windows ? model.found.saved.windows.format
+                                         : std::string();
+    auto problem = [&](std::string_view key, const std::string& row) {
+        if (row.empty()) return;
+        ui.row(key, panel_wrapping_row());
+        if (press(ui, "exp:problem:" + platform + ":" + row, "open", "editor.exportPanel.openSetting"_k, true, {},
+                  literal_text(row)))
+            act(ExportAct::Setting, row);
+        ui.close();
+    };
+    if (status && status->ready) {
+        toolui::LabelProps note;
+        note.text = export_target_note(t, format);
+        note.wrap = true;
+        std::string where = status->plan.outputDir;
+        if (!status->plan.artifact.empty()) where += "\n" + status->plan.artifact;
+        if (!status->plan.player.empty()) where += "\n" + status->plan.player;
+        note.tooltip = literal_text(where);
+        toolui::label(ui, "note", note);
+        if (status->plan.mode == "prebuilt")
+            panel_note(ui, "mode",
+                       android ? Text("editor.exportPanel.mode.prebuiltAndroid"_k)
+                               : Text("editor.exportPanel.mode.prebuilt"_k));
+        else if (status->plan.mode == "source")
+            panel_note(ui, "mode", "editor.exportPanel.mode.source"_k);
+        std::string row;
+        for (std::size_t i = 0; i < status->plan.warnings.size(); ++i) {
+            const std::string& warning = status->plan.warnings[i];
+            panel_note(ui, "warning" + std::to_string(i), literal_text(warning), false, true, false);
+            if (row.empty()) row = export_problem_row(warning);
+        }
+        problem("fix", row);
+    } else if (status) {
+        panel_note(ui, "why", said(ui, "editor.exportPanel.notHere"_k, export_error_text(status->error)), true);
+        if (!status->hint.empty()) panel_note(ui, "hint", said(ui, "editor.exportPanel.howToFix"_k, status->hint));
+        problem("fix", export_problem_row(status->error + " " + status->hint));
+    }
+
+    if (status && view.setupActions) {
+        const std::vector<SetupAction> actions = view.setupActions(platform, *status);
+        for (const SetupAction& action : actions) {
+            if (!action.why.empty()) panel_note(ui, "setupWhy:" + action.key, literal_text(action.why));
+            ui.row("setup:" + action.key, panel_wrapping_row());
+            if (press(ui, "exp:setup:" + platform + ":" + action.key, "run", action.label, !view.setupBusy && !busy,
+                      "editor.exportPanel.setupBusy"_k, action.tooltip)) {
+                setup_ = action;
+                act(ExportAct::Setup);
+            }
+            ui.close();
         }
     }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(exportSettings_.outDir.empty());
-    if (ImGui::Button("Default")) {
-        exportSettings_.outDir.clear();
-        exportChecked_ = -100;
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Back to <project>/build/export");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!parentExists);
-    if (ImGui::Button(showLabel.c_str()))
-        if (std::string why = open_in_file_manager(parent); !why.empty()) notify(why, 1);
-    ImGui::EndDisabled();
-    if (!parentExists) ImGui::SetItemTooltip("The first export creates it");
-    ImGui::TextDisabled(
-        "Each export replaces the folder <output folder>/<game>-<platform> it writes, and nothing else.");
-    ImGui::SetItemTooltip(
-        "Only a folder an earlier export wrote (it holds %s) or an empty one is replaced: if a folder of "
-        "that name with other files is there, the rows say so and nothing is deleted.",
-        kExportMarkerFile);
-    ImGui::Checkbox("Release", &exportSettings_.release);
-    ImGui::SetItemTooltip(
-        "Android: builds a release APK or AAB, signed with the keystore of Platform settings > Android (without one "
-        "the export fails with a "
-        "message that says how to create a keystore). Windows, macOS and Linux: the whole game goes into one file, "
-        "game.pak, next to the executable (no game folder, no loose scripts: they are compiled to bytecode unless "
-        "export.scriptBytecode is false in factoria.json). iOS: only the build commands of the build script change.");
-    ImGui::Separator();
 
-    // ---- one row per platform
-    const auto& targets = export_targets();
-    if (ImGui::BeginTable("##exporttargets", 2,
-                          ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_PadOuterX)) {
-        ImGui::TableSetupColumn("platform", ImGuiTableColumnFlags_WidthFixed,
-                                ImGui::CalcTextSize("Export Android").x + 24);
-        ImGui::TableSetupColumn("status", ImGuiTableColumnFlags_WidthStretch);
-        for (size_t i = 0; i < targets.size(); ++i) {
-            const ExportTarget& t = targets[i];
-            const ExportStatus* st = i < exportStatus_.size() ? &exportStatus_[i] : nullptr;
-            ImGui::PushID(t.platform);
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::BeginDisabled(busy || !st || !st->ready);
-            if (ImGui::Button((std::string("Export ") + t.label).c_str(), ImVec2(-FLT_MIN, 0)) && st && st->ready &&
-                exportJob_.start(export_options(projectDir_, t.platform, exportSettings_))) {
-                exportLast_.reset();
-                exportScroll_ = true;
-                FA_INFO("editor", "exporting for {} into {}", t.platform, st->plan.outputDir);
-            }
-            ImGui::EndDisabled();
-            at_track(std::string("export:") + t.platform);
-            ImGui::TableSetColumnIndex(1);
-            const bool android = std::string(t.platform) == "android";
-            const bool windows = std::string(t.platform) == "windows";
-            const std::string format = android   ? exportSaved_.android.format
-                                       : windows ? exportSaved_.windows.format
-                                                 : std::string();
-            if (!st) {
-                ImGui::TextDisabled("Checking...");
-            } else if (st->ready) {
-                ImGui::TextColored(kReady, "Ready");
-                std::string where = "Writes " + st->plan.outputDir;
-                if (!st->plan.artifact.empty()) where += "\nBuilds " + st->plan.artifact;
-                if (!st->plan.player.empty()) where += "\nPlayer: " + st->plan.player;
-                ImGui::SetItemTooltip("%s", where.c_str());
-                ImGui::SameLine();
-                ImGui::TextUnformatted(export_target_note(t, format).c_str());
-                if (st->plan.mode == "prebuilt")
-                    ImGui::TextDisabled(
-                        "Mode prebuilt: the ready-made player of the FactorIA download (no engine source%s).",
-                        std::string(t.platform) == "android" ? ", NDK or CMake" : "");
-                else if (st->plan.mode == "source")
-                    ImGui::TextDisabled("Mode source: the build compiles the engine from the FactorIA checkout.");
-                for (const std::string& w : st->plan.warnings) ImGui::TextColored(kWarn, "%s", w.c_str());
-            } else {
-                ImGui::TextColored(kFailed, "Not available here: %s", export_error_text(st->error).c_str());
-                if (!st->hint.empty()) ImGui::TextDisabled("How to fix it: %s", st->hint.c_str());
-            }
-            if (st)
-                draw_setup_buttons(t.platform, "export");  // what setup can install to fix the row (or the iOS tools)
-            if (windows) {  // folder or also an MSIX: the project's export.windows.format, saved when changed here
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted("Format");
-                ImGui::SameLine();
-                ImGui::BeginDisabled(busy || !exportSavedError_.empty());
-                const SettingsChoice* cur = find_choice(windows_formats(), exportSaved_.windows.format);
-                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 17.0f);
-                if (ImGui::BeginCombo("##windowsformat", cur ? cur->label : exportSaved_.windows.format.c_str())) {
-                    for (const SettingsChoice& c : windows_formats()) {
-                        if (ImGui::Selectable(c.label, exportSaved_.windows.format == c.value))
-                            set_windows_format(c.value);
-                        ImGui::SetItemTooltip("%s", c.note);
-                    }
-                    ImGui::EndCombo();
-                }
-                ImGui::EndDisabled();
-                at_track("export:windows-format");
-                ImGui::SetItemTooltip("What the Windows export produces: the folder, or also an MSIX for the Microsoft "
-                                      "Store. This is the project's "
-                                      "export.windows.format: changing it saves it in factoria.json (the same setting "
-                                      "as Platform settings > Windows).");
-                if (!exportSavedError_.empty())
-                    ImGui::TextColored(kFailed, "factoria.json: %s", export_error_text(exportSavedError_).c_str());
-            }
-            if (android) {  // what the Android export produces: the project's export.android.format, saved when changed here
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted("Format");
-                ImGui::SameLine();
-                ImGui::BeginDisabled(busy || !exportSavedError_.empty());
-                const SettingsChoice* cur = find_choice(android_formats(), exportSaved_.android.format);
-                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
-                if (ImGui::BeginCombo("##androidformat", cur ? cur->label : exportSaved_.android.format.c_str())) {
-                    for (const SettingsChoice& c : android_formats()) {
-                        if (ImGui::Selectable(c.label, exportSaved_.android.format == c.value))
-                            set_android_format(c.value);
-                        ImGui::SetItemTooltip("%s", c.note);
-                    }
-                    ImGui::EndCombo();
-                }
-                ImGui::EndDisabled();
-                at_track("export:android-format");
-                ImGui::SetItemTooltip("What the Android export produces: an APK, an AAB for Google Play, or only the "
-                                      "Gradle project. This is the project's "
-                                      "export.android.format: changing it saves it in factoria.json (the same setting "
-                                      "as Platform settings > Android).");
-                if (!exportSavedError_.empty())
-                    ImGui::TextColored(kFailed, "factoria.json: %s", export_error_text(exportSavedError_).c_str());
-            }
-            const std::optional<SettingsTab> settingsTab = settings_tab_for_platform(t.platform);  // the web has none
-            if (settingsTab) {
-                if (ImGui::SmallButton("Settings...")) open_platform_settings(*settingsTab);
-                at_track(std::string("export:settings:") + t.platform);
-                ImGui::SetItemTooltip("Platform settings for %s: icon and what this export needs.", t.label);
-            }
-            if (std::string(t.platform) == "web") {
-                ImGui::BeginDisabled(busy);
-                if (ImGui::Checkbox("One HTML file", &exportSettings_.webSingleFile)) exportChecked_ = -100;
-                ImGui::EndDisabled();
-                at_track("export:web-single-file");
-                ImGui::SetItemTooltip("Write ONE page, <name>.html, with the player, the wasm and the game inlined: it "
-                                      "opens from a double click and runs offline, "
-                                      "with no server and no zip. Refused over 64 MB, or when the web player needs "
-                                      "threads (a file cannot have the headers they need).");
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Play on phone...")) open_phone_window();
-                at_track("export:play-phone");
-                ImGui::SetItemTooltip("Try the web build on a phone on the same Wi-Fi: a QR code of its address (File "
-                                      "> Play on Phone...).");
-            }
-            if (export_needs_player(t.platform)) {
-                ImGui::SameLine();
-                const auto it = exportSettings_.players.find(t.platform);
-                const bool win = std::string(t.platform) == "windows";
-                if (ImGui::SmallButton("Choose player...")) {
-                    const std::string picked =
-                        pick_file(std::string("factoria_player built for ") + t.label, home_dir(), "factoria_player",
-                                  win ? std::vector<std::string>{"exe"} : std::vector<std::string>{});
-                    if (!picked.empty()) {
-                        exportSettings_.players[t.platform] = picked;
-                        exportChecked_ = -100;
-                    }
-                }
-                ImGui::SetItemTooltip(
-                    "The factoria_player%s built for %s that this export copies, e.g. the one next to factoria%s "
-                    "in the FactorIA download for %s.",
-                    win ? ".exe" : "", t.label, win ? ".exe" : "", t.label);
-                if (it != exportSettings_.players.end()) {
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("Clear player")) {
-                        exportSettings_.players.erase(it);
-                        exportChecked_ = -100;
-                    }
-                }
-            }
-            ImGui::PopID();
+    if (android || windows) {  // saved in factoria.json when changed here
+        const std::vector<SettingsChoice>& choices = android ? android_formats() : windows_formats();
+        std::vector<toolui::DropOption> options;
+        options.reserve(choices.size());
+        for (const SettingsChoice& c : choices) {
+            toolui::DropOption option{.key = c.value, .name = c.label};
+            option.tooltip = c.note;
+            options.push_back(std::move(option));
         }
-        ImGui::EndTable();
+        toolui::DropDownProps props;
+        props.name = "editor.exportPanel.format"_k;
+        props.options = options;
+        props.value = format;
+        props.tooltip =
+            android ? Text("editor.exportPanel.formatAndroid"_k) : Text("editor.exportPanel.formatWindows"_k);
+        props.enabled = !busy && !model.found.rows.empty() && model.found.savedError.empty();
+        props.reason = busy                             ? Text("editor.exportPanel.running"_k)
+                       : model.found.savedError.empty() ? Text("editor.exportPanel.checking"_k)
+                                                        : literal_text(export_error_text(model.found.savedError));
+        const toolui::DropDownResult chosen = toolui::drop_down(ui, "format", props);
+        mark(android ? "exp:android-format" : "exp:windows-format", id_of(ui, chosen.node));
+        if (chosen.changed && chosen.value != format) act(ExportAct::Format, platform + ":" + chosen.value);
+        if (!model.found.savedError.empty())
+            panel_note(ui, "saved",
+                       said(ui, "editor.exportPanel.savedError"_k, export_error_text(model.found.savedError)), true);
     }
-    ImGui::Separator();
 
-    // ---- the last export (scrolled into view when an export starts or ends)
-    if (exportScroll_) {
-        ImGui::SetScrollHereY(0.0f);
-        exportScroll_ = false;
+    ui.row("more", panel_wrapping_row());
+    if (settings_tab_for_platform(platform))
+        if (press(ui, "exp:settings:" + platform, "settings", "editor.exportPanel.settings"_k, true, {},
+                  Text("editor.exportPanel.settingsTip"_k, Json{{"platform", t.label}})))
+            act(ExportAct::Settings, platform);
+    if (platform == "web") {
+        toolui::CheckboxProps single;
+        single.name = "editor.exportPanel.singleFile"_k;
+        single.value = model.settings.webSingleFile ? toolui::CheckState::On : toolui::CheckState::Off;
+        single.tooltip = "editor.exportPanel.singleFileTip"_k;
+        single.enabled = !busy;
+        single.reason = "editor.exportPanel.running"_k;
+        const toolui::CheckResult box = toolui::checkbox(ui, "single", single);
+        mark("exp:web-single-file", id_of(ui, box.node));
+        if (box.changed) {
+            model.settings.webSingleFile = box.checked;
+            model.invalidate();
+        }
+        if (press(ui, "exp:play-phone", "phone", "editor.exportPanel.playPhone"_k, true, {},
+                  "editor.exportPanel.playPhoneTip"_k))
+            act(ExportAct::PlayOnPhone);
     }
-    if (busy) {
-        const int dots = int(std::fmod(time_ * 3.0, 4.0));
-        if (exportJob_.cancelling()) {
-            ImGui::Text("Cancelling the %s export%.*s", label_of(exportJob_.platform()), dots, "...");
-        } else {
-            const std::string line =
-                exportJob_.progress_line();  // the Gradle build of an Android APK reports its lines
-            ImGui::TextWrapped("Exporting for %s%.*s%s%s", label_of(exportJob_.platform()), dots, "...",
-                               line.empty() ? "" : "  ", line.c_str());
-        }
-        ImGui::BeginDisabled(exportJob_.cancelling());
-        if (ImGui::Button("Cancel")) exportJob_.cancel();
-        ImGui::EndDisabled();
-        at_track("export:cancel");
-        ImGui::SetItemTooltip("Stops the export; an Android build (Gradle) is stopped too.");
-        const std::vector<std::string> lines = exportJob_.recent_lines();
-        if (!lines.empty() && ImGui::TreeNodeEx("Build output", ImGuiTreeNodeFlags_DefaultOpen)) {
-            const float h = ImGui::GetTextLineHeightWithSpacing() * 10.0f;
-            if (ImGui::BeginChild("##exportlog", ImVec2(0, h), ImGuiChildFlags_Borders)) {
-                const bool atBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4.0f;
-                for (const std::string& l : lines) ImGui::TextUnformatted(l.c_str());
-                if (atBottom) ImGui::SetScrollHereY(1.0f);
+    if (export_needs_player(platform)) {
+        if (press(ui, "exp:choose-player:" + platform, "choose", "editor.exportPanel.choosePlayer"_k, !busy,
+                  "editor.exportPanel.running"_k,
+                  Text("editor.exportPanel.choosePlayerTip"_k, Json{{"platform", t.label}})))
+            act(ExportAct::ChoosePlayer, platform);
+        if (model.settings.players.contains(platform))
+            if (press(ui, "exp:clear-player:" + platform, "clear", "editor.exportPanel.clearPlayer"_k, !busy,
+                      "editor.exportPanel.running"_k)) {
+                model.settings.players.erase(platform);
+                model.invalidate();
             }
-            ImGui::EndChild();
-            ImGui::TreePop();
+    }
+    ui.close();
+    toolui::separator(ui, "end");
+    ui.close();
+}
+
+void ExportPanel::declare_report(toolui::Ui& ui, const ExportViewState& view) {
+    ExportModel& model = *view.model;
+    toolui::Layout block;
+    block.gap = toolui::Space::X4;
+    block.shrink = 0.0f;
+    reportId_ = id_of(ui, ui.column("report", block));
+    outputId_.clear();
+    ExportJob& job = model.job;
+    if (job.running()) {
+        ui.row("running", panel_wrapping_row());
+        const Text what = Text(job.cancelling() ? "editor.exportPanel.cancelling"_k : "editor.exportPanel.exporting"_k,
+                               Json{{"platform", label_of(job.platform())}});
+        toolui::busy(ui, "spin", {.name = what, .showName = true});
+        ui.close();
+        ui.row("cancelRow", panel_wrapping_row());
+        if (press(ui, "exp:cancel", "cancel", "editor.exportPanel.cancel"_k, !job.cancelling(),
+                  "editor.exportPanel.cancelReason"_k, "editor.exportPanel.cancelTip"_k))
+            job.cancel();
+        ui.close();
+        if (const std::string line = job.progress_line(); !line.empty()) panel_note(ui, "progress", literal_text(line));
+        const std::vector<std::string> lines = job.recent_lines();
+        if (!lines.empty()) {
+            toolui::section(ui, "output", {.name = "editor.exportPanel.output"_k}, [&] {
+                toolui::Layout area;
+                area.height = kOutputHeight;
+                area.shrink = 0.0f;
+                outputId_ = id_of(ui, ui.scroll("lines", area, "editor.exportPanel.output"_k));
+                std::string all;
+                for (const std::string& l : lines) all += l + '\n';
+                all.pop_back();
+                toolui::LabelProps text;
+                text.text = literal_text(std::move(all));
+                text.wrap = text.selectable = true;
+                text.font = toolui::FontStep::Small;
+                text.layout.shrink = 0.0f;
+                toolui::label(ui, "text", text);
+                ui.close();
+                outputMoved_ = lines.size() != outputLines_ || lines.back() != outputLast_;
+                outputLines_ = lines.size();
+                outputLast_ = lines.back();
+            });
         }
-    } else if (!exportLast_) {
-        ImGui::TextDisabled("Press a platform's button. Its report (output folder, warnings, next steps) shows here.");
+    } else if (!model.last) {
+        panel_note(ui, "none", "editor.exportPanel.none"_k);
+    } else if (model.last->ok) {
+        declare_success(ui, view, *model.last);
+    } else if (model.last->cancelled) {
+        panel_note(ui, "cancelled",
+                   Text("editor.exportPanel.cancelled"_k, Json{{"platform", label_of(model.last->platform)},
+                                                               {"time", export_time_text(model.last->seconds)}}),
+                   false, true, false);
+        panel_note(ui, "again", "editor.exportPanel.cancelledAgain"_k);
     } else {
-        const ExportOutcome& o = *exportLast_;
-        if (o.ok) {
-            const ExportReport& r = o.report;
-            ImGui::TextColored(kReady, "Exported for %s in %s", label_of(o.platform), seconds_text(o.seconds).c_str());
-            if (!r.artifact.empty()) {  // the APK / AAB that was built
-                const std::string label = export_format_label(r.format);
-                ImGui::Text("%s: %s", label.empty() ? "Built" : label.c_str(), r.artifact.c_str());
-                if (ImGui::Button((showLabel + "##artifact").c_str()))
-                    if (std::string why = reveal_in_file_manager(r.artifact); !why.empty()) notify(why, 1);
-                at_track("export:reveal-artifact");
-                ImGui::SameLine();
-                if (ImGui::Button("Copy file path")) ImGui::SetClipboardText(r.artifact.c_str());
-                at_track("export:copy-artifact");
-                ImGui::Spacing();
-            }
-            ImGui::Text("Output folder: %s", r.outputDir.c_str());
-            if (ImGui::Button(showLabel.c_str()))
-                if (std::string why = open_in_file_manager(r.outputDir); !why.empty()) notify(why, 1);
-            at_track("export:reveal");
-            ImGui::SameLine();
-            if (ImGui::Button("Copy path")) ImGui::SetClipboardText(r.outputDir.c_str());
-            ImGui::SameLine();
-            if (ImGui::Button("Copy report")) ImGui::SetClipboardText(export_report_text(o).c_str());
-            if (!r.format.empty()) ImGui::TextDisabled("Format: %s", export_format_label(r.format).c_str());
-            if (!r.mode.empty()) ImGui::TextDisabled("Mode: %s", r.mode.c_str());
-            ImGui::TextDisabled(
-                "%zu files. %s holds the licenses of the engine inside the game: keep it in what you ship.",
-                r.files.size(), r.notices.c_str());
-            if (const auto geometry = export_geometry_rows(r); !geometry.empty()) {
-                ImGui::Spacing();
-                ImGui::Text("Models (%zu rewritten of %zu)", geometry.size(), r.geometry.size());
-                for (const ExportGeometryRow& g : geometry) {
-                    ImGui::Bullet();  // BulletText does not wrap: a row is longer than the window at 1024 px
-                    ImGui::PushTextWrapPos(0.0f);
-                    ImGui::TextUnformatted(g.text.c_str());
-                    ImGui::PopTextWrapPos();
-                    if (!g.notes.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", g.notes.c_str());
-                }
-            }
-            if (!r.warnings.empty()) {
-                ImGui::Spacing();
-                ImGui::TextColored(kWarn, "Warnings");
-                for (const std::string& w : r.warnings) ImGui::TextColored(kWarn, "- %s", w.c_str());
-            }
-            if (!r.nextSteps.empty()) {
-                ImGui::Spacing();
-                ImGui::TextUnformatted("Next steps");
-                for (size_t i = 0; i < r.nextSteps.size(); ++i) ImGui::Text("%zu. %s", i + 1, r.nextSteps[i].c_str());
-            }
-        } else if (o.cancelled) {
-            ImGui::TextColored(kWarn, "Export for %s cancelled after %s.", label_of(o.platform),
-                               seconds_text(o.seconds).c_str());
-            ImGui::TextDisabled("The export was stopped before it finished: press the platform's button to try again.");
-        } else {
-            ImGui::TextColored(kFailed, "Export for %s failed: %s", label_of(o.platform),
-                               export_error_text(o.error).c_str());
-            if (!o.hint.empty()) ImGui::Text("How to fix it: %s", o.hint.c_str());
-            if (ImGui::Button("Copy report")) ImGui::SetClipboardText(export_report_text(o).c_str());
+        const ExportOutcome& done = *model.last;
+        const Text failed = Text("editor.exportPanel.failed"_k, Json{{"platform", label_of(done.platform)}});
+        panel_note(ui, "failed", literal_text(ui.strings().resolve(failed) + export_error_text(done.error)), true);
+        if (!done.hint.empty())
+            panel_note(ui, "hint", said(ui, "editor.exportPanel.howToFix"_k, done.hint), false, true, false);
+        const std::string row = export_problem_row(done.error + " " + done.hint);
+        ui.row("after", panel_wrapping_row());
+        if (!row.empty())
+            if (press(ui, "exp:problem:report:" + row, "open", "editor.exportPanel.openSetting"_k, true, {},
+                      literal_text(row)))
+                act(ExportAct::Setting, row);
+        if (press(ui, "exp:copy-report", "copy", "editor.exportPanel.copyReport"_k))
+            act(ExportAct::Copy, export_report_text(done));
+        ui.close();
+    }
+    ui.close();
+}
+
+void ExportPanel::declare_success(toolui::Ui& ui, const ExportViewState& view, const ExportOutcome& done) {
+    const ExportReport& r = done.report;
+    const Text show = Text("editor.exportPanel.showIn"_k, Json{{"manager", view.fileManager}});
+    panel_note(ui, "done",
+               Text("editor.exportPanel.done"_k,
+                    Json{{"platform", label_of(done.platform)}, {"time", export_time_text(done.seconds)}}),
+               false, true, false);
+    auto line = [&](std::string_view key, std::string text) {
+        toolui::LabelProps props;
+        props.text = literal_text(std::move(text));
+        props.wrap = props.selectable = true;
+        toolui::label(ui, key, props);
+    };
+    if (!r.artifact.empty()) {  // the APK / AAB that was built
+        const std::string kind = export_format_label(r.format);
+        const std::string built = kind.empty() ? std::string(ui.strings().resolve("editor.exportPanel.built"_k)) : kind;
+        line("artifact",
+             built + ": " + r.artifact + (done.artifactBytes ? " (" + export_size_text(done.artifactBytes) + ")" : ""));
+        ui.row("artifactButtons", panel_wrapping_row());
+        if (press(ui, "exp:reveal-artifact", "show", show)) act(ExportAct::RevealArtifact);
+        if (press(ui, "exp:copy-artifact", "copy", "editor.exportPanel.copyFile"_k)) act(ExportAct::Copy, r.artifact);
+        ui.close();
+    }
+    line("folder", std::string(ui.strings().resolve("editor.exportPanel.outputFolder"_k)) + r.outputDir);
+    ui.row("folderButtons", panel_wrapping_row());
+    if (press(ui, "exp:reveal", "show", show)) act(ExportAct::OpenOutput);
+    if (press(ui, "exp:copy-path", "path", "editor.exportPanel.copyPath"_k)) act(ExportAct::Copy, r.outputDir);
+    if (press(ui, "exp:copy-report", "report", "editor.exportPanel.copyReport"_k))
+        act(ExportAct::Copy, export_report_text(done));
+    ui.close();
+    panel_note(ui, "size",
+               Text("editor.exportPanel.size"_k, Json{{"size", export_size_text(done.bytes)},
+                                                      {"files", std::to_string(r.files.size())},
+                                                      {"notices", r.notices}}));
+    if (!r.format.empty())
+        panel_note(ui, "format", said(ui, "editor.exportPanel.formatLine"_k, export_format_label(r.format)));
+    if (!r.mode.empty()) panel_note(ui, "mode", said(ui, "editor.exportPanel.modeLine"_k, r.mode));
+    if (const auto geometry = export_geometry_rows(r); !geometry.empty()) {
+        toolui::heading(
+            ui, "models",
+            {.text = Text("editor.exportPanel.models"_k, Json{{"rewritten", std::to_string(geometry.size())},
+                                                              {"total", std::to_string(r.geometry.size())}})});
+        for (std::size_t i = 0; i < geometry.size(); ++i) {
+            toolui::LabelProps props;
+            props.text = literal_text("- " + ui.strings().resolve(geometry[i].text));
+            props.wrap = true;
+            props.tooltip = geometry[i].notes;
+            toolui::label(ui, "model" + std::to_string(i), props);
         }
     }
-    ImGui::PopTextWrapPos();
-    ImGui::End();
+    if (!r.warnings.empty()) {
+        toolui::heading(ui, "warnings", {.text = "editor.exportPanel.warnings"_k});
+        for (std::size_t i = 0; i < r.warnings.size(); ++i) line("warned" + std::to_string(i), "- " + r.warnings[i]);
+    }
+    if (!r.nextSteps.empty()) {
+        toolui::heading(ui, "next", {.text = "editor.exportPanel.nextSteps"_k});
+        for (std::size_t i = 0; i < r.nextSteps.size(); ++i)
+            line("step" + std::to_string(i), std::to_string(i + 1) + ". " + r.nextSteps[i]);
+    }
+}
+
+void ExportPanel::after_layout(toolui::Ui& ui) {
+    if (!outputId_.empty()) {
+        if (const toolui::Node* area = ui.find(outputId_)) {
+            // It follows the last line, unless the user scrolled up to read.
+            if (outputMoved_ && outputAtEnd_) {
+                ui.set_scroll(outputId_, {0.0f, float(1 << 20)});  // the end: kept inside the content
+                outputMoved_ = false;
+            } else {
+                outputAtEnd_ = area->scroll.y + area->rect.h >= area->contentSize.y - 4.0f;
+            }
+        }
+    }
+    if (showReport_ > 0 && !reportId_.empty()) {
+        ui.scroll_into_view(reportId_);
+        --showReport_;
+    }
 }
 
 }  // namespace fa::editor

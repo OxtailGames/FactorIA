@@ -21,6 +21,7 @@ to one never edits another:
 | `pickers` | colour field and picker, gradient editor ([their page](TOOLUI_PICKERS.md)) |
 | `plot` | plots ([the same page](TOOLUI_PICKERS.md)) |
 | `feedback` | progress, busy, badge, empty state, toast, picture ("Feedback") |
+| `markdown` | the reader of a Markdown document ("A document to read") |
 
 `widgets/common.h` has `WidgetResult` and one `register_<family>_kinds` per family, which `KindTable::standard()` calls.
 
@@ -130,7 +131,8 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
   presses in a dialog; `Toggle` stays on (`on`, the result's `on`), in the accent colour; `Danger` destroys something,
   so the caller asks first or keeps a backup.
   `compactable` with an icon leaves only the icon while `ui.set_button_names(false)`; the name is then its tooltip and
-  stays in the registry. `shortcut` presses it (`parse_shortcut`).
+  stays in the registry. `bare` does the same whatever the setting, for a button whose name has no room. `shortcut`
+  presses it (`parse_shortcut`).
 - **checkbox**: `Off`, `On` or `Mixed`; a press turns a mixed one on. In the registry and in edits its value is `true`,
   `false` or `"mixed"`.
 - **switch** (`toggle_switch`): on or off.
@@ -156,6 +158,12 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
   password field's when the keyboard leaves it. `TextHistory` (`fa/toolui/text_history.h`) is the stack, at most 100
   steps and 64 KiB, for another editor to use.
 - `placeholder` shows while it is empty; `error` is under it, with its border marked, and in the registry as an `alert`.
+  With `errorFloats` it floats under the box and takes no room (a field in a row).
+- `selectBytes` above 0 makes the keyboard, when it comes, select only that many first bytes (a file's name without its
+  extension).
+- `reset` given another number makes the field take `value` again, the caret at its end, even while it is being typed
+  in (a command line that brings back what was typed). With `takesTab` the field keeps Tab for the host, which reads
+  it from `Ui::response` (a completion); Shift+Tab still moves back.
 - `search` adds a magnifier and, when there is text, a button that clears it.
 - `password` shows dots, is neither copied nor cut, and the registry never gives its value (`secret` says so).
 - `maxLength` in code points; 0 is 4,096. What does not fit is cut between whole characters, never inside an emoji.
@@ -199,6 +207,11 @@ and `moved` with `movedTo` the tab to put somewhere else: its index once taken o
 - `doubleClicked` is the tab that was pressed twice (to pin it or give it the whole window, as the host likes).
 - With `detachable`, a tab dragged more than half the row's height out of the row is the host's: `draggedOut` names it
   and `dragSource` is the id to start a `Ui::start_drag` from, in that build.
+- With `menu`, the right button, Shift+F10 or the menu key on a tab is told in `menuAsked`, with `menuTarget`, the
+  id of its node: keep it and give it to `context_menu`. `places` lists the tabs on screen with their key, id and
+  rectangle (that of the last build).
+- With a `tabScope`, the ids are `<tabScope>/tab:<key>` instead of under the strip, so a tab moved to another row of the
+  same scope keeps the keyboard.
 - Only the tabs that fit are declared. The rest are in the menu at the end ("3 more"), and the chosen one is always on
   screen. When more than 50 do not fit, the menu gives way to a search field over them. A tab is never narrower than
   about half the name column: a long name is cut, and hovering shows it.
@@ -218,8 +231,11 @@ and `moved` with `movedTo` the tab to put somewhere else: its index once taken o
   room it is given.
 - **toast**, inside **toasts** (the stack at the bottom right): a message with an optional action. It is dismissed after
   `seconds` (6; 0: never), or by its close button or its action; `dismissed` says so once, and the host takes it off its
-  list. The time stops while the pointer or the keyboard is on it, and while it is hidden. A stack shows four at once;
-  the rest wait their turn without their time running. A dialog covers the stack.
+  list. The time stops while the pointer or the keyboard is on it, and while it is hidden. A toast without an action lets
+  the pointer through to what is under it (but for its close button). `count` over 1 shows how many times in a row it was
+  said, and a new count starts its time again. The host declares the newest first: a stack shows three, and the older
+  ones fold into one "N more" line (`more`: the host opens its log). A folded one with an action waits without its time
+  running; one without keeps counting. A dialog covers the stack.
 - **picture**: the view of a texture, kept in its shape over squares that show its transparency. With no view yet an
   icon stands for it. Its `name` is what is read in its place.
 
@@ -252,24 +268,37 @@ and `moved` with `movedTo` the tab to put somewhere else: its index once taken o
 `fa/toolui/widgets/lists.h`: `list`, `tree`, `table` and `grid` (of pictures, such as files). None copies its rows: it
 shows a **model** and asks only for the rows it declares, those on screen and one to each side. A tree from data
 can declare a `list` of texts; `tree`, `table` and `grid` need a model and are declared from code.
+A data list given its `count` holds only some rows: when others come into sight its host gets the event `range`
+(`{"first", "count"}`, at most 1,000 rows) and answers with those `items` and their `first`. Such a list selects one row
+and has no typing to find one.
 
 - **Models.** `ListModel` gives the count, the key and the text of a row and the row of a key; `VectorModel` is one over
   a vector (call `changed()` after changing it). `TableModel` adds the text of a cell and the order of two rows by a
   column. `TreeModel` gives the children and the parent of a key. Keys are not empty and no two rows share one.
+  `tip()` is the tooltip of a row, given to the whole row: a tooltip on a row's content would take its presses.
 - **Rows** are of one height, or of their own (`mixed_heights()`, then every height is read once for each
   `revision()`). The rows seen stay where they are when the model changes above them. A row is a whole number of pixels
   tall at any scale.
 - **Selection is by key** (`Selection`, kept by the caller or by the view): it stays when the model is filtered, sorted
   or read again. A click selects one; Cmd/Ctrl adds or removes one; Shift takes the range from the anchor; a click on
-  the empty space clears it. `multiple = false` keeps to one.
+  the empty space clears it (not with Cmd/Ctrl or Shift held). `multiple = false` keeps to one. Every row needs a key of its own: an error names one that
+  two rows have, both show and do what the key says (selected as one), and a press or the cursor stays on the row it was
+  put on.
 - **The keyboard**: Up, Down, the page keys, Home and End move (with Shift they select the range), Space adds or removes
   the row, Mod+A selects all, typing goes to the next row whose text starts with what was typed (the case of A to Z does
-  not count), Enter activates (as a double click does; a held key only once), F2 renames in place when `renamable`,
+  not count; `typeToFind = false` turns that off), Enter activates (as a double click does; a held key only once), F2 renames in place when `renamable`,
   Delete (on a Mac also Backspace) asks the host to remove the selected rows. The view changes no model: `activated`,
   `renamed`, `remove` and `context` say what was asked.
-- **A rename** starts from the row's text each time. Enter, leaving the field or scrolling the row out of sight
-  confirms; Escape, or the row leaving the model, gives it up and its edit ends in `cancel`. Rows added, removed or
-  reordered meanwhile keep the renamed one in view.
+- **A rename** starts from the model's `edit_text()` of the row (its text, unless it says otherwise) each time; the owner
+  may ask for one (`rename` in the view's props), and the model says how much of it is selected (`edit_select()`,
+  bytes; 0: all). Enter, leaving the field or scrolling the row out of sight confirms; Escape, or the row leaving the
+  model, gives it up and its edit ends in `cancel`. Rows added, removed or reordered meanwhile keep the renamed one in
+  view.
+- **A name that is not one**: `renameCheck` in the view's props says why (an empty text: it is one). The reason floats
+  under the field while it is typed, Enter keeps the field open, and leaving it gives the rename up.
+- **A list that follows its end** (`followEnd`, a log): it starts at its last row and stays there while rows are
+  added. Scrolled back, the rows seen stay where they are (`ListResult::atEnd` is false); down to the end again, it
+  follows again.
 - **Inside a row** `content` declares what it holds instead of its icon and text, and `tail` small buttons at its right
   end.
 - **A callback may change the model** while the rows are declared (`content`, `tail`, a table's `cell`, a thumbnail): a
@@ -280,6 +309,22 @@ can declare a `list` of texts; `tree`, `table` and `grid` need a model and are d
 - **Cost** follows what is on screen: a still view asks for no frame, and a build declares and asks the same of 1,000
   rows as of 1,000,000. What walks the model is done when it changes (the line of each row of mixed heights, the open
   nodes of a tree, a sort) or on an action (typing to find a row, a range or select all, fitting a column).
+- **What is slow once is made over several builds**, on the main thread, about 1.5 ms of each; `ListResult::settled`
+  is false meanwhile, and the view asks for the builds itself. The result is the same however it is cut.
+  - A **sort** of more than 8,192 rows: the order it had is shown until the new one is whole (the model's order the
+    first time), never a half-sorted list.
+  - A model that **changes meanwhile** does not start it again: what was being made is shown, nearly right, and the next
+    order (or list of a tree) starts from the model as it is then. One that never rests is never `settled`, and still
+    costs no more than a part in each build.
+  - A **tree** of more than 8,192 open nodes (with a filter, of nodes): the rows it had are shown until the new list
+    is whole, less those of nodes that left the model; the first time, its first rows, and more in each build.
+  - **Typing** to find a row looks at 20,000 rows a build, and goes on there if more is typed; a click or a key that
+    moves the cursor ends the search.
+  - A model that changes while its sort or tree is being made starts it again; after two such restarts in a row it
+    is made at once, so that one that changes at every build still gets its order.
+- **A range of 4,096 rows or more** is held by `Selection::keys` (a `KeySet`) as the list of its keys, not as a set:
+  `contains`, `size`, `insert`, `erase`, iteration and comparison answer as a `std::set` would, but iteration follows
+  the order the rows had, not that of the keys. Select all of 100,000 rows takes about 3 ms (a set took 19).
 
 A **tree** keeps what is open by key (`OpenKeys`; `flipped()` and `restore()` save it). Left closes a node or goes to
 its parent, Right opens it or goes to its first child. `filter` shows the nodes whose text holds it (the case of A to Z
@@ -294,6 +339,16 @@ Shift+Left and Right resize, Shift+Enter fits; its context menu is `headerContex
 shows one. The first `frozen` columns do not scroll sideways. A cell holds its text or what `cell` declares. With
 `cells` the selection is a rectangle of cells (`column`, `anchorColumn`), else rows. Mod+C copies the selected rows or
 cells with tabs between cells and a line each; more than 16 MiB copies nothing. More than 4,194,304 rows are not sorted.
+Only the rows and the columns in sight are nodes, so 100,000 rows by 200 columns cost what 20 by 8 do.
+
+With `edit` (and `cells` and `renamable`) the table is a **spreadsheet**: typing replaces the text of the cell of the
+cursor; Enter, F2 or a double click edit it; Enter goes down (Shift: up), Tab right (Shift: left), the up and down
+arrows too, and all the arrows when typing started it; Escape gives up. What was typed comes as `renamed` (row and
+column): the table writes nothing. A cell for which `TableModel::can_edit` says no gives `activated` instead, for the
+host's own picker; one for which `scrubs` says yes gives `scrub` while it is dragged sideways. Mod+C quotes a cell that
+holds tabs, newlines or quotes, Mod+V gives `pasted` and Delete gives `remove`. `rename` starts the edit of the
+cursor's cell from the host, and `headerClicked`, `TableColumn::sorted` and `mark` let a host that sorts by itself
+show it in the header. `table_cell_id` and `table_header_id` name a cell and a header for tests and tools.
 
 A **grid** wraps tiles of side `tile` (16 to 512). Left and Right move by one tile, Up and Down by a row. A
 `ThumbnailSource` is asked for the picture of each tile declared and told (`dropped`) when one is no longer seen; with
@@ -303,22 +358,25 @@ In tests and for tools, the registry finds a row or a cell that is not declared 
 (`<view>/view/rows/<key>`): `registry_scroll_to` asks the view to show it, and after a build it can be pressed. `set`
 on the view takes a key or a list of keys, selects them and shows the first. `registry_scroll_to` fails for a key that
 no row has, naming it (with the nearest one, among 1,000 rows or fewer), and for a node that a tree's filter hides.
+Of a table's columns, the id of a header (`<table>/header/~scroll/<column>`) brings the column into sight; the id of a
+cell brings its row.
 
-A view takes the wheel only along the way it can scroll: the other way goes to what holds it.
+A view takes the wheel only along the way it can scroll: the other way goes to what holds it, and so does a turn past
+its first or last row, as at the end of a scroll area. Over the view's scroll bar the wheel moves the view.
 
 ## Drag and drop
 
 What is dragged is `DragData` (`fa/toolui/drag.h`): a kind, JSON data, and a label and icon shown beside the pointer. A
 view's `drag` gives it for the selected rows; its `accept` answers, for what is over a place, yes or no and why (the
 reason is shown with the picture). A place is a row and `Before`, `Into` or `After` (`dropBetween`, `dropInto`), or the
-view itself. What is let go arrives in `dropped`; the view moves nothing. Near an edge the view scrolls, a closed node
+view itself (a tree's `dropsInto` says which rows take things into them: over the others a drop goes before or after).
+What is let go arrives in `dropped`; the view moves nothing. Near an edge the view scrolls, a closed node
 of a tree held over for 0.6 s opens, and Escape gives the drag up.
 
 Outside these views: `ui.start_drag(node, data)` starts one and `ui.drop_target(node)` with `ui.drop_verdict(...)`
 takes it. Files from the system arrive the same way, with kind `files` and a list of paths, from `ui.drop_files(paths,
-x, y)`. To and from a panel drawn with ImGui, `panel_payload` and `drag_from_payload` translate the kinds `entity`,
-`asset`, `imageLayer` and `vectorItem`; the host passes them on (`ui.drag_external`, `ui.drop_external`,
-`ui.cancel_drag`). Those payloads hold one thing: of several dragged entities only the first reaches an ImGui panel.
+x, y)`. A host that carries a drag from one `Ui` to another (a panel in a window of its own) moves it with
+`ui.drag_external`, `ui.drop_external` and `ui.cancel_drag`.
 
 ## Painting
 
@@ -341,6 +399,37 @@ The accent colour means chosen or on, and nothing else. The ring of the keyboard
 focus there. `ui.set_preview(id, preview::kHot)` shows a node hovered, pressed or focused with no event, which is how
 `fa_toolui_gallery` draws every widget in every state (`toolui_widgets_<dark|light>_<1x|2x>.png`, ctest
 `toolui_gallery`). The views of many rows have their own page (`toolui_views_<dark|light>_<1x|2x>.png`).
+
+## A document to read
+
+`fa/toolui/widgets/markdown.h` shows a `MarkdownDoc` (`fa/toolui/markdown.h`) made of toolkit nodes: headings, lists,
+quotes, rules, tables, code blocks with a Copy button, and links. It has no kind in data: the document is an object of
+the host's.
+
+`MarkdownDoc::parse(source, limits)` reads the text once and can run on any thread; the result never changes, so it can
+be shared between threads. `blocks()`, `headings()`, `anchor(slug)` (the slug of `markdown_slug`, repeated headings
+get `-1`, `-2`) and `find(query)` (the matches in the order of the document, ASCII letters without case) are what a
+host needs for an index, links within a page and a search.
+
+The text is **not trusted**. Nothing in it is run, opened or fetched: a picture is shown as `[image: its text]`, HTML
+comments are dropped and other HTML is shown as written. A pressed link is only returned to the host, which decides,
+and its tooltip is the address as written. Size, blocks, characters of a block, spans, columns and nesting are bounded
+(`MarkdownLimits`); what goes past the size or the blocks ends with a line that says so (`cut()`).
+
+Only the blocks in sight are laid out and declared, so the cost of a frame follows the window and not the length of the
+document. `MarkdownPlace` is where the reader is: the widget writes it at every build, and with `jump` set it goes
+there instead (a heading, a match, the way back). Arrows, Page Up, Page Down, Home and End scroll it.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `doc` | `shared_ptr<const MarkdownDoc>` | none | The document. Nothing is shown without one. |
+| `place` | `MarkdownPlace*` | none | Where it is read, kept by the host. |
+| `matches` | `span<const MarkdownMatch>` | none | Marked, in the order of `find`. |
+| `current` | index | none | The match that stands out. |
+| `name` | text | none | Of the page. |
+| `enabled`, `reason`, `shown`, `layout`, `tooltip` | | | As in every widget. |
+
+`MarkdownResult` has `link` (the target of the pressed link) and `copied` (a block of code went to the clipboard).
 
 ## Properties of each kind
 
@@ -483,13 +572,15 @@ Two to four numbers in a row.
 
 ### `tabs`
 
-A row of tabs; choosing tells "choose" with the id, closing with {"close": id}, moving with {"move": id, "to": index}.
+A row of tabs; choosing tells "choose" with the id, closing with {"close": id}, moving with {"move": id, "to": index}, a double press with {"doubleClick": id}, a menu or a drag out with {"menu" or "dragOut": id, "source": the tab's node}.
 
 | Property | Type | Default | What it is |
 |---|---|---|---|
 | `tabs` | tabs | none | The tabs: an id each, or {"id", "name", "icon", "tooltip", "closable", "unsaved"}. |
 | `value` | string | none | The id of the chosen one; the first when not given. |
 | `reorderable` | bool | `false` | A drag or Shift and the arrows move them. |
+| `detachable` | bool | `false` | A tab dragged out of the row is told with "dragOut". |
+| `menu` | bool | `false` | A right click, Shift+F10 or the menu key on a tab is told with "menu". |
 
 ### `progress`
 
@@ -539,10 +630,11 @@ A message that leaves by itself; it tells "choose" with "action" or "dismiss". I
 | `tone` | enum: `neutral`, `success`, `warning`, `error` | `"neutral"` | What it is about: each but neutral has its icon. |
 | `action` | text | none | A button such as Undo. |
 | `seconds` | number | `6` | How long it stays; 0: until it is closed. |
+| `count` | number | `1` | How many times in a row it was said; over 1 shows it. |
 
 ### `toasts`
 
-The stack of toasts at the bottom right of the window.
+The stack of toasts at the bottom right of the window, the newest first: three show and the rest fold into one line that tells "choose" with "more".
 
 | Property | Type | Default | What it is |
 |---|---|---|---|
@@ -600,6 +692,8 @@ A list of rows of text, called by its "name".
 |---|---|---|---|
 | `items` | rows | none | The rows, 5,000 at most: ids, or {"id", "name", "icon"}. |
 | `value` | string | none | The id of the selected row. |
+| `count` | integer | none | How many rows there are when "items" holds only some: a row's id is then its number, from 0, and the event "range" asks for the rows that are needed. |
+| `first` | integer | `0` | With "count": the number of the first row of items. |
 | `multiple` | bool | `false` | Shift and Cmd/Ctrl select more than one. |
 | `placeholder` | text | none | Shown while there are no rows. |
 
@@ -632,7 +726,7 @@ A field of several lines, called by its "name".
 | `value` | string | none | What it holds. |
 | `placeholder` | text | none | Shown while it is empty. |
 | `readOnly` | bool | `false` | It can be selected and copied, not changed. |
-| `submitOnEnter` | bool | `false` | Enter submits and Shift+Enter is a new line; off, Mod+Enter submits. |
+| `submitOnEnter` | bool | `false` | Enter submits, Shift+Enter is a new line and Escape with nothing to undo leaves the field; off, Mod+Enter submits. |
 | `maxLength` | integer | `0` | The most characters; 0 is 65536. |
 | `rows` | integer | `3` | The least height, in rows. |
 | `maxRows` | integer | `8` | It grows up to so many rows; 0 takes its layout's height. |

@@ -462,3 +462,22 @@ TEST_CASE("i18n: pseudo-localization lengthens a string by at least 40 %") {
     const std::string kana = "\xE3\x83\x97\xE3\x83\xAC\xE3\x82\xA4";  // three characters, no ASCII vowel
     CHECK(fa::I18n::pseudo_localize(kana) == "[" + kana + "~]");      // padded to four characters
 }
+
+TEST_CASE("i18n: merge_table adds a second file of a language, and a key twice changes nothing") {
+    I18n i18n;
+    i18n.configure("en", {"en"});
+    REQUIRE(i18n.merge_table(table_of("es", R"({"$name": "Español", "a": "uno"})")).ok());
+    REQUIRE(i18n.merge_table(table_of("es", R"({"b": "dos"})")).ok());
+    const StringTable* es = i18n.table("es");
+    REQUIRE(es);
+    CHECK(es->name == "Español");
+    CHECK(es->entries.size() == 2);
+    auto twice = i18n.merge_table(table_of("es", R"({"c": "tres", "a": "otro"})"));
+    REQUIRE_FALSE(twice.ok());
+    CHECK(twice.error().message.find("'a'") != std::string::npos);
+    CHECK(i18n.table("es")->entries.size() == 2);
+    CHECK(i18n.table("es")->entries.at("a").text == "uno");
+    StringTable wrong;
+    wrong.language = "not a tag";
+    CHECK_FALSE(i18n.merge_table(wrong).ok());
+}

@@ -1,8 +1,8 @@
-// The viewport gizmo of LightProbeGroup (View > Show light probes, the Lightmap panel's "Show probes", and LightProbeGroup.showGizmo on each
+// The viewport gizmo of LightProbeGroup (View button > Show light probes, the Lightmap section's "Show probes", and LightProbeGroup.showGizmo on each
 // group): one small sphere per probe, coloured by the light it baked (the SH's irradiance for an upward normal), a grey one before the first
 // bake or when the group was edited after it, and a red cross for a probe that lies inside geometry (the renderer ignores it). At most 2048
 // probes are drawn in all (a stride over every group), none behind the camera. Nothing here reads a file on the UI thread except
-// Renderer::light_probes, which loads the probe file the renderer itself needs, once. refresh_probe_cache also tells the Lightmap panel
+// Renderer::light_probes, which loads the probe file the renderer itself needs, once. refresh_probe_cache also tells the Lightmap section
 // which groups changed since the bake.
 #include <algorithm>
 #include <cmath>
@@ -34,20 +34,20 @@ std::uint64_t group_key(const LightProbeGroup& g, Vec3 pos) {
     return h;
 }
 
-ImU32 probe_color(const ShL2& sh) {
+Color probe_color(const ShL2& sh) {
     const Vec3 l = sh_irradiance(sh, Vec3{0, 1, 0});
     auto ch = [](float v) {  // a soft shoulder, then a gamma 2.2 for the screen
         v = std::max(v, 0.0f);
         v = v / (1.0f + v);
         return int(std::clamp(std::pow(v * 2.0f, 1.0f / 2.2f), 0.0f, 1.0f) * 255.0f + 0.5f);
     };
-    return IM_COL32(ch(l.x), ch(l.y), ch(l.z), 255);
+    return Color::rgba8(ch(l.x), ch(l.y), ch(l.z), 255);
 }
 
 }  // namespace
 
 void Editor::refresh_probe_cache(Renderer& r) {
-    const int frame = ImGui::GetFrameCount();
+    const std::uint64_t frame = uiFrame_;
     if (frame == probeCacheFrame_) return;
     probeCacheFrame_ = frame;
     World& w = world();
@@ -95,8 +95,8 @@ void Editor::refresh_probe_cache(Renderer& r) {
     }
 }
 
-void Editor::draw_probe_gizmos(ImDrawList* dl, Renderer& r, Vec3 eye, Vec3 forward,
-                               const std::function<ImVec2(Vec3)>& project_world) {
+void Editor::draw_probe_gizmos(SceneOverlay& dl, Renderer& r, Vec3 eye, Vec3 forward,
+                               const std::function<Vec2(Vec3)>& project_world) {
     if (!showProbes_) return;
     refresh_probe_cache(r);
     const ProbeSet* baked = baked_probes_ && baked_probes_->baked() ? baked_probes_ : nullptr;
@@ -114,16 +114,16 @@ void Editor::draw_probe_gizmos(ImDrawList* dl, Renderer& r, Vec3 eye, Vec3 forwa
                 const std::size_t i = std::size_t(sg.first) + std::size_t(k);
                 const Vec3 pos = c.set.positions[i];
                 if (dot(pos - eye, forward) <= 0.01f) continue;  // behind the camera
-                const ImVec2 p = project_world(pos);
+                const Vec2 p = project_world(pos);
                 const std::size_t bi = bg ? std::size_t(bg->first) + std::size_t(k) : 0;
                 if (bg && baked && !baked->valid[bi]) {
-                    dl->AddLine(ImVec2(p.x - 4, p.y - 4), ImVec2(p.x + 4, p.y + 4), IM_COL32(255, 70, 60, 255), 2.0f);
-                    dl->AddLine(ImVec2(p.x - 4, p.y + 4), ImVec2(p.x + 4, p.y - 4), IM_COL32(255, 70, 60, 255), 2.0f);
+                    dl.line(Vec2(p.x - 4, p.y - 4), Vec2(p.x + 4, p.y + 4), Color::rgba8(255, 70, 60, 255), 2.0f);
+                    dl.line(Vec2(p.x - 4, p.y + 4), Vec2(p.x + 4, p.y - 4), Color::rgba8(255, 70, 60, 255), 2.0f);
                     continue;
                 }
-                const ImU32 col = bg && baked ? probe_color(baked->sh[bi]) : IM_COL32(150, 150, 150, 255);
-                dl->AddCircleFilled(p, 4.5f, col);
-                dl->AddCircle(p, 4.5f, IM_COL32(0, 0, 0, 200), 12, 1.0f);
+                const Color col = bg && baked ? probe_color(baked->sh[bi]) : Color::rgba8(150, 150, 150, 255);
+                dl.circle_filled(p, 4.5f, col);
+                dl.circle(p, 4.5f, Color::rgba8(0, 0, 0, 200));
             }
         }
     }

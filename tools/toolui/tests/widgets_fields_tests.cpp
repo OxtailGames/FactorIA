@@ -144,11 +144,13 @@ TEST_CASE("toolui widgets: a search field is cleared by its button, by pointer a
     s.press(UiKey::Enter);
     edits(s.ui);
     s.click_on("f/box/clear");
+    s.frame();  // the click left a text field: it is told one build later
     CHECK(f.value.empty());
     CHECK(edits(s.ui) == "begin \"tree\"\ncommit \"\"\n");
     CHECK(s.ui.focus() == "test/f");
     s.type("x");
     REQUIRE(registry_press(s.ui, "test/f/box/clear").ok());
+    s.frame();
     s.frame();
     CHECK(f.value.empty());
 }
@@ -577,4 +579,76 @@ TEST_CASE("toolui widgets: a dialog gives the keyboard to its field, not to a bo
     radiosFirst = false;
     mark = true;
     CHECK(opened() == "test/dialog/kind/b");
+}
+
+TEST_CASE("toolui widgets: a field given the keyboard back has its caret where it was") {
+    Field f;
+    f.value = "abcd";
+    f.props.name = literal_text("Name");
+    Stage s([&](Ui& ui) {
+        f.declare(ui, "f");
+        ui.leaf("after", toolui_test::button());
+    });
+    s.focus("f");
+    s.press(UiKey::End);
+    s.press(UiKey::Left);
+    s.ui.set_focus("test/after");  // a search over the window takes the keyboard
+    s.frame();
+    s.ui.give_back_focus("test/f");
+    s.frame();
+    s.type("Z");
+    CHECK(f.value == "abcZd");
+    // A focus that is not given back selects all of the text, as before.
+    s.ui.set_focus("test/after");
+    s.frame();
+    s.ui.set_focus("test/f");
+    s.frame();
+    s.type("new");
+    CHECK(f.value == "new");
+}
+
+TEST_CASE("text field: reset takes the value again while it is typed in, and takesTab keeps Tab") {
+    std::string value;
+    std::uint64_t reset = 0;
+    bool takesTab = false;
+    TextFieldResult last;
+    bool tabbed = false;
+    Stage stage([&](Ui& ui) {
+        for (const FieldInput& input : ui.response(ui.child_id("f")).input)
+            if (input.kind == FieldInput::Kind::Key && input.key == UiKey::Tab) tabbed = true;
+        TextFieldProps p;
+        p.name = literal_text("Line");
+        p.value = value;
+        p.reset = reset;
+        p.takesTab = takesTab;
+        p.reportsEdits = false;
+        last = text_field(ui, "f", p);
+        TextFieldProps other;
+        other.name = literal_text("Other");
+        text_field(ui, "g", other);
+    });
+    stage.frame();
+    stage.focus("f");
+    stage.frame();
+    stage.ui.feed(InputEvent::typed("abc", 1.0));
+    stage.frame();
+    CHECK(last.value == "abc");
+    value = "recalled";
+    stage.frame();
+    CHECK(last.value == "abc");  // typed in: it keeps its own
+    ++reset;
+    stage.frame();
+    CHECK(last.value == "recalled");
+    stage.ui.feed(InputEvent::typed("!", 2.0));
+    stage.frame();
+    CHECK(last.value == "recalled!");
+    takesTab = true;
+    stage.frame();
+    stage.press(UiKey::Tab);
+    stage.frame();
+    CHECK(tabbed);
+    CHECK(stage.ui.focus() == "test/f");
+    stage.press(UiKey::Tab, mods::kShift);
+    stage.frame();
+    CHECK(stage.ui.focus() != "test/f");
 }

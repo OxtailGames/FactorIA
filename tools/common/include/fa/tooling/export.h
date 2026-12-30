@@ -76,7 +76,7 @@ inline constexpr const char* kExportMarkerFile = ".factoria-export";
 struct ExportOptions {
     std::string projectDir;  // folder containing factoria.json
     std::string
-        platform;  // linux | windows | macos | android | ios | web | playable ("" = the platform running factoria).
+        platform;  // linux | windows | macos | android | ios | visionos | web | playable ("" = the running one).
                    // playable = one html page for ad networks: built like web with singleFile forced
     // ---- platform playable only (every other platform refuses them: docs/exporting/EXPORTING_PLAYABLE.md) ----
     std::string
@@ -152,7 +152,7 @@ struct ExportOptions {
         0;  // plan_export only: reuse, for this many milliseconds, the last result of the check that the scripts call only
     // commands the player has (the playable row walks the shipped files and stats them, and reads the scenes and
     // scripts only when the key changes), up to this age, unless factoria.json or the
-    // output folder changed or forget_script_check() was called (the editor's Export window plans every platform
+    // output folder changed or forget_script_check() was called (the editor's Export panel plans every platform
     // every two seconds). 0 = read the scripts now; export_project always does
     std::function<void(const std::string& line)> progress;  // optional: called from the exporting thread with each line
     // the Gradle build of an Android export prints (the same lines go to <out>/build.log);
@@ -309,7 +309,7 @@ Result<ExportReport> export_project(const ExportOptions& options);
 // either absent, empty or written by an earlier export). An error is the one
 // export_project would return. The editor's Export window shows it for each platform before an export.
 struct ExportPlan {
-    std::string platform;   // normalized: linux | windows | macos | android | ios | web | playable
+    std::string platform;   // normalized: linux | windows | macos | android | ios | visionos | web | playable
     std::string outputDir;  // absolute folder the export replaces: <out>/<game-slug>-<platform>
     std::string mode;       // android/ios: "prebuilt" or "source"; web: where the player comes from ("explicit",
                             // "package", "installed" or "build"); empty for desktop exports

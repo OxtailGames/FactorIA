@@ -5,7 +5,7 @@ function is available to tools as `fa::export_project` (`fa/tooling/export.h`), 
 `project.export`, and in the editor as the **Export Game** item of the menu bar ([From the editor](#from-the-editor)).
 
 ```bash
-factoria export [project] --platform <linux|windows|macos|android|ios|web|playable> [--format apk|aab|gradle|appimage|msix|folder] [--out DIR] [--release [--allow-debug-key]]
+factoria export [project] --platform <linux|windows|macos|android|ios|visionos|web|playable> [--format apk|aab|gradle|appimage|msix|folder] [--out DIR] [--release [--allow-debug-key]]
                 [--player PATH] [--engine-root DIR | --mobile-dir DIR] [--allow-player-mismatch] [--allow-missing-plugins]
                 [--single-file [--single-file-max-mb N]] [--headset quest|pico|androidxr|none] [--server] [--json]
 ```
@@ -19,7 +19,7 @@ player and `game.pak`, plus a zip itch.io takes as an HTML5 game; with `--single
 
 Before anything is written the project is validated: `factoria.json` must exist,
 `name` must be set, `mainScene` must exist and `id` must be a reverse-DNS
-identifier (required for Android and iOS: `com.example.spacedodge`, letters,
+identifier (required for Android, iOS and visionOS: `com.example.spacedodge`, letters,
 digits and underscores, every part starting with a letter; Java keywords such
 as `new` are rejected for Android). Errors name the file, the JSON pointer and
 the fix.
@@ -70,6 +70,45 @@ notice: no `"xr": {"start": ...}`, SDK levels outside the shop's, permissions Me
 for Meta, `INTERNET` with no network host declared, textures shipped uncompressed, no `xr.msaa` (with the settings
 proposed for a headset) and, once built, a Quest APK over 1 GB. The warnings are not the shop's review: read the shop's
 current rules before you submit.
+
+## Apple Vision Pro
+
+`--platform visionos` (also `xros`, `visionpro`) writes the game and `build_visionos.sh`, which configures an Xcode
+project from a FactorIA source checkout with the game inside. It is an export of the command line and of
+`project.export`: the editor's Export panel does not list it. There are no prebuilt players: name the checkout with
+`--engine-root` or `FACTORIA_ENGINE_DIR` (a `factoria` built from source finds its own). Building needs a Mac, Xcode with
+the visionOS platform (Xcode > Settings > Components; `factoria setup xcode` says whether it is there) and CMake 3.28 or
+newer. **The visionOS player has been compiled
+and linked, and never run on a device or in a simulator.**
+
+```bash
+./build_visionos.sh                                   # the Xcode project for a device, opened
+./build_visionos.sh --simulator --run                 # build, install and start in the visionOS Simulator
+FA_IOS_DEVELOPMENT_TEAM=<TEAMID> ./build_visionos.sh --run    # on a paired Apple Vision Pro
+```
+
+| The game | The app |
+|---|---|
+| `"xr": {"start": "auto"}` or `"required"` | an immersive space, drawn for each eye; `export.visionos.immersion` `"full"` (default) hides the room, `"mixed"` shows it where the picture covers nothing, while the game sees through ([XR_MIXED_REALITY.md](XR_MIXED_REALITY.md)) |
+| no `xr`, or `"start": "off"` | a window with the flat game, played with touch (look and pinch) or a game controller |
+
+Signing, the icon, its background colour, the build number, the privacy manifest and `usesNonExemptEncryption` are those
+of `export.ios`. The icon becomes a layered icon: the background colour behind, the icon in front, both cut round by the
+system. `Info.plist` gets a usage text only for what the game uses: the local network with `network.lan`; in a headset
+game, hand tracking with `handsAsControllers` or a `XRHand`, the surroundings with `xr.room`, `anchors` or `light`, and
+spatial controllers. No entitlement is needed for them. The texts are the engine's English ones.
+`xr.foveation` other than `"off"` asks the system for its foveated layer. `export.protect` works as on iOS.
+
+What it does not have yet, each said by the export when the game asks for it:
+
+- The gaze is never readable by an app, so there is no `xr.eyeGaze` and no hover before a pinch; the depth of the
+  surroundings (`xr.depth`) is not measured. Hands, look and pinch, spatial controllers, the room, its light and anchors
+  have never run on a device; how they behave is in [XR.md](XR.md#apple-vision-pro-hands-and-look-and-pinch)
+  (repository only, not in the binary).
+- By default the system turns a game controller's presses into pinches at what the player looks at; the player's window
+  opts out of it, but an immersive space has no view that could, and what happens there has not been tried on a device.
+- No native plugins (so no ads, purchases or platform services), no `--live`, no `devices.deploy`; a window game has no
+  on-screen keyboard.
 
 ## From an AI: `project.export`
 
@@ -170,8 +209,9 @@ WantedBy=multi-user.target
 ## From the editor
 
 The editor's menu bar has an **Export Game** item after Help (on macOS, the **Export** menu with **Export Game...**,
-Cmd+E; File > Export Game... does the same on every system). It opens the **Export game** window: one
+Cmd+E; File > Export Game... and Panels > Export do the same on every system). It opens the **Export** panel: one
 button per platform (Windows, macOS, Linux, Android, iOS, Web), each running this same export, never a separate one.
+The panel docks and floats like any other.
 
 - **Output folder**: the parent folder of the exports, `<project>/build/export` by default. Type a path (relative to
   the project), press **Choose...** for the system's folder dialog or **Default** to go back; **Show in Finder** (Explorer
@@ -180,32 +220,37 @@ button per platform (Windows, macOS, Linux, Android, iOS, Web), each running thi
   the chosen folder already holds another folder of that name, each platform's row says so and nothing is deleted.
   **Release** makes a release build, as `--release` does (for Android a release APK or AAB, signed with the keystore
   of the Android settings; hover it for what it changes on each platform).
+- **A problem in the settings** (an error or a warning that names a field of `factoria.json`) has an **Open the setting**
+  button: it opens the Settings window at that field, and the Export panel stays open.
 - **Platform settings...** (top of the window, also File > Platform Settings...) and the **Settings...** button of each
-  row open the [Platform settings window](editor/EDITOR_SETUP.md#platform-settings): the icon and the fields of
+  row open the [platform pages of the Settings window](editor/EDITOR_SETUP.md#platform-settings): the icon and the fields of
   [Platform settings](exporting/EXPORTING_SETUP.md#platform-settings) below, with Save / Revert, previews of the icons, a Create keystore... button for
   the Android signing key and the JDK / SDK folders of this computer. It edits `factoria.json` (and
   `~/.factoria/export.json`) through the same code `factoria validate` and the export read them with.
 - **Android format**: the Android row's **Format** menu picks `apk`, `aab` or `gradle` (`export.android.format`) and saves
-  it in `factoria.json` at once, without waiting for Save in the settings window.
+  it in `factoria.json` at once, without waiting for Save in the Settings window.
 - **Set up buttons**: a row that cannot run because this computer lacks something FactorIA installs shows the button that
   installs it (**Install Android build tools**, **Download Windows player**, **Download mobile libraries**, **Download web player**, **Install CMake**,
   **Open App Store (Xcode)**): the editor's front for [`factoria setup`](exporting/EXPORTING_SETUP.md#setting-up-this-computer).
 - **Each platform's row** says what an export there writes (hover **Ready** for the folder and the player), or why it
   cannot run here, with the error and hint `factoria export` would print: a desktop player missing for another OS, no
   prebuilt mobile players and no engine checkout, a missing reverse-DNS `id` for Android and iOS... Its button stays
-  disabled until that is fixed; the rows are checked again every few seconds (`fa::plan_export`, which writes nothing).
+  disabled until that is fixed. The rows are checked in the background (`fa::plan_export`, which writes nothing) when a
+  file of the project changes, when you come back to the editor and, at most every two seconds, while you use the panel.
   For another OS's desktop export, **Choose player...** picks the `factoria_player` built there (the one next to
   `factoria` in the FactorIA download for that OS), like `--player`.
-- **While it runs** (in the background; the editor keeps working) the window shows the export's current step, the
-  build output as it scrolls by and a **Cancel** button (it stops the running build; the export reports that it was
-  cancelled).
+- **While it runs** (in the background; the editor keeps working) the panel shows the export's current step, the
+  build output as it scrolls by and a **Cancel** button. A cancelled export says so: before it writes, the previous
+  export stays; while it writes, what it half wrote is deleted; while it builds from a finished folder (Gradle, MSIX,
+  AppImage), the build stops and the folder stays.
 - **The report** shows under the buttons when the export finishes: the output folder with **Show in Finder** /
   **Copy path**, the format and, when the export made one file (an APK or an AAB), the **artifact** with its own
-  **Show in Finder** (selects the file) and **Copy file path**, the mode, the warnings and the numbered **next steps**,
+  **Show in Finder** (selects the file) and **Copy file path**, the size and number of files written, the mode, the
+  warnings and the numbered **next steps**,
   or the error and how to fix it. **Copy report** copies it as text. A `gradle` Android export and an iOS export are
   projects, not finished apps: the next steps say how to build them (Gradle, `build_ios.sh` / Xcode on a Mac).
 
-The export packages the files on disk: when the scene has unsaved changes the window says so and offers **Save scene**.
+The export packages the files on disk: when the scene has unsaved changes the panel says so and offers **Save scene**.
 
 ## Asset source and licence check
 

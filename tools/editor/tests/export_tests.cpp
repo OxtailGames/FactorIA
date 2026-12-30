@@ -1,7 +1,8 @@
-// The window title and the Export window's logic (export_job.h): which platforms it offers, the options a button
+// The window title and the Export panel's logic (export_job.h): which platforms it offers, the options a button
 // exports with, each row's check (fa::plan_export) and the export on its worker thread (fa::export_project).
 // GPU-free: a scaffolded project in a temporary folder and a stand-in player, like the export tests of fa_test_tooling.
 #include "fa/core/engine_version.h"
+#include "editor_rig.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -17,6 +18,8 @@
 using namespace fa;
 using namespace fa::editor;
 namespace stdfs = std::filesystem;
+
+using fa::editor::testing::en;
 
 namespace {
 
@@ -77,7 +80,7 @@ TEST_CASE("window title: the engine version, then the open project") {
     CHECK(std::string(FA_ENGINE_VERSION).find('.') != std::string::npos);
 }
 
-TEST_CASE("export window: a button per platform, desktop first") {
+TEST_CASE("export panel: a button per platform, desktop first") {
     const auto& t = export_targets();
     REQUIRE(t.size() == 6);
     std::vector<std::string> names;
@@ -90,15 +93,15 @@ TEST_CASE("export window: a button per platform, desktop first") {
     }
     CHECK(std::string(find_export_target("Win")->label) == "Windows");
     CHECK(find_export_target("amiga") == nullptr);
-    CHECK(export_target_note(*find_export_target("ios")).find("Xcode") != std::string::npos);
-    CHECK(export_target_note(*find_export_target("HTML5")).find("itch.io") != std::string::npos);
+    CHECK(en(export_target_note(*find_export_target("ios"))).find("Xcode") != std::string::npos);
+    CHECK(en(export_target_note(*find_export_target("HTML5"))).find("itch.io") != std::string::npos);
 
     // Android's note says what the project's format builds.
     const ExportTarget& android = *find_export_target("android");
-    CHECK(export_target_note(android, "apk").find("APK") != std::string::npos);
-    CHECK(export_target_note(android).find("APK") != std::string::npos);  // no format: the default one
-    CHECK(export_target_note(android, "aab").find("bundle") != std::string::npos);
-    CHECK(export_target_note(android, "gradle").find("nothing is built") != std::string::npos);
+    CHECK(en(export_target_note(android, "apk")).find("APK") != std::string::npos);
+    CHECK(en(export_target_note(android)).find("APK") != std::string::npos);  // no format: the default one
+    CHECK(en(export_target_note(android, "aab")).find("bundle") != std::string::npos);
+    CHECK(en(export_target_note(android, "gradle")).find("nothing is built") != std::string::npos);
     CHECK(export_format_label("apk") == "APK");
     CHECK(export_format_label("aab") == "AAB");
     CHECK(export_format_label("gradle") == "Gradle project");
@@ -113,7 +116,7 @@ TEST_CASE("export window: a button per platform, desktop first") {
     CHECK_FALSE(export_needs_player("web"));  // its player is a folder: the row offers the download instead
 }
 
-TEST_CASE("export window: the options a button exports with") {
+TEST_CASE("export panel: the options a button exports with") {
     const std::string project = (stdfs::temp_directory_path() / "my-game").generic_string();
     ExportSettings s;
     ExportOptions o = export_options(project, "macos", s);
@@ -139,7 +142,7 @@ TEST_CASE("export window: the options a button exports with") {
     CHECK(export_options(project, "linux", s).outDir == elsewhere);
 }
 
-TEST_CASE("export window: One HTML file applies to the web export only") {
+TEST_CASE("export panel: One HTML file applies to the web export only") {
     const std::string project = (stdfs::temp_directory_path() / "my-game").generic_string();
     ExportSettings s;
     CHECK_FALSE(export_options(project, "web", s).singleFile);
@@ -149,7 +152,7 @@ TEST_CASE("export window: One HTML file applies to the web export only") {
     CHECK_FALSE(export_options(project, "android", s).singleFile);
 }
 
-TEST_CASE("export window: each row says what an export writes, or why it cannot run here") {
+TEST_CASE("export panel: each row says what an export writes, or why it cannot run here") {
     TempProject p("rows");
     ExportSettings s;
     s.outDir = (p.root / "out").string();
@@ -198,7 +201,7 @@ TEST_CASE("export window: each row says what an export writes, or why it cannot 
     CHECK_FALSE(android.hint.empty());
 }
 
-TEST_CASE("export window: a button press exports on a worker thread and reports the result") {
+TEST_CASE("export panel: a button press exports on a worker thread and reports the result") {
     TempProject p("run");
     ExportSettings s;
     s.outDir = (p.root / "out").string();
@@ -226,7 +229,7 @@ TEST_CASE("export window: a button press exports on a worker thread and reports 
     CHECK_FALSE(done->report.nextSteps.empty());
     CHECK(done->seconds >= 0);
 
-    const std::string summary = export_summary(*done);
+    const std::string summary = en(export_summary(*done));
     CHECK(summary.find(find_export_target(kHost)->label) != std::string::npos);
     CHECK(summary.find(done->report.outputDir) != std::string::npos);
     const std::string text = export_report_text(*done);
@@ -244,11 +247,11 @@ TEST_CASE("export window: a button press exports on a worker thread and reports 
     CHECK_FALSE(failed->ok);
     CHECK(failed->error.find("cannot export for") != std::string::npos);
     CHECK_FALSE(failed->hint.empty());
-    CHECK(export_summary(*failed).find("failed") != std::string::npos);
+    CHECK(en(export_summary(*failed)).find("failed") != std::string::npos);
     CHECK(export_report_text(*failed).find("How to fix it: " + failed->hint) != std::string::npos);
 }
 
-TEST_CASE("export window: Android writes a Gradle project whose next steps say how to build it") {
+TEST_CASE("export panel: Android writes a Gradle project whose next steps say how to build it") {
     TempProject p("android");
     // The project's own format decides (ExportOptions::format stays empty): Gradle project only, so no Gradle build runs here.
     REQUIRE(save_android_format(p.dir.string(), "gradle").ok());
@@ -270,7 +273,7 @@ TEST_CASE("export window: Android writes a Gradle project whose next steps say h
     CHECK(gradle);
 }
 
-TEST_CASE("export window: the progress lines of a long step are kept for the window") {
+TEST_CASE("export panel: the progress lines of a long step are kept for the panel") {
     ExportJob job;
     CHECK(job.progress_line().empty());
     CHECK(job.recent_lines().empty());
@@ -293,7 +296,7 @@ TEST_CASE("export window: the progress lines of a long step are kept for the win
     CHECK(job.progress_line() == kept.back());
 }
 
-TEST_CASE("export window: a new export starts with a clean log and no cancel request") {
+TEST_CASE("export panel: a new export starts with a clean log and no cancel request") {
     TempProject p("joblog");
     ExportSettings s;
     s.outDir = (p.root / "out").string();
@@ -316,7 +319,7 @@ TEST_CASE("export window: a new export starts with a clean log and no cancel req
     CHECK(job.recent_lines().empty());  // the old line is gone (a desktop export reports no lines)
 }
 
-TEST_CASE("export window: only an export that stopped because of Cancel is reported as cancelled") {
+TEST_CASE("export panel: only an export that stopped because of Cancel is reported as cancelled") {
     TempProject p("cancel");
     ExportSettings s;
     s.outDir = (p.root / "out").string();
@@ -326,17 +329,17 @@ TEST_CASE("export window: only an export that stopped because of Cancel is repor
     const ExportOutcome out = run_export(bad);
     CHECK_FALSE(out.ok);
     CHECK_FALSE(out.cancelled);  // it failed for its own reason, which the window must show
-    CHECK(export_summary(out).find("failed") != std::string::npos);
+    CHECK(en(export_summary(out)).find("failed") != std::string::npos);
 
     ExportOutcome cancelled;
     cancelled.platform = "android";
     cancelled.cancelled = true;
     cancelled.error = "export: cancelled";
-    CHECK(export_summary(cancelled) == "Export for Android cancelled");
+    CHECK(en(export_summary(cancelled)) == "Export for Android cancelled");
     CHECK(export_report_text(cancelled).find("cancelled") != std::string::npos);
 }
 
-TEST_CASE("export window: the summary and the report name the format and the artifact") {
+TEST_CASE("export panel: the summary and the report name the format and the artifact") {
     ExportOutcome out;
     out.platform = "android";
     out.ok = true;
@@ -345,7 +348,7 @@ TEST_CASE("export window: the summary and the report name the format and the art
     out.report.artifact = "/out/game-android/game-debug.apk";
     out.report.mode = "prebuilt";
     out.report.nextSteps = {"adb install -r game-debug.apk"};
-    const std::string summary = export_summary(out);
+    const std::string summary = en(export_summary(out));
     CHECK(summary.find("Android APK") != std::string::npos);
     CHECK(summary.find("/out/game-android") != std::string::npos);
     const std::string text = export_report_text(out);
@@ -355,12 +358,12 @@ TEST_CASE("export window: the summary and the report name the format and the art
 
     out.report.format.clear();  // a desktop export has neither
     out.report.artifact.clear();
-    CHECK(export_summary(out) == "Exported Android to /out/game-android");
+    CHECK(en(export_summary(out)) == "Exported Android to /out/game-android");
     CHECK(export_report_text(out).find("Artifact") == std::string::npos);
     CHECK(export_report_text(out).find("Format") == std::string::npos);
 }
 
-TEST_CASE("export window: the Models rows are the rewritten models, the most bytes saved first, with their notes") {
+TEST_CASE("export panel: the Models rows are the rewritten models, the most bytes saved first, with their notes") {
     ExportReport r;
     auto model = [](const char* file, std::uint64_t before, std::uint64_t after, bool compressed, const char* note) {
         ExportGeometry g;
@@ -380,10 +383,10 @@ TEST_CASE("export window: the Models rows are the rewritten models, the most byt
     r.geometry.push_back(model("assets/d.glb", 10000, 6000, true, ""));  // the same saving as a: file order decides
     const std::vector<ExportGeometryRow> rows = export_geometry_rows(r);
     REQUIRE(rows.size() == 3);  // c was not rewritten: no row
-    CHECK(rows[0].text == "assets/b.glb: 3.0 MB -> 1.0 MB (-67%), load 3.1 ms -> 1.5 ms on this machine");
-    CHECK(rows[0].notes == "positions kept as floats");
-    CHECK(rows[1].text.rfind("assets/a.glb: 10 KB -> 6 KB (-40%)", 0) == 0);
-    CHECK(rows[2].text.rfind("assets/d.glb: ", 0) == 0);
+    CHECK(en(rows[0].text) == "assets/b.glb: 3.0 MB -> 1.0 MB (-67%), load 3.1 ms -> 1.5 ms on this machine");
+    CHECK(en(rows[0].notes) == "positions kept as floats");
+    CHECK(en(rows[1].text).rfind("assets/a.glb: 10 KB -> 6 KB (-40%)", 0) == 0);
+    CHECK(en(rows[2].text).rfind("assets/d.glb: ", 0) == 0);
     CHECK(rows[1].notes.empty());
     // The report text lists the same rows, one line each.
     ExportOutcome out;

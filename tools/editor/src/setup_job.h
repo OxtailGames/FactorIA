@@ -1,15 +1,17 @@
-// The Set Up This Computer window's logic (File > Set Up This Computer..., the "Set up" buttons of the Export and Platform
-// settings windows): which setup fixes which export row, one install on a worker thread with its progress, the license
+// The logic of the Set up this computer page (File > Set Up This Computer..., the "Set up" buttons of the Export window and the
+// platform pages): which setup fixes which export row, one install on a worker thread with its progress, the license
 // text of the Android SDK, and the cached status the UI shows.
 //
-// Everything here is plain logic over fa/tooling/setup.h: no ImGui, no Editor, no window. setup_panel.cpp only draws it, and
+// Everything here is plain logic over fa/tooling/setup.h: no Editor, no window. setup_panel.cpp only draws it, and
 // tests call it directly with an injected fa::SetupContext (a fake downloader and process runner, a temporary home), so
 // nothing here needs the network. The editor never installs anything its own way: a button press is fa::setup_install, the
 // function behind `factoria setup` and the setup.install command.
 #pragma once
 
 #include <atomic>
+#include "fa/toolui/text.h"
 #include <chrono>
+#include <cstdint>
 #include <deque>
 #include <future>
 #include <mutex>
@@ -28,13 +30,13 @@ namespace fa::editor {
 // Words
 
 // "installed" -> "Installed", "partial" -> "Partly installed", "missing" -> "Not installed", "unsupported" -> "Not needed here".
-const char* setup_state_label(const std::string& state);
+toolui::Text setup_state_label(const std::string& state);
 // "about 75 MB", "about 1.1 GB"; "" for nothing to download.
-std::string setup_size_text(int mb);
+toolui::Text setup_size_text(int mb);
 // What a setup installs, in a few words: "Android build tools", "Windows player", "mobile libraries", "CMake", "Xcode".
-std::string setup_what(const std::string& component, const std::vector<std::string>& platforms = {});
+toolui::Text setup_what(const std::string& component, const std::vector<std::string>& platforms = {});
 // What the license dialog and the toast call the license of a component: "Android SDK", "NVIDIA Streamline", "Intel XeSS".
-std::string setup_license_name(const std::string& component);
+toolui::Text setup_license_name(const std::string& component);
 // The trailing percentage of a progress line ("Downloading CMake 3.31.6: 31 MB of 75 MB (40%)" -> 40; "... 40%" -> 40);
 // nullopt when the line does not end in one.
 std::optional<int> parse_progress_percent(const std::string& line);
@@ -46,14 +48,14 @@ struct SetupAction {
     std::string component;               // "android" | "players" | "cmake" | "xcode" | "vscode"
     std::vector<std::string> platforms;  // players: "windows" | "linux" | "macos" | "mobile" (empty = the default)
     bool force = false;                  // reinstall what is found
-    std::string label;                   // the button: "Install Android build tools", "Download Windows player"...
-    std::string tooltip;                 // what it does and how big it is
+    toolui::Text label;                  // the button: "Install Android build tools", "Download Windows player"...
+    toolui::Text tooltip;                // what it does and how big it is
     std::string why;  // a row's extra setup (CMake, Xcode): what is missing, shown above the button ("" = none)
     std::string key;  // "android" | "players-windows" | "players-mobile" | "cmake" | "xcode": for widget ids
     SetupInstallOptions options(bool acceptLicenses = false) const;
 };
 
-// The button of a component in the Set Up This Computer window: "Install" / "Reinstall" / "Open App Store"; nullopt when
+// The button of a component on the Set up this computer page: "Install" / "Reinstall" / "Open App Store"; nullopt when
 // there is nothing to do (unsupported here, Xcode already complete).
 std::optional<SetupAction> setup_action_for_component(const SetupComponent& component, const std::string& home = {});
 
@@ -88,7 +90,7 @@ struct SetupOutcome {
 SetupOutcome run_setup(const SetupInstallOptions& options, const SetupContext& context);
 // One line for the toast: "Installed Android build tools in 3m 10s" / "Set up Windows player failed: <message>" /
 // "Set up CMake cancelled" / "CMake was already set up".
-std::string setup_summary(const SetupOutcome& outcome);
+toolui::Text setup_summary(const SetupOutcome& outcome);
 // The whole report as plain text: the steps, the paths, the next steps and warnings; or the error and hint.
 std::string setup_report_text(const SetupOutcome& outcome);
 
@@ -113,6 +115,7 @@ public:
     double fraction() const;            // 0..1 from the latest line's percentage; -1 = this step has none (a marquee)
     std::vector<std::string> recent_lines() const;  // the last lines (at most kMaxLines), oldest first
     static constexpr size_t kMaxLines = 200;
+    std::uint64_t line_count() const;           // every line kept so far, also the ones that have left recent_lines()
     SetupInstallOptions options() const;        // of the running or last install
     std::optional<SetupOutcome> take_result();  // the finished install's outcome, once; nullopt while it runs
     void wait();                                // blocks until the running install is done
@@ -124,6 +127,7 @@ private:
     mutable std::mutex mu_;
     std::optional<SetupOutcome> result_;
     std::deque<std::string> lines_;
+    std::uint64_t lineCount_ = 0;
     int percent_ = -1;
     SetupInstallOptions options_;
 };
@@ -213,7 +217,7 @@ public:
     bool loading() const { return state_ == State::Loading; }
     const std::string& component() const { return component_; }
     const std::vector<SetupLicense>& licenses() const { return licenses_; }
-    const std::string& error() const { return error_; }
+    const toolui::Text& error() const { return error_; }
     void set(State state, std::vector<SetupLicense> licenses, std::string error = {});  // tests and the autotest
     void wait() { job_.wait(); }
 
@@ -222,7 +226,7 @@ private:
     State state_ = State::Idle;
     std::string component_ = "android";  // the component whose license was asked for
     std::vector<SetupLicense> licenses_;
-    std::string error_;
+    toolui::Text error_;
 };
 
 }  // namespace fa::editor

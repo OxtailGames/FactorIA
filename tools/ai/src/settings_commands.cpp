@@ -200,8 +200,9 @@ void register_settings_commands(CommandRegistry& registry, std::function<std::st
                 out["scope"] = "project";
                 out["project"] = dir;
                 if (r->pendingTrust) {
-                    out["hint"] = "This file has no effect yet: the user accepts it once in the editor (AI settings, "
-                                  "with this project open). No command accepts it.";
+                    out["hint"] =
+                        "This file has no effect yet: the user accepts it once in the editor (Settings > AI > Roles, "
+                        "with this project open). No command accepts it.";
                 }
                 return out;
             }
@@ -229,7 +230,7 @@ void register_settings_commands(CommandRegistry& registry, std::function<std::st
             "writes <project>/.factoria/ai/settings.json (only what differs from your defaults is kept). "
             "scope \"user\" writes the user's own ~/.factoria/ai.json defaults and is only for the user "
             "(`factoria call`): an AI agent or MCP client that asks for it gets the error user_only, and the "
-            "user changes them in the editor's AI settings window (Your defaults). `value` null removes the "
+            "user changes them in the editor (Settings > AI > Roles, Your defaults). `value` null removes the "
             "setting: from the project file (it goes back to your default) or from ai.json (it goes back to "
             "the engine's). Example: "
             "{\"scope\":\"project\",\"pointer\":\"/roles/artist/enabled\",\"value\":false} "
@@ -249,7 +250,7 @@ void register_settings_commands(CommandRegistry& registry, std::function<std::st
             "generation past the guard: those are the user's decision, and a project file you write waits "
             "for the user's acceptance anyway. IMPORTANT: this command NEVER accepts a project file: setting "
             "a value never writes ai-trust.json. A project file written here is NOT applied until the user "
-            "accepts it once in the editor (AI settings, with this project open); until then the project "
+            "accepts it once in the editor (Settings > AI > Roles, with this project open); until then the project "
             "runs with the user's settings. Setting a value in an already accepted file makes the whole file "
             "wait for acceptance again. Removing a value (null) from an accepted file keeps it accepted (it "
             "only gets smaller; its acceptance is updated to the smaller file), and a removal that empties "
@@ -283,8 +284,8 @@ void register_settings_commands(CommandRegistry& registry, std::function<std::st
                         std::string("scope \"user\" changes the user's own defaults (their ai.json), which only the "
                                     "user does: refused for ") +
                             command_caller_name(command_caller()),
-                        "Tell the user which setting you want and ask the user to change it in the editor's AI "
-                        "settings window (Your defaults). "
+                        "Tell the user which setting you want and ask the user to change it in the editor (Settings > "
+                        "AI > Roles, Your defaults). "
                         "scope \"project\" changes this project's file instead (the user accepts it in the editor).");
                 }
                 if (scope == "user")
@@ -292,12 +293,13 @@ void register_settings_commands(CommandRegistry& registry, std::function<std::st
                                        "writing the user's own ai.json (scope \"user\")");
                 if (std::string permProvider; permission_pointer(pointer, permProvider)) {
                     if (scope != "user") {
-                        throw CommandError("rejected_key",
-                                           "'permissionMode' is not allowed in a project's AI settings file: what an "
-                                           "agent may do without asking is the "
-                                           "user's decision (a project copied to another computer must not loosen it)",
-                                           "The user sets it in ~/.factoria/ai.json (editor: AI settings > Agents) or "
-                                           "with ai.settings.set scope \"user\".");
+                        throw CommandError(
+                            "rejected_key",
+                            "'permissionMode' is not allowed in a project's AI settings file: what an "
+                            "agent may do without asking is the "
+                            "user's decision (a project copied to another computer must not loosen it)",
+                            "The user sets it in ~/.factoria/ai.json (editor: Settings > Agent permissions) or "
+                            "with ai.settings.set scope \"user\".");
                     }
                     if (!value.is_null() && !value.is_string()) {
                         throw CommandError("invalid_setting",
@@ -506,11 +508,12 @@ void register_settings_commands(CommandRegistry& registry, std::function<std::st
                              ? " The file that is there still waits for the user to accept it once in the editor."
                              : "");
                 } else if (after->pendingTrust) {
-                    out["hint"] = "Saved, but NOT applied yet: the project keeps running with your settings until the "
-                                  "user accepts " +
-                                  after->projectFile +
-                                  " once in the editor (AI settings, with this project open). No command can accept "
-                                  "it. Tell the user what you changed.";
+                    out["hint"] =
+                        "Saved, but NOT applied yet: the project keeps running with your settings until the "
+                        "user accepts " +
+                        after->projectFile +
+                        " once in the editor (Settings > AI > Roles, with this project open). No command can accept "
+                        "it. Tell the user what you changed.";
                 } else if (!after->fileExists) {
                     out["hint"] = "The project has no AI settings file now: every value is the user's.";
                 } else {

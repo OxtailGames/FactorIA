@@ -13,10 +13,15 @@
 #include <mutex>
 #include <thread>
 
+#include "fa/editor/agent_ui.h"
+#include "ai_editor.h"
 #include "ai_project_edit.h"
+#include "ai_runs.h"
 #include "auto_play_job.h"
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "reports_panel.h"
+#include "shell.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
 #include "fa/ai/savers.h"
@@ -25,8 +30,8 @@
 #include "fa/tooling/feedback_share.h"
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
+#include "settings_dock.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -279,9 +284,73 @@ void Editor::at_section_P(AtScript& at) {
         at_check(run && run->modified == std::vector<std::string>{"scripts/revert_old.js"} &&
                      run->added == std::vector<std::string>{"scripts/revert_new.js"} && run->sceneChanged,
                  "the transcript lists what the run changed: a modified file, an added file, the scene");
-        at_check(at_visible("ai:revert") && at_enabled("ai:revert"), "the run offers a Revert button");
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return !ai_changes_busy(); };
     });
     snap("editor_ai_run_changed.png");
+    // The run's buttons are above its rows: a small display has them out of sight.
+    scroll_to("ai:revert", "AI Assistant", 6);
+    step(2, [this] {
+        at_check(at_visible("ai:revert") && at_enabled("ai:revert"), "the run offers a Revert button");
+        at_check(at_visible("ai:change:keepAll"), "...and Keep all, once its changes are compared");
+    });
+    // One change of the run, by the ids of the real window: a row shows its buttons while it holds the focus.
+    const auto focus_change = [this](const std::string& what) {
+        std::string id;
+        for (const toolui::Node& node : shell_->ui().nodes())
+            if (id.empty() && node.kind == "aiChange" && node.name.find(what) != std::string::npos) id = node.id;
+        at_check(!id.empty(), "the run's changes have a row for " + what);
+        if (!id.empty()) shell_->ui().set_focus(id);
+    };
+    step(3, [focus_change] { focus_change("revert_old"); });
+    step(2, [this] {
+        at_check(at_visible("ai:change:keep") && at_visible("ai:change:undo"), "a change offers Keep and Undo");
+        int rows = 0, open = 0;
+        for (const toolui::Node& node : shell_->ui().nodes()) {
+            const std::string_view id = node.id;
+            if (!id.starts_with("editor/dock/panel/ai/")) continue;
+            const bool row = node.kind == "aiChange";
+            const bool button = id.ends_with("/keep") || id.ends_with("/undo") || id.ends_with("/redo");
+            if (!row && !button) continue;
+            rows += row;
+            if (!agent_node_access(id, {}, true, false).person) {
+                ++open;
+                std::printf("autotest: open to an agent: %s\n", std::string(id).c_str());
+            }
+        }
+        at_check(rows > 0 && open == 0, "keeping and undoing a change are the person's, not an agent's");
+    });
+    step(3, [focus_change] { focus_change("RevertCoin"); });
+    click("ai:change:undo");
+    step(4, [this] {
+        at_check(world().find("RevertCoin").is_null(), "Undo on the coin's change takes the coin away");
+        undo();
+        at_check(!world().find("RevertCoin").is_null(), "...as ONE Ctrl+Z step");
+    });
+    // The viewport as it was when the run started, over the one of now.
+    const auto tap = [this, step](int key) {
+        step(1, [this, key] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, key); });
+        step(2, [this, key] { inject_key(SAPP_EVENTTYPE_KEY_UP, key); });
+    };
+    const auto camera = std::make_shared<std::string>();
+    scroll_to("ai:change:compare", "AI Assistant", 6);
+    step(2, [this, camera] {
+        at_check(at_visible("ai:change:compare") && at_enabled("ai:change:compare"),
+                 "the run offers Compare: the scene was in view when it started");
+        *camera = viewCam_.camera.to_json().dump() + (viewCam_.free ? " free" : " game");
+    });
+    click("ai:change:compare");
+    step(4, [this] { at_check(!aiCompare_.shown().empty(), "Compare puts the picture of before over the viewport"); });
+    snap("editor_ai_compare.png");
+    tap(SAPP_KEYCODE_LEFT);
+    step(2, [this] { at_check(aiCompare_.split() < 0.5f, "an arrow moves the line"); });
+    tap(SAPP_KEYCODE_ESCAPE);
+    step(3, [this, camera] {
+        at_check(aiCompare_.shown().empty(), "Escape closes the comparison");
+        at_check(*camera == viewCam_.camera.to_json().dump() + (viewCam_.free ? " free" : " game"),
+                 "...and the person's camera is back");
+    });
+    scroll_to("ai:revert", "AI Assistant", 6);
     click("ai:revert");
     step(4, [this] { at_check(at_visible("ai:revert:confirm"), "Revert asks before it changes anything"); });
     snap("editor_ai_revert_confirm.png");
@@ -312,6 +381,9 @@ void Editor::at_section_P(AtScript& at) {
                      stdfs::exists(project_file("scripts/revert_new.js")),
                  "Undo revert brings the run's files back");
         at_check(!world().find("RevertCoin").is_null(), "...and the run's scene");
+    });
+    scroll_to("ai:revert", "AI Assistant", 6);
+    step(2, [this, project_file] {
         at_check(at_visible("ai:revert"), "...and the run can be reverted again");
         std::error_code ec;
         stdfs::remove(project_file("scripts/revert_old.js"), ec);
@@ -595,7 +667,7 @@ void Editor::at_section_R(AtScript& at) {
         step(3, [this] {
             at_check(play_state() != PlayState::Edit, "a play session runs");
             at_check(!at_enabled("update:restart") && !disk_restart_blocker().empty(),
-                     "Restart is off while a play session runs (" + disk_restart_blocker() + ")");
+                     "Restart is off while a play session runs (" + english(disk_restart_blocker()) + ")");
         });
         snap("editor_update_disk.png");
         step(2, [this] {
@@ -638,7 +710,7 @@ void Editor::at_section_U(AtScript& at) {
     // ------------------------------------------------------------------------------------ U. Layout kept
     // A layout the user changed (a panel floated, a tab moved to another dock, a column made wider) is in the layout file when the
     // editor goes down, and comes back when a project opens again: straight away, and after a visit to the welcome screen (which
-    // has its own ImGui context, without the dock space). The test uses its own layout file; the real one is put back at the end.
+    // is another interface). The layout file is the autotest's own.
     {
         auto reopen_wait = [this](bool viaWelcome) {
             const std::string dir = projectDir_;
@@ -656,86 +728,187 @@ void Editor::at_section_U(AtScript& at) {
                        uiFrame_ >= u0 + 8 + (viaWelcome ? 10 : 0);
             };
         };
+        // The frame's layout file is in the autotest's own user folder (build_shell): without it, the default layout.
         step(2, [this, reopen_wait] {
-            atIniSaved_ = iniPath_;
-            iniPath_ = atOutDir_ + "/layout_test.ini";
+            drop_shell();
             std::error_code ec;
-            stdfs::remove(iniPath_, ec);
-            reopen_wait(
-                false);  // no layout file yet: the default layout, and the file is written when the UI goes down
+            stdfs::remove_all(fs::path_from_utf8(projectDir_) / ".factoria" / "autotest-user" / "layouts", ec);
+            reopen_wait(false);
         });
         step(2, [this] {
-            at_check(!panel_floating("Console") && panel_node("Console") != 0,
-                     "no layout file: Console starts docked (the default layout)");
-            at_check(panel_node("Project") == panel_node("Console"), "...in the same dock as Project");
-            at_check(panel_node("Project") != panel_node("Hierarchy"), "...and Project is not with the Hierarchy");
-            // The user's changes: Console floats, Project joins the Hierarchy and the left column gets wider.
-            ImGuiContext& g = *GImGui;
-            ImGuiWindow* console = panel_window("Console");
-            ImGui::DockContextQueueUndockWindow(&g, console);
-            ImGuiWindow* hier = panel_window("Hierarchy");
-            if (hier && hier->DockNode && panel_window("Project"))
-                ImGui::DockContextQueueDock(&g, hier->DockNode->HostWindow, hier->DockNode, panel_window("Project"),
-                                            ImGuiDir_None, 0.0f, false);
-            if (hier && hier->DockNode) {
-                ImGuiDockNode* col = hier->DockNode->ParentNode;
-                while (col && col->ParentNode && col->ParentNode->SplitAxis != ImGuiAxis_X) col = col->ParentNode;
-                if (col &&
-                    col->ParentNode) {  // the node of the left column inside the X split: take 200 px from its sibling
-                    ImGuiDockNode* sib = col->ParentNode->ChildNodes[0] == col ? col->ParentNode->ChildNodes[1]
-                                                                               : col->ParentNode->ChildNodes[0];
-                    col->SizeRef.x += 200;
-                    if (sib) sib->SizeRef.x = std::max(100.0f, sib->SizeRef.x - 200);
+            at_check(showViewport_ && showHierarchy_ && showInspector_ && !showConsole_ && !showProject_ && !showAi_ &&
+                         !showFeedback_,
+                     "no layout file: the scene and the right column, and nothing else");
+            showConsole_ = showProject_ = showFeedback_ = true;  // as the Panels button opens them
+        });
+        auto group = [this](const char* id) {
+            const toolui::DockNode* g = shell_->layout().group_of(id);
+            return g ? g->id : 0u;
+        };
+        step(4, [this, group] {
+            at_check(group("console") != 0 && group("project") == group("console"), "Console opens with Project");
+            at_check(group("project") != group("hierarchy"), "...and Project is not with the Hierarchy");
+            // The user's changes: Console gets a group of its own, Project joins the Hierarchy and the right column gets
+            // wider.
+            toolui::DockLayout& layout = shell_->layout();
+            layout.move(shell_->panels(), "console", "", {group("inspector"), toolui::DockZone::Bottom, -1});
+            layout.move(shell_->panels(), "project", "", {group("hierarchy"), toolui::DockZone::Into, -1});
+            // The column that holds the Hierarchy's group, wherever it is in the tree: its size is its width.
+            const std::uint32_t tree = group("hierarchy");
+            std::function<std::uint32_t(const toolui::DockNode&)> column_of =
+                [&column_of, tree](const toolui::DockNode& n) -> std::uint32_t {
+                for (const toolui::DockNode& child : n.children) {
+                    if (child.id == tree) return n.id;
+                    if (const std::uint32_t found = column_of(child)) return found;
                 }
-            }
-            showFeedback_ = false;  // a panel closed with its X, and one opened from the View menu
-            showAudio_ = true;
-            atLayoutWidth_ = panel_width("Hierarchy");
+                return 0;
+            };
+            if (const std::uint32_t column = column_of(layout.root()))
+                layout.set_sizes({{column, at_panel_width("Hierarchy") + 200.0f}});
+            atLayoutWidth_ = at_panel_width("Hierarchy");
+            showFeedback_ = false;  // a panel closed with its X, and one opened from the Panels button
+            showProfiler_ = true;
         });
-        step(4, [] {
-            ImGui::SetWindowPos("Console", ImVec2(300, 300));
-            ImGui::SetWindowSize("Console", ImVec2(420, 210));
-        });
-        step(6, [this] {
-            at_check(panel_floating("Console"), "the test floated Console");
-            at_check(panel_node("Project") == panel_node("Hierarchy") && panel_node("Project") != 0,
+        step(6, [this, group] {
+            at_check(group("console") != 0 && group("console") != group("project"), "the test moved Console away");
+            at_check(group("project") == group("hierarchy") && group("project") != 0,
                      "the test moved Project next to the Hierarchy");
-            at_check(panel_width("Hierarchy") > atLayoutWidth_ + 100,
-                     "the test made the left column wider (" + std::to_string(atLayoutWidth_) + " -> " +
-                         std::to_string(panel_width("Hierarchy")) + ")");
-            atLayoutWidth_ = panel_width("Hierarchy");
+            // (Project is the tab in front of that group now: a window behind another tab is not laid out.)
+            at_check(at_panel_width("Project") > atLayoutWidth_ + 100,
+                     "the test made the right column wider (" + std::to_string(atLayoutWidth_) + " -> " +
+                         std::to_string(at_panel_width("Project")) + ")");
+            atLayoutWidth_ = at_panel_width("Project");
         });
         step(2, [reopen_wait] { reopen_wait(false); });
-        auto check_changed_layout = [this](const std::string& when) {
-            at_check(!showFeedback_ && showAudio_ && showConsole_,
-                     "the closed panel (Engine Feedback) is still closed and the opened one (Audio) still open " +
-                         when);
-            at_check(panel_floating("Console"), "Console is still floating " + when);
-            const ImGuiWindow* c = panel_window("Console");
-            at_check(c && std::fabs(c->Size.x - 420) < 3 && std::fabs(c->Size.y - 210) < 3,
-                     "...with the size the user gave it " + when);
-            at_check(panel_node("Project") == panel_node("Hierarchy") && panel_node("Project") != 0,
+        auto check_changed_layout = [this, group](const std::string& when) {
+            at_check(!showFeedback_ && showProfiler_ && showConsole_,
+                     "the closed panel (Help) is still closed and the opened one (Performance) still open " + when);
+            at_check(group("console") != 0 && group("console") != group("inspector") &&
+                         group("console") != group("profiler"),
+                     "Console is still in a group of its own " + when);
+            at_check(group("project") == group("hierarchy") && group("project") != 0,
                      "Project is still next to the Hierarchy " + when);
-            at_check(std::fabs(panel_width("Hierarchy") - atLayoutWidth_) < 6,
-                     "the left column keeps its width " + when + " (" + std::to_string(panel_width("Hierarchy")) +
+            at_check(std::fabs(at_panel_width("Project") - atLayoutWidth_) < 6,
+                     "the right column keeps its width " + when + " (" + std::to_string(at_panel_width("Project")) +
                          " vs " + std::to_string(atLayoutWidth_) + ")");
         };
         step(2, [check_changed_layout] { check_changed_layout("after the project is opened again"); });
-        step(2, [reopen_wait] {
-            reopen_wait(true);
-        });  // through the welcome screen: its context must not wipe the dock data
+        step(2,
+             [reopen_wait] { reopen_wait(true); });  // through the welcome screen: its context must not wipe the layout
         step(2, [check_changed_layout] { check_changed_layout("after a visit to the welcome screen"); });
         step(2, [this] { resetLayout_ = true; });
         step(4, [this] {
-            at_check(!panel_floating("Console") && panel_node("Console") == panel_node("Project"),
-                     "Reset layout puts Console back in the bottom dock");
-            at_check(panel_node("Project") != panel_node("Hierarchy"), "...and Project away from the Hierarchy");
-            at_check(showFeedback_ && !showAudio_, "...and the panels that are open by default again");
+            at_check(showViewport_ && showHierarchy_ && showInspector_ && !showConsole_ && !showProfiler_ &&
+                         !showProject_,  // closed again: it is in no group at all
+                     "Reset layout gives the layout of a first start back");
+            showConsole_ = showProject_ = showAi_ = showFeedback_ = true;  // what the next sections start from
         });
-        step(2, [this, reopen_wait] {  // the real layout file again (none in the autotest), through a last reopen
-            iniPath_ = atIniSaved_;
-            reopen_wait(false);
+        step(4, [] {});
+
+        // Play in the whole window: the scene and Pause and Stop, nothing else; Stop gives the panels back.
+        auto wait_until = [this, &step](std::function<bool()> cond) {
+            step(1, [this, cond] {
+                atWaitCount_ = 0;
+                atWaitUntil_ = cond;
+            });
+        };
+        auto click_widget = [this, &step](const std::string& name) {
+            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget(name)); });
+            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name)); });
+            step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name)); });
+        };
+
+        // The start screen has Settings: alone in the window, a project's pages greyed, and Back to where it was.
+        const auto dir = std::make_shared<std::string>();
+        step(2, [this, dir] {
+            *dir = projectDir_;
+            close_project();
+            atReopenDir_ = *dir;
+            atReopenIn_ = 100000;  // the checks reopen it themselves
         });
+        wait_until([this] { return !engine_ && at_visible("project:settings"); });
+        click_widget("project:settings");
+        wait_until([this] { return at_visible("aiset:tab:agents") && at_visible("welcome:back"); });
+        step(2, [this] {
+            at_check(!engine_ && showSettings_ && !at_enabled("platform:tab:general") && at_enabled("aiset:tab:agents"),
+                     "with no project Settings opens alone, the project's pages greyed");
+        });
+        at.snap("editor_welcome_settings.png");
+        click_widget("welcome:back");
+        wait_until([this] { return !welcome_settings_open() && at_visible("project:settings"); });
+        step(1, [this] {
+            at_check(!showSettings_ && !welcome_settings_open(), "Back gives the start screen back");
+            atReopenIn_ = 1;
+        });
+        wait_until([this] { return engine_ && pendingOpen_.empty() && !pendingWelcome_ && atReopenIn_ == 0; });
+        step(4, [this, dir] { at_check(projectDir_ == *dir && shell_, "and the project opens again"); });
+        // Help is a tab of the middle: at 1024x642 a project opens with it maximized over the other panels, and the
+        // checks below want them back.
+        step(4, [this] { shell_->layout().restore(); });
+
+        step(2, [this] {
+            playFullWindow_ = true;  // the autotest's setup turns it off
+            atLayoutWidth_ = vpImageSize_.x * vpImageSize_.y;
+            inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_F5);
+        });
+        step(3, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_F5); });
+        wait_until([this] { return shell_->stage() && at_visible("play:stop"); });
+        step(4, [this] {
+            at_check(play_state() == PlayState::Playing && shell_->shown("viewport") && !shell_->shown("hierarchy") &&
+                         !shell_->shown("console"),
+                     "while the game plays it has the window: the scene and no other panel");
+            at_check(at_visible("play:pause") && at_visible("play:stop") && !at_visible("toolbar:gizmo:move"),
+                     "...with Pause and Stop over it and no toolbar");
+            atPendingShots_.push_back(atOutDir_ + "/editor_play_full.png");
+            at_check(vpImageSize_.x * vpImageSize_.y > atLayoutWidth_ * 1.2f, "...and the picture is bigger");
+            at_check(showHierarchy_ && showConsole_, "the open panels stay open behind it");
+        });
+        click_widget("play:pause");
+        wait_until([this] { return play_state() == PlayState::Paused && at_visible("play:play"); });
+        step(4, [this] {
+            at_check(at_visible("toolbar:timebar-moments") || at_visible("toolbar:timebar"),
+                     "paused, the time bar is under Pause and Stop");
+            atPendingShots_.push_back(atOutDir_ + "/editor_play_paused.png");
+        });
+        click_widget("play:play");
+        wait_until([this] { return play_state() == PlayState::Playing && at_visible("play:pause"); });
+        step(2, [this] {
+            at_check(shell_->ui().focus() == Shell::kStage, "the keyboard goes back to the game after a button");
+        });
+        click_widget("play:stop");
+        wait_until([this] { return !shell_->stage() && at_visible("toolbar:gizmo:move"); });
+        step(4, [this] {
+            at_check(play_state() == PlayState::Edit && shell_->shown("hierarchy") && showConsole_ && showFeedback_,
+                     "Stop gives the frame and its panels back");
+            playFullWindow_ = false;
+        });
+        step(4, [] {});
+
+        // The viewport keeps its picture: a pointer over a panel draws no scene, a change of the world does.
+        auto over_hierarchy = [this](float down) {
+            const std::optional<Rect> panel = at_panel_rect("Hierarchy");
+            at_check(panel.has_value(), "the Hierarchy panel is there to move the pointer over");
+            if (panel) inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{panel->x + panel->w * 0.5f, panel->y + down});
+        };
+        step(2, [over_hierarchy] { over_hierarchy(60.0f); });
+        wait_until([] {
+            const jobs::Info pool = jobs::info();
+            return pool.pending == 0 && pool.mainTasksQueued == 0;
+        });
+        auto draws = std::make_shared<std::uint64_t>(0);
+        step(8, [this, draws] { *draws = engine_->draw_count(); });
+        for (int i = 0; i < 6; ++i) step(2, [over_hierarchy, i] { over_hierarchy(70.0f + 14.0f * float(i)); });
+        auto added = std::make_shared<Entity>(kNullEntity);
+        step(4, [this, draws, added] {
+            at_check(engine_->draw_count() == *draws, "a pointer over a panel draws no scene (" +
+                                                          std::to_string(engine_->draw_count() - *draws) + " draws)");
+            *added = world().create();
+        });
+        step(4, [this, draws, added] {
+            at_check(engine_->draw_count() > *draws, "a change of the world draws it again");
+            world().destroy(*added);
+        });
+        step(4, [] {});
     }
 }
 
@@ -751,7 +924,7 @@ void Editor::at_section_V(AtScript& at) {
     step(2, [this, project_file] {
         std::error_code ec;
         stdfs::remove_all(project_file(".factoria/ai/reviews"), ec);
-        aiReviewDirty_ = true;
+        reports_panel().reviews_changed();
         aiFactory_ = [](const ai::ProviderConfig&) -> Result<std::shared_ptr<ai::ChatProvider>> {
             return std::shared_ptr<ai::ChatProvider>(std::make_shared<ReviewerProvider>());
         };
@@ -778,9 +951,10 @@ void Editor::at_section_V(AtScript& at) {
     click("menu:ai");
     click("menu:ai-roles");
     step(3, [this] {
-        at_check(showAiSettings_, "AI > Roles... opens the AI settings window");
+        at_check(showSettings_ && settings_dock().window.page() == "roles",
+                 "AI > Roles... opens Settings > AI > Roles");
         at_check(at_visible("ai:roles:enabled:orchestrator") && !at_enabled("ai:roles:enabled:orchestrator"),
-                 "the Roles window shows the orchestrator's Enabled checkbox ticked and disabled");
+                 "the Roles page shows the orchestrator's Enabled checkbox ticked and disabled");
         at_check(at_visible("ai:roles:enabled:artist") && at_enabled("ai:roles:enabled:artist") &&
                      at_visible("ai:roles:enabled:reviewer"),
                  "...and an Enabled checkbox for the other roles");
@@ -797,18 +971,40 @@ void Editor::at_section_V(AtScript& at) {
             at_check(aiConfig_.role_enabled(ai::kRoleArtist), "Revert leaves the configuration alone");
         }
         at_check(aiRolesEdit_[ai::kRoleArtist].enabled, "...and puts the Enabled checkbox back");
-        showAiSettings_ = false;
-        aiSettings_ = AiSettingsDraft{};
+        showSettings_ = false;
+        ai_settings_discard();
     });
     click("ai:review:game");
     step(3, [this] {
         at_check(at_visible("ai:review:start") && !aiReview_.active && !ai_busy() && chat().empty(),
                  "a review button asks first: nothing runs until Start is pressed");
+        // By the ids they have in the window: the rules of agent_ui_person.cpp name paths.
+        int counts = 0, focuses = 0, chats = 0, open = 0;
+        for (const toolui::Node& node : shell_->ui().nodes()) {
+            const std::string_view id = node.id;
+            const bool review = id.find("/aireview/") != std::string_view::npos;
+            const bool chat = id.starts_with("editor/dock/panel/ai/") && node.role == toolui::Role::Tab;
+            const bool count = review && id.ends_with("/count"), focus = review && id.ends_with("/focus");
+            if (!chat && !count && !focus) continue;
+            counts += count;
+            focuses += focus;
+            chats += chat;
+            if (!agent_node_access(id, {}, false, false).person) {
+                ++open;
+                std::printf("autotest: open to an agent: %s\n", std::string(id).c_str());
+            }
+        }
+        at_check(counts > 0 && focuses > 0 && chats > 0 && open == 0,
+                 "what a review is asked with and the chats' tabs are the person's, not an agent's");
     });
     click("ai:review:start");
     step(2, [this] {
         atWaitCount_ = 0;
         atWaitUntil_ = [this] { return !aiReview_.active && !ai_busy(); };
+    });
+    step(1, [this] {  // the saved reviews are read off this thread
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return !reports_panel().busy() && reports_panel().review() != nullptr; };
     });
     step(4, [this] {
         at_check(!aiReview_.active && !ai_running(), "the review finished");
@@ -829,11 +1025,12 @@ void Editor::at_section_V(AtScript& at) {
         for (const ChatItem& c : chat())
             if (c.kind == ChatItem::Kind::User) onlyReview = onlyReview && c.role == "review";
         at_check(onlyReview, "the review ran in its own tab: nothing was posted as a message to the orchestrator");
-        at_check(aiReviewsShown_, "the AI reviews window opens with the report");
+        at_check(shell_->shown("reports") && reports_panel().tab() == "reviews" && at_shown("rep:review:send"),
+                 "the Reports panel opens on the AI reviews with the report");
         at_check(play_state() == PlayState::Edit, "the project stays in edit mode");
     });
     snap("editor_ai_review.png");
-    click("ai:review:send");
+    click("rep:review:send");
     step(2, [this] {
         atWaitCount_ = 0;
         atWaitUntil_ = [this] { return !ai_busy(); };
@@ -845,11 +1042,12 @@ void Editor::at_section_V(AtScript& at) {
             sent = sent ||
                    (c.kind == ChatItem::Kind::User && c.role != "review" && c.text.find("7.5") != std::string::npos);
         at_check(sent, "Send to orchestrator posts the report as a user message into an orchestrator chat");
+        at_check(shell_->shown("ai"), "...and the AI Assistant shows that conversation");
         at_check(chat_.tabs.size() >= 2, "...in a new tab, because the active one was the review's own");
         std::error_code ec;
         stdfs::remove_all(projectDir_ + "/.factoria/ai/reviews", ec);
-        aiReviewDirty_ = true;
-        aiReviewsShown_ = false;
+        reports_panel().reviews_changed();
+        showReports_ = false;
         aiFactory_ = nullptr;
         if (atSavedConfig_) {
             std::lock_guard<std::mutex> lock(aiMu_);
@@ -879,7 +1077,6 @@ void Editor::at_section_W(AtScript& at) {
                 chat_.clear();
             }
             while (chat_.tabs.size() > 1) chat_.close(static_cast<int>(chat_.tabs.size()) - 1);
-            aiTabForce_ = 2;
         };
         auto info_warnings = [](const AiChat* c) {
             int n = 0;
@@ -927,7 +1124,6 @@ void Editor::at_section_W(AtScript& at) {
             chat_.add(static_cast<i64>(std::time(nullptr)));
             ai_start("Probe C [A]");  // the third: no slot
             v->c = chat_.current().id;
-            aiTabForce_ = 2;
         });
         step(3, [this, v] {
             at_check(ai_run_count() == 2 && ai_chat_running(v->a) && ai_chat_running(v->b),
@@ -937,7 +1133,7 @@ void Editor::at_section_W(AtScript& at) {
                 "a third chat is held back by limits.maxConcurrentRuns (it did not start, its message was not sent)");
             play();
             at_check(play_state() == PlayState::Edit, "Play waits while the assistant edits");
-            const std::string note = ai_editing_note();
+            const std::string note = english(ai_editing_note());
             at_check(note.find("Probe A") != std::string::npos && note.find("Probe B") != std::string::npos,
                      "...and the note names the chats that work: " + note);
         });
@@ -989,10 +1185,10 @@ void Editor::at_section_W(AtScript& at) {
                          !read_file(project_file("scripts/u_b.js")).empty(),
                      "both runs' files are on disk");
             chat_.select(chat_.index_of(v->a));
-            aiTabForce_ = 2;
         });
         step(3, [] {});
-        scroll_to("ai:revert", "AI Assistant");  // A's warnings push it below the fold of a small display
+        // The chat opens at its end, and A's warnings land after its Run item when B ends last: it is up then.
+        scroll_to("ai:revert", "AI Assistant", 6);
         click("ai:revert");
         step(4, [this] {
             at_check(at_visible("ai:revert:confirm") && at_visible("ai:revert:confirm-all"),
@@ -1023,11 +1219,25 @@ void Editor::at_section_W(AtScript& at) {
             ai_start("Probe L [L]");
             v->b = chat_.current().id;
             chat_.select(chat_.index_of(v->a));
-            aiTabForce_ = 2;
             atWaitCount_ = 0;
             atWaitUntil_ = [this, v] { return ai_chat_running(v->a) && ai_chat_running(v->b); };
         });
-        step(3, [] {});
+        step(3, [this, v] {
+            // More of the reply the panel already shows: nothing it counts changes but the text.
+            ai::AgentEvent more;
+            more.type = ai::AgentEvent::Type::TextDelta;
+            more.text = "Still here.";
+            const auto now = std::chrono::steady_clock::now().time_since_epoch();
+            if (AiRun* run = ai_run_of(v->a))
+                run->note_event(more, std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+        });
+        const auto grown = [this] {
+            const AiConversation& c = aiDock_->panel.conversation();
+            for (std::size_t i = 0; i < c.size(); ++i)
+                if (c.block(i).text.find("Still here.") != std::string::npos) return true;
+            return false;
+        };
+        step(5, [this, grown] { at_check(grown(), "text added to a reply already on screen is shown"); });
         click("ai:stop");
         step(2, [this, v] {
             atWaitCount_ = 0;
@@ -1135,7 +1345,6 @@ void Editor::at_section_W(AtScript& at) {
             aiLocks_.release_run(b);
             stand_in(chat_.current().id);
             ai_folder_lock_check(chat_.current().id, "fs.write", Json::object({{"path", "assets/lock_probe.png"}}));
-            aiTabForce_ = 2;
         });
         step(3, [this] {
             at_check(at_visible("ai:lock:release:assets"), "the status line has a Release button for each held folder");

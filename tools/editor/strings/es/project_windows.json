@@ -1,0 +1,27 @@
+{
+  "editor": {
+    "project_windows": {
+      "allow": {
+        "publish": "publicar o subir builds",
+        "writeOutside": "escribir archivos fuera del proyecto"
+      },
+      "drawing": {
+        "asks": "{file} pide más de lo que tiene un agente: permítelo en el menú de la vista",
+        "leftOut": "{file}: {number} formas fuera (el límite)",
+        "still": "{file} sigue trabajando",
+        "stopped": "{file} se detuvo: {why}",
+        "untrusted": "Este proyecto no es de confianza: sus dibujos en la escena no se ejecutan."
+      },
+      "say": {
+        "allow": "Permitir",
+        "changedAsks": "{path} cambió desde que lo dejaste correr y pide: {list}. Hasta que lo permitas no puede.",
+        "notThere": "No está {path}. La ventana vuelve con el archivo.",
+        "startAgain": "Empezar de nuevo",
+        "stillWorking": "Sigue trabajando...",
+        "stop": "Parar",
+        "isTurnedOff": "{path} está apagada.",
+        "turnOn": "Encender"
+      }
+    }
+  }
+}

@@ -132,6 +132,21 @@ TEST_CASE("fs: writes replace the file atomically through a temporary file that 
     CHECK(names_in(p.dir / "scenes") == std::vector<std::string>{"a.scene.json"});
 }
 
+TEST_CASE("fs: a WriteWatch is told of both names of a rename, before it happens") {
+    TempProject p;
+    REQUIRE(fs::write_text("data/from.txt", "x").ok());
+    std::vector<std::string> told;
+    {
+        const fs::WriteWatch watch([&](const std::filesystem::path& file) {
+            told.push_back(file.filename().string() + (std::filesystem::exists(file) ? "+" : "-"));
+        });
+        std::error_code ec;
+        fs::replace_file(p.dir / "data" / "from.txt", p.dir / "data" / "to.txt", ec);
+        REQUIRE_FALSE(ec);
+    }
+    CHECK(told == std::vector<std::string>{"from.txt+", "to.txt-"});
+}
+
 TEST_CASE("fs: UnflushedWrites covers its scope and its thread, and the write stays whole") {
     TempProject p;
     CHECK_FALSE(fs::UnflushedWrites::active());
@@ -655,4 +670,23 @@ TEST_CASE("fs: read_range answers the bytes asked for and no more than the file 
     // Nothing stays open between two calls: the file can be replaced.
     REQUIRE(fs::write_text("data/cache.bin", "abc").ok());
     CHECK(text(fs::read_range("data/cache.bin", 1, 8)) == "bc");
+}
+
+TEST_CASE("fs: a write log collects what its thread writes and removes") {
+    TempProject project;
+    std::vector<stdfs::path> log;
+    REQUIRE(fs::write_text("before.txt", "x").ok());
+    {
+        const fs::WriteLog logging(log);
+        REQUIRE(fs::write_text("sub/a.txt", "a").ok());
+        fs::note_write(project.dir / "by-hand.bin");
+        std::error_code ec;
+        CHECK(fs::remove_file(project.dir / "before.txt", ec));
+        CHECK_FALSE(fs::remove_file(project.dir / "never-there.txt", ec));
+        std::thread([] { CHECK(fs::write_text("other-thread.txt", "x").ok()); }).join();
+    }
+    REQUIRE(fs::write_text("after.txt", "x").ok());
+    std::vector<std::string> names;
+    for (const stdfs::path& p : log) names.push_back(p.filename().string());
+    CHECK(names == std::vector<std::string>{"a.txt", "by-hand.bin", "before.txt"});
 }

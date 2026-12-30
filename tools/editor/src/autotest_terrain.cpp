@@ -1,4 +1,4 @@
-// Autotest section T3: the terrain tool (View > Terrain tool, terrain_tool.cpp). A 3D scene with a camera and a Terrain3D with two layers;
+// Autotest section T3: the terrain tool (Panels > Terrain tool, terrain_tool.cpp). A 3D scene with a camera and a Terrain3D with two layers;
 // the mouse is injected over the viewport at the screen points of ground points, so the tool finds the ground under it the way a user's
 // mouse does. A sculpt stroke, a paint stroke and a holes stroke each change the terrain, are ONE undo step of the editor and ONE step of
 // the terrain's own history, and Undo / Redo give back the exact samples (a checksum); an undo of an unrelated edit (a scene snapshot) keeps
@@ -14,8 +14,6 @@
 #include "editor_internal.h"
 #include "fa/core/fs.h"
 #include "fa/scene/terrain.h"
-#include "imgui.h"
-#include "imgui_internal.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -69,6 +67,7 @@ struct T3State {
     std::uint64_t before = 0, after = 0;
     std::size_t paintedBefore = 0;
     float centreBefore = 0;
+    float radius0 = 0;
     std::string holesPath;
 };
 
@@ -139,39 +138,50 @@ void Editor::at_section_T3(AtScript& at) {
         terrain_ = TerrainUi{};
         terrain_.brush = BrushSettings{4.0f, 1.0f, 1.0f};
         terrain_.amount = 0.5f;
-        showTerrainTool_ = true;
-        pendingFocus_ = "Terrain tool";
+        open_panel("inspector");  // the tool is a section of it
         dirty_ = false;
         m->undo0 = undo_depth();
     });
-    step(4, [this] { pendingFocus_ = "Terrain tool"; });
-    // The panel docks next to the Inspector on a first run, but a layout saved on disk, a small display or a floating window can put
-    // it over the strokes: a panel that is not docked and overlaps the viewport image moves to the top-left, over the left column.
-    step(3, [this] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Terrain tool");
-        at_check(w != nullptr, "the Terrain tool window exists");
-        if (!w || w->DockId != 0 || w->DockNode != nullptr) return;
-        const bool over = w->Pos.x < vpImageMin_.x + vpImageSize_.x && w->Pos.x + w->Size.x > vpImageMin_.x &&
-                          w->Pos.y < vpImageMin_.y + vpImageSize_.y && w->Pos.y + w->Size.y > vpImageMin_.y;
-        if (!over) return;
-        ImGui::SetWindowPos(w, ImVec2(8, 28));
-        ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(340.0f, vpImageMin_.x - 16.0f)), 520));
-    });
+    step(4, [] {});
+    step(3, [this] { at_check(at_visible("ter:section"), "the Inspector shows the Terrain tool section"); });
+    snap("editor_terrain_section.png");
     step(2, [this, heights] {
         at_check(heights() != nullptr, "the terrain's heights are loaded");
-        at_check(at_visible("terrain:mode:sculpt") && at_visible("terrain:mode:paint") &&
-                     at_visible("terrain:mode:holes"),
+        at_check(at_visible("ter:mode:sculpt") && at_visible("ter:mode:paint") && at_visible("ter:mode:holes"),
                  "the panel lists the Sculpt, Paint and Holes modes");
         at_check(!terrain_tool_active(), "no mode is on yet: the viewport tool is off and the gizmo keeps the clicks");
     });
 
     // ---- Sculpt: a raise stroke
-    click("terrain:mode:sculpt");
+    click("ter:mode:sculpt");
     step(4, [this] {
         at_check(terrain_.mode == TerrainMode::Sculpt && terrain_tool_active(), "Sculpt turns the viewport tool on");
-        at_check(at_visible("terrain:sculpt:raise") && at_visible("terrain:radius") && at_visible("terrain:falloff"),
+        at_check(at_visible("ter:sculpt:raise") && at_visible("ter:radius") && at_visible("ter:falloff"),
                  "the panel shows the sculpt tools and the brush settings");
     });
+    // ---- the brush keys: from a button of the section, never while a number of it is typed
+    click("ter:sculpt:raise");
+    step(3, [this, m] {
+        at_check(!vpHovered_ && !vpFocused_, "the keyboard is on the section, not on the viewport");
+        m->radius0 = terrain_.brush.radius;
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_RIGHT_BRACKET);
+    });
+    step(3, [this, m] {
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_RIGHT_BRACKET);
+        at_check(terrain_.brush.radius > m->radius0, "] after a press on a section button grows the brush");
+        m->radius0 = terrain_.brush.radius;
+    });
+    click("ter:radius");
+    step(3, [this] {
+        at_check(typing(), "a press on the radius field types in it");
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_RIGHT_BRACKET);
+    });
+    step(3, [this, m] {
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_RIGHT_BRACKET);
+        at_check(terrain_.brush.radius == m->radius0, "...and ] does not move the brush while typing");
+    });
+    click("ter:sculpt:raise");
+    step(2, [this] { terrain_.brush.radius = 4.0f; });
     step(2, [this, heights, m] {
         const std::shared_ptr<TerrainHeights> h = heights();
         m->before = checksum(*h);
@@ -233,9 +243,9 @@ void Editor::at_section_T3(AtScript& at) {
     });
 
     // ---- Paint: layer 1
-    click("terrain:mode:paint");
+    click("ter:mode:paint");
     step(4, [this] { at_check(terrain_.mode == TerrainMode::Paint, "the Paint mode is on"); });
-    click("terrain:layer:1");
+    click("ter:layer:1");
     step(3, [this, heights, m] {
         at_check(terrain_.layer == 1, "the second layer is picked in the panel");
         const std::shared_ptr<TerrainHeights> h = heights();
@@ -264,9 +274,9 @@ void Editor::at_section_T3(AtScript& at) {
     });
 
     // ---- Holes: a cut
-    click("terrain:mode:holes");
+    click("ter:mode:holes");
     step(4, [this, heights, m] {
-        at_check(terrain_.mode == TerrainMode::Holes && at_visible("terrain:holes:cut"),
+        at_check(terrain_.mode == TerrainMode::Holes && at_visible("ter:holes:cut"),
                  "the Holes mode shows Cut and Fill");
         const std::shared_ptr<TerrainHeights> h = heights();
         m->before = checksum(*h);
@@ -321,7 +331,7 @@ void Editor::at_section_T3(AtScript& at) {
         at_check(!saved, "Save fails when a terrain file cannot be written");
         bool told = false;
         for (const Toast& t2 : toasts_)
-            if (t2.level == 2 && t2.text.find("Save failed") != std::string::npos) told = true;
+            if (t2.level == 2 && english(t2.text).find("Save failed") != std::string::npos) told = true;
         at_check(told, "...and says so in a toast");
         at_check(dirty() && has_unsaved_work() && heights()->any_unsaved(), "...and nothing is marked as saved");
         std::filesystem::remove_all(fs::path_from_utf8(projectDir_ + "/" + m->holesPath), ec);
@@ -365,6 +375,7 @@ void Editor::at_section_T3(AtScript& at) {
     step(3, [this, heights, m] {
         inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE);
         at_check(!terrain_.stroke.active(), "Esc ends the stroke");
+        at_check(terrain_tool_active(), "...and the tool stays on: that Esc was the stroke's");
         at_check(checksum(*heights()) == m->before, "...and gives the heights back");
         at_check(!dirty() && !heights()->any_unsaved() && !has_unsaved_work(),
                  "...and the scene and the terrain are as clean as before the stroke");
@@ -383,6 +394,91 @@ void Editor::at_section_T3(AtScript& at) {
     step(4, [this] {
         at_check(selected_id() == "t3_ground" && terrain_tool_active(),
                  "a click that misses the terrain keeps it selected and the tool on");
+    });
+
+    // ---- what gives the tool up, and what arms it again
+    step(3, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ESCAPE); });
+    step(3, [this] {
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE);
+        at_check(!terrain_tool_active() && selected_id() == "t3_ground", "Esc with no stroke gives the tool up");
+        // one tool of the viewport at a time: the brush of the World Map section gives way too
+        worldMap_.paint3d = true;
+        worldMap_.armedFor = selected_id();
+        open_panel("terrainTool");  // what the menu entry, the command palette and the quick open call
+        at_check(!worldMap_.paint3d, "arming the Terrain tool takes the viewport from the World Map brush");
+    });
+    step(3, [this] {
+        at_check(terrain_.mode == TerrainMode::Holes, "Terrain tool arms the mode it was on last");
+        showInspector_ = false;  // its tab closed
+        wake_in(0.0, "panels");
+    });
+    step(3, [this] {
+        at_check(!terrain_tool_active() && terrain_.mode == TerrainMode::Off,
+                 "closing the Inspector gives the tool up");
+        open_panel("inspector");
+    });
+    step(3, [this] {
+        at_check(!terrain_tool_active(), "...and opening it again arms nothing");
+        open_panel("terrainTool");
+    });
+    step(3, [this] {
+        at_check(terrain_tool_active(), "Terrain tool arms again");
+        select(Entity{});
+    });
+    step(3, [this] {
+        at_check(!terrain_tool_active(), "another selection gives the tool up");
+        open_panel("terrainTool");
+    });
+    step(3, [this] {
+        at_check(selected_id() == "t3_ground" && terrain_tool_active(),
+                 "with nothing selected, Terrain tool selects the only terrain and arms it");
+    });
+    // ---- in the middle of a stroke: the window losing the focus gives the stroke up, Play ends it and drops the tool
+    const auto begin_stroke = [this, &step, heights, m, panel_at] {
+        step(2, [this, heights, m, panel_at] {
+            terrain_.mode = TerrainMode::Sculpt;
+            m->before = checksum(*heights());
+            m->history0 = heights()->undo_depth();
+            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, panel_at(-6, 2));
+        });
+        step(2, [this, panel_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, panel_at(-6, 2)); });
+        step(2, [this, panel_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, panel_at(0, 2)); });
+        step(3, [this, heights, m] {
+            at_check(terrain_.stroke.active() && checksum(*heights()) != m->before,
+                     "a stroke is live and changed the heights");
+        });
+    };
+    begin_stroke();
+    step(3, [this] {
+        sapp_event lost{};
+        lost.type = SAPP_EVENTTYPE_UNFOCUSED;
+        on_event(&lost);
+    });
+    step(3, [this, heights, m] {
+        at_check(!terrain_.stroke.active() && checksum(*heights()) == m->before,
+                 "losing the window's focus gives the stroke up, and the heights back");
+        at_check(terrain_tool_active(), "...and the tool stays on, as with the window it was");
+        sapp_event back{};
+        back.type = SAPP_EVENTTYPE_FOCUSED;
+        on_event(&back);
+    });
+    step(2, [this, panel_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, panel_at(0, 2)); });
+    step(3, [] {});
+    begin_stroke();
+    step(2, [this] { play(); });
+    step(6, [this] {
+        at_check(play_ != PlayState::Edit && !terrain_.stroke.active(), "Play ends the stroke");
+        at_check(!terrain_tool_active() && terrain_.mode == TerrainMode::Off, "...and gives the tool up");
+    });
+    step(2, [this, panel_at] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, panel_at(0, 2)); });
+    step(2, [this] { stop(); });
+    step(6, [this, heights, m] {
+        at_check(!terrain_tool_active(), "Stop does not bring the tool back");
+        at_check(checksum(*heights()) != m->before && heights()->undo_depth() == m->history0 + 1,
+                 "...and what was sculpted is one step of the terrain's history");
+        const CommandResult c = engine_->commands().call("terrain.undo", Json::parse(R"({"entity":"t3_ground"})"));
+        at_check(c.ok && checksum(*heights()) == m->before, "...that terrain.undo takes back: " + c.error.dump());
+        open_panel("terrainTool");
     });
 
     // ---- Play and Stop: the game edits its own copy; Stop gives back the heights, the holes and the splat maps exactly
@@ -417,7 +513,6 @@ void Editor::at_section_T3(AtScript& at) {
     // ---- leave the fixture the next sections expect
     step(2, [this, project_file] {
         terrain_ = TerrainUi{};
-        showTerrainTool_ = false;
         write_file(project_file(scenePath_), kFixtureScene);
         reload_scene_from_disk();
         select_id("");

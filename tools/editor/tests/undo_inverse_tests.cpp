@@ -104,7 +104,8 @@ struct Session {
     }
     World& world() { return engine.world(); }
     Json scene() { return snapshot_scene(world()); }
-    bool run(const std::vector<UndoCommand>& cmds) {
+    template <class Commands>
+    bool run(const Commands& cmds) {
         for (const UndoCommand& c : cmds)
             if (!engine.commands().call(c.cmd, c.args).ok) return false;
         return true;
@@ -351,6 +352,37 @@ TEST_CASE("undo inverse: the forward command carries a target that names what it
     CHECK(a->forward[0].target == b->forward[0].target);
     CHECK(a->forward[0].target != c->forward[0].target);
     CHECK(a->forward[0].target != d->forward[0].target);
+}
+
+TEST_CASE("undo inverse: set_components is one call each way, and removes what it added") {
+    Session s;
+    const Json two = Json::object(
+        {{"component", "Transform"},
+         {"entities",
+          Json::array(
+              {Json::object({{"id", "Hero"}, {"fields", Json::object({{"rotation", Json::array({0, 0, 30})}})}}),
+               Json::object({{"id", "target"}, {"fields", Json::object({{"rotation", Json::array({0, 0, 60})}})}})})}});
+    const UndoPlan plan = s.edit_round_trip("scene.set_components", two);
+    REQUIRE(plan.forward.size() == 1);
+    REQUIRE(plan.inverse.size() == 1);
+    CHECK(plan.forward[0].args["entities"][0]["id"] == "hero");
+    CHECK(plan.inverse[0].args["entities"].size() == 2);
+    // the forward command of a later write of the same drag is the same, and needs nothing read
+    const std::optional<UndoCommand> next = set_components_forward(s.world(), two);
+    REQUIRE(next);
+    CHECK_FALSE(next->target.empty());
+    CHECK(next->target == plan.forward[0].target);
+    Json merged = two;
+    merged["merge"] = true;
+    CHECK(set_components_forward(s.world(), merged)->target.empty());  // merge patches are never replaced
+    Json camera = two;
+    camera["component"] = "Camera";
+    camera["entities"][0]["fields"] = Json::object({{"orthoSize", 2}});
+    camera["entities"][1]["fields"] = Json::object({{"orthoSize", 3}});
+    const UndoPlan added = s.edit_round_trip("scene.set_components", camera);
+    CHECK(added.inverse.size() == 2);  // neither had a Camera
+    camera["entities"].push_back(Json::object({{"id", "nobody"}}));
+    CHECK_FALSE(plan_undo(s.world(), "scene.set_components", camera));
 }
 
 TEST_CASE("undo inverse: 100 plans cost far less than one snapshot of a big scene") {
@@ -655,6 +687,33 @@ TEST_CASE("undo inverse: several destroys chained in one step come back in order
     REQUIRE(s.run(e.inverse));
     // the whole scene is the original one but for the order of the children it had (kept) and of the roots (not touched here)
     CHECK(s.scene() == before);
+}
+
+TEST_CASE("undo stack: a merged entry finds each target's command in any order, and a new one goes in once") {
+    UndoStack st;
+    const auto write = [&](const char* target, int value) {
+        const Json args = Json::object({{"id", target}, {"fields", Json::object({{"v", value}})}});
+        st.push_command({UndoCommand{"scene.set_component", args, target}},
+                        {UndoCommand{"scene.set_component", args, target}}, !st.empty(), CoalesceMode::Merge);
+    };
+    const auto targets = [](const UndoCommands& list) {
+        std::string out;
+        for (const UndoCommand& c : list) out += c.target;
+        return out;
+    };
+    for (const char* t : {"a", "b", "c", "a", "c", "b"}) write(t, 1);
+    write("d", 2);
+    write("a", 3);
+    REQUIRE(st.size() == 1);
+    CHECK(targets(st.back().forward) == "cbda");  // the last written goes last
+    CHECK(targets(st.back().inverse) == "dcba");  // the first values seen, newest target first
+    CHECK(st.back().forward[3].args["fields"]["v"] == 3);
+    CHECK(st.back().inverse[3].args["fields"]["v"] == 1);
+    // A copy of an entry is its own.
+    UndoEntry copy = st.back();
+    write("e", 4);
+    CHECK(targets(copy.forward) == "cbda");
+    CHECK(targets(st.back().forward) == "cbdae");
 }
 
 TEST_CASE("undo inverse: bones.create is undone by destroying the chain and redone with the same ids") {
@@ -1198,4 +1257,24 @@ TEST_CASE("undo inverse: a large fill undoes with the cells it changed, not a co
     const UndoPlan paint =
         s.edit_round_trip("tilemap.paint_terrain", Json::parse(R"({"id":"big","terrain":"grass","cells":[[10,10]]})"));
     CHECK(paint.inverse[0].args["cells"].size() <= 9);
+}
+
+TEST_CASE("undo inverse: set_element gives the old element back and keeps that alone") {
+    Session s;
+    REQUIRE(s.engine.commands()
+                .call("scene.set_component",
+                      set_args("hero", "Tilemap",
+                               Json::object(
+                                   {{"width", 4}, {"height", 2}, {"tiles", Json::array({0, 1, 2, 3, 4, 5, 6, 7})}})))
+                .ok);
+    const Json args =
+        Json::object({{"id", "Hero"}, {"component", "Tilemap"}, {"field", "tiles"}, {"index", 5}, {"value", 9}});
+    const UndoPlan plan = s.edit_round_trip("scene.set_element", args);
+    REQUIRE(plan.inverse.size() == 1);
+    CHECK(plan.inverse[0].args ==
+          Json::object({{"id", "hero"}, {"component", "Tilemap"}, {"field", "tiles"}, {"index", 5}, {"value", 5}}));
+    CHECK(plan.forward[0].target == "scene.set_element|hero|Tilemap|tiles|5");
+    CHECK_FALSE(plan_undo(
+        s.world(), "scene.set_element",
+        Json::object({{"id", "hero"}, {"component", "Tilemap"}, {"field", "tiles"}, {"index", 8}, {"value", 1}})));
 }

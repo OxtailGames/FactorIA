@@ -76,17 +76,22 @@ Rect seen_part(const Node& node, const Rect* area) {
     return {x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
 }
 
+// Nothing behind an open dialog or menu is used, or even scrolled; `id` is what was asked for, the node or an item of it.
+Result<void> in_front(const Ui& ui, const Node& node, std::string_view id) {
+    const NodeIndex over = ui.blocking_modal(NodeIndex(&node - ui.nodes().data()));
+    if (over == kNoNode) return {};
+    const Role role = ui.node(over).role;
+    const std::string what = role == Role::Dialog ? "the dialog " : role == Role::Menu ? "the menu " : "";
+    return cannot(ui, id, what + "'" + std::string(ui.node(over).id) + "' is open",
+                  role == Role::Dialog ? "Answer it or close it first: only what is in it can be used."
+                                       : "Choose from it or close it first (Escape, or a press outside it).");
+}
+
 // A point of the node where the pointer would act on it and on nothing else; of an item, a point where it acts on it.
 Result<Vec2> reach(const Ui& ui, const Node& node, bool throughParts = false, const Found* found = nullptr) {
     const std::string_view id = found ? std::string_view(found->item.id) : node.id;
     const NodeIndex index = NodeIndex(&node - ui.nodes().data());
-    if (const NodeIndex over = ui.blocking_modal(index); over != kNoNode) {
-        const Role role = ui.node(over).role;
-        const std::string what = role == Role::Dialog ? "the dialog " : role == Role::Menu ? "the menu " : "";
-        return cannot(ui, id, what + "'" + std::string(ui.node(over).id) + "' is open",
-                      role == Role::Dialog ? "Answer it or close it first: only what is in it can be used."
-                                           : "Choose from it or close it first (Escape, or a press outside it).");
-    }
+    if (const Result<void> front = in_front(ui, node, id); !front) return front.error();
     if (!node.enabled || (found && !found->item.enabled))
         return cannot(ui, id, "it is off" + (node.reason.empty() ? std::string() : ": " + node.reason),
                       "Do first what turns it on.");
@@ -153,6 +158,7 @@ Json item_json(const Node& node, const NodeItem& item) {
     if (enabled && node.shown) {
         Json actions = Json::array({"press"});
         if (node.input.context) actions.push_back("menu");
+        if (item.takesValue) actions.push_back("set");
         out["actions"] = std::move(actions);
     }
     return out;
@@ -170,27 +176,29 @@ const NodeItems* Ui::items(std::string_view id) const {
     return nullptr;
 }
 
-Result<InputResult> registry_press(Ui& ui, std::string_view id, PointerButton button, int times) {
+Result<Vec2> registry_point(const Ui& ui, std::string_view id, PointerButton button) {
+    const bool menu = button == PointerButton::Secondary;
     if (!ui.building() && !ui.find(id)) {
         if (const std::optional<Found> item = find_item(ui, id)) {
             const Result<const Node*> owner = usable(ui, item->node->id);
             if (!owner) return owner.error();
-            if (button == PointerButton::Secondary && !item->node->input.context)
+            if (menu && !item->node->input.context)
                 return cannot(ui, id, "it has no context menu",
                               "The \"actions\" of the registry say what can be done to it.");
-            const Result<Vec2> at = reach(ui, *item->node, false, &*item);
-            if (!at) return at.error();
-            return press_at(ui, id, at.value(), button, times);
+            return reach(ui, *item->node, false, &*item);
         }
     }
     const Result<const Node*> found = usable(ui, id);
     if (!found) return found.error();
     const Node& node = *found.value();
-    const bool menu = button == PointerButton::Secondary;
     if (node.enabled && !(menu ? node.input.context : node.input.click || node.input.focus || node.input.text))
         return cannot(ui, id, menu ? "it has no context menu" : "pressing it does nothing",
                       "The \"actions\" of the registry say what can be done to it.");
-    const Result<Vec2> at = reach(ui, node);
+    return reach(ui, node);
+}
+
+Result<InputResult> registry_press(Ui& ui, std::string_view id, PointerButton button, int times) {
+    const Result<Vec2> at = registry_point(ui, id, button);
     if (!at) return at.error();
     return press_at(ui, id, at.value(), button, times);
 }
@@ -217,6 +225,12 @@ Result<InputResult> registry_type(Ui& ui, std::string_view id, std::string_view 
 }
 
 Result<InputResult> registry_set(Ui& ui, std::string_view id, const Json& value) {
+    if (const std::optional<Found> item = find_item(ui, id); item && item->item.takesValue) {
+        if (!item->node->enabled) return cannot(ui, id, "it is off: " + item->node->reason, "");
+        if (const std::string why = item->items->set(id, value); !why.empty())
+            return cannot(ui, id, why, "editor.ui.list gives the item's value as it takes it.");
+        return InputResult{};
+    }
     const Result<const Node*> found = usable(ui, id);
     if (!found) return found.error();
     const Node& node = *found.value();
@@ -235,6 +249,8 @@ Result<void> registry_scroll_to(Ui& ui, std::string_view id) {
     // A row of a list is not declared until the list shows it: the list is asked to.
     std::string key;
     if (const std::string view = ui.virtual_view(id, &key); !view.empty() && !ui.building() && !ui.find(id)) {
+        if (const Node* list = ui.find(view))
+            if (const Result<void> front = in_front(ui, *list, id); !front) return front.error();
         if (const std::optional<NoRow> none = ui.check_row(id))
             return cannot(ui, id, none->why,
                           none->suggestion + (none->suggestion.empty() ? "" : " ") +
@@ -245,6 +261,7 @@ Result<void> registry_scroll_to(Ui& ui, std::string_view id) {
     const Result<const Node*> found = usable(ui, id);
     if (!found) return found.error();
     const Node& node = *found.value();
+    if (const Result<void> front = in_front(ui, node, id); !front) return front.error();
     NodeIndex clips = kNoNode;
     ui.scroll_into_view(node.id, &clips);
     if (clips == kNoNode) return {};
@@ -260,10 +277,12 @@ Json registry_node(const Node& node) {
     out["id"] = std::string(node.id);
     out["role"] = std::string(node_role_name(node.role));
     out["name"] = node.name;
-    if (node.secret)
+    if (node.secret) {
         out["secret"] = true;
-    else if (!node.value.is_null())
-        out["value"] = rounded(node.value);
+    } else {
+        const Json value = node.valueOnRequest ? node.valueOnRequest() : node.value;
+        if (!value.is_null()) out["value"] = rounded(value);
+    }
     out["rect"] = {int(node.rect.x), int(node.rect.y), int(node.rect.w), int(node.rect.h)};
     out["enabled"] = node.enabled;
     if (!node.tooltip.empty()) out["tooltip"] = node.tooltip;

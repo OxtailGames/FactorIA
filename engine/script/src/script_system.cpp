@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <map>
 #include <sstream>
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -29,6 +30,7 @@
 #include "fa/platform/accessibility.h"
 #include "fa/platform/input.h"
 #include "fa/scene/components.h"
+#include "fa/scene/real_world.h"
 #include "fa/script/bytecode.h"
 #include "fa/script/module_path.h"
 #include "fa/script/script_budget.h"
@@ -218,13 +220,18 @@ size_t ScriptSystem::Impl::push_guard(const std::string& label, double seconds) 
     const double cpu = thread_cpu_seconds();
     guards.push_back({label, seconds, cpu, cpu + seconds,
                       std::chrono::steady_clock::now() +
-                          std::chrono::microseconds(static_cast<long long>(seconds * wallCapFactor * 1e6))});
+                          std::chrono::microseconds(static_cast<long long>(seconds * wallCapFactor * 1e6)),
+                      0.0});
     return depth;
 }
 
-void ScriptSystem::Impl::credit_engine_cpu(double seconds) {
-    if (seconds <= 0) return;
-    for (GuardFrame& g : guards) g.cpuDeadline += seconds;
+void ScriptSystem::Impl::credit_engine_work(double cpuSeconds, double wallSeconds) {
+    for (GuardFrame& g : guards) {
+        g.cpuDeadline += std::max(0.0, cpuSeconds);
+        const double wall = std::max(0.0, std::min(wallSeconds, maxWallCredit - g.wallCredit));
+        g.wallCredit += wall;
+        g.wallDeadline += std::chrono::microseconds(static_cast<long long>(wall * 1e6));
+    }
 }
 
 void ScriptSystem::Impl::pop_guard(size_t depth) {
@@ -1559,7 +1566,10 @@ void ScriptSystem::set_clock_fixed(bool fixed) { impl_->clockFixed = fixed; }
 void ScriptSystem::set_game_role(GameRole role) { impl_->set_game_role(role); }
 CapabilitySet ScriptSystem::game_capabilities() const { return impl_->gameCaps; }
 void ScriptSystem::set_callback_limit(double seconds) { impl_->callbackLimit = seconds; }
-void ScriptSystem::set_wall_cap_factor(double factor) { impl_->wallCapFactor = std::max(1.0, factor); }
+void ScriptSystem::set_wall_cap_factor(double factor, double maxEngineSeconds) {
+    impl_->wallCapFactor = std::max(1.0, factor);
+    impl_->maxWallCredit = std::max(0.0, maxEngineSeconds);
+}
 double ScriptSystem::memory_limit_mb() const { return impl_->memoryLimitMB; }
 double ScriptSystem::frame_budget_ms() const { return impl_->frameBudgetMs; }
 void ScriptSystem::begin_frame() { impl_->frameOpen = true; }
@@ -1569,6 +1579,13 @@ void ScriptSystem::set_project_trusted(std::function<bool()> trusted) {
     impl_->trustCache.reset();
 }
 const std::vector<SkippedTool>& ScriptSystem::skipped_tools() const { return impl_->skippedTools; }
+std::vector<LoadedTool> ScriptSystem::loaded_tools() const {
+    std::vector<LoadedTool> out;
+    out.reserve(impl_->tools.size());
+    for (const auto& [name, tool] : impl_->tools) out.push_back({name, tool.file, tool.hash});
+    return out;
+}
+std::uint64_t ScriptSystem::tools_revision() const { return impl_->toolsRevision; }
 void ScriptSystem::project_trust_changed() {
     impl_->trustCache.reset();
     if (impl_->initialized) impl_->reload_tools();
@@ -1912,12 +1929,74 @@ void ScriptSystem::dispatch_xr() {
     if (!I.initialized || events.empty()) return;
     for (const XrEvent& e : events) {
         Json data = Json::object();
-        if (!e.recentred)
+        const char* name = e.permission ? "app.xrPermission" : e.recentred ? "app.xrRecentred" : "app.xrState";
+        if (e.permission)
+            data = Json::object(
+                {{"feature", std::string(xr::to_string(e.need))}, {"state", std::string(xr::to_string(e.access))}});
+        else if (!e.recentred)
             data = Json::object({{"state", std::string(xr::to_string(e.state))},
                                  {"previous", std::string(xr::to_string(e.previous))},
                                  {"closed", e.closedByRuntime}});
-        I.host->world().events().game.push_back(
-            GameEvent{e.recentred ? "app.xrRecentred" : "app.xrState", std::move(data), kNullEntity});
+        I.host->world().events().game.push_back(GameEvent{name, std::move(data), kNullEntity});
+    }
+    dispatch_events();
+}
+
+void ScriptSystem::dispatch_anchors() {
+    Impl& I = *impl_;
+    if (!I.host) return;
+    const std::vector<anchors::Change> changes = I.host->input().take_anchor_events();
+    if (!I.initialized || changes.empty()) return;
+    const World& world = I.host->world();
+    Json saved = Json::array();
+    for (const anchors::Change& c : changes) {
+        const char* name = "app.anchorFound";
+        switch (c.kind) {
+            case anchors::Change::Kind::Found: break;
+            case anchors::Change::Kind::Lost: name = "app.anchorLost"; break;
+            case anchors::Change::Kind::Saved:
+                name = "app.anchorSaved";
+                saved.push_back({{"name", c.name}, {"id", c.saved}});
+                break;
+            case anchors::Change::Kind::NotFound: name = "app.anchorNotFound"; break;
+            case anchors::Change::Kind::Failed: name = "app.anchorFailed"; break;
+            case anchors::Change::Kind::Removed: name = "app.anchorRemoved"; break;
+        }
+        Json data = {{"name", c.name}, {"error", c.error.empty() ? Json() : Json(c.error)}};
+        for (Entity e : world.entities_with<RealAnchor>())
+            if (!world.pending_destroy(e) && world.get<RealAnchor>(e)->anchor == c.name) {
+                data["entity"] = world.id_of(e);
+                break;
+            }
+        if (!data.contains("entity")) data["entity"] = Json();
+        I.host->world().events().game.push_back(GameEvent{name, std::move(data), kNullEntity});
+    }
+    if (saved.empty()) return;
+    JSValue list = I.from_json(saved);
+    I.call_hook("saving anchors", "anchorsStore", {list});
+    JS_FreeValue(I.ctx, list);
+}
+
+void ScriptSystem::dispatch_room() {
+    Impl& I = *impl_;
+    if (!I.host) return;
+    const std::vector<real_room::Change> changes = I.host->input().take_room_events();
+    if (!I.initialized || changes.empty()) return;
+    const World& world = I.host->world();
+    std::map<std::string, std::string> entities;  // piece id -> entity id
+    for (Entity e : world.entities_with<RealPiece>())
+        if (world.info(e).streamedProxy && !world.pending_destroy(e))
+            entities.emplace(world.get<RealPiece>(e)->piece, world.id_of(e));
+    for (const real_room::Change& c : changes) {
+        const auto it = entities.find(c.id);
+        Json data = {
+            {"id", c.id},
+            {"label", std::string(real_room::to_string(c.label))},
+            {"entity", it != entities.end() && c.kind != real_room::Change::Kind::Removed ? Json(it->second) : Json()}};
+        const char* name = c.kind == real_room::Change::Kind::Added     ? "app.roomAdded"
+                           : c.kind == real_room::Change::Kind::Changed ? "app.roomChanged"
+                                                                        : "app.roomRemoved";
+        I.host->world().events().game.push_back(GameEvent{name, std::move(data), kNullEntity});
     }
     dispatch_events();
 }

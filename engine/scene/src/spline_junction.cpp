@@ -330,6 +330,7 @@ void register_spline_junction_components(TypeRegistry& r) {
             "missing = from the SplineMesh of that spline: its profile times the spline's width; a spline with no "
             "SplineMesh uses its own "
             "width). Example: [{\"spline\": \"north\", \"end\": \"end\"}, {\"spline\": \"east\", \"end\": \"start\"}].")
+        .elements("object")
         .field("cornerRadius", &SplineJunction::cornerRadius,
                "Radius in metres of the rounded corners between two neighbouring roads. 0 = sharp corners. Default 2. "
                "The bigger it is, the "

@@ -28,8 +28,8 @@ inline constexpr std::size_t kMaxPanelIdBytes = 128;  // a panel's id
 inline constexpr std::size_t kMaxPanelFileBytes = 1024;
 
 // What the panel is for, as the list of panels shows them.
-enum class PanelGroup : std::uint8_t { Always, File, Publish, Help, Own };
-const char* panel_group_name(PanelGroup group);  // "always", "file", "publish", "help", "own"
+enum class PanelGroup : std::uint8_t { Always, File, Publish, Help, Own, Selection, Level };
+const char* panel_group_name(PanelGroup group);  // "always", "file", "publish", "help", "own", "selection", "level"
 
 // Where a panel goes when it is opened and is nowhere.
 enum class DockPlace : std::uint8_t { Left, Right, RightLower, Bottom, Centre, BesideCentre };
@@ -39,6 +39,7 @@ std::optional<DockPlace> dock_place_from_name(std::string_view name);
 struct PanelDef {
     std::string id;  // stable and the same in every language: "hierarchy"
     Text name;       // "panel.hierarchy"_k
+    Text detail{};   // what it is for, one sentence: the tooltip of its entry in a list of panels, searched too
     Icon icon = Icon::File;
     PanelGroup group = PanelGroup::Always;
     DockPlace place = DockPlace::Right;
@@ -78,7 +79,12 @@ public:
     // Refuses an empty or too long id, one with a control character or with '/', '%' or '@', one that is not UTF-8, and
     // an id that is already there.
     Result<void> add(PanelDef def);
-    const PanelDef* find(std::string_view id) const;  // valid until the next add
+    // add(), or what the panel of that id says now in place of what it said (a title that changed): its place in the list
+    // and in every layout stays.
+    Result<void> set(PanelDef def);
+    // Takes it out of the list. A layout that has it keeps its tab, hidden, as that of any panel nobody registered.
+    void remove(std::string_view id);
+    const PanelDef* find(std::string_view id) const;  // valid until the next add or set
     const std::vector<PanelDef>& all() const { return defs_; }
     std::uint64_t serial() const { return serial_.value(); }
 

@@ -1,0 +1,13 @@
+{
+  "editor": {
+    "ai_review": {
+      "say": {
+        "stopTheGameFirstF5": "Stop the game first (F5): the reviewers start the game themselves.",
+        "stopTheGameFirstF52": "Stop the game first (F5).",
+        "theAssistantIsBusyChats": "The assistant is busy: {aiRunCount} chats are running, the most the editor runs at once. Wait for one to finish, or press Stop in its tab, then ask for the review.",
+        "theReviewCouldNotBe": "The review could not be saved: {error}",
+        "theReviewIsStillRunning": "The review is still running: send it when it has finished."
+      }
+    }
+  }
+}

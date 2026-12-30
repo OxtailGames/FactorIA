@@ -16,6 +16,7 @@
 #include "fa/core/strings.h"
 #include "fa/render/renderer.h"
 #include "fa/scene/components.h"
+#include "fa/scene/mesh_geometry.h"
 #include "fa/scene/postprocess.h"
 #include "fa/tooling/material_graph.h"
 #include "fa/tooling/shaders.h"
@@ -90,7 +91,8 @@ PreviewPlan preview_plan(const std::string& kind) {
         plan.kind = PreviewKind::None;
         plan.reason = "A sky material paints the background behind a scene (SceneSettings.skyMaterial) and needs that "
                       "scene around it, "
-                      "so this preview cannot draw it. Pick it in View > Scene settings and look at the Scene view.";
+                      "so this preview cannot draw it. Pick it in Scene settings (Panels > Scene settings) and look at "
+                      "the Scene view.";
     } else if (kind == "post") {
         plan.kind = PreviewKind::Post;
     } else if (kind == "compute") {
@@ -341,6 +343,50 @@ void GraphPreview::set_shape(PreviewShape newShape) {
     cur_.redraw = saved_.redraw = true;
 }
 
+void GraphPreview::set_model(const std::string& rel) {
+    if (rel == model_) return;
+    model_ = rel;
+    modelMessage_.clear();
+    boundsOf_.clear();
+    modelScale_ = 0.0f;
+    modelJob_.cancel();
+    cur_.redraw = saved_.redraw = true;
+}
+
+GraphPreview::ModelBox GraphPreview::read_model(const std::string& model) {
+    ModelBox box;
+    box.model = model;
+    const auto geometry = load_mesh_geometry(model);
+    if (!geometry) {
+        box.message = clip("The preview cannot read " + model + ": " + geometry.error().message);
+        return box;
+    }
+    const Vec3 lo = geometry.value()->bmin, hi = geometry.value()->bmax;
+    const float extent = std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z});
+    if (extent > 0.0f && std::isfinite(extent)) {
+        box.centre = (lo + hi) * 0.5f;
+        box.scale = 170.0f / extent;
+    } else {
+        box.message = clip("The model " + model + " has nothing to draw.");
+    }
+    return box;
+}
+
+// Once for every model chosen. A big one takes long to read, so never on the UI's thread.
+void GraphPreview::measure_model() {
+    if (!reading_model()) return;
+    if (!immediate_ && !modelJob_.valid())
+        modelJob_.start("graph-preview-model",
+                        [model = model_](const std::atomic<bool>&) { return read_model(model); });
+    if (!immediate_ && !modelJob_.ready()) return;
+    const ModelBox box = immediate_ ? read_model(model_) : modelJob_.take();
+    boundsOf_ = model_;
+    modelMessage_ = box.message;
+    modelCentre_ = box.centre;
+    modelScale_ = box.scale;
+    cur_.redraw = saved_.redraw = true;
+}
+
 void GraphPreview::set_param(const std::string& name, const Json& value) {
     if (!overrides_.is_object()) overrides_ = Json::object();
     if (value.is_null()) {
@@ -449,6 +495,7 @@ void GraphPreview::build_post_scene() {
 
 void GraphPreview::tick(Renderer* renderer) {
     if (!cur_.haveDoc) return;
+    measure_model();
     if (!renderer || !renderer->initialized() || renderer->shader_dialect().empty()) {
         for (Slot* s : {&cur_, &saved_}) {
             if (!s->haveDoc) continue;
@@ -491,6 +538,7 @@ void GraphPreview::tick_slot(Slot& s, Renderer* renderer) {
         return;
     }
     if (s.redraw) {
+        if (reading_model()) return;  // drawn once its size is known
         s.redraw = false;
         // The last good picture again with the new shape or values: the state (an error that is still true) is not
         // touched.
@@ -746,7 +794,15 @@ void GraphPreview::draw(Slot& s, Renderer* renderer, bool markReady) {
         if (!mr) return;
         mr->material = s.liveMaterial;
         mr->materialParams = params;
-        switch (shape_) {
+        t->position = Vec3{0, 0, 0};
+        const PreviewShape drawn = shape_ == PreviewShape::Model && modelScale_ <= 0.0f ? PreviewShape::Sphere : shape_;
+        switch (drawn) {
+            case PreviewShape::Model:
+                mr->mesh = model_;
+                t->rotation = Vec3{-12.0f, 30.0f + spin, 0.0f};
+                t->scale = Vec3{modelScale_, modelScale_, modelScale_};
+                t->position = Mat4::rotate_euler_deg(t->rotation).transform_point(modelCentre_ * modelScale_) * -1.0f;
+                break;
             case PreviewShape::Sphere:
                 mr->mesh = "sphere";
                 t->rotation = Vec3{0, spin, 0};
