@@ -131,7 +131,7 @@ TEST_CASE("editor closing test: no source, build file, notice or binary has Dear
         std::reverse(backwards.begin(), backwards.end());
         return binary.find(backwards) != std::string::npos;
     };
-    CHECK(has("nward eb tonnac IU"));   // a text of the editor's own is found this way
+    CHECK(has("{' tcejorp denepo"));    // a text of the editor's own is found this way
     CHECK_FALSE(has("txt.gol_iugmi"));  // the library's log file
     CHECK_FALSE(has("iuGmI5N"));        // its symbols, as GCC and Clang name them
     CHECK_FALSE(has("@@iuGmI@"));       // and as MSVC does

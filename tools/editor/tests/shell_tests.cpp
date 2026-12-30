@@ -616,9 +616,11 @@ TEST_CASE("the editor's panels: what was open in the old editor is taken over on
     fa::editor::Shell again(dir / "layout.json", dir / "old.ini", {});
     CHECK(again.layout().contains("console"));
     CHECK_FALSE(again.layout().contains("devices"));
-    std::ifstream in(dir / "old.ini", std::ios::binary);
-    const std::string kept((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    CHECK(kept == ini);
+    {  // closed before the folder goes: Windows does not delete an open file
+        std::ifstream in(dir / "old.ini", std::ios::binary);
+        const std::string kept((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(kept == ini);
+    }
     stdfs::remove_all(dir);
 }
 

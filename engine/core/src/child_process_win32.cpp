@@ -18,6 +18,7 @@
 #include "fa/core/child_process.h"
 
 #include "child_env.h"
+#include "spawn_win32.h"
 
 namespace fa {
 
@@ -148,19 +149,8 @@ Result<std::unique_ptr<ChildProcess>> ChildProcess::start(const ChildOptions& op
     SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(errR, HANDLE_FLAG_INHERIT, 0);
 
-    STARTUPINFOW si{};
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = inR;
-    si.hStdOutput = outW;
-    si.hStdError = errW;
     PROCESS_INFORMATION pi{};
-    std::wstring wcwd = widen(opt.workingDir);
-    std::vector<wchar_t> cl(cmdline.begin(), cmdline.end());
-    cl.push_back(L'\0');
-    BOOL ok = CreateProcessW(nullptr, cl.data(), nullptr, nullptr, TRUE,
-                             CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | CREATE_SUSPENDED, envBlock.data(),
-                             wcwd.empty() ? nullptr : wcwd.c_str(), &si, &pi);
+    const bool ok = detail::spawn_with_std_handles(cmdline, envBlock, widen(opt.workingDir), inR, outW, errW, pi);
     DWORD createErr = GetLastError();
     CloseHandle(inR);
     CloseHandle(outW);

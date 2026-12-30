@@ -253,15 +253,19 @@ TEST_CASE("the Sound panel: zoomed in, the spectrogram of what is in sight is co
     for (int i = 0; i < 6; ++i) w.click_on("snd:zoom_in");
     CHECK(w.panel.view_length() < w.panel.shown_seconds() * 0.2);
     // More than one may have been started while the zoom changed: until none is left.
-    for (int i = 0; i < 1000 && (!w.panel.spectrogram_is_window() || w.panel.idle(w.host, w.time) >= 0.0); ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        w.time += 0.05;
-        w.frame();
-    }
+    const auto finish = [&w] {
+        for (int i = 0; i < 1000 && (!w.panel.spectrogram_is_window() || w.panel.idle(w.host, w.time) >= 0.0); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            w.time += 0.05;
+            w.frame();
+        }
+    };
+    finish();
     CHECK(w.panel.spectrogram_is_window());
     CHECK(w.panel.windows_computed() >= 1);
     w.send(InputEvent::move(1.0f, Window::kHeight - 1.0f, w.time));  // off the button and its tooltip
     w.settle();
+    finish();  // the last step of the zoom may have asked for one more
     const int computed = w.panel.windows_computed();
     w.settle();
     CHECK(w.panel.windows_computed() == computed);
