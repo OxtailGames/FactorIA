@@ -146,7 +146,7 @@ TEST_CASE("toolui markdown: nested, huge and broken input is bounded and fast") 
             for (int i = 0; i < 100000; ++i) s += "<!-- ";
             return s;
         }(),
-        std::string("\0\x01\x02 caf\xc3\xa9 \xff\xfe\n", 14),
+        std::string("\0\x01\x02 caf\xc3\xa9 \xff\xfe\n", 13),
     };
     const MarkdownLimits limits;
     for (const std::string& input : inputs) {

@@ -81,7 +81,7 @@ public:
             whole(toolui::SyntaxRole::Comment);
         } else if (line.starts_with("call ")) {
             whole(toolui::SyntaxRole::Function);
-        } else if (const std::size_t colon = line.find(": "); colon != std::string_view::npos && colon < 40) {
+        } else if (const std::size_t colon = line.find(": "); colon < 40) {
             out.push_back({0, std::uint32_t(colon + 1), toolui::SyntaxRole::Type});
         }
         return state;

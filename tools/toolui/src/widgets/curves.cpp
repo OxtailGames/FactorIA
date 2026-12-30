@@ -756,7 +756,7 @@ public:
     // The curves are another object's now (Ui::edit_retarget()): `held`, a gesture that goes on, is cancelled with the
     // keys as they were. The model, which is the new one, is not asked.
     void give_up(Change& held) {
-        change = std::move(held);
+        std::swap(change, held);
         held.clear();
         report(false, false, true);
         change.clear();
@@ -1385,7 +1385,7 @@ void curve_fields(Ui& ui, CurveState& state, const CurveEditorProps& props) {
             return;
         }
         if (holding) {
-            curves.change = std::move(held);
+            std::swap(curves.change, held);
         } else {
             std::vector<std::uint32_t> taken;
             for (const std::uint32_t i : curves.picked())
