@@ -164,11 +164,11 @@ Json value_of_kind(std::string_view kind) {
 // What the values of a list or map that says nothing about them are like: the last one; "number" while it is empty.
 std::string kind_like(const Json& held) {
     if (held.empty()) return "number";
-    const Json& last = held.is_object() ? std::prev(held.end()).value() : held.back();
-    if (last.is_boolean()) return "bool";
-    if (last.is_string()) return "string";
-    if (last.is_array()) return "list";
-    if (last.is_object()) return "object";
+    const Json* last = held.is_object() ? &std::prev(held.end()).value() : &held.back();
+    if (last->is_boolean()) return "bool";
+    if (last->is_string()) return "string";
+    if (last->is_array()) return "list";
+    if (last->is_object()) return "object";
     return "number";
 }
 
