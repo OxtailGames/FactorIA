@@ -297,6 +297,10 @@ void Rows::ray_tracing() {
     doc("render.ray_tracing", "gi");
     pick_of("graphics.rtGi", "gfx:rtGi", render::kRtGiNames, rt.gi, rt.enabled, off);
     bad("/render/rayTracing/gi");
+    doc("render.ray_tracing", "surfaces");
+    pick_of("graphics.rtSurfaces", "gfx:rtSurfaces", render::kRtSurfaceDetailNames, rt.surfaces,
+            rt.enabled || g.pathTracer.enabled, off);
+    bad("/render/rayTracing/surfaces");
     doc("render.ray_tracing", "raysPerPixel");
     slide("graphics.rtRays", "gfx:rtRays", rt.raysPerPixel, render::kRtMinRaysPerPixel, render::kRtMaxRaysPerPixel, 1.0,
           rt.enabled, off);

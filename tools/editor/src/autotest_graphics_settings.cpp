@@ -346,7 +346,8 @@ void Editor::at_section_Q4(AtScript& at) {
                  "...the line says this machine can trace rays");
         at_check(at_enabled("gfx:rtEnabled") && at_enabled("gfx:ptEnabled"), "...the master switches can be ticked");
         at_check(!at_enabled("gfx:rtShadows") && !at_enabled("gfx:rtAo") && !at_enabled("gfx:rtReflections") &&
-                     !at_enabled("gfx:rtTranslucency") && !at_enabled("gfx:rtGi") && !at_enabled("gfx:rtRays"),
+                     !at_enabled("gfx:rtTranslucency") && !at_enabled("gfx:rtGi") && !at_enabled("gfx:rtSurfaces") &&
+                     !at_enabled("gfx:rtRays"),
                  "...and the effects are greyed out while ray tracing is off");
         at_check(!at_enabled("gfx:ptSamplesPerFrame") && !at_enabled("gfx:ptMaxSamples"),
                  "...and the path tracer's numbers while it is off");
@@ -359,7 +360,8 @@ void Editor::at_section_Q4(AtScript& at) {
     step(4, [this] {
         at_check(graphicsWork_.rayTracing.enabled, "ticking Enabled turns ray tracing on in the working copy");
         at_check(at_enabled("gfx:rtShadows") && at_enabled("gfx:rtAo") && at_enabled("gfx:rtReflections") &&
-                     at_enabled("gfx:rtTranslucency") && at_enabled("gfx:rtGi") && at_enabled("gfx:rtRays"),
+                     at_enabled("gfx:rtTranslucency") && at_enabled("gfx:rtGi") && at_enabled("gfx:rtSurfaces") &&
+                     at_enabled("gfx:rtRays"),
                  "...and the effects can be edited");
         pendingFocus_ = "Settings";
     });

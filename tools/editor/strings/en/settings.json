@@ -301,6 +301,7 @@
           "rtRays": "Rays per pixel",
           "rtReflections": "Ray-traced reflections",
           "rtShadows": "Ray-traced shadows",
+          "rtSurfaces": "Surfaces the rays see",
           "rtTranslucency": "Ray-traced translucency",
           "scMode": "Display screen",
           "sharpness": "Sharpness",
