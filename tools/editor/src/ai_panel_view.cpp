@@ -589,7 +589,7 @@ void AiPanel::talk(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost&
     room.grow = 1.0f;
     room.shrink = 1.0f;
     // From its least, not from the length of the chat: what is missing in a short window is not shared by size then.
-    room.height = room.minHeight = 80.0f;
+    room.height = room.minHeight = 64.0f;
     ui.column("talk", room);
     transcript_.declare(ui, "conversation", conversation_, view);
     ui.close();

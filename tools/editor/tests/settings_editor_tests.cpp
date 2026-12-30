@@ -527,6 +527,7 @@ TEST_CASE("settings window: the setup log follows the newest line after its list
     SettingsRig r;
     SetupInstallOptions cmake;
     cmake.component = "cmake";
+    cmake.force = true;  // on Linux and Windows it installs nothing otherwise, and the job would be over at once
     REQUIRE(r.ed->setupJob_.start(cmake, r.ed->make_setup_context()));  // stays in its download until the test ends
     r.ed->setupJob_.add_line("starting");  // the log shows once it has a line, and the job's own thread may be late
     r.ed->open_settings("setup");

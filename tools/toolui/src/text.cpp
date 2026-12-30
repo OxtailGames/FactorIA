@@ -221,7 +221,7 @@ std::string Strings::said(const Text& text) const {
     const bool pseudo = language_ == "pseudo";
     switch (text.kind()) {
         case Text::Kind::None: break;
-        case Text::Kind::Literal: return valid_utf8(text.value());
+        case Text::Kind::Literal: return valid_utf8(std::string(text.value()));
         case Text::Kind::Localized: {
             const Json& texts = text.extra();
             if (!texts.is_object()) break;
@@ -236,8 +236,9 @@ std::string Strings::said(const Text& text) const {
             const Json& args = said_args(text.extra(), copy, say);
             const std::optional<std::string> found = i18n_.translate(text.value(), args);
             if (!found) {
-                unknown_.insert(text.value());
-                return markMissing_ ? "?" + text.value() + "?" : text.value();
+                std::string key(text.value());
+                unknown_.insert(key);
+                return markMissing_ ? "?" + key + "?" : key;
             }
             return valid_utf8(*found);
         }
@@ -248,7 +249,7 @@ std::string Strings::said(const Text& text) const {
 std::string Strings::resolve(const Text& text) const {
     std::string out = said(text);
     const bool mark = language_ == "pseudo" && text.kind() != Text::Kind::Literal && !out.empty() &&
-                      !(text.kind() == Text::Kind::Key && unknown_.count(text.value()) != 0);
+                      !(text.kind() == Text::Kind::Key && unknown_.count(std::string(text.value())) != 0);
     return mark ? pseudo_localize(out) : out;
 }
 
@@ -264,9 +265,10 @@ void Strings::resolve_into(const Text& text, std::string& out) const {
 std::string Strings::resolve_english(const Text& text) const {
     if (text.kind() == Text::Kind::Key) {
         const StringTable* en = i18n_.table("en");
-        if (!en) return text.value();
-        const auto it = en->entries.find(text.value());
-        if (it == en->entries.end()) return text.value();
+        const std::string key(text.value());
+        if (!en) return key;
+        const auto it = en->entries.find(key);
+        if (it == en->entries.end()) return key;
         Json copy;
         const auto say = [this](const Json& v) { return resolve_english(Text::of_arg(v)); };
         const Json& args = said_args(text.extra(), copy, say);
@@ -288,7 +290,7 @@ std::string Strings::resolve_english(const Text& text) const {
         const auto it = texts.find("en");
         return it != texts.end() && it->is_string() ? valid_utf8(it->get<std::string>()) : std::string();
     }
-    return text.empty() ? std::string() : valid_utf8(text.value());
+    return text.empty() ? std::string() : valid_utf8(std::string(text.value()));
 }
 
 namespace {

@@ -385,7 +385,8 @@ bool Editor::poll_files_meaning() {
 
 bool Editor::files_busy() const {
     const ProjectBrowser& pb = projBrowser_;
-    return pb.scanJob.running() || pb.meaningJob.running() || files_move_running() || (files_ && files_->thumbs.busy());
+    // A read that has ended is still to be picked up by the next frame: the list is not up to date before.
+    return pb.scanJob.valid() || pb.meaningJob.running() || files_move_running() || (files_ && files_->thumbs.busy());
 }
 
 void Editor::declare_files_panel() {

@@ -226,14 +226,15 @@ void LevelPanel::set_slot(const LevelHost& host, const std::string& slot, const 
 }
 
 bool LevelPanel::button(toolui::Ui& ui, const char* key, const char* node, const Text& name, const Text& tip,
-                        bool enabled, const Text& reason) {
+                        bool enabled, const Text& reason, bool gives) {
     mark(node, ui.child_id(key));
     toolui::ButtonProps b;
     b.name = name;
     b.tooltip = tip;
     b.enabled = enabled;
     b.reason = reason;
-    b.layout.shrink = 0.0f;
+    b.layout.shrink = gives ? 1.0f : 0.0f;
+    if (gives) b.layout.minWidth = 0.0f;
     return toolui::button(ui, key, b).clicked;
 }
 
@@ -355,7 +356,7 @@ void LevelPanel::declare_open(toolui::Ui& ui, const LevelHost& host) {
     ui.close();
     ui.row("more-row", panel_wrapping_row());
     if (button(ui, "from-selected", "lev:fromSelected", "editor.level.fromSelected"_k, "editor.level.fromSelectedTip"_k,
-               !host.selectedDocument.empty(), "editor.level.noSelected"_k))
+               !host.selectedDocument.empty(), "editor.level.noSelected"_k, true))
         later_.push_back([&host, p = host.selectedDocument] {
             if (host.open) host.open(p);
         });
