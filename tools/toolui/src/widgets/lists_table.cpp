@@ -487,7 +487,8 @@ private:
             show_column(next);
         }
         if (rows != 0) {
-            const std::size_t to = rows < 0 ? (*cursor > 0 ? *cursor - 1 : 0) : std::min(*cursor + 1, count() - 1);
+            const std::size_t at = *cursor, last = count() - 1;
+            const std::size_t to = rows < 0 ? (at > 0 ? at - 1 : 0) : (at < last ? at + 1 : last);
             selection().anchorColumn = selection().column;
             move(to, 0);
         }

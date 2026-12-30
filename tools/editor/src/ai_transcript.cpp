@@ -532,7 +532,8 @@ void AiTranscript::input(Ui& ui, const AiConversation& conversation) {
         menuKeyboard_ = false;
         menuAt_ = {at.x + r.pointer.x * scale_, at.y + r.pointer.y * scale_, 1.0f, 1.0f};
         const Pos p = pos_at(ui, conversation, r.pointer);
-        const auto i = p.set ? conversation.find(p.item, p.sub) : std::nullopt;
+        constexpr std::size_t kNoBlock = ~std::size_t(0);
+        const std::size_t hit = p.set ? conversation.find(p.item, p.sub).value_or(kNoBlock) : kNoBlock;
         menu_.clear();
         const auto item = [this](const char* key, Act act) {
             toolui::menus::Item out = toolui::menus::action(std::string(), [this, act] { act_ = act; });
@@ -552,8 +553,8 @@ void AiTranscript::input(Ui& ui, const AiConversation& conversation) {
         menu_.push_back(std::move(markdown));
         menu_.push_back(label(item("selectAll", Act::SelectAll), "editor.ai.menu.all"_k));
         menu_.back().atName = "textmenu:Select all";
-        if (i && conversation.block(*i).kind == AiBlockKind::Code) {
-            actBlock_ = *i;
+        if (hit != kNoBlock && conversation.block(hit).kind == AiBlockKind::Code) {
+            actBlock_ = hit;
             menu_.push_back(label(item("copyCode", Act::CopyCode), "editor.ai.menu.code"_k));
         }
     }
