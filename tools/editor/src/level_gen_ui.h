@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstddef>
+#include "fa/toolui/text.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -34,7 +35,7 @@ struct LevelGenUi {
     LevelGenSession session;
     LevelGenOptions options;
     std::string keepName = "generated", savePath = "levels/generated.json";
-    std::string message;
+    toolui::Text message;
     bool messageBad = false;
     std::string saveTarget, saveContent;  // the file Save asked about and what it would write
     bool askReplace = false;              // the "Replace <file>?" question is up
@@ -53,8 +54,5 @@ struct LevelGenUi {
     toolui::TextEditor extra;
     LevelGenPicture picture;
 };
-
-// The strings of the section.
-const Json& level_gen_strings();
 
 }  // namespace fa::editor

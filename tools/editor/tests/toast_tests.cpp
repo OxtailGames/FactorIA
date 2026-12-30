@@ -71,11 +71,11 @@ struct Toasts {
 
 TEST_CASE("editor: three toasts are in sight and the older ones fold into a line that opens the log") {
     Toasts t;
-    for (int i = 0; i < 3; ++i) t.ed->notify("message " + std::to_string(i));
+    for (int i = 0; i < 3; ++i) t.ed->notify(toolui::literal_text("message " + std::to_string(i)));
     t.frames();
     CHECK(t.toasts().size() == 3);
     CHECK_FALSE(t.older());
-    for (int i = 3; i < 6; ++i) t.ed->notify("message " + std::to_string(i));
+    for (int i = 3; i < 6; ++i) t.ed->notify(toolui::literal_text("message " + std::to_string(i)));
     t.frames();
     CHECK(t.toasts().size() == 3);
     REQUIRE(t.older());
@@ -83,19 +83,19 @@ TEST_CASE("editor: three toasts are in sight and the older ones fold into a line
     t.click(t.older()->rect);
     CHECK(t.ed->showConsole_);
     CHECK(t.ed->toasts_.size() == 3);  // the folded ones are in the log
-    CHECK(t.ed->toasts_.front().text == "message 3");
+    CHECK(t.ed->english(t.ed->toasts_.front().text) == "message 3");
     CHECK_FALSE(t.older());
 }
 
 TEST_CASE("editor: the same message twice in a row is one toast with a count") {
     Toasts t;
-    t.ed->notify("Saved");
-    t.ed->notify("Saved");
-    t.ed->notify("Saved");
+    t.ed->notify(toolui::literal_text("Saved"));
+    t.ed->notify(toolui::literal_text("Saved"));
+    t.ed->notify(toolui::literal_text("Saved"));
     REQUIRE(t.ed->toasts_.size() == 1);
     CHECK(t.ed->toasts_[0].count == 3);
-    t.ed->notify("Saved", 2);  // another level says something else
-    t.ed->notify("Saved");     // not the one just before
+    t.ed->notify(toolui::literal_text("Saved"), 2);  // another level says something else
+    t.ed->notify(toolui::literal_text("Saved"));     // not the one just before
     CHECK(t.ed->toasts_.size() == 3);
     CHECK(t.ed->toasts_.back().count == 1);
 }
@@ -103,7 +103,7 @@ TEST_CASE("editor: the same message twice in a row is one toast with a count") {
 TEST_CASE("editor: a toast without a button lets a click through to what is under it, one with a button does not") {
     Toasts t;
     t.under = true;
-    t.ed->notify("Saved");
+    t.ed->notify(toolui::literal_text("Saved"));
     t.frames();
     REQUIRE(t.toasts().size() == 1);
     t.click(t.toasts()[0]->rect);
@@ -111,7 +111,9 @@ TEST_CASE("editor: a toast without a button lets a click through to what is unde
 
     t.ed->toasts_.clear();
     int done = 0;
-    t.ed->notify_action("A screenshot was taken and saved in the project", "Open", [&] { ++done; }, "toast:test");
+    t.ed->notify_action(
+        toolui::literal_text("A screenshot was taken and saved in the project"), toolui::literal_text("Open"),
+        [&] { ++done; }, "toast:test");
     t.frames();
     REQUIRE(t.toasts().size() == 1);
     const Rect r = t.toasts()[0]->rect;
@@ -122,13 +124,13 @@ TEST_CASE("editor: a toast without a button lets a click through to what is unde
 
 TEST_CASE("editor: a folded toast with a button waits for room, one without keeps counting") {
     Toasts t;
-    t.ed->notify_action("Done", "Undo", [] {}, "toast:undo");
-    for (int i = 0; i < 3; ++i) t.ed->notify("message " + std::to_string(i));
+    t.ed->notify_action(toolui::literal_text("Done"), toolui::literal_text("Undo"), [] {}, "toast:undo");
+    for (int i = 0; i < 3; ++i) t.ed->notify(toolui::literal_text("message " + std::to_string(i)));
     t.frames();
     t.ed->time_ += 100.0;  // past the time of every one of them
     t.frames();
     REQUIRE(t.ed->toasts_.size() == 1);
-    CHECK(t.ed->toasts_[0].actionLabel == "Undo");
+    CHECK(t.ed->english(t.ed->toasts_[0].actionLabel) == "Undo");
     CHECK(t.toasts().size() == 1);
     CHECK_FALSE(t.older());
 }

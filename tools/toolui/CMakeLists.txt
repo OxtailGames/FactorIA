@@ -4,9 +4,10 @@ fa_add_module(toolui
     DEPS fa_core fa_platform fa_render fa_scene
 )
 
-# The tools' own string tables (docs/design/TOOLUI.md, "Texts").
+# The tools' own string tables, one per language (docs/design/TOOLUI.md, "Texts").
+file(GLOB toolui_string_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/strings/*.json)
 fa_embed_files(fa_toolui fa::toolui_strings embedded_toolui_strings
-    FILES ${CMAKE_CURRENT_SOURCE_DIR}/strings/en.json ${CMAKE_CURRENT_SOURCE_DIR}/strings/es.json
+    FILES ${toolui_string_files}
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/strings)
 
 fa_add_tests(toolui)

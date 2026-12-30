@@ -13,6 +13,7 @@
 #include "fa/core/fs.h"
 #include "fa/toolui/text.h"
 #include "cells_ui.h"
+#include "editor_strings.h"
 #include "level_gen_ui.h"
 #include "fa_test_paths.h"
 #include "level_sections.h"
@@ -135,11 +136,7 @@ TEST_CASE("editor: docs/design/TOOLUI.md lists every panel and window as they ar
 
 TEST_CASE("editor: the level's sections have their names") {
     toolui::Strings strings;
-    REQUIRE(strings.add("en", level_section_strings(), "tools/editor/src/level_sections.cpp"));
-    REQUIRE(strings.add("en", postfx_strings(), "tools/editor/src/postfx_panel.cpp"));
-    REQUIRE(strings.add("en", cells_strings(), "tools/editor/src/cells_panel.cpp"));
-    REQUIRE(strings.add("en", level_gen_strings(), "tools/editor/src/level_gen_panel.cpp"));
-    REQUIRE(strings.add("en", world_map_strings(), "tools/editor/src/world_map_section.cpp"));
+    fa::editor::add_editor_strings(strings);
     for (const LevelSectionEntry& entry : level_section_entries()) {
         CHECK_MESSAGE(strings.has(entry.name.key()), entry.id);
         CHECK_MESSAGE(strings.has(entry.about.key()), entry.id);

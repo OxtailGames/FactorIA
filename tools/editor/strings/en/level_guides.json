@@ -1,0 +1,9 @@
+{
+  "editor": {
+    "level_guides": {
+      "say": {
+        "couldNotStartTheCheck": "Could not start the check: {e}"
+      }
+    }
+  }
+}

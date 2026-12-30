@@ -210,7 +210,7 @@ bool Editor::ai_extensions_edited(const AiSettingsDraft::ExtensionsDraft& x) {
 // changed it. The person alone: what it writes are programs that the next run starts.
 bool Editor::save_ai_extensions(bool over) {
     if (pressed_by_agent()) {
-        notify("Only you can save the extensions.", 2);
+        notify("editor.settings_extensions.say.onlyYouCanSaveThe"_k, 2);
         return false;
     }
     AiSettingsDraft& d = aiSettings_;
@@ -274,7 +274,7 @@ bool Editor::save_ai_extensions(bool over) {
     }
     ai_settings_load(ai_user_config(), AiDraftKeep::Typed);  // the other pages keep what they had typed
     ai_extensions_load(ai_user_config());
-    notify("Extensions and token savers saved. The next message to the AI uses them.");
+    notify("editor.settings_extensions.say.extensionsAndTokenSaversSaved"_k);
     if (!aiDetecting_.load()) ai_refresh_providers();
     return true;
 }
@@ -536,7 +536,7 @@ void Editor::settings_extensions_page(SettingsForm& form, bool footer) {
               "editor.settings.extensions.nameHint"_k, x.addName, 180.0f, "editor.settings.extensions.nameTip"_k);
         check(form, "project", "aiset:ext:addproject", "editor.settings.extensions.onlyProject"_k, x.addToProject,
               "editor.settings.extensions.onlyProjectTip"_k, !projectDir_.empty(),
-              "editor.settings.banner.noProject"_k);
+              "editor.settings.extensions.noProject"_k);
         const bool add = press(form, "add", "aiset:ext:add", "editor.settings.extensions.add"_k,
                                "editor.settings.extensions.addTip"_k);
         ui.close();
@@ -575,7 +575,7 @@ void Editor::settings_extensions_page(SettingsForm& form, bool footer) {
             field(form, "name", "aiset:ext:hooks-name", "editor.settings.extensions.name"_k, text("hooks"), x.hooksName,
                   180.0f);
             check(form, "project", "aiset:ext:hooks-project", "editor.settings.extensions.onlyProject"_k,
-                  x.addToProject, {}, !projectDir_.empty(), "editor.settings.banner.noProject"_k);
+                  x.addToProject, {}, !projectDir_.empty(), "editor.settings.extensions.noProject"_k);
             const bool import =
                 press(form, "import", "aiset:ext:hooks-import", "editor.settings.extensions.importHooks"_k);
             ui.close();
@@ -690,7 +690,7 @@ void Editor::settings_extensions_page(SettingsForm& form, bool footer) {
     // ---- The project's trust
     form.block("extensions.trust", [&] {
         if (projectDir_.empty()) {
-            panel_note(ui, "none", "editor.settings.banner.noProject"_k, false, true, true);
+            panel_note(ui, "none", "editor.settings.extensions.noProject"_k, false, true, true);
             return;
         }
         i64 programs = 0;

@@ -150,7 +150,7 @@ struct Rig {
             if (name == mark) return toolui::registry_find(ed->shell_->ui(), id).value("name", std::string());
         return "no such mark";
     }
-    std::string told() const { return ed->toasts_.empty() ? std::string() : ed->toasts_.back().text; }
+    std::string told() const { return ed->toasts_.empty() ? std::string() : ed->english(ed->toasts_.back().text); }
     // editor.ui.<name> as an agent's thread asks for it: queued, and answered over the frames that follow.
     CommandResult ask(const std::string& name, const Json& args, const CapabilitySet& caps) {
         std::atomic<bool> done{false}, giveUp{false};

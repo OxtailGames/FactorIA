@@ -19,6 +19,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 // ----------------------------------------------------------------------------------------------------------- used by --
 
 void TableUsedByHandle::start(const std::string& projectDir, const std::string& path) {
@@ -188,7 +190,7 @@ bool Editor::open_table_document(const std::string& rel) {
         return true;
     }
     if (u.model && u.model->loaded()) return true;
-    notify("Cannot open " + rel + " in the Table panel: " + u.loadError, 2);
+    notify(toolui::Text("editor.table.say.cannotOpenInTheTable"_k, Json{{"rel", rel}, {"loadError", u.loadError}}), 2);
     return false;
 }
 
@@ -266,7 +268,9 @@ void Editor::table_take(TableRead read) {
         }
     }
     if (u.notifyUnread && !u.loadError.empty())
-        notify("Cannot open " + u.path + " in the Table panel: " + u.loadError, 2);
+        notify(toolui::Text("editor.table.say.cannotOpenInTheTable2"_k,
+                            Json{{"path", u.path}, {"loadError", u.loadError}}),
+               2);
     u.notifyUnread = false;
     wake_in(0.0, "table");
 }
@@ -368,7 +372,7 @@ TableEditResult Editor::table_written(const std::shared_ptr<TableWrite>& write, 
     settle_pending_step("$table", w.step, w.undo);
     if (engine_) engine_->invalidate_data_tables();
     if (!out.ok) {
-        notify(w.path + " was not changed. " + out.error, 2);
+        notify(toolui::Text("editor.table.say.wasNotChanged"_k, Json{{"path", w.path}, {"error", out.error}}), 2);
         if (w.path == u.path) u.panel->show_error(out.error, out.data);
     }
     if (--u.pendingWrites == 0) table_reload(true);
@@ -468,15 +472,16 @@ bool Editor::stop_used_by_scan() {
 void Editor::table_apply_undo(const Json& entry, bool forward) {
     const Json& args = entry["$table"];
     if (!stop_used_by_scan()) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") +
-                   " the table edit: the Used by scan is still reading the project's files. Try again in a moment.",
+        notify(toolui::Text("editor.table.say.couldNotTheTableEdit"_k,
+                            Json{{"forward", std::string(forward ? "redo" : "undo")}}),
                2);
         return;
     }
     const CommandResult r = engine_->commands().call("data.restore", args);
     if (!r.ok) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") +
-                   " the table edit: " + command_error_text(r.error),
+        notify(toolui::Text(
+                   "editor.table.say.couldNotTheTableEdit2"_k,
+                   Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
                2);
         return;
     }

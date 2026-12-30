@@ -9,6 +9,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 ParticleUi::ParticleUi() : panel(std::make_unique<ParticlePanel>()) {}
 ParticleUi::~ParticleUi() = default;
 ParticleUi& ParticleUi::operator=(ParticleUi&&) noexcept = default;
@@ -44,7 +46,9 @@ bool Editor::open_particle_document(const std::string& rel) {
     showParticle_ = true;
     open_panel("particle");
     wake_in(0.0, "particle");
-    if (!ok) notify("Cannot open " + rel + " in the Particles panel: " + m.error(), 2);
+    if (!ok)
+        notify(toolui::Text("editor.particle.say.cannotOpenInTheParticles"_k, Json{{"rel", rel}, {"error", m.error()}}),
+               2);
     return ok;
 }
 
@@ -58,7 +62,7 @@ void Editor::particle_close_document() {
 
 void Editor::particle_edited(const ParticleEditOutcome& out) {
     if (!out.ok) {
-        notify(out.error, 1);
+        notify(toolui::literal_text(out.error), 1);
         return;
     }
     wake_in(0.0, "particle");  // the preview shows it
@@ -104,7 +108,7 @@ void Editor::particle_apply_undo(const Json& entry, bool forward) {
     ParticleUi& u = particle_;
     const int id = entry["$particle"].value("step", 0);
     if (!u.model || !u.model->step(id)) {
-        notify("That effect edit is no longer remembered.", 1);
+        notify("editor.particle.say.thatEffectEditIsNo"_k, 1);
         return;
     }
     const std::string doc = u.model->step_document(id);
@@ -113,7 +117,9 @@ void Editor::particle_apply_undo(const Json& entry, bool forward) {
         // A refusal because the file changed outside the editor leaves the step where it was (the Reload button of the
         // panel decides).
         if (u.model->conflict()) (forward ? redo_ : undo_).push_back(entry);
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the effect edit: " + u.model->status(), 2);
+        notify(toolui::Text("editor.particle.say.couldNotTheEffectEdit"_k,
+                            Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", u.model->status()}}),
+               2);
         return;
     }
     (forward ? undo_ : redo_).push_back(entry);
@@ -147,7 +153,7 @@ ParticleHost Editor::particle_host() {
         }
         const ParticleEditOutcome out = m.create(rel);
         if (!out.ok) {
-            notify(out.error, 1);
+            notify(toolui::literal_text(out.error), 1);
         } else {
             project_files_changed();
             open_particle_document(rel);
@@ -155,7 +161,7 @@ ParticleHost Editor::particle_host() {
     };
     host.reload = [this] { particle_reload(); };
     host.edited = [this](const ParticleEditOutcome& out) { particle_edited(out); };
-    host.notify = [this](const std::string& text, int level) { notify(text, level); };
+    host.notify = [this](const toolui::Text& text, int level) { notify(text, level); };
     host.firstSound = [this] {
         const std::vector<std::string> files = list_asset_files(projectDir_, "audio", 1);
         return files.empty() ? std::string() : files.front();

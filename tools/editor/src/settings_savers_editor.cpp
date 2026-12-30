@@ -245,7 +245,7 @@ void Editor::declare_ai_economizer(SettingsForm& form) {
     };
     const auto install = [&] {
         if (pressed_by_agent())
-            notify("Only you can install a plugin.", 2);
+            notify("editor.settings_savers.say.onlyYouCanInstallA"_k, 2);
         else
             ai_plugin_start(cfg, preset, true);
         ui.invalidate();

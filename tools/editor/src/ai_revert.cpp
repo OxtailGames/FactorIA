@@ -10,6 +10,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr std::size_t kKeepScenes = 10;  // in-memory scenes kept for Revert (each is a whole scene snapshot)
@@ -45,7 +47,8 @@ void Editor::ai_run_checkpoint_begin(AiRun& run, const std::string& task) {
     const std::string label = chat_title_from(task, 60);
     auto cp = checkpoint_create(projectDir_, label.empty() ? "AI run" : label);
     if (!cp.ok()) {
-        notify("The AI run starts without a checkpoint, so it cannot be reverted: " + cp.error().to_string(), 1);
+        notify(toolui::Text("editor.ai_revert.say.theAiRunStartsWithout"_k, Json{{"error", cp.error().to_string()}}),
+               1);
         return;
     }
     run.checkpointId = cp.value().info.id;
@@ -324,7 +327,7 @@ void Editor::ai_revert_request(const std::string& chatId, int item) {
     if (!chat || item < 0 || static_cast<std::size_t>(item) >= chat->items.size() || !engine_) return;
     if (ai_chat_busy(chatId) || play_ != PlayState::Edit)
         return;  // the other chats may be running: the dialog says what that means
-    if (ai_change_pending()) return notify("An undo is still being prepared: try again in a moment.", 1);
+    if (ai_change_pending()) return notify("editor.ai_revert.say.anUndoIsStillBeing"_k, 1);
     const ChatItem& c = chat->items[static_cast<std::size_t>(item)];
     AiRevertRequest req;
     req.chatId = chatId;
@@ -360,8 +363,8 @@ void Editor::ai_revert_request(const std::string& chatId, int item) {
     }
     auto diff = checkpoint_diff(projectDir_, req.target);
     if (!diff.ok()) {
-        notify("Cannot revert: " + diff.error().message + " The editor keeps the newest " +
-                   std::to_string(kCheckpointLimit) + " checkpoints (Help > Docs: Editor, \"Revert an AI run\").",
+        notify(toolui::Text("editor.ai_revert.say.cannotRevertTheEditorKeeps"_k,
+                            Json{{"error", diff.error().message}, {"kCheckpointLimit", kCheckpointLimit}}),
                2);
         return;
     }
@@ -436,7 +439,7 @@ void Editor::ai_revert_apply(bool includeShared) {
     // The user pressed the button: a run by an agent with its own file tools may have changed .mcp.json or .claude/ too.
     auto restored = checkpoint_restore(projectDir_, req.target, only, /*includeAiConfig=*/true);
     if (!restored.ok()) {
-        notify("Revert failed: " + restored.error().to_string(), 2);
+        notify(toolui::Text("editor.ai_revert.say.revertFailed"_k, Json{{"error", restored.error().to_string()}}), 2);
         return;
     }
     const std::string safety = restored.value().safetyId;
@@ -483,7 +486,7 @@ void Editor::ai_revert_apply(bool includeShared) {
         source.undone = true;
         for (ChatItem& run : chat->items)
             if (run.kind == ChatItem::Kind::Run && run.revertedBy == source.safetyId) run.revertedBy.clear();
-        it.text = "Undid the revert: " + std::to_string(file_count(it)) + " file(s) are as the run left them.";
+        it.text = "Undid the revert. Files as the run left them: " + std::to_string(file_count(it)) + ".";
     } else {
         it.safetyId = safety;
         it.sceneChanged = restoreScene && source.sceneChanged;
@@ -491,7 +494,7 @@ void Editor::ai_revert_apply(bool includeShared) {
         for (std::size_t i = static_cast<std::size_t>(req.item); i < chat->items.size(); ++i)
             if (chat->items[i].kind == ChatItem::Kind::Run && chat->items[i].revertedBy.empty())
                 chat->items[i].revertedBy = safety;
-        it.text = "Reverted: " + std::to_string(file_count(it)) + " file(s) went back to how they were before the run" +
+        it.text = "Reverted. Files that went back to how they were before the run: " + std::to_string(file_count(it)) +
                   (it.sceneChanged ? ", and the open scene with them." : ".");
         if (!kept.empty() || (!restoreScene && req.plan.sceneShared && !req.scene.empty())) {
             it.text += " Kept as they are now, because another chat also changed them:";
@@ -507,7 +510,8 @@ void Editor::ai_revert_apply(bool includeShared) {
     chat->updated = static_cast<i64>(std::time(nullptr));
     chat_.save(*chat);
     chat_.save_open_list();
-    notify(req.undo ? "Revert undone" : "Run reverted (Ctrl+Z undoes the scene part)");
+    notify(toolui::Text(req.undo ? toolui::TextKey("editor.ai.say.revertUndone"_k)
+                                 : toolui::TextKey("editor.ai.say.runReverted"_k)));
 }
 
 }  // namespace fa::editor

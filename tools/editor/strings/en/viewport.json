@@ -1,0 +1,23 @@
+{
+    "editor": {
+        "viewport": {
+            "say": {
+                "dragToRotate": "Drag to rotate (hold Ctrl to snap, Esc cancels)",
+                "dragToScale": "Drag to scale (hold Ctrl to snap, Esc cancels)",
+                "dragToMove": "Drag to move (hold Ctrl to snap, Esc cancels)",
+                "dragHandle": "Drag the handle (hold Ctrl to snap, Esc cancels)",
+                "sceneHint": "Click: select (point at something for the AI)\nCtrl+click: add or remove one, Shift+click: add one\nDrag on empty space: select what the rectangle covers\nQ / W / E / R: select only, move, rotate, scale the selection\nRight drag: look (WASD flies), middle drag: pan, Alt+drag: orbit, wheel: zoom, F: frame",
+                "tooManyColliders": "Colliders: too many in view to draw them all. Zoom in to see the rest.",
+                "noRenderTarget": "No render target (graphics disabled).",
+                "dragCanvasWidth": "Drag to set the canvas width (hold Ctrl to snap, Esc cancels)",
+                "dragCanvasHeight": "Drag to set the canvas height (hold Ctrl to snap, Esc cancels)",
+                "jointAnchor": "the anchor",
+                "jointConnectedAnchor": "the connected anchor",
+                "jointLower": "the lower limit",
+                "jointUpper": "the upper limit",
+                "jointCone": "the cone's opening",
+                "dragJoint": "Drag to set {what} of {id} (hold Ctrl to snap, Esc cancels)"
+            }
+        }
+    }
+}

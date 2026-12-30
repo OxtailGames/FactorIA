@@ -30,6 +30,8 @@ struct InterfaceSettings {
     // What the Log keeps of what was logged, the oldest dropped first (a person's: kept in their file).
     int logLines = 200'000;
     int logMemoryMb = 64;
+    // The language of the editor's texts, a person's too: a code ("es", "pseudo"), or empty for the system's.
+    std::string language;
     bool operator==(const InterfaceSettings&) const = default;
 };
 
@@ -39,14 +41,15 @@ InterfaceSettings read_interface_settings(const Json& settings, std::vector<std:
 // The same keys, as they are written.
 Json interface_settings_json(const InterfaceSettings& settings);
 
-// The file of the user's folder that keeps "theme" and "uiScale", the same for every project, and "logLines" (1000 to
-// 2000000) and "logMemoryMb" (4 to 1024).
+// The file of the user's folder that keeps "theme" and "uiScale", the same for every project, "logLines" (1000 to
+// 2000000), "logMemoryMb" (4 to 1024) and "language" ("system" or a language tag).
 inline constexpr const char* kPersonSettingsFile = "editor_interface.json";
 // Those, from `file` into `settings`. With no file nothing changes; a file or a value that is wrong leaves what
 // `settings` had and adds a sentence to `warnings`.
 void read_person_settings(const std::filesystem::path& file, InterfaceSettings& settings,
                           std::vector<std::string>& warnings);
-// Writes the theme and the scale, and the log's two when they are not what they were; what else the file holds stays.
+// Writes the theme and the scale, and the log's two and the language when they are not what they were; what else the
+// file holds stays.
 // `before`: writes only what differs from it, so two editors open at once do not undo each other's choice.
 Result<void> write_person_settings(const std::filesystem::path& file, const InterfaceSettings& settings,
                                    const InterfaceSettings* before = nullptr);

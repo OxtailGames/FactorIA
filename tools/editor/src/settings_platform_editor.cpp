@@ -94,7 +94,9 @@ void Editor::settings_panel_closed() {
 
 void Editor::set_windows_format(const std::string& format) {
     if (auto r = save_windows_format(projectDir_, format); !r.ok()) {
-        notify("Cannot change the Windows format: " + r.error().message + " " + r.error().hint, 2);
+        notify(toolui::Text("editor.settings_platform.say.cannotChangeTheWindowsFormat"_k,
+                            Json{{"error", r.error().message}, {"error2", r.error().hint}}),
+               2);
         return;
     }
     platformSettings_.note_saved_windows_format(format);
@@ -103,7 +105,9 @@ void Editor::set_windows_format(const std::string& format) {
 
 void Editor::set_android_format(const std::string& format) {
     if (auto r = save_android_format(projectDir_, format); !r.ok()) {
-        notify("Cannot change the Android format: " + r.error().message + " " + r.error().hint, 2);
+        notify(toolui::Text("editor.settings_platform.say.cannotChangeTheAndroidFormat"_k,
+                            Json{{"error", r.error().message}, {"error2", r.error().hint}}),
+               2);
         return;
     }
     platformSettings_.note_saved_android_format(format);
@@ -114,7 +118,7 @@ bool Editor::save_unsaved_platform_settings() {
     SettingsDock& d = settings_dock();
     if (auto r = platformSettings_.save(); !r.ok()) {
         d.platform.message = r.error().message + " " + r.error().hint;
-        notify(d.platform.message, 2);
+        notify(toolui::literal_text(d.platform.message), 2);
         return false;
     }
     d.platform.message.clear();
@@ -122,7 +126,7 @@ bool Editor::save_unsaved_platform_settings() {
     d.icons.clear();
     d.rowsStale = true;
     export_.invalidate();  // the Export panel's rows read what was just saved
-    notify("Platform settings saved.", 0);
+    notify("editor.settings_platform.say.platformSettingsSaved"_k, 0);
     return true;
 }
 
@@ -249,10 +253,10 @@ void Editor::settings_setup_buttons(SettingsForm& form, std::string_view platfor
     for (const SetupAction& a : actions) {
         if (!a.why.empty()) form.note("why:" + a.key, literal_text(a.why));
         ButtonProps props;
-        props.name = literal_text(a.label);
+        props.name = a.label;
         props.enabled = !busy;
         props.reason = "editor.settings.platform.setupBusy"_k;
-        props.tooltip = literal_text(a.tooltip);
+        props.tooltip = a.tooltip;
         if (form.button("setup:" + a.key, "setup:platform:" + name + ":" + a.key, props)) d.setupAsked = a;
     }
 }
@@ -349,7 +353,7 @@ void Editor::run_platform_acts() {
                 d.platform.message.clear();
                 export_.invalidate();
                 showSettings_ = false;
-                notify("Platform settings saved.", 0);
+                notify("editor.settings_platform.say.platformSettingsSaved"_k, 0);
             } else {
                 d.platform.message = r.error().message + " " + r.error().hint;
                 open_settings(d.lastPlatformPage);
@@ -387,7 +391,7 @@ void Editor::run_platform_acts() {
                           {"png", "jpg", "jpeg"});
             if (picked.empty()) break;
             if (auto imported = import_icon_file(ps.project_dir(), picked); !imported.ok()) {
-                notify(imported.error().message + " " + imported.error().hint, 2);
+                notify(toolui::literal_text(imported.error().message + " " + imported.error().hint), 2);
             } else {
                 *path = imported->relPath;
                 if (imported->copied) notify(imported->note, 0);
@@ -427,7 +431,7 @@ void Editor::run_platform_acts() {
                 d.icons.clear();
                 d.rowsStale = true;
                 export_.invalidate();  // the Export panel's rows read what was just saved
-                notify("Platform settings saved.", 0);
+                notify("editor.settings_platform.say.platformSettingsSaved"_k, 0);
             }
             break;
         case PlatformAct::Revert:
@@ -487,7 +491,7 @@ void Editor::poll_platform_settings() {
                 if (std::string ignored = add_to_gitignore(ps.project_dir(), setting); !ignored.empty())
                     text += " " + ignored;
             text += " Press Save to keep it in the settings, and back the file up.";
-            notify(text, 0);
+            notify(toolui::literal_text(text), 0);
             keystoreForm_.password.clear();
             keystoreForm_.repeat.clear();
             keystoreOpen_ = false;
@@ -525,7 +529,7 @@ void Editor::poll_platform_settings() {
     if (platformSettings_.project_file_changed()) {  // an AI or another tool wrote factoria.json
         if (!platformSettings_.project_dirty()) {
             reread_platform_project();
-            notify("factoria.json changed on disk: the platform settings were reloaded.", 0);
+            notify("editor.settings_platform.say.factoriaJsonChangedOnDisk"_k, 0);
         } else {
             d.platform.diskChanged = true;
         }

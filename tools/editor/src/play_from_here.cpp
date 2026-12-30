@@ -16,6 +16,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr float kFeetClearance = 0.02f;  // the character starts this far over the surface, so it never begins inside it
@@ -93,15 +95,12 @@ Entity Editor::play_character() {
 bool Editor::play_from(Vec3 point, float yaw) {
     if (!engine_) return false;
     if (play_ != PlayState::Edit) {
-        notify("Play from here starts the game: stop it first.", 1);
+        notify("editor.play_from_here.say.playFromHereStartsThe"_k, 1);
         return false;
     }
     const Entity character = play_character();
     if (character.is_null()) {
-        notify(
-            "Play from here needs a player: add a CharacterController3D to the character (or give it the tag Player). "
-            "Nothing was started.",
-            1);
+        notify("editor.play_from_here.say.playFromHereNeedsA"_k, 1);
         return false;
     }
     const std::string id = world().id_of(character);
@@ -115,8 +114,7 @@ bool Editor::play_from(Vec3 point, float yaw) {
     if (play_ != PlayState::Playing) return false;  // the assistant is editing: play() said so
     const Entity e = world().find_by_id(id);
     if (e.is_null()) {
-        notify("Play from here: the player is not in the running scene, so the game started where the scene starts it.",
-               1);
+        notify("editor.play_from_here.say.playFromHereThePlayer"_k, 1);
         return true;
     }
     world().set_world_position(e, point + Vec3{0, lift + kFeetClearance, 0});
@@ -139,21 +137,16 @@ bool Editor::play_from_viewport_centre() {
     if (!engine_ || play_ != PlayState::Edit) return false;
     Renderer* r = engine_->renderer();
     if (!r || r->target_width() <= 0 || vpImageSize_.x <= 0.0f) {
-        notify("Play from here needs the viewport: there is no render target.", 1);
+        notify("editor.play_from_here.say.playFromHereNeedsThe"_k, 1);
         return false;
     }
     const Vec2 centre{vpImageMin_.x + vpImageSize_.x * 0.5f, vpImageMin_.y + vpImageSize_.y * 0.5f};
     const auto s = surface_under(world(), *r, vpImageMin_, vpImageSize_, centre);
     if (!s) {
-        notify("Play from here: there is no surface at the middle of the viewport. Right click a surface to start from "
-               "it.",
-               1);
+        notify("editor.play_from_here.say.playFromHereThereIs"_k, 1);
         return false;
     }
-    if (s->partial)
-        notify("Play from here: the scene has more meshes than the search looks at, so this may not be the nearest "
-               "surface.",
-               1);
+    if (s->partial) notify("editor.play_from_here.say.playFromHereTheScene"_k, 1);
     return play_from(s->point, s->yaw);
 }
 
@@ -180,8 +173,7 @@ void Editor::viewport_context_menu(Renderer& r, Vec2 imgMin, Vec2 size, bool hov
     if (s) {
         here.point = s->point;
         here.yaw = s->yaw;
-        if (s->partial)
-            notify("The scene has more meshes than the search looks at: the surface may not be the nearest one.", 1);
+        if (s->partial) notify("editor.play_from_here.say.theSceneHasMoreMeshes"_k, 1);
     }
     if (shell_) shell_->ui().invalidate();
     wake_in(0.0, "scene menu");

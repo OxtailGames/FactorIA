@@ -16,6 +16,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr std::size_t kMaxDialogueFile = 2u * 1024u * 1024u;  // dialogue.restore refuses a longer text
@@ -64,7 +66,9 @@ void Editor::dialogue_request_open(const std::string& rel) {
         u.askReload = false;
         return;
     }
-    if (!dialogue_load(path)) notify("Cannot open " + path + " in the Dialogue panel: " + u.error, 2);
+    if (!dialogue_load(path))
+        notify(toolui::Text("editor.dialogue.say.cannotOpenInTheDialogue"_k, Json{{"path", path}, {"error", u.error}}),
+               2);
 }
 
 bool Editor::dialogue_load(const std::string& rel) {
@@ -72,12 +76,12 @@ bool Editor::dialogue_load(const std::string& rel) {
     const std::string path = normal_path(rel);
     std::string raw;
     if (!read_raw_file(path, &raw)) {
-        u.error = path + " cannot be read. Pick a file of the list, or press New.";
+        u.error = toolui::Text("editor.dialogue_editor.say.cannotBeReadPickAFile"_k, Json{{"path", path}});
         return false;
     }
     u.model.open(path, raw);
-    u.error.clear();
-    u.note.clear();
+    u.error = {};
+    u.note = {};
     u.stampTime = fs::modified_time(path);
     u.stampSize = fs::file_size(path);
     u.checkedAt = time_;
@@ -95,15 +99,15 @@ void Editor::dialogue_take_disk() {
     if (!u.model.is_open()) return;
     wake_in(0.0, "dialogue");
     if (!read_raw_file(u.model.path(), &raw)) {
-        u.error = u.model.path() + " cannot be read: it was deleted or moved.";
+        u.error = toolui::Text("editor.dialogue_editor.say.cannotBeReadItWasDeleted"_k, Json{{"path", u.model.path()}});
         u.model.disk_gone();
         return;
     }
     u.model.take_disk(raw);
     u.stampTime = fs::modified_time(u.model.path());
     u.stampSize = fs::file_size(u.model.path());
-    u.error.clear();
-    u.note = "Reloaded from disk.";
+    u.error = {};
+    u.note = toolui::Text("editor.dialogue_editor.say.reloadedFromDisk"_k);
 }
 
 // Once in half a second: did the file change on disk? A small file is read every time (the 15 ms steps of a Windows file
@@ -128,7 +132,8 @@ void Editor::dialogue_poll() {
 // The bytes the file has now: a clean buffer takes them, an edited one raises the conflict question.
 void Editor::dialogue_sync(const std::string& raw) {
     DialogueUi& u = dialogue_;
-    if (u.model.disk_changed(raw) == DialogueDisk::Reloaded) u.note = "The file changed on disk: reloaded.";
+    if (u.model.disk_changed(raw) == DialogueDisk::Reloaded)
+        u.note = toolui::Text("editor.dialogue_editor.say.theFileChangedOnDiskReloaded"_k);
 }
 
 // The answer to the question about unsaved edits: "save", "discard" or "cancel".
@@ -147,7 +152,8 @@ void Editor::dialogue_answer(const std::string& answer) {
         return;
     }
     const std::string next = u.pendingPath;
-    if (!dialogue_load(next)) notify("Cannot open " + next + ": " + u.error, 2);
+    if (!dialogue_load(next))
+        notify(toolui::Text("editor.dialogue.say.cannotOpen"_k, Json{{"next", next}, {"error", u.error}}), 2);
 }
 
 // ----------------------------------------------------------------------------------------------------------- edits --
@@ -156,7 +162,7 @@ bool Editor::dialogue_edit(const std::string& key, const std::vector<ModelCall>&
     DialogueUi& u = dialogue_;
     if (done) *done = 0;
     auto fail = [&](const std::string& message) {
-        u.error = message;
+        u.error = toolui::literal_text(message);  // an engine's answer, shown as it is
         if (error) *error = message;
         wake_in(0.0, "dialogue");
         return false;
@@ -185,7 +191,7 @@ bool Editor::dialogue_edit(const std::string& key, const std::vector<ModelCall>&
         lastEditKind_ = UndoEntry::Kind::Special;  // neither a snapshot nor a command edit merges into it
     }
     if (!problem.empty()) return fail(problem);
-    u.error.clear();
+    u.error = {};
     wake_in(0.0, "dialogue");
     return true;
 }
@@ -200,7 +206,7 @@ bool Editor::dialogue_save(bool writeIds) {
     m.flush();
     const std::string raw = m.raw_for_save();
     if (raw.size() > kMaxDialogueFile) {
-        u.error = "The file is longer than 2 MiB: dialogue.restore cannot write it. Split it into two dialogues.";
+        u.error = toolui::Text("editor.dialogue_editor.say.theFileIsLongerThan2"_k);
         notify(u.error, 2);
         return false;
     }
@@ -210,7 +216,7 @@ bool Editor::dialogue_save(bool writeIds) {
     const bool ids = writeIds && m.errors() == 0 && m.missing_ids() > 0;
     if (ids) calls.push_back({"dialogue.fix_ids", Json::object({{"path", m.path()}})});
     if (calls.empty()) {
-        u.note = "Nothing to save.";
+        u.note = toolui::Text("editor.dialogue_editor.say.nothingToSave"_k);
         return true;
     }
     std::string err;
@@ -229,18 +235,18 @@ bool Editor::dialogue_save(bool writeIds) {
         project_files_changed();
     }
     if (!ok) {
-        notify("Could not save " + m.path() + ": " + err, 2);
+        notify(toolui::Text("editor.dialogue.say.couldNotSave"_k, Json{{"path", m.path()}, {"err", err}}), 2);
         return false;
     }
     u.checkedAt = time_;
     int assigned = 0;
     if (ids && u.lastResult.is_object()) assigned = u.lastResult.value("assigned", 0);
     if (assigned > 0)
-        u.note = std::format("Saved and wrote {} id{}.", assigned, assigned == 1 ? "" : "s");
+        u.note = toolui::Text("editor.dialogue_editor.say.savedAndWroteId"_k, Json{{"count", assigned}});
     else if (writeIds && m.errors() > 0)
-        u.note = "Saved. Ids were not written: the file has errors (dialogue.fix_ids refuses it).";
+        u.note = toolui::Text("editor.dialogue_editor.say.savedIdsWereNotWrittenThe"_k);
     else
-        u.note = "Saved.";
+        u.note = toolui::Text("editor.dialogue_editor.say.saved"_k);
     return true;
 }
 
@@ -251,11 +257,11 @@ void Editor::dialogue_fix_ids() {
     wake_in(0.0, "dialogue");
     m.flush();
     if (m.errors() > 0) {
-        u.error = "Fix the errors first: dialogue.fix_ids refuses a file with errors (the Issues tab lists them).";
+        u.error = toolui::Text("editor.dialogue_editor.say.fixTheErrorsFirstDialogueFix"_k);
         return;
     }
     if (m.missing_ids() == 0 && !m.dirty()) {
-        u.note = "Every text already has an id.";
+        u.note = toolui::Text("editor.dialogue_editor.say.everyTextAlreadyHasAnId"_k);
         return;
     }
     dialogue_save(true);
@@ -267,8 +273,7 @@ bool Editor::dialogue_new(const std::string& name, const std::string& speakers) 
     for (char c : name)
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-')) plain = false;
     if (!plain) {
-        u.error = "A dialogue name is letters, digits, '_' and '-' (it becomes assets/dialogue/<name>.dialogue and the "
-                  "stem of its text keys).";
+        u.error = toolui::Text("editor.dialogue_editor.say.aDialogueNameIsLettersDigits"_k);
         wake_in(0.0, "dialogue");
         return false;
     }
@@ -290,8 +295,9 @@ void Editor::dialogue_apply_undo(const Json& entry, bool forward) {
     const Json& args = entry["$dialogue"];
     const CommandResult r = engine_->commands().call("dialogue.restore", args);
     if (!r.ok) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") +
-                   " the dialogue edit: " + command_error_text(r.error),
+        notify(toolui::Text(
+                   "editor.dialogue.say.couldNotTheDialogueEdit"_k,
+                   Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
                2);
         return;
     }
@@ -312,8 +318,9 @@ void Editor::dialogue_apply_undo(const Json& entry, bool forward) {
         if (!u.model.is_open() || !u.model.dirty())
             dialogue_load(path);
         else
-            notify(std::string(forward ? "Redid" : "Undid") + " a change of " + path +
-                   " (the open file has edits, so it was not switched).");
+            notify(toolui::Text(forward ? toolui::TextKey("editor.dialogue.say.redidChange"_k)
+                                        : toolui::TextKey("editor.dialogue.say.undidChange"_k),
+                                Json{{"path", path}}));
     }
     wake_in(0.0, "dialogue");
     project_files_changed();
@@ -331,7 +338,8 @@ void Editor::dialogue_play_voice(const std::string& path) {
     if (!engine_) return;
     if (u.voice != 0) engine_->audio().stop(u.voice);
     u.voice = path.empty() ? 0 : engine_->audio().play(path);
-    if (!path.empty() && u.voice == 0) notify("Could not play " + path + ".", 1);
+    if (!path.empty() && u.voice == 0)
+        notify(toolui::Text("editor.dialogue.say.couldNotPlay"_k, Json{{"path", path}}), 1);
 }
 
 DialoguePanelHost Editor::dialogue_host() {
@@ -371,11 +379,13 @@ DialoguePanelHost Editor::dialogue_host() {
     host.writeFile = [this](const std::string& path, const std::string& text) {
         const auto written = fs::write_text(path, text);
         if (!written.ok())
-            dialogue_.error = "Could not save the box places to " + path + ": " + written.error().message;
+            dialogue_.error = toolui::Text("editor.dialogue_editor.say.couldNotSaveTheBoxPlaces"_k,
+                                           Json{{"path", path}, {"why", written.error().message}});
         return written.ok();
     };
     host.badPlaces = [this](const std::string& path, const std::string& why) {
-        dialogue_.note = "Ignored the saved box places: " + path + ": " + why;
+        dialogue_.note =
+            toolui::Text("editor.dialogue_editor.say.ignoredTheSavedBoxPlaces"_k, Json{{"path", path}, {"why", why}});
     };
     host.fileExists = [](const std::string& path) { return fs::exists(path); };
     host.playVoice = [this](const std::string& path) { dialogue_play_voice(path); };

@@ -26,6 +26,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr double kSendInterval =
@@ -108,8 +110,8 @@ bool Editor::worldmap_open(
     std::string path) {  // by value: callers pass W.openPath / W.path, which closing the map clears
     WorldMapUi& W = worldMap_;
     if (!engine_) return false;
-    W.error.clear();
-    W.note.clear();
+    W.error = {};
+    W.note = {};
     int samples = 257;
     const Entity e = worldmap_target();
     if (!e.is_null()) {
@@ -119,7 +121,8 @@ bool Editor::worldmap_open(
     }
     auto m = WorldMapModel::load(path, samples);
     if (!m) {
-        W.error = path + ": " + error_text(m.error());
+        W.error =
+            toolui::Text("editor.world_map.say.pathFailed"_k, Json{{"path", path}, {"why", error_text(m.error())}});
         return false;
     }
     worldmap_close_map();
@@ -140,8 +143,10 @@ bool Editor::worldmap_open(
     worldmap_send_look();
     W.overlaysStale = true;
     W.brush.radius = std::clamp(W.brush.radius, kBrushMinRadius, std::max(kBrushMinRadius, 0.5f * W.model->size()));
-    W.note = std::format("Opened {} ({} x {} pixels, {} m).", path, W.model->elevation().w, W.model->elevation().h,
-                         W.model->size());
+    W.note = toolui::Text("editor.world_map.say.opened"_k, Json{{"path", path},
+                                                                {"width", W.model->elevation().w},
+                                                                {"height", W.model->elevation().h},
+                                                                {"size", std::format("{}", W.model->size())}});
     worldmap_request_overlays();
     return true;
 }
@@ -153,12 +158,13 @@ bool Editor::worldmap_save() {
     std::vector<std::string> written;
     const auto r = W.model->save(W.openPath, &written);
     if (!r) {
-        W.error = "Save: " + error_text(r.error());
+        W.error = toolui::Text("editor.world_map.say.saveFailed"_k, Json{{"why", error_text(r.error())}});
         notify(W.error, 2);
         return false;
     }
-    W.error.clear();
-    W.note = written.empty() ? "Nothing to save." : std::format("Saved {} file(s).", written.size());
+    W.error = {};
+    W.note = written.empty() ? toolui::Text("editor.world_map.say.nothingToSave"_k)
+                             : toolui::Text("editor.world_map.say.savedFiles"_k, Json{{"count", written.size()}});
     if (!written.empty()) project_files_changed();
     return true;
 }
@@ -217,24 +223,22 @@ bool Editor::worldmap_build() {
     if (!engine_ || !W.model) return false;
     const Entity e = worldmap_target();
     if (e.is_null()) {
-        W.error = "Pick a target: an entity with a Terrain3D component (terrain.create makes one).";
+        W.error = toolui::Text("editor.world_map.say.pickTarget"_k);
         return false;
     }
     std::string problem;
     const std::shared_ptr<TerrainHeights> h = world().terrain().heights(world(), e, &problem);
     const Terrain3D* tc = world().get<Terrain3D>(e);
     if (!h || !h->valid() || !tc) {
-        W.error =
-            "The heights of the target cannot be used: " + (problem.empty() ? std::string("no heightmap") : problem);
+        W.error = problem.empty() ? toolui::Text("editor.world_map.say.noHeightmap"_k)
+                                  : toolui::Text("editor.world_map.say.heightsUnusable"_k, Json{{"why", problem}});
         return false;
     }
     if (h->samples !=
         W.model->terrain_samples()) {  // the sculpt layer is made for one resolution: load the map again for this one
         if (W.model->unsaved()) {
-            W.error = std::format(
-                "The map was opened for a terrain of {} samples a side and the target has {}. Save the map, then press "
-                "Build again: it is opened again for this terrain.",
-                W.model->terrain_samples(), h->samples);
+            W.error = toolui::Text("editor.world_map.say.otherResolution"_k,
+                                   Json{{"opened", W.model->terrain_samples()}, {"target", h->samples}});
             return false;
         }
         if (!worldmap_open(W.openPath)) return false;
@@ -242,13 +246,13 @@ bool Editor::worldmap_build() {
     W.built = false;
     const auto cfg = W.job->configure(W.model->params(), h->samples, HeightMapping{tc->heightOffset, tc->heightScale});
     if (!cfg) {
-        W.error = "Build: " + error_text(cfg.error());
+        W.error = toolui::Text("editor.world_map.say.buildFailed"_k, Json{{"why", error_text(cfg.error())}});
         return false;
     }
     W.job->begin_stroke();
     const auto r = W.job->rebuild_all(W.model->elevation());
     if (!r) {
-        W.error = "Build: " + error_text(r.error());
+        W.error = toolui::Text("editor.world_map.say.buildFailed"_k, Json{{"why", error_text(r.error())}});
         return false;
     }
     W.built = true;
@@ -258,8 +262,8 @@ bool Editor::worldmap_build() {
     W.builtScale = tc->heightScale;
     W.builtSize = tc->size;
     W.rebuildStart = time_;
-    W.error.clear();
-    W.note = "Building the terrain from the map...";
+    W.error = {};
+    W.note = toolui::Text("editor.world_map.say.building"_k);
     W.buildRunning = true;
     worldmap_arm(true);  // the brush goes to the viewport too
     return true;
@@ -275,7 +279,7 @@ void Editor::worldmap_cancel_build() {
     W.built = W.buildRunning = false;
     W.rebuildStart = -1.0;
     W.unsent = WorldRect{};
-    W.note = "Build cancelled: the terrain is as it was.";
+    W.note = toolui::Text("editor.world_map.say.buildCancelled"_k);
 }
 
 // "Paint in the viewport": one tool of the viewport at a time, so what else had it gives it up.
@@ -315,7 +319,7 @@ void Editor::worldmap_stroke_begin(Vec2 at, bool from3d) {
     W.strokeFrom3d = from3d;
     W.strokeChanged = false;
     W.unsent = WorldRect{};
-    W.error.clear();
+    W.error = {};
 }
 
 bool Editor::worldmap_stroke_flush() {
@@ -338,7 +342,7 @@ bool Editor::worldmap_stroke_flush() {
         } else if (W.strokeBrush.layer == MapLayer::Sculpt && heights && W.job) {
             const auto r = W.job->apply_sculpt(*heights, *W.model, rect);
             if (!r)
-                W.error = "Sculpt: " + error_text(r.error());
+                W.error = toolui::Text("editor.world_map.say.sculptFailed"_k, Json{{"why", error_text(r.error())}});
             else if (*r > 0) {
                 mark_dirty();
                 world().bump_revision(worldmap_target());
@@ -352,7 +356,7 @@ bool Editor::worldmap_stroke_flush() {
     if (W.built && W.job && !W.unsent.empty() && W.job->pending_tiles() == 0 && now - W.lastSend >= kSendInterval) {
         const auto r = W.job->rebuild_region(W.model->elevation(), W.unsent);
         if (!r)
-            W.error = "Rebuild: " + error_text(r.error());
+            W.error = toolui::Text("editor.world_map.say.rebuildFailed"_k, Json{{"why", error_text(r.error())}});
         else
             W.unsent = WorldRect{};
         W.lastSend = now;
@@ -375,7 +379,7 @@ void Editor::worldmap_stroke_end() {
     if (rect.empty() && !W.strokeChanged) return;
     if (layer == MapLayer::Elevation && W.built && W.job) {
         const auto r = W.job->rebuild_region(W.model->elevation(), unite(W.unsent, rect));
-        if (!r) W.error = "Rebuild: " + error_text(r.error());
+        if (!r) W.error = toolui::Text("editor.world_map.say.rebuildFailed"_k, Json{{"why", error_text(r.error())}});
         W.rebuildStart = time_;
     }
     W.unsent = WorldRect{};
@@ -408,7 +412,7 @@ void Editor::worldmap_stroke_cancel() {
     W.job->begin_stroke();
     if (layer == MapLayer::Elevation) {
         const auto r = W.job->rebuild_region(W.model->elevation(), rect);
-        if (!r) W.error = "Rebuild: " + error_text(r.error());
+        if (!r) W.error = toolui::Text("editor.world_map.say.rebuildFailed"_k, Json{{"why", error_text(r.error())}});
         W.rebuildStart = time_;
     } else if (layer == MapLayer::Sculpt) {
         const Entity e = worldmap_target();
@@ -426,7 +430,8 @@ void Editor::worldmap_apply_change(const MapChange& c) {
         W.job->begin_stroke();  // the change is one TerrainStep of its own
         if (c.layer == MapLayer::Elevation) {
             const auto r = W.job->rebuild_region(W.model->elevation(), c.rect);
-            if (!r) W.error = "Rebuild: " + error_text(r.error());
+            if (!r)
+                W.error = toolui::Text("editor.world_map.say.rebuildFailed"_k, Json{{"why", error_text(r.error())}});
             W.rebuildStart = time_;
         } else {
             const Entity e = worldmap_target();
@@ -434,7 +439,7 @@ void Editor::worldmap_apply_change(const MapChange& c) {
             if (h) {
                 const auto r = W.job->apply_sculpt(*h, *W.model, c.rect);
                 if (!r)
-                    W.error = "Sculpt: " + error_text(r.error());
+                    W.error = toolui::Text("editor.world_map.say.sculptFailed"_k, Json{{"why", error_text(r.error())}});
                 else if (*r > 0) {
                     mark_dirty();
                     world().bump_revision(e);
@@ -457,15 +462,17 @@ void Editor::worldmap_apply_undo(const Json& entry, bool forward) {
     std::vector<std::uint64_t>& from = forward ? W.redoSerials : W.undoSerials;
     std::vector<std::uint64_t>& to = forward ? W.undoSerials : W.redoSerials;
     if (!W.model || W.openPath != path || from.empty() || from.back() != serial) {
-        notify("That World Map stroke cannot be " + std::string(forward ? "redone" : "undone") +
-                   ": its map is not open any more or its history was dropped.",
+        notify(toolui::Text("editor.world_map.say.thatWorldMapStrokeCannot"_k,
+                            Json{{"forward", std::string(forward ? "redone" : "undone")}}),
                1);
         return;
     }
     const std::optional<MapChange> change = forward ? W.model->redo() : W.model->undo();
     from.pop_back();
     if (!change) {
-        notify("The World Map has no stroke to " + std::string(forward ? "redo" : "undo") + ".", 1);
+        notify(toolui::Text("editor.world_map.say.theWorldMapHasNo"_k,
+                            Json{{"forward", std::string(forward ? "redo" : "undo")}}),
+               1);
         return;
     }
     to.push_back(serial);
@@ -576,7 +583,7 @@ void Editor::worldmap_update() {
             worldmap_send_look();
             if (!W.overlayJob->busy() && !W.overlayCopy) W.overlaysAsked = false;
         } else if (!err.empty() && err.find("cancelled") == std::string::npos) {
-            W.error = "Overlays: " + err;
+            W.error = toolui::Text("editor.world_map.say.overlaysFailed"_k, Json{{"why", err}});
             W.overlaysAsked = false;
         }
     }
@@ -616,8 +623,10 @@ std::size_t Editor::worldmap_shown() {
     mix(static_cast<std::size_t>((W.paint3d ? 1 : 0) | (W.built ? 2 : 0) | (W.model->unsaved() ? 4 : 0)));
     mix(static_cast<std::size_t>(W.job ? W.job->pending_tiles() : 0));
     mix(W.undoSerials.size());
-    mix(std::hash<std::string>{}(W.note));
-    mix(std::hash<std::string>{}(W.error));
+    mix(std::hash<std::string>{}(W.note.value()));
+    mix(std::hash<const void*>{}(&W.note.extra()));  // the address: a dump would allocate every frame
+    mix(std::hash<std::string>{}(W.error.value()));
+    mix(std::hash<const void*>{}(&W.error.extra()));
     if (worldmap_building()) mix(static_cast<std::size_t>(W.job->progress() * 100.0f));
     return shown;
 }
@@ -635,7 +644,7 @@ void Editor::worldmap_follow_terrain() {
         tc->heightScale != W.builtScale || tc->size.x != W.builtSize.x || tc->size.y != W.builtSize.y) {
         W.built = W.buildRunning = false;
         W.job->cancel();
-        W.note = "The terrain changed: press Build to build it from the map again.";
+        W.note = toolui::Text("editor.world_map.say.terrainChanged"_k);
         return;
     }
     const WorldMapPoll poll = W.job->poll(*h, *W.model);
@@ -644,12 +653,12 @@ void Editor::worldmap_follow_terrain() {
         world().bump_revision(e);
         mark_dirty();
     }
-    if (!poll.error.empty()) W.error = "Terrain: " + poll.error;
+    if (!poll.error.empty()) W.error = toolui::Text("editor.world_map.say.terrainFailed"_k, Json{{"why", poll.error}});
     if (W.buildRunning && W.job->pending_tiles() == 0 && !W.job->busy()) W.buildRunning = false;
     if (W.rebuildStart >= 0.0 && W.job->pending_tiles() == 0 && !W.job->busy() && !W.stroke.active()) {
         W.lastRebuildMs = std::round((time_ - W.rebuildStart) * 1000.0);
         W.rebuildStart = -1.0;
-        if (W.note.rfind("Building", 0) == 0) W.note = "The terrain is built from the map.";
+        if (W.note.value() == "editor.world_map.say.building") W.note = toolui::Text("editor.world_map.say.built"_k);
     }
 }
 

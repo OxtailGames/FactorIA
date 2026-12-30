@@ -586,10 +586,12 @@ struct InspectorPanel final : InspectorViewHost, ControlSurface {
             if (!ed.edit_command(key, "scene.set_component",
                                  Json::object({{"id", id}, {"component", type}, {"fields", Json::object()}}), &err)
                      .ok) {
-                ed.notify(single() ? "Could not add " + type + ": " + err
-                                   : std::format("Could not add {} to {}: {} Added to {} of {} entities.", type, id,
-                                                 err, done, lacking.size()),
-                          2);
+                ed.notify(
+                    toolui::Text(
+                        single() ? toolui::TextKey("editor.inspector.say.couldNotAdd"_k)
+                                 : toolui::TextKey("editor.inspector.say.couldNotAddTo"_k),
+                        Json{{"type", type}, {"id", id}, {"error", err}, {"done", done}, {"number", lacking.size()}}),
+                    2);
                 break;
             }
             ++done;
@@ -646,9 +648,17 @@ struct InspectorPanel final : InspectorViewHost, ControlSurface {
             for (const std::string& id : model.ids()) {
                 args["id"] = id;
                 if (!ed.edit_command(key, command, args, &err).ok) {
-                    const std::string what = std::format("Could not {} {}: {}", action, type, err);
-                    ed.notify(single() ? what
-                                       : std::format("{} Done on {} of {} entities.", what, done, model.ids().size()),
+                    const bool removing = action == "remove", resetting = action == "reset";
+                    const toolui::TextKey one = removing    ? toolui::TextKey("editor.inspector.say.couldNotRemove"_k)
+                                                : resetting ? toolui::TextKey("editor.inspector.say.couldNotReset"_k)
+                                                            : toolui::TextKey("editor.inspector.say.couldNotPaste"_k);
+                    const toolui::TextKey some = removing ? toolui::TextKey("editor.inspector.say.couldNotRemoveSome"_k)
+                                                 : resetting
+                                                     ? toolui::TextKey("editor.inspector.say.couldNotResetSome"_k)
+                                                     : toolui::TextKey("editor.inspector.say.couldNotPasteSome"_k);
+                    ed.notify(toolui::Text(
+                                  single() ? one : some,
+                                  Json{{"type", type}, {"error", err}, {"done", done}, {"number", model.ids().size()}}),
                               2);
                     break;
                 }
@@ -753,9 +763,7 @@ struct InspectorPanel final : InspectorViewHost, ControlSurface {
         const auto sheet = assets::sheet(sprite->texture);
         if (!sheet || sheet->clips.empty()) {
             f.ui.text("clips",
-                      literal_text("'" + sprite->texture +
-                                   "' has no clips in assets.json (assets.animate_svg, assets.bake_sheet and "
-                                   "assets.slice_sheet record them)."),
+                      toolui::Text("editor.inspector.say.hasNoClipsInAssets"_k, Json{{"texture", sprite->texture}}),
                       kSmall);
             return;
         }
@@ -763,8 +771,11 @@ struct InspectorPanel final : InspectorViewHost, ControlSurface {
         const std::string now = f.value.is_string() ? f.value.get<std::string>() : std::string();
         f.ui.row("clip-buttons", wrapped_row());
         for (const assets::SheetClip& c : sheet->clips) {
-            const toolui::Text tip = literal_text(std::format("Frames {} to {} at {} fps{}", c.firstFrame, c.lastFrame,
-                                                              c.fps, c.loop ? ", loops" : ", plays once"));
+            const toolui::Text tip = toolui::Text("editor.inspector.say.framesToAtFps"_k,
+                                                  Json{{"firstFrame", c.firstFrame},
+                                                       {"lastFrame", c.lastFrame},
+                                                       {"fps", c.fps},
+                                                       {"loop", c.loop ? ", loops" : ", plays once"}});
             if (button(f.host, f.ui, "clip-" + c.name, literal_text(c.name), "insp:SpriteAnimator.clip:" + c.name,
                        tip) &&
                 c.name != now) {
@@ -1050,8 +1061,9 @@ struct InspectorPanel final : InspectorViewHost, ControlSurface {
     void prefab_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing) {
         const bool isRoot = ed.inspOvRoot_ == id;
         toolui::LabelProps title;
-        title.text = literal_text(isRoot ? "Prefab " + ed.inspOvPrefab_
-                                         : "Part of prefab " + ed.inspOvPrefab_ + " (" + ed.inspOvRoot_ + ")");
+        title.text = isRoot ? toolui::Text("editor.inspector.say.prefabName"_k, Json{{"prefab", ed.inspOvPrefab_}})
+                            : toolui::Text("editor.inspector.say.partOfPrefab"_k,
+                                           Json{{"prefab", ed.inspOvPrefab_}, {"root", ed.inspOvRoot_}});
         title.tooltip = "editor.inspector.prefabTip"_k;
         title.bold = true;
         title.wrap = true;
@@ -1059,20 +1071,22 @@ struct InspectorPanel final : InspectorViewHost, ControlSurface {
         toolui::label(ui, "title", title);
         if (!ed.inspOvWhy_.empty()) {
             host.named("insp:prefab:why", ui.child_id("why"), true);
-            ui.text("why", literal_text("Cannot list the overrides: " + ed.inspOvWhy_), kSmall);
+            ui.text("why",
+                    toolui::Text("editor.inspector.say.cannotListTheOverrides"_k, Json{{"inspOvWhy", ed.inspOvWhy_}}),
+                    kSmall);
             return;
         }
         const int count = prefab_override_count(ed.inspOv_);
         host.named("insp:prefab:count", ui.child_id("count"), true);
         ui.text("count",
                 count == 0 ? toolui::Text("editor.inspector.noOverrides"_k)
-                           : literal_text(std::format("{} override{}", count, count == 1 ? "" : "s")),
+                           : toolui::Text("editor.inspector.say.override"_k, Json{{"count", count}}),
                 kSmall);
         if (const auto removed = prefab_removed_components(ed.inspOv_, id); !removed.empty()) {
             std::string list;
             for (const std::string& n : removed) list += (list.empty() ? "" : ", ") + n;
             toolui::LabelProps gone;
-            gone.text = literal_text("Removed from the prefab: " + list);
+            gone.text = toolui::Text("editor.inspector.say.removedFromThePrefab"_k, Json{{"list", list}});
             gone.tooltip = "editor.inspector.removedTip"_k;
             gone.wrap = true;
             host.named("insp:prefab:removed", ui.child_id("removed"), true);
@@ -1139,9 +1153,7 @@ void Editor::declare_inspector_dialogs() {
     if (inspApplyDepth_ >= 0 && long(undo_depth()) < inspApplyDepth_) {
         inspApplyDepth_ = -1;
         inspOvStale_ = true;
-        notify("Undo put the scene back, but the prefab file keeps what Apply wrote: the instances now show the "
-               "difference as overrides. Revert them to the prefab, or Apply again to write the old value back.",
-               1);
+        notify("editor.inspector.say.undoPutTheSceneBack"_k, 1);
     }
     if (!inspApplyAsk_) return;
     if (!engine_ || !shell_ || play_ != PlayState::Edit || !world().find_by_id(inspApplyId_)) {
@@ -1152,9 +1164,11 @@ void Editor::declare_inspector_dialogs() {
     const int count = prefab_override_count(inspOv_);
     toolui::DialogProps props;
     props.title = "editor.inspector.applyTitle"_k;
-    props.message = literal_text(std::format("Write {} override{} of '{}' into {}? ", count, count == 1 ? "" : "s",
-                                             inspApplyId_, inspOvPrefab_) +
-                                 ui.strings().resolve("editor.inspector.applyNote"_k));
+    props.message = toolui::Text("editor.inspector.say.writeOverrideOfInto"_k,
+                                 Json{{"count", count},
+                                      {"inspApplyId", inspApplyId_},
+                                      {"inspOvPrefab", inspOvPrefab_},
+                                      {"resolve", ui.strings().resolve("editor.inspector.applyNote"_k)}});
     props.buttons = {{.key = "apply", .name = "editor.inspector.apply"_k, .primary = true},
                      {.key = "cancel", .name = "editor.inspector.cancel"_k, .cancel = true}};
     props.layout.width = 380.0f;
@@ -1266,7 +1280,7 @@ void Editor::inspector_prefab_edit(const std::string& command, const std::string
                                          prefab_edit_args(id, component, field), &err);
     inspOvStale_ = true;
     if (!r.ok) {
-        notify("Could not " + command.substr(7) + ": " + err, 2);
+        notify(toolui::Text("editor.inspector.say.couldNot"_k, Json{{"substr", command.substr(7)}, {"err", err}}), 2);
         return;
     }
     if (command == "prefab.apply") {
@@ -1289,7 +1303,7 @@ void Editor::inspector_prefab_edit(const std::string& command, const std::string
             inspApplyDepth_ = long(undo_depth());
             inspApplyLost_ = undo_.lost();
         }
-        notify(msg, notes.is_array() && !notes.empty() ? 1 : 0);
+        notify(toolui::literal_text(msg), notes.is_array() && !notes.empty() ? 1 : 0);
     }
 }
 

@@ -1,0 +1,17 @@
+{
+  "editor": {
+    "shell": {
+      "button": {
+        "showIn": "Show in {manager}"
+      },
+      "quick": {
+        "projectMenu": "Project"
+      },
+      "say": {
+        "cannotSaveTheEditorS": "Cannot save the editor's settings: {error}",
+        "screenshotFailed": "Screenshot failed: {error}",
+        "screenshotSaved": "Screenshot saved: {path}"
+      }
+    }
+  }
+}

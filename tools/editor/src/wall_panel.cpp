@@ -247,7 +247,7 @@ void Editor::declare_wall_tab() {
     }
     if (chosen.empty()) return;
     dlgOpenPath_ = chosen;
-    dlgError_.clear();
+    dlgError_ = {};
     if (chosen == openDir) {  // already open: no reload (it would drop unsaved work), just close the window and play
         showProjectDialog_ = false;
         dlgScanned_ = false;

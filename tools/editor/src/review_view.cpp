@@ -102,11 +102,13 @@ struct View {
             props.name = literal_text(row.id + (row.label.empty() ? std::string() : "  " + row.label));
             props.style = toolui::ButtonStyle::Toggle;
             props.on = row.id == state.sheetId;
-            std::string facts = std::to_string(row.count) + " item(s)";
-            if (row.kind == "assetCandidates") facts += ", asset candidates";
-            if (row.kind == "levelSeeds") facts += ", level seeds";
-            if (row.picked) facts += ", picked #" + std::to_string(row.picked);
-            if (superseded) facts += ", superseded by a newer sheet of the same slot (read-only)";
+            // One whole clause a fact, one under the other.
+            const auto say = [this](const toolui::Text& text) { return std::string(ui.strings().resolve(text)); };
+            std::string facts = say({"editor.review.say.items"_k, Json{{"count", row.count}}});
+            if (row.kind == "assetCandidates") facts += "\n" + say("editor.review.say.kindAssets"_k);
+            if (row.kind == "levelSeeds") facts += "\n" + say("editor.review.say.kindSeeds"_k);
+            if (row.picked) facts += "\n" + say({"editor.review.say.picked"_k, Json{{"n", row.picked}}});
+            if (superseded) facts += "\n" + say("editor.review.say.supersededNote"_k);
             if (!row.createdAt.empty()) facts += "\n" + row.createdAt;
             props.tooltip = literal_text(facts);
             if (button(row.id, "review:row:" + row.id, props) && host.show) host.show(row.id);
@@ -263,7 +265,9 @@ struct View {
             item.role = toolui::Role::Button;
             item.name = literal_text("#" + std::to_string(it.n) + " " + it.label);
             std::string tip = "#" + std::to_string(it.n) + " " + it.label + "\n" + it.info;
-            if (!it.ok) tip += "\nCould not be drawn: " + it.error;
+            if (!it.ok)
+                tip += "\n" + std::string(ui.strings().resolve(
+                                  toolui::Text("editor.review.say.couldNotBeDrawn"_k, Json{{"why", it.error}})));
             item.tooltip = literal_text(tip);
             item.selected = it.n == state.selected;
             item.input.click = item.input.focus = item.input.hover = item.input.arrows = true;
@@ -333,14 +337,14 @@ struct View {
         else
             line("selection", "editor.ai.sheets.choose"_k, ColorRole::TextDim);
         ui.row("pickRow", wrapped_row());
-        const std::string refusal = sel && host.refusal ? host.refusal(sel->n) : std::string();
+        const toolui::Text refusal = sel && host.refusal ? host.refusal(sel->n) : toolui::Text();
         toolui::ButtonProps pick;
         pick.name = sel ? toolui::Text("editor.ai.sheets.pick"_k, Json{{"n", sel->n}})
                         : toolui::Text("editor.ai.sheets.pickNone"_k);
         pick.style = toolui::ButtonStyle::Primary;
         pick.enabled = sel && refusal.empty();
         pick.tooltip = "editor.ai.sheets.pickTip"_k;
-        pick.reason = sel ? literal_text(refusal) : toolui::Text("editor.ai.sheets.choose"_k);
+        pick.reason = sel ? refusal : toolui::Text("editor.ai.sheets.choose"_k);
         if (button("pick", "review:pick", pick) && sel && host.pick) host.pick(sel->n);
         line("keys", "editor.ai.sheets.keys"_k, ColorRole::TextDim);
         ui.close();
@@ -351,16 +355,16 @@ struct View {
     void outcome() {
         if (state.pickMessage.empty()) return;
         track("review:pick-message", "message");
-        line("message", literal_text(state.pickMessage), state.pickBad ? ColorRole::Danger : ColorRole::Ok);
+        line("message", state.pickMessage, state.pickBad ? ColorRole::Danger : ColorRole::Ok);
         for (std::size_t i = 0; i < state.pickLines.size() && i < kReviewPickLinesShown; ++i)
-            line("line" + std::to_string(i), literal_text(state.pickLines[i]), ColorRole::TextDim);
+            line("line" + std::to_string(i), state.pickLines[i], ColorRole::TextDim);
         if (state.pickLines.size() <= kReviewPickLinesShown) return;
         // The warnings of a pick are not kept in the sheet's manifest, so History cannot show them: the line that says
         // how many are hidden carries them in its tooltip.
         std::string rest;
         for (std::size_t i = kReviewPickLinesShown;
              i < state.pickLines.size() && i < kReviewPickLinesShown + kHiddenInTooltip; ++i)
-            rest += (rest.empty() ? "" : "\n") + state.pickLines[i];
+            rest += std::string(rest.empty() ? "" : "\n") + std::string(ui.strings().resolve(state.pickLines[i]));
         if (state.pickLines.size() > kReviewPickLinesShown + kHiddenInTooltip) rest += "\n...";
         toolui::NodeDesc more;
         more.role = toolui::Role::Text;
@@ -430,7 +434,7 @@ struct View {
         if (!have) {
             line("picture", "editor.ai.sheets.noPicture"_k, ColorRole::TextDim);
         } else if (!shown.error.empty()) {
-            line("picture", literal_text(shown.error), ColorRole::Danger);
+            line("picture", shown.error, ColorRole::Danger);
         } else if (shown.view == 0) {
             line("picture", "editor.ai.sheets.loading"_k, ColorRole::TextDim);
         } else {
@@ -447,12 +451,12 @@ struct View {
         }
         line("info", literal_text(it->info), ColorRole::TextDim);
         if (!it->ok) line("broken", {"editor.ai.sheets.broken"_k, Json{{"why", it->error}}}, ColorRole::Danger);
-        const std::string refusal = host.refusal ? host.refusal(n) : std::string();
+        const toolui::Text refusal = host.refusal ? host.refusal(n) : toolui::Text();
         toolui::ButtonProps pick;
         pick.name = {"editor.ai.sheets.pick"_k, Json{{"n", n}}};
         pick.enabled = refusal.empty();
         pick.tooltip = "editor.ai.sheets.pickTip"_k;
-        pick.reason = literal_text(refusal);
+        pick.reason = refusal;
         if (button("pick", "review:cmp-pick-" + tail, pick) && host.pick) {
             state.selected = n;
             host.pick(n);
@@ -618,7 +622,7 @@ ReviewPickChoice declare_review_pick(toolui::Ui& ui, const ReviewSheetView& shee
     go.name = {"editor.ai.sheets.confirm"_k, Json{{"n", n}}};
     go.primary = true;
     go.enabled = plan.error.empty();
-    go.reason = literal_text(plan.error);
+    go.reason = plan.error;
     props.buttons.push_back(go);
     std::string keepId, noteId, movesId;
     const toolui::DialogResult result = toolui::dialog(ui, "ai-review-pick", props, [&](toolui::DialogResult& r) {
@@ -628,7 +632,7 @@ ReviewPickChoice declare_review_pick(toolui::Ui& ui, const ReviewSheetView& shee
         View view{ui, unused, none, host, nodes};
         if (plan.command == "assets.pick")
             view.line("assets", {"editor.ai.sheets.assetsPick"_k, Json{{"slot", sheet.slot}}});
-        if (!plan.error.empty()) view.line("error", literal_text(plan.error), ColorRole::Danger);
+        if (!plan.error.empty()) view.line("error", plan.error, ColorRole::Danger);
         if (plan.moves.empty()) {
             view.line("still",
                       keepFiles ? toolui::Text("editor.ai.sheets.noMove"_k)

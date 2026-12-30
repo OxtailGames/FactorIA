@@ -39,8 +39,6 @@ struct HelpDocsHost {
     std::function<void(const std::string& name, const std::string& nodeId)> mark;
 };
 
-Json help_panel_strings();  // the Help window's texts (help_strings.cpp)
-
 class HelpDocs {
 public:
     // Shows `page` (a name as docs.read takes it, or a path), at the heading `anchor` when it is not empty.

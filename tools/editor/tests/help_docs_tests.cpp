@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "doctest.h"
+#include "editor_strings.h"
 #include "fa/platform/clipboard.h"
 #include "fa/toolui/theme.h"
 #include "help_docs.h"
@@ -27,7 +28,7 @@ struct Reading {
     double now = 0.0;
 
     Reading() {
-        REQUIRE(strings.add("en", help_panel_strings(), "help_strings.cpp").ok());
+        fa::editor::add_editor_strings(strings);
         ui.set_clipboard(&clipboard);
     }
 

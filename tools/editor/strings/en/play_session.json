@@ -1,0 +1,17 @@
+{
+  "editor": {
+    "play_session": {
+      "say": {
+        "couldNotSaveThePlay": "Could not save the play session: {error}",
+        "markWithoutPicture": "Mark without picture: {err}",
+        "lastPlay": "Last play: marks: {marks}; warnings and errors: {logs}."
+      }
+    },
+    "playSession": {
+      "say": {
+        "marked": "Marked frame {frame}: {note}",
+        "markedLost": "Marked frame {frame}: {note} (not replayable: the input recording had stopped, as going back in time does)"
+      }
+    }
+  }
+}

@@ -26,8 +26,6 @@
 
 namespace fa::editor {
 
-const Json& reports_strings();
-
 struct ReportsHost {
     std::filesystem::path sessions;  // <project>/.factoria/sessions; empty: no project is open
     std::string project;             // the project's folder, where the reviews are
@@ -44,7 +42,7 @@ struct ReportsHost {
 
     std::function<void(const SessionReport&)> attach;  // into the message being written to the AI
     std::function<void(const std::string& scene, const std::string& entity)> openPlace;
-    std::function<void(const std::string& message, int level)> notify;
+    std::function<void(const toolui::Text& message, int level)> notify;
 
     // The reviews.
     bool gameRuns = false, sendBusy = false;
@@ -166,6 +164,7 @@ private:
     std::string asking_;  // the session whose removal is asked about
     PerfRows compare_;
     bool namesSet_ = false;  // the tips of the rows are in the editor's language
+    std::uint64_t namesLanguage_ = 0;
     std::string byAi_, byYou_, kindArt_, kindGame_;
 
     std::vector<ai::Review> reviews_;

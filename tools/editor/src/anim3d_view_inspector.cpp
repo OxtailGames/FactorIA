@@ -167,7 +167,7 @@ void Anim3DView::section_springs(toolui::Ui& ui) {
                 std::string error;
                 const CommandResult r = ed_.edit_command(std::string("a3:spring:") + field, "scene.set_component",
                                                          field_edit_args(id, "SpringBones", field, value), &error);
-                if (!r.ok) u.status = "SpringBones: " + error;
+                if (!r.ok) u.status = toolui::literal_text("SpringBones: " + error);
                 ui.invalidate();
             };
             const auto share = [&](const char* field, toolui::Text name, toolui::Text tip, float value) {
@@ -249,9 +249,9 @@ void Anim3DView::section_add_chain(toolui::Ui& ui) {
         // The panel moved on while the command ran: its result is not for this clip.
         if (m.is_open() && m.path() == clipPath) {
             if (!r.ok) {
-                u.chainError = "rig.add_chain: " + command_error_text(r.error);
+                u.chainError = toolui::literal_text("rig.add_chain: " + command_error_text(r.error));
             } else {
-                u.chainError.clear();
+                u.chainError = {};
                 u.addChainOpen = false;
                 m.set_rig(m.rig_path());  // reads the rig again, with the new bones
                 u.springs = true;
@@ -260,7 +260,7 @@ void Anim3DView::section_add_chain(toolui::Ui& ui) {
         }
         ui.invalidate();
     }
-    if (!u.chainError.empty()) note(ui, "chainerror", literal_text(u.chainError), ColorRole::Danger);
+    if (!u.chainError.empty()) note(ui, "chainerror", u.chainError, ColorRole::Danger);
 }
 
 void Anim3DView::section_shape(toolui::Ui& ui) {
@@ -485,8 +485,8 @@ void Anim3DView::section_events(toolui::Ui& ui) {
             const std::string of = clip->path + "#event" + std::to_string(selected);
             if (u.eventTextKey != of) {
                 u.eventTextKey = of;
-                u.eventDataError.clear();
-                u.eventFeelError.clear();
+                u.eventDataError = {};
+                u.eventFeelError = {};
             }
             ui.edit_target(of);
             const auto change = [&](const Json& changes) {
@@ -512,18 +512,18 @@ void Anim3DView::section_events(toolui::Ui& ui) {
             toolui::TextFieldProps payload =
                 entry("editor.anim3d.eventData"_k, u.eventDataError.empty() ? data : u.eventData,
                       "editor.anim3d.eventDataTip"_k);
-            if (!u.eventDataError.empty()) payload.error = literal_text(u.eventDataError);
+            if (!u.eventDataError.empty()) payload.error = u.eventDataError;
             const auto sent = toolui::text_field(ui, "evdata", payload);
             mark(nodes_, ui, "a3:event:data", sent.node);
-            if (sent.cancelled) u.eventDataError.clear();
+            if (sent.cancelled) u.eventDataError = {};
             if (sent.committed && sent.value != data) {
                 Json parsed = trim(sent.value).empty() ? Json::object() : Json::parse(sent.value, nullptr, false);
                 if (parsed.is_discarded() || !parsed.is_object()) {
                     u.eventData = sent.value;
-                    u.eventDataError = ui.strings().resolve("editor.anim3d.eventDataError"_k);
+                    u.eventDataError = "editor.anim3d.eventDataError"_k;
                     ui.invalidate();
                 } else {
-                    u.eventDataError.clear();
+                    u.eventDataError = {};
                     change(Json::object({{"data", parsed}}));
                 }
             }
@@ -532,18 +532,18 @@ void Anim3DView::section_events(toolui::Ui& ui) {
             toolui::TextFieldProps actions =
                 entry("editor.anim3d.eventFeel"_k, u.eventFeelError.empty() ? feel : u.eventFeel,
                       "editor.anim3d.eventFeelTip"_k);
-            if (!u.eventFeelError.empty()) actions.error = literal_text(u.eventFeelError);
+            if (!u.eventFeelError.empty()) actions.error = u.eventFeelError;
             const auto felt = toolui::text_field(ui, "evfeel", actions);
             mark(nodes_, ui, "a3:event:feel", felt.node);
-            if (felt.cancelled) u.eventFeelError.clear();
+            if (felt.cancelled) u.eventFeelError = {};
             if (felt.committed && felt.value != feel) {
                 u.eventFeel = felt.value;
                 if (const std::optional<Json> parsed = feel_of(felt.value)) {
-                    u.eventFeelError.clear();
+                    u.eventFeelError = {};
                     const Anim3DEdit edit = change(Json::object({{"feel", *parsed}}));  // null removes them
-                    if (!edit.ok) u.eventFeelError = edit.error;
+                    if (!edit.ok) u.eventFeelError = toolui::literal_text(edit.error);
                 } else {
-                    u.eventFeelError = ui.strings().resolve("editor.anim3d.eventFeelError"_k);
+                    u.eventFeelError = "editor.anim3d.eventFeelError"_k;
                     ui.invalidate();
                 }
             }
@@ -561,22 +561,22 @@ void Anim3DView::section_events(toolui::Ui& ui) {
         mark(nodes_, ui, "a3:event:newname", fresh.node);
         if (fresh.changed) u.eventName = fresh.value;
         toolui::TextFieldProps with = entry("editor.anim3d.newFeel"_k, u.newEventFeel, "editor.anim3d.newFeelTip"_k);
-        if (!u.newEventError.empty()) with.error = literal_text(u.newEventError);
+        if (!u.newEventError.empty()) with.error = u.newEventError;
         const auto typed = toolui::text_field(ui, "evnewfeel", with);
         mark(nodes_, ui, "a3:event:newfeel", typed.node);
         if (typed.changed) u.newEventFeel = typed.value;
         if (press(ui, nodes_, "evadd", "a3:event:add", action("editor.anim3d.addEvent"_k))) {
             const std::optional<Json> parsed = feel_of(u.newEventFeel);
             if (!parsed) {
-                u.newEventError = ui.strings().resolve("editor.anim3d.eventFeelError"_k);
+                u.newEventError = "editor.anim3d.eventFeelError"_k;
             } else if (u.eventName.empty() && parsed->is_null()) {
-                u.newEventError = ui.strings().resolve("editor.anim3d.eventNeeds"_k);
+                u.newEventError = "editor.anim3d.eventNeeds"_k;
             } else {
-                u.newEventError.clear();
+                u.newEventError = {};
                 const double t = ed_.anim3d_snap(u.playhead);
                 const Anim3DEdit edit = m.add_event(t, u.eventName, Json::object(), *parsed);
                 ed_.anim3d_commit(edit);
-                if (!edit.ok) u.newEventError = edit.error;
+                if (!edit.ok) u.newEventError = toolui::literal_text(edit.error);
                 if (edit.ok && m.clip()) {
                     u.selectedEvent = -1;
                     const std::vector<ClipEvent>& events = m.clip()->events;
@@ -680,7 +680,8 @@ void Anim3DView::section_markers(toolui::Ui& ui) {
                 if (edit.result.contains("reasons"))
                     for (const Json& reason : edit.result["reasons"])
                         if (reason.is_string()) why += (why.empty() ? "" : "; ") + reason.get<std::string>();
-                if (!why.empty()) u.status = "Sync markers: " + why + ".";
+                if (!why.empty())
+                    u.status = toolui::Text("editor.anim3d_view_inspector.say.syncMarkers"_k, Json{{"why", why}});
             }
             sheet_.changed();
             ui.invalidate();

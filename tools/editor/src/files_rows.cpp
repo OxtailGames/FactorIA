@@ -1,32 +1,48 @@
 #include "files_rows.h"
 
+#include <memory>
+
+#include "editor_strings.h"
+
 #include <algorithm>
 
 #include "fa/core/strings.h"
 #include "fa/tooling/assets_move.h"
 
 namespace fa::editor {
+using toolui::operator""_k;
 
 namespace {
 
 constexpr float kRankedRow = 64.0f;
 
-std::string file_tip(const ProjectListing& listing, const BrowserFile& f, const FileKind* kind) {
+const toolui::Strings& words_of(const toolui::Strings* words) {
+    static const std::unique_ptr<toolui::Strings> english = [] {
+        auto s = std::make_unique<toolui::Strings>();
+        add_editor_strings(*s);
+        return s;
+    }();
+    return words ? *words : *english;
+}
+
+std::string file_tip(const ProjectListing& listing, const BrowserFile& f, const FileKind* kind,
+                     const toolui::Strings& words) {
     std::string out = f.path + "\n" + f.type + ", " + size_text(f.size);
     const bool opens = f.type == "scene" || (kind && (kind->open || !kind->opensWith.empty()) &&
                                              kind->opensWith != "graph" && kind->opensWith != "anim3d");
     if (opens)
-        out += "\nDouble-click to open";
+        out += "\n" + words.resolve("editor.files_rows.say.doubleClickToOpen"_k);
     else if (f.type == "prefab")
-        out += "\nDrag onto the Viewport to spawn it";
+        out += "\n" + words.resolve("editor.files_rows.say.dragOntoTheViewport"_k);
     if (const AssetRecipeStatus* recipe = recipe_of_file(listing, f.path)) {
-        out += "\nMade by " + recipe->command;
-        if (!recipe->missing.empty())
-            out += ": input '" + recipe->missing.front() + "' is missing, so it cannot be made again";
-        else if (recipe->stale())
-            out += ": out of date ('" + recipe->changed.front() + "' changed). Right-click > Regenerate";
-        else
-            out += ": up to date";
+        const Json of = {{"command", recipe->command},
+                         {"missing", recipe->missing.empty() ? "" : recipe->missing.front()},
+                         {"changed", recipe->changed.empty() ? "" : recipe->changed.front()}};
+        const toolui::Text made = !recipe->missing.empty()
+                                      ? toolui::Text("editor.files_rows.say.madeByInputMissing"_k, of)
+                                  : recipe->stale() ? toolui::Text("editor.files_rows.say.madeByOutOfDate"_k, of)
+                                                    : toolui::Text("editor.files_rows.say.madeByUpToDate"_k, of);
+        out += "\n" + words.resolve(made);
     }
     return out;
 }
@@ -66,7 +82,7 @@ std::string FileRows::text(std::size_t i) const { return file_name_of(file(i).pa
 
 std::string FileRows::tip(std::size_t i) const {
     const BrowserFile& f = file(i);
-    return file_tip(browser->listing, f, kinds ? kind_of_file(*kinds, f.path) : nullptr);
+    return file_tip(browser->listing, f, kinds ? kind_of_file(*kinds, f.path) : nullptr, words_of(words));
 }
 
 std::optional<toolui::Icon> FileRows::icon(std::size_t i) const {
@@ -81,10 +97,11 @@ std::string FileRows::badge(std::size_t i) const {
 }
 
 std::string FileRows::mark(std::size_t i) const {
-    if (unsaved.contains(file(i).path)) return "unsaved";
+    if (unsaved.contains(file(i).path)) return words_of(words).resolve("editor.files_rows.say.unsaved"_k);
     const AssetRecipeStatus* recipe = recipe_of_file(browser->listing, file(i).path);
     if (!recipe || (recipe->missing.empty() && !recipe->stale())) return {};
-    return recipe->stale() ? "stale" : "no source";
+    return words_of(words).resolve(recipe->stale() ? toolui::Text("editor.files_rows.say.stale"_k)
+                                                   : toolui::Text("editor.files_rows.say.noSource"_k));
 }
 
 std::optional<std::size_t> HitRows::index_of(std::string_view key) const {
@@ -120,7 +137,7 @@ std::optional<std::string> FolderRows::parent(std::string_view key) const {
 }
 
 std::string FolderRows::text(std::string_view key) const {
-    if (key == kRootFolder) return "Project (all files)";
+    if (key == kRootFolder) return words_of(words).resolve("editor.files_rows.say.projectAllFiles"_k);
     const FolderNode* n = node(key);
     return n ? n->name : std::string();
 }
@@ -128,7 +145,7 @@ std::string FolderRows::text(std::string_view key) const {
 std::string FolderRows::tip(std::string_view key) const {
     const FolderNode* n = node(key);
     if (!n) return {};
-    return std::to_string(n->fileCount) + (n->fileCount == 1 ? " file" : " files") + " in it and below";
+    return words_of(words).resolve(toolui::Text("editor.files_rows.say.inItAndBelow"_k, Json{{"count", n->fileCount}}));
 }
 
 // ------------------------------------------------------------------------------------------------- rename and move
@@ -144,7 +161,6 @@ bool FolderRows::can_rename(std::string_view key) const {
 
 toolui::Text rename_problem(const ProjectBrowser& browser, const std::string& path, bool folder,
                             const std::string& value) {
-    using toolui::operator""_k;
     const std::string old = file_name_of(path);
     if (value == old) return {};
     if (value.empty()) return "editor.files.renameEmpty"_k;

@@ -27,9 +27,6 @@
 
 namespace fa::editor {
 
-// What the panel asks of the editor.
-Json music_panel_strings();  // the texts of the panel (music_strings.cpp)
-
 struct MusicHost {
     MusicModel* model = nullptr;
     MusicPreview* preview = nullptr;
@@ -37,7 +34,7 @@ struct MusicHost {
     const std::vector<std::string>* files = nullptr;
     std::uint64_t filesRevision = 0;  // another number: `files` changed
     std::function<void(const std::string&)> open;
-    std::function<void(const std::string&, int level)> notify;  // 0: done, 1: warning, 2: error
+    std::function<void(const toolui::Text&, int level)> notify;  // 0: done, 1: warning, 2: error
     std::function<void()> save;
     std::function<void(const MusicEditOutcome&)> edited;
 };

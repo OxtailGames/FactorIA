@@ -38,7 +38,7 @@ struct ImageHost {
     std::function<std::vector<std::string>()> documents;  // the *.image.json of the project, relative
     std::function<bool(const std::string& rel)> open;     // opens one (and calls ImagePanel::opened)
     std::function<CommandResult(const std::string& name, const Json& args)> command;  // the model is told of it
-    std::function<void(const std::string& message, int level)> notify;
+    std::function<void(const toolui::Text& message, int level)> notify;
     std::function<void(const ImageEditOutcome&)> edited;  // every edit ends here: the Undo step, or why it failed
     std::function<void()> filesChanged;
     std::function<void()> save;

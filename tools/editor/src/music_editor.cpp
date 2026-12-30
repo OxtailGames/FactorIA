@@ -8,6 +8,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 MusicUi::MusicUi() : panel(std::make_unique<MusicPanel>()) {}
 MusicUi::~MusicUi() = default;
 MusicUi& MusicUi::operator=(MusicUi&&) noexcept = default;
@@ -39,7 +41,7 @@ MusicHost Editor::music_host() {
     host.files = &music_.files;
     host.filesRevision = music_.filesRevision;
     host.open = [this](const std::string& rel) { open_music_document(rel); };
-    host.notify = [this](const std::string& text, int level) { notify(text, level); };
+    host.notify = [this](const toolui::Text& text, int level) { notify(text, level); };
     // Asked for while the panel is declared: update_music_panel saves, where it can be told whether a field is typed in.
     host.save = [this] {
         music_.saveAsked = true;
@@ -111,7 +113,8 @@ bool Editor::open_music_document(const std::string& rel) {
     showMusic_ = true;
     open_panel("music");
     music_.panel->focus();
-    if (!ok) notify("Cannot open " + rel + " in the Music panel: " + m.error(), 2);
+    if (!ok)
+        notify(toolui::Text("editor.music.say.cannotOpenInTheMusic"_k, Json{{"rel", rel}, {"error", m.error()}}), 2);
     wake_in(0.0, "music");
     return ok;
 }
@@ -134,7 +137,7 @@ void Editor::music_release() {
 void Editor::music_save() {
     if (!music_.model || !music_.model->is_open() || !music_.model->valid()) return;
     if (play_ != PlayState::Edit) {
-        notify("Stop the game before baking the song.", 1);
+        notify("editor.music.say.stopTheGameBeforeBaking"_k, 1);
         return;
     }
     // A field keeps what was typed in it when the keyboard leaves it: the next build does that, and then saves.
@@ -149,7 +152,7 @@ void Editor::music_save() {
     music_.model->set_overwrite_on_save(music_.panel->overwrite_baked());
     const MusicEditOutcome out = music_.model->save();
     if (!out.ok)
-        notify(out.error, 2);
+        notify(toolui::literal_text(out.error), 2);
     else
         project_files_changed();
 }
@@ -157,7 +160,7 @@ void Editor::music_save() {
 void Editor::music_edited(const MusicEditOutcome& out) {
     wake_in(0.0, "music");
     if (!out.ok) {
-        notify(out.error, 1);
+        notify(toolui::literal_text(out.error), 1);
         return;
     }
     if (out.step <= 0 || !music_.model) return;
@@ -180,13 +183,16 @@ void Editor::music_collect_steps() {
 void Editor::music_apply_undo(const Json& entry, bool forward) {
     const int id = entry["$music"].value("step", 0);
     if (!music_.model || !music_.model->step(id)) {
-        notify("That music edit is no longer remembered.", 1);
+        notify("editor.music.say.thatMusicEditIsNo"_k, 1);
         return;
     }
     const std::string doc = music_.model->step_document(id);
     if (!doc.empty() && doc != music_.model->path()) open_music_document(doc);
     if (!music_.model->apply_step(id, forward)) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the music edit: " + music_.model->status(), 2);
+        notify(
+            toolui::Text("editor.music.say.couldNotTheMusicEdit"_k,
+                         Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", music_.model->status()}}),
+            2);
         return;
     }
     (forward ? undo_ : redo_).push_back(entry);

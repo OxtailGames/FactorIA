@@ -16,6 +16,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr std::size_t kMaxSegments = 20000;     // line segments of the overlay in one frame
@@ -123,7 +125,7 @@ void Editor::level_check_start() {
             raw->done.store(true, std::memory_order_release);
         });
     } catch (const std::exception& e) {
-        notify(std::string("Could not start the check: ") + e.what(), 2);
+        notify(toolui::Text("editor.level_guides.say.couldNotStartTheCheck"_k, Json{{"e", e.what()}}), 2);
         return;
     }
     u.checkJob = std::move(job);  // a finished earlier job ends here (its thread has ended)

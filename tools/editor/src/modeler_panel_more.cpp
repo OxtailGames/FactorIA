@@ -391,7 +391,9 @@ void ModelPanel::paint_layers(Ui& ui, const ModelPanelHost& host, const std::str
     for (std::size_t i = layers.size(); i-- > 0;) {  // the top layer first
         const PaintSessionLayer& l = layers[i];
         toolui::ButtonProps p = button_of(literal_text(
-            std::format("{}  ({}{:.0f}%, {})", l.name, l.visible ? "" : "hidden, ", l.opacity * 100, l.blend)));
+            std::format("{}  ({}{:.0f}%, {})", l.name,
+                        l.visible ? std::string() : ui.strings().resolve("editor.modeler_panel_more.say.layerHidden"_k),
+                        l.opacity * 100, l.blend)));
         p.style = toolui::ButtonStyle::Toggle;
         p.on = l.name == s.layer;
         p.enabled = host.editing();
@@ -699,7 +701,10 @@ void ModelPanel::compare_section(Ui& ui, const ModelPanelHost& host) {
         const Json& r = u_.compareResult;
         if (!r.is_object() || r.empty()) return;
         // The command's own English: the same words the Console shows.
-        note(ui, "what", literal_text(u_.compareDoc + "  vs  " + u_.compareImage + ", seen from " + u_.compareView));
+        note(ui, "what",
+             toolui::Text("editor.modeler_panel_more.say.vsSeenFrom"_k, Json{{"compareDoc", u_.compareDoc},
+                                                                             {"compareImage", u_.compareImage},
+                                                                             {"compareView", u_.compareView}}));
         if (m.doc_revision() != u_.compareRev) {
             track("mod:compare:stale", ui.child_id("stale"));
             toned(ui, "stale", "editor.model.compare_stale"_k, toolui::ColorRole::Text);

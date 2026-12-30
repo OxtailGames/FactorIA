@@ -67,7 +67,7 @@ void Editor::at_section_V1(AtScript& at) {
         u.sel.color = color;
         const std::size_t before = undo_depth();
         at_check(!rays.empty() && voxel_tool_press(rays[0], kDown, opposite),
-                 std::string(what) + ": the press starts a stroke: " + u.toolStatus);
+                 std::string(what) + ": the press starts a stroke: " + english(u.toolStatus));
         at_check(u.tool.active(), std::string(what) + ": the stroke is open while the button is down");
         at_check(undo_depth() == before, std::string(what) + ": an open stroke is not an undo step yet");
         for (std::size_t i = 1; i < rays.size(); ++i) voxel_tool_drag(rays[i], kDown);
@@ -165,7 +165,7 @@ void Editor::at_section_V1(AtScript& at) {
         u.sel.color = 2;
         const std::size_t before = undo_depth();
         at_check(voxel_tool_press(side, Vec3{1, 0, 0}, false),
-                 "Paint: the press on a voxel starts a stroke: " + u.toolStatus);
+                 "Paint: the press on a voxel starts a stroke: " + english(u.toolStatus));
         at_check(voxel_tool_release() && undo_depth() == before + 1, "Paint: one command, one undo step");
         const auto d = read_doc(project_file(kVoxelPath));
         at_check(d && cell_at(*d, 1, 0, 1) == 2 && cell_at(*d, 2, 0, 1) == 1 && count_cells(*d) == 3,
@@ -217,10 +217,10 @@ void Editor::at_section_V1(AtScript& at) {
         at_check(!u.tool.active() && !voxel_tool_release() && undo_depth() == before,
                  "cancelling an open stroke sends nothing and adds no undo step");
         at_check(!voxel_tool_press(Vec3{50, 10, 50}, kDown, false) && !u.toolStatus.empty(),
-                 "a ray that points at nothing starts no stroke and the status says why: " + u.toolStatus);
+                 "a ray that points at nothing starts no stroke and the status says why: " + english(u.toolStatus));
         u.toolMode = VoxelToolMode::Remove;
         at_check(!voxel_tool_press(above(0, 3), kDown, false) && !u.toolStatus.empty() && undo_depth() == before,
-                 "Remove on the empty ground has no target: " + u.toolStatus);
+                 "Remove on the empty ground has no target: " + english(u.toolStatus));
         u.toolMode = VoxelToolMode::Add;
         play_ = PlayState::Playing;
         at_check(!voxel_tool_active() && !voxel_tool_press(above(0, 3), kDown, false),
@@ -281,8 +281,8 @@ void Editor::at_section_V1(AtScript& at) {
         voxel_.sel.layer = 1;
         voxel_.toolMode = VoxelToolMode::Add;
         at_check(!voxel_tool_press(above(0, 0), kDown, false) &&
-                     voxel_.toolStatus.find("hidden") != std::string::npos && !voxel_.tool.active(),
-                 "a hidden selected layer starts no stroke and the status says so: " + voxel_.toolStatus);
+                     english(voxel_.toolStatus).find("hidden") != std::string::npos && !voxel_.tool.active(),
+                 "a hidden selected layer starts no stroke and the status says so: " + english(voxel_.toolStatus));
         voxel_.sel.layer = 0;
         at_check(voxel_run("voxel.set_layer", voxel_set_layer_args(kVoxelPath, 1, "", 1)), "the layer is shown again");
     });
@@ -297,13 +297,13 @@ void Editor::at_section_V1(AtScript& at) {
                                VoxelToolMode::Extrude, VoxelToolMode::Off}) {
         step(3, [this, mode] {
             voxel_.toolMode = mode;
-            voxel_.toolStatus = mode == VoxelToolMode::Paint ? "a status line" : "";
+            voxel_.toolStatus = mode == VoxelToolMode::Paint ? toolui::literal_text("a status line") : toolui::Text();
             pendingFocus_ = "Voxel";
         });
     }
     step(3, [this] {
         voxel_.toolMode = VoxelToolMode::Add;
-        voxel_.toolStatus.clear();
+        voxel_.toolStatus = {};
         pendingFocus_ = "Voxel";
     });
     snap("editor_voxel_panel.png");

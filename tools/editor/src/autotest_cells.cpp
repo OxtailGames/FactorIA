@@ -131,7 +131,7 @@ void Editor::at_section_W2(AtScript& at) {
     });
     step(6, [this, w] {
         at_check(cells_.has_index(),
-                 "the editor finds the index of the scene's StreamedWorld (" + cells_.error() + ")");
+                 "the editor finds the index of the scene's StreamedWorld (" + english(cells_.error()) + ")");
         at_check(cells_.index().cells.size() == 3 && cells_.loaded_count() == 0,
                  "the index lists three cells and none is loaded");
         at_check(world().find_by_id("w2_a1").is_null() && world().find_by_id("w2_f1").is_null(),
@@ -158,13 +158,13 @@ void Editor::at_section_W2(AtScript& at) {
     click("cells:around");
     step(4, [this, w] {
         at_check(cells_.is_loaded(w->ci, w->cj),
-                 "Load around the view loads the cell under the camera (" + cellsUi_.status + ")");
+                 "Load around the view loads the cell under the camera (" + english(cellsUi_.status) + ")");
         at_check(!cells_.is_loaded(w->ci + 6, w->cj), "...and not the far cell");
         at_check(!world().find_by_id("w2_a1").is_null() && world().find_by_id("w2_f1").is_null(),
                  "...its entities are in the scene, the far cell's are not");
         at_check(!cells_.any_dirty() && !dirty(), "...and loading is not an edit: no cell is marked");
-        std::string err;
-        at_check(cells_.load(world(), w->ci + 1, w->cj, &err), "the autotest loads the next cell: " + err);
+        toolui::Text err;
+        at_check(cells_.load(world(), w->ci + 1, w->cj, &err), "the autotest loads the next cell: " + english(err));
         pendingFocus_ = "Inspector";
     });
     step(3, [this, w] {

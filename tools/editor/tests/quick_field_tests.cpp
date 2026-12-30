@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "fa/toolui/widgets/basic.h"
-#include "frame_strings.h"
+#include "editor_strings.h"
 #include "interface_settings.h"
 #include "quick_field.h"
 #include "shell.h"

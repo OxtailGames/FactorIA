@@ -1,0 +1,9 @@
+{
+  "editor": {
+    "viewport_joints": {
+      "say": {
+        "couldNotChangeTheJoint": "Could not change the joint: {err}"
+      }
+    }
+  }
+}

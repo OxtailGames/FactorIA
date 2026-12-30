@@ -11,6 +11,7 @@
 #include <string>
 
 #include "doctest.h"
+#include "editor_rig.h"
 #include "editor_internal.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/level_doc.h"
@@ -22,6 +23,7 @@
 
 using namespace fa;
 using namespace fa::editor;
+using fa::editor::testing::en;
 
 namespace {
 
@@ -176,7 +178,7 @@ TEST_CASE("table writes: a value refused after the press is told, leaves no step
     CHECK(r.text() == before);
     CHECK(r.ed->undo_.empty());
     CHECK(r.ed->redo_.size() == 1);
-    CHECK(r.ed->table_.panel->error().find("data.set") != std::string::npos);
+    CHECK(en(r.ed->table_.panel->error()).find("data.set") != std::string::npos);
 }
 
 TEST_CASE("table writes: a paste in several calls that is refused half way leaves the file as it was") {

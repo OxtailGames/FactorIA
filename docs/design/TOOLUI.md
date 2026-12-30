@@ -123,7 +123,8 @@ The rules that matter:
 - **A size you ask for is kept.** What gives way when there is not room is what takes its size from its content: a text
   is cut with an ellipsis (down to about two characters; a wrapping one to about four), a scroll area shrinks to
   nothing along its axis, however deep in rows and columns it is. Give `minWidth` / `minHeight` to let a sized node
-  shrink, down to that. What still does not fit is clipped.
+  shrink, down to that; a `width` with a `minWidth` also shrinks to a column narrower than it. What still does not fit
+  is clipped.
 - The result is whole pixels of the device. Space is shared with cumulative rounding, so neighbours touch exactly at
   1.25x and 1.5x.
 - A node that is not `shown` takes no room.
@@ -158,12 +159,30 @@ A widget takes a `Text`, and **a bare string does not compile**:
   to a widget at every build asks the heap for nothing.
 - `Text::localized({{"en", ...}, {"es", ...}})`: what a project's own window gives.
 
-The toolkit's tables are `tools/toolui/strings/en.json` and `es.json`, embedded in the library; `Strings::add` puts a
-tool's own beside them (a key that exists is an error). `set_language` switches at run time between `en`, `es` and
-`pseudo`, which shows the English texts half as long again inside `[ ]`: a layout that breaks with it will break with a
-long translation. A key that no table has shows as `?key?` in a debug build (as the key in a release one) and is in
-`unknown_keys()`. Tests check that Spanish has every English key and that every `"..."_k` in the toolkit's sources is in
-the tables. `generation()` changes with the language, so a window knows it has to be rebuilt.
+The toolkit's tables are `tools/toolui/strings/en.json` and `es.json`, embedded in the library; `Strings::add` and
+`add_file` put a tool's own beside them (a key that exists is an error). `set_language` switches at run time between the
+languages there are and `pseudo`, which shows the English texts half as long again inside `[ ]`: a layout that breaks
+with it will break with a long translation. A key that no table has shows as `?key?` in a debug build (as the key in a
+release one) and is in `unknown_keys()`. `generation()` changes with the language, so a window knows it has to be rebuilt.
+
+### The editor's texts
+
+They are in `tools/editor/strings/<language>/<area>.json`, one file per area of the editor, keys sorted
+(`editor.<area>.<group>.<name>`), and are embedded in the program (`add_editor_strings`). Only English and the language
+in use are parsed.
+
+- **Add a text**: put it in `strings/en/<area>.json` and write `"editor.area.group.name"_k` where it is shown. Arguments
+  are `{name}`; a text with a number takes `count` and has one form per plural category (`{"one": ..., "other": ...}`).
+  Until it is translated, add its key to `strings/es/_missing.txt`.
+- **Add a language**: a folder `strings/<tag>/` with the same files and nesting, its own name in `$name` of one of them,
+  and a `_missing.txt` with what it does not translate yet. `language_offered` (editor_strings.cpp) names it once it is
+  whole: until then Interface settings does not list it and a system set to it starts in English.
+- **Models and jobs** return a `Text` (key and arguments), not a sentence; `Editor::english` gives the English one for
+  what an agent reads or a file keeps.
+
+`tools/editor/tests/language_tests.cpp` fails when a key of the sources has no English or an English key is not used,
+when a translation misses a key that `_missing.txt` does not list (or lists one it has), when a translation's arguments
+or plural forms differ from the English, and when `literal_text`, `Text::literal` or `Text::kept` is given words.
 
 ## A tree from data
 

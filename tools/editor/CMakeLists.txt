@@ -19,6 +19,13 @@ if(WIN32)
     target_link_libraries(fa_editor PRIVATE ole32 shell32 uuid)  # folder_picker.cpp: IFileOpenDialog
 endif()
 
+# The editor's texts, one folder per language (docs/design/TOOLUI.md, "Texts"); header "editor_strings_files.h",
+# namespace fa_editor_strings.
+file(GLOB editor_string_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/strings/*/*.json)
+fa_embed_files(fa_editor fa_editor_strings editor_strings_files
+    FILES ${editor_string_files}
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}/strings)
+
 # The editor UI font (DejaVu Sans) is embedded; header "editor_fonts.h", namespace fa_editor_fonts.
 fa_embed_files(fa_editor fa_editor_fonts editor_fonts
     FILES ${FA_ROOT}/engine/render/assets/fonts/DejaVuSans.ttf
@@ -63,7 +70,7 @@ if(FA_BUILD_TESTS)
             # E, F, M5 and N stay together in one entry only for that balance of frames. FA_EDITOR_AUTOTEST=1 alone still plays every section
             # in one window, and FA_EDITOR_AUTOTEST_SECTIONS=K,M only those (docs/EDITOR.md).
             set(editor_autotest_entries
-                "1:I,I4,J,Q,R,U,X,Z,M3,P3,X2,X3,L4,T3,F3,U3,UW,UX,WC,CM,DR,FR,AU,PW,EX"
+                "1:I,I4,J,Q,R,U,X,Z,M3,P3,X2,X3,L4,T3,F3,U3,UW,UX,WC,CM,DR,FR,EN,AU,PW,EX"
                 "2:S,A,G,G2,H,L,V,B2,C2,E2,G3,Q3,Q4,M8,D3,SP,VH,EY,EF,EZ"
                 "3:B,C,D,M,M4,O,P,W,E3,S2,R4,W2,T4,P5,D4,WM,SB,BA,J3,PF"
                 "4:T,A2,A3,E,F,K,M5,N,Y,H2,K2,E4,P4,V2,TM,T5,V1,AG,TB"

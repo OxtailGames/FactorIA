@@ -1,0 +1,65 @@
+{
+  "editor": {
+    "settings": {
+      "back": "Volver a la pantalla de inicio",
+      "before": {
+        "interface": "Ajustes del editor Preferencias"
+      },
+      "group": {
+        "ai": "IA",
+        "computer": "Este equipo",
+        "editor": "Editor",
+        "project": "Proyecto"
+      },
+      "languagePseudo": "Pseudoidioma (para revisar el diseño)",
+      "languageSystem": "Como el sistema ({language})",
+      "noResults": "Ningún ajuste tiene esas palabras.",
+      "openFirst": "Abre antes un proyecto.",
+      "page": {
+        "agents": "Permisos de agentes",
+        "android": "Android",
+        "assets": "Recursos",
+        "extensions": "Extensiones",
+        "feedback": "Comentarios",
+        "general": "General",
+        "graphics": "Gráficos",
+        "interface": "Interfaz",
+        "ios": "iOS",
+        "linux": "Linux",
+        "macos": "macOS",
+        "memory": "Memoria",
+        "roles": "Roles",
+        "savers": "Ahorro de tokens",
+        "setup": "Preparar este equipo",
+        "tools": "Servidores de herramientas",
+        "trust": "Confianza del proyecto",
+        "windows": "Windows",
+        "editorfiles": "Extensiones del editor"
+      },
+      "pages": "Páginas",
+      "results": "Ajustes encontrados",
+      "row": {
+        "interface": {
+          "language": "Idioma",
+          "logLines": "Historial del registro (líneas)",
+          "logMemory": "Historial del registro (MB)",
+          "motion": "Reducir movimiento",
+          "names": "Nombres junto a los iconos",
+          "onDemand": "Dibujar solo cuando haga falta",
+          "playFull": "Jugar ocupa toda la ventana",
+          "scale": "Escala",
+          "theme": "Tema",
+          "trackpad": "Trackpad"
+        }
+      },
+      "search": "Buscar ajustes",
+      "themeDark": "Oscuro",
+      "themeLight": "Claro",
+      "themeNote": "Los paneles que aún no se han rediseñado siguen oscuros.",
+      "themeSystem": "Como el sistema",
+      "editorfiles": {
+        "use": "Usar {name}"
+      }
+    }
+  }
+}

@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 
+#include "editor_rig.h"
 #include "doctest.h"
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
@@ -15,6 +16,7 @@
 
 using namespace fa;
 using namespace fa::editor;
+using fa::editor::testing::en;
 namespace stdfs = std::filesystem;
 
 namespace {
@@ -177,7 +179,7 @@ TEST_CASE("node edits: move, convert and delete are vector.nodes ops, each one u
     REQUIRE(m.preview_node_ops(
         "tri",
         Json::array({Json::object({{"op", "move"}, {"subpath", 0}, {"node", 1}, {"by", Json::array({15, 5})}})})));
-    const VectorEditOutcome moved = m.commit_preview("Move nodes");
+    const VectorEditOutcome moved = m.commit_preview(toolui::literal_text("Move nodes"));
     REQUIRE_MESSAGE(moved.ok, moved.error);
     CHECK(moved.step > 0);
     CHECK(p.item("tri").nodes[0].nodes[1].p.x == doctest::Approx(65));
@@ -186,12 +188,13 @@ TEST_CASE("node edits: move, convert and delete are vector.nodes ops, each one u
 
     const VectorEditOutcome smooth = m.node_ops(
         "tri", Json::array({Json::object({{"op", "convert"}, {"subpath", 0}, {"node", 2}, {"to", "smooth"}})}),
-        "Make smooth");
-    REQUIRE_MESSAGE(smooth.ok, smooth.error);
+        toolui::literal_text("Make smooth"));
+    REQUIRE_MESSAGE(smooth.ok, en(smooth.error));
     CHECK(p.item("tri").curves);
     const VectorEditOutcome del =
-        m.node_ops("tri", Json::array({Json::object({{"op", "delete"}, {"subpath", 0}, {"node", 0}})}), "Delete node");
-    REQUIRE_MESSAGE(del.ok, del.error);
+        m.node_ops("tri", Json::array({Json::object({{"op", "delete"}, {"subpath", 0}, {"node", 0}})}),
+                   toolui::literal_text("Delete node"));
+    REQUIRE_MESSAGE(del.ok, en(del.error));
     CHECK(p.item("tri").nodeCount == 2);
 
     REQUIRE(m.apply_step(del.step, false));
@@ -213,7 +216,7 @@ TEST_CASE("an edit that fails changes nothing and says why") {
     const std::string before = p.text(kSvg);
     const VectorEditOutcome bad = m.node_ops(
         "a", Json::array({Json::object({{"op", "move"}, {"subpath", 0}, {"node", 99}, {"to", Json::array({1, 1})}})}),
-        "Move");
+        toolui::literal_text("Move"));
     CHECK_FALSE(bad.ok);
     CHECK_FALSE(bad.error.empty());
     CHECK(bad.step == 0);
@@ -223,7 +226,7 @@ TEST_CASE("an edit that fails changes nothing and says why") {
     m.clear_selection();
     const VectorEditOutcome none = m.delete_selection();
     CHECK_FALSE(none.ok);
-    CHECK(none.error.find("selected") != std::string::npos);
+    CHECK(en(none.error).find("selected") != std::string::npos);
 }
 
 TEST_CASE("boolean buttons: union, subtract, intersect and exclude of the selection; undo brings the two shapes back") {
@@ -388,14 +391,14 @@ TEST_CASE("shapes: rectangle, ellipse, line and a parametric star drawn by the t
                                  Json::object({{"points", 9}, {"radius", 20}, {"center", Json::array({40, 60})}})));
     CHECK(m.previewing());
     CHECK(p.item(ref).nodeCount > before);
-    REQUIRE(m.commit_preview("Change star").ok);
+    REQUIRE(m.commit_preview(toolui::literal_text("Change star")).ok);
     CHECK(p.item(ref).shapeKind == "star");
     CHECK(p.item(ref).nodeCount > before);
     // the shape stays parametric: a node edit turns it into a plain path
     REQUIRE(m.node_ops(ref,
                        Json::array(
                            {Json::object({{"op", "move"}, {"subpath", 0}, {"node", 0}, {"by", Json::array({1, 1})}})}),
-                       "Move node")
+                       toolui::literal_text("Move node"))
                 .ok);
     CHECK(p.item(ref).shapeKind.empty());
 }
@@ -455,7 +458,7 @@ TEST_CASE("an svg layer of an image document is edited through the same code, an
                                                     {"svg", svg_of("<rect id=\"box\" x=\"10\" y=\"10\" width=\"30\" "
                                                                    "height=\"30\" fill=\"#ff0000\"/>")}})})}}));
     VectorModel& m = *p.model;
-    REQUIRE_MESSAGE(m.open_layer(kDoc, "art"), m.error());
+    REQUIRE_MESSAGE(m.open_layer(kDoc, "art"), en(m.error()));
     CHECK(m.is_layer());
     CHECK(m.layer_path() == "1");
     REQUIRE(m.scene().items.size() == 1);
@@ -557,7 +560,7 @@ TEST_CASE("a drawing of several hundred paths: the cost of reading it, of a drag
     };
     VectorModel& m = *p.model;
     const auto t0 = Clock::now();
-    REQUIRE_MESSAGE(m.open(kSvg), m.error());
+    REQUIRE_MESSAGE(m.open(kSvg), en(m.error()));
     const double openMs = ms(t0);
     REQUIRE(m.scene().items.size() == std::size_t(kCount));
 
@@ -578,7 +581,7 @@ TEST_CASE("a drawing of several hundred paths: the cost of reading it, of a drag
         total += e;
     }
     const auto t2 = Clock::now();
-    const VectorEditOutcome done = m.commit_preview("Move");
+    const VectorEditOutcome done = m.commit_preview(toolui::literal_text("Move"));
     const double commitMs = ms(t2);
     REQUIRE_MESSAGE(done.ok, done.error);
 

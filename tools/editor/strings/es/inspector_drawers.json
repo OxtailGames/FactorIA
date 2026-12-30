@@ -1,0 +1,12 @@
+{
+  "editor": {
+    "inspector_drawers": {
+      "say": {
+        "emptyPalette": "(vacío: paleta por defecto {palette})",
+        "noFilesOfType": "No hay archivos {type} en el proyecto.",
+        "pickFileOfType": "Elige uno de los archivos {type} del proyecto",
+        "pickPalette": "Elige una paleta incorporada o uno de los archivos de paleta del proyecto. Vacío no es «sin paleta»: es la paleta por defecto, {palette}"
+      }
+    }
+  }
+}

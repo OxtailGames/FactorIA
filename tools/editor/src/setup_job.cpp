@@ -1,5 +1,6 @@
 // The logic of the Set up this computer page: see setup_job.h.
 #include "setup_job.h"
+#include "editor_strings.h"
 
 #include <algorithm>
 #include <chrono>
@@ -10,6 +11,8 @@
 #include "fa/platform/app.h"
 
 namespace fa::editor {
+
+using toolui::operator""_k;
 
 namespace {
 
@@ -44,9 +47,10 @@ std::string join_path(const std::string& home, const char* sub) {
     return home.empty() ? std::string(sub) : (std::filesystem::path(home) / sub).string();
 }
 
-std::string size_sentence(int mb) {
-    const std::string size = setup_size_text(mb);
-    return size.empty() ? std::string() : " Download: " + size + ".";
+// A tooltip with how much it downloads, when that is known.
+toolui::Text with_size(const toolui::Text& tip, int mb) {
+    if (mb <= 0) return tip;
+    return toolui::Text("editor.setup_job.say.tipAndDownload"_k, Json{{"tip", tip}, {"size", setup_size_text(mb)}});
 }
 
 SetupAction android_action(const SetupComponent& c, const std::string& home, bool reinstall) {
@@ -54,18 +58,18 @@ SetupAction android_action(const SetupComponent& c, const std::string& home, boo
     a.component = "android";
     a.key = "android";
     a.force = reinstall;
-    a.label = reinstall ? "Reinstall" : "Install Android build tools";
-    a.tooltip = std::string(reinstall ? "Downloads everything again: " : "Downloads ") + "a JDK " +
-                std::to_string(kSetupJdkMajor) +
-                " (Eclipse Temurin) and the Android SDK (command-line tools, platform-tools, platform 36, build-tools "
-                "35.0.0) into " +
-                join_path(home, "android") + "." + size_sentence(c.installSizeMb) +
-                " You read and accept Google's Android SDK license first. Nothing else on the computer changes.";
+    a.label = reinstall ? toolui::Text("editor.setup_job.say.reinstall"_k)
+                        : toolui::Text("editor.setup_job.say.installAndroid"_k);
+    const Json where = {{"jdk", kSetupJdkMajor}, {"folder", join_path(home, "android")}};
+    a.tooltip = with_size(reinstall ? toolui::Text("editor.setup_job.say.androidAgainTip"_k, where)
+                                    : toolui::Text("editor.setup_job.say.androidTip"_k, where),
+                          c.installSizeMb);
+    a.tooltip = toolui::Text("editor.setup_job.say.androidLicenseTip"_k, Json{{"tip", a.tooltip}});
     return a;
 }
 
 SetupAction players_action(const std::vector<std::string>& platforms, const std::string& home, bool reinstall,
-                           const std::string& label) {
+                           const toolui::Text& label) {
     SetupAction a;
     a.component = "players";
     a.platforms = platforms;
@@ -73,9 +77,8 @@ SetupAction players_action(const std::vector<std::string>& platforms, const std:
     a.label = label;
     a.key = "players";
     for (const std::string& p : platforms) a.key += "-" + p;
-    a.tooltip = "Downloads the " + setup_what("players", platforms) +
-                " of this FactorIA version from its GitHub release, checks them and keeps them in " +
-                join_path(home, "players") + ". Exports use them without any other step.";
+    a.tooltip = toolui::Text("editor.setup_job.say.playersTip"_k,
+                             Json{{"what", setup_what("players", platforms)}, {"folder", join_path(home, "players")}});
     return a;
 }
 
@@ -84,10 +87,14 @@ SetupAction cmake_action(const SetupComponent& c, const std::string& home, bool 
     a.component = "cmake";
     a.key = "cmake";
     a.force = reinstall;
-    a.label = reinstall ? "Reinstall" : "Install CMake";
-    a.tooltip = std::string("Downloads CMake ") + kSetupCmakeVersion + " from Kitware into " +
-                join_path(home, "tools/cmake") + "." + size_sentence(c.installSizeMb) +
-                " The iOS export's build_ios.sh needs CMake " + kSetupCmakeMinimum + " or newer.";
+    a.label = reinstall ? toolui::Text("editor.setup_job.say.reinstall"_k)
+                        : toolui::Text("editor.setup_job.say.installCmake"_k);
+    a.tooltip =
+        with_size(toolui::Text("editor.setup_job.say.cmakeTip"_k,
+                               Json{{"version", kSetupCmakeVersion}, {"folder", join_path(home, "tools/cmake")}}),
+                  c.installSizeMb);
+    a.tooltip =
+        toolui::Text("editor.setup_job.say.cmakeNeedTip"_k, Json{{"tip", a.tooltip}, {"minimum", kSetupCmakeMinimum}});
     return a;
 }
 
@@ -96,14 +103,14 @@ SetupAction xcode_action(const SetupComponent& c, bool short_label) {
     a.component = "xcode";
     a.key = "xcode";
     const bool missing = c.state == "missing";
-    a.label = missing ? (short_label ? "Open App Store" : "Open App Store (Xcode)")
-                      : (short_label ? "Show steps" : "Show Xcode steps");
-    a.tooltip = missing ? "Xcode comes from the App Store and needs your Apple ID, so a program cannot install it: "
-                          "this opens its page and "
-                          "lists the steps to finish."
-                        : "Xcode is installed but not ready for iOS builds: lists what to do (some steps ask for your "
-                          "password, so FactorIA "
-                          "does not run them).";
+    if (missing)
+        a.label = short_label ? toolui::Text("editor.setup_job.say.openAppStore"_k)
+                              : toolui::Text("editor.setup_job.say.openAppStoreXcode"_k);
+    else
+        a.label = short_label ? toolui::Text("editor.setup_job.say.showSteps"_k)
+                              : toolui::Text("editor.setup_job.say.showXcodeSteps"_k);
+    a.tooltip = missing ? toolui::Text("editor.setup_job.say.xcodeMissingTip"_k)
+                        : toolui::Text("editor.setup_job.say.xcodeNotReadyTip"_k);
     return a;
 }
 
@@ -112,11 +119,9 @@ SetupAction vscode_action(const SetupComponent& c, bool reinstall) {
     a.component = "vscode";
     a.key = "vscode";
     a.force = reinstall;
-    a.label = reinstall ? "Reinstall" : "Install";
-    a.tooltip = "Copies the FactorIA extension (the script debugger: breakpoints and stepping on F5) into VS Code's "
-                "extensions folder "
-                "and into VS Code Insiders, VSCodium and Cursor when they are installed. Nothing is downloaded. "
-                "Restart VS Code afterwards.";
+    a.label =
+        reinstall ? toolui::Text("editor.setup_job.say.reinstall"_k) : toolui::Text("editor.setup_job.say.install"_k);
+    a.tooltip = toolui::Text("editor.setup_job.say.vscodeTip"_k);
     return a;
 }
 
@@ -125,10 +130,10 @@ SetupAction launcher_action(const SetupComponent& c, bool reinstall) {
     a.component = "launcher";
     a.key = "launcher";
     a.force = reinstall;
-    a.label = c.state == "partial" ? "Update" : (reinstall ? "Reinstall" : "Install");
-    a.tooltip =
-        "Writes an app that opens this FactorIA's editor with the FactorIA icon, to keep in the Dock or the app menu: "
-        "~/Applications/FactorIA.app on macOS, a .desktop entry on Linux. Nothing is downloaded.";
+    a.label = c.state == "partial" ? toolui::Text("editor.setup_job.say.update"_k)
+              : reinstall          ? toolui::Text("editor.setup_job.say.reinstall"_k)
+                                   : toolui::Text("editor.setup_job.say.install"_k);
+    a.tooltip = toolui::Text("editor.setup_job.say.launcherTip"_k);
     return a;
 }
 
@@ -138,13 +143,12 @@ SetupAction directstorage_action(const SetupComponent& c, const std::string& hom
     a.component = "directstorage";
     a.key = "directstorage";
     a.force = reinstall;
-    a.label = reinstall ? "Reinstall" : "Install";
-    a.tooltip = std::string(reinstall ? "Downloads it again: " : "Downloads ") +
-                "Microsoft's DirectStorage runtime (the NuGet package Microsoft.Direct3D.DirectStorage, SHA-256 "
-                "checked) and keeps its x64 dstorage.dll and dstoragecore.dll in the directstorage folder of " +
-                join_path(home, "tools") +
-                ". A Windows release export with export.pack.directStorage copies them next to the game." +
-                size_sentence(c.installSizeMb);
+    a.label =
+        reinstall ? toolui::Text("editor.setup_job.say.reinstall"_k) : toolui::Text("editor.setup_job.say.install"_k);
+    const Json where = {{"folder", join_path(home, "tools")}};
+    a.tooltip = with_size(reinstall ? toolui::Text("editor.setup_job.say.directStorageAgainTip"_k, where)
+                                    : toolui::Text("editor.setup_job.say.directStorageTip"_k, where),
+                          c.installSizeMb);
     return a;
 }
 
@@ -156,13 +160,12 @@ SetupAction dxc_action(const SetupComponent& c, const std::string& home, bool re
     a.component = "dxc";
     a.key = "dxc";
     a.force = reinstall;
-    a.label = reinstall ? "Reinstall" : "Install";
-    a.tooltip = std::string(reinstall ? "Downloads it again: " : "Downloads ") +
-                "Microsoft's DirectX Shader Compiler " + kSetupDxcVersion + " (SHA-256 checked) into " +
-                join_path(join_path(home, "tools"), "dxc") +
-                ". Only needed to edit the engine's ray tracing kernels (tools/shaders/compile_rt_shaders.sh); a game "
-                "never needs it." +
-                size_sentence(c.installSizeMb);
+    a.label =
+        reinstall ? toolui::Text("editor.setup_job.say.reinstall"_k) : toolui::Text("editor.setup_job.say.install"_k);
+    const Json where = {{"version", kSetupDxcVersion}, {"folder", join_path(join_path(home, "tools"), "dxc")}};
+    a.tooltip = with_size(reinstall ? toolui::Text("editor.setup_job.say.dxcAgainTip"_k, where)
+                                    : toolui::Text("editor.setup_job.say.dxcTip"_k, where),
+                          c.installSizeMb);
     return a;
 }
 
@@ -173,13 +176,14 @@ SetupAction vendor_sdk_action(const SetupComponent& c, const VendorSdk& sdk, con
     a.component = sdk.id;
     a.key = sdk.id;
     a.force = reinstall;
-    a.label = reinstall ? "Reinstall" : "Install";
-    a.tooltip = std::string(reinstall ? "Downloads it again: " : "Downloads ") + setup_what(sdk.id, {}) + " " +
-                sdk.version + " (SHA-256 checked) and keeps its x64 DLLs and license texts in " +
-                join_path(join_path(home, "tools"), sdk.id) +
-                ". You read and accept the vendor's license first. A Windows export whose project can use it "
-                "(export.pack.vendorSdks) copies the DLLs next to the game." +
-                size_sentence(c.installSizeMb);
+    a.label =
+        reinstall ? toolui::Text("editor.setup_job.say.reinstall"_k) : toolui::Text("editor.setup_job.say.install"_k);
+    const Json what = {{"what", setup_what(sdk.id, {})},
+                       {"version", sdk.version},
+                       {"folder", join_path(join_path(home, "tools"), sdk.id)}};
+    a.tooltip = with_size(reinstall ? toolui::Text("editor.setup_job.say.vendorAgainTip"_k, what)
+                                    : toolui::Text("editor.setup_job.say.vendorTip"_k, what),
+                          c.installSizeMb);
     return a;
 }
 
@@ -188,44 +192,41 @@ SetupAction vendor_sdk_action(const SetupComponent& c, const VendorSdk& sdk, con
 // ---------------------------------------------------------------------------------------------------------------------
 // Words
 
-std::string setup_license_name(const std::string& component) {
-    if (component == "android") return "Android SDK";
+toolui::Text setup_license_name(const std::string& component) {
+    if (component == "android") return toolui::literal_text("Android SDK");
     return setup_what(component, {});
 }
 
-const char* setup_state_label(const std::string& state) {
-    if (state == "installed") return "Installed";
-    if (state == "partial") return "Partly installed";
-    if (state == "missing") return "Not installed";
-    if (state == "unsupported") return "Not needed here";
-    return "Unknown";
+toolui::Text setup_state_label(const std::string& state) {
+    if (state == "installed") return "editor.setup_job.say.installed"_k;
+    if (state == "partial") return "editor.setup_job.say.partlyInstalled"_k;
+    if (state == "missing") return "editor.setup_job.say.notInstalled"_k;
+    if (state == "unsupported") return "editor.setup_job.say.notNeededHere"_k;
+    return "editor.setup_job.say.unknown"_k;
 }
 
-std::string setup_size_text(int mb) {
+toolui::Text setup_size_text(int mb) {
     if (mb <= 0) return {};
+    if (mb < 1000) return toolui::Text("editor.setup_job.say.aboutMb"_k, Json{{"size", mb}});
     char buf[32];
-    if (mb < 1000) {
-        std::snprintf(buf, sizeof buf, "about %d MB", mb);
-    } else {
-        std::snprintf(buf, sizeof buf, "about %.1f GB", mb / 1000.0);
-    }
-    return buf;
+    std::snprintf(buf, sizeof buf, "%.1f", mb / 1000.0);
+    return toolui::Text("editor.setup_job.say.aboutGb"_k, Json{{"size", buf}});
 }
 
-std::string setup_what(const std::string& component, const std::vector<std::string>& platforms) {
-    if (component == "android") return "Android build tools";
-    if (component == "cmake") return "CMake";
-    if (component == "xcode") return "Xcode";
-    if (component == "vscode") return "the VS Code debugger";
-    if (component == "launcher") return "the app launcher";
-    if (component == "directstorage") return "the DirectStorage runtime";
-    if (component == "dxc") return "DXC (the shader compiler for the ray tracing kernels)";
+toolui::Text setup_what(const std::string& component, const std::vector<std::string>& platforms) {
+    if (component == "android") return "editor.setup_job.say.androidTools"_k;
+    if (component == "cmake") return toolui::literal_text("CMake");
+    if (component == "xcode") return toolui::literal_text("Xcode");
+    if (component == "vscode") return "editor.setup_job.say.vscodeDebugger"_k;
+    if (component == "launcher") return "editor.setup_job.say.appLauncher"_k;
+    if (component == "directstorage") return "editor.setup_job.say.directStorageRuntime"_k;
+    if (component == "dxc") return "editor.setup_job.say.dxcWhat"_k;
     if (const VendorSdk* sdk = find_vendor_sdk(component)) {
         std::string title = sdk->title;  // "NVIDIA Streamline (DLSS, ...)" -> "NVIDIA Streamline"
         if (const size_t paren = title.find(" ("); paren != std::string::npos) title.resize(paren);
-        return title;
+        return toolui::literal_text(title);
     }
-    if (component != "players") return component;
+    if (component != "players") return toolui::literal_text(component);
     std::vector<std::string> desktops;
     bool mobile = false, web = false;
     for (const std::string& p : platforms) {
@@ -236,14 +237,26 @@ std::string setup_what(const std::string& component, const std::vector<std::stri
         else if (*os_label(p))
             desktops.push_back(os_label(p));
     }
-    if (desktops.empty() && !mobile && !web) return "players for the other platforms";
-    std::string text;
-    for (size_t i = 0; i < desktops.size(); ++i)
-        text += (i == 0 ? "" : (i + 1 == desktops.size() ? " and " : ", ")) + desktops[i];
-    if (!desktops.empty()) text += desktops.size() == 1 ? " player" : " players";
-    if (mobile) text += std::string(text.empty() ? "" : " and ") + "mobile libraries";
-    if (web) text += std::string(text.empty() ? "" : " and ") + "web player";
-    return text;
+    if (desktops.empty() && !mobile && !web) return "editor.setup_job.say.otherPlayers"_k;
+    // "Windows, Linux and macOS players and mobile libraries": each joint is a key, so no language inherits English glue.
+    const auto both = [](const toolui::Text& first, const toolui::Text& last) {
+        return toolui::Text("editor.setup_job.say.and"_k, Json{{"first", first}, {"last", last}});
+    };
+    std::optional<toolui::Text> text;
+    if (!desktops.empty()) {
+        toolui::Text names = toolui::literal_text(desktops.back());
+        if (desktops.size() > 1) {
+            toolui::Text head = toolui::literal_text(desktops.front());
+            for (size_t i = 1; i + 1 < desktops.size(); ++i)
+                head = toolui::Text("editor.setup_job.say.comma"_k, Json{{"first", head}, {"next", desktops[i]}});
+            names = both(head, names);
+        }
+        text = toolui::Text("editor.setup_job.say.playersOf"_k, Json{{"count", desktops.size()}, {"systems", names}});
+    }
+    const auto add = [&](const toolui::Text& more) { text = text ? both(*text, more) : more; };
+    if (mobile) add("editor.setup_job.say.mobileLibraries"_k);
+    if (web) add("editor.setup_job.say.webPlayer"_k);
+    return *text;
 }
 
 std::optional<int> parse_progress_percent(const std::string& line) {
@@ -277,21 +290,22 @@ std::optional<SetupAction> setup_action_for_component(const SetupComponent& c, c
     const bool installed = c.state == "installed";
     if (c.id == "android") {
         SetupAction a = android_action(c, home, installed);
-        if (!installed) a.label = "Install";
+        if (!installed) a.label = "editor.setup_job.say.install"_k;
         return a;
     }
     if (c.id == "players") {
-        SetupAction a = players_action({}, home, installed, installed ? "Reinstall" : "Install");
-        a.tooltip = std::string(installed ? "Downloads them again: " : "Downloads ") +
-                    "the factoria_player of the other desktop systems and the Android/iOS libraries from this FactorIA "
-                    "version's GitHub release, "
-                    "checks them and keeps them in " +
-                    join_path(home, "players") + "." + size_sentence(c.installSizeMb);
+        SetupAction a = players_action({}, home, installed,
+                                       installed ? toolui::Text("editor.setup_job.say.reinstall"_k)
+                                                 : toolui::Text("editor.setup_job.say.install"_k));
+        const Json where = {{"folder", join_path(home, "players")}};
+        a.tooltip = with_size(installed ? toolui::Text("editor.setup_job.say.allPlayersAgainTip"_k, where)
+                                        : toolui::Text("editor.setup_job.say.allPlayersTip"_k, where),
+                              c.installSizeMb);
         return a;
     }
     if (c.id == "cmake") {
         SetupAction a = cmake_action(c, home, installed);
-        if (!installed) a.label = "Install";
+        if (!installed) a.label = "editor.setup_job.say.install"_k;
         return a;
     }
     if (c.id == "xcode") {
@@ -324,19 +338,22 @@ std::vector<SetupAction> setup_actions_for_row(const std::string& platform, cons
                 !(has_path(*android, "jdk") && has_path(*android, "sdk")))
                 out.push_back(android_action(*android, home, false));
             if (noPrebuilt && mobile_missing())
-                out.push_back(players_action({"mobile"}, home, false, "Download mobile libraries"));
+                out.push_back(
+                    players_action({"mobile"}, home, false, toolui::Text("editor.setup_job.say.downloadMobile"_k)));
         }
     } else if (platform == "windows" || platform == "linux" || platform == "macos") {
         if (!row.ready && export_needs_player(platform) && players && players->canInstall &&
             !has_path(*players, "player-" + platform))
-            out.push_back(
-                players_action({platform}, home, false, std::string("Download ") + os_label(platform) + " player"));
+            out.push_back(players_action(
+                {platform}, home, false,
+                toolui::Text("editor.setup_job.say.downloadPlayer"_k, Json{{"os", os_label(platform)}})));
     } else if (platform == "web") {
         if (!row.ready && players && players->canInstall)
-            out.push_back(players_action({"web"}, home, false, "Download web player"));
+            out.push_back(players_action({"web"}, home, false, toolui::Text("editor.setup_job.say.downloadWeb"_k)));
     } else if (platform == "ios") {
         if (noPrebuilt && mobile_missing())
-            out.push_back(players_action({"mobile"}, home, false, "Download mobile libraries"));
+            out.push_back(
+                players_action({"mobile"}, home, false, toolui::Text("editor.setup_job.say.downloadMobile"_k)));
         // build_ios.sh needs CMake and the Xcode project needs Xcode, ready export or not.
         if (const SetupComponent* cmake = find_component(status, "cmake");
             cmake && cmake->canInstall && cmake->state == "missing") {
@@ -380,22 +397,24 @@ SetupOutcome run_setup(const SetupInstallOptions& options, const SetupContext& c
     return out;
 }
 
-std::string setup_summary(const SetupOutcome& o) {
-    const std::string what = setup_what(o.options.component, o.options.platforms);
-    if (o.cancelled) return "Set up " + what + " cancelled";
+toolui::Text setup_summary(const SetupOutcome& o) {
+    const toolui::Text what = setup_what(o.options.component, o.options.platforms);
+    if (o.cancelled) return toolui::Text("editor.setup_job.say.setUpCancelled"_k, Json{{"what", what}});
     if (o.licenseRequired)
-        return "Accept the " + setup_license_name(o.options.component) + " license to install " + what;
-    if (!o.ok) return "Set up " + what + " failed: " + o.error;
+        return toolui::Text("editor.setup_job.say.acceptLicense"_k,
+                            Json{{"license", setup_license_name(o.options.component)}, {"what", what}});
+    if (!o.ok) return toolui::Text("editor.setup_job.say.setUpFailed"_k, Json{{"what", what}, {"why", o.error}});
     if (o.options.component == "xcode")
-        return o.report.nextSteps.empty() ? "Xcode is set up" : "Xcode: the next steps are in Set Up This Computer";
+        return o.report.nextSteps.empty() ? toolui::Text("editor.setup_job.say.xcodeSetUp"_k)
+                                          : toolui::Text("editor.setup_job.say.xcodeNextSteps"_k);
     const bool anyInstalled = std::any_of(o.report.steps.begin(), o.report.steps.end(),
                                           [](const SetupStep& s) { return s.outcome == "installed"; });
-    if (!anyInstalled) return what + " was already set up";
-    return "Installed " + what + " in " + duration_text(o.seconds);
+    if (!anyInstalled) return toolui::Text("editor.setup_job.say.alreadySetUp"_k, Json{{"what", what}});
+    return toolui::Text("editor.setup_job.say.installedIn"_k, Json{{"what", what}, {"time", duration_text(o.seconds)}});
 }
 
 std::string setup_report_text(const SetupOutcome& o) {
-    std::string t = setup_summary(o) + "\n";
+    std::string t = english_of(setup_summary(o)) + "\n";  // a report is copied to whoever helps
     if (!o.ok) {
         t += o.error + "\n";
         if (!o.hint.empty()) t += "How to fix it: " + o.hint + "\n";
@@ -539,7 +558,7 @@ void SetupStatusCache::set(SetupStatus status, double now) {
 bool SetupLicenseLoad::start(const SetupContext& context, const std::string& component) {
     if (job_.running()) return false;
     licenses_.clear();
-    error_.clear();
+    error_ = {};
     component_ = component;
     state_ = State::Loading;
     return job_.start([context, component] { return setup_status(context, component, true); });
@@ -555,10 +574,10 @@ bool SetupLicenseLoad::poll() {
 void SetupLicenseLoad::apply(const SetupStatus& status) {
     const SetupComponent* android = status.find(component_);
     licenses_.clear();
-    error_.clear();
+    error_ = {};
     if (!android) {
         state_ = State::Failed;
-        error_ = "The component '" + component_ + "' is not known by this FactorIA.";
+        error_ = toolui::Text("editor.setup_job.say.unknownComponent"_k, Json{{"component", component_}});
     } else if (!android->licenses.empty()) {
         state_ = State::Ready;
         licenses_ = android->licenses;
@@ -567,10 +586,11 @@ void SetupLicenseLoad::apply(const SetupStatus& status) {
         state_ = State::Failed;
         for (const std::string& p : android->problems)
             if (contains(p, "license")) {
-                error_ = p;
+                error_ = toolui::literal_text(p);
                 break;
             }
-        if (error_.empty()) error_ = "The license text of " + setup_what(component_, {}) + " could not be fetched.";
+        if (error_.empty())
+            error_ = toolui::Text("editor.setup_job.say.noLicenseText"_k, Json{{"what", setup_what(component_, {})}});
     } else {
         // Not fetched (the licenses are accepted already) or not fetchable (the problem says why): only the second is a failure.
         const bool pending = std::any_of(android->problems.begin(), android->problems.end(), [](const std::string& p) {
@@ -581,10 +601,8 @@ void SetupLicenseLoad::apply(const SetupStatus& status) {
         } else {
             state_ = State::Failed;
             for (const std::string& p : android->problems)
-                if (contains(p, "Could not fetch the license")) error_ = p;
-            if (error_.empty())
-                error_ =
-                    "The license text could not be fetched. It is also at https://developer.android.com/studio/terms.";
+                if (contains(p, "Could not fetch the license")) error_ = toolui::literal_text(p);
+            if (error_.empty()) error_ = toolui::Text("editor.setup_job.say.licenseNotFetched"_k);
         }
     }
 }
@@ -593,14 +611,14 @@ void SetupLicenseLoad::reset() {
     job_.wait();
     state_ = State::Idle;
     licenses_.clear();
-    error_.clear();
+    error_ = {};
 }
 
 void SetupLicenseLoad::set(State state, std::vector<SetupLicense> licenses, std::string error) {
     job_.wait();
     state_ = state;
     licenses_ = std::move(licenses);
-    error_ = std::move(error);
+    error_ = error.empty() ? toolui::Text() : toolui::literal_text(error);
 }
 
 }  // namespace fa::editor

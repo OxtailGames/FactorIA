@@ -292,7 +292,10 @@ struct Pass {
     // ---- Sizes that depend on the width -------------------------------------------------------------------------------
     int cross_width(const Node& parent, const Node& child, int available) const {
         const Node::Metrics& m = child.metrics;
-        if (child.layout.width >= 0) return m.prefWidth;
+        // A width asked for with a smaller minimum gives way across as it does along a row, instead of being cut.
+        if (child.layout.width >= 0 && child.layout.minWidth < 0) return m.prefWidth;
+        if (child.layout.width >= 0)
+            return std::clamp(std::min(m.prefWidth, available), m.explicitMinWidth, m.maxWidth);
         if (align_of(parent, child) == Align::Stretch) return std::clamp(available, m.explicitMinWidth, m.maxWidth);
         return std::clamp(std::min(m.prefWidth, available), m.explicitMinWidth, m.maxWidth);
     }

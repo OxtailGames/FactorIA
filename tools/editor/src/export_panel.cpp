@@ -1,5 +1,7 @@
 #include "export_panel.h"
 
+#include "editor_strings.h"
+
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -201,7 +203,7 @@ void ExportPanel::declare_platform(toolui::Ui& ui, const ExportViewState& view, 
     };
     if (status && status->ready) {
         toolui::LabelProps note;
-        note.text = literal_text(export_target_note(t, format));
+        note.text = export_target_note(t, format);
         note.wrap = true;
         std::string where = status->plan.outputDir;
         if (!status->plan.artifact.empty()) where += "\n" + status->plan.artifact;
@@ -232,8 +234,8 @@ void ExportPanel::declare_platform(toolui::Ui& ui, const ExportViewState& view, 
         for (const SetupAction& action : actions) {
             if (!action.why.empty()) panel_note(ui, "setupWhy:" + action.key, literal_text(action.why));
             ui.row("setup:" + action.key, panel_wrapping_row());
-            if (press(ui, "exp:setup:" + platform + ":" + action.key, "run", literal_text(action.label),
-                      !view.setupBusy && !busy, "editor.exportPanel.setupBusy"_k, literal_text(action.tooltip))) {
+            if (press(ui, "exp:setup:" + platform + ":" + action.key, "run", action.label, !view.setupBusy && !busy,
+                      "editor.exportPanel.setupBusy"_k, action.tooltip)) {
                 setup_ = action;
                 act(ExportAct::Setup);
             }
@@ -246,8 +248,8 @@ void ExportPanel::declare_platform(toolui::Ui& ui, const ExportViewState& view, 
         std::vector<toolui::DropOption> options;
         options.reserve(choices.size());
         for (const SettingsChoice& c : choices) {
-            toolui::DropOption option{.key = c.value, .name = literal_text(c.label)};
-            option.tooltip = literal_text(c.note);
+            toolui::DropOption option{.key = c.value, .name = c.label};
+            option.tooltip = c.note;
             options.push_back(std::move(option));
         }
         toolui::DropDownProps props;
@@ -422,9 +424,9 @@ void ExportPanel::declare_success(toolui::Ui& ui, const ExportViewState& view, c
                                                               {"total", std::to_string(r.geometry.size())}})});
         for (std::size_t i = 0; i < geometry.size(); ++i) {
             toolui::LabelProps props;
-            props.text = literal_text("- " + geometry[i].text);
+            props.text = literal_text("- " + ui.strings().resolve(geometry[i].text));
             props.wrap = true;
-            props.tooltip = literal_text(geometry[i].notes);
+            props.tooltip = geometry[i].notes;
             toolui::label(ui, "model" + std::to_string(i), props);
         }
     }

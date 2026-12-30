@@ -8,7 +8,6 @@
 #include "project_windows.h"
 #include "fa/core/fs.h"
 #include "fa/runtime/project.h"
-#include "frame_strings.h"
 #include "level_sections.h"
 #include "project_windows.h"
 #include "tool_sections.h"
@@ -30,9 +29,10 @@ std::vector<menus::Item> Editor::quick_actions() {
     const bool editing = play_ == PlayState::Edit;
     const bool aiEditing = editing && ai_running();
     const std::string notRunning = say("editor.ask.notRunning"_k);
-    const auto add = [&bar, &say](const toolui::Text& label, const char* shortcut, std::function<void()> run,
-                                  bool enabled, const std::string& reason) {
+    const auto add = [&bar, &say, &words](const toolui::Text& label, const char* shortcut, std::function<void()> run,
+                                          bool enabled, const std::string& reason) {
         menus::Item item = menus::action(say(label), std::move(run), enabled);
+        item.searchAlso = words.resolve_english(label);
         item.shortcut = shortcut;
         item.reason = enabled ? std::string() : reason;
         bar.push_back(std::move(item));
@@ -40,7 +40,7 @@ std::vector<menus::Item> Editor::quick_actions() {
     add(
         "editor.play"_k, "F5", [this] { play(); }, editing && !aiEditing,
         !editing    ? say("editor.ask.running"_k)
-        : aiEditing ? ai_editing_note()
+        : aiEditing ? words.resolve(ai_editing_note())
                     : std::string());
     add("editor.pause"_k, "F6", [this] { pause(); }, play_ == PlayState::Playing, notRunning);
     add("editor.stop"_k, "F5", [this] { stop(); }, !editing, notRunning);
@@ -79,9 +79,7 @@ std::vector<menus::Item> Editor::quick_actions() {
             };
             own.push_back(std::move(brush));
         }
-        if (!own.empty())
-            out.push_back(menus::submenu(say(toolui::Text::localized(Json{{"en", "Project"}, {"es", "Proyecto"}})),
-                                         std::move(own)));
+        if (!own.empty()) out.push_back(menus::submenu(say("editor.shell.quick.projectMenu"_k), std::move(own)));
     }
     return out;
 }
@@ -95,6 +93,7 @@ std::vector<QuickFixed> Editor::quick_fixed() {
         item.kind = QuickKind::Panel;
         item.key = def.id;
         item.name = words.resolve(def.name);
+        item.also = words.resolve_english(def.name);
         item.detail = words.resolve(def.detail);
         out.push_back(std::move(item));
     }
@@ -105,6 +104,7 @@ std::vector<QuickFixed> Editor::quick_fixed() {
         item.kind = QuickKind::Panel;
         item.key = tool.id;
         item.name = words.resolve(tool.name);
+        item.also = words.resolve_english(tool.name);
         item.detail = words.resolve(tool.about);
         out.push_back(std::move(item));
     }
@@ -115,6 +115,7 @@ std::vector<QuickFixed> Editor::quick_fixed() {
         item.kind = QuickKind::Panel;
         item.key = level.id;
         item.name = words.resolve(level.name);
+        item.also = words.resolve_english(level.name);
         item.detail = words.resolve(level.about);
         out.push_back(std::move(item));
     }
@@ -130,6 +131,7 @@ std::vector<QuickFixed> Editor::quick_fixed() {
         const std::size_t cut = action.path.rfind(" > ");
         item.name = cut == std::string::npos ? entry.label : action.path.substr(cut + 3) + ": " + entry.label;
         item.detail = entry.tooltip_text();
+        item.also = entry.searchAlso;
         const std::string& written = entry.shortcut_for(menu::kApple);
         if (!written.empty()) item.shortcut = menu::shortcut_label(written, menu::kApple);
         item.enabled = action.enabled;
@@ -180,21 +182,22 @@ void Editor::quick_pick(const QuickPick& pick) {
             for (const menus::ActionRef& action : menus::actions(tree)) {
                 if (action.key != pick.value) continue;
                 if (!action.enabled)
-                    notify(action.item->label + ": " +
-                               (action.reason.empty() ? words.resolve("editor.ask.off"_k) : action.reason),
+                    notify(toolui::literal_text(
+                               action.item->label + ": " +
+                               (action.reason.empty() ? words.resolve("editor.ask.off"_k) : action.reason)),
                            1);
                 else if (action.item->action)
                     action.item->action();
                 wake_in(0.0, "panels");
                 return;
             }
-            notify(words.resolve("editor.ask.goneAction"_k), 1);
+            notify(toolui::literal_text(words.resolve("editor.ask.goneAction"_k)), 1);
             break;
         }
         case QuickPick::Kind::Object: {
             const Entity e = Entity::from_bits(pick.object);
             if (!engine_ || !world().alive(e)) {
-                notify(words.resolve("editor.ask.goneObject"_k), 1);
+                notify(toolui::literal_text(words.resolve("editor.ask.goneObject"_k)), 1);
                 break;
             }
             select(e);
@@ -205,7 +208,7 @@ void Editor::quick_pick(const QuickPick& pick) {
             std::error_code ec;
             if (!std::filesystem::is_regular_file(fs::path_from_utf8(projectDir_) / fs::path_from_utf8(pick.value),
                                                   ec)) {
-                notify(words.resolve("editor.ask.goneFile"_k), 1);
+                notify(toolui::literal_text(words.resolve("editor.ask.goneFile"_k)), 1);
                 break;
             }
             if (!open_project_file(pick.value, asset_type_of(pick.value))) {

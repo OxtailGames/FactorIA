@@ -712,7 +712,7 @@ void ParticlePanel::declare_parts(toolui::Ui& ui, const ParticleHost& host) {
         if (!clip.empty())
             add("sound", clip);
         else if (host.notify)
-            host.notify("No audio file in the project to play: add one first (assets.import or sfx.render).", 1);
+            host.notify("editor.particle.say.noAudioFileInThe"_k, 1);
     }
     if (button("command", "pt:add_command", "editor.particle.command"_k, plus, "editor.particle.addCommand"_k, room,
                why))

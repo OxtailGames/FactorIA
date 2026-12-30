@@ -43,8 +43,6 @@ struct LevelHost {
     std::function<void(const std::string& message)> warn;
 };
 
-Json level_panel_strings();
-
 class LevelPanel {
 public:
     void declare(toolui::Ui& ui, const LevelHost& host);

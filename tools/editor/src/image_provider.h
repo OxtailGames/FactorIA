@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "fa/ai/config.h"
+#include "fa/toolui/text.h"
 #include "image_model.h"
 
 namespace fa::editor {
@@ -24,7 +25,7 @@ struct ImageProviderHooks {
     std::function<ai::AiConfig()> editorConfig;
     std::function<bool()> due;  // it is time to look at the configuration again
     std::function<double()> now;
-    std::function<void(const std::string& message, int level)> notify;
+    std::function<void(const toolui::Text& message, int level)> notify;
     std::function<void(const ImageEditOutcome&)> edited;
     std::function<void()> filesChanged;
 };

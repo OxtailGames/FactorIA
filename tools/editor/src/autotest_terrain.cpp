@@ -331,7 +331,7 @@ void Editor::at_section_T3(AtScript& at) {
         at_check(!saved, "Save fails when a terrain file cannot be written");
         bool told = false;
         for (const Toast& t2 : toasts_)
-            if (t2.level == 2 && t2.text.find("Save failed") != std::string::npos) told = true;
+            if (t2.level == 2 && english(t2.text).find("Save failed") != std::string::npos) told = true;
         at_check(told, "...and says so in a toast");
         at_check(dirty() && has_unsaved_work() && heights()->any_unsaved(), "...and nothing is marked as saved");
         std::filesystem::remove_all(fs::path_from_utf8(projectDir_ + "/" + m->holesPath), ec);

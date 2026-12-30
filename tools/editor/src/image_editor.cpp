@@ -10,6 +10,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 struct ImageDock {
     PainterPictures pictures;  // before the panel: it lets go of its textures when it is destroyed
     std::unique_ptr<ImagePanel> panel;
@@ -52,7 +54,7 @@ ImageDock& Editor::image_dock() {
     // ai.json is outside the project: a change there shows with the next frame, which the focus coming back draws.
     hooks.due = [this] { return imageDock_ && files_due(imageDock_->providerAt, imageDock_->providerSeen, 0.5); };
     hooks.now = [this] { return time_; };
-    hooks.notify = [this](const std::string& message, int level) { notify(message, level); };
+    hooks.notify = [this](const toolui::Text& message, int level) { notify(message, level); };
     hooks.edited = [this](const ImageEditOutcome& out) { image_edited(out); };
     hooks.filesChanged = [this] { project_files_changed(); };
     d.provider = std::make_unique<ImageProvider>(std::move(hooks));
@@ -80,7 +82,7 @@ ImageHost Editor::image_host() {
         after_command(name, args, r);
         return r;
     };
-    h.notify = [this](const std::string& message, int level) { notify(message, level); };
+    h.notify = [this](const toolui::Text& message, int level) { notify(message, level); };
     h.edited = [this](const ImageEditOutcome& out) { image_edited(out); };
     h.filesChanged = [this] { project_files_changed(); };
     h.save = [this] { image_save(); };
@@ -162,7 +164,8 @@ bool Editor::open_image_document(const std::string& rel) {
     showImage_ = true;
     focus_window("Image");
     wake_in(0.0, "image");
-    if (!ok) notify("Cannot open " + rel + " in the Image panel: " + m.error(), 2);
+    if (!ok)
+        notify(toolui::Text("editor.image.say.cannotOpenInTheImage"_k, Json{{"rel", rel}, {"error", m.error()}}), 2);
     return ok;
 }
 
@@ -172,12 +175,12 @@ void Editor::image_release_textures() { imageDock_.reset(); }
 void Editor::image_save() {
     if (!image_ || !image_->is_open()) return;
     if (play_ != PlayState::Edit) {
-        notify("Stop the game before saving the image.", 1);
+        notify("editor.image.say.stopTheGameBeforeSaving"_k, 1);
         return;
     }
     const ImageEditOutcome out = image_->save();
     if (!out.ok)
-        notify(out.error, 2);
+        notify(toolui::literal_text(out.error), 2);
     else
         project_files_changed();
 }
@@ -185,7 +188,7 @@ void Editor::image_save() {
 // The undo entry of an edit, and what the rest of the editor must know about it.
 void Editor::image_edited(const ImageEditOutcome& out) {
     if (!out.ok) {
-        notify(out.error, 1);
+        notify(toolui::literal_text(out.error), 1);
         return;
     }
     if (out.step <= 0 || !image_) return;
@@ -208,13 +211,15 @@ void Editor::image_collect_steps() {
 void Editor::image_apply_undo(const Json& entry, bool forward) {
     const int id = entry["$image"].value("step", 0);
     if (!image_ || !image_->step(id)) {
-        notify("That image edit is no longer remembered.", 1);
+        notify("editor.image.say.thatImageEditIsNo"_k, 1);
         return;
     }
     const std::string doc = image_->step_document(id);
     if (!doc.empty() && doc != image_->path()) open_image_document(doc);
     if (!image_->apply_step(id, forward)) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the image edit: " + image_->error(), 2);
+        notify(toolui::Text("editor.image.say.couldNotTheImageEdit"_k,
+                            Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", image_->error()}}),
+               2);
         return;
     }
     (forward ? undo_ : redo_).push_back(entry);

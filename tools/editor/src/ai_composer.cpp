@@ -6,6 +6,7 @@
 #include "fa/toolui/drag.h"
 #include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/feedback.h"
+#include "fa/toolui/widgets/layout.h"
 #include "fa/toolui/widgets/text.h"
 
 namespace fa::editor {
@@ -26,6 +27,7 @@ NodeDesc wrapping_row() {
     row.layout.wrap = true;
     row.layout.align = toolui::Align::Center;
     row.layout.gap = Space::X8;
+    row.layout.shrink = 0.0f;  // squeezed, its lines would overlap
     return row;
 }
 
@@ -49,7 +51,8 @@ void AiComposer::declare(toolui::Ui& ui, std::string_view key, const AiComposerS
     root.name = "editor.ai.compose.name"_k;
     root.layout.gap = Space::X8;
     root.layout.paddingX = root.layout.paddingY = Space::X8;
-    root.layout.shrink = 0.0f;
+    // In a short window only the plan below gives way: every other child is as small as what it holds.
+    root.layout.shrink = state.plan.empty() ? 0.0f : 1.0f;
     const std::string rootId = ui.child_id(key);
     ui.open(key, root);
     const std::string view = ui.child_id("message") + "/view";
@@ -99,6 +102,12 @@ void AiComposer::declare(toolui::Ui& ui, std::string_view key, const AiComposerS
     if (!state.provider.empty()) dim_text(ui, "provider", toolui::literal_text(std::string(state.provider)));
 
     if (!state.plan.empty()) {
+        // It scrolls when the panel is short, so Run and Stop below stay in sight.
+        toolui::ScrollAreaProps plan;
+        plan.name = "editor.ai.compose.plan"_k;
+        plan.layout.shrink = 1.0f;
+        plan.layout.minHeight = 28.0f;
+        toolui::scroll_area_begin(ui, "planBox", plan);
         ui.open("plan", wrapping_row());
         for (std::size_t i = 0; i < state.plan.size(); ++i) {
             const AiPlanRow& row = state.plan[i];
@@ -122,6 +131,7 @@ void AiComposer::declare(toolui::Ui& ui, std::string_view key, const AiComposerS
             ui.close();
         }
         ui.close();
+        toolui::scroll_area_end(ui);
     }
 
     if (state.running)

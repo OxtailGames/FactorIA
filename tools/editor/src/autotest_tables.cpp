@@ -158,7 +158,7 @@ void Editor::at_section_T5(AtScript& at) {
                 rows.push_back(table_.model->doc().row_index(id));
         return rows;
     };
-    auto refused = [this] { return table_.panel->error(); };
+    auto refused = [this] { return english(table_.panel->error()); };
 
     // ---- the fixture tables, and the panel on the first one
     step(2, [this, s, items, loot, big, project_file] {

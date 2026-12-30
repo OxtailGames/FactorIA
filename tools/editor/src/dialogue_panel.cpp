@@ -494,9 +494,9 @@ void DialoguePanel::declare_toolbar(toolui::Ui& ui, const DialoguePanelHost& hos
     if (toolui::button(ui, "play", playIt).clicked) later_ = [this, &host] { play(host, node_at_cursor()); };
 
     if (!host.error.empty())
-        note(ui, "error", literal_text(host.error), toolui::ColorRole::Danger, true);
+        note(ui, "error", host.error, toolui::ColorRole::Danger, true);
     else if (!host.note.empty())
-        note(ui, "note", literal_text(host.note), toolui::ColorRole::TextDim, true);
+        note(ui, "note", host.note, toolui::ColorRole::TextDim, true);
     ui.close();
 }
 
@@ -1401,8 +1401,8 @@ void DialoguePanel::declare_status(toolui::Ui& ui, const DialoguePanelHost&) {
     if (m.warnings() > 0) note(ui, "warnings", count_text("editor.dialogue.warnings"_k, std::size_t(m.warnings())));
     if (m.stale()) note(ui, "checking", "editor.dialogue.checking"_k);
     note(ui, "dirty", m.dirty() ? Text("editor.dialogue.modified"_k) : Text("editor.dialogue.saved"_k));
-    if (m.has_bom()) note(ui, "bom", literal_text("BOM"));
-    if (m.crlf()) note(ui, "crlf", literal_text("CRLF"));
+    if (m.has_bom()) note(ui, "bom", toolui::Text("editor.dialogue.say.bom"_k));
+    if (m.crlf()) note(ui, "crlf", toolui::Text("editor.dialogue.say.crlf"_k));
     ui.close();
 }
 

@@ -302,10 +302,12 @@ void Editor::at_section_F3(AtScript& at) {
         at_check(rows == m->depth, "the undo list holds exactly the steps the history keeps (" + std::to_string(rows) +
                                        " rows, " + std::to_string(m->depth) + " steps)");
         bool told = false;
-        for (const Toast& t : toasts_)
-            if (t.level == 1 && t.text.find("can no longer be undone") != std::string::npos &&
-                t.text.find(std::to_string(kFoliageHistorySteps)) != std::string::npos)
+        for (const Toast& t : toasts_) {
+            const std::string said = english(t.text);
+            if (t.level == 1 && said.find("can no longer be undone") != std::string::npos &&
+                said.find(std::to_string(kFoliageHistorySteps)) != std::string::npos)
                 told = true;
+        }
         at_check(told == (m->lost > 0), "...and a toast names the limit exactly when the history let steps go (lost " +
                                             std::to_string(m->lost) + ")");
         // Every row left works: undoing all of them raises no error.

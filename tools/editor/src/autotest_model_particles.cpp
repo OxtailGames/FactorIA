@@ -766,8 +766,11 @@ void Editor::at_section_O3(AtScript& at) {
         });
         click("a3:event:add");
         step(3, [this, os] {
-            at_check(undo_depth() == os->undo && anim3d_.newEventError.find("JSON") != std::string::npos,
-                     "feel actions that are not JSON were refused, naming JSON");
+            at_check(
+                undo_depth() == os->undo &&
+                    english(anim3d_.newEventError) == menu_words().resolve_english("editor.anim3d.eventFeelError"_k) &&
+                    menu_words().resolve_english("editor.anim3d.eventFeelError"_k).find("JSON") != std::string::npos,
+                "feel actions that are not JSON were refused, naming JSON");
         });
         click(
             "a3:event:newfeel");  // the click on Add took the focus away: back in the box; a click puts the cursor where it lands, so End first

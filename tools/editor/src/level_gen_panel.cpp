@@ -145,86 +145,6 @@ LevelGenPixels level_gen_pixels(const LevelGenPreview& p, const std::vector<int>
     return out;
 }
 
-const Json& level_gen_strings() {
-    static const Json table = Json::parse(R"json({"editor": {"levelgen": {
-        "about": "Make new levels that look like one you drew, try seeds and keep the one you like",
-        "from": "Learning from the Tilemap of '{id}'.",
-        "fromFile": "Learning from the level file '{file}'.",
-        "noSample": "Nothing to learn from yet: select a drawn level (an entity with a Tilemap) or name a level file.",
-        "use": "Use the selected Tilemap",
-        "useTip": "The generated level is made only of the patterns of this Tilemap (and its legend of tiles).",
-        "useNone": "Select an entity with a Tilemap in the Hierarchy or the Viewport first.",
-        "file": "Level file to learn from",
-        "fileHint": "or a level file: levels/sample.json",
-        "fileTip": "A .json file in the format of scene.import_ascii: the fields rows and legend. With prefabs in the legend (spawn point, coins, enemies) the generated level carries those markers too, and Keep places them.",
-        "size": "Size",
-        "width": "Width in cells",
-        "height": "Height in cells",
-        "sizeTip": "Width and height of the new level in cells (1..2048). A few dozen cells generate in a blink.",
-        "seed": "Seed",
-        "seedTip": "Picks the level: the same sample, seed and options give the same level on every computer. Typing or stepping it generates it.",
-        "prev": "Previous seed",
-        "prevTip": "Generate the level with the previous seed",
-        "next": "Next seed",
-        "nextTip": "Generate the level with the next seed",
-        "random": "Random seed",
-        "randomTip": "Try a seed far from this one",
-        "model": "Model",
-        "modelTip": "overlapping learns the n x n windows of the sample; tiled reads which tiles may touch from the autotile rules of the sample's Tilemap (Tilemap.terrains).",
-        "n": "Window n",
-        "nTip": "Side of the pieces copied from the sample. Bigger n repeats larger shapes of the sample; smaller n mixes them more freely.",
-        "symmetry": "Symmetry",
-        "symmetryTip": "1 as drawn, 2 adds mirror images, 4 adds turns, 8 both. Use 1 for anything with an up (platforms, stairs).",
-        "periodic": "Wraps around its edges",
-        "periodicTip": "The generated level repeats without a seam, left to right and top to bottom.",
-        "more": "More options (JSON)",
-        "moreTip": "constraints, reachability, maxAttempts, maxWork... as in the command tilemap.generate; merged over the options above.",
-        "extra": "Extra options (JSON)",
-        "generate": "Generate",
-        "generateTip": "Generate a level with these options. Same options, same level.",
-        "cancel": "Cancel",
-        "cancelTip": "Stop the generation.",
-        "progress": "Generating",
-        "sheet": "Sheet of seeds",
-        "sheetTip": "Make the levels of this seed and the next ones (same options) as one numbered sheet and open it in the AI Assistant: pick the one you like and this section shows that seed.",
-        "sheetNone": "Choose a sample first (a Tilemap or a level file).",
-        "sheetCancelTip": "Stop making the sheet.",
-        "sheetRunning": "Making a sheet of {count} seeds, it opens in the AI Assistant... {seconds} s",
-        "count": "Seeds in the sheet",
-        "countTip": "How many levels the sheet shows.",
-        "stats": "Seed {seed}: {width} x {height} cells, {attempts} attempt(s), {contradictions} dead end(s), {work} units of work",
-        "tried": "Tried:",
-        "tryGood": "A level: {note}. Click to generate this seed again.",
-        "tryBad": "No level: {note}. Click to generate this seed again.",
-        "keepTitle": "Keep",
-        "name": "Entity id",
-        "nameTip": "The Tilemap entity that Keep builds in the open scene. Keeping again replaces it and its objects.",
-        "keep": "Keep in the scene",
-        "keepTip": "Build this level in the open scene with scene.import_ascii: the Tilemap, and an entity for every spawn point, coin and enemy of the sample. One undo step.",
-        "keepPlaying": "Stop the game first: Keep edits the open scene.",
-        "keepRunning": "Wait for the generation to finish (or cancel it): there is no level to keep yet.",
-        "none": "Generate a level first.",
-        "path": "Level file",
-        "pathTip": "Project-relative path of the ASCII level file Save writes.",
-        "save": "Save level file",
-        "saveTip": "Write the rows and legend as a level file: `factoria call scene.import_ascii @<file>` builds it, scene.ascii_edit edits it.",
-        "saveRunning": "Wait for the generation to finish (or cancel it): there is no level to save yet.",
-        "askTitle": "Replace level file?",
-        "askMessage": "Replace {path}? The file already exists; the level shown here would take its place.",
-        "askSample": "Replace {path}? It is the sample this section learns from: replacing it changes every level made from it.",
-        "askReplace": "Replace",
-        "askCancel": "Cancel",
-        "plan": "Level plan",
-        "noLevel": "No level yet. Choose a sample and press Generate.",
-        "noCells": "The level has no cells to draw.",
-        "cell": "cell ({c}, {r})   glyph '{glyph}'   {tile}{marker}",
-        "cellEmpty": "empty",
-        "cellTile": "tile {n}",
-        "cellMarker": "   marker (a prefab is placed here)"
-    }}})json");
-    return table;
-}
-
 LevelGenCaller Editor::level_gen_caller() {
     return [this](const std::string& name, const Json& args) {
         return engine_ ? engine_->commands().call(name, args) : CommandResult{};
@@ -253,13 +173,13 @@ void Editor::level_gen_refresh_sample() {
 
 void Editor::level_gen_keep() {
     LevelGenUi& u = levelGenUi_;
-    u.message.clear();
+    u.message = {};
     u.messageBad = false;
     const LevelGenPreview& p = u.session.preview();
     if (!p.valid || !engine_) return;
     const std::string name = level_gen_safe_name(u.keepName);
     if (name.empty()) {
-        u.message = "Give the kept level an entity id made of letters, digits, _ or -.";
+        u.message = toolui::Text("editor.levelgen.say.badKeepName"_k);
         u.messageBad = true;
         return;
     }
@@ -284,28 +204,29 @@ void Editor::level_gen_keep() {
     const CommandResult r = edit_command("levelgen:keep:" + std::to_string(uiFrame_), "scene.import_ascii",
                                          level_gen_keep_arguments(p, name, fields, x, y), &error);
     if (!r.ok) {
-        u.message = "Keep failed: " + (error.empty() ? command_error_message(r) : error);
+        u.message = toolui::Text("editor.levelgen.say.keepFailed"_k,
+                                 Json{{"why", error.empty() ? command_error_message(r) : error}});
         u.messageBad = true;
         return;
     }
     const int spawned =
         r.result.contains("spawned") && r.result["spawned"].is_array() ? int(r.result["spawned"].size()) : 0;
-    u.message = "Kept as the entity '" + name + "' (seed " + std::to_string(p.seed) + ", " + std::to_string(spawned) +
-                " object(s) placed). Ctrl+Z takes it back; keeping again replaces it.";
+    u.message = toolui::Text("editor.levelgen.say.keptAsEntity"_k,
+                             Json{{"name", name}, {"seed", std::to_string(p.seed)}, {"count", spawned}});
     select_id(name);
     notify(u.message);
 }
 
 void Editor::level_gen_save() {
     LevelGenUi& u = levelGenUi_;
-    u.message.clear();
+    u.message = {};
     u.messageBad = false;
     const LevelGenPreview& p = u.session.preview();
     if (!p.valid || !engine_) return;
     const std::string path = u.savePath;
     if (path.size() < 6 || path.compare(path.size() - 5, 5, ".json") != 0 || path.find("..") != std::string::npos ||
         path.front() == '/' || path.front() == '\\' || path.find(':') != std::string::npos) {
-        u.message = "The level file must be a project-relative .json path, like levels/generated.json.";
+        u.message = toolui::Text("editor.levelgen.say.badLevelPath"_k);
         u.messageBad = true;
         return;
     }
@@ -329,12 +250,13 @@ void Editor::level_gen_write(bool overwrite) {
     }
     after_command("fs.write", args, r);  // the Project panel lists the new file
     if (!r.ok) {
-        u.message = "Could not write " + path + ": " + command_error_message(r);
+        u.message = toolui::Text("editor.levelgen.say.couldNotWrite"_k,
+                                 Json{{"path", path}, {"why", command_error_message(r)}});
         u.messageBad = true;
         return;
     }
-    u.message = "Wrote " + path + " (seed " + std::to_string(p.seed) + "). `factoria call scene.import_ascii @" + path +
-                "` builds it, scene.ascii_edit edits it.";
+    u.message =
+        toolui::Text("editor.levelgen.say.wroteLevel"_k, Json{{"path", path}, {"seed", std::to_string(p.seed)}});
     notify(u.message);
 }
 
@@ -350,7 +272,7 @@ void Editor::level_gen_reset() {
     u.session.clear({});
     u.options.sampleEntity.clear();
     u.options.sampleFile.clear();
-    u.message.clear();
+    u.message = {};
     u.messageBad = false;
     u.askReplace = false;
     u.selId.clear();
@@ -669,7 +591,7 @@ void Editor::declare_level_gen_section(toolui::Ui& ui, InspectorHost& host) {
     }
     if (!u.message.empty()) {
         mark("levelgen:message", "message");
-        panel_note(ui, "message", literal_text(u.message), u.messageBad, true, false);
+        panel_note(ui, "message", u.message, u.messageBad, true, false);
     }
 
     declare_level_gen_plan(ui, host);
@@ -698,7 +620,7 @@ void Editor::declare_level_gen_section(toolui::Ui& ui, InspectorHost& host) {
             ui.invalidate();
         } else if (result.chosen == "cancel") {
             u.askReplace = false;
-            u.message = "Kept the existing " + u.saveTarget + "; nothing was written.";
+            u.message = toolui::Text("editor.levelgen.say.keptExisting"_k, Json{{"path", u.saveTarget}});
             u.messageBad = false;
             ui.invalidate();
         }
@@ -852,7 +774,8 @@ void Editor::update_level_gen_section() {
     mix(said, u.session.tries().size());
     text(u.session.notice());
     text(u.session.error());
-    text(u.message);
+    mix(said, std::hash<std::string>{}(u.message.value()));
+    mix(said, std::hash<const void*>{}(&u.message.extra()));  // the address: a dump would allocate every frame
     mix(said, static_cast<std::size_t>((u.messageBad ? 1 : 0) | (u.askReplace ? 2 : 0) | (u.selTilemap ? 4 : 0)));
     text(u.options.sampleEntity);
     text(u.options.sampleFile);

@@ -24,7 +24,7 @@ void Editor::session_begin() {
     s.name = play_session_name(std::time(nullptr));
     s.scene = scenePath_;
     s.fixedHz = engine_->fixed_dt() > 0 ? 1.0 / engine_->fixed_dt() : 60.0;
-    playNotice_.clear();
+    playNotice_ = {};
     profView_.reset();
     Profiler::get().set_enabled(
         true);  // the session records where the time goes; profile_tick() keeps it on until Stop
@@ -86,12 +86,13 @@ void Editor::session_end() {
     s.dialogueSeen = engine_->dialogue_seen(true);
     auto w = write_play_session(std::string(kPlaySessionsDir) + "/" + s.name, s);
     if (!w.ok()) {
-        notify("Could not save the play session: " + w.error().to_string(), 2);
+        notify(toolui::Text("editor.play_session.say.couldNotSaveThePlay"_k, Json{{"error", w.error().to_string()}}),
+               2);
         return;
     }
     if (!s.marks.empty() || !s.logs.empty()) {
-        playNotice_ = "Last play: " + std::to_string(s.marks.size()) + " mark(s), " + std::to_string(s.logs.size()) +
-                      " warning(s)/error(s).";
+        playNotice_ = toolui::Text("editor.play_session.say.lastPlay"_k,
+                                   Json{{"marks", s.marks.size()}, {"logs", s.logs.size()}});
     }
     if (reports_) reports_->sessions_changed();  // the Reports panel lists it
     FA_INFO("editor", "play session saved: {}/{}", kPlaySessionsDir, s.name);
@@ -108,7 +109,7 @@ void Editor::mark_problem() {
     m.screenshot = "mark-" + std::to_string(run_.session.marks.size() + 1) + ".png";
     std::string err;
     if (!engine_->screenshot(std::string(kPlaySessionsDir) + "/" + run_.session.name + "/" + m.screenshot, &err)) {
-        notify("Mark without picture: " + err, 1);
+        notify(toolui::Text("editor.play_session.say.markWithoutPicture"_k, Json{{"err", err}}), 1);
         m.screenshot.clear();
     }
     markPending_ = m;
@@ -124,8 +125,9 @@ void Editor::mark_finish(bool save) {
         run_.session.marks.push_back(markPending_);
         const bool lost =
             run_.session.inputEnds >= 0 && markPending_.frame > static_cast<std::uint64_t>(run_.session.inputEnds);
-        notify("Marked frame " + std::to_string(markPending_.frame) + ": " + markPending_.note +
-               (lost ? " (not replayable: the input recording had stopped, as going back in time does)" : ""));
+        notify(toolui::Text(lost ? toolui::TextKey("editor.playSession.say.markedLost"_k)
+                                 : toolui::TextKey("editor.playSession.say.marked"_k),
+                            Json{{"frame", markPending_.frame}, {"note", markPending_.note}}));
     } else if (!markPending_.screenshot.empty()) {
         std::error_code ec;
         std::filesystem::remove(

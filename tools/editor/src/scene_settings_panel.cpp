@@ -153,7 +153,7 @@ void Editor::declare_time_of_day(toolui::Ui& ui, InspectorHost& host) {
         if (tool_slider(ui, "hour", "editor.sceneRow.hour"_k, hour, 0.0f, 24.0f, 0.01, 2,
                         "editor.sceneRow.hourTip"_k)) {
             std::string err;
-            if (!tod_preview(double(hour), &err)) notify(err, 1);
+            if (!tod_preview(double(hour), &err)) notify(toolui::literal_text(err), 1);
             ui.invalidate();
         }
         const int minutes = int(std::floor(double(hour) * 60.0 + 0.5)) % (24 * 60);
@@ -166,7 +166,7 @@ void Editor::declare_time_of_day(toolui::Ui& ui, InspectorHost& host) {
         if (tool_check(ui, "play", "editor.sceneRow.playDay"_k, playDay, "editor.sceneRow.playDayTip"_k)) {
             todUi_.play = playDay;
             std::string err;
-            if (playDay && !todUi_.active && !tod_preview(double(hour), &err)) notify(err, 1);
+            if (playDay && !todUi_.active && !tod_preview(double(hour), &err)) notify(toolui::literal_text(err), 1);
             ui.invalidate();
         }
         tool_row(ui, "speed-row", "editor.sceneRow.speed"_k);
@@ -194,7 +194,7 @@ void Editor::declare_time_of_day(toolui::Ui& ui, InspectorHost& host) {
         tool_mark(ui, named, "tod:setstart", "setstart");
         if (toolui::button(ui, "setstart", set).clicked) {
             std::string err;
-            if (!tod_set_start_time(&err)) notify(err, 1);
+            if (!tod_set_start_time(&err)) notify(toolui::literal_text(err), 1);
             ui.invalidate();
         }
         toolui::ButtonProps stop;

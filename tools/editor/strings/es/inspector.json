@@ -1,0 +1,14 @@
+{
+  "editor": {
+    "inspector": {
+      "menu": {
+        "showPlain": "Ver los campos normales",
+        "showProjectControl": "Ver el control del proyecto"
+      },
+      "say": {
+        "partOfPrefab": "Parte del prefab {prefab} ({root})",
+        "prefabName": "Prefab {prefab}"
+      }
+    }
+  }
+}

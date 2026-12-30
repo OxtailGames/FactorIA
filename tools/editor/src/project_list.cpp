@@ -22,10 +22,6 @@ namespace {
 
 constexpr const char* kOffSetting = "extensionsOff";  // {project folder: [ids]}, the person's
 
-toolui::Text said(std::string en, std::string es) {
-    return toolui::Text::localized(Json{{"en", std::move(en)}, {"es", std::move(es)}});
-}
-
 std::string name_of(std::string_view id) { return std::string(id.substr(id.find('/') + 1)); }
 
 std::string target_key(const ControlTarget& t) {
@@ -49,19 +45,19 @@ bool ProjectWindows::off(std::string_view id) const {
                        [id](const Json& v) { return v.is_string() && v.get_ref<const std::string&>() == id; });
 }
 
-std::string ProjectWindows::why_not_turn_on() const {
+toolui::Text ProjectWindows::why_not_turn_on() const {
     const std::optional<Actor> actor = acting();
     if (!actor || actor->caps.has(Capability::WriteAnywhere)) return {};
-    return "The person turned this off: turning it on again needs writeAnywhere, or the person's own press.";
+    return "editor.project_list.personTurnedOff"_k;
 }
 
-std::string ProjectWindows::set_off(const std::string& id, bool turn) {
+toolui::Text ProjectWindows::set_off(const std::string& id, bool turn) {
     if (!turn && off(id))
-        if (std::string why = why_not_turn_on(); !why.empty()) return why;
+        if (toolui::Text why = why_not_turn_on(); !why.empty()) return why;
     if (turn)
         for (const auto& [key, w] : windows_)
             if (w.tab && w.file == id && w.tab->loaded && w.tab->document.dirty())
-                return w.path + " holds changes of " + w.tab->file + " that are not saved: save or undo them first.";
+                return {"editor.project_list.unsaved"_k, Json{{"path", w.path}, {"file", w.tab->file}}};
     const Json& settings = editor_.shell_->store().settings();
     const auto was = settings.find(kOffSetting);
     Json all = was != settings.end() && was->is_object() ? *was : Json::object();
@@ -90,7 +86,7 @@ void ProjectWindows::open_source(const std::string& path) {
     if (editor_.pressed_by_agent() || editor_.heldCaps_ || (editor_.autotest_ && !editor_.openText_)) return;
     const std::string full = fs::path_to_utf8(fs::path_from_utf8(editor_.projectDir_) / fs::path_from_utf8(path));
     const std::string why = editor_.openText_ ? editor_.openText_(full) : open_in_text_editor(full);
-    if (!why.empty()) editor_.notify(why, 1);
+    if (!why.empty()) editor_.notify({"editor.project_list.openFailed"_k, Json{{"why", why}}}, 1);
 }
 
 void ProjectWindows::reconcile() {
@@ -389,12 +385,12 @@ const std::map<std::string, std::vector<std::string>, std::less<>>& ProjectWindo
 bool ProjectWindows::choose(const std::string& group, const std::string& key, const std::string& name) {
     // It writes factoria.json: an agent needs the right to.
     if (const std::optional<Actor> by = acting(); by && !by->caps.has(Capability::WriteProject)) {
-        editor_.notify("Choosing which file is used writes factoria.json, which this agent may not.", 2);
+        editor_.notify("editor.project_list.chooseWrites"_k, 2);
         return false;
     }
     const std::string path = fs::path_to_utf8(fs::path_from_utf8(editor_.projectDir_) / "factoria.json");
     const auto failed = [this](const std::string& why) {
-        editor_.notify("The choice was not saved: " + why, 2);
+        editor_.notify({"editor.project_list.notSaved"_k, Json{{"why", why}}}, 2);
         return false;
     };
     const auto bytes = fs::read_bytes(path);
@@ -442,7 +438,7 @@ void ProjectWindows::declare_choice(const std::string& group, const std::string&
     ui.row("choose", row);
     for (const std::string& name : names) {
         toolui::ButtonProps use;
-        use.name = said("Use " + name, "Usar " + name);
+        use.name = {"editor.project_list.use"_k, Json{{"name", name}}};
         if (toolui::button(ui, name, use).clicked) choose(group, key, name);
     }
     ui.close();

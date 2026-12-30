@@ -176,7 +176,7 @@ struct Rig {
         ed->ai_change_act(item, 0, view().model->changes.size(), what);
         settle();
     }
-    std::string said() const { return ed->toasts_.empty() ? std::string() : ed->toasts_.back().text; }
+    std::string said() const { return ed->toasts_.empty() ? std::string() : ed->english(ed->toasts_.back().text); }
 };
 
 bool contains(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
@@ -289,7 +289,7 @@ TEST_CASE("ai change apply: the scene's entries wait for their scene, the files 
     CHECK(r.read("scripts/a.js") == "let a = 1;\n");
     CHECK(r.mark("scripts/a.js") == ChangeMark::Undone);
     bool told = false;
-    for (const auto& t : r.ed->toasts_) told = told || contains(t.text, "Open scenes/main.scene.json");
+    for (const auto& t : r.ed->toasts_) told = told || contains(r.ed->english(t.text), "Open scenes/main.scene.json");
     CHECK(told);
 }
 

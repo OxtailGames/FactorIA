@@ -290,6 +290,23 @@ TEST_CASE("settings window: closing with tool servers not saved asks; keeping, s
     CHECK(f.bytes() == ToolsFile::kOne);
 }
 
+TEST_CASE("settings window: a language that is not whole is not offered, and one written by hand can be left") {
+    SettingsRig r;
+    r.ed->systemLanguages_ = {"es-ES", "en-US"};
+    r.ed->apply_interface();
+    CHECK(r.ed->shell_->strings().language() == "en");
+    r.ed->open_settings("interface");
+    r.settle();
+    CHECK(r.dock().window.row_node("interface.language").empty());
+    CHECK_FALSE(r.dock().window.row_node("interface.theme").empty());
+
+    r.ed->interface_.language = "es";
+    r.ed->apply_interface();
+    r.settle();
+    CHECK(r.ed->shell_->strings().language() == "es");
+    CHECK_FALSE(r.dock().window.row_node("interface.language").empty());
+}
+
 TEST_CASE("settings window: a search goes to any setting of the AI pages the editor draws") {
     SettingsRig r;
     ToolsFile f(r);

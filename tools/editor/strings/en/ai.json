@@ -1,0 +1,35 @@
+{
+  "editor": {
+    "ai": {
+      "note": {
+        "changing": "The assistant is changing the scene: wait for it to finish (or press Stop in the AI panel).",
+        "changingIn": "The assistant is changing the scene (chat {who}): wait for it to finish (or press Stop in the AI panel).",
+        "newChat": "New chat"
+      },
+      "say": {
+        "anUndoIsStillBeing": "An undo is still being prepared: try again in a moment.",
+        "artReady": "Art critique ready.",
+        "artReadyRead": "Art critique ready: press Reviews... in the AI Assistant to read it.",
+        "atMostPicturesPerMessage": "At most {kMaxPendingImages} pictures per message. Send this one first, then attach more.",
+        "atMostPicturesPerMessage2": "At most {kMaxPendingImages} pictures per message. Send this one first, then paste more.",
+        "cannotOpenThatChatIts": "Cannot open that chat: its file is missing or damaged.",
+        "chatAsksApproval": "The assistant in chat \"{chat}\" asks your approval to spend money on assets. Open that tab to answer.",
+        "chatsAreAlreadyRunningThe": "{aiRunCount} chats are already running (the limit is limits.maxConcurrentRuns in ai.json). Wait for one to finish or press Stop in its tab.",
+        "finishedInChat": "The assistant finished in chat \"{chat}\"",
+        "finishedInNewChat": "The assistant finished in chat \"New chat\"",
+        "gameReady": "Game review ready.",
+        "gameReadyRead": "Game review ready: press Reviews... in the AI Assistant to read it.",
+        "newChatAsksApproval": "The assistant in chat \"New chat\" asks your approval to spend money on assets. Open that tab to answer.",
+        "openAProjectFirstAttached": "Open a project first: attached pictures are kept in the project's .factoria/ai/attachments folder.",
+        "revertUndone": "Revert undone",
+        "runReverted": "Run reverted (Ctrl+Z undoes the scene part)",
+        "settingsAccepted": "This project's AI settings accepted. The next message uses them.",
+        "settingsAcceptedKept": "This project's AI settings accepted. The next message uses them. The rows you had changed in the window stay as you set them: Save writes them over the file's values.",
+        "settingsSaved": "AI settings saved. The next asset the AI makes uses them.",
+        "settingsSavedProject": "AI settings saved for this project. The next asset the AI makes uses them.",
+        "stopTheGameFirstF5": "Stop the game first (F5): changes made while it runs are thrown away at Stop.",
+        "theAssistantIsStillWorking": "The assistant is still working in this chat. Press Stop first, then close it."
+      }
+    }
+  }
+}

@@ -71,7 +71,7 @@ KeystoreChoice declare_keystore_dialog(Ui& ui, KeystoreDialog& d, DialogNodes& n
         nodes.emplace_back("platform:keystore-folder", ui.child_id("folder"));
     }
     field("alias", "editor.settings.keystore.alias"_k, f.alias, "editor.settings.keystore.aliasTip"_k,
-          literal_text("upload"), false);
+          toolui::Text("editor.settings_platform_dialogs.say.upload"_k), false);
     field("password", "editor.settings.keystore.password"_k, f.password, "editor.settings.keystore.passwordTip"_k, {},
           true);
     field("repeat", "editor.settings.keystore.repeat"_k, f.repeat, "editor.settings.keystore.repeatTip"_k, {}, true);

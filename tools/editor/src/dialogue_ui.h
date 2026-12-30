@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include "fa/toolui/text.h"
 #include <memory>
 #include <string>
 #include <vector>
@@ -23,8 +24,8 @@ struct DialogueUi {
 
     DialogueModel model;
     std::unique_ptr<DialoguePanel> panel;
-    std::string error;          // the last problem
-    std::string note;           // the last thing that happened (saved, ids written, reloaded)
+    toolui::Text error;         // the last problem
+    toolui::Text note;          // the last thing that happened (saved, ids written, reloaded)
     double checkedAt = -100.0;  // Editor time of the last look at the file on disk
     std::uint64_t seen = 0;
     // Modified time and size when the file was last read (a big file is read again only when they change).

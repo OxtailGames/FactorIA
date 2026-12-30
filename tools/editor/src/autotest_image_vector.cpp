@@ -878,7 +878,7 @@ void Editor::at_section_J2(AtScript& at) {
         });
         click_widget("vec:save");
         step(3, [this] {
-            at_check(vector_->status().find("already written") != std::string::npos,
+            at_check(english(vector_->status()).find("already written") != std::string::npos,
                      "Save on an svg file says every edit is already written");
         });
 

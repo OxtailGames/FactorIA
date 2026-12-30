@@ -2,6 +2,8 @@
 // vector.* command; this file builds their arguments from what the user did.
 #include "vector_model.h"
 
+#include "editor_strings.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -15,9 +17,11 @@
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/style_guide.h"
 #include "inspector_model.h"
+#include "fa/toolui/text.h"
 
 namespace fa::editor {
 
+using toolui::operator""_k;
 namespace stdfs = std::filesystem;
 
 namespace {
@@ -49,9 +53,9 @@ Json point_json(VecPoint p) { return Json::array({p.x, p.y}); }
 
 // The layer of an image document that `ref` names (an index path "1/0", or a name; "" = the only svg layer). Returns null when there is
 // none; `path` is its index path.
-const Json* find_svg_layer(const Json& doc, const std::string& ref, std::string& path, std::string& why) {
+const Json* find_svg_layer(const Json& doc, const std::string& ref, std::string& path, toolui::Text& why) {
     if (!doc.is_object() || !doc.contains("layers") || !doc["layers"].is_array()) {
-        why = "The document has no layers.";
+        why = toolui::Text("editor.vector_model.say.theDocumentHasNoLayers"_k);
         return nullptr;
     }
     std::vector<std::pair<std::string, const Json*>> svgs;
@@ -70,7 +74,8 @@ const Json* find_svg_layer(const Json& doc, const std::string& ref, std::string&
             path = svgs[0].first;
             return svgs[0].second;
         }
-        why = svgs.empty() ? "The document has no svg layer." : "The document has several svg layers: name one.";
+        why = svgs.empty() ? toolui::Text("editor.vector_model.say.theDocumentHasNoSvgLayer"_k)
+                           : toolui::Text("editor.vector_model.say.theDocumentHasSeveralSvgLayers"_k);
         return nullptr;
     }
     for (const auto& [p, l] : svgs)
@@ -86,8 +91,10 @@ const Json* find_svg_layer(const Json& doc, const std::string& ref, std::string&
     std::string names;
     for (const auto& [p, l] : svgs)
         names += (names.empty() ? "" : ", ") + std::string("\"") + l->value("name", p) + "\"";
-    why = "The document has no svg layer \"" + ref + "\"." +
-          (svgs.empty() ? " It has no svg layer at all." : " Its svg layers: " + names + ".");
+    why = toolui::Text("editor.vector_model.say.theDocumentHasNoSvgLayer2"_k,
+                       Json{{"ref", ref},
+                            {"empty", svgs.empty() ? " It has no svg layer at all." : " Its svg layers: "},
+                            {"names", names}});
     return nullptr;
 }
 
@@ -131,7 +138,7 @@ bool VectorModel::open(const std::string& svgRel) {
     close();
     rel_ = svgRel;
     isLayer_ = false;
-    status_.clear();
+    status_ = {};
     limits_ = import_limits_of_project(
         std::filesystem::path(projectDir_));  // once per open: a project file read, not one per edit
     load_from_disk();
@@ -155,7 +162,7 @@ bool VectorModel::open_layer(const std::string& documentRel, const std::string& 
     rel_ = documentRel;
     layer_ = layer;
     isLayer_ = true;
-    status_.clear();
+    status_ = {};
     limits_ = import_limits_of_project(std::filesystem::path(projectDir_));
     load_from_disk();
     load_palette();
@@ -168,7 +175,7 @@ void VectorModel::close() {
     layerPath_.clear();
     layerSource_.clear();
     isLayer_ = false;
-    error_.clear();
+    error_ = {};
     valid_ = false;
     svg_.clear();
     shown_.clear();
@@ -184,15 +191,15 @@ void VectorModel::close() {
     ++rev_;
 }
 
-bool VectorModel::read_text(std::string& svg, std::string& why) {
+bool VectorModel::read_text(std::string& svg, toolui::Text& why) {
     auto abs = resolve_project_path(projectDir_, rel_);
     if (!abs.ok()) {
-        why = abs.error().message + (abs.error().hint.empty() ? "" : " " + abs.error().hint);
+        why = toolui::literal_text(abs.error().message + (abs.error().hint.empty() ? "" : " " + abs.error().hint));
         return false;
     }
     auto data = read_file(*abs);
     if (!data) {
-        why = "Cannot read " + rel_ + ": the file does not exist. Create it with a vector.* command or an editor.";
+        why = toolui::Text("editor.vector_model.say.cannotReadTheFileDoesNot"_k, Json{{"rel", rel_}});
         return false;
     }
     if (!isLayer_) {
@@ -201,7 +208,7 @@ bool VectorModel::read_text(std::string& svg, std::string& why) {
     }
     auto doc = parse_json(*data, rel_);
     if (!doc.ok()) {
-        why = doc.error().message + (doc.error().hint.empty() ? "" : " " + doc.error().hint);
+        why = toolui::literal_text(doc.error().message + (doc.error().hint.empty() ? "" : " " + doc.error().hint));
         return false;
     }
     std::string path;
@@ -218,13 +225,14 @@ bool VectorModel::read_text(std::string& svg, std::string& why) {
         auto sabs = resolve_project_path(projectDir_, layerSource_);
         auto sdata = sabs.ok() ? read_file(*sabs) : std::nullopt;
         if (!sdata) {
-            why = "Cannot read " + layerSource_ + ", the source of the svg layer.";
+            why =
+                toolui::Text("editor.vector_model.say.cannotReadTheSourceOfThe"_k, Json{{"layerSource", layerSource_}});
             return false;
         }
         svg = std::move(*sdata);
         return true;
     }
-    why = "The svg layer has neither `svg` nor `source`.";
+    why = toolui::Text("editor.vector_model.say.theSvgLayerHasNeitherSvg"_k);
     return false;
 }
 
@@ -254,7 +262,7 @@ bool VectorModel::rescene(const std::string& text) {
     sceneMs_ = now_ms() - t0;
     ++rev_;
     if (!sc.ok()) {
-        error_ = sc.error().message + (sc.error().hint.empty() ? "" : " " + sc.error().hint);
+        error_ = toolui::literal_text(sc.error().message + (sc.error().hint.empty() ? "" : " " + sc.error().hint));
         return false;
     }
     set_scene(std::move(*sc));
@@ -280,7 +288,8 @@ int VectorModel::index_of(const std::string& ref) const {
 bool VectorModel::load_from_disk() {
     previewing_ = false;
     shown_.clear();
-    std::string text, why;
+    std::string text;
+    toolui::Text why;
     if (!read_text(text, why)) {
         valid_ = false;
         error_ = why;
@@ -298,7 +307,7 @@ bool VectorModel::load_from_disk() {
         return false;
     }
     valid_ = true;
-    error_.clear();
+    error_ = {};
     // keep what still exists of the selection
     ++selRev_;
     selection_.erase(
@@ -326,7 +335,7 @@ bool VectorModel::poll_external() {
 }
 
 Result<Image> VectorModel::rasterize(const VecRect* region, int width, int height) {
-    if (!valid_) return Error{"The SVG does not load: " + error_, "Fix it, then Reload."};
+    if (!valid_) return Error{"The SVG does not load: " + english_of(error_), "Fix it, then Reload."};
     const double t0 = now_ms();
     auto r = vector_rasterize(svg(), region, width, height, nullptr, limits_);
     rasterMs_ = now_ms() - t0;
@@ -518,7 +527,7 @@ bool VectorModel::restore(const VectorFileSet& files) {
     for (const auto& [rel, blob] : files) {
         auto abs = resolve_project_path(projectDir_, rel);
         if (!abs.ok()) {
-            note_error(abs.error().message);
+            note_error(toolui::literal_text(abs.error().message));
             return false;
         }
         std::error_code ec;
@@ -528,7 +537,7 @@ bool VectorModel::restore(const VectorFileSet& files) {
         } else {
             std::ofstream f(*abs, std::ios::binary | std::ios::trunc);
             if (!f || !f.write(blob->data(), std::streamsize(blob->size()))) {
-                note_error("Cannot write " + rel + ".");
+                note_error(toolui::Text("editor.vector_model.say.cannotWrite"_k, Json{{"rel", rel}}));
                 return false;
             }
         }
@@ -537,12 +546,12 @@ bool VectorModel::restore(const VectorFileSet& files) {
     return true;
 }
 
-void VectorModel::note_error(const std::string& m) {
+void VectorModel::note_error(const toolui::Text& m) {
     status_ = m;
     error_ = error_.empty() || valid_ ? error_ : error_;
 }
 
-VectorEditOutcome VectorModel::fail(VectorEditOutcome out, const std::string& message) {
+VectorEditOutcome VectorModel::fail(VectorEditOutcome out, const toolui::Text& message) {
     out.ok = false;
     out.error = message;
     status_ = message;
@@ -573,7 +582,7 @@ void VectorModel::remap(const std::map<std::string, std::string>& mapping) {
 }
 
 // Gives an id to every element `args` (and the selection) name by a selector, so the refs stay valid through the edit.
-bool VectorModel::resolve_ids(Json& args, std::string& error) {
+bool VectorModel::resolve_ids(Json& args, toolui::Text& error) {
     std::set<std::string> need;
     auto consider = [&](const std::string& ref) {
         if (ref.empty() || ref == "root") return;
@@ -598,7 +607,8 @@ bool VectorModel::resolve_ids(Json& args, std::string& error) {
     a["preview"] = false;
     CommandResult r = call_("vector.assign_ids", a);
     if (!r.ok) {
-        error = "Giving the elements ids: " + command_error_text(r.error);
+        error = toolui::Text("editor.vector_model.say.givingTheElementsIds"_k,
+                             Json{{"error", command_error_text(r.error)}});
         return false;
     }
     std::map<std::string, std::string> mapping;
@@ -623,27 +633,36 @@ bool VectorModel::resolve_ids(Json& args, std::string& error) {
     return true;
 }
 
-VectorEditOutcome VectorModel::edit(const std::string& label, const std::string& command, Json args) {
+VectorEditOutcome VectorModel::edit(const toolui::Text& label, const std::string& command, Json args) {
     VectorEditOutcome out;
-    if (!valid_) return fail(out, "The SVG does not load" + (error_.empty() ? std::string(".") : ": " + error_));
+    if (!valid_)
+        return fail(out, error_.empty()
+                             ? toolui::Text("editor.vector_model.say.theSvgDoesNotLoad"_k)
+                             : toolui::Text("editor.vector_model.say.theSvgDoesNotLoadWhy"_k, Json{{"why", error_}}));
     if (previewing_) cancel_preview();
     const std::set<std::string> paths = tracked_paths();
     VectorFileSet before = capture(paths);
-    auto rollback = [&](const std::string& message) {
+    auto rollback = [&](const toolui::Text& message) {
         restore(before);
         load_from_disk();
         return fail(out, message);
     };
-    std::string err;
-    if (!resolve_ids(args, err)) return rollback(label + ": " + err);
+    toolui::Text err;
+    if (!resolve_ids(args, err))
+        return rollback(toolui::Text("editor.vector_model.say.labelFailed"_k, Json{{"step", label}, {"why", err}}));
     Json a = args;
     const Json target = target_args();  // a local: a range-for over a temporary's items() would read freed memory
     for (auto& [k, v] : target.items()) a[k] = v;
     a["preview"] = false;
     CommandResult r = call_(command, a);
-    if (!r.ok) return rollback(label + ": " + command_error_text(r.error));
+    if (!r.ok)
+        return rollback(
+            toolui::Text("editor.vector_model.say.labelFailed"_k,
+                         Json{{"step", label}, {"why", toolui::literal_text(command_error_text(r.error))}}));
     out.result = r.result;
-    if (!load_from_disk()) return rollback(label + ": the SVG no longer loads (" + error_ + ").");
+    if (!load_from_disk())
+        return rollback(
+            toolui::Text("editor.vector_model.say.theSvgNoLongerLoads"_k, Json{{"label", label}, {"error", error_}}));
     std::set<std::string> now = paths;
     for (const std::string& p : tracked_paths()) now.insert(p);
     VectorFileSet after = capture(now);
@@ -679,10 +698,10 @@ VectorEditOutcome VectorModel::edit(const std::string& label, const std::string&
     return out;
 }
 
-VectorEditOutcome VectorModel::edit_selection(const std::string& label, const std::string& command, Json args) {
+VectorEditOutcome VectorModel::edit_selection(const toolui::Text& label, const std::string& command, Json args) {
     if (selection_.empty()) {
         VectorEditOutcome out;
-        return fail(out, label + ": nothing is selected. Click a shape first.");
+        return fail(out, toolui::Text("editor.vector_model.say.nothingSelected"_k, Json{{"step", label}}));
     }
     if (!args.is_object()) args = Json::object();
     args["elements"] = refs_json(selection_);
@@ -697,7 +716,7 @@ bool VectorModel::preview_edit(const std::string& command, Json args) {
     a["preview"] = false;
     CommandResult r = call_(command, a);
     if (!r.ok) {
-        status_ = command_error_text(r.error);
+        status_ = toolui::literal_text(command_error_text(r.error));
         return false;
     }
     if (!r.result.contains("svg") || !r.result["svg"].is_string()) return false;
@@ -713,7 +732,7 @@ bool VectorModel::preview_edit(const std::string& command, Json args) {
     return true;
 }
 
-VectorEditOutcome VectorModel::commit_preview(const std::string& label) {
+VectorEditOutcome VectorModel::commit_preview(const toolui::Text& label) {
     VectorEditOutcome out;
     if (!previewing_) return out;
     const std::string cmd = previewCommand_;
@@ -733,11 +752,12 @@ void VectorModel::cancel_preview() {
 // ---- the common edits ------------------------------------------------------------------------------------------------------
 
 VectorEditOutcome VectorModel::move_selection(double dx, double dy) {
-    return edit_selection("Move", "vector.transform", Json::object({{"translate", Json::array({dx, dy})}}));
+    return edit_selection(toolui::Text("editor.vector_model.say.move"_k), "vector.transform",
+                          Json::object({{"translate", Json::array({dx, dy})}}));
 }
 
 VectorEditOutcome VectorModel::delete_selection() {
-    VectorEditOutcome out = edit_selection("Delete", "vector.delete");
+    VectorEditOutcome out = edit_selection("editor.vector_model.say.stepDelete"_k, "vector.delete");
     if (out.ok) clear_selection();
     return out;
 }
@@ -745,7 +765,7 @@ VectorEditOutcome VectorModel::delete_selection() {
 VectorEditOutcome VectorModel::duplicate_selection(double dx, double dy) {
     Json args = Json::object();
     if (dx != 0 || dy != 0) args["offset"] = Json::array({dx, dy});
-    VectorEditOutcome out = edit_selection("Duplicate", "vector.duplicate", args);
+    VectorEditOutcome out = edit_selection("editor.vector_model.say.stepDuplicate"_k, "vector.duplicate", args);
     if (out.ok && out.result.contains("copies")) {
         std::vector<std::string> copies;
         for (const Json& c : out.result["copies"])
@@ -756,13 +776,13 @@ VectorEditOutcome VectorModel::duplicate_selection(double dx, double dy) {
 }
 
 VectorEditOutcome VectorModel::group_selection() {
-    VectorEditOutcome out = edit_selection("Group", "vector.group");
+    VectorEditOutcome out = edit_selection("editor.vector_model.say.stepGroup"_k, "vector.group");
     if (out.ok && out.result.contains("element")) select({out.result["element"].get<std::string>()});
     return out;
 }
 
 VectorEditOutcome VectorModel::ungroup_selection() {
-    VectorEditOutcome out = edit_selection("Ungroup", "vector.ungroup");
+    VectorEditOutcome out = edit_selection("editor.vector_model.say.stepUngroup"_k, "vector.ungroup");
     if (out.ok && out.result.contains("children")) {
         std::vector<std::string> kids;
         for (const Json& c : out.result["children"])
@@ -772,18 +792,20 @@ VectorEditOutcome VectorModel::ungroup_selection() {
     return out;
 }
 
-VectorEditOutcome VectorModel::set_style(const Json& props, const std::string& label) {
+VectorEditOutcome VectorModel::set_style(const Json& props, const toolui::Text& label) {
     return edit_selection(label, "vector.set", props);
 }
 
 VectorEditOutcome VectorModel::set_hidden(const std::string& ref, bool hidden) {
-    return edit(hidden ? "Hide" : "Show", "vector.set",
-                Json::object({{"elements", Json::array({ref})}, {"hidden", hidden}}));
+    return edit(hidden ? toolui::Text("editor.vector_model.say.hide"_k)
+                       : toolui::Text("editor.vector_model.say.show"_k),
+                "vector.set", Json::object({{"elements", Json::array({ref})}, {"hidden", hidden}}));
 }
 
 VectorEditOutcome VectorModel::set_locked(const std::string& ref, bool locked) {
-    VectorEditOutcome out = edit(locked ? "Lock" : "Unlock", "vector.set",
-                                 Json::object({{"elements", Json::array({ref})}, {"locked", locked}}));
+    VectorEditOutcome out = edit(locked ? toolui::Text("editor.vector_model.say.stepLock"_k)
+                                        : toolui::Text("editor.vector_model.say.stepUnlock"_k),
+                                 "vector.set", Json::object({{"elements", Json::array({ref})}, {"locked", locked}}));
     if (out.ok && locked) {
         selection_.erase(std::remove(selection_.begin(), selection_.end(), ref), selection_.end());
         ++selRev_;
@@ -793,7 +815,8 @@ VectorEditOutcome VectorModel::set_locked(const std::string& ref, bool locked) {
 
 VectorEditOutcome VectorModel::rename(const std::string& ref, const std::string& id) {
     const bool wasSelected = is_selected(ref);
-    VectorEditOutcome out = edit("Rename", "vector.set", Json::object({{"elements", Json::array({ref})}, {"id", id}}));
+    VectorEditOutcome out = edit(toolui::Text("editor.vector_model.say.stepRename"_k), "vector.set",
+                                 Json::object({{"elements", Json::array({ref})}, {"id", id}}));
     if (out.ok) {
         std::map<std::string, std::string> m{{ref, id}};
         remap(m);
@@ -804,7 +827,8 @@ VectorEditOutcome VectorModel::rename(const std::string& ref, const std::string&
 }
 
 VectorEditOutcome VectorModel::reorder(const std::vector<std::string>& refs, const std::string& to) {
-    return edit("Reorder", "vector.reorder", Json::object({{"elements", refs_json(refs)}, {"to", to}}));
+    return edit(toolui::Text("editor.vector_model.say.reorder"_k), "vector.reorder",
+                Json::object({{"elements", refs_json(refs)}, {"to", to}}));
 }
 
 VectorEditOutcome VectorModel::regroup(const std::vector<std::string>& refs, const std::string& parent,
@@ -812,11 +836,12 @@ VectorEditOutcome VectorModel::regroup(const std::vector<std::string>& refs, con
     Json args =
         Json::object({{"elements", refs_json(refs)}, {"parent", parent.empty() ? std::string("root") : parent}});
     if (!before.empty()) args["before"] = before;
-    return edit("Move to group", "vector.reorder", args);
+    return edit(toolui::Text("editor.vector_model.say.moveToGroup"_k), "vector.reorder", args);
 }
 
 VectorEditOutcome VectorModel::boolean_op(const std::string& op) {
-    VectorEditOutcome out = edit_selection("Boolean " + op, "vector.boolean", Json::object({{"op", op}}));
+    VectorEditOutcome out = edit_selection(toolui::Text("editor.vector_model.say.stepBoolean"_k, Json{{"op", op}}),
+                                           "vector.boolean", Json::object({{"op", op}}));
     if (out.ok && out.result.contains("result") && out.result["result"].is_string())
         select({out.result["result"].get<std::string>()});
     return out;
@@ -845,7 +870,7 @@ Json style_args(const VectorStyle& s, bool closed) {
 VectorEditOutcome VectorModel::add_rect(VecPoint a, VecPoint b) {
     VectorEditOutcome out;
     const double x = std::min(a.x, b.x), y = std::min(a.y, b.y), w = std::abs(a.x - b.x), h = std::abs(a.y - b.y);
-    if (w < 1e-3 || h < 1e-3) return fail(out, "Rectangle: drag a box with a width and a height.");
+    if (w < 1e-3 || h < 1e-3) return fail(out, toolui::Text("editor.vector_model.say.dragRectangle"_k));
     Json args = style_args(style, true);
     args["kind"] = "rect";
     args["x"] = x;
@@ -853,7 +878,7 @@ VectorEditOutcome VectorModel::add_rect(VecPoint a, VecPoint b) {
     args["width"] = w;
     args["height"] = h;
     if (!context_.empty()) args["parent"] = context_;
-    out = edit("Add rectangle", "vector.add", args);
+    out = edit(toolui::Text("editor.vector_model.say.addRectangle"_k), "vector.add", args);
     if (out.ok && out.result.contains("element")) select({out.result["element"].get<std::string>()});
     return out;
 }
@@ -861,27 +886,27 @@ VectorEditOutcome VectorModel::add_rect(VecPoint a, VecPoint b) {
 VectorEditOutcome VectorModel::add_ellipse(VecPoint a, VecPoint b) {
     VectorEditOutcome out;
     const double rx = std::abs(a.x - b.x) / 2, ry = std::abs(a.y - b.y) / 2;
-    if (rx < 1e-3 || ry < 1e-3) return fail(out, "Ellipse: drag a box with a width and a height.");
+    if (rx < 1e-3 || ry < 1e-3) return fail(out, toolui::Text("editor.vector_model.say.dragEllipse"_k));
     Json args = style_args(style, true);
     args["kind"] = "ellipse";
     args["center"] = point_json({(a.x + b.x) / 2, (a.y + b.y) / 2});
     args["rx"] = rx;
     args["ry"] = ry;
     if (!context_.empty()) args["parent"] = context_;
-    out = edit("Add ellipse", "vector.add", args);
+    out = edit(toolui::Text("editor.vector_model.say.addEllipse"_k), "vector.add", args);
     if (out.ok && out.result.contains("element")) select({out.result["element"].get<std::string>()});
     return out;
 }
 
 VectorEditOutcome VectorModel::add_line(VecPoint a, VecPoint b) {
     VectorEditOutcome out;
-    if (dist(a, b) < 1e-3) return fail(out, "Line: drag from one point to another.");
+    if (dist(a, b) < 1e-3) return fail(out, toolui::Text("editor.vector_model.say.dragLine"_k));
     Json args = style_args(style, false);
     args["kind"] = "line";
     args["from"] = point_json(a);
     args["to"] = point_json(b);
     if (!context_.empty()) args["parent"] = context_;
-    out = edit("Add line", "vector.add", args);
+    out = edit(toolui::Text("editor.vector_model.say.addLine"_k), "vector.add", args);
     if (out.ok && out.result.contains("element")) select({out.result["element"].get<std::string>()});
     return out;
 }
@@ -889,7 +914,7 @@ VectorEditOutcome VectorModel::add_line(VecPoint a, VecPoint b) {
 VectorEditOutcome VectorModel::add_shape(const std::string& kind, VecPoint a, VecPoint b, const Json& params) {
     VectorEditOutcome out;
     const double w = std::abs(a.x - b.x), h = std::abs(a.y - b.y);
-    if (w < 1e-3 && h < 1e-3) return fail(out, "Shape: drag a box to size the shape.");
+    if (w < 1e-3 && h < 1e-3) return fail(out, toolui::Text("editor.vector_model.say.dragShape"_k));
     Json args = params.is_object() ? params : Json::object();
     const VecPoint c{(a.x + b.x) / 2, (a.y + b.y) / 2};
     if (kind == "arrow") {
@@ -911,7 +936,7 @@ VectorEditOutcome VectorModel::add_shape(const std::string& kind, VecPoint a, Ve
         args["strokeWidth"] = style.strokeWidth;
     }
     if (!context_.empty()) args["parent"] = context_;
-    out = edit("Add " + kind, "vector.shape", args);
+    out = edit(toolui::Text("editor.vector_model.say.stepAddShape"_k, Json{{"kind", kind}}), "vector.shape", args);
     if (out.ok && out.result.contains("element")) select({out.result["element"].get<std::string>()});
     return out;
 }
@@ -921,7 +946,7 @@ VectorEditOutcome VectorModel::set_shape_args(const std::string& ref, const std:
     args["kind"] = kind;
     args["replace"] = ref;
     args["parametric"] = true;
-    return edit("Change " + kind, "vector.shape", args);
+    return edit(toolui::Text("editor.vector_model.say.changeWhat"_k, Json{{"what", kind}}), "vector.shape", args);
 }
 
 bool VectorModel::preview_shape_args(const std::string& ref, const std::string& kind, const Json& params) {
@@ -932,7 +957,7 @@ bool VectorModel::preview_shape_args(const std::string& ref, const std::string& 
     return preview_edit("vector.shape", args);
 }
 
-VectorEditOutcome VectorModel::node_ops(const std::string& shape, const Json& ops, const std::string& label) {
+VectorEditOutcome VectorModel::node_ops(const std::string& shape, const Json& ops, const toolui::Text& label) {
     return edit(label, "vector.nodes", Json::object({{"element", shape}, {"ops", ops}}));
 }
 
@@ -1008,13 +1033,13 @@ void VectorModel::pen_cancel() { pen_ = VectorPen{}; }
 
 VectorEditOutcome VectorModel::pen_finish(bool close) {
     VectorEditOutcome out;
-    if (!pen_.active || pen_.path.empty()) return fail(out, "Pen: there is no path being drawn.");
+    if (!pen_.active || pen_.path.empty()) return fail(out, toolui::Text("editor.vector_model.say.noPenPath"_k));
     const VectorPen pen = pen_;
     VecSubpath sub = pen.path[0];
     if (pen.continueShape.empty()) {
         if (sub.nodes.size() < 2) {
             pen_ = VectorPen{};
-            return fail(out, "Pen: a path needs at least two nodes. Click twice or more.");
+            return fail(out, toolui::Text("editor.vector_model.say.penTwoNodes"_k));
         }
         if (sub.nodes.size() < 3) close = false;
         sub.closed = close;
@@ -1024,7 +1049,7 @@ VectorEditOutcome VectorModel::pen_finish(bool close) {
         args["d"] = vector_nodes_to_d(path, 3);
         if (!context_.empty()) args["parent"] = context_;
         pen_ = VectorPen{};
-        out = edit("Draw path", "vector.add", args);
+        out = edit(toolui::Text("editor.vector_model.say.drawPath"_k), "vector.add", args);
         if (out.ok && out.result.contains("element")) select({out.result["element"].get<std::string>()});
         return out;
     }
@@ -1040,7 +1065,7 @@ VectorEditOutcome VectorModel::pen_finish(bool close) {
     // the path keeps its direction: what was reversed to grow its start is turned back
     if (!pen.continueAtEnd) ops.push_back(Json::object({{"op", "reverse"}, {"subpath", pen.continueSubpath}}));
     pen_ = VectorPen{};
-    out = node_ops(pen.continueShape, ops, "Continue path");
+    out = node_ops(pen.continueShape, ops, toolui::Text("editor.vector_model.say.continuePath"_k));
     if (out.ok) select({pen.continueShape});
     return out;
 }
@@ -1183,25 +1208,32 @@ VecPoint VectorModel::snap_move(const VecRect& box, VecPoint delta, double toler
 
 VectorEditOutcome VectorModel::save() {
     VectorEditOutcome out;
-    if (!is_open()) return fail(out, "Nothing is open.");
+    if (!is_open()) return fail(out, toolui::Text("editor.vector_model.say.nothingIsOpen"_k));
     if (!isLayer_) {
-        status_ = "Every edit is already written to " + rel_ + ".";
+        status_ = toolui::Text("editor.vector_model.say.everyEditIsAlreadyWrittenTo"_k, Json{{"rel", rel_}});
         return out;
     }
     // image.save takes the document itself: the edits are on disk already, so read it from there
     auto abs = resolve_project_path(projectDir_, rel_);
     auto data = abs.ok() ? read_file(*abs) : std::nullopt;
-    if (!data) return fail(out, "Save: cannot read " + rel_ + ". Does the image document still exist?");
+    if (!data) return fail(out, toolui::Text("editor.vector_model.say.saveCannotRead"_k, Json{{"file", rel_}}));
     auto doc = parse_json(*data, rel_);
     if (!doc.ok())
-        return fail(out, "Save: " + doc.error().message + (doc.error().hint.empty() ? "" : " " + doc.error().hint));
+        return fail(out,
+                    toolui::Text(
+                        "editor.vector_model.say.saveFailed"_k,
+                        Json{{"why", toolui::literal_text(doc.error().message +
+                                                          (doc.error().hint.empty() ? "" : " " + doc.error().hint))}}));
     CommandResult r = call_("image.save", Json::object({{"path", rel_}, {"document", *doc}, {"bake", true}}));
-    if (!r.ok) return fail(out, "Save: " + command_error_text(r.error));
+    if (!r.ok)
+        return fail(out, toolui::Text("editor.vector_model.say.saveFailed"_k,
+                                      Json{{"why", toolui::literal_text(command_error_text(r.error))}}));
     out.result = r.result;
-    status_ = "Saved " + rel_ +
-              (r.result.contains("output") && r.result["output"].is_string()
-                   ? " and baked " + r.result["output"].get<std::string>()
-                   : std::string());
+    if (r.result.contains("output") && r.result["output"].is_string())
+        status_ = toolui::Text("editor.vector_model.say.savedAndBaked"_k,
+                               Json{{"file", rel_}, {"output", r.result["output"].get<std::string>()}});
+    else
+        status_ = toolui::Text("editor.vector_model.say.saved"_k, Json{{"file", rel_}});
     stamp_ = compute_stamp();
     return out;
 }
@@ -1224,14 +1256,15 @@ std::string VectorModel::step_layer(int id) const {
 bool VectorModel::apply_step(int id, bool forward) {
     auto it = steps_.find(id);
     if (it == steps_.end()) {
-        note_error("That vector edit is no longer remembered.");
+        note_error(toolui::Text("editor.vector_model.say.thatVectorEditIsNoLonger"_k));
         return false;
     }
     const VectorStep& s = it->second;
     if (!restore(forward ? s.after : s.before)) return false;
     pen_ = VectorPen{};
     if (s.rel == rel_) load_from_disk();
-    status_ = std::string(forward ? "Redo: " : "Undo: ") + s.label;
+    status_ = forward ? toolui::Text("editor.vector_model.say.redid"_k, Json{{"step", s.label}})
+                      : toolui::Text("editor.vector_model.say.undid"_k, Json{{"step", s.label}});
     return true;
 }
 

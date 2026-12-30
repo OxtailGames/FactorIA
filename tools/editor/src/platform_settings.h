@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "fa/toolui/text.h"
 #include "fa/core/process.h"
 #include "fa/tooling/export_settings.h"
 #include "fa/tooling/icons.h"
@@ -33,9 +34,9 @@ const char* settings_tab_platform(SettingsTab tab);  // "" for General; else the
 std::optional<SettingsTab> settings_tab_for_platform(const std::string& platform);
 
 struct SettingsChoice {
-    const char* value;  // what factoria.json holds
-    const char* label;  // what the combo shows
-    const char* note;   // one line about it (the combo's tooltip)
+    const char* value;   // what factoria.json holds
+    toolui::Text label;  // what the combo shows
+    toolui::Text note;   // one line about it (the combo's tooltip)
 };
 const std::vector<SettingsChoice>& android_formats();           // apk, aab, gradle
 const std::vector<SettingsChoice>& android_headsets_choices();  // "" (phones), quest, pico, androidxr
@@ -59,11 +60,11 @@ std::string project_relative_or_absolute(const std::string& projectDir, const st
 // What reading one icon setting finds on disk (fa::load_icon_image): the picture is usable, or why not, and what is worth a
 // warning (not square, small, in a folder that the export does not ship).
 struct IconCheck {
-    bool set = false;                   // a path is written
-    bool loaded = false;                // the file was read and decoded
-    int size = 0;                       // side of the square image that was read (the longer side of the picture)
-    std::string error;                  // when set and not loaded: what is wrong and how to fix it
-    std::vector<std::string> warnings;  // each "message hint"
+    bool set = false;                    // a path is written
+    bool loaded = false;                 // the file was read and decoded
+    int size = 0;                        // side of the square image that was read (the longer side of the picture)
+    toolui::Text error;                  // when set and not loaded: what is wrong and how to fix it
+    std::vector<toolui::Text> warnings;  // each "message hint"
 };
 // `relPath` is project-relative; `recommendedSize` is 512 for icons and 432 for the Android adaptive layers.
 IconCheck check_icon(const std::string& projectDir, const std::string& relPath,
@@ -75,7 +76,7 @@ IconCheck check_icon(const std::string& projectDir, const std::string& relPath,
 struct IconImport {
     std::string relPath;  // "assets/icon.png"
     bool copied = false;
-    std::string note;  // "Copied icon.png into the project: assets/icon.png" when copied, else empty
+    toolui::Text note;  // "Copied icon.png into the project: assets/icon.png" when copied, else empty
 };
 Result<IconImport> import_icon_file(const std::string& projectDir, const std::string& picked);
 
@@ -126,7 +127,7 @@ KeystoreForm default_keystore_form(const std::string& projectDir);
 Result<KeystoreRequest> make_keystore_request(const KeystoreForm& form, const std::string& projectDir,
                                               const std::string& jdk);
 // The first thing wrong with the request, in words that say how to fix it; "" when it can run.
-std::string check_keystore_request(const KeystoreRequest& request);
+toolui::Text check_keystore_request(const KeystoreRequest& request);
 // "CN=Jane Doe, O=My Studio, C=ES" with the characters that are special in a distinguished name escaped.
 std::string distinguished_name(const KeystoreRequest& request);
 // What keytool is started with: the password is NEVER an argument (it would show in the process list): -storepass:env and
@@ -164,8 +165,8 @@ private:
 // One signing password as the window shows it: where it comes from, never its value.
 struct SecretStatus {
     bool set = false;
-    std::string from;  // "FACTORIA_ANDROID_KEYSTORE_PASSWORD" | "export.json" | "keystore password" | ""
-    std::string text;  // "Set by the environment variable ...", "Saved on this computer", "Not set"
+    std::string from;   // "FACTORIA_ANDROID_KEYSTORE_PASSWORD" | "export.json" | "keystore password" | ""
+    toolui::Text text;  // "Set by the environment variable ...", "Saved on this computer", "Not set"
 };
 
 struct ProjectInfo {  // factoria.json's own settings: shown, not edited (the AI or the file change them)
@@ -202,7 +203,7 @@ public:
     // factoria.json's own keys, read-only.
     ProjectInfo info;
     // What was wrong when the file was read (a hand-edited file): shown at the top; the window still opens.
-    std::string fileError;                           // not JSON / unreadable: nothing in the file can be saved
+    toolui::Text fileError;                          // not JSON / unreadable: nothing in the file can be saved
     std::vector<ExportSettingsIssue> parseErrors;    // wrong types or values in icon / export
     std::vector<ExportSettingsIssue> parseWarnings;  // unknown keys...
     std::string machineError;                        // export.json could not be read

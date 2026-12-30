@@ -10,6 +10,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 // The switches of the editor's that the layout file keeps, as plain values to compare.
 struct ShellPrefs {
     bool drawOnDemand = false, playFullWindow = false, keepRewind = false;
@@ -32,12 +34,12 @@ public:
     const toolui::Text& playing() const { return playing_; }
     const toolui::Text& paused() const { return paused_; }
     const toolui::Text& report_hint() const { return reportHint_; }
-    // Why Play is off while an AI run edits. `make` writes the text; it is called when `signature` (of what the text
+    // Why Play is off while an AI run edits. `make` gives the text; it is called when `signature` (of what the text
     // says) changes.
     template <class Make>
     const toolui::Text& note(std::size_t signature, Make&& make) {
         if (note_.empty() || signature != noteSignature_) {
-            note_ = toolui::Text::kept(make());
+            note_ = make();
             noteSignature_ = signature;
         }
         return note_;
@@ -56,8 +58,10 @@ private:
 
     Made title_, scene_;
     toolui::Text fps_, entities_, errors_, view_, note_;
-    toolui::Text playing_ = toolui::Text::kept("Playing"), paused_ = toolui::Text::kept("Paused"),
-                 reportHint_ = toolui::Text::kept("F9 marks a problem");
+    toolui::Text playing_ = "editor.bar.playing"_k, paused_ = "editor.bar.paused"_k,
+                 reportHint_ = "editor.bar.reportHint"_k;
+    int errorCount_ = -1;
+    std::size_t entityCount_ = static_cast<std::size_t>(-1);
     std::size_t noteSignature_ = 0;
 };
 

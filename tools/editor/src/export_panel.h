@@ -17,8 +17,6 @@
 
 namespace fa::editor {
 
-Json export_panel_strings();  // the texts of the panel (export_strings.cpp)
-
 enum class ExportAct : std::uint8_t {
     None,
     PlatformSettings,  // the General page

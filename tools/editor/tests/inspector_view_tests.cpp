@@ -12,7 +12,7 @@
 #include "fa/toolui/registry.h"
 #include "fa/toolui/theme.h"
 #include "fa/toolui/tree.h"
-#include "frame_strings.h"
+#include "editor_strings.h"
 #include "inspector_view.h"
 
 using namespace fa;
@@ -95,7 +95,7 @@ struct View {
     int width = 360;
 
     View() {
-        REQUIRE(strings.add("en", frame_strings(), "frame_strings.cpp"));
+        fa::editor::add_editor_strings(strings);
         add_builtin_drawers(drawers);
         host.model = &model;
         host.world = &world;

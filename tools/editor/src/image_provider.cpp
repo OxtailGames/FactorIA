@@ -17,6 +17,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 // The thread touches only `shared`.
 struct ImageProvider::Job {
     struct Shared {
@@ -220,13 +222,14 @@ bool ImageProvider::poll(ImageModel& m, bool editable) {
     if (!own->shared->result->ok()) {
         const Error& e = own->shared->result->error();  // (a request that could not be planned fails here too)
         error_ = what + " failed: " + e.message + (e.hint.empty() ? std::string() : "\n" + e.hint);
-        hooks_.notify(what + " failed: " + e.message, 2);
+        hooks_.notify(toolui::Text("editor.image_provider.say.failed"_k, Json{{"what", what}, {"e", e.message}}), 2);
         return true;
     }
     if (!m.is_open() || m.path() != own->doc) {
-        hooks_.notify(what + " for " + own->doc + " arrived, but " +
-                          (m.is_open() ? m.path() : std::string("no image")) +
-                          " is open now: nothing was added. Open " + own->doc + " and ask again.",
+        const Json args{{"what", what}, {"doc", own->doc}, {"open", m.is_open() ? m.path() : std::string()}};
+        hooks_.notify(toolui::Text(m.is_open() ? toolui::TextKey("editor.image.say.arrivedOther"_k)
+                                               : toolui::TextKey("editor.image.say.arrivedNone"_k),
+                                   args),
                       1);
         return true;
     }
@@ -248,7 +251,7 @@ bool ImageProvider::poll(ImageModel& m, bool editable) {
         }
     } catch (const CommandError& e) {
         error_ = std::string(e.what()) + (e.hint.empty() ? std::string() : "\n" + e.hint);
-        hooks_.notify(std::string(e.what()), 2);
+        hooks_.notify(toolui::literal_text(std::string(e.what())), 2);
     }
     return true;
 }

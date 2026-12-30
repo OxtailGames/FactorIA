@@ -27,8 +27,6 @@ namespace fa::editor {
 class Editor;
 struct AnimGraphBones;  // the bone tree of a mask (anim_graph_forms.cpp)
 
-Json anim_graph_strings();  // the texts of the panel (anim_graph_strings.cpp)
-
 class AnimGraphPanel {
 public:
     explicit AnimGraphPanel(Editor& ed);

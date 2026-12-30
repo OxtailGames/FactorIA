@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "fa/core/fs.h"
+#include "fa/core/i18n.h"
 
 namespace fa::editor {
 
@@ -89,6 +90,15 @@ void read_person_settings(const std::filesystem::path& file, InterfaceSettings& 
     };
     whole("logLines", 1000, 2'000'000, settings.logLines, "a whole number from 1000 to 2000000");
     whole("logMemoryMb", 4, 1024, settings.logMemoryMb, "a whole number from 4 to 1024");
+    if (const auto it = json.find("language"); it != json.end()) {
+        const std::string value = it->is_string() ? it->get<std::string>() : std::string();
+        if (value == "system")
+            settings.language.clear();
+        else if (value == "pseudo" || is_language_tag(value))
+            settings.language = value;
+        else
+            wrong_value(warnings, path + " /language", *it, "\"system\" or a language tag such as \"es\"");
+    }
 }
 
 Result<void> write_person_settings(const std::filesystem::path& file, const InterfaceSettings& settings,
@@ -104,6 +114,8 @@ Result<void> write_person_settings(const std::filesystem::path& file, const Inte
     const InterfaceSettings had = before ? *before : InterfaceSettings{};
     if (had.logLines != settings.logLines) json["logLines"] = settings.logLines;
     if (had.logMemoryMb != settings.logMemoryMb) json["logMemoryMb"] = settings.logMemoryMb;
+    if (had.language != settings.language)
+        json["language"] = settings.language.empty() ? std::string("system") : settings.language;
     std::filesystem::create_directories(file.parent_path(), ec);
     return fs::write_text(path, json.dump(2) + "\n");
 }

@@ -35,7 +35,7 @@ void Editor::at_section_TB(AtScript& at) {
     const auto shown = [this](const std::string& name) { return at_visible(name); };
     const auto toasted = [this](const char* text) {
         return std::any_of(toasts_.begin(), toasts_.end(),
-                           [text](const Toast& t) { return t.text.find(text) != std::string::npos; });
+                           [this, text](const Toast& t) { return english(t.text).find(text) != std::string::npos; });
     };
     // In a small window the bar is in a popup behind its button, and so is what is only in the popup: `name` is what is
     // wanted and `opener` the button that shows it, clicked only while `name` is not on screen.
@@ -129,7 +129,9 @@ void Editor::at_section_TB(AtScript& at) {
         at_check(selected().is_null() && !selection_.contains("tb_spawned"),
                  "an entity that did not exist yet is deselected");
         at_check(std::any_of(toasts_.begin(), toasts_.end(),
-                             [](const Toast& t) { return t.text.find("not in this picture") != std::string::npos; }),
+                             [this](const Toast& t) {
+                                 return english(t.text).find("not in this picture") != std::string::npos;
+                             }),
                  "the edit made later is said to be out of this picture");
     });
     snap("editor_timebar_back.png");

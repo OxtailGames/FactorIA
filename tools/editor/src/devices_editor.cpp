@@ -11,6 +11,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr double kLinesEvery = 0.1;  // seconds between two looks at a run's output: 10 a second are enough to read
@@ -89,7 +91,7 @@ void Editor::poll_phone() {
     if (done->wasStart && !done->ok) {
         phoneError_ = done->error;
         phoneHint_ = done->hint;
-        notify("Play on phone: " + done->error, 2);
+        notify(toolui::Text("editor.devices.say.playOnPhone"_k, Json{{"error", done->error}}), 2);
     } else {
         if (done->wasStart) {
             phoneError_.clear();
@@ -104,9 +106,10 @@ void Editor::poll_devices() {
     const bool shown = engine_ && showDevices_ && shell_ && shell_->shown("devices");
     devices_.set_shown(shown);
     if (std::optional<DeployOutcome> done = devices_.take_result()) {
-        notify(done->ok          ? "Running on " + done->device
-               : done->cancelled ? "Run on " + done->device + " cancelled"
-                                 : "Run on " + done->device + " failed: " + done->error,
+        const Json args{{"device", done->device}, {"error", done->error}};
+        notify(done->ok          ? toolui::Text("editor.devices.say.runningOn"_k, args)
+               : done->cancelled ? toolui::Text("editor.devices.say.runCancelled"_k, args)
+                                 : toolui::Text("editor.devices.say.runFailed"_k, args),
                done->ok          ? 0
                : done->cancelled ? 1
                                  : 2);
@@ -114,12 +117,18 @@ void Editor::poll_devices() {
     }
     if (const std::optional<DeviceShot> shot = devices_.take_shot()) {
         if (!shot->error.empty()) {
-            notify("No picture of " + shot->device + ": " + shot->error + (shot->hint.empty() ? "" : " " + shot->hint),
+            notify(toolui::Text("editor.devices.say.noPictureOf"_k,
+                                Json{{"device", shot->device},
+                                     {"error", shot->error},
+                                     {"shot", (shot->hint.empty() ? "" : " " + shot->hint)}}),
                    2);
         } else {
             const std::string why =
                 devices_.show_picture ? devices_.show_picture(shot->path) : open_picture(shot->path);
-            notify(why.empty() ? "Picture of " + shot->device + " saved to " + shot->path : why, why.empty() ? 0 : 1);
+            notify(why.empty() ? toolui::Text("editor.devices.say.pictureSaved"_k,
+                                              Json{{"device", shot->device}, {"path", shot->path}})
+                               : toolui::literal_text(why),
+                   why.empty() ? 0 : 1);
         }
     }
     if (devices_.taking_screenshot()) wake_in(kLinesEvery, "devices");  // the wait for it has a limit
@@ -202,7 +211,7 @@ void Editor::run_devices_act() {
     (void)finish_aside_writes();  // a run or a build packs what was typed
     const std::string arg = devicesPanel_.arg();
     auto shown = [this](const std::string& why) {
-        if (!why.empty()) notify(why, 1);
+        if (!why.empty()) notify(toolui::literal_text(why), 1);
     };
     switch (act) {
         case DevicesAct::None: break;
@@ -230,7 +239,7 @@ void Editor::run_devices_act() {
                 const auto id = d->find("id");
                 devices_.screenshot(id->get<int>(), text_of(*d, "name"), projectDir_);
             } else {
-                notify("That device is not connected any more", 1);
+                notify("editor.devices.say.thatDeviceIsNotConnected"_k, 1);
             }
             break;
         }
@@ -254,7 +263,7 @@ void Editor::run_devices_act() {
                 devicesLast_.reset();
                 devices_.deploy(std::move(o), text_of(*a, "name"));
             } else {
-                notify("That device is not attached any more", 1);
+                notify("editor.devices.say.thatDeviceIsNotAttached"_k, 1);
             }
             break;
         }

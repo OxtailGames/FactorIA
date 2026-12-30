@@ -56,8 +56,8 @@ void Editor::at_section_L4(AtScript& at) {
     click("lm:start");
     step(4, [this, depth0] {
         at_check(lightmap_.job.empty() && lightmap_.state.empty(), "Start on a scene with no 3D mesh starts no job");
-        at_check(lightmap_.error.find("nothing to bake") != std::string::npos,
-                 "...and the panel says why: " + lightmap_.error);
+        at_check(english(lightmap_.error).find("nothing to bake") != std::string::npos,
+                 "...and the panel says why: " + english(lightmap_.error));
         at_check(!lightmap_.hint.empty() && at_visible("lm:error"), "...with a hint, drawn in the panel");
         at_check(undo_depth() == *depth0, "...and changes nothing");
         pendingFocus_ = "Inspector";
@@ -84,7 +84,7 @@ void Editor::at_section_L4(AtScript& at) {
     click("lm:start");
     step(8, [this] {
         at_check(lightmap_.state == "running" && !lightmap_.job.empty(),
-                 "Start begins a job (state: " + lightmap_.state + ", error: " + lightmap_.error + ")");
+                 "Start begins a job (state: " + lightmap_.state + ", error: " + english(lightmap_.error) + ")");
         at_check(at_visible("lm:progress"), "...with a progress bar");
         at_check(!at_enabled("lm:start") && at_enabled("lm:cancel"),
                  "...Start is disabled while it runs and Cancel is enabled");
@@ -99,7 +99,7 @@ void Editor::at_section_L4(AtScript& at) {
     });
     step(4, [this, depth0] {
         at_check(lightmap_.state == "cancelled", "Cancel ends the job as cancelled, not failed (state: " +
-                                                     lightmap_.state + ", error: " + lightmap_.error + ")");
+                                                     lightmap_.state + ", error: " + english(lightmap_.error) + ")");
         at_check(!lightmap_.error.empty() && at_visible("lm:error"), "...and the panel says so");
         at_check(!manifest_exists(), "...and no manifest was written");
         at_check(world().settings().lightmaps.empty() && undo_depth() == *depth0,
@@ -130,7 +130,7 @@ void Editor::at_section_L4(AtScript& at) {
     });
     step(4, [this, depth0] {
         at_check(lightmap_.state == "done",
-                 "the bake finishes (state: " + lightmap_.state + ", error: " + lightmap_.error + ")");
+                 "the bake finishes (state: " + lightmap_.state + ", error: " + english(lightmap_.error) + ")");
         at_check(at_visible("lm:summary"), "...and the panel lists its pages and texels");
         const Json probes =
             lightmap_.result.is_object() ? lightmap_.result.value("probes", Json::object()) : Json::object();
@@ -178,7 +178,7 @@ void Editor::at_section_L4(AtScript& at) {
     });
     step(4, [this, depth0] {
         at_check(lightmap_.state == "done",
-                 "an Auto bake finishes (state: " + lightmap_.state + ", error: " + lightmap_.error + ")");
+                 "an Auto bake finishes (state: " + lightmap_.state + ", error: " + english(lightmap_.error) + ")");
         const Json dev =
             lightmap_.result.is_object() ? lightmap_.result.value("device", Json::object()) : Json::object();
         const std::string used = dev.value("used", std::string());
@@ -215,10 +215,10 @@ void Editor::at_section_L4(AtScript& at) {
             undo();
         } else {
             // No GPU here that traces rays (or a helper that cannot start): the panel shows the engine's own error, with its hint.
-            at_check(lightmap_.state == "failed" && lightmap_.error.find("gpu") != std::string::npos &&
+            at_check(lightmap_.state == "failed" && english(lightmap_.error).find("gpu") != std::string::npos &&
                          !lightmap_.hint.empty() && at_visible("lm:error"),
                      "a GPU bake that cannot run fails with the reason and a hint (state: " + lightmap_.state +
-                         ", error: " + lightmap_.error + ")");
+                         ", error: " + english(lightmap_.error) + ")");
             at_check(!manifest_exists() && world().settings().lightmaps.empty() && undo_depth() == *depth0,
                      "...and changes nothing");
         }

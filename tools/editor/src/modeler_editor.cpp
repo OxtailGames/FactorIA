@@ -22,6 +22,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace stdfs = std::filesystem;
 
 namespace {
@@ -156,7 +158,7 @@ ModelPanelHost Editor::modeler_host() {
         d.list(projBrowser_);
         return d.files;
     };
-    h.notify = [this](const std::string& message, int level) { notify(message, level); };
+    h.notify = [this](const toolui::Text& message, int level) { notify(message, level); };
     h.edited = [this](const ModelerEditOutcome& out) { modeler_edited(out); };
     h.painted = [this](const ModelPaintOutcome& out) { model_paint_outcome(out); };
     h.open = [this](const std::string& rel) { open_model_document(rel); };
@@ -278,7 +280,8 @@ bool Editor::open_model_document(const std::string& rel) {
     if (modelerDock_) modelerDock_->panel->document_changed(modeler_host());
     showModeler_ = true;
     focus_window("Model");
-    if (!ok) notify("Cannot open " + rel + " in the Model panel: " + m.error(), 2);
+    if (!ok)
+        notify(toolui::Text("editor.modeler.say.cannotOpenInTheModel"_k, Json{{"rel", rel}, {"error", m.error()}}), 2);
     return ok;
 }
 
@@ -346,11 +349,14 @@ void Editor::modeler_poll_command() {
         if (same) {
             const ModelerEditOutcome out = m->saved(done->result);
             if (!out.ok)
-                notify(out.error, 2);
+                notify(toolui::literal_text(out.error), 2);
             else if (m->doc_revision() != d.commandRev)
-                notify("The model changed while it was being saved: save again to bake the change.", 1);
+                notify("editor.modeler.say.theModelChangedWhileIt"_k, 1);
         } else if (!done->result.ok) {
-            notify("Save of " + d.commandDoc + " failed: " + done->result.error.value("message", std::string()), 2);
+            notify(toolui::Text("editor.modeler.say.saveOfFailed"_k,
+                                Json{{"commandDoc", d.commandDoc},
+                                     {"value", done->result.error.value("message", std::string())}}),
+                   2);
         }
     }
     if (shell_) shell_->ui().invalidate();
@@ -369,25 +375,25 @@ void Editor::modeler_save() {
     ModelerUi& u = modeler_;
     if (!u.model || !u.model->is_open() || !u.model->valid()) return;
     if (play_ != PlayState::Edit) {
-        notify("Stop the game before baking the model.", 1);
+        notify("editor.modeler.say.stopTheGameBeforeBaking"_k, 1);
         return;
     }
     if (modeler_command_busy()) {
-        notify("The model is still being written or checked: save again when that is done.", 1);
+        notify("editor.modeler.say.theModelIsStillBeing"_k, 1);
         return;
     }
     u.model->set_overwrite_on_save(u.overwriteBaked);
     if (const std::optional<Json> args = u.model->save_args())
         modeler_run_command("model.bake", *args);
     else
-        notify(u.model->status(), 2);
+        notify(toolui::literal_text(u.model->status()), 2);
 }
 
 // --------------------------------------------------------------------------------------------------------------- undo --
 void Editor::modeler_edited(const ModelerEditOutcome& out) {
     ModelerUi& u = modeler_;
     if (!out.ok) {
-        notify(out.error, 1);
+        notify(toolui::literal_text(out.error), 1);
         return;
     }
     if (out.step <= 0 || !u.model) return;
@@ -412,13 +418,15 @@ void Editor::modeler_apply_undo(const Json& entry, bool forward) {
     ModelerUi& u = modeler_;
     const int id = entry["$modeler"].value("step", 0);
     if (!u.model || !u.model->step(id)) {
-        notify("That model edit is no longer remembered.", 1);
+        notify("editor.modeler.say.thatModelEditIsNo"_k, 1);
         return;
     }
     const std::string doc = u.model->step_document(id);
     if (!doc.empty() && doc != u.model->path()) open_model_document(doc);
     if (!u.model->apply_step(id, forward)) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the model edit: " + u.model->status(), 2);
+        notify(toolui::Text("editor.modeler.say.couldNotTheModelEdit"_k,
+                            Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", u.model->status()}}),
+               2);
         return;
     }
     // The node picked may not exist any more.
@@ -496,7 +504,7 @@ void Editor::modeler_poll_tree() {
     const std::string openNow = u.model && u.model->is_open() ? u.model->path() : std::string();
     if (!showModeler_ || openNow != u.treeOpenAtStart) {
         u.treeMessage = "Made " + doc + ": open it from the Model panel's list.";
-        notify(u.treeMessage, 0);
+        notify(toolui::literal_text(u.treeMessage), 0);
         return;
     }
     if (!open_model_document(doc)) {

@@ -63,7 +63,7 @@ void Editor::declare_help_panel() {
     } else {
         HelpDocsHost host;
         host.openWeb = [this](const std::string& url) {
-            if (const std::string error = open_url(url); !error.empty()) notify(error, 2);
+            if (const std::string error = open_url(url); !error.empty()) notify(toolui::literal_text(error), 2);
         };
         host.mark = [this](const std::string& name, const std::string& node) { helpNodes_.push_back({name, node}); };
         help_docs().declare(ui, host);

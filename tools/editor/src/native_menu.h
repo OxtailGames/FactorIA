@@ -14,8 +14,24 @@
 
 namespace fa::editor {
 
+// The words of the items the system menu bar has of its own, in the language in use. The defaults are the English ones.
+struct NativeAppWords {
+    std::string about = "About FactorIA";
+    std::string settings = "Settings...";
+    std::string services = "Services";
+    std::string hide = "Hide FactorIA";
+    std::string hideOthers = "Hide Others";
+    std::string showAll = "Show All";
+    std::string quit = "Quit FactorIA";
+    std::string window = "Window";
+    std::string minimize = "Minimize";
+    std::string zoom = "Zoom";
+    std::string bringAllToFront = "Bring All to Front";
+};
+
 // What the app menu ("FactorIA": About, Settings..., Services, Hide..., Quit) needs from the editor.
 struct NativeAppMenuSpec {
+    NativeAppWords words;
     std::string appName = "FactorIA";
     std::string version;                 // About: FA_ENGINE_VERSION
     std::string build;                   // About: the build fingerprint

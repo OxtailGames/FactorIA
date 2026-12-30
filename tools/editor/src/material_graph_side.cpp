@@ -585,7 +585,7 @@ void MaterialGraphPanel::open_entry(bool texture) {
     entry_.texture = texture;
     entry_.focus = true;
     renaming_ = Renaming{};
-    message_.clear();
+    message_ = {};
 }
 
 void MaterialGraphPanel::entry_actions(Ui& ui, const MaterialGraphHost& host, bool texture, const std::string& name) {
@@ -594,7 +594,7 @@ void MaterialGraphPanel::entry_actions(Ui& ui, const MaterialGraphHost& host, bo
     if (press(ui, "rename", "editor.graph.rename"_k)) {
         renaming_ = Renaming{true, texture, true, name, name};
         entry_ = Entry{};
-        message_.clear();
+        message_ = {};
         ui.invalidate();
     }
     track(what + "delete:" + name, ui.child_id("delete"));
@@ -625,7 +625,7 @@ void MaterialGraphPanel::entry_done(const MaterialGraphHost& host, const GraphEd
 void MaterialGraphPanel::entry_message(Ui& ui, bool texture) {
     if (message_.empty() || messageTexture_ != texture) return;
     track("gr:entry:message", ui.child_id("message"));
-    line(ui, "message", data(message_), false);
+    line(ui, "message", message_, false);
 }
 
 void MaterialGraphPanel::rename_row(Ui& ui, const MaterialGraphHost& host) {
@@ -781,7 +781,7 @@ void MaterialGraphPanel::entry_form(Ui& ui, const MaterialGraphHost& host) {
     ui.close();
     if (!entry_.error.empty()) {
         track("gr:entry:error", ui.child_id("error"));
-        line(ui, "error", data(entry_.error), false);
+        line(ui, "error", entry_.error, false);
     }
     ui.close();
 

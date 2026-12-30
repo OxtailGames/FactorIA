@@ -80,7 +80,7 @@ struct AiPanelState {
     std::vector<AiPanelLock> locks;
     std::size_t moreLocks = 0;
     bool stuck = false;
-    std::string_view playNotice;  // after Stop: the play session had something to look at
+    const toolui::Text* playNotice = nullptr;  // after Stop: the play session had something to look at
     // The reviews.
     bool reviewBusy = false;         // no review can start now
     std::string_view reviewRunning;  // "art" or "game" while one runs

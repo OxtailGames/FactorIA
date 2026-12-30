@@ -72,7 +72,7 @@ void Editor::run_export_act() {
     (void)finish_aside_writes();  // an export packs what was typed
     const std::string arg = exportPanel_.arg();
     auto shown = [this](const std::string& why) {
-        if (!why.empty()) notify(why, 1);
+        if (!why.empty()) notify(toolui::literal_text(why), 1);
     };
     switch (act) {
         case ExportAct::None: break;

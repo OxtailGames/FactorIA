@@ -542,7 +542,8 @@ void Editor::at_section_F(AtScript& at) {
     click("textmenu:Copy");
     step(2, [this] {
         const char* clip = clipboard_get_text();
-        at_check(clip && std::string(clip) == "Assistant\n\nCopy this reply.",  // a conversation copy names who spoke
+        at_check(clip && std::string(clip) == menu_words().resolve("editor.ai.block.assistant"_k) +
+                                                  "\n\nCopy this reply.",  // a copy names who spoke
                  "an assistant message can be selected and copied (right-click > Select all, Copy)");
         chat_.current().items.pop_back();
     });
@@ -636,7 +637,7 @@ void Editor::at_section_G(AtScript& at) {
     click("project:delete-confirm");
     step(2, [this] {
         at_check(!stdfs::exists(atDeleteProject_), "confirming deletes the project folder");
-        at_check(dlgError_.empty(), "no error deleting the project (" + dlgError_ + ")");
+        at_check(dlgError_.empty(), "no error deleting the project (" + english(dlgError_) + ")");
         showProjectDialog_ = false;
         dlgScanned_ = false;
     });
@@ -963,7 +964,7 @@ void Editor::at_section_J(AtScript& at) {
             if (platform == export_targets()[i].platform)
                 for (const SetupAction& a :
                      setup_actions_for_row(platform, export_.found.rows[i], setupStatus_.status()))
-                    out.push_back(a.label);
+                    out.push_back(english(a.label));
         return out;
     };
 

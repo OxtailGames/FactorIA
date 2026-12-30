@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "fa/toolui/text.h"
 
 #include "fa/core/command.h"
 #include "fa/core/json.h"
@@ -52,8 +53,8 @@ enum class LevelToolMode {
     Hollow    // make the selected brush a room (Enter)
 };
 inline constexpr int kLevelToolModeCount = 11;
-const char* level_tool_mode_name(LevelToolMode mode);  // "Off", "Select", "Draw box", ...
-const char* level_tool_mode_hint(LevelToolMode mode);  // one sentence: what the mouse and the keys do in it
+toolui::Text level_tool_mode_name(LevelToolMode mode);  // "Off", "Select", "Draw box", ...
+toolui::Text level_tool_mode_hint(LevelToolMode mode);  // one sentence: what the mouse and the keys do in it
 // The mode the number key 1 to 9 (0 = key 10) picks: 1 Select, 2 Draw box, 3 Draw polygon, 4 Face, 5 Edge, 6 Vertex, 7 Move, 8 Rotate,
 // 9 Clip, 10 Hollow; Off for any other number.
 LevelToolMode level_tool_mode_for_key(int number);
@@ -240,6 +241,6 @@ std::optional<Json> level_undo_entry(const Json& commandResult);
 Json level_undo_args(const Json& entry);            // the restore's arguments, or null
 std::string level_undo_command(const Json& entry);  // "level.restore", or "" for an entry that is not one
 // The note for an edit that cannot be undone ("restoreSkipped" in the result), or "".
-std::string level_no_undo_note(const Json& commandResult);
+toolui::Text level_no_undo_note(const Json& commandResult);
 
 }  // namespace fa::editor

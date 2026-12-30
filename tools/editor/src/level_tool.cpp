@@ -26,6 +26,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr float kDegrees = 57.29577951f;
@@ -148,7 +150,7 @@ void Editor::level_tool_keys() {
         (sceneInput_.pressed(toolui::UiKey::W) || sceneInput_.pressed(toolui::UiKey::E) ||
          sceneInput_.pressed(toolui::UiKey::R) || sceneInput_.pressed(toolui::UiKey::Q))) {
         u.toolMode = LevelToolMode::Off;
-        u.toolStatus.clear();
+        u.toolStatus = {};
         return;
     }
     if (voxel_tool_available()) return;
@@ -158,7 +160,7 @@ void Editor::level_tool_keys() {
     for (int i = 0; i < 10; ++i)
         if (sceneInput_.pressed(numberKeys[i])) {
             u.toolMode = level_tool_mode_for_key(i + 1);
-            u.toolStatus.clear();
+            u.toolStatus = {};
         }
 }
 
@@ -205,14 +207,15 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
     LevelGesture& g = u.gesture;
     const float grid = grid_of(u, doc);
     const LevelToolMode mode = g.active ? g.mode : u.toolMode;
-    u.toolStatus.clear();
+    u.toolStatus = {};
     if (g.active && g.holdsButton) return false;  // a drag is under way
 
     // ---- the stages that wait for a click
     if (g.active) {
         if (mode == LevelToolMode::Box) {  // stage 2: the click commits the height
             if (!g.brush) {
-                u.toolStatus = g.error.empty() ? "Move the mouse up or down to set the height, then click." : g.error;
+                u.toolStatus = g.error.empty() ? toolui::Text("editor.level_tool.say.moveTheMouseUpOrDown"_k)
+                                               : toolui::literal_text(g.error);
                 return false;
             }
             LevelBrush b = *g.brush;
@@ -223,8 +226,8 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
         if (mode == LevelToolMode::Polygon) {
             if (g.stage == 2) {
                 if (!g.brush) {
-                    u.toolStatus =
-                        g.error.empty() ? "Move the mouse up or down to set the height, then click." : g.error;
+                    u.toolStatus = g.error.empty() ? toolui::Text("editor.level_tool.say.moveTheMouseUpOrDown"_k)
+                                                   : toolui::literal_text(g.error);
                     return false;
                 }
                 LevelBrush b = *g.brush;
@@ -234,17 +237,17 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
             }
             const auto hit = level_ray_plane(o, d, g.plane);
             if (!hit) {
-                u.toolStatus = "The mouse does not point at the plane the outline is drawn on.";
+                u.toolStatus = toolui::Text("editor.level_tool.say.theMouseDoesNotPointAt"_k);
                 return false;
             }
             const Vec2 c = snap2(level_plane_coords(g.plane, *hit), grid);
             if (!g.points.empty() && distance(g.points.back(), c) < 1.0e-4f) {
-                u.toolStatus = "That corner is where the last one is: click somewhere else.";
+                u.toolStatus = toolui::Text("editor.level_tool.say.thatCornerIsWhereTheLast"_k);
                 return false;
             }
             if (int(g.points.size()) >= kLevelMaxPolygonPoints) {
-                u.toolStatus = "A polygon has at most " + std::to_string(kLevelMaxPolygonPoints) +
-                               " corners: press Enter to close it.";
+                u.toolStatus = toolui::Text("editor.level_tool.say.aPolygonHasAtMostCorners"_k,
+                                            Json{{"kLevelMaxPolygonPoints", kLevelMaxPolygonPoints}});
                 return false;
             }
             g.points.push_back(c);
@@ -253,7 +256,7 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
         if (mode == LevelToolMode::Clip) {
             const auto p = surface_or_ground(*g.start, o, d, grid);
             if (!p) {
-                u.toolStatus = "The mouse points at nothing: aim at a brush or at the ground.";
+                u.toolStatus = toolui::Text("editor.level_tool.say.theMousePointsAtNothingAim"_k);
                 return false;
             }
             if (g.stage == 2) {  // a click after the plane: start over from this point
@@ -264,7 +267,7 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
                 return true;
             }
             if (distance(*p, g.p0) < 1.0e-3f) {
-                u.toolStatus = "The second point is where the first one is: click somewhere else.";
+                u.toolStatus = toolui::Text("editor.level_tool.say.theSecondPointIsWhereThe"_k);
                 return false;
             }
             g.p1 = *p;
@@ -303,18 +306,18 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
             if (const auto pick = level_tool_pick(o, d, mode)) {
                 auto fp = level_face_plane(*pick, grid);
                 if (!fp.ok()) {
-                    u.toolStatus = fp.error().to_string();
+                    u.toolStatus = toolui::literal_text(fp.error().to_string());
                     return false;
                 }
                 plane = fp.value();
             }
             if (polygon && plane.vertical) {
-                u.toolStatus = "A polygon is drawn on a horizontal plane: click the ground or a floor.";
+                u.toolStatus = toolui::Text("editor.level_tool.say.aPolygonIsDrawnOnA"_k);
                 return false;
             }
             const auto hit = level_ray_plane(o, d, plane);
             if (!hit) {
-                u.toolStatus = "The mouse points at no plane to draw on: aim at the ground or at a face.";
+                u.toolStatus = toolui::Text("editor.level_tool.say.theMousePointsAtNoPlane"_k);
                 return false;
             }
             const Vec2 c = snap2(level_plane_coords(plane, *hit), grid);
@@ -339,12 +342,12 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
             else if (pick)
                 target = pick->brush;
             if (!target) {
-                u.toolStatus = "Select the brush to cut (or click it) and then click the first point of the plane.";
+                u.toolStatus = toolui::Text("editor.level_tool.say.selectTheBrushToCutOr"_k);
                 return false;
             }
             const auto p = surface_or_ground(doc, o, d, grid);
             if (!p) {
-                u.toolStatus = "The mouse points at nothing: aim at a brush or at the ground.";
+                u.toolStatus = toolui::Text("editor.level_tool.say.theMousePointsAtNothingAim"_k);
                 return false;
             }
             if (sel.size() != 1) {
@@ -368,14 +371,11 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
                 const bool onBrush = (mode == LevelToolMode::Edge || mode == LevelToolMode::Vertex) &&
                                      level_tool_pick(o, d, LevelToolMode::Face).has_value();
                 if (onBrush && mode == LevelToolMode::Edge)
-                    u.toolStatus =
-                        "Aim at an edge of a box, wedge or polygon brush: the edge lights up when it can be dragged.";
+                    u.toolStatus = toolui::Text("editor.level_tool.say.aimAtAnEdgeOfA"_k);
                 else if (onBrush)
-                    u.toolStatus = "Aim at a corner of a box, wedge or polygon brush: the corner lights up when it can "
-                                   "be dragged.";
+                    u.toolStatus = toolui::Text("editor.level_tool.say.aimAtACornerOfA"_k);
                 else
-                    u.toolStatus =
-                        "The mouse points at no brush (a locked brush, or one in a hidden group, is not picked).";
+                    u.toolStatus = toolui::Text("editor.level_tool.say.theMousePointsAtNoBrush"_k);
                 return false;
             }
             if (!is_selected(u, pick->brushId)) {
@@ -400,7 +400,7 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
                 n.axis = u.modAxis >= 0 ? u.modAxis : 1;
                 const auto a = rotation_angle(o, d, n.pivot, n.axis);
                 if (!a) {
-                    u.toolStatus = "The mouse points at no place round the pivot: turn the view.";
+                    u.toolStatus = toolui::Text("editor.level_tool.say.theMousePointsAtNoPlace"_k);
                     n = LevelGesture{};
                     return false;
                 }
@@ -547,7 +547,7 @@ bool Editor::level_tool_commit(const LevelDoc& before, const LevelDoc& after, co
     LevelUi& u = level_;
     if (before == after) return false;
     if (path != u.openPath) {
-        u.toolStatus = "The open level document changed while you were editing: the edit was not written.";
+        u.toolStatus = toolui::Text("editor.level_tool.say.theOpenLevelDocumentChangedWhile"_k);
         notify(u.toolStatus, 1);
         return false;
     }
@@ -564,7 +564,8 @@ bool Editor::level_tool_release() {
     if (g.mode == LevelToolMode::Box && g.stage == 1) {  // the rectangle is set: the height comes next
         if (auto probe = level_box_from_rect(g.plane, g.a.x, g.a.y, g.b.x, g.b.y, 1.0f, LevelBrushMode::Add, 0.0f);
             !probe.ok()) {
-            u.toolStatus = "Drag a rectangle with sides of at least the minimum size: " + probe.error().to_string();
+            u.toolStatus = toolui::Text("editor.level_tool.say.dragARectangleWithSidesOf"_k,
+                                        Json{{"error", probe.error().to_string()}});
             g = LevelGesture{};
             return false;
         }
@@ -579,7 +580,8 @@ bool Editor::level_tool_release() {
     const std::string path = g.path, error = g.error;
     g = LevelGesture{};
     if (!preview) {
-        u.toolStatus = error;  // the model's teaching error, or nothing when the mouse never moved
+        u.toolStatus =
+            toolui::literal_text(error);  // the model's teaching error, or nothing when the mouse never moved
         return false;
     }
     return level_tool_commit(*start, *preview, path);
@@ -593,12 +595,12 @@ bool Editor::level_tool_confirm() {
     const std::shared_ptr<const LevelDoc> held = u.doc;
     if (g.active && g.mode == LevelToolMode::Polygon && g.stage == 1) {
         if (g.points.size() < 3) {
-            u.toolStatus = "A polygon needs at least three corners: click the rest of them.";
+            u.toolStatus = toolui::Text("editor.level_tool.say.aPolygonNeedsAtLeastThree"_k);
             return false;
         }
         auto probe = level_polygon_from_points(g.plane, g.points, 1.0f, LevelBrushMode::Add, 0.0f);
         if (!probe.ok()) {
-            u.toolStatus = probe.error().to_string();  // Backspace takes the last corner back
+            u.toolStatus = toolui::literal_text(probe.error().to_string());  // Backspace takes the last corner back
             return false;
         }
         g.stage = 2;
@@ -608,12 +610,13 @@ bool Editor::level_tool_confirm() {
     }
     if (g.active && g.mode == LevelToolMode::Clip && g.stage == 2) {
         if (!g.preview) {
-            u.toolStatus = g.error.empty() ? "The plane cuts nothing: click two other points." : g.error;
+            u.toolStatus = g.error.empty() ? toolui::Text("editor.level_tool.say.thePlaneCutsNothingClickTwo"_k)
+                                           : toolui::literal_text(g.error);
             return false;
         }
         auto plane = level_clip_plane_from_points(g.p0, g.p1, g.viewDir);
         if (!plane.ok()) {
-            u.toolStatus = plane.error().to_string();
+            u.toolStatus = toolui::literal_text(plane.error().to_string());
             return false;
         }
         static const char* const keeps[] = {"below", "above", "both"};
@@ -632,14 +635,14 @@ bool Editor::level_tool_confirm() {
     if (!g.active && u.toolMode == LevelToolMode::Hollow) {
         const std::vector<std::size_t> sel = selected_indices(u, *held);
         if (sel.size() != 1) {
-            u.toolStatus = "Hollow needs exactly one selected brush: click a box or a cylinder.";
+            u.toolStatus = toolui::Text("editor.level_tool.say.hollowNeedsExactlyOneSelectedBrush"_k);
             return false;
         }
         std::vector<std::string> open;
         if (u.hollowOpenTop) open.push_back("+y");
         auto room = level_hollow_request(*held, sel.front(), u.hollowThickness, open);
         if (!room.ok()) {
-            u.toolStatus = room.error().to_string();
+            u.toolStatus = toolui::literal_text(room.error().to_string());
             return false;
         }
         Json args = Json::object(
@@ -919,10 +922,10 @@ void Editor::level_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 si
                 outline(level_bounds_outline(after.brushes[i]), col, 1.0f);
         }
     };
-    std::string error = u.toolStatus;
+    toolui::Text error = u.toolStatus;
     if (g.active && g.start) {
         if (g.preview) preview_doc(*g.start, *g.preview, cPreview);
-        if (!g.error.empty()) error = g.error;
+        if (!g.error.empty()) error = toolui::literal_text(g.error);
         switch (g.mode) {
             case LevelToolMode::Box: {
                 const Vec3 c[4] = {level_plane_point(g.plane, g.a.x, g.a.y), level_plane_point(g.plane, g.b.x, g.a.y),
@@ -966,7 +969,7 @@ void Editor::level_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 si
             if (u.hollowOpenTop) open.push_back("+y");
             auto room = level_hollow_request(doc, sel.front(), u.hollowThickness, open);
             u.hollowPreview = room.ok() ? std::make_shared<const LevelDoc>(std::move(room.value())) : nullptr;
-            u.hollowError = room.ok() ? std::string() : room.error().to_string();
+            u.hollowError = room.ok() ? toolui::Text() : toolui::literal_text(room.error().to_string());
         }
         if (error.empty()) error = u.hollowError;  // shown every frame, not only when the key changes
         if (u.hollowPreview) preview_doc(doc, *u.hollowPreview, cPreview);
@@ -974,21 +977,34 @@ void Editor::level_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 si
 
     // ---- the words: the mode and what it does, and the teaching error of the last refused edit
     if (u.toolMode != LevelToolMode::Off) {
-        char head[640];
-        std::snprintf(head, sizeof head, "Level tool - %s (grid %s): %s", level_tool_mode_name(u.toolMode),
-                      grid_of(u, doc) > 0.0f ? "snap" : "free", level_tool_mode_hint(u.toolMode));
+        // Made again only when the mode, the grid or the language changed: a drag draws this every frame.
+        const bool snap = grid_of(u, doc) > 0.0f;
+        const std::uint64_t language = menu_words().generation();
+        const std::uint64_t headKey = language * 64 + static_cast<std::uint64_t>(u.toolMode) * 2 + (snap ? 1 : 0);
+        if (headKey != u.headKey) {
+            u.headKey = headKey;
+            const Json args{{"mode", level_tool_mode_name(u.toolMode)}, {"hint", level_tool_mode_hint(u.toolMode)}};
+            u.head = menu_words().resolve(snap ? toolui::Text("editor.level_tool.say.headSnap"_k, args)
+                                               : toolui::Text("editor.level_tool.say.headFree"_k, args));
+        }
+        if (u.saidLanguage != language || !(u.saidError == error)) {
+            u.saidLanguage = language;
+            u.saidError = error;
+            u.said = error.empty() ? std::string() : menu_words().resolve(error);
+        }
+        const std::string& head = u.head;
         const float wrap = std::max(120.0f, size.x - 16.0f);
         const Vec2 at(imgMin.x + 8.0f, imgMin.y + 8.0f);
-        const Vec2 hs = dl.text_size(head, wrap);
+        const Vec2 hs = dl.text_size(head.c_str(), wrap);
         dl.rect_filled(Vec2(at.x - 4, at.y - 3), Vec2(at.x + hs.x + 4, at.y + hs.y + 3), Color::rgba8(0, 0, 0, 140),
                        3.0f);
-        dl.text(at, Color::rgba8(255, 235, 170, 255), head, wrap);
-        if (!error.empty()) {
+        dl.text(at, Color::rgba8(255, 235, 170, 255), head.c_str(), wrap);
+        if (!u.said.empty()) {
             const Vec2 at2(at.x, at.y + hs.y + 8.0f);
-            const Vec2 es = dl.text_size(error, wrap);
+            const Vec2 es = dl.text_size(u.said.c_str(), wrap);
             dl.rect_filled(Vec2(at2.x - 4, at2.y - 3), Vec2(at2.x + es.x + 4, at2.y + es.y + 3),
                            Color::rgba8(0, 0, 0, 160), 3.0f);
-            dl.text(at2, Color::rgba8(255, 140, 120, 255), error, wrap);
+            dl.text(at2, Color::rgba8(255, 140, 120, 255), u.said.c_str(), wrap);
         }
     }
 }

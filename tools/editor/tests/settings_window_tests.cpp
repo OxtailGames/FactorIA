@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "editor_rig.h"
 #include "fa/ai/memory.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
@@ -720,7 +721,7 @@ TEST_CASE("settings window: every change of a Tidy preview is listed before Appl
     w.memoryModel->wait_tidy();
     REQUIRE(w.memoryModel->poll_tidy());
     REQUIRE(w.memoryModel->tidy_report());
-    const std::vector<std::string> lines = fa::editor::memory_tidy_lines(w.memoryModel->tidy_report()->result);
+    const std::vector<toolui::Text> lines = fa::editor::memory_tidy_lines(w.memoryModel->tidy_report()->result);
     CAPTURE(lines.size());
     REQUIRE(lines.size() > 40);
     w.window.show("memory");
@@ -728,8 +729,8 @@ TEST_CASE("settings window: every change of a Tidy preview is listed before Appl
     REQUIRE(w.node("mem:tidy:lines"));
     CHECK(w.node("mem:tidy:apply"));
     REQUIRE(w.memory.tidyLines.count() == lines.size());
-    CHECK(w.memory.tidyLines.text(lines.size() - 1) == lines.back());
-    CHECK(w.memory.tidyLines.tip(lines.size() - 1) == lines.back());
+    CHECK(w.memory.tidyLines.text(lines.size() - 1) == fa::editor::testing::en(lines.back()));
+    CHECK(w.memory.tidyLines.tip(lines.size() - 1) == fa::editor::testing::en(lines.back()));
 }
 
 TEST_CASE("settings window: what of a tool server could be a key") {

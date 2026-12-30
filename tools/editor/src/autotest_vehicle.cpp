@@ -133,7 +133,7 @@ void Editor::at_section_VH(AtScript& at) {
         at_check(m->dragged > m->finalDrive, "the drag changes the running car");
         at_check(vehiclePanel_.edits.begin()->second.count() == 1, "one value is kept for after Stop");
         stop();
-        at_check(!toasts_.empty() && toasts_.back().text.find("'vh_car'") != std::string::npos,
+        at_check(!toasts_.empty() && english(toasts_.back().text).find("'vh_car'") != std::string::npos,
                  "Stop says that the value of the car still waits");
     });
     wait_until([this] { return play_ == PlayState::Edit && at_visible("veh:apply"); }, "the Apply button after Stop");

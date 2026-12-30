@@ -72,7 +72,7 @@ bool Editor::ai_assets_pending() {
 
 bool Editor::save_ai_limits(bool over) {
     if (pressed_by_agent()) {
-        notify("Only you can save the spending limits.", 2);
+        notify("editor.settings_assets.say.onlyYouCanSaveThe"_k, 2);
         return false;
     }
     AiSettingsDraft& d = aiSettings_;
@@ -131,7 +131,7 @@ void Editor::reset_ai_assets_tab() {
     d.sources = now.assetSources;
     d.base = now;
     d.saveError.clear();
-    notify("The asset settings of this project are back to your defaults.");
+    notify("editor.settings_assets.say.theAssetSettingsOfThis"_k);
 }
 
 void Editor::settings_assets_page(SettingsForm& form, bool footer) {

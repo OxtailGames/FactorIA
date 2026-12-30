@@ -1,0 +1,13 @@
+{
+  "editor": {
+    "spline": {
+      "say": {
+        "aSplineKeepsAtLeast": "A spline keeps at least two points: delete the entity to remove the whole spline.",
+        "couldNotChange": "Could not change the spline: {error}",
+        "couldNotChangeFailed": "Could not change the spline: the command failed",
+        "theClickDoesNotReach": "The click does not reach the plane the new point lies in: look at the spline from another angle.",
+        "theSplineHasTheMost": "The spline has the most points it can have (1024)."
+      }
+    }
+  }
+}

@@ -199,8 +199,8 @@ void Editor::at_section_X2(AtScript& at) {
     wait_for([this] { return !examples_.creating() && !dlgExampleError_.empty(); },
              "the create with a bad zip to fail");
     step(3, [this, w, has] {
-        at_check(has(dlgExampleError_, "SHA-256") && has(dlgExampleError_, "alpha"),
-                 "a zip with another hash is an error that names the example (" + dlgExampleError_ + ")");
+        at_check(has(english(dlgExampleError_), "SHA-256") && has(english(dlgExampleError_), "alpha"),
+                 "a zip with another hash is an error that names the example (" + english(dlgExampleError_) + ")");
         at_check(at_visible("examples:create-error") && at_enabled("examples:create"),
                  "...shown in the tab, Create stays available");
         std::error_code ec;
@@ -236,8 +236,8 @@ void Editor::at_section_X2(AtScript& at) {
     wait_for([this] { return !examples_.creating() && !dlgExampleError_.empty(); }, "the cancelled create to end");
     step(3, [this, w, has] {
         std::error_code ec;
-        at_check(has(dlgExampleError_, "Cancelled") && !stdfs::exists(w->target, ec),
-                 "Cancel stops the create and no project is made (" + dlgExampleError_ + ")");
+        at_check(has(english(dlgExampleError_), "Cancelled") && !stdfs::exists(w->target, ec),
+                 "Cancel stops the create and no project is made (" + english(dlgExampleError_) + ")");
         w->hold = 0;
     });
 

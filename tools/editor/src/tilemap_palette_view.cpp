@@ -515,12 +515,16 @@ void TilemapPaletteView::declare_under(toolui::Ui& ui, const TilemapHost& host, 
     if (under < 0) {
         panel_note(ui, "hover", "editor.tilemap.paletteHint"_k, false, false);
     } else {
-        std::string what = std::format("under the mouse: tile {} (column {}, row {})", under, under % cut.columns,
-                                       under / cut.columns);
+        // One whole clause a fact.
+        const auto say = [&ui](const toolui::Text& text) { return std::string(ui.strings().resolve(text)); };
+        std::string what = say({"editor.tilemap.say.underMouse"_k,
+                                Json{{"tile", under}, {"column", under % cut.columns}, {"row", under / cut.columns}}});
         if (animation)
-            what += std::format(", animated: {} frame(s), {:g} ms", animation->frames.size(), animation->totalMs);
-        if (marks.shapes.count(under) != 0) what += ", has collision shapes (Tilemap.tileShapes)";
-        if (marks.solid.count(under) != 0) what += ", solid: the whole cell collides (Tilemap.solidTiles)";
+            what += "  -  " +
+                    say({"editor.tilemap.say.animated"_k,
+                         Json{{"count", animation->frames.size()}, {"ms", std::format("{:g}", animation->totalMs)}}});
+        if (marks.shapes.count(under) != 0) what += "  -  " + say("editor.tilemap.say.hasShapes"_k);
+        if (marks.solid.count(under) != 0) what += "  -  " + say("editor.tilemap.say.solid"_k);
         toolui::LabelProps line;
         line.text = literal_text(what);
         line.tooltip = literal_text(what);

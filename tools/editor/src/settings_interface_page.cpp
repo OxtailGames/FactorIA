@@ -12,6 +12,19 @@ using namespace toolui;
 
 void declare_interface_page(SettingsForm& form, InterfacePage& page) {
     InterfaceSettings& s = page.settings;
+    if (page.chooseLanguage) {
+        std::vector<DropOption> options;
+        options.reserve(page.languages.size() + 2);
+        options.push_back({.key = "system",
+                           .name = Text("editor.settings.languageSystem"_k, Json{{"language", page.systemLanguage}})});
+        for (const auto& [code, name] : page.languages) options.push_back({.key = code, .name = literal_text(name)});
+        if (page.pseudo) options.push_back({.key = "pseudo", .name = "editor.settings.languagePseudo"_k});
+        std::string value = s.language.empty() ? std::string("system") : s.language;
+        if (form.choice("interface.language", "set:user:language", options, value)) {
+            s.language = value == "system" ? std::string() : value;
+            page.changed = true;
+        }
+    }
     {
         const DropOption options[] = {
             {.key = "system", .name = "editor.settings.themeSystem"_k},

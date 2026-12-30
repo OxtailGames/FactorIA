@@ -1,0 +1,18 @@
+{
+  "editor": {
+    "settings_roles": {
+      "say": {
+        "aiRolesSavedForThis": "AI roles saved for this project. The next message uses them.",
+        "onlyYouCanSaveThe": "Only you can save the AI roles.",
+        "savedButAiJsonNo": "Saved, but ai.json no longer loads: {error}",
+        "theRolesOfThisProject": "The roles of this project are back to your defaults.",
+        "theRolesWereNotSaved": "The roles were not saved, ai.json could not be read: {problem}",
+        "theRolesWereNotSaved2": "The roles were not saved: accept or ignore the project's AI settings file first.",
+        "theRolesWereNotSaved3": "The roles were not saved: another program changed the same ones. The Roles page offers Save anyway.",
+        "theRolesWereNotSaved4": "The roles were not saved: this project's AI settings file changed outside. The Roles page offers Save anyway.",
+        "thisProjectSAiSettings": "This project's AI settings file cannot be used yet: fix or delete it first.",
+        "yourDefaultsWereSavedIn": "Your defaults were saved in {path}, but this project's AI settings file was not updated: {error}"
+      }
+    }
+  }
+}

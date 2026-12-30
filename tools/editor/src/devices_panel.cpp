@@ -1,5 +1,7 @@
 #include "devices_panel.h"
 
+#include "editor_strings.h"
+
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -411,8 +413,12 @@ void DevicesPanel::declare_phone(toolui::Ui& ui, const DevicesViewState& view) {
     }
     const toolui::SectionResult help = toolui::section(ui, "help", {.name = "editor.devicesPanel.help"_k}, [&] {
         std::size_t n = 0;
-        for (const std::string& line : phone_help_lines())
-            plain(ui, "help" + std::to_string(n++), literal_text("- " + line));
+        for (const std::string& line : phone_help_lines()) {
+            // Tooling's own lines, which the command line prints in English too.
+            const std::string id = std::to_string(n++);
+            const toolui::Text about = described(ui.strings(), "phoneHelp", id, line);
+            plain(ui, "help" + id, literal_text("- " + ui.strings().resolve(about)));
+        }
     });
     mark("dev:phone:help", id_of(ui, help.node));
     ui.close();

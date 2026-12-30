@@ -1,0 +1,10 @@
+{
+  "editor": {
+    "settings_memory": {
+      "say": {
+        "model": "Model: {modelNote}",
+        "openAProjectFirstThe": "Open a project first: the memory belongs to a project."
+      }
+    }
+  }
+}

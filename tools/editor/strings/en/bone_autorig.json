@@ -1,0 +1,9 @@
+{
+  "editor": {
+    "bone_autorig": {
+      "say": {
+        "couldNotTheRig": "Could not {forward} the rig: {error}"
+      }
+    }
+  }
+}

@@ -157,7 +157,11 @@ bool AnimGraphPanel::open(const std::string& graph, const std::string& entity, c
     checkAt_ = ed_.time_ + 0.2;
     ed_.shell_->ui().invalidate();
     refresh_context();
-    if (!ok) ed_.notify("Cannot open " + (graph.empty() ? "the Animator's graph" : graph) + ": " + model_->error(), 2);
+    if (!ok)
+        ed_.notify(toolui::Text(graph.empty() ? toolui::TextKey("editor.animGraph.say.cannotOpenAnimators"_k)
+                                              : toolui::TextKey("editor.animGraph.say.cannotOpen"_k),
+                                Json{{"graph", graph}, {"error", model_->error()}}),
+                   2);
     ed_.wake_in(0.0, "graph opened");
     return ok;
 }
@@ -180,7 +184,7 @@ bool AnimGraphPanel::commit(const AnimGraphEdit& edit) {
     mark_scene(edit.undo);  // (a refused edit has one only when what it wrote could not be taken back)
     if (!edit.ok) {
         status_ = edit.error;
-        ed_.notify(edit.error, 2);
+        ed_.notify(toolui::literal_text(edit.error), 2);
         // The next look at the file must not replace the error, so what somebody wrote meanwhile is read now.
         if (file_changed()) model_->reload();
         remember_file();
@@ -192,7 +196,10 @@ bool AnimGraphPanel::commit(const AnimGraphEdit& edit) {
         for (std::size_t i = 0; i < edit.warnings.size() && i < 5; ++i)
             status_ += (i ? "\nWarning: " : "Warning: ") + edit.warnings[i];
         const std::size_t more = edit.warnings.size() - 1;
-        ed_.notify(edit.warnings.front() + (more ? std::format(" (and {} more)", more) : std::string()), 1);
+        ed_.notify(more ? toolui::Text("editor.animGraph.say.warningAndMore"_k,
+                                       Json{{"warning", edit.warnings.front()}, {"number", more}})
+                        : toolui::literal_text(edit.warnings.front()),
+                   1);
     }
     if (!edit.undo.is_null()) {
         ed_.undo_.push_back(Json::object({{"$animgraph", edit.undo}}));
@@ -217,7 +224,7 @@ void AnimGraphPanel::apply_undo(const Json& entry, bool forward) {
         // The step is gone from the history (kept, it would block every older one): say so.
         status_ = std::string("Could not ") + (forward ? "redo" : "undo") +
                   " a graph edit, so that step was dropped: " + e.error;
-        ed_.notify(status_, 2);
+        ed_.notify(toolui::literal_text(status_), 2);
         remember_file();  // the model has just read it again
         drop_stale_selection();
         return;
@@ -860,7 +867,7 @@ void AnimGraphPanel::copy(toolui::Ui& ui) {
     const std::string clip = model_->copy(names);
     if (clip.empty()) return;
     if (clip.size() + 1 >= kClipboardBytes) {  // sokol_app would cut it
-        ed_.notify("Could not copy: the states are more text than the clipboard holds.", 2);
+        ed_.notify("editor.anim_graph.say.couldNotCopyTheStates"_k, 2);
         return;
     }
     ui.clipboard().set(clip);
@@ -900,7 +907,7 @@ void AnimGraphPanel::finish_link(const std::string& from, const std::string& to,
     }
     if (v.find_name(from) < 0) return;
     if (!b.is_state() && b.kind != AnimNodeKind::Exit) {
-        ed_.notify("A transition ends in a state or in 'exit'.", 1);
+        ed_.notify("editor.anim_graph.say.aTransitionEndsInA"_k, 1);
         return;
     }
     linkFrom_ = from;

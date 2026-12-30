@@ -1,8 +1,10 @@
 // The editor's side of the Settings window (settings_window.h): what each page is declared with, what its buttons do,
 // and the keyboard shortcuts and menu entries that open it at a page.
+#include <algorithm>
 #include <memory>
 
 #include "editor_internal.h"
+#include "editor_strings.h"
 #include "reports_panel.h"
 #include "fa/render/renderer.h"
 #include "settings_dock.h"
@@ -12,6 +14,8 @@
 #include "shell.h"
 
 namespace fa::editor {
+
+using toolui::operator""_k;
 
 namespace {
 
@@ -85,6 +89,7 @@ void Editor::declare_settings_panel() {
     }
     d.wasOpen = true;
     d.window.set_project(engine_ != nullptr);
+    d.window.set_hidden("interface.language", !language_chosen_here());
     d.platformWasSeen = !d.platformPage.empty();
     d.platformPage.clear();
     d.window.declare(shell_->ui());
@@ -157,12 +162,31 @@ void Editor::open_settings(std::string_view page) {
     wake_in(0.0, "panels");
 }
 
+// One language alone leaves nothing to choose. The autotest chooses among all, and so does who wrote another in the file.
+bool Editor::language_chosen_here() const {
+    if (autotest_ || !language_offered(shell_->strings().language())) return true;
+    const std::vector<std::string>& there = shell_->strings().languages();
+    return std::count_if(there.begin(), there.end(), [](const std::string& each) { return language_offered(each); }) >
+           1;
+}
+
 void Editor::settings_interface_page(SettingsForm& form) {
     view_camera_read_settings();
     InterfacePage page{interface_, viewCam_.trackpad};
     page.project = engine_ != nullptr;
     page.settings.drawOnDemand = drawOnDemand_;
     page.settings.playFullWindow = playFullWindow_;
+    const toolui::Strings& strings = shell_->strings();
+    page.chooseLanguage = language_chosen_here();
+    for (const std::string& code : strings.languages())
+        if (code != "pseudo") page.languages.emplace_back(code, strings.language_name(code));
+    page.systemLanguage = strings.language_name(autotestLanguage_.empty() ? system_language(strings, systemLanguages_)
+                                                                          : autotestLanguage_);
+#ifdef NDEBUG
+    page.pseudo = strings.language() == "pseudo";
+#else
+    page.pseudo = true;  // a developer's build
+#endif
     declare_interface_page(form, page);
     if (page.changed) {
         interface_ = page.settings;
@@ -217,7 +241,7 @@ bool Editor::graphics_settings_save(std::string* error) {
     graphicsSaved_ = graphicsWork_;
     graphicsMessage_.clear();
     project_files_changed();
-    notify("Graphics settings saved.", 0);
+    notify("editor.settings.say.graphicsSettingsSaved"_k, 0);
     return true;
 }
 

@@ -1,5 +1,6 @@
 // The Export panel's logic (export_job.h): rows from fa::plan_export, exports with fa::export_project.
 #include "export_job.h"
+#include "editor_strings.h"
 
 #include <algorithm>
 #include <chrono>
@@ -10,6 +11,8 @@
 #include "fa/platform/app.h"
 
 namespace fa::editor {
+
+using toolui::operator""_k;
 
 namespace stdfs = std::filesystem;
 
@@ -36,28 +39,18 @@ std::string export_format_label(const std::string& format) {
     return "";
 }
 
-std::string export_target_note(const ExportTarget& target, const std::string& format) {
+toolui::Text export_target_note(const ExportTarget& target, const std::string& format) {
     const std::string p = target.platform;
     if (p == "android") {
-        if (format == "aab")
-            return "Builds a Google Play bundle (.aab) with Gradle, next to the Gradle project it writes.";
-        if (format == "gradle")
-            return "A Gradle project only: nothing is built (open it in Android Studio, or the next steps say how).";
-        return "Builds the APK with Gradle (the first build downloads Gradle and the Android plugin), next to the "
-               "Gradle project it writes.";
+        if (format == "aab") return toolui::Text("editor.export_job.say.noteBuildsAGooglePlayBundle"_k);
+        if (format == "gradle") return toolui::Text("editor.export_job.say.noteAGradleProjectOnlyNothing"_k);
+        return toolui::Text("editor.export_job.say.noteBuildsTheApkWithGradle"_k);
     }
-    if (p == "ios")
-        return "An Xcode project and build_ios.sh: build it on a Mac with Xcode afterwards (the next steps say how).";
-    if (p == "web")
-        return "A folder with index.html, the web player and game.pak, and a .zip of it to upload to itch.io as an "
-               "HTML5 game. "
-               "Serve the folder over http to try it (the next steps say how), or tick One HTML file for one page that "
-               "opens from a double click.";
-    if (p == "macos") return "An .app with the game and its player, ready to run and share.";
-    if (p == "windows" && format == "msix")
-        return "A folder with the game and its player, and an .msix next to it: the package of the Microsoft Store "
-               "(unsigned: the Store signs it).";
-    return "A folder with the game and its player, ready to run and share.";
+    if (p == "ios") return toolui::Text("editor.export_job.say.noteAnXcodeProjectAndBuildiossh"_k);
+    if (p == "web") return toolui::Text("editor.export_job.say.noteAFolderWithIndexhtmlThe"_k);
+    if (p == "macos") return toolui::Text("editor.export_job.say.noteAnAppWithTheGame"_k);
+    if (p == "windows" && format == "msix") return toolui::Text("editor.export_job.say.noteAFolderWithTheGame"_k);
+    return toolui::Text("editor.export_job.say.noteAFolderWithTheGame"_k);
 }
 
 std::string export_parent_dir(const std::string& projectDir, const ExportSettings& settings) {
@@ -150,15 +143,20 @@ static std::string label_of(const std::string& platform) {
     return t ? t->label : platform;
 }
 
-std::string export_summary(const ExportOutcome& outcome) {
-    if (outcome.cancelled) return "Export for " + label_of(outcome.platform) + " cancelled";
-    if (!outcome.ok) return "Export for " + label_of(outcome.platform) + " failed: " + export_error_text(outcome.error);
+toolui::Text export_summary(const ExportOutcome& outcome) {
+    const std::string platform = label_of(outcome.platform);
+    if (outcome.cancelled) return toolui::Text("editor.export_job.say.cancelled"_k, Json{{"platform", platform}});
+    if (!outcome.ok)
+        return toolui::Text("editor.export_job.say.failed"_k,
+                            Json{{"platform", platform}, {"why", export_error_text(outcome.error)}});
     const std::string format = export_format_label(outcome.report.format);
-    std::string s = "Exported " + label_of(outcome.platform) + (format.empty() ? "" : " " + format) + " to " +
-                    outcome.report.outputDir;
-    if (const size_t n = outcome.report.warnings.size())
-        s += " (" + std::to_string(n) + " warning" + (n == 1 ? ")" : "s)");
-    return s;
+    const std::string made = format.empty() ? platform : platform + " " + format;  // both are names
+    const std::size_t warnings = outcome.report.warnings.size();
+    if (!warnings)
+        return toolui::Text("editor.export_job.say.exported"_k,
+                            Json{{"what", made}, {"folder", outcome.report.outputDir}});
+    return toolui::Text("editor.export_job.say.exportedWarnings"_k,
+                        Json{{"what", made}, {"folder", outcome.report.outputDir}, {"count", warnings}});
 }
 
 std::string export_size_text(std::uint64_t b) {
@@ -192,10 +190,15 @@ std::vector<ExportGeometryRow> export_geometry_rows(const ExportReport& report) 
             g->bytesBefore
                 ? int(std::lround(100.0 * (double(g->bytesAfter) - double(g->bytesBefore)) / double(g->bytesBefore)))
                 : 0;
-        r.text = g->file + ": " + export_size_text(g->bytesBefore) + " -> " + export_size_text(g->bytesAfter) + " (" +
-                 std::to_string(pct) + "%), load " + ms(g->loadMsBefore) + " -> " + ms(g->loadMsAfter) +
-                 " on this machine";
-        for (const std::string& n : g->notes) r.notes += (r.notes.empty() ? "" : "\n") + n;
+        r.text = toolui::Text("editor.export_job.say.geometryRow"_k, Json{{"file", g->file},
+                                                                          {"before", export_size_text(g->bytesBefore)},
+                                                                          {"after", export_size_text(g->bytesAfter)},
+                                                                          {"percent", pct},
+                                                                          {"loadBefore", ms(g->loadMsBefore)},
+                                                                          {"loadAfter", ms(g->loadMsAfter)}});
+        std::string notes;  // what the exporter said of the model, shown as it is
+        for (const std::string& n : g->notes) notes += (notes.empty() ? "" : "\n") + n;
+        if (!notes.empty()) r.notes = toolui::literal_text(notes);
         rows.push_back(std::move(r));
     }
     return rows;
@@ -218,7 +221,7 @@ std::string export_report_text(const ExportOutcome& outcome) {
     if (!r.mode.empty()) t += "Mode: " + r.mode + "\n";
     if (const auto geometry = export_geometry_rows(r); !geometry.empty()) {
         t += "Models:\n";
-        for (const ExportGeometryRow& g : geometry) t += "- " + g.text + "\n";
+        for (const ExportGeometryRow& g : geometry) t += "- " + english_of(g.text) + "\n";
     }
     if (!r.warnings.empty()) {
         t += "Warnings:\n";

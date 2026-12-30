@@ -410,7 +410,7 @@ TEST_CASE("file editors: choosing another editor leaves one tab for a file with 
     CHECK(r.tab(kA)->name == "quest");
     CHECK(r.doc_of(kA)["title"] == "Wolves!");
     REQUIRE_FALSE(r.ed->toasts_.empty());
-    CHECK(r.ed->toasts_.back().text.find("unsaved changes") != std::string::npos);
+    CHECK(r.ed->english(r.ed->toasts_.back().text).find("unsaved changes") != std::string::npos);
 
     // Saved and closed, the file opens with the chosen one.
     r.close_tab_of(kA);

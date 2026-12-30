@@ -33,8 +33,6 @@ struct VoxelHost {
     std::function<void()> bake, cancelBake;
 };
 
-Json voxel_panel_strings();
-
 class VoxelPanel {
 public:
     explicit VoxelPanel(PictureStore& store);

@@ -17,6 +17,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr double kFollowMs = 1.5;  // of each frame, for the open scene
@@ -264,7 +266,7 @@ void Editor::start_files_move(Json args) {
     try {
         begin_files_move(std::move(args));
     } catch (const CommandError& e) {
-        notify("Not moved: " + command_error_text(error_of(e)), 1);
+        notify(toolui::Text("editor.files_move.say.notMoved"_k, Json{{"e", command_error_text(error_of(e))}}), 1);
     }
 }
 
@@ -360,7 +362,7 @@ void Editor::end_files_move(const CommandResult& r) {
     if (done->answer) return done->answer(r);
 
     if (!r.ok) {
-        notify("Not moved: " + command_error_text(r.error), 2);
+        notify(toolui::Text("editor.files_move.say.notMoved2"_k, Json{{"error", command_error_text(r.error)}}), 2);
         return;
     }
     const Json& result = r.result;
@@ -369,12 +371,14 @@ void Editor::end_files_move(const CommandResult& r) {
         FA_WARN("assets", "assets.move did not rewrite {}:{}: {}", mention.value("file", ""), mention.value("line", 0),
                 mention.value("why", ""));
     if (result.contains("note")) FA_WARN("assets", "assets.move: {}", result.value("note", ""));
-    std::string text = "Moved " + (moved == 1 ? result["moved"][0].value("to", "") : std::to_string(moved) + " items");
+    const Json movedOne = Json{{"to", moved == 1 ? result["moved"][0].value("to", "") : std::string()}};
+    const toolui::Text what = moved == 1 ? toolui::Text("editor.files_move.say.movedTo"_k, movedOne)
+                                         : toolui::Text("editor.files_move.say.movedItems"_k, Json{{"count", moved}});
+    toolui::Text text = what;
     if (left)
-        text += ". " + std::to_string(left) + (left == 1 ? " mention was" : " mentions were") +
-                " not rewritten: see the Console";
+        text = toolui::Text("editor.files_move.say.notRewritten"_k, Json{{"done", what}, {"count", left}});
     else if (result.contains("note"))
-        text += ". Not every mention was looked for: see the Console";
+        text = toolui::Text("editor.files_move.say.notEveryMention"_k, Json{{"done", what}});
     notify(text, left || result.contains("note") ? 1 : 0);
 }
 
@@ -436,7 +440,9 @@ void Editor::step_asset_move(UndoEntry entry, bool forward) {
             }
             const std::string code = r.error.value("code", "");
             if (code != "not_found") (forward ? redo_ : undo_).push_back(std::move(*held));
-            notify("Could not " + std::string(forward ? "redo" : "undo") + " the move: " + command_error_text(r.error),
+            notify(toolui::Text("editor.files_move.say.couldNotTheMove"_k,
+                                Json{{"forward", std::string(forward ? "redo" : "undo")},
+                                     {"error", command_error_text(r.error)}}),
                    2);
         },
         {}, nullptr, false);

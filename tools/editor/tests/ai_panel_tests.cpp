@@ -69,6 +69,7 @@ struct Window {
     std::function<void(toolui::Ui&)> over;
     double time = 0.0;
     static constexpr float kWidth = 1024.0f, kHeight = 800.0f;
+    float panelWidth = 420.0f, panelHeight = 760.0f;
 
     explicit Window(const char* name)
         : dir(stdfs::temp_directory_path() / name),
@@ -121,8 +122,8 @@ struct Window {
         shell.begin(int(kWidth), int(kHeight), 1.0f, 0.0f);
         toolui::Ui& ui = shell.ui();
         toolui::NodeDesc area;
-        area.layout.width = 420.0f;
-        area.layout.height = 760.0f;
+        area.layout.width = panelWidth;
+        area.layout.height = panelHeight;
         area.layout.shrink = 0.0f;
         ui.open("host", area);
         panel.declare(ui, state, host);
@@ -239,6 +240,55 @@ TEST_CASE("the AI panel: a run at work asks for its few frames, and none once it
     window.settle();
     CHECK_FALSE(window.at("ai:status"));
     CHECK(window.still());
+}
+
+TEST_CASE("the AI panel: in a short window the plan gives way, and Stop stays in sight") {
+    Window window("fa_ai_panel_short");
+    window.panelWidth = 290.0f;
+    window.panelHeight = 520.0f;
+    REQUIRE(window.shell.strings().set_language("pseudo"));  // the longest texts there are
+    fa::editor::ProviderLimits limits;
+    limits.updated = window.state.now;
+    limits.windows = {{"five_hour", 0.4, window.state.now + 3600}, {"seven_day", 0.2, window.state.now + 86400}};
+    window.state.limits = &limits;
+    window.state.limitsName = "claude-code";
+    window.state.provider = "claude-code";
+    window.state.contextTokens = 5000;
+    window.state.contextWindow = 1000000;
+    window.state.cost = 0.0123;
+    window.state.usage.inputTokens = 100;
+    window.state.usage.outputTokens = 20;
+    window.state.running = true;
+    window.state.detached = true;
+    window.settle();
+    for (const char* name : {"ai:run", "ai:stop", "ai:input"}) {
+        CAPTURE(name);
+        const toolui::Node* n = window.at(name);
+        REQUIRE(n);
+        CHECK(n->rect.h > 0.0f);
+        CHECK(n->rect.y + n->rect.h <= window.panelHeight);
+    }
+    // A wrapped row is not squeezed to make room: its buttons never cover each other.
+    std::vector<fa::Rect> seen;
+    for (const toolui::Node& n : window.shell.ui().nodes()) {
+        if (n.role != toolui::Role::Button) continue;
+        CAPTURE(n.name);
+        for (const fa::Rect& other : seen)
+            CHECK_FALSE((n.rect.x < other.x + other.w && other.x < n.rect.x + n.rect.w &&
+                         n.rect.y < other.y + other.h && other.y < n.rect.y + n.rect.h));
+        seen.push_back(n.rect);
+    }
+    // At the height the panel has in a 1024x642 window, the attach buttons that wrap below Stop are in sight too.
+    window.panelHeight = 560.0f;
+    window.settle();
+    int buttons = 0;
+    for (const toolui::Node& n : window.shell.ui().nodes()) {
+        if (n.role != toolui::Role::Button) continue;
+        ++buttons;
+        CAPTURE(n.name);
+        CHECK(n.rect.y + n.rect.h <= window.panelHeight);
+    }
+    CHECK(buttons >= 4);  // Run, Stop and the two that attach
 }
 
 TEST_CASE("the AI panel: a run that looks stuck offers to stop it or to look at it") {
@@ -413,7 +463,8 @@ TEST_CASE("the AI panel: after Stop the play session can be attached") {
     Window window("fa_ai_panel_notice");
     window.settle();
     CHECK_FALSE(window.button("Attach"));
-    window.state.playNotice = "The play session logged 2 errors.";
+    const toolui::Text notice = toolui::literal_text("The play session logged 2 errors.");
+    window.state.playNotice = &notice;
     window.settle();
     CHECK(window.says("logged 2 errors"));
     CHECK(window.click_button("Attach"));
@@ -591,7 +642,7 @@ TEST_CASE("the AI panel: the review sheets are picked with the keys and the poin
         if (may) read.push_back(key);
         return fa::editor::ReviewPicture{1, 420.0f, 140.0f, {}};
     };
-    host.refusal = [&](int) { return refusal; };
+    host.refusal = [&](int) { return refusal.empty() ? toolui::Text() : toolui::literal_text(refusal); };
     host.show = [&](const std::string& id) { window.did.push_back("show " + id); };
     host.pick = [&](int n) { window.did.push_back("pick " + std::to_string(n)); };
     host.refresh = [&] { window.did.push_back("refresh"); };
@@ -696,8 +747,9 @@ TEST_CASE("the AI panel: the review sheets are picked with the keys and the poin
     past.note = "round";
     past.dropped = {{2, "c", "art/c.png", ".factoria/review/dropped/sheet-0001/c.png", "expired"}};
     view.history = {past};
-    view.pickMessage = "Picked #1.";
-    view.pickLines = {"one", "two", "three", "four", "five"};
+    view.pickMessage = toolui::literal_text("Picked #1.");
+    view.pickLines.clear();
+    for (const char* w : {"one", "two", "three", "four", "five"}) view.pickLines.push_back(toolui::literal_text(w));
     press("review:tab:History");
     CHECK(view.tab == 2);
     CHECK(window.says("picked by you"));

@@ -24,6 +24,7 @@
 #include "fa/tooling/examples.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/setup.h"
+#include "fa/toolui/text.h"
 
 namespace fa::editor {
 
@@ -36,10 +37,10 @@ std::string example_read_first_text(const std::vector<std::string>& readFirst);
 // The folder name proposed for `example` inside `parent`: the example's name, or name-2, name-3... when a folder of that name is not
 // empty (or is a file). Looks at the disk (a few stats): never call it every frame.
 std::string example_folder_name(const std::string& example, const std::filesystem::path& parent);
-// Why <parent>/<name> cannot be the project of an example ("" = it can): an empty folder or name, a name with a separator or one
+// Why <parent>/<name> cannot be the project of an example (an empty text = it can): an empty folder or name, a name with a separator or one
 // that is not a single folder name. A folder that exists and is not empty is reported by create_example_project (before it
 // downloads anything), not here.
-std::string example_target_problem(const std::string& parent, const std::string& name);
+toolui::Text example_target_problem(const std::string& parent, const std::string& name);
 
 // ---- the jobs ----------------------------------------------------------------------------------------------------------------------
 

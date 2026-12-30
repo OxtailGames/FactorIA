@@ -1,0 +1,36 @@
+{
+    "editor": {
+        "table_panel": {
+            "say": {
+                "clearMoreThanCellsAreSelected": "Clear: more than {kTableMaxPasteCells} cells are selected.",
+                "addedRow": "Added row '{id}'.",
+                "theFileChangedOpenItAgain": "The file changed: open it again to edit what it holds now.",
+                "theTextIsNotAJson": "{what}: the text is not a JSON object.",
+                "editColumnNothingChanged": "Edit column: nothing changed.",
+                "bulkSetTheListMustBe": "Bulk set: the list must be a JSON array, for example [\"a\", \"b\"].",
+                "bulkSet": "Bulk set: {error}",
+                "rowColumnError": "row '{row}', column '{column}': {error}",
+                "renamedRow": "Renamed '{from}' to '{to}'.",
+                "pasteError": "Paste: {error}",
+                "pastedCells": {
+                    "one": "Pasted {count} cell.",
+                    "other": "Pasted {count} cells."
+                },
+                "removedRows": {
+                    "one": "Removed {count} row.",
+                    "other": "Removed {count} rows."
+                },
+                "clearedCells": {
+                    "one": "Cleared {count} cell.",
+                    "other": "Cleared {count} cells."
+                },
+                "setCells": {
+                    "one": "Set {count} cell.",
+                    "other": "Set {count} cells."
+                },
+                "imported": "Imported {file}.",
+                "wrote": "Wrote {file}."
+            }
+        }
+    }
+}

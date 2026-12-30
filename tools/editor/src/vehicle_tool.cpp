@@ -20,6 +20,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr float kRadToDeg = 57.29578f;
@@ -124,10 +126,7 @@ void Editor::tell_waiting_vehicle_changes() {
         names += (names.empty() ? "'" : ", '") + w.info(car).name + "'";
     }
     if (names.empty()) return;
-    notify(std::format("Values of {} changed during Play are not in the scene yet: select it and press Apply in the "
-                       "Inspector's Vehicle section.",
-                       names),
-           1);
+    notify(toolui::Text("editor.vehicle.say.valuesOfChangedDuringPlay"_k, Json{{"names", names}}), 1);
 }
 
 // Writes what was changed during Play in the open scene, as one undo step.
@@ -145,7 +144,7 @@ bool Editor::apply_vehicle_edits() {
         }
     }
     if (failed)
-        notify("Not every change was applied: " + error, 2);
+        notify(toolui::Text("editor.vehicle.say.notEveryChangeWasApplied"_k, Json{{"error", error}}), 2);
     else
         vp.edits.erase(scenePath_);
     return !failed;
@@ -188,7 +187,7 @@ void Editor::vehicle_tune(const std::vector<std::string>& ids, const std::string
             Json::object({{"id", id}, {"component", component}, {"fields", Json::object({{field, value}})}});
         std::string error;
         if (!edit_command(key, "scene.set_component", args, &error).ok) {
-            notify(error, 2);
+            notify(toolui::literal_text(error), 2);
             continue;
         }
         g.wrote = true;
@@ -204,7 +203,7 @@ void Editor::vehicle_tune_end(bool cancel) {
         // (wheels of one axle may have differed: each gets its own value back)
         for (const Json& call : vp.typedStart) {
             std::string error;
-            if (!edit_command(g.key, "scene.set_component", call, &error).ok) notify(error, 2);
+            if (!edit_command(g.key, "scene.set_component", call, &error).ok) notify(toolui::literal_text(error), 2);
         }
         vp.edits = std::move(vp.typedBefore);
     }
@@ -229,7 +228,7 @@ void Editor::check_vehicle() {
     try {
         drive = vehicle_tune_prepare(w, car, engine.project.surfaces, settings);
     } catch (const std::exception& e) {
-        notify(std::string("Could not check the vehicle: ") + e.what(), 2);
+        notify(toolui::Text("editor.vehicle.say.couldNotCheckTheVehicle"_k, Json{{"e", e.what()}}), 2);
         return;
     }
     vp.checkingOf = vp.vehicle;
@@ -254,7 +253,9 @@ void Editor::vehicle_report_poll() {
     if (!engine_) return;
     if (shell_) shell_->ui().invalidate();
     if (report.contains("error")) {
-        notify("Could not check the vehicle: " + report["error"].get<std::string>(), 2);
+        notify(toolui::Text("editor.vehicle.say.couldNotCheckTheVehicle2"_k,
+                            Json{{"get", report["error"].get<std::string>()}}),
+               2);
         return;
     }
     World& w = world();

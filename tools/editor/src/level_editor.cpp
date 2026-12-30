@@ -13,6 +13,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr double kLevelPollSeconds = 0.3;               // how often the open file is looked at
@@ -23,7 +25,8 @@ constexpr double kLevelSceneSeconds = 0.25;  // a script writes a component with
 // What the panel shows that something else than the panel changes: the viewport tool, a command, the scene.
 struct Seen {
     std::uint64_t docVersion = 0;
-    std::string openPath, error, noUndoNote, selectedGroup, selectedSlot, toolStatus, checkNote, selectedDocument;
+    std::string openPath, error, selectedGroup, selectedSlot, checkNote, selectedDocument;
+    toolui::Text toolStatus, noUndoNote;
     std::vector<std::string> selected;
     LevelToolMode toolMode = LevelToolMode::Off;
     bool snap = false, editable = false, inScene = false, checkDone = false, checkShow = false;
@@ -72,7 +75,7 @@ LevelDock& Editor::level_dock() {
     d.host.body = [this] { return level_body(); };
     d.host.check = [this] { level_check_start(); };
     d.host.focusFinding = [this](int finding) { level_focus_finding(finding); };
-    d.host.warn = [this](const std::string& message) { notify(message, 1); };
+    d.host.warn = [this](const std::string& message) { notify(toolui::literal_text(message), 1); };
     return d;
 }
 
@@ -189,7 +192,7 @@ bool Editor::open_level_document(const std::string& rel) {
     LevelUi& u = level_;
     u.openPath = level_normal_path(rel);
     u.path = u.openPath;
-    u.noUndoNote.clear();
+    u.noUndoNote = {};
     u.status.clear();
     u.selected.clear();
     u.selectedGroup.clear();
@@ -198,7 +201,7 @@ bool Editor::open_level_document(const std::string& rel) {
     focus_window("Level");
     wake_in(0.0, "level");
     if (!u.doc) {
-        notify("Cannot open " + rel + " in the Blockout panel: " + u.error, 2);
+        notify(toolui::Text("editor.level.say.cannotOpenInTheBlockout"_k, Json{{"rel", rel}, {"error", u.error}}), 2);
         return false;
     }
     return true;
@@ -312,7 +315,7 @@ bool Editor::level_ran(const std::string& command, const Json& args, const Comma
     if (!engine_) return false;
     if (!r.ok) {
         if (step != 0) settle_pending_step("$level", step, nullptr);
-        notify(command + ": " + command_error_text(r.error), 2);
+        notify(toolui::literal_text(command + ": " + command_error_text(r.error)), 2);
         u.lastResult = Json(nullptr);
         level_reload(true);
         return false;
@@ -345,9 +348,7 @@ bool Editor::level_ran(const std::string& command, const Json& args, const Comma
 }
 
 void Editor::level_refused_stale() {
-    level_.toolStatus =
-        "The level file changed while you were editing (the Console, an AI or another program): the edit was not "
-        "written. Press Reload in the Blockout panel and do it again.";
+    level_.toolStatus = toolui::Text("editor.level_editor.say.theLevelFileChanged"_k);
     notify(level_.toolStatus, 1);
     level_reload(true);
 }
@@ -380,7 +381,7 @@ void Editor::level_add_to_scene() {
     const CommandResult r = edit_command("level:spawn:" + std::to_string(uiFrame_), "scene.spawn",
                                          Json::object({{"name", "Level"}, {"components", comps}}), &err);
     if (!r.ok)
-        notify("Could not add the level to the scene: " + err, 2);
+        notify(toolui::Text("editor.level.say.couldNotAddTheLevel"_k, Json{{"err", err}}), 2);
     else
         select_id(r.result.value("id", std::string()));
 }
@@ -390,13 +391,14 @@ void Editor::level_apply_undo(const Json& entry, bool forward) {
     const Json args = level_undo_args(entry);
     const std::string command = level_undo_command(entry);
     if (args.is_null() || command.empty() || !engine_) {
-        notify("That level edit is no longer usable.", 1);
+        notify("editor.level.say.thatLevelEditIsNo"_k, 1);
         return;
     }
     const CommandResult r = engine_->commands().call(command, args);
     if (!r.ok) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") +
-                   " the level edit: " + command_error_text(r.error),
+        notify(toolui::Text(
+                   "editor.level.say.couldNotTheLevelEdit"_k,
+                   Json{{"forward", std::string(forward ? "redo" : "undo")}, {"error", command_error_text(r.error)}}),
                2);
         return;
     }
@@ -404,7 +406,9 @@ void Editor::level_apply_undo(const Json& entry, bool forward) {
     if (auto back = level_undo_entry(r.result))
         (forward ? undo_ : redo_).push_back(*back);
     else
-        notify(std::string("This step cannot be ") + (forward ? "undone" : "redone") + " again.", 1);
+        notify(toolui::Text("editor.level.say.thisStepCannotBeAgain"_k,
+                            Json{{"forward", (forward ? "undone" : "redone")}}),
+               1);
     const std::string doc = args.value("path", std::string());
     if (!doc.empty() && doc != u.openPath) {
         u.openPath = doc;

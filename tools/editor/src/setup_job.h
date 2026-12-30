@@ -9,6 +9,7 @@
 #pragma once
 
 #include <atomic>
+#include "fa/toolui/text.h"
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -29,13 +30,13 @@ namespace fa::editor {
 // Words
 
 // "installed" -> "Installed", "partial" -> "Partly installed", "missing" -> "Not installed", "unsupported" -> "Not needed here".
-const char* setup_state_label(const std::string& state);
+toolui::Text setup_state_label(const std::string& state);
 // "about 75 MB", "about 1.1 GB"; "" for nothing to download.
-std::string setup_size_text(int mb);
+toolui::Text setup_size_text(int mb);
 // What a setup installs, in a few words: "Android build tools", "Windows player", "mobile libraries", "CMake", "Xcode".
-std::string setup_what(const std::string& component, const std::vector<std::string>& platforms = {});
+toolui::Text setup_what(const std::string& component, const std::vector<std::string>& platforms = {});
 // What the license dialog and the toast call the license of a component: "Android SDK", "NVIDIA Streamline", "Intel XeSS".
-std::string setup_license_name(const std::string& component);
+toolui::Text setup_license_name(const std::string& component);
 // The trailing percentage of a progress line ("Downloading CMake 3.31.6: 31 MB of 75 MB (40%)" -> 40; "... 40%" -> 40);
 // nullopt when the line does not end in one.
 std::optional<int> parse_progress_percent(const std::string& line);
@@ -47,8 +48,8 @@ struct SetupAction {
     std::string component;               // "android" | "players" | "cmake" | "xcode" | "vscode"
     std::vector<std::string> platforms;  // players: "windows" | "linux" | "macos" | "mobile" (empty = the default)
     bool force = false;                  // reinstall what is found
-    std::string label;                   // the button: "Install Android build tools", "Download Windows player"...
-    std::string tooltip;                 // what it does and how big it is
+    toolui::Text label;                  // the button: "Install Android build tools", "Download Windows player"...
+    toolui::Text tooltip;                // what it does and how big it is
     std::string why;  // a row's extra setup (CMake, Xcode): what is missing, shown above the button ("" = none)
     std::string key;  // "android" | "players-windows" | "players-mobile" | "cmake" | "xcode": for widget ids
     SetupInstallOptions options(bool acceptLicenses = false) const;
@@ -89,7 +90,7 @@ struct SetupOutcome {
 SetupOutcome run_setup(const SetupInstallOptions& options, const SetupContext& context);
 // One line for the toast: "Installed Android build tools in 3m 10s" / "Set up Windows player failed: <message>" /
 // "Set up CMake cancelled" / "CMake was already set up".
-std::string setup_summary(const SetupOutcome& outcome);
+toolui::Text setup_summary(const SetupOutcome& outcome);
 // The whole report as plain text: the steps, the paths, the next steps and warnings; or the error and hint.
 std::string setup_report_text(const SetupOutcome& outcome);
 
@@ -216,7 +217,7 @@ public:
     bool loading() const { return state_ == State::Loading; }
     const std::string& component() const { return component_; }
     const std::vector<SetupLicense>& licenses() const { return licenses_; }
-    const std::string& error() const { return error_; }
+    const toolui::Text& error() const { return error_; }
     void set(State state, std::vector<SetupLicense> licenses, std::string error = {});  // tests and the autotest
     void wait() { job_.wait(); }
 
@@ -225,7 +226,7 @@ private:
     State state_ = State::Idle;
     std::string component_ = "android";  // the component whose license was asked for
     std::vector<SetupLicense> licenses_;
-    std::string error_;
+    toolui::Text error_;
 };
 
 }  // namespace fa::editor

@@ -126,10 +126,10 @@ void VectorPanel::declare(Ui& ui, const VectorHost& host) {
         if (!m.is_open()) {
             note(ui, "empty", "editor.vector.empty"_k);
             note(ui, "layer", "editor.vector.emptyLayer"_k);
-            if (!view_.openError.empty()) note(ui, "error", literal_text(view_.openError), false);
+            if (!view_.openError.empty()) note(ui, "error", view_.openError, false);
         } else {
             note(ui, "invalid", "editor.vector.invalid"_k, false);
-            note(ui, "error", literal_text(m.error()), false);
+            note(ui, "error", m.error(), false);
             note(ui, "fix", "editor.vector.invalidFix"_k);
         }
         ui.close();
@@ -183,7 +183,7 @@ bool VectorPanel::update(Ui& ui, const VectorHost& host) {
         filesSeen_ = files;
         filesLooked_ = true;
         if (m.poll_external()) {
-            m.set_status("The file changed on disk and was read again.");
+            m.set_status(toolui::Text("editor.vector_model.say.readAgain"_k));
             changed = true;
         }
     }
@@ -221,7 +221,7 @@ void VectorPanel::opened(VectorModel& model, bool ok) {
     filesLooked_ = false;
     view_.fitNext = true;
     view_.fittedSize = {};
-    view_.openError = ok ? std::string() : model.error();
+    view_.openError = ok ? Text() : model.error();
     model_ = &model;
     changed();
 }
@@ -604,7 +604,7 @@ void VectorPanel::actions(Ui& ui, const VectorHost& host) {
         view_.offsetCopy =
             tick(ui, "copy", "editor.vector.act.copy"_k, "editor.vector.act.copyTip"_k, view_.offsetCopy);
         if (!apply("vec:offset:apply", std::abs(view_.offsetDistance) > 1e-9)) return false;
-        run(m.edit_selection("Offset", "vector.offset",
+        run(m.edit_selection(toolui::Text("editor.vector_model.say.stepOffset"_k), "vector.offset",
                              Json{{"distance", view_.offsetDistance},
                                   {"join", kJoins[std::clamp(view_.offsetJoin, 0, 3)]},
                                   {"copy", view_.offsetCopy}}));
@@ -616,7 +616,8 @@ void VectorPanel::actions(Ui& ui, const VectorHost& host) {
             row_field(ui, nodes_, "tolerance", "vec:simplify:tolerance", "editor.vector.act.tolerance"_k,
                       view_.simplifyTolerance, 0.001, 1e6, 3, "editor.vector.act.toleranceTip"_k);
         if (!apply("vec:simplify:apply")) return false;
-        run(m.edit_selection("Simplify", "vector.simplify", Json{{"tolerance", view_.simplifyTolerance}}));
+        run(m.edit_selection(toolui::Text("editor.vector_model.say.stepSimplify"_k), "vector.simplify",
+                             Json{{"tolerance", view_.simplifyTolerance}}));
         return true;
     });
     popup_button("smooth", "editor.vector.act.smooth"_k, "editor.vector.act.smoothTip"_k, 1);
@@ -624,7 +625,8 @@ void VectorPanel::actions(Ui& ui, const VectorHost& host) {
         view_.smoothness = row_field(ui, nodes_, "smoothness", "vec:smooth:value", "editor.vector.act.smoothness"_k,
                                      view_.smoothness, 0.0, 1.0, 2);
         if (!apply("vec:smooth:apply")) return false;
-        run(m.edit_selection("Smooth", "vector.smooth", Json{{"smoothness", view_.smoothness}}));
+        run(m.edit_selection(toolui::Text("editor.vector_model.say.stepSmooth"_k), "vector.smooth",
+                             Json{{"smoothness", view_.smoothness}}));
         return true;
     });
     popup_button("mirror", "editor.vector.act.mirror"_k, "editor.vector.act.mirrorTip"_k, 1);
@@ -642,27 +644,35 @@ void VectorPanel::actions(Ui& ui, const VectorHost& host) {
             tick(ui, "weld", "editor.vector.act.weld"_k, "editor.vector.act.weldTip"_k, view_.mirrorWeld);
         if (!apply("vec:mirror:apply")) return false;
         run(m.edit_selection(
-            "Mirror", "vector.mirror",
+            toolui::Text("editor.vector_model.say.stepMirror"_k), "vector.mirror",
             Json{{"axis", view_.mirrorAxis == 1 ? "horizontal" : "vertical"}, {"weld", view_.mirrorWeld}}));
         return true;
     });
     if (act("outline", "editor.vector.act.outline"_k, "editor.vector.act.outlineTip"_k, 1))
-        run(m.edit_selection("Stroke to path", "vector.stroke_to_path", Json::object()));
+        run(m.edit_selection(toolui::Text("editor.vector_model.say.stepStrokeToPath"_k), "vector.stroke_to_path",
+                             Json::object()));
     ui.close();
 
     row("arrange", "editor.vector.act.arrange"_k);
     popup_button("align", "editor.vector.arrange.align"_k, "editor.vector.arrange.alignTip"_k, 1);
     popup("align", "editor.vector.arrange.align"_k, [&] {
         struct Way {
-            const char *value, *axis, *label;
+            const char *value, *axis;
+            Text label;
             Text name;
         };
-        const Way ways[] = {{"left", "horizontal", "Align Left", "editor.vector.arrange.left"_k},
-                            {"center", "horizontal", "Align Centre", "editor.vector.arrange.center"_k},
-                            {"right", "horizontal", "Align Right", "editor.vector.arrange.right"_k},
-                            {"top", "vertical", "Align Top", "editor.vector.arrange.top"_k},
-                            {"middle", "vertical", "Align Middle", "editor.vector.arrange.middle"_k},
-                            {"bottom", "vertical", "Align Bottom", "editor.vector.arrange.bottom"_k}};
+        const Way ways[] = {
+            {"left", "horizontal", toolui::Text("editor.vector_model.say.stepAlignLeft"_k),
+             "editor.vector.arrange.left"_k},
+            {"center", "horizontal", toolui::Text("editor.vector_model.say.stepAlignCentre"_k),
+             "editor.vector.arrange.center"_k},
+            {"right", "horizontal", toolui::Text("editor.vector_model.say.stepAlignRight"_k),
+             "editor.vector.arrange.right"_k},
+            {"top", "vertical", toolui::Text("editor.vector_model.say.stepAlignTop"_k), "editor.vector.arrange.top"_k},
+            {"middle", "vertical", toolui::Text("editor.vector_model.say.stepAlignMiddle"_k),
+             "editor.vector.arrange.middle"_k},
+            {"bottom", "vertical", toolui::Text("editor.vector_model.say.stepAlignBottom"_k),
+             "editor.vector.arrange.bottom"_k}};
         bool done = false;
         for (const Way& w : ways) {
             if (push(ui, nodes_, w.value, std::string("vec:align:") + w.value, button_of(w.name))) {
@@ -679,16 +689,19 @@ void VectorPanel::actions(Ui& ui, const VectorHost& host) {
         const bool y =
             push(ui, nodes_, "vertical", "vec:distribute:vertical", button_of("editor.vector.arrange.vertically"_k));
         if (x)
-            run(m.edit_selection("Distribute horizontally", "vector.distribute", Json{{"axis", "horizontal"}}));
+            run(m.edit_selection(toolui::Text("editor.vector_model.say.stepDistributeH"_k), "vector.distribute",
+                                 Json{{"axis", "horizontal"}}));
         else if (y)
-            run(m.edit_selection("Distribute vertically", "vector.distribute", Json{{"axis", "vertical"}}));
+            run(m.edit_selection(toolui::Text("editor.vector_model.say.stepDistributeV"_k), "vector.distribute",
+                                 Json{{"axis", "vertical"}}));
         return x || y;
     });
     dim_label(ui, "title2", "editor.vector.act.style"_k);
     if (act("style", "editor.vector.arrange.houseStyle"_k, "editor.vector.arrange.houseStyleTip"_k, 1))
-        run(m.edit_selection("House style", "vector.style", Json::object()));
+        run(m.edit_selection(toolui::Text("editor.vector_model.say.stepHouseStyle"_k), "vector.style", Json::object()));
     if (act("palette", "editor.vector.arrange.toPalette"_k, "editor.vector.arrange.toPaletteTip"_k, 1))
-        run(m.edit_selection("Snap to palette", "vector.style", Json{{"palette", true}, {"outline", false}}));
+        run(m.edit_selection(toolui::Text("editor.vector_model.say.stepSnapToPalette"_k), "vector.style",
+                             Json{{"palette", true}, {"outline", false}}));
     popup_button("shade", "editor.vector.arrange.shade"_k, "editor.vector.arrange.shadeTip"_k, 1);
     popup("shade", "editor.vector.arrange.shade"_k, [&] {
         static const char* const kLights[] = {"",      "upper-left", "top",    "upper-right", "left",
@@ -712,7 +725,7 @@ void VectorPanel::actions(Ui& ui, const VectorHost& host) {
         Json args = Json::object();
         if (view_.shadeLight > 0) args["light"] = kLights[view_.shadeLight];
         if (view_.shadeDepth > 0) args["depth"] = view_.shadeDepth;
-        run(m.edit_selection("Shade", "vector.shade", std::move(args)));
+        run(m.edit_selection(toolui::Text("editor.vector_model.say.stepShade"_k), "vector.shade", std::move(args)));
         return true;
     });
     ui.close();
@@ -735,7 +748,7 @@ void VectorPanel::node_actions(Ui& ui, const VectorHost& host) {
         if (done) wantsCanvas_ = true;
         return done;
     };
-    const auto apply = [&](Json ops, const std::string& label) {
+    const auto apply = [&](Json ops, const Text& label) {
         host.edited(m.node_ops(sel[0].shape, ops, label));
         changed();
         ui.invalidate();
@@ -751,7 +764,7 @@ void VectorPanel::node_actions(Ui& ui, const VectorHost& host) {
         Json ops = Json::array();
         for (const VectorNodeRef& n : sorted)
             ops.push_back(Json{{"op", "insert"}, {"subpath", n.subpath}, {"segment", n.node}, {"t", 0.5}});
-        apply(std::move(ops), "Add node");
+        apply(std::move(ops), toolui::Text("editor.vector_model.say.stepAddNode"_k));
         m.select_nodes({});
     }
     if (act("delete", "editor.vector.arrange.deleteNode"_k, "editor.vector.arrange.deleteNodeTip"_k, 1)) {
@@ -759,7 +772,7 @@ void VectorPanel::node_actions(Ui& ui, const VectorHost& host) {
         changed();
         ui.invalidate();
     }
-    const auto convert = [&](const char* key, Text name, Text tip, const char* label) {
+    const auto convert = [&](const char* key, Text name, Text tip, const Text& label) {
         if (!act(key, std::move(name), std::move(tip), 1)) return;
         Json ops = Json::array();
         for (const VectorNodeRef& n : sel) {
@@ -769,24 +782,29 @@ void VectorPanel::node_actions(Ui& ui, const VectorHost& host) {
         }
         apply(std::move(ops), label);
     };
-    convert("corner", "editor.vector.arrange.corner"_k, "editor.vector.arrange.cornerTip"_k, "Make corner");
-    convert("smooth", "editor.vector.arrange.smoothNode"_k, "editor.vector.arrange.smoothNodeTip"_k, "Make smooth");
-    convert("symmetric", "editor.vector.arrange.symmetric"_k, "editor.vector.arrange.symmetricTip"_k, "Make symmetric");
+    convert("corner", "editor.vector.arrange.corner"_k, "editor.vector.arrange.cornerTip"_k,
+            toolui::Text("editor.vector_model.say.stepMakeCorner"_k));
+    convert("smooth", "editor.vector.arrange.smoothNode"_k, "editor.vector.arrange.smoothNodeTip"_k,
+            toolui::Text("editor.vector_model.say.stepMakeSmooth"_k));
+    convert("symmetric", "editor.vector.arrange.symmetric"_k, "editor.vector.arrange.symmetricTip"_k,
+            toolui::Text("editor.vector_model.say.stepMakeSymmetric"_k));
     if (act("break", "editor.vector.arrange.break"_k, "editor.vector.arrange.breakTip"_k, 1)) {
-        apply(Json::array({at(sel[0], "break")}), "Break path");
+        apply(Json::array({at(sel[0], "break")}), toolui::Text("editor.vector_model.say.stepBreakPath"_k));
         m.select_nodes({});
     }
     if (act("join", "editor.vector.arrange.joinNodes"_k, "editor.vector.arrange.joinNodesTip"_k, 2)) {
         Json op = at(sel[0], "join");
         op["other"] = sel[1].subpath;
         op["otherNode"] = sel[1].node;
-        apply(Json::array({std::move(op)}), "Join nodes");
+        apply(Json::array({std::move(op)}), toolui::Text("editor.vector_model.say.stepJoinNodes"_k));
         m.select_nodes({});
     }
     if (act("close", "editor.vector.arrange.close"_k, "editor.vector.arrange.closeTip"_k, 1))
-        apply(Json::array({Json{{"op", "close"}, {"subpath", sel[0].subpath}}}), "Close path");
+        apply(Json::array({Json{{"op", "close"}, {"subpath", sel[0].subpath}}}),
+              toolui::Text("editor.vector_model.say.stepClosePath"_k));
     if (act("reverse", "editor.vector.arrange.reverse"_k, "editor.vector.arrange.reverseTip"_k, 1))
-        apply(Json::array({Json{{"op", "reverse"}, {"subpath", sel[0].subpath}}}), "Reverse path");
+        apply(Json::array({Json{{"op", "reverse"}, {"subpath", sel[0].subpath}}}),
+              toolui::Text("editor.vector_model.say.stepReversePath"_k));
     ui.close();
 }
 
@@ -801,7 +819,7 @@ void VectorPanel::status(Ui& ui, const VectorHost& host) {
     };
     if (!m.status().empty()) {
         toolui::LabelProps p;
-        p.text = literal_text(m.status());
+        p.text = m.status();
         p.layout.shrink = 1.0f;
         p.layout.minWidth = 0.0f;
         toolui::label(ui, "message", p);

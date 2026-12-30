@@ -29,14 +29,14 @@ constexpr double kBrowserJobTimeoutSeconds =
     900;  // a safety net far above a decode or a trace: the commands' own caps decide
 constexpr float kDialogWidth = 460.0f, kPreviewHeight = 120.0f;
 
-const char* run_label(BrowserAction a) {
+toolui::Text run_label(BrowserAction a) {
     switch (a) {
-        case BrowserAction::SheetFromVideo: return "Make sheet";
-        case BrowserAction::FixSheet: return "Apply";
-        case BrowserAction::TraceToVector: return "Trace";
-        case BrowserAction::Retopologise: return "Retopologise";
+        case BrowserAction::SheetFromVideo: return toolui::Text("editor.files_actions.say.makeSheet"_k);
+        case BrowserAction::FixSheet: return toolui::Text("editor.files_actions.say.apply"_k);
+        case BrowserAction::TraceToVector: return toolui::Text("editor.files_actions.say.trace"_k);
+        case BrowserAction::Retopologise: return toolui::Text("editor.files_actions.say.retopologise"_k);
     }
-    return "Run";
+    return toolui::Text("editor.files_actions.say.run"_k);
 }
 
 Json current_args(const BrowserActionUi& a, bool dryRun) {
@@ -49,7 +49,7 @@ Json current_args(const BrowserActionUi& a, bool dryRun) {
     return Json::object();
 }
 
-std::string current_problem(const BrowserActionUi& a) {
+toolui::Text current_problem(const BrowserActionUi& a) {
     switch (a.action) {
         case BrowserAction::SheetFromVideo: return video_sheet_problem(a.path, a.video);
         case BrowserAction::FixSheet: return sheet_fix_problem(a.path, a.fix);
@@ -70,72 +70,73 @@ struct Fields {
         if (recording) nodes.emplace_back(name, ui.child_id("value"));
     }
     template <class Control>
-    void row(const char* key, const char* name, const char* tip, Control&& control) {
+    void row(const char* key, const toolui::Text& name, const toolui::Text& tip, Control&& control) {
         toolui::FormRowProps props;
-        props.name = literal_text(name);
-        props.tooltip = literal_text(tip);
+        props.name = name;
+        props.tooltip = tip;
         toolui::form_row(ui, key, props, std::forward<Control>(control));
     }
-    void number(const char* key, const char* name, const char* at, const char* tip, double& value, double min,
-                double max, int decimals, const char* unit = "") {
+    void number(const char* key, const toolui::Text& name, const char* at, const toolui::Text& tip, double& value,
+                double min, double max, int decimals, const char* unit = "") {
         row(key, name, tip, [&] {
             toolui::NumberFieldProps props;
-            props.name = literal_text(name);
+            props.name = name;
             props.value = value;
             props.min = min;
             props.max = max;
             props.step = decimals == 0 ? 1.0 : 0.0;
             props.decimals = decimals;
             props.unit = unit;
-            props.tooltip = literal_text(tip);
+            props.tooltip = tip;
             props.enabled = !running;
             note(at);
             if (const toolui::NumberFieldResult r = toolui::number_field(ui, "value", props); r.changed)
                 value = std::clamp(r.value, min, max);
         });
     }
-    void integer(const char* key, const char* name, const char* at, const char* tip, int& value, int min, int max) {
+    void integer(const char* key, const toolui::Text& name, const char* at, const toolui::Text& tip, int& value,
+                 int min, int max) {
         double v = value;
         number(key, name, at, tip, v, min, max, 0);
         value = int(std::lround(std::clamp(v, double(min), double(max))));
     }
-    void text(const char* key, const char* name, const char* at, const char* tip, const std::string& hint,
-              std::string& value) {
+    void text(const char* key, const toolui::Text& name, const char* at, const toolui::Text& tip,
+              const toolui::Text& hint, std::string& value) {
         row(key, name, tip, [&] {
             toolui::TextFieldProps props;
-            props.name = literal_text(name);
+            props.name = name;
             props.value = value;
-            props.placeholder = literal_text(hint);
-            props.tooltip = literal_text(tip);
+            props.placeholder = hint;
+            props.tooltip = tip;
             props.enabled = !running;
             note(at);
             const toolui::TextFieldResult r = toolui::text_field(ui, "value", props);
             if (r.changed || r.value != value) value = r.value;
         });
     }
-    void check(const char* key, const char* name, const char* at, const char* tip, bool& value) {
+    void check(const char* key, const toolui::Text& name, const char* at, const toolui::Text& tip, bool& value) {
         toolui::CheckboxProps props;
-        props.name = literal_text(name);
+        props.name = name;
         props.value = value ? toolui::CheckState::On : toolui::CheckState::Off;
-        props.tooltip = literal_text(tip);
+        props.tooltip = tip;
         props.enabled = !running;
         if (recording) nodes.emplace_back(at, ui.child_id(key));
         if (const toolui::CheckResult r = toolui::checkbox(ui, key, props); r.changed) value = r.checked;
     }
     // `choices`: {key, name}.
-    void choice(const char* key, const char* name, const char* at, const char* tip,
-                std::initializer_list<std::pair<const char*, const char*>> choices, std::string& value,
-                bool enabled = true, const char* why = "") {
+    void choice(const char* key, const toolui::Text& name, const char* at, const toolui::Text& tip,
+                std::initializer_list<std::pair<const char*, toolui::Text>> choices, std::string& value,
+                bool enabled = true, const toolui::Text& why = {}) {
         row(key, name, tip, [&] {
             std::vector<toolui::DropOption> options;
-            for (const auto& [k, n] : choices) options.push_back({.key = k, .name = literal_text(n)});
+            for (const auto& [k, n] : choices) options.push_back({.key = k, .name = n});
             toolui::DropDownProps props;
-            props.name = literal_text(name);
+            props.name = name;
             props.options = options;
             props.value = value;
-            props.tooltip = literal_text(tip);
+            props.tooltip = tip;
             props.enabled = enabled && !running;
-            props.reason = literal_text(why);
+            props.reason = why;
             note(at);
             if (const toolui::DropDownResult r = toolui::drop_down(ui, "value", props); r.changed) value = r.value;
         });
@@ -143,108 +144,110 @@ struct Fields {
 };
 
 void video_fields(Fields& f, VideoSheetForm& form) {
-    f.number("fps", "Frames per second", "proj:act:fps",
-             "How many frames are sampled per second of video (up to 60). 0 uses the video's own rate.", form.fps, 0,
-             1000, 2);
-    f.check("loop", "Find the best loop", "proj:act:loop",
-            "Pick the shortest part of the run that repeats best, so the clip loops without a jump. Off keeps every "
-            "frame and plays it once.",
-            form.loop);
+    f.number("fps", toolui::Text("editor.files_actions.say.framesPerSecond"_k), "proj:act:fps",
+             toolui::Text("editor.files_actions.say.howManyFramesAreSampledPer"_k), form.fps, 0, 1000, 2);
+    f.check("loop", toolui::Text("editor.files_actions.say.findTheBestLoop"_k), "proj:act:loop",
+            toolui::Text("editor.files_actions.say.pickTheShortestPartOfThe"_k), form.loop);
     if (form.loop)
-        f.integer("minloop", "Fewest loop frames", "proj:act:minloop",
-                  "The loop the search picks has at least this many frames.", form.minLoopFrames, 1, 256);
+        f.integer("minloop", toolui::Text("editor.files_actions.say.fewestLoopFrames"_k), "proj:act:minloop",
+                  toolui::Text("editor.files_actions.say.theLoopTheSearchPicksHas"_k), form.minLoopFrames, 1, 256);
     if (form.background != "auto" && form.background != "colour") form.background = "none";
-    f.choice("background", "Background", "proj:act:background",
-             "A flat background colour to make transparent in every frame. Auto measures it from the borders of the "
-             "video.",
-             {{"none", "None (keep the picture)"}, {"auto", "Auto (measure from the borders)"}, {"colour", "A colour"}},
+    f.choice("background", toolui::Text("editor.files_actions.say.background"_k), "proj:act:background",
+             toolui::Text("editor.files_actions.say.aFlatBackgroundColourToMake"_k),
+             {{"none", toolui::Text("editor.files_actions.say.noneKeepThePicture"_k)},
+              {"auto", toolui::Text("editor.files_actions.say.autoMeasureFromTheBorders"_k)},
+              {"colour", toolui::Text("editor.files_actions.say.aColour"_k)}},
              form.background);
     if (form.background == "colour")
-        f.text("colour", "Colour", "proj:act:colour", "The colour to key out, like #00ff00.", "", form.colour);
-    f.text("out", "Save as", "proj:act:out",
-           "The PNG to write. Empty: <video name>_sheet.png next to the video. An existing file is replaced.",
-           "<video>_sheet.png", form.out);
+        f.text("colour", toolui::Text("editor.files_actions.say.colour"_k), "proj:act:colour",
+               toolui::Text("editor.files_actions.say.theColourToKeyOutLike"_k), {}, form.colour);
+    f.text("out", toolui::Text("editor.files_actions.say.saveAs"_k), "proj:act:out",
+           toolui::Text("editor.files_actions.say.thePngToWriteEmptyVideo"_k),
+           toolui::Text("editor.files_actions.say.videoSheetPng"_k), form.out);
 }
 
 void fix_fields(Fields& f, SheetFixForm& form, const std::string& path) {
     if (form.pivot != "center" && form.pivot != "keep") form.pivot = "feet";
-    f.choice("pivot", "Pivot", "proj:act:pivot",
-             "What every frame is lined up on: feet (the lowest ink row on one baseline, the body on one column), "
-             "center (the middle of the ink) or keep (nothing moves; only the cell is unified).",
-             {{"feet", "feet"}, {"center", "center"}, {"keep", "keep"}}, form.pivot);
-    f.check("keepmotion", "Keep the real motion", "proj:act:keepmotion",
-            "Off: the character stands on one column. On: it keeps its path across the cell and only one-frame jitter "
-            "is removed.",
-            form.keepMotion);
-    f.check("mirror", "Mirror frames that face the other way", "proj:act:mirror",
-            "Flip a frame that is much closer to its neighbours mirrored (clips of 3 frames or more).", form.mirror);
-    f.number("fps", "Frames per second", "proj:act:fps", "The new speed of every clip. 0 keeps the sheet's own.",
-             form.fps, 0, 1000, 2);
-    f.integer("columns", "Columns", "proj:act:columns",
-              "Only for a picture with no sheet entry: frames per row. 0 uses the sheet entry.", form.columns, 0, 1024);
-    f.integer("rows", "Rows", "proj:act:rows",
-              "Only for a picture with no sheet entry: number of rows. 0 uses the sheet entry.", form.rows, 0, 1024);
-    f.text("out", "Save as", "proj:act:out",
-           "The PNG to write. Empty: <name>_fixed.png next to the picture; the original is kept.", "<name>_fixed.png",
-           form.out);
+    f.choice("pivot", toolui::Text("editor.files_actions.say.pivot"_k), "proj:act:pivot",
+             toolui::Text("editor.files_actions.say.whatEveryFrameIsLinedUp"_k),
+             {{"feet", toolui::Text("editor.files_actions.say.pivotFeet"_k)},
+              {"center", toolui::Text("editor.files_actions.say.pivotCenter"_k)},
+              {"keep", toolui::Text("editor.files_actions.say.pivotKeep"_k)}},
+             form.pivot);
+    f.check("keepmotion", toolui::Text("editor.files_actions.say.keepTheRealMotion"_k), "proj:act:keepmotion",
+            toolui::Text("editor.files_actions.say.offTheCharacterStandsOnOne"_k), form.keepMotion);
+    f.check("mirror", toolui::Text("editor.files_actions.say.mirrorFramesThatFaceTheOther"_k), "proj:act:mirror",
+            toolui::Text("editor.files_actions.say.flipAFrameThatIsMuch"_k), form.mirror);
+    f.number("fps", toolui::Text("editor.files_actions.say.framesPerSecond"_k), "proj:act:fps",
+             toolui::Text("editor.files_actions.say.theNewSpeedOfEveryClip"_k), form.fps, 0, 1000, 2);
+    f.integer("columns", toolui::Text("editor.files_actions.say.columns"_k), "proj:act:columns",
+              toolui::Text("editor.files_actions.say.onlyForAPictureWithNo"_k), form.columns, 0, 1024);
+    f.integer("rows", toolui::Text("editor.files_actions.say.rows"_k), "proj:act:rows",
+              toolui::Text("editor.files_actions.say.onlyForAPictureWithNo2"_k), form.rows, 0, 1024);
+    f.text("out", toolui::Text("editor.files_actions.say.saveAs"_k), "proj:act:out",
+           toolui::Text("editor.files_actions.say.thePngToWriteEmptyName"_k),
+           toolui::Text("editor.files_actions.say.nameFixedPng"_k), form.out);
     if (browser_same_file(form.out, path))
-        f.check("replace", "Replace the original", "proj:act:replace",
-                "Save as is the picture itself: applying overwrites it. Leave it off to keep the original.",
-                form.replaceSource);
+        f.check("replace", toolui::Text("editor.files_actions.say.replaceTheOriginal"_k), "proj:act:replace",
+                toolui::Text("editor.files_actions.say.saveAsIsThePictureItself"_k), form.replaceSource);
 }
 
 void retopo_fields(Fields& f, RetopoForm& form) {
-    f.integer("faces", "Faces", "proj:act:faces", "Faces wanted, about: 2000 suits a prop, 8000 to 20000 a character.",
-              form.faces, 4, 200000);
+    f.integer("faces", toolui::Text("editor.files_actions.say.faces"_k), "proj:act:faces",
+              toolui::Text("editor.files_actions.say.facesWantedAbout2000SuitsA"_k), form.faces, 4, 200000);
     if (form.symmetry != "x" && form.symmetry != "y" && form.symmetry != "z") form.symmetry = "none";
-    f.choice("symmetry", "Mirror", "proj:act:symmetry",
-             "Rebuild the half on the positive side of the plane through the origin and mirror it, so both sides "
-             "match.",
-             {{"none", "None"}, {"x", "Across X"}, {"y", "Across Y"}, {"z", "Across Z"}}, form.symmetry);
-    f.number("keephard", "Hard edges from", "proj:act:keephard",
-             "Edges sharper than this many degrees stay sharp edges. 180 keeps none.", form.keepHard, 0, 180, 0,
+    f.choice("symmetry", toolui::Text("editor.files_actions.say.mirror"_k), "proj:act:symmetry",
+             toolui::Text("editor.files_actions.say.rebuildTheHalfOnThePositive"_k),
+             {{"none", toolui::Text("editor.files_actions.say.none"_k)},
+              {"x", toolui::Text("editor.files_actions.say.acrossX"_k)},
+              {"y", toolui::Text("editor.files_actions.say.acrossY"_k)},
+              {"z", toolui::Text("editor.files_actions.say.acrossZ"_k)}},
+             form.symmetry);
+    f.number("keephard", toolui::Text("editor.files_actions.say.hardEdgesFrom"_k), "proj:act:keephard",
+             toolui::Text("editor.files_actions.say.edgesSharperThanThisManyDegrees"_k), form.keepHard, 0, 180, 0,
              " deg");
     if (form.uv != "unwrap") form.uv = "hidden";
-    f.choice("uv", "UVs", "proj:act:uv", "Where the new mesh is cut to lie flat.",
-             {{"hidden", "Seams out of sight"}, {"unwrap", "xatlas unwrap"}}, form.uv);
-    f.check("bake", "Bake the original's maps", "proj:act:bake",
-            "Normal, occlusion and colour maps (and metal-rough and emissive when it has them) taken from the dense "
-            "mesh. Off: the new mesh keeps the material factors but none of the pictures.",
-            form.bake);
+    f.choice("uv", toolui::literal_text("UVs"), "proj:act:uv",
+             toolui::Text("editor.files_actions.say.whereTheNewMeshIsCut"_k),
+             {{"hidden", toolui::Text("editor.files_actions.say.seamsOutOfSight"_k)},
+              {"unwrap", toolui::Text("editor.files_actions.say.xatlasUnwrap"_k)}},
+             form.uv);
+    f.check("bake", toolui::Text("editor.files_actions.say.bakeTheOriginalSMaps"_k), "proj:act:bake",
+            toolui::Text("editor.files_actions.say.normalOcclusionAndColourMapsAnd"_k), form.bake);
     std::string size = std::to_string(form.size);
-    f.choice("mapsize", "Map size", "proj:act:mapsize",
-             "Pixels of each side of the maps. Larger keeps finer detail and takes longer.",
-             {{"512", "512"}, {"1024", "1024"}, {"2048", "2048"}, {"4096", "4096"}}, size, form.bake,
-             "Turn on \"Bake the original's maps\" first.");
+    f.choice("mapsize", toolui::Text("editor.files_actions.say.mapSize"_k), "proj:act:mapsize",
+             toolui::Text("editor.files_actions.say.pixelsOfEachSideOfThe"_k),
+             {{"512", toolui::literal_text("512")},
+              {"1024", toolui::literal_text("1024")},
+              {"2048", toolui::literal_text("2048")},
+              {"4096", toolui::literal_text("4096")}},
+             size, form.bake, toolui::Text("editor.files_actions.say.turnOnBakeTheOriginalS"_k));
     form.size = size == "512" ? 512 : size == "2048" ? 2048 : size == "4096" ? 4096 : size == "1024" ? 1024 : form.size;
-    f.text("out", "Save as", "proj:act:out",
-           "The model document to write, under assets/. Empty: <name>_retopo.model.json next to the source, which is "
-           "never changed.",
-           "<name>_retopo.model.json", form.out);
-    f.check(
-        "overwrite", "Replace files that exist", "proj:act:overwrite",
-        "Without this the files of an earlier run are only remade with the same options and if nobody changed them.",
-        form.overwrite);
+    f.text("out", toolui::Text("editor.files_actions.say.saveAs"_k), "proj:act:out",
+           toolui::Text("editor.files_actions.say.theModelDocumentToWriteUnder"_k),
+           toolui::Text("editor.files_actions.say.nameRetopoModelJson"_k), form.out);
+    f.check("overwrite", toolui::Text("editor.files_actions.say.replaceFilesThatExist"_k), "proj:act:overwrite",
+            toolui::Text("editor.files_actions.say.withoutThisTheFilesOfAn"_k), form.overwrite);
 }
 
 void trace_fields(Fields& f, TraceForm& form) {
-    f.integer("colours", "Colours", "proj:act:colours",
-              "How many colours the SVG keeps (1 to 64). A picture with fewer keeps its own.", form.colours, 1, 64);
-    f.integer("minarea", "Smallest region (px)", "proj:act:minarea",
-              "Regions of fewer pixels than this are merged into their neighbour. For pixel art use 1.", form.minArea,
-              0, 100000);
+    f.integer("colours", toolui::Text("editor.files_actions.say.colours"_k), "proj:act:colours",
+              toolui::Text("editor.files_actions.say.howManyColoursTheSvgKeeps"_k), form.colours, 1, 64);
+    f.integer("minarea", toolui::Text("editor.files_actions.say.smallestRegionPx"_k), "proj:act:minarea",
+              toolui::Text("editor.files_actions.say.regionsOfFewerPixelsThanThis"_k), form.minArea, 0, 100000);
     toolui::ButtonProps pixel;
-    pixel.name = literal_text("Pixel art: 1");
+    pixel.name = toolui::Text("editor.files.say.pixelArt1"_k);
     pixel.enabled = !f.running;
     if (f.recording) f.nodes.emplace_back("proj:act:pixelart", f.ui.child_id("pixelart"));
     if (toolui::button(f.ui, "pixelart", pixel).clicked) {
         form.minArea = 1;
         f.ui.invalidate();
     }
-    f.text("out", "Save as", "proj:act:out", "The .svg to write. Empty: the picture's name with .svg.", "<picture>.svg",
-           form.out);
-    f.check("overwrite", "Replace it if it exists", "proj:act:overwrite",
-            "Without this an existing .svg is kept and the trace stops with a message.", form.overwrite);
+    f.text("out", toolui::Text("editor.files_actions.say.saveAs"_k), "proj:act:out",
+           toolui::Text("editor.files_actions.say.theSvgToWriteEmptyThe"_k),
+           toolui::Text("editor.files_actions.say.pictureSvg"_k), form.out);
+    f.check("overwrite", toolui::Text("editor.files_actions.say.replaceItIfItExists"_k), "proj:act:overwrite",
+            toolui::Text("editor.files_actions.say.withoutThisAnExistingSvgIs"_k), form.overwrite);
 }
 
 }  // namespace
@@ -267,7 +270,7 @@ void Editor::reset_browser_action() {
 void Editor::start_browser_action(bool dryRun) {
     BrowserActionUi& a = browserAct_;
     if (!engine_ || a.running || a.path.empty() || projectDir_.empty()) return;
-    const std::string problem = current_problem(a);
+    const toolui::Text problem = current_problem(a);
     if (!problem.empty()) {
         a.message = problem;
         a.messageBad = true;
@@ -279,10 +282,10 @@ void Editor::start_browser_action(bool dryRun) {
     a.runProject = projectDir_;
     a.runCommand = browser_action_command(a.action);
     a.runArgs = current_args(a, dryRun);
-    a.message.clear();
+    a.message = {};
     a.messageBad = false;
     if (!browserJob_.start(stdfs::path(projectDir_), a.runCommand, a.runArgs, kBrowserJobTimeoutSeconds)) {
-        a.message = "Another command is still running: wait for it or press Cancel.";
+        a.message = toolui::Text("editor.files_actions.say.anotherCommandIsStillRunningWait"_k);
         a.messageBad = true;
         return;
     }
@@ -306,15 +309,17 @@ void Editor::poll_browser_action() {
     a.running = false;
     if (!mine) return;
     if (done->cancelled) {
-        a.message = "Cancelled: nothing was reported, and a file may have been written: check the Project panel. Run "
-                    "it again when you are ready.";
+        a.message = toolui::Text("editor.files_actions.say.cancelledNothingWasReportedAndA"_k);
         a.messageBad = false;
         return;
     }
     if (!done->ok) {
-        a.message = done->error + (done->hint.empty() ? std::string() : " " + done->hint);
+        a.message = toolui::literal_text(done->error + (done->hint.empty() ? std::string() : " " + done->hint));
         a.messageBad = true;
-        if (!a.open) notify(std::string(browser_action_label(a.runAction)) + " failed: " + a.message, 2);
+        if (!a.open)
+            notify(toolui::Text("editor.files.say.actionFailed"_k,
+                                Json{{"action", browser_action_label(a.runAction)}, {"error", a.message}}),
+                   2);
         return;
     }
     if (a.runDry) {
@@ -323,7 +328,7 @@ void Editor::poll_browser_action() {
         key.erase("dryRun");
         a.previewKey = key.dump();
         a.previewBad = false;
-        a.message.clear();
+        a.message = {};
         return;
     }
     // The editor reacts as to any command (the Files panel reads the folder again, the assets are listed anew).
@@ -333,14 +338,14 @@ void Editor::poll_browser_action() {
     after_command(a.runCommand, a.runArgs, r);
     project_files_changed();
     std::string file;
-    const std::string text = browser_action_done(a.runAction, done->value, file);
+    const toolui::Text text = browser_action_done(a.runAction, done->value, file);
     const std::string next = browser_action_next_step(done->value);
-    notify(text + (next.empty() ? std::string() : " Next: " + next));
+    notify(next.empty() ? text : toolui::Text("editor.files.say.next"_k, Json{{"text", text}, {"next", next}}));
     if (a.runAction == BrowserAction::Retopologise && a.open && a.path == a.runPath) {
         // the report (distances, seam in sight, warnings) stays in the dialog until it is closed
         a.previewLines = browser_action_preview(a.runAction, done->value, a.runArgs);
         a.previewKey = a.runArgs.dump();
-        a.message.clear();
+        a.message = {};
         return;
     }
     const bool stillHere = a.open && a.path == a.runPath;  // not closed or turned to another file meanwhile
@@ -356,33 +361,30 @@ void Editor::declare_browser_action_dialog(std::vector<std::pair<std::string, st
     toolui::Ui& ui = shell_->ui();
     const BrowserAction act = a.action;
     const bool recording = at_recording();
-    const std::string problem = current_problem(a);
+    const toolui::Text problem = current_problem(a);
     const bool blocked = a.running || !problem.empty();
 
     toolui::DialogProps props;
-    props.title = literal_text(browser_action_label(act));
+    props.title = browser_action_label(act);
     props.message = literal_text(a.path);
     props.layout.width = kDialogWidth;
-    const char* whyBlocked = a.running ? "The command is running." : "Fix what is written over the buttons first.";
+    const toolui::Text whyBlocked = a.running ? toolui::Text("editor.files_actions.say.theCommandIsRunning"_k)
+                                              : toolui::Text("editor.files_actions.say.fixWhatIsWrittenOverThe"_k);
     if (act != BrowserAction::Retopologise)  // model.retopo has no dry run
-        props.buttons.push_back(
-            {.key = "preview",
-             .name = literal_text("Preview"),
-             .enabled = !blocked,
-             .reason = literal_text(whyBlocked),
-             .tooltip =
-                 literal_text("Run the command with dryRun: it reports what it would write and writes nothing.")});
-    props.buttons.push_back(
-        {.key = "run", .name = literal_text(run_label(act)), .enabled = !blocked, .reason = literal_text(whyBlocked)});
+        props.buttons.push_back({.key = "preview",
+                                 .name = toolui::Text("editor.files.say.preview"_k),
+                                 .enabled = !blocked,
+                                 .reason = whyBlocked,
+                                 .tooltip = toolui::Text("editor.files.say.runTheCommandWithDryrun"_k)});
+    props.buttons.push_back({.key = "run", .name = run_label(act), .enabled = !blocked, .reason = whyBlocked});
     if (act == BrowserAction::Retopologise)
-        props.buttons.back().tooltip =
-            literal_text("Writes a new model next to the source; the source is not changed.");
+        props.buttons.back().tooltip = toolui::Text("editor.files.say.writesANewModelNext"_k);
     if (a.running)  // Escape does not stop a command
         props.buttons.push_back({.key = "stop",
-                                 .name = literal_text("Cancel"),
-                                 .tooltip = literal_text("Stop the command; nothing is reported.")});
+                                 .name = toolui::Text("editor.files.say.cancel"_k),
+                                 .tooltip = toolui::Text("editor.files.say.stopTheCommandNothingIs"_k)});
     else
-        props.buttons.push_back({.key = "close", .name = literal_text("Close"), .cancel = true});
+        props.buttons.push_back({.key = "close", .name = toolui::Text("editor.files.say.close"_k), .cancel = true});
 
     toolui::DialogResult dialog = toolui::dialog_begin(ui, "editor/files-action", props);
     Fields f{ui, nodes, a.running, recording};
@@ -392,9 +394,9 @@ void Editor::declare_browser_action_dialog(std::vector<std::pair<std::string, st
         case BrowserAction::Retopologise: retopo_fields(f, a.retopo); break;
         case BrowserAction::TraceToVector: trace_fields(f, a.trace); break;
     }
-    const auto say = [&](const char* key, const std::string& text, toolui::ColorRole ink) {
+    const auto say = [&](const char* key, const toolui::Text& text, toolui::ColorRole ink) {
         toolui::NodeDesc line;
-        line.text = literal_text(text);
+        line.text = text;
         line.look.wrap = true;
         line.decor.ink = ink;
         ui.leaf(key, line);
@@ -405,11 +407,13 @@ void Editor::declare_browser_action_dialog(std::vector<std::pair<std::string, st
         const bool stale = a.previewKey != current_args(a, false).dump();
         say("heading",
             act == BrowserAction::Retopologise
-                ? (stale ? "Result of the last run (the options changed since)" : "Result")
-                : (stale ? "Preview (the options changed: press Preview again)" : "Preview"),
+                ? (stale ? toolui::Text("editor.files_actions.say.resultOfTheLastRunThe"_k)
+                         : toolui::Text("editor.files_actions.say.result"_k))
+                : (stale ? toolui::Text("editor.files_actions.say.previewTheOptionsChangedPressPreview"_k)
+                         : toolui::Text("editor.files_actions.say.preview"_k)),
             toolui::ColorRole::TextDim);
         toolui::ScrollAreaProps box;
-        box.name = literal_text("Preview");
+        box.name = toolui::Text("editor.files.say.preview"_k);
         box.focusable = true;
         box.layout.height = kPreviewHeight;
         if (recording) nodes.emplace_back("proj:act:preview-box", ui.child_id("preview-box"));
@@ -425,7 +429,8 @@ void Editor::declare_browser_action_dialog(std::vector<std::pair<std::string, st
     }
     if (a.running) {
         if (recording) nodes.emplace_back("proj:act:working", ui.child_id("working"));
-        say("working", "Working... " + std::to_string(int(browserJob_.elapsed_seconds())) + " s",
+        say("working",
+            toolui::Text("editor.files_actions.say.workingS"_k, Json{{"seconds", int(browserJob_.elapsed_seconds())}}),
             toolui::ColorRole::Text);
     }
     toolui::dialog_end(ui, props, dialog);

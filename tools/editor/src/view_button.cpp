@@ -7,7 +7,7 @@
 #include "fa/scene/follow_camera.h"
 #include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/menus.h"
-#include "frame_strings.h"
+#include "editor_strings.h"
 
 namespace fa::editor {
 
@@ -41,12 +41,13 @@ const std::vector<menus::Item>& Editor::view_items() {
     key = key * 256u + std::uint64_t(viewportView_);
     ProjectScene* drawings = projectWindows_ ? &projectWindows_->scene() : nullptr;
     if (drawings) key ^= drawings->menu_key() * 0x100000001b3ull;
+    if (shell_) key ^= shell_->strings().generation() * 0x9e3779b97f4a7c15ull;  // another language: other words
     if (key == viewItemsKey_ && !viewItems_.empty()) return viewItems_;
     viewItemsKey_ = key;
     viewItems_.clear();
 
     toolui::Strings own;  // without a frame (the unit tests): the same words
-    if (!shell_) (void)own.add("en", frame_strings(), "tools/editor/src/frame_strings.cpp");
+    if (!shell_) add_editor_strings(own);
     toolui::Strings& words = shell_ ? shell_->strings() : own;
     const auto say = [&words](toolui::TextKey text) { return std::string(words.resolve(text)); };
     const auto item = [this](const char* id, std::string label, std::function<void()> run, std::string at) {
@@ -165,9 +166,8 @@ const std::vector<menus::Item>& Editor::view_items() {
             if (!all)
                 i.reason = say("editor.view.projectDrawingsOff"_k);
             else if (!entry.usedInstead.empty())
-                i.reason = std::string(words.resolve(toolui::Text::localized(
-                    Json{{"en", entry.usedInstead + ".js has this title and is drawn instead."},
-                         {"es", entry.usedInstead + ".js tiene este título y se dibuja en su lugar."}})));
+                i.reason = std::string(
+                    words.resolve({"editor.menu.drawings.usedInstead"_k, Json{{"name", entry.usedInstead}}}));
             i.atName = "menu:project-drawings:" + entry.id;
             i.action = [this, id = entry.id, on = entry.on] {
                 if (projectWindows_) projectWindows_->scene().show(id, !on);
@@ -176,8 +176,7 @@ const std::vector<menus::Item>& Editor::view_items() {
             if (!entry.usedInstead.empty()) {
                 menus::Item use;
                 use.key = "use:" + entry.id;
-                use.label = std::string(words.resolve(toolui::Text::localized(
-                    Json{{"en", "Use " + entry.name + ".js"}, {"es", "Usar " + entry.name + ".js"}})));
+                use.label = std::string(words.resolve({"editor.menu.drawings.use"_k, Json{{"name", entry.name}}}));
                 use.atName = "menu:project-drawings:use:" + entry.id;
                 use.action = [this, id = entry.id] {
                     if (projectWindows_) projectWindows_->scene().use(id);

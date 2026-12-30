@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "child_command_job.h"
+#include "editor_rig.h"
 #include "doctest.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
@@ -16,6 +17,7 @@
 
 using namespace fa;
 using namespace fa::editor;
+using fa::editor::testing::en;
 namespace stdfs = std::filesystem;
 
 namespace {
@@ -218,10 +220,10 @@ TEST_CASE("review_pick_plan: the command, its arguments and the files it moves")
     // What cannot be asked.
     CHECK_FALSE(review_pick_plan(s, 9, true, "").error.empty());
     m["items"][1]["ok"] = false;
-    CHECK(review_pick_plan(review_sheet_view(m), 2, true, "").error.find("failed") != std::string::npos);
+    CHECK(en(review_pick_plan(review_sheet_view(m), 2, true, "").error).find("failed") != std::string::npos);
     m["picked"] = Json::object({{"n", 1}});
     const ReviewPickPlan answered = review_pick_plan(review_sheet_view(m), 2, true, "");
-    CHECK(answered.error.find("already answered") != std::string::npos);
+    CHECK(en(answered.error).find("already answered") != std::string::npos);
 
     // A long note is cut to what review.pick takes.
     CHECK(review_pick_plan(review_sheet_view(manifest(2, 2)), 1, true, std::string(900, 'x'))
@@ -243,7 +245,7 @@ TEST_CASE("review_pick_plan: a sheet of asset candidates is answered by assets.p
     CHECK(p.args["note"] == "warm colours");
     CHECK_FALSE(p.args.contains("drop"));
     s.slot.clear();
-    CHECK(review_pick_plan(s, 2, true, "").error.find("slot") != std::string::npos);
+    CHECK(en(review_pick_plan(s, 2, true, "").error).find("slot") != std::string::npos);
 }
 
 TEST_CASE("review_superseded: only the newest sheet of candidates of a slot can be picked") {

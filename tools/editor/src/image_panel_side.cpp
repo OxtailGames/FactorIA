@@ -8,6 +8,8 @@
 #include <utility>
 
 #include "fa/tooling/image_doc.h"
+
+#include "editor_strings.h"
 #include "image_layer_thumb.h"
 #include "image_panel.h"
 #include "image_panel_parts.h"
@@ -759,7 +761,7 @@ void ImagePanel::inspector(Ui& ui, const ImageHost& host) {
     box.reason = playing_reason();
     ui.open("insp", box);
     words(ui, "name",
-          literal_text((layer.name.empty() ? std::string("(unnamed)") : layer.name) + "  (" +
+          literal_text((layer.name.empty() ? ui.strings().resolve("editor.image.say.unnamed"_k) : layer.name) + "  (" +
                        image_layer_kind_name(layer.kind) + ")"),
           false);
     const auto set = [&](const char* key, const Json& value, const char* label) {
@@ -892,7 +894,7 @@ void ImagePanel::inspector(Ui& ui, const ImageHost& host) {
     }
     if (!layer.masks.empty())
         words(ui, "masks",
-              Text("editor.image.insp.masks"_k, Json::object({{"n", static_cast<int>(layer.masks.size())}})), true,
+              Text("editor.image.insp.masks"_k, Json::object({{"count", static_cast<int>(layer.masks.size())}})), true,
               true);
     operations(ui, host, false);
     operations(ui, host, true);
@@ -937,7 +939,8 @@ void ImagePanel::operations(Ui& ui, const ImageHost& host, bool effect) {
             const toolui::PopoverResult r = toolui::popover(ui, "add-menu", p, [&] {
                 for (const ImageOpInfo& t : effect ? image_effect_types() : image_adjustment_types()) {
                     if (push(ui, nodes_, t.name, "img:" + area + ":add:" + t.name,
-                             button_of(literal_text(t.name), literal_text(t.description)))) {
+                             button_of(literal_text(t.name),
+                                       described(ui.strings(), "imageOp", t.name, t.description)))) {
                         host.edited(m.add_operation(path, effect, t.name));
                         view_.selectedOp = static_cast<int>(list.size());
                         view_.selectedOpEffect = effect;

@@ -13,6 +13,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "fa/toolui/text.h"
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/scene/voxel_doc.h"
@@ -128,7 +129,7 @@ Json voxel_undo_args(const Json& entry);
 // That command's name ("" when the entry is not one): undo and redo run it as it is and keep the restore it returns.
 std::string voxel_undo_command(const Json& entry);
 // The sentence the panel shows when a command result says its edit cannot be undone ("" when it can).
-std::string voxel_no_undo_note(const Json& commandResult);
+toolui::Text voxel_no_undo_note(const Json& commandResult);
 
 // ======================================================================================================== the viewport tool ==
 // The tool of the 3D viewport (voxel_tool.cpp; Voxel panel > Viewport tool). WHERE THE DOCUMENT SITS: at the world origin, no
@@ -142,7 +143,8 @@ enum class VoxelToolMode { Off, Add, Remove, Paint, Box, Extrude };
 VoxelToolMode voxel_tool_mode_for_key(int n);
 // The palette entry `delta` steps from `color`, kept between 1 and `last` (the keys [ and ]).
 int voxel_tool_step_color(int color, int delta, int last);
-const char* voxel_tool_mode_name(VoxelToolMode m);  // "Off", "Add", "Remove", "Paint", "Box", "Extrude"
+const char* voxel_tool_mode_name(VoxelToolMode m);    // "Off", "Add", "Remove", "Paint", "Box", "Extrude" (stable keys)
+toolui::Text voxel_tool_mode_label(VoxelToolMode m);  // what a person reads
 // What a mode does with Shift held ("opposite"): Add removes, Remove adds, Box carves, Extrude pushes the face in. Paint has none.
 bool voxel_tool_has_opposite(VoxelToolMode m);
 

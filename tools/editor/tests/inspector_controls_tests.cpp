@@ -152,7 +152,7 @@ struct Rig {
             }
         FAIL("not offered: " << name);
     }
-    std::string told() const { return ed->toasts_.empty() ? std::string() : ed->toasts_.back().text; }
+    std::string told() const { return ed->toasts_.empty() ? std::string() : ed->english(ed->toasts_.back().text); }
     const MeshRenderer& mesh(const std::string& id) { return *ed->world().get<MeshRenderer>(ed->world().find(id)); }
     void set(const std::string& id, const std::string& component, const Json& fields) {
         const CommandResult r = ed->engine_->commands().call(

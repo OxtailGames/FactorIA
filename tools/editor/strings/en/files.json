@@ -1,0 +1,33 @@
+{
+  "editor": {
+    "files": {
+      "say": {
+        "actionFailed": "{action} failed: {error}",
+        "cancel": "Cancel",
+        "close": "Close",
+        "couldNotDelete": "Could not delete {deleteAsk}: {err}",
+        "couldNotRegenerate": "Could not regenerate: {err}",
+        "couldNotSaveThePrefab": "Could not save the prefab: {err}",
+        "couldNotSpawn": "Could not spawn {path}: {err}",
+        "deleteRemovesOneFileAt": "Delete removes one file at a time: select one.",
+        "deleted": "Deleted {deleteAsk}",
+        "new": "New",
+        "next": "{text} Next: {next}",
+        "nothingToRegenerate": "Nothing to regenerate.",
+        "pixelArt1": "Pixel art: 1",
+        "preview": "Preview",
+        "regenerated": {
+          "one": "Regenerated {count} asset.",
+          "other": "Regenerated {count} assets."
+        },
+        "regeneratedFailed": "Regenerated {done}, {failed} failed: {first}",
+        "runTheCommandWithDryrun": "Run the command with dryRun: it reports what it would write and writes nothing.",
+        "saved": "Saved {path}",
+        "savedTabChangedOutside": "{file} was changed outside: choose Keep mine or Take theirs in its tab first",
+        "savedTabGone": "{file} is not there: press Write it back in its tab, or close it",
+        "stopTheCommandNothingIs": "Stop the command; nothing is reported.",
+        "writesANewModelNext": "Writes a new model next to the source; the source is not changed."
+      }
+    }
+  }
+}

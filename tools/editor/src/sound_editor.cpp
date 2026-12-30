@@ -9,6 +9,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 bool is_sound_file(const std::string& path) {
@@ -45,7 +47,7 @@ SoundHost Editor::sound_host() {
     host.files = &sound_.files;
     host.filesRevision = sound_.filesRevision;
     host.open = [this](const std::string& rel) { open_sound_document(rel); };
-    host.notify = [this](const std::string& text, int level) { notify(text, level); };
+    host.notify = [this](const toolui::Text& text, int level) { notify(text, level); };
     host.save = [this] { sound_save(); };
     host.edited = [this](const SoundEditOutcome& out) { sound_edited(out); };
     host.picture = [this](int w, int h, const std::uint8_t* rgba) -> std::uint32_t {
@@ -126,7 +128,8 @@ bool Editor::open_sound_document(const std::string& rel) {
     showSound_ = true;
     open_panel("sound");
     sound_.panel->focus_wave();
-    if (!ok) notify("Cannot open " + rel + " in the Sound panel: " + m.error(), 2);
+    if (!ok)
+        notify(toolui::Text("editor.sound.say.cannotOpenInTheSound"_k, Json{{"rel", rel}, {"error", m.error()}}), 2);
     wake_in(0.0, "sound");
     return ok;
 }
@@ -154,13 +157,13 @@ void Editor::sound_release() {
 void Editor::sound_save() {
     if (!sound_.model || !sound_.model->is_open() || !sound_.model->editable()) return;
     if (play_ != PlayState::Edit) {
-        notify("Stop the game before baking the sound.", 1);
+        notify("editor.sound.say.stopTheGameBeforeBaking"_k, 1);
         return;
     }
     sound_.model->set_overwrite_on_save(sound_.panel->overwrite_baked());
     const SoundEditOutcome out = sound_.model->save();
     if (!out.ok)
-        notify(out.error, 2);
+        notify(toolui::literal_text(out.error), 2);
     else {
         sound_.model->set_status("Baked " + sound_.model->baked_path());
         project_files_changed();
@@ -170,7 +173,7 @@ void Editor::sound_save() {
 void Editor::sound_edited(const SoundEditOutcome& out) {
     wake_in(0.0, "sound");
     if (!out.ok) {
-        notify(out.error, 1);
+        notify(toolui::literal_text(out.error), 1);
         return;
     }
     if (out.step <= 0 || !sound_.model) return;
@@ -193,13 +196,16 @@ void Editor::sound_collect_steps() {
 void Editor::sound_apply_undo(const Json& entry, bool forward) {
     const int id = entry["$sound"].value("step", 0);
     if (!sound_.model || !sound_.model->step(id)) {
-        notify("That sound edit is no longer remembered.", 1);
+        notify("editor.sound.say.thatSoundEditIsNo"_k, 1);
         return;
     }
     const std::string doc = sound_.model->step_document(id);
     if (!doc.empty() && doc != sound_.model->path()) open_sound_document(doc);
     if (!sound_.model->apply_step(id, forward)) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the sound edit: " + sound_.model->status(), 2);
+        notify(
+            toolui::Text("editor.sound.say.couldNotTheSoundEdit"_k,
+                         Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", sound_.model->status()}}),
+            2);
         return;
     }
     (forward ? undo_ : redo_).push_back(entry);

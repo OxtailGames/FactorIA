@@ -41,6 +41,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr const auto& kRoleNames = ai::kAllRoles;  // all seven, in the order of the Roles window
@@ -364,18 +366,17 @@ void Editor::ai_add_pending(Result<ChatAttachment> attached) {
     if (attached)
         chat_.current().pending.push_back(*attached);
     else
-        notify(attached.error().to_string(), 1);
+        notify(toolui::literal_text(attached.error().to_string()), 1);
 }
 
 void Editor::ai_attach_path(const std::string& path) {
     ai_sync_chats();
     if (!engine_) {
-        notify("Open a project first: attached pictures are kept in the project's .factoria/ai/attachments folder.", 1);
+        notify("editor.ai.say.openAProjectFirstAttached"_k, 1);
         return;
     }
     if (chat_.current().pending.size() >= kMaxPendingImages) {
-        notify("At most " + std::to_string(kMaxPendingImages) +
-                   " pictures per message. Send this one first, then attach more.",
+        notify(toolui::Text("editor.ai.say.atMostPicturesPerMessage"_k, Json{{"kMaxPendingImages", kMaxPendingImages}}),
                1);
         return;
     }
@@ -388,9 +389,9 @@ void Editor::ai_paste_image() {
     const std::vector<std::uint8_t> png = clipboard_image_png();
     if (png.empty()) return;  // no picture on the clipboard: nothing to attach
     if (chat_.current().pending.size() >= kMaxPendingImages) {
-        notify("At most " + std::to_string(kMaxPendingImages) +
-                   " pictures per message. Send this one first, then paste more.",
-               1);
+        notify(
+            toolui::Text("editor.ai.say.atMostPicturesPerMessage2"_k, Json{{"kMaxPendingImages", kMaxPendingImages}}),
+            1);
         return;
     }
     ai_add_pending(attach_bytes(projectDir_, "paste.png", png));
@@ -408,10 +409,7 @@ void Editor::ai_on_files_dropped() {
 // every slot of limits.maxConcurrentRuns is taken or the endpoint cannot start. Reviews (ai_review.cpp) start their runs the same way.
 std::unique_ptr<AiRun> Editor::ai_new_run(const AiChat& chat) {
     if (ai_run_count() >= ai_max_runs()) {
-        notify(std::to_string(ai_run_count()) +
-                   " chats are already running (the limit is limits.maxConcurrentRuns in ai.json). " +
-                   "Wait for one to finish or press Stop in its tab.",
-               1);
+        notify(toolui::Text("editor.ai.say.chatsAreAlreadyRunningThe"_k, Json{{"aiRunCount", ai_run_count()}}), 1);
         return nullptr;
     }
     auto owned = std::make_unique<AiRun>(chat.id);
@@ -440,7 +438,7 @@ std::unique_ptr<AiRun> Editor::ai_new_run(const AiChat& chat) {
             return server.handle_message(message);
         });
     if (!started) {
-        notify(started.error().to_string(), 2);
+        notify(toolui::literal_text(started.error().to_string()), 2);
         return nullptr;
     }
     return owned;
@@ -449,11 +447,11 @@ std::unique_ptr<AiRun> Editor::ai_new_run(const AiChat& chat) {
 void Editor::ai_start(const std::string& task) {
     if (!engine_ || task.empty()) return;
     if (play_ != PlayState::Edit) {  // its scene edits would be thrown away at Stop
-        notify("Stop the game first (F5): changes made while it runs are thrown away at Stop.", 1);
+        notify("editor.ai.say.stopTheGameFirstF5"_k, 1);
         return;
     }
     if (ai_change_pending()) {  // its checkpoint would wait on this thread for the files being read
-        notify("An undo is still being prepared: try again in a moment.", 1);
+        notify("editor.ai.say.anUndoIsStillBeing"_k, 1);
         return;
     }
     ai_sync_chats();
@@ -602,8 +600,9 @@ void Editor::ai_end_run(AiRun& run, AiChat* c) {
         chat_.save(*c);  // saved after every run (no timer): the chat survives a crash or a closed editor
         chat_.save_open_list();
         if (c->id != chat_.current().id)  // the run was in a tab that is not in front: say it is over
-            notify("The assistant finished in chat \"" +
-                       (c->title.empty() ? std::string("New chat") : short_line(c->title, 40)) + "\"",
+            notify(c->title.empty()
+                       ? toolui::Text("editor.ai.say.finishedInNewChat"_k)
+                       : toolui::Text("editor.ai.say.finishedInChat"_k, Json{{"chat", short_line(c->title, 40)}}),
                    0);
     } else {
         run.checkpointId.clear();
@@ -863,7 +862,7 @@ void Editor::ai_drain_run(AiRun& run) {
                       "back to the orchestrator and the work continues (Stop ends both).";
         } else {
             it.kind = ChatItem::Kind::Info;
-            it.text = "done (" + result->stopReason + ", " + std::to_string(result->turns) + " turn(s))";
+            it.text = "done (" + result->stopReason + ", turns: " + std::to_string(result->turns) + ")";
         }
         items.push_back(std::move(it));
         // The orchestrator's final totals replace its live ones and join the chat's; the workers' (whose usage the
@@ -938,18 +937,21 @@ void Editor::ai_drain_run(AiRun& run) {
 }
 
 // What the Play button says while the assistant works: the chats it works in.
-std::string Editor::ai_editing_note() {
+toolui::Text Editor::ai_editing_note() {
     std::vector<std::string> names;
     for (const auto& r : aiRuns_) {
         if (!r->active()) continue;
         const AiChat* c = chat_.find(r->chatId);
-        names.push_back("\"" + (!c || c->title.empty() ? std::string("New chat") : short_line(c->title, 30)) + "\"");
+        names.push_back(
+            "\"" +
+            (!c || c->title.empty() ? menu_words().resolve("editor.ai.note.newChat"_k) : short_line(c->title, 30)) +
+            "\"");
     }
-    std::string who;
-    for (std::size_t i = 0; i < names.size(); ++i)
-        who += (i == 0 ? "" : i + 1 == names.size() ? " and " : ", ") + names[i];
-    return "The assistant is changing the scene" + (who.empty() ? std::string() : " (chat " + who + ")") +
-           ": wait for it to finish (or press Stop in the AI panel).";
+    if (names.empty()) return "editor.ai.note.changing"_k;
+    // A plain comma between the titles: a word of ours in there would stay in the person's language in the Log.
+    std::string who = names[0];
+    for (std::size_t i = 1; i < names.size(); ++i) who += ", " + names[i];
+    return toolui::Text("editor.ai.note.changingIn"_k, Json{{"who", who}});
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -992,9 +994,9 @@ void Editor::ai_asset_notify_other_chats() {
     for (const AssetCard& card : cards) {
         if (card.chatId == front || !aiCardNotified_.insert(card.id).second) continue;
         const AiChat* c = chat_.find(card.chatId);
-        notify("The assistant in chat \"" +
-                   (c && !c->title.empty() ? short_line(c->title, 40) : std::string("New chat")) +
-                   "\" asks your approval to spend money on assets. Open that tab to answer.",
+        notify(c && !c->title.empty()
+                   ? toolui::Text("editor.ai.say.chatAsksApproval"_k, Json{{"chat", short_line(c->title, 40)}})
+                   : toolui::Text("editor.ai.say.newChatAsksApproval"_k),
                1);
     }
 }

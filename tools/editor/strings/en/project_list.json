@@ -1,0 +1,12 @@
+{
+  "editor": {
+    "project_list": {
+      "use": "Use {name}",
+      "personTurnedOff": "The person turned this off: turning it on again needs writeAnywhere, or the person's own press.",
+      "unsaved": "{path} holds changes of {file} that are not saved: save or undo them first.",
+      "chooseWrites": "Choosing which file is used writes factoria.json, which this agent may not.",
+      "notSaved": "The choice was not saved: {why}",
+      "openFailed": "The file was not opened: {why}"
+    }
+  }
+}

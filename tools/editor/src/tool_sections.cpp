@@ -446,15 +446,13 @@ bool Editor::open_tool_section(std::string_view id) {
         if (kind == ToolKind::Spline) why = "Stop the game to edit the spline: the tool changes the scene.";
         if (kind == ToolKind::SoftBody) why = "Stop the game to edit the outline: the tool changes the scene.";
         if (kind == ToolKind::ScenePaint) why = "Stop the game to paint: the brush is off while it runs.";
-        notify(why, 1);
+        notify(toolui::literal_text(why), 1);
         return true;
     }
     World& w = world();
     if (kind == ToolKind::Bone) {  // any entity: bones hang from whatever is selected
         if (selection_peek().size() != 1 || selected().is_null()) {
-            notify("Select the entity the bones hang from (or the sprite to bind): the bone tools are a section of its "
-                   "Inspector.",
-                   1);
+            notify("editor.tool_sections.say.selectTheEntityTheBones"_k, 1);
             return true;
         }
         bone_.openedFor = selection_peek().primary();
@@ -500,7 +498,9 @@ bool Editor::open_tool_section(std::string_view id) {
             if (kind == ToolKind::ScenePaint)
                 what = "a MeshRenderer whose .glb was baked from a model document (model.create, then model.bake). The "
                        "brush works in the viewport on the selected model.";
-            notify(std::format("Select {} with {}", with.empty() ? "an entity" : "ONE of the entities", what), 1);
+            notify(toolui::Text("editor.tool_sections.say.selectWith"_k,
+                                Json{{"empty", with.empty() ? "an entity" : "ONE of the entities"}, {"what", what}}),
+                   1);
             return true;
         }
         select(with.front());
@@ -711,7 +711,7 @@ void Editor::foliage_whole(const std::string& command, const std::string& id) {
         edit_command(command + ":" + std::to_string(uiFrame_), command, Json::object({{"entity", id}}), &error);
     if (!res.ok) {
         t.error = command + ": " + error;
-        notify(t.error, 2);
+        notify(toolui::literal_text(t.error), 2);
         return;
     }
     t.error.clear();
@@ -854,7 +854,7 @@ void Editor::declare_spline_section(toolui::Ui& ui, InspectorHost& host, const s
                 .ok)
             ++spline_.edits;
         else
-            notify(std::format("Could not change {}: {}", field, err), 2);
+            notify(toolui::Text("editor.tool_sections.say.couldNotChange"_k, Json{{"field", field}, {"err", err}}), 2);
         shell_->ui().invalidate();
     };
     h.setPoints = [this, &id](const char* what, const Json& points) {

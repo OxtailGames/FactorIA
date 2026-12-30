@@ -119,6 +119,24 @@ void SettingsWindow::show(std::string_view page) {
     reveal_.clear();
 }
 
+void SettingsWindow::set_hidden(std::string_view row, bool hidden) {
+    const SettingsRow* known = settings_row(row);
+    if (!known || hidden == (std::find(hidden_.begin(), hidden_.end(), known->id) != hidden_.end())) return;
+    if (hidden)
+        hidden_.push_back(known->id);
+    else
+        std::erase(hidden_, known->id);
+    resultsMade_ = false;
+}
+
+std::vector<const SettingsRow*> SettingsWindow::found(const Strings& strings) const {
+    std::vector<const SettingsRow*> rows = settings_search(strings, query_);
+    std::erase_if(rows, [this](const SettingsRow* row) {
+        return std::find(hidden_.begin(), hidden_.end(), row->id) != hidden_.end();
+    });
+    return rows;
+}
+
 void SettingsWindow::go_to(std::string_view row) {
     const SettingsRow* known = settings_row(row);
     if (!known) return;
@@ -192,9 +210,9 @@ void SettingsWindow::declare(Ui& ui) {
         query_ = typed.value;
     }
     if (typed.submitted && !query_.empty()) {
-        const std::vector<const SettingsRow*> found = settings_search(ui.strings(), query_);
-        if (!found.empty()) {
-            go_to(found.front()->id);
+        const std::vector<const SettingsRow*> rows = found(ui.strings());
+        if (!rows.empty()) {
+            go_to(rows.front()->id);
             ui.invalidate();
         }
     }
@@ -274,11 +292,12 @@ void SettingsWindow::declare_nav(Ui& ui) {
 }
 
 void SettingsWindow::declare_results(Ui& ui) {
-    if (!resultsMade_ || resultsFor_ != query_) {
+    if (!resultsMade_ || resultsFor_ != query_ || resultsGeneration_ != ui.strings().generation()) {
         resultsMade_ = true;
         resultsFor_ = query_;
+        resultsGeneration_ = ui.strings().generation();
         results_.items.clear();
-        for (const SettingsRow* row : settings_search(ui.strings(), query_)) {
+        for (const SettingsRow* row : found(ui.strings())) {
             const SettingsPage* page = settings_page(row->page);
             std::string text = ui.strings().resolve(row->name);
             if (page) text += "  -  " + std::string(ui.strings().resolve(page->title));

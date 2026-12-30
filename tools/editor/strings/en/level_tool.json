@@ -1,0 +1,28 @@
+{
+    "editor": {
+        "level_tool": {
+            "say": {
+                "moveTheMouseUpOrDown": "Move the mouse up or down to set the height, then click.",
+                "theMouseDoesNotPointAt": "The mouse does not point at the plane the outline is drawn on.",
+                "thatCornerIsWhereTheLast": "That corner is where the last one is: click somewhere else.",
+                "aPolygonHasAtMostCorners": "A polygon has at most {kLevelMaxPolygonPoints} corners: press Enter to close it.",
+                "theMousePointsAtNothingAim": "The mouse points at nothing: aim at a brush or at the ground.",
+                "theSecondPointIsWhereThe": "The second point is where the first one is: click somewhere else.",
+                "aPolygonIsDrawnOnA": "A polygon is drawn on a horizontal plane: click the ground or a floor.",
+                "theMousePointsAtNoPlane": "The mouse points at no plane to draw on: aim at the ground or at a face.",
+                "selectTheBrushToCutOr": "Select the brush to cut (or click it) and then click the first point of the plane.",
+                "aimAtAnEdgeOfA": "Aim at an edge of a box, wedge or polygon brush: the edge lights up when it can be dragged.",
+                "aimAtACornerOfA": "Aim at a corner of a box, wedge or polygon brush: the corner lights up when it can be dragged.",
+                "theMousePointsAtNoBrush": "The mouse points at no brush (a locked brush, or one in a hidden group, is not picked).",
+                "theMousePointsAtNoPlace": "The mouse points at no place round the pivot: turn the view.",
+                "theOpenLevelDocumentChangedWhile": "The open level document changed while you were editing: the edit was not written.",
+                "dragARectangleWithSidesOf": "Drag a rectangle with sides of at least the minimum size: {error}",
+                "aPolygonNeedsAtLeastThree": "A polygon needs at least three corners: click the rest of them.",
+                "thePlaneCutsNothingClickTwo": "The plane cuts nothing: click two other points.",
+                "hollowNeedsExactlyOneSelectedBrush": "Hollow needs exactly one selected brush: click a box or a cylinder.",
+                "headSnap": "Level tool - {mode} (grid snap): {hint}",
+                "headFree": "Level tool - {mode} (grid free): {hint}"
+            }
+        }
+    }
+}

@@ -6,6 +6,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 // "prefabs/hero.prefab.json" -> "hero".
 std::string anim_stem_of(const std::string& path) {
     const std::size_t slash = path.find_last_of("/\\");
@@ -54,7 +56,9 @@ bool Editor::anim_generate_clip(std::string* error) {
     anim_select_clip(key);
     u.genError.clear();
     ++u.generated;
-    notify("Made " + u.genOut + " (" + u.genKind + ") and opened it.", 0);
+    notify(
+        toolui::Text("editor.anim_generate.say.madeAndOpenedIt"_k, Json{{"genOut", u.genOut}, {"genKind", u.genKind}}),
+        0);
     return true;
 }
 

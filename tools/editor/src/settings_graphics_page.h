@@ -18,7 +18,8 @@ namespace fa::editor {
 
 // The sentences under the settings that say what a choice does on this machine.
 struct GraphicsPageLines {
-    std::string latency, frameGen, frameGenHint, frameGenState, rayTracing, cannotShow, presetNote, screenNote;
+    toolui::Text latency, rayTracing, cannotShow, screenNote;
+    std::string frameGen, frameGenHint, frameGenState, presetNote;  // the engine's own words, as the commands say them
 };
 
 struct GraphicsPage {

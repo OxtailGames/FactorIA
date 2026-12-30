@@ -64,7 +64,7 @@ struct LevelGenPreview {
 struct LevelGenTry {
     std::int64_t seed = 0;
     bool ok = false;
-    std::string note;  // "3 attempt(s)" or the first line of the error
+    std::string note;  // "attempts: 3" or the first line of the error
 };
 
 class LevelGenSession {

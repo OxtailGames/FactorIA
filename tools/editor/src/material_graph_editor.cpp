@@ -14,6 +14,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 struct GraphDock {
     PainterPictures pictures;  // before the panel: it lets go of its textures when it is destroyed
     std::unique_ptr<GraphPreview> preview;
@@ -83,7 +85,7 @@ MaterialGraphHost Editor::graph_host() {
         d.list(projBrowser_);
         return d.models;
     };
-    h.notify = [this](const std::string& message, int level) { notify(message, level); };
+    h.notify = [this](const toolui::Text& message, int level) { notify(message, level); };
     h.edited = [this](const GraphEditOutcome& out) { graph_edited(out); };
     h.filesChanged = [this] { project_files_changed(); };
     h.filesRevision = [this] {
@@ -202,7 +204,7 @@ void Editor::graph_collect_steps() {
 void Editor::graph_apply_undo(const Json& entry, bool forward) {
     const int id = entry["$graph"].value("step", 0);
     if (!graph_ || !graph_->step(id)) {
-        notify("That graph edit is no longer remembered.", 1);
+        notify("editor.material_graph.say.thatGraphEditIsNo"_k, 1);
         return;
     }
     const std::string doc = graph_->step_document(id);
@@ -210,7 +212,9 @@ void Editor::graph_apply_undo(const Json& entry, bool forward) {
     MaterialGraphPanel& panel = *graph_dock().panel;
     panel.idle(graph_host());  // a gesture half way is given up before the document changes under it
     if (!graph_->apply_step(id, forward)) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the graph edit: " + graph_->status(), 2);
+        notify(toolui::Text("editor.material_graph.say.couldNotTheGraphEdit"_k,
+                            Json{{"forward", std::string(forward ? "redo" : "undo")}, {"status", graph_->status()}}),
+               2);
         return;
     }
     (forward ? undo_ : redo_).push_back(entry);
@@ -223,7 +227,7 @@ bool Editor::graph_try_on_camera(const std::string& material) {
     World& w = world();
     const std::vector<Entity> cameras = rendering_cameras(w);
     if (cameras.empty()) {
-        notify("The scene has no active camera to try the pass on. Add a Camera entity (Hierarchy panel) first.", 1);
+        notify("editor.material_graph.say.theSceneHasNoActive"_k, 1);
         return false;
     }
     const Entity camera = cameras.front();
@@ -232,7 +236,9 @@ bool Editor::graph_try_on_camera(const std::string& material) {
     if (own && own->customPasses.is_array()) list = own->customPasses;
     for (const Json& e : list)
         if (e.is_object() && e.value("material", std::string()) == material) {
-            notify("The camera '" + w.id_of(camera) + "' already runs " + material + ".", 0);
+            notify(toolui::Text("editor.material_graph.say.theCameraAlreadyRuns"_k,
+                                Json{{"camera", w.id_of(camera)}, {"material", material}}),
+                   0);
             return false;
         }
     std::string err;
@@ -242,7 +248,9 @@ bool Editor::graph_try_on_camera(const std::string& material) {
                                    {"fields", Json::object({{"customPasses", custom_pass_add(list, material)}})}}),
                      &err);
     if (!r.ok) {
-        notify("Cannot add " + material + " to the camera: " + err, 1);
+        notify(toolui::Text("editor.material_graph.say.cannotAddToTheCamera"_k,
+                            Json{{"material", material}, {"err", err}}),
+               1);
         return false;
     }
     std::string msg =
@@ -256,7 +264,7 @@ bool Editor::graph_try_on_camera(const std::string& material) {
             "', but that PostProcess is disabled, so nothing shows yet: turn on its Enabled checkbox in the Inspector.";
     // In Play the world is the running copy: the change is lost when Play stops.
     if (play_state() != PlayState::Edit) msg += " The game is running: the change is lost when you stop it.";
-    notify(msg, off ? 1 : 0);
+    notify(toolui::literal_text(msg), off ? 1 : 0);
     return true;
 }
 

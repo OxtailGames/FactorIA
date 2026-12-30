@@ -23,6 +23,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr float kHitPx = 7.0f;  // how close to a point, a handle or the curve the mouse has to be
@@ -142,7 +144,9 @@ bool Editor::spline_write(const std::string& id, const std::string& key, const J
          {"entities", Json::array({Json::object({{"id", id}, {"fields", Json::object({{"points", points}})}})})}});
     const CommandResult res = edit_command(key, "scene.set_components", args, err);
     if (!res.ok)
-        notify("Could not change the spline: " + (err && !err->empty() ? *err : std::string("the command failed")), 2);
+        notify(err && !err->empty() ? toolui::Text("editor.spline.say.couldNotChange"_k, Json{{"error", *err}})
+                                    : toolui::Text("editor.spline.say.couldNotChangeFailed"_k),
+               2);
     return res.ok;
 }
 
@@ -277,7 +281,7 @@ bool Editor::spline_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered
     if (keys && !d.active && u.selected >= 0 && u.selected < int(n)) {
         if (sceneInput_.pressed(toolui::UiKey::Delete) || sceneInput_.pressed(toolui::UiKey::Backspace)) {
             if (n <= kSplineToolMinPoints) {
-                notify("A spline keeps at least two points: delete the entity to remove the whole spline.", 1);
+                notify("editor.spline.say.aSplineKeepsAtLeast"_k, 1);
             } else {
                 const Json np = spline_remove_point(sp->points, std::size_t(u.selected));
                 std::string err;
@@ -334,7 +338,7 @@ bool Editor::spline_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered
             int idx = -1;
             const Json np = spline_insert_at(sp->points, curve, h.distance, twoD, &idx);
             if (idx < 0) {
-                notify("The spline has the most points it can have (1024).", 1);
+                notify("editor.spline.say.theSplineHasTheMost"_k, 1);
             } else {
                 std::string err;
                 if (spline_write(id, spline_edit_key(id, "insert"), np, &err)) {
@@ -353,11 +357,9 @@ bool Editor::spline_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered
             }
             const std::optional<Vec3> at = view.on_plane(mouse, pivot);
             if (!at) {
-                notify(
-                    "The click does not reach the plane the new point lies in: look at the spline from another angle.",
-                    1);
+                notify("editor.spline.say.theClickDoesNotReach"_k, 1);
             } else if (n >= std::size_t(kSplineMaxPoints)) {
-                notify("The spline has the most points it can have (1024).", 1);
+                notify("editor.spline.say.theSplineHasTheMost"_k, 1);
             } else {
                 const Json np = spline_append_point(sp->points, inv.transform_point(*at), twoD);
                 std::string err;

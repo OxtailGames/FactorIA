@@ -8,12 +8,15 @@
 #include <thread>
 
 #include "ai_memory_model.h"
+#include "editor_rig.h"
 #include "doctest.h"
 #include "fa/core/fs.h"
 
 using namespace fa;
 using namespace fa::editor;
 namespace stdfs = std::filesystem;
+
+using fa::editor::testing::en;
 
 namespace {
 
@@ -50,7 +53,7 @@ TEST_CASE("memory window: entries are grouped by kind in a fixed order and the s
     const auto groups = memory_groups(all, "");
     REQUIRE(groups.size() == 3);
     CHECK(groups[0].kind == "fact");
-    CHECK(groups[0].title == "Facts");
+    CHECK(en(groups[0].title) == "Facts");
     CHECK(groups[0].entries.size() == 2);
     CHECK(groups[0].entries[0].id == "mem-2");  // the order of the list is kept inside a group
     CHECK(groups[1].kind == "decision");
@@ -73,23 +76,23 @@ TEST_CASE("memory window: the age of an entry reads from the memory's own time f
     CHECK(memory_epoch_seconds("2026-12-09 10:00:00") == -1);
     CHECK(memory_epoch_seconds("") == -1);
     CHECK(memory_epoch_seconds("2026-13-09T10:00:00Z") == -1);
-    CHECK(memory_age_label("2026-12-09T10:00:00Z", t + 20) == "just now");
-    CHECK(memory_age_label("2026-12-09T10:00:00Z", t - 500) == "just now");  // a clock a little behind
-    CHECK(memory_age_label("2026-12-09T10:00:00Z", t + 5 * 60) == "5 min ago");
-    CHECK(memory_age_label("2026-12-09T10:00:00Z", t + 3 * 3600) == "3 h ago");
-    CHECK(memory_age_label("2026-12-09T10:00:00Z", t + 86400) == "1 day ago");
-    CHECK(memory_age_label("2026-12-09T10:00:00Z", t + 5 * 86400) == "5 days ago");
-    CHECK(memory_age_label("2026-12-09T10:00:00Z", t + 90LL * 86400) == "2026-12-09");
-    CHECK(memory_age_label("not a time", t) == "not a time");
+    CHECK(en(memory_age_label("2026-12-09T10:00:00Z", t + 20)) == "just now");
+    CHECK(en(memory_age_label("2026-12-09T10:00:00Z", t - 500)) == "just now");  // a clock a little behind
+    CHECK(en(memory_age_label("2026-12-09T10:00:00Z", t + 5 * 60)) == "5 min ago");
+    CHECK(en(memory_age_label("2026-12-09T10:00:00Z", t + 3 * 3600)) == "3 h ago");
+    CHECK(en(memory_age_label("2026-12-09T10:00:00Z", t + 86400)) == "1 day ago");
+    CHECK(en(memory_age_label("2026-12-09T10:00:00Z", t + 5 * 86400)) == "5 days ago");
+    CHECK(en(memory_age_label("2026-12-09T10:00:00Z", t + 90LL * 86400)) == "2026-12-09");
+    CHECK(en(memory_age_label("not a time", t)) == "not a time");
 }
 
 TEST_CASE("memory window: the add box says what it will not store") {
     CHECK(memory_text_problem("Use the pixel font").empty());
-    CHECK(memory_text_problem("  \n ").find("empty") != std::string::npos);
-    CHECK(memory_text_problem("<private>only a secret</private>").find("Nothing to store") != std::string::npos);
+    CHECK(en(memory_text_problem("  \n ")).find("empty") != std::string::npos);
+    CHECK(en(memory_text_problem("<private>only a secret</private>")).find("Nothing to store") != std::string::npos);
     CHECK(memory_text_problem("Keep <private>this</private> out").empty());
     CHECK(memory_text_problem(std::string(ai::kMemoryMaxTextBytes, 'x')).empty());
-    const std::string tooLong = memory_text_problem(std::string(ai::kMemoryMaxTextBytes + 1, 'x'));
+    const std::string tooLong = en(memory_text_problem(std::string(ai::kMemoryMaxTextBytes + 1, 'x')));
     CHECK(tooLong.find("Too long") != std::string::npos);
     CHECK(tooLong.find(std::to_string(ai::kMemoryMaxTextBytes)) != std::string::npos);
     CHECK(memory_has_private("a <PRIVATE>b</private> c"));
@@ -105,11 +108,11 @@ TEST_CASE("memory window: the Tidy preview lists every operation and note in pla
       "notes":["no factoria.json: stale facts were not judged"]})");
     const auto lines = memory_tidy_lines(r);
     REQUIRE(lines.size() == 5);
-    CHECK(lines[0] == "Merge mem-2, mem-5 into mem-1: same text");
-    CHECK(lines[1] == "Drop mem-3 (fact): names a missing file");
-    CHECK(lines[2] == "Link mem-1 and mem-4: same file");
-    CHECK(lines[3] == "Ignored (merge mem-9): unknown id");
-    CHECK(lines[4] == "Note: no factoria.json: stale facts were not judged");
+    CHECK(en(lines[0]) == "Merge mem-2, mem-5 into mem-1: same text");
+    CHECK(en(lines[1]) == "Drop mem-3 (fact): names a missing file");
+    CHECK(en(lines[2]) == "Link mem-1 and mem-4: same file");
+    CHECK(en(lines[3]) == "Ignored (merge mem-9): unknown id");
+    CHECK(en(lines[4]) == "Note: no factoria.json: stale facts were not judged");
     CHECK(memory_tidy_lines(Json::object()).empty());
     CHECK(memory_tidy_lines(Json()).empty());
 }
@@ -122,7 +125,7 @@ TEST_CASE("memory window model: add stores as the user without the private text,
     CHECK(m.error().empty());
 
     CHECK_FALSE(m.add("fact", "   "));
-    CHECK(m.error().find("empty") != std::string::npos);
+    CHECK(en(m.error()).find("empty") != std::string::npos);
     CHECK_FALSE(m.add("fact", "<private>key</private>"));
     CHECK(m.entries().empty());
 
@@ -133,9 +136,9 @@ TEST_CASE("memory window model: add stores as the user without the private text,
     CHECK(e.text == "Use the pixel font");
     CHECK(e.kind == "decision");
     CHECK(e.source == "user");
-    CHECK(m.notice().find("without the <private> text") != std::string::npos);
+    CHECK(en(m.notice()).find("without the <private> text") != std::string::npos);
     CHECK(m.can_undo());
-    CHECK(m.undo_label() == "adding mem-1");
+    CHECK(en(m.undo_label()) == "adding mem-1");
 
     CHECK(m.undo());
     CHECK(m.entries().empty());
@@ -160,13 +163,13 @@ TEST_CASE("memory window model: an edit makes the entry the user's and Undo give
     CHECK(m.entries()[0].text == "The player is a black cat");
     CHECK(m.entries()[0].kind == "preference");
     CHECK(m.entries()[0].source == "user");
-    CHECK(m.undo_label() == "edit of mem-1");
+    CHECK(en(m.undo_label()) == "edit of mem-1");
 
     CHECK_FALSE(m.edit("mem-1", "fact", std::string(ai::kMemoryMaxTextBytes + 1, 'x')));
-    CHECK(m.error().find("Too long") != std::string::npos);
+    CHECK(en(m.error()).find("Too long") != std::string::npos);
     CHECK(m.entries()[0].text == "The player is a black cat");  // a refused edit changes nothing
     CHECK_FALSE(m.edit("mem-9", "fact", "x"));
-    CHECK(m.error().find("mem-9") != std::string::npos);
+    CHECK(en(m.error()).find("mem-9") != std::string::npos);
 
     CHECK(m.undo());
     CHECK(m.entries()[0].text == "The player is a cat");
@@ -196,7 +199,7 @@ TEST_CASE("memory window model: delete keeps the entry restorable and Undo of a 
     CHECK(m.restore("mem-2"));
     CHECK(m.find("mem-2") != nullptr);
     CHECK_FALSE(m.remove("mem-77"));
-    CHECK(m.error().find("mem-77") != std::string::npos);
+    CHECK(en(m.error()).find("mem-77") != std::string::npos);
     CHECK_FALSE(m.restore("mem-77"));
 }
 
@@ -218,7 +221,7 @@ TEST_CASE("memory window model: a file changed by somebody else is noticed with 
     }
     m.refresh();
     CHECK(m.entries().empty());
-    CHECK(m.error().find("Cannot read the project memory") != std::string::npos);
+    CHECK(en(m.error()).find("Cannot read the project memory") != std::string::npos);
     CHECK(m.changed_on_disk() == false);
 }
 
@@ -246,7 +249,7 @@ TEST_CASE("memory window model: a read aside keeps what it had until it is taken
     m.wait_read();
     CHECK(m.entries().empty());
     CHECK(m.unreadable());
-    CHECK(m.error().find("Cannot read the project memory: ") == 0);
+    CHECK(en(m.error()).find("Cannot read the project memory: ") == 0);
 }
 
 TEST_CASE("memory window model: Tidy shows a dry run that writes nothing, then Apply merges and keeps a backup") {
@@ -271,7 +274,7 @@ TEST_CASE("memory window model: Tidy shows a dry run that writes nothing, then A
     CHECK_FALSE(stdfs::exists(p.dir / ".factoria" / "ai" / "memory.json.bak"));
     const auto lines = memory_tidy_lines(m.tidy_report()->result);
     REQUIRE_FALSE(lines.empty());
-    CHECK(lines[0].rfind("Merge mem-2 into mem-1", 0) == 0);
+    CHECK(en(lines[0]).rfind("Merge mem-2 into mem-1", 0) == 0);
 
     REQUIRE(m.start_tidy(false, false));
     m.wait_tidy();
@@ -352,19 +355,19 @@ TEST_CASE("memory window model: while Tidy runs every change and Undo is refused
     CHECK(m.tidy_running());
     CHECK_FALSE(m.start_tidy(true, false));  // one at a time
     CHECK_FALSE(m.add("fact", "Not now"));
-    CHECK(m.error().find("Tidy is running") != std::string::npos);
+    CHECK(en(m.error()).find("Tidy is running") != std::string::npos);
     m.clear_messages();
     CHECK_FALSE(m.edit("mem-1", "fact", "Not now either"));
-    CHECK(m.error().find("Tidy is running") != std::string::npos);
+    CHECK(en(m.error()).find("Tidy is running") != std::string::npos);
     m.clear_messages();
     CHECK_FALSE(m.remove("mem-1"));
-    CHECK(m.error().find("Tidy is running") != std::string::npos);
+    CHECK(en(m.error()).find("Tidy is running") != std::string::npos);
     m.clear_messages();
     CHECK_FALSE(m.restore("mem-1"));
-    CHECK(m.error().find("Tidy is running") != std::string::npos);
+    CHECK(en(m.error()).find("Tidy is running") != std::string::npos);
     m.clear_messages();
     CHECK_FALSE(m.undo());
-    CHECK(m.error().find("Tidy is running") != std::string::npos);
+    CHECK(en(m.error()).find("Tidy is running") != std::string::npos);
     CHECK(m.can_undo());  // a refused Undo keeps its step
     CHECK(stdfs::file_size(file) == sizeBefore);
 
@@ -411,8 +414,8 @@ TEST_CASE("memory window model: a Tidy that fails says so and the entries stay")
     CHECK(m.poll_tidy());
     REQUIRE(m.tidy_report().has_value());
     CHECK_FALSE(m.tidy_report()->ok);
-    CHECK(m.tidy_report()->error.find("ai.json is broken") != std::string::npos);
-    CHECK(m.error().find("Tidy failed:") != std::string::npos);
+    CHECK(en(m.tidy_report()->error).find("ai.json is broken") != std::string::npos);
+    CHECK(en(m.error()).find("Tidy failed:") != std::string::npos);
     CHECK(m.entries().size() == 2);
     CHECK_FALSE(m.tidy_preview_stale());
 }
@@ -425,8 +428,8 @@ TEST_CASE("memory window model: Undo refuses when the entry is gone or was chang
     REQUIRE(m.add("fact", "First"));
     REQUIRE(ai::memory_remove(p.path(), "mem-1").ok());
     CHECK_FALSE(m.undo());
-    CHECK(m.error().find("mem-1 is gone") != std::string::npos);
-    CHECK(m.error().find("Nothing was changed") != std::string::npos);
+    CHECK(en(m.error()).find("mem-1 is gone") != std::string::npos);
+    CHECK(en(m.error()).find("Nothing was changed") != std::string::npos);
     CHECK_FALSE(m.can_undo());  // the step can never apply: it is dropped
     // changed by somebody else after an edit of this window
     REQUIRE(ai::memory_upsert(p.path(), entry("", "fact", "Second", "ai")).ok());
@@ -436,11 +439,11 @@ TEST_CASE("memory window model: Undo refuses when the entry is gone or was chang
     ai::MemoryEntry outside = entry(id.c_str(), "fact", "Second, edited by the assistant", "ai");
     REQUIRE(ai::memory_upsert(p.path(), outside).ok());
     CHECK_FALSE(m.undo());
-    CHECK(m.error().find("was changed since") != std::string::npos);
+    CHECK(en(m.error()).find("was changed since") != std::string::npos);
     CHECK(m.find(id)->text == "Second, edited by the assistant");  // the outside change was not overwritten
     // an undo of an add whose entry the assistant rewrote is refused the same way
     REQUIRE(m.add("fact", "Third"));
-    const std::string third = m.undo_label().substr(std::string("adding ").size());
+    const std::string third = en(m.undo_label()).substr(std::string("adding ").size());
     REQUIRE(ai::memory_upsert(p.path(), entry(third.c_str(), "fact", "Third, reworded", "ai")).ok());
     CHECK_FALSE(m.undo());
     CHECK(m.find(third) != nullptr);
@@ -460,7 +463,7 @@ TEST_CASE("memory window model: after an Undo the step below still undoes, and U
     CHECK(m.entries()[0].text == "Original");
     REQUIRE(m.remove("mem-1"));
     CHECK(m.undo());
-    CHECK(m.notice().find("links to other entries did not come back") != std::string::npos);
+    CHECK(en(m.notice()).find("links to other entries did not come back") != std::string::npos);
 }
 
 TEST_CASE("memory window model: a Tidy preview is dropped by a change in the window and marked out of date by a change "
@@ -506,7 +509,7 @@ TEST_CASE("memory window model: an unreadable file is told apart from an empty m
     CHECK(m.entries().empty());
     // the first change sets the broken file aside and says so; the window then shows the new, empty memory
     CHECK_FALSE(m.add("fact", "A new start"));
-    CHECK(m.error().find("memory.json.broken") != std::string::npos);
+    CHECK(en(m.error()).find("memory.json.broken") != std::string::npos);
     CHECK_FALSE(m.unreadable());
     CHECK(stdfs::exists(p.dir / ".factoria" / "ai" / "memory.json.broken"));
     CHECK(m.add("fact", "A new start"));
@@ -526,7 +529,7 @@ TEST_CASE("memory window model: an outside change to an entry survives the secon
     CHECK(m.undo());  // B goes back
     CHECK(m.find("mem-2")->text == "B original");
     CHECK_FALSE(m.undo());  // A changed outside: refused
-    CHECK(m.error().find("was changed since") != std::string::npos);
+    CHECK(en(m.error()).find("was changed since") != std::string::npos);
     CHECK(m.find("mem-1")->text == "A rewritten by the assistant");
 }
 

@@ -1,0 +1,11 @@
+{
+  "editor": {
+    "tool_sections": {
+      "say": {
+        "couldNotChange": "Could not change {field}: {err}",
+        "selectTheEntityTheBones": "Select the entity the bones hang from (or the sprite to bind): the bone tools are a section of its Inspector.",
+        "selectWith": "Select {empty} with {what}"
+      }
+    }
+  }
+}

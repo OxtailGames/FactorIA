@@ -292,7 +292,9 @@ void AudioView::declare(toolui::Ui& ui, AudioLogState& state, const AudioHost& h
     if (state.dropped > 0)
         say("dropped", toolui::Text("editor.audio.dropped"_k, Json{{"count", state.dropped}}),
             toolui::ColorRole::TextDim);
-    if (!state.error.empty()) say("error", literal_text("audio.log: " + state.error), toolui::ColorRole::Danger);
+    if (!state.error.empty())
+        say("error", toolui::Text("editor.log_views.say.audioLog"_k, Json{{"error", state.error}}),
+            toolui::ColorRole::Danger);
     ui.close();
 }
 

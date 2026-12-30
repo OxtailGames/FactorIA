@@ -57,6 +57,7 @@ struct MemoryPageState {
     MemoryRows rows;
     std::string rowsFor;  // what `rows` was made from
     TidyLines tidyLines;
+    std::uint64_t tidyLinesReport = 0, tidyLinesLanguage = 0;  // what tidyLines was made from
 };
 
 // The page. `model` is null without a project. `nowEpoch` is the time of day, which the ages are told from.

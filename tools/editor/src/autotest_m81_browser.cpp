@@ -109,7 +109,7 @@ void Editor::at_section_P5(AtScript& at) {
     };
     auto has_line = [this](const std::string& part) {
         return std::any_of(browserAct_.previewLines.begin(), browserAct_.previewLines.end(),
-                           [&](const std::string& l) { return l.find(part) != std::string::npos; });
+                           [&](const toolui::Text& l) { return english(l).find(part) != std::string::npos; });
     };
 
     step(2, [this, w, project_file] {
@@ -169,12 +169,12 @@ void Editor::at_section_P5(AtScript& at) {
         if (!w->exe) {
             atLog_.push_back("NOTE no factoria next to the editor and no FA_FACTORIA_EXE: the popups' error path was "
                              "tested instead");
-            at_check(browserAct_.messageBad && browserAct_.message.find("not found") != std::string::npos,
-                     "with no factoria tool the popup says what is missing: " + browserAct_.message);
+            at_check(browserAct_.messageBad && english(browserAct_.message).find("not found") != std::string::npos,
+                     "with no factoria tool the popup says what is missing: " + english(browserAct_.message));
             return;
         }
         at_check(browserAct_.previewLines.size() >= 3 && !browserAct_.messageBad,
-                 "Preview lists what the fix would do (" + browserAct_.message + ")");
+                 "Preview lists what the fix would do (" + english(browserAct_.message) + ")");
         at_check(has_line("Mirrored frames: 3"), "...the frame that faced the other way");
         at_check(has_line("New cell") && has_line("Frame offsets"), "...the new cell and the offset of every frame");
         at_check(!stdfs::exists(stdfs::path(projectDir_) / "assets/at_p5_walk_fixed.png"), "...and writes no file");
@@ -205,7 +205,7 @@ void Editor::at_section_P5(AtScript& at) {
             return;
         }
         at_check(!browserAct_.open && !browserAct_.running,
-                 "Apply closes the popup when the command is done (" + browserAct_.message + ")");
+                 "Apply closes the popup when the command is done (" + english(browserAct_.message) + ")");
         const stdfs::path fixed = stdfs::path(projectDir_) / "assets/at_p5_walk_fixed.png";
         at_check(stdfs::exists(fixed), "the fixed sheet was written next to the original");
         at_check(stdfs::exists(stdfs::path(projectDir_) / w->walk), "...and the original is kept");
@@ -238,7 +238,7 @@ void Editor::at_section_P5(AtScript& at) {
     wait_until(answered, 4);
     step(3, [this, w, has_line] {
         if (!w->exe) return;
-        at_check(has_line("2 colours"), "Preview of the trace says how many colours it found");
+        at_check(has_line("Colours: 2."), "Preview of the trace says how many colours it found");
         at_check(!stdfs::exists(stdfs::path(projectDir_) / "assets/at_p5_flat.svg"), "...and writes no file");
     });
     click_widget("proj:act:run");
@@ -248,7 +248,7 @@ void Editor::at_section_P5(AtScript& at) {
             browserAct_.open = false;
             return;
         }
-        at_check(!browserAct_.open, "Trace closes the popup when it is done (" + browserAct_.message + ")");
+        at_check(!browserAct_.open, "Trace closes the popup when it is done (" + english(browserAct_.message) + ")");
         at_check(stdfs::exists(stdfs::path(projectDir_) / "assets/at_p5_flat.svg"),
                  "the SVG was written next to the picture");
         at_check(vector_ && vector_->is_open() && vector_->path() == "assets/at_p5_flat.svg" && showVector_,
@@ -265,9 +265,10 @@ void Editor::at_section_P5(AtScript& at) {
     step(3, [this, w] {
         if (!w->exe) return;
         at_check(browserAct_.open && browserAct_.messageBad &&
-                     browserAct_.message.find("already exists") != std::string::npos,
-                 "a second trace stops with the command's own message: " + browserAct_.message);
-        at_check(browserAct_.message.find("overwrite") != std::string::npos, "...which says how to replace it");
+                     english(browserAct_.message).find("already exists") != std::string::npos,
+                 "a second trace stops with the command's own message: " + english(browserAct_.message));
+        at_check(english(browserAct_.message).find("overwrite") != std::string::npos,
+                 "...which says how to replace it");
     });
     click_if([w] { return w->exe; }, "proj:act:close");
     wait_until([this] { return !at_visible("proj:act:close"); });
@@ -312,7 +313,7 @@ void Editor::at_section_P5(AtScript& at) {
             return;
         }
         at_check(!browserAct_.messageBad && has_line("Would write assets/video/at_p5_walk_sheet.png"),
-                 "Preview of the video says where the sheet would go (" + browserAct_.message + ")");
+                 "Preview of the video says where the sheet would go (" + english(browserAct_.message) + ")");
         at_check(has_line("Loop found") || has_line("No loop search"), "...and the loop it found");
         at_check(!stdfs::exists(stdfs::path(projectDir_) / "assets/video/at_p5_walk_sheet.png"),
                  "...and writes no file");
@@ -321,7 +322,8 @@ void Editor::at_section_P5(AtScript& at) {
     wait_until([this, w, answered] { return !w->haveVideo || !w->exe || (answered() && !browserAct_.open); }, 4);
     step(3, [this, w] {
         if (w->haveVideo && w->exe) {
-            at_check(!browserAct_.open, "Make sheet closes the popup when it is done (" + browserAct_.message + ")");
+            at_check(!browserAct_.open,
+                     "Make sheet closes the popup when it is done (" + english(browserAct_.message) + ")");
             at_check(stdfs::exists(stdfs::path(projectDir_) / "assets/video/at_p5_walk_sheet.png"),
                      "the sheet PNG was written");
             const Json assets = Json::parse(read_file(projectDir_ + "/assets.json"), nullptr, false);
@@ -366,7 +368,7 @@ void Editor::at_section_P5(AtScript& at) {
     step(3, [this, w, has_line] {
         if (w->exe) {
             at_check(browserAct_.open && has_line("Wrote " + w->retopo),
-                     "the report stays in the popup (" + browserAct_.message + ")");
+                     "the report stays in the popup (" + english(browserAct_.message) + ")");
             at_check(stdfs::exists(stdfs::path(projectDir_) / w->retopo), "the new model was written");
         }
     });

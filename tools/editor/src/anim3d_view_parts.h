@@ -18,6 +18,7 @@
 #include "ui_backend.h"
 
 namespace fa::editor::anim3d {
+using toolui::operator""_k;
 
 // The colours of the chains of a rig (hair, a tail, a cape) among the theme's syntax inks, in the list and the picture.
 inline constexpr std::array<std::size_t, 4> kChainInk{2, 4, 5, 6};
@@ -99,7 +100,7 @@ inline std::string rig_document_of(const std::string& projectDir, const std::str
 // Said when the last marker a clip had of its own is gone and its foot contacts take over again.
 inline void note_derived_markers(const Anim3DModel& model, Anim3DUi& u) {
     if (model.markers_derived() && !model.markers().empty())
-        u.status = "No markers of its own now: the foot contacts stand for footL and footR.";
+        u.status = toolui::Text("editor.anim3d_view_parts.say.noMarkersOfItsOwn"_k);
 }
 
 inline Anim3DEdit edit_of(const std::string& command, const CommandResult& result) {

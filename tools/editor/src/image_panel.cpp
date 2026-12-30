@@ -515,7 +515,7 @@ void ImagePanel::new_document(Ui& ui, const ImageHost& host, const std::string& 
         } else if (host.notify) {
             std::string why = r.error.is_object() ? r.error.value("message", std::string()) : r.error.dump();
             if (r.error.is_object() && r.error.contains("hint")) why += " " + r.error.value("hint", std::string());
-            host.notify("image.create: " + why, 2);
+            host.notify(toolui::Text("editor.image.say.imageCreate"_k, Json{{"why", why}}), 2);
         }
         ui.invalidate();
     }
@@ -1218,7 +1218,8 @@ void ImagePanel::status(Ui& ui, const ImageHost& host) {
             part("selection", Text("editor.image.status.selection"_k, Json{{"w", w}, {"h", h}, {"x", x}, {"y", y}}));
     }
     part("zoom", literal_text(std::format("{}%", std::lround(view_.zoom * 100.0f))));
-    part("time", literal_text(std::format("{:.1f} ms", feed_.last_composite_ms())));
+    part("time", toolui::Text("editor.image.say.ms"_k,
+                              Json{{"lastCompositeMs", std::format("{:.1f}", feed_.last_composite_ms())}}));
     ui.close();
 }
 

@@ -5,6 +5,8 @@
 #include <numeric>
 
 #include "fa/platform/clipboard.h"
+
+#include "editor_strings.h"
 #include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/feedback.h"
 #include "fa/toolui/widgets/fields.h"
@@ -536,7 +538,7 @@ void MaterialGraphPanel::value_widget(Ui& ui, const MaterialGraphHost& host, con
     const std::string port = in.port;
     Text tip = unset && !reads_text(in.fallback).empty()
                    ? Text("editor.graph.unlinked_reads"_k, Json{{"value", reads_text(in.fallback)}})
-                   : literal_text(in.doc);
+                   : described(ui.strings(), "graphInput", node + "." + in.port, in.doc);
     track(name, ui.child_id("value"));
     toolui::Layout field;
     field.width = width;
@@ -617,13 +619,14 @@ void MaterialGraphPanel::finish_edit(const MaterialGraphHost& host, bool keep) {
     editing_.clear();
     if (!host.model || !host.model->gesture_open()) return;
     if (keep)
-        report(host, host.model->end_gesture("Edit " + port));
+        report(host, host.model->end_gesture(
+                         toolui::Text("editor.material_graph_canvas.say.editPort"_k, Json{{"port", port}})));
     else
         host.model->cancel_gesture();
 }
 
 void MaterialGraphPanel::report(const MaterialGraphHost& host, const GraphEditOutcome& outcome) {
-    if (outcome.ok) refused_.clear();
+    if (outcome.ok) refused_ = {};
     if (host.edited) host.edited(outcome);
 }
 
@@ -710,7 +713,9 @@ void MaterialGraphPanel::canvas_result(Ui& ui, const MaterialGraphHost& host, co
             moving_ = false;
             if (!movedNodes_.empty() || !movedGroups_.empty()) {
                 const std::size_t count = movedNodes_.size() + movedGroups_.size();
-                report(host, m.set_layout(movedNodes_, movedGroups_, count == 1 ? "Move node" : "Move nodes"));
+                report(host, m.set_layout(movedNodes_, movedGroups_,
+                                          count == 1 ? toolui::Text("editor.material_graph_canvas.say.moveNode"_k)
+                                                     : toolui::Text("editor.material_graph_canvas.say.moveNodes"_k)));
             }
         }
         if (!moving_) {
@@ -726,7 +731,7 @@ void MaterialGraphPanel::canvas_result(Ui& ui, const MaterialGraphHost& host, co
         const GraphEditOutcome made = m.connect(result.linked->fromNode + "." + result.linked->fromSocket,
                                                 result.linked->toNode + "." + result.linked->toSocket);
         if (made.ok) {
-            report(host, m.end_gesture("Move link"));
+            report(host, m.end_gesture(toolui::Text("editor.material_graph_canvas.say.moveLink"_k)));
         } else {
             m.cancel_gesture();
             refused_ = made.error;
@@ -742,9 +747,9 @@ void MaterialGraphPanel::canvas_result(Ui& ui, const MaterialGraphHost& host, co
     } else if (!result.unlinked.empty()) {
         m.begin_gesture();
         for (const toolui::GraphLink& link : result.unlinked) (void)m.disconnect(link.toNode + "." + link.toSocket);
-        report(host, m.end_gesture("Cut links"));
+        report(host, m.end_gesture(toolui::Text("editor.material_graph_canvas.say.cutLinks"_k)));
     }
-    if (!result.refused.empty()) refused_ = result.refused;
+    if (!result.refused.empty()) refused_ = toolui::literal_text(result.refused);
 
     if (!result.removeNodes.empty() || !result.removeGroups.empty())
         report(host, m.remove_nodes({result.removeNodes.begin(), result.removeNodes.end()},
@@ -863,7 +868,7 @@ void MaterialGraphPanel::align(const MaterialGraphHost& host, const std::string&
         if (how == "middle") y = (top + bottom - b.h) * 0.5;
         places[b.id] = Vec2(static_cast<float>(x), static_cast<float>(y));
     }
-    report(host, m.set_layout(places, {}, "Align nodes"));
+    report(host, m.set_layout(places, {}, toolui::Text("editor.material_graph_canvas.say.alignNodes"_k)));
 }
 
 void MaterialGraphPanel::group_selection(const MaterialGraphHost& host) {
@@ -933,7 +938,7 @@ void MaterialGraphPanel::palette(Ui& ui, const MaterialGraphHost& host) {
             e.key = t->type;
             e.name = literal_text(t->type);
             e.section = literal_text(t->category);
-            e.detail = literal_text(t->doc);
+            e.detail = described(ui.strings(), "graphNode", t->type, t->doc);
             listed.insert(t->type);
             entries.push_back(std::move(e));
         }
@@ -1025,13 +1030,13 @@ void MaterialGraphPanel::add_from_palette(Ui& ui, const MaterialGraphHost& host,
             const std::string other = added.id + "." + port.name;
             const GraphEditOutcome made = from->output ? m.connect(end, other) : m.connect(other, end);
             if (made.ok) {
-                refused_.clear();
+                refused_ = {};
                 break;
             }
             refused_ = made.error;
         }
     }
-    report(host, m.end_gesture("Add " + type));
+    report(host, m.end_gesture(toolui::Text("editor.material_graph_canvas.say.addNode"_k, Json{{"type", type}})));
     m.select_only({added.id});
 }
 

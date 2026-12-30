@@ -118,7 +118,7 @@ struct Window {
         host.openPlace = [this](const std::string& scene, const std::string& entity) {
             did.push_back("open " + scene + " " + entity);
         };
-        host.notify = [this](const std::string& text, int) { did.push_back("note " + text); };
+        host.notify = [this](const toolui::Text& text, int) { did.push_back("note " + std::string(text.value())); };
         host.send = [this](const fa::ai::Review& r) { did.push_back("post " + r.id); };
     }
     ~Window() {

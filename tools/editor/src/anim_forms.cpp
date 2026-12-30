@@ -8,6 +8,8 @@
 #include <cmath>
 
 #include "anim_clips_panel.h"
+
+#include "editor_strings.h"
 #include "editor_internal.h"
 #include "fa/scene/animation.h"
 #include "fa/toolui/widgets/basic.h"
@@ -126,14 +128,14 @@ void AnimClipsPanel::declare_generate(toolui::Ui& ui) {
             for (const Json& k : u.genKinds) {
                 const std::string name = k.value("kind", std::string());
                 toolui::DropOption option{name, literal_text(name)};
-                option.tooltip = literal_text(k.value("doc", std::string()));
+                option.tooltip = described(ui.strings(), "animation", name, k.value("doc", std::string()));
                 kinds.push_back(std::move(option));
             }
             toolui::DropDownProps drop;
             drop.name = "editor.anim.kind"_k;
             drop.options = kinds;
             drop.value = u.genKind;
-            drop.tooltip = literal_text(kind->value("doc", std::string()));
+            drop.tooltip = described(ui.strings(), "animation", u.genKind, kind->value("doc", std::string()));
             const auto picked = toolui::drop_down(ui, "kind", drop);
             add_name(nodes_, ui, "anim:gen:kind", picked.node);
             if (picked.node != toolui::kNoNode) lists_.emplace_back("anim:gen:kind:", ui.node(picked.node).id);
@@ -160,7 +162,8 @@ void AnimClipsPanel::declare_generate(toolui::Ui& ui) {
                 for (const Json& p : (*kind)["params"]) {
                     const std::string name = p.value("name", std::string());
                     const std::string type = p.value("type", std::string());
-                    const toolui::Text tip = literal_text(p.value("doc", std::string()));
+                    const toolui::Text tip = described(ui.strings(), "animationParam", u.genKind + "." + name,
+                                                       p.value("doc", std::string()));
                     const std::string key = "param:" + menus::escaped_key(name);
                     const std::string at = "anim:gen:param:" + name;
                     const bool set = u.genParams.contains(name);

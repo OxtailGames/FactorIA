@@ -10,6 +10,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 constexpr float kRadiusPx = 60.0f;  // arcs, cones and axes keep this size on screen at any distance
 constexpr float kJointHitPx = 7.0f;
@@ -288,14 +290,16 @@ bool Editor::joints_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
         }
         if (view) {
             jointHover_ = view->id + ":" + joint_handle_name(hit.handle);
-            const char* what = hit.handle == JointHandle::Anchor            ? "the anchor"
-                               : hit.handle == JointHandle::ConnectedAnchor ? "the connected anchor"
-                               : hit.handle == JointHandle::Lower           ? "the lower limit"
-                               : hit.handle == JointHandle::Upper           ? "the upper limit"
-                                                                            : "the cone's opening";
-            const std::string problem = view->frame.problem.empty() ? "" : "\n" + view->frame.problem;
-            sceneTipSays_ =
-                std::string("Drag to set ") + what + " of " + view->id + " (hold Ctrl to snap, Esc cancels)" + problem;
+            const toolui::Text what =
+                hit.handle == JointHandle::Anchor ? toolui::Text("editor.viewport.say.jointAnchor"_k)
+                : hit.handle == JointHandle::ConnectedAnchor
+                    ? toolui::Text("editor.viewport.say.jointConnectedAnchor"_k)
+                : hit.handle == JointHandle::Lower ? toolui::Text("editor.viewport.say.jointLower"_k)
+                : hit.handle == JointHandle::Upper ? toolui::Text("editor.viewport.say.jointUpper"_k)
+                                                   : toolui::Text("editor.viewport.say.jointCone"_k);
+            sceneTipSays_ = menu_words().resolve(
+                toolui::Text("editor.viewport.say.dragJoint"_k, Json{{"what", what}, {"id", view->id}}));
+            if (!view->frame.problem.empty()) sceneTipSays_ += "\n" + view->frame.problem;
         }
         if (view && sceneInput_.clicked[0]) {
             const Entity e = w.find_by_id(view->id);
@@ -423,7 +427,7 @@ bool Editor::joints_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
                     edit_command(d.key, "scene.set_component",
                                  Json::object({{"id", d.id}, {"component", "Joint3D"}, {"fields", fields}}), &err);
                 if (!res.ok) {
-                    notify("Could not change the joint: " + err, 2);
+                    notify(toolui::Text("editor.viewport_joints.say.couldNotChangeTheJoint"_k, Json{{"err", err}}), 2);
                     d.active = false;
                 } else {
                     for (const auto& [name, value] : fields.items()) d.lastFields[name] = value;

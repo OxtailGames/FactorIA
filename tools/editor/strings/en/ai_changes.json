@@ -1,0 +1,14 @@
+{
+  "editor": {
+    "ai_changes": {
+      "say": {
+        "anUndoIsStillBeing": "An undo is still being prepared: try again in a moment.",
+        "changedWhileTheUndoWas": "{moved} changed while the undo was being prepared: try again.",
+        "openToChangeWhatThe": "Open {scenePath} to change what the run did in it.",
+        "stopTheGameBeforeUndoing": "Stop the game before undoing a change.",
+        "theSceneWasLeftAs": "The scene was left as it was. {failed}",
+        "waitForThisChatS": "Wait for this chat's run to end before changing what it did."
+      }
+    }
+  }
+}

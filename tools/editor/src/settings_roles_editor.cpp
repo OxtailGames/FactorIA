@@ -252,23 +252,22 @@ bool Editor::ai_roles_pending() const {
 
 bool Editor::save_ai_roles(bool asDefaults, bool over) {
     if (pressed_by_agent()) {
-        notify("Only you can save the AI roles.", 2);
+        notify("editor.settings_roles.say.onlyYouCanSaveThe"_k, 2);
         return false;
     }
     if (!aiSettings_.loaded) return false;
     if (aiRolesOpen_) restart_ai_roles(ai_window_config());
     if (const std::string problem = ai_config_problem(); !problem.empty()) {
-        notify("The roles were not saved, ai.json could not be read: " + problem, 2);
+        notify(toolui::Text("editor.settings_roles.say.theRolesWereNotSaved"_k, Json{{"problem", problem}}), 2);
         return false;
     }
     const bool project = ai_project_open();
     if (project && ai_project_locked()) {
-        notify("The roles were not saved: accept or ignore the project's AI settings file first.", 2);
+        notify("editor.settings_roles.say.theRolesWereNotSaved2"_k, 2);
         return false;
     }
     if (!over && aiRolesOutside_) {
-        notify("The roles were not saved: another program changed the same ones. The Roles page offers Save anyway.",
-               2);
+        notify("editor.settings_roles.say.theRolesWereNotSaved3"_k, 2);
         return false;
     }
     // The project's file is compared before anything is written (Save as my defaults writes ai.json first).
@@ -277,9 +276,7 @@ bool Editor::save_ai_roles(bool asDefaults, bool over) {
         (void)ai_settings_reload_keeping_edits(false);  // the rows not changed show the file, the changed ones stay
         restart_ai_roles(ai_window_config());
         aiRolesOutside_ = true;
-        notify("The roles were not saved: this project's AI settings file changed outside. The Roles page offers Save "
-               "anyway.",
-               2);
+        notify("editor.settings_roles.say.theRolesWereNotSaved4"_k, 2);
         return false;
     }
     if (project && over) ai_project_invalidate();  // written over the file as it is now
@@ -292,23 +289,23 @@ bool Editor::save_ai_roles(bool asDefaults, bool over) {
     if (project && !asDefaults) {
         if (!ai_project_replace_allowed("roles")) return false;  // the page asks; "Replace it" saves again
         if (!res) {
-            notify("This project's AI settings file cannot be used yet: fix or delete it first.", 2);
+            notify("editor.settings_roles.say.thisProjectSAiSettings"_k, 2);
             return false;
         }
         // The project's file keeps only what differs from your defaults; a role you did not touch is not pinned.
         auto overrides = ai_project_overrides_for(*res, &aiRolesEdit_, nullptr, nullptr);
         if (!overrides) {
-            notify(overrides.error().to_string(), 2);
+            notify(toolui::literal_text(overrides.error().to_string()), 2);
             return false;
         }
         bool outside = false;
         const std::string from = aiRolesProjectHash_;
         if (auto saved = ai_project_save(*overrides, over ? nullptr : &from, &outside); !saved) {
             aiRolesOutside_ = outside;
-            notify(saved.error().to_string(), 2);
+            notify(toolui::literal_text(saved.error().to_string()), 2);
             return false;
         }
-        notify("AI roles saved for this project. The next message uses them.");
+        notify("editor.settings_roles.say.aiRolesSavedForThis"_k);
     } else {
         // A role the user did not change is not written: artist, audio, artCritic and reviewer follow the
         // orchestrator's and the worker's provider until they are set here (docs/AI_PROVIDERS.md).
@@ -318,20 +315,22 @@ bool Editor::save_ai_roles(bool asDefaults, bool over) {
                                         over ? nullptr : &aiRolesRead_, &outside);
             !saved) {
             aiRolesOutside_ = outside;
-            notify(saved.error().to_string(), 2);
+            notify(toolui::literal_text(saved.error().to_string()), 2);
             return false;
         }
         if (auto loaded = ai_user_config_reload(); !loaded) {
-            notify("Saved, but ai.json no longer loads: " + loaded.error().to_string(), 2);
+            notify(toolui::Text("editor.settings_roles.say.savedButAiJsonNo"_k,
+                                Json{{"error", loaded.error().to_string()}}),
+                   2);
             return false;
         }
         if (auto kept = ai_project_after_defaults(wanted); !kept) {
-            notify("Your defaults were saved in " + path +
-                       ", but this project's AI settings file was not updated: " + kept.error().to_string(),
+            notify(toolui::Text("editor.settings_roles.say.yourDefaultsWereSavedIn"_k,
+                                Json{{"path", path}, {"error", kept.error().to_string()}}),
                    2);
         } else {
-            notify(project ? "These roles are now your defaults: new projects start from them."
-                           : "AI roles saved. The next message uses them.");
+            notify(toolui::Text(project ? toolui::TextKey("editor.settings.say.rolesDefaults"_k)
+                                        : toolui::TextKey("editor.settings.say.rolesSaved"_k)));
         }
     }
     aiRolesOpen_ = true;  // the rows start again from the files
@@ -411,11 +410,11 @@ void Editor::settings_roles_page(SettingsForm& form, bool footer) {
         }
         if (resetTab) {
             if (auto done = ai_project_reset("/roles"); !done) {
-                notify(done.error().to_string(), 2);
+                notify(toolui::literal_text(done.error().to_string()), 2);
             } else {
                 aiRolesOpen_ = true;
                 aiRolesKeepEdits_ = false;
-                notify("The roles of this project are back to your defaults.");
+                notify("editor.settings_roles.say.theRolesOfThisProject"_k);
             }
         }
         if (defaults) save_ai_roles(true, over);
@@ -600,7 +599,7 @@ void Editor::settings_roles_page(SettingsForm& form, bool footer) {
     }
     if (resetRole.empty()) return;
     if (auto done = ai_project_reset("/roles/" + resetRole); !done) {
-        notify(done.error().to_string(), 2);
+        notify(toolui::literal_text(done.error().to_string()), 2);
     } else {
         // This row only: it counts as untouched, so the rows start again from the files (the roles that follow this one
         // too) and only what the person changed in the others stays.

@@ -41,7 +41,7 @@ struct CellsUi {
 
     std::int32_t askI = 0, askJ = 0;  // the dirty cell the "unload?" question is about
     bool ask = false;
-    std::string status;         // the last result line of the section
+    toolui::Text status;        // the last result line of the section
     std::vector<CellRow> rows;  // the list, rebuilt when the view cell or the state changes
     std::int64_t rowsKey = INT64_MIN;
     std::int32_t focusI = 0, focusJ = 0;
@@ -57,8 +57,5 @@ struct CellsUi {
     toolui::TableState table;  // the state column's width follows the section's
     CellsModel model;
 };
-
-// The strings of the section.
-const Json& cells_strings();
 
 }  // namespace fa::editor

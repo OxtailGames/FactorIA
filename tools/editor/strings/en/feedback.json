@@ -1,0 +1,17 @@
+{
+  "editor": {
+    "feedback": {
+      "say": {
+        "any": "any",
+        "characters": "{chars} / {kFeedbackReasonMax} characters",
+        "copiedToTheClipboard": "Copied {id} to the clipboard.",
+        "deleteForGoodItIs": "Delete {id} \"{kShownTitle}\" for good? It is removed from {feedbackFile} and its archive; that cannot be undone. Its id is not used again, and what was already sent to the engine developers stays with them.",
+        "deleted": "Deleted {id}.",
+        "isItMovesToThe": "{id} is {value}: it moves to the archive next to {feedbackFile}.",
+        "isRejectedItMovesTo": "{id} is rejected: it moves to the archive next to {feedbackFile}.",
+        "sharingFileFeedbackSettings": "sharing: {mode} (File > Feedback Settings)",
+        "whyIsThisNotA": "{id}: why is this not a gap in the engine? The reason stays with the entry and shows in the table."
+      }
+    }
+  }
+}

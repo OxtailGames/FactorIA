@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "fa/toolui/text.h"
 #include "fa/core/command.h"
 #include "fa/core/json.h"
 #include "fa/tooling/vector_edit.h"
@@ -41,19 +42,21 @@ const std::vector<VectorTool>& vector_tools();
 using VectorBlob = ImageBlob;
 using VectorFileSet = ImageFileSet;
 
+using toolui::operator""_k;
+
 struct VectorStep {
     int id = 0;
     std::string rel;    // the file the panel had open (the image document for an svg layer)
     std::string layer;  // the svg layer ("" for an svg file)
-    std::string label;
+    toolui::Text label;
     VectorFileSet before, after;
 };
 
 struct VectorEditOutcome {
     bool ok = true;
-    std::string error;  // what went wrong, with the command's hint
-    int step = 0;       // the undo step it recorded (0 = the edit changed nothing on disk)
-    Json result;        // the last command's result
+    toolui::Text error;  // what went wrong, with the command's hint
+    int step = 0;        // the undo step it recorded (0 = the edit changed nothing on disk)
+    Json result;         // the last command's result
 };
 
 // One anchor of one shape: the id or selector of the element (VecItem::ref), the subpath and the node in it.
@@ -109,7 +112,7 @@ public:
     const std::string& layer() const { return layer_; }           // the layer as given to open_layer
     const std::string& layer_path() const { return layerPath_; }  // its index path in the document
     std::string title() const;
-    const std::string& error() const { return error_; }
+    const toolui::Text& error() const { return error_; }
     // The SVG text on the canvas: the file's, or with a drag going on the result of that drag.
     const std::string& svg() const { return previewing_ ? shown_ : svg_; }
     const VecScene& scene() const { return scene_; }
@@ -130,8 +133,8 @@ public:
     // The colours of the project's style palette ("#rrggbb"); empty when the project has none (assets.json "style").
     const std::vector<std::string>& palette() const { return palette_; }
     // The text for the status line (what the last action did or why it could not).
-    const std::string& status() const { return status_; }
-    void set_status(const std::string& s) { status_ = s; }
+    const toolui::Text& status() const { return status_; }
+    void set_status(const toolui::Text& s) { status_ = s; }
 
     // ---- selection -------------------------------------------------------------------------------------------------
     // Elements are named by VecItem::ref: the id, or a selector for an element with no id (an edit gives it an id first).
@@ -175,14 +178,14 @@ public:
     // Runs a vector.* command on the open SVG. Elements named by an id or selector in `elements`, `element`, `parent` or `before` of
     // `args` (and the selection) that have no id get one first (vector.assign_ids), in the same undo step. The command's own arguments
     // (source / svg / document / layer / bake / preview) are added here.
-    VectorEditOutcome edit(const std::string& label, const std::string& command, Json args);
+    VectorEditOutcome edit(const toolui::Text& label, const std::string& command, Json args);
     // The same with `elements` = the selection.
-    VectorEditOutcome edit_selection(const std::string& label, const std::string& command, Json args = Json::object());
+    VectorEditOutcome edit_selection(const toolui::Text& label, const std::string& command, Json args = Json::object());
     // Slider and handle drags: preview_edit shows the result of the command on the canvas without touching the disk (run it again for
     // each mouse position); commit_preview makes the last one a real edit (one undo step); cancel_preview forgets it.
     bool preview_edit(const std::string& command, Json args);
     bool previewing() const { return previewing_; }
-    VectorEditOutcome commit_preview(const std::string& label);
+    VectorEditOutcome commit_preview(const toolui::Text& label);
     void cancel_preview();
 
     // The common edits, built from the commands above.
@@ -191,8 +194,9 @@ public:
     VectorEditOutcome duplicate_selection(double dx = 0, double dy = 0);  // vector.duplicate (the copies are selected)
     VectorEditOutcome group_selection();                                  // vector.group (the group is selected)
     VectorEditOutcome ungroup_selection();                                // vector.ungroup
-    VectorEditOutcome set_style(const Json& props,
-                                const std::string& label = "Change style");  // vector.set on the selection
+    VectorEditOutcome
+    set_style(const Json& props,
+              const toolui::Text& label = "editor.vector_model.say.stepStyle"_k);  // vector.set on the selection
     VectorEditOutcome set_hidden(const std::string& ref, bool hidden);
     VectorEditOutcome set_locked(const std::string& ref, bool locked);
     VectorEditOutcome rename(const std::string& ref, const std::string& id);
@@ -213,7 +217,8 @@ public:
     VectorEditOutcome set_shape_args(const std::string& ref, const std::string& kind, const Json& args);
     bool preview_shape_args(const std::string& ref, const std::string& kind, const Json& args);
     // Node operations on one shape ([{"op": "move", ...}], docs/VECTOR.md vector.nodes) in the drawing space.
-    VectorEditOutcome node_ops(const std::string& shape, const Json& ops, const std::string& label = "Edit nodes");
+    VectorEditOutcome node_ops(const std::string& shape, const Json& ops,
+                               const toolui::Text& label = "editor.vector_model.say.stepNodes"_k);
     bool preview_node_ops(const std::string& shape, const Json& ops);
     // The nodes of the element `ref` with their handles, in the drawing space (empty when it is not a shape).
     const VecNodePath* nodes_of(const std::string& ref) const;
@@ -267,7 +272,7 @@ private:
 
     bool load_from_disk();
     void load_palette();
-    bool read_text(std::string& svg, std::string& why);
+    bool read_text(std::string& svg, toolui::Text& why);
     bool rescene(const std::string& text);
     void set_scene(VecScene scene);
     Json target_args() const;
@@ -275,17 +280,18 @@ private:
     VectorBlob blob_of(const std::string& rel);
     VectorFileSet capture(const std::set<std::string>& paths);
     bool restore(const VectorFileSet& files);
-    void note_error(const std::string& m);
+    void note_error(const toolui::Text& m);
     void remap(const std::map<std::string, std::string>& mapping);
-    bool resolve_ids(Json& args, std::string& error);
+    bool resolve_ids(Json& args, toolui::Text& error);
     std::uint64_t compute_stamp() const;
-    VectorEditOutcome fail(VectorEditOutcome out, const std::string& message);
+    VectorEditOutcome fail(VectorEditOutcome out, const toolui::Text& message);
 
     std::string projectDir_;
     VectorCommandFn call_;
     ImportLimits
         limits_;  // the project's importLimits, read when an SVG is opened (the scene and the picture are checked against them)
-    std::string rel_, layer_, layerPath_, layerSource_, error_, status_;
+    std::string rel_, layer_, layerPath_, layerSource_;
+    toolui::Text error_, status_;
     bool isLayer_ = false;
     bool valid_ = false;
     std::string svg_, shown_;

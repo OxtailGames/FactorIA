@@ -1,0 +1,10 @@
+{
+  "editor": {
+    "music_mixer": {
+      "say": {
+        "aLayerNeedsAtLeast": "A layer needs at least one track; remove the layer instead.",
+        "theLoudnessCouldNotBe": "The loudness could not be measured: {status}"
+      }
+    }
+  }
+}

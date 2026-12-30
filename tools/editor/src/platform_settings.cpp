@@ -1,6 +1,8 @@
 // The logic of the platform pages of Settings (platform_settings.h): working copy, validation, saving, icon files, keystore.
 #include "platform_settings.h"
 
+#include "editor_strings.h"
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -17,9 +19,11 @@
 #include "fa/platform/app.h"
 #include "fa/runtime/project.h"
 #include "fa/tooling/export.h"
+#include "fa/toolui/text.h"
 
 namespace fa::editor {
 
+using toolui::operator""_k;
 namespace stdfs = std::filesystem;
 
 // =====================================================================================================================
@@ -49,78 +53,82 @@ std::optional<SettingsTab> settings_tab_for_platform(const std::string& platform
 
 const std::vector<SettingsChoice>& android_formats() {
     static const std::vector<SettingsChoice> list = {
-        {"apk", "APK", "An .apk you can install on a phone with adb or by copying it (and share outside Google Play)."},
-        {"aab", "AAB (Google Play bundle)", "An .aab, the file Google Play asks for when you publish."},
-        {"gradle", "Gradle project only",
-         "Only writes the Gradle project (open it in Android Studio); nothing is built, so no JDK or Android SDK is "
-         "needed."},
+        {"apk", toolui::literal_text("APK"), toolui::Text("editor.platform_settings.say.anApkYouCanInstallOn"_k)},
+        {"aab", toolui::Text("editor.platform_settings.say.aabGooglePlayBundle"_k),
+         toolui::Text("editor.platform_settings.say.anAabTheFileGooglePlay"_k)},
+        {"gradle", toolui::Text("editor.platform_settings.say.gradleProjectOnly"_k),
+         toolui::Text("editor.platform_settings.say.onlyWritesTheGradleProjectOpen"_k)},
     };
     return list;
 }
 
 const std::vector<SettingsChoice>& android_headsets_choices() {
     static const std::vector<SettingsChoice> list = {
-        {"", "None (phones and tablets)", "The app for a phone or a tablet."},
-        {"quest", "Meta Quest",
-         "An APK for Meta's headsets: 64-bit ARM, the manifest and SDK levels their store asks."},
-        {"pico", "Pico", "An APK for Pico's headsets: 64-bit ARM and their manifest entry."},
-        {"androidxr", "Android XR", "An app for Android XR headsets."},
+        {"", toolui::Text("editor.platform_settings.say.nonePhonesAndTablets"_k),
+         toolui::Text("editor.platform_settings.say.theAppForAPhoneOr"_k)},
+        {"quest", toolui::Text("editor.platform_settings.say.metaQuest"_k),
+         toolui::Text("editor.platform_settings.say.anApkForMetaSHeadsets"_k)},
+        {"pico", toolui::literal_text("Pico"), toolui::Text("editor.platform_settings.say.anApkForPicoSHeadsets"_k)},
+        {"androidxr", toolui::Text("editor.platform_settings.say.androidXr"_k),
+         toolui::Text("editor.platform_settings.say.anAppForAndroidXrHeadsets"_k)},
     };
     return list;
 }
 
 const std::vector<SettingsChoice>& windows_formats() {
     static const std::vector<SettingsChoice> list = {
-        {"folder", "Folder", "A folder with the game's .exe and files, ready to zip and share."},
-        {"msix", "Folder + MSIX (Microsoft Store)",
-         "Also writes <name>-windows.msix next to the folder: the package of the Microsoft Store, built on any "
-         "computer."},
+        {"folder", toolui::Text("editor.platform_settings.say.folder"_k),
+         toolui::Text("editor.platform_settings.say.aFolderWithTheGameS"_k)},
+        {"msix", toolui::Text("editor.platform_settings.say.folderMsixMicrosoftStore"_k),
+         toolui::Text("editor.platform_settings.say.alsoWritesNameWindowsMsixNext"_k)},
     };
     return list;
 }
 
 const std::vector<SettingsChoice>& mac_game_categories() {
     static const std::vector<SettingsChoice> list = {
-        {"public.app-category.games", "Games", "The general games category."},
-        {"public.app-category.action-games", "Action games", ""},
-        {"public.app-category.adventure-games", "Adventure games", ""},
-        {"public.app-category.arcade-games", "Arcade games", ""},
-        {"public.app-category.board-games", "Board games", ""},
-        {"public.app-category.card-games", "Card games", ""},
-        {"public.app-category.casino-games", "Casino games", ""},
-        {"public.app-category.dice-games", "Dice games", ""},
-        {"public.app-category.educational-games", "Educational games", ""},
-        {"public.app-category.family-games", "Family games", ""},
-        {"public.app-category.kids-games", "Kids games", ""},
-        {"public.app-category.music-games", "Music games", ""},
-        {"public.app-category.puzzle-games", "Puzzle games", ""},
-        {"public.app-category.racing-games", "Racing games", ""},
-        {"public.app-category.role-playing-games", "Role-playing games", ""},
-        {"public.app-category.simulation-games", "Simulation games", ""},
-        {"public.app-category.sports-games", "Sports games", ""},
-        {"public.app-category.strategy-games", "Strategy games", ""},
-        {"public.app-category.trivia-games", "Trivia games", ""},
-        {"public.app-category.word-games", "Word games", ""},
+        {"public.app-category.games", toolui::Text("editor.platform_settings.say.games"_k),
+         toolui::Text("editor.platform_settings.say.theGeneralGamesCategory"_k)},
+        {"public.app-category.action-games", toolui::Text("editor.platform_settings.say.actionGames"_k), {}},
+        {"public.app-category.adventure-games", toolui::Text("editor.platform_settings.say.adventureGames"_k), {}},
+        {"public.app-category.arcade-games", toolui::Text("editor.platform_settings.say.arcadeGames"_k), {}},
+        {"public.app-category.board-games", toolui::Text("editor.platform_settings.say.boardGames"_k), {}},
+        {"public.app-category.card-games", toolui::Text("editor.platform_settings.say.cardGames"_k), {}},
+        {"public.app-category.casino-games", toolui::Text("editor.platform_settings.say.casinoGames"_k), {}},
+        {"public.app-category.dice-games", toolui::Text("editor.platform_settings.say.diceGames"_k), {}},
+        {"public.app-category.educational-games", toolui::Text("editor.platform_settings.say.educationalGames"_k), {}},
+        {"public.app-category.family-games", toolui::Text("editor.platform_settings.say.familyGames"_k), {}},
+        {"public.app-category.kids-games", toolui::Text("editor.platform_settings.say.kidsGames"_k), {}},
+        {"public.app-category.music-games", toolui::Text("editor.platform_settings.say.musicGames"_k), {}},
+        {"public.app-category.puzzle-games", toolui::Text("editor.platform_settings.say.puzzleGames"_k), {}},
+        {"public.app-category.racing-games", toolui::Text("editor.platform_settings.say.racingGames"_k), {}},
+        {"public.app-category.role-playing-games", toolui::Text("editor.platform_settings.say.rolePlayingGames"_k), {}},
+        {"public.app-category.simulation-games", toolui::Text("editor.platform_settings.say.simulationGames"_k), {}},
+        {"public.app-category.sports-games", toolui::Text("editor.platform_settings.say.sportsGames"_k), {}},
+        {"public.app-category.strategy-games", toolui::Text("editor.platform_settings.say.strategyGames"_k), {}},
+        {"public.app-category.trivia-games", toolui::Text("editor.platform_settings.say.triviaGames"_k), {}},
+        {"public.app-category.word-games", toolui::Text("editor.platform_settings.say.wordGames"_k), {}},
     };
     return list;
 }
 
 const std::vector<SettingsChoice>& linux_game_categories() {
     static const std::vector<SettingsChoice> list = {
-        {"Game", "Game", "The main category of every game."},
-        {"ActionGame", "ActionGame", ""},
-        {"AdventureGame", "AdventureGame", ""},
-        {"ArcadeGame", "ArcadeGame", ""},
-        {"BoardGame", "BoardGame", ""},
-        {"BlocksGame", "BlocksGame", ""},
-        {"CardGame", "CardGame", ""},
-        {"KidsGame", "KidsGame", ""},
-        {"LogicGame", "LogicGame", ""},
-        {"RolePlaying", "RolePlaying", ""},
-        {"Shooter", "Shooter", ""},
-        {"Simulation", "Simulation", ""},
-        {"SportsGame", "SportsGame", ""},
-        {"StrategyGame", "StrategyGame", ""},
+        {"Game", toolui::literal_text("Game"),
+         toolui::Text("editor.platform_settings.say.theMainCategoryOfEveryGame"_k)},
+        {"ActionGame", toolui::literal_text("ActionGame"), {}},
+        {"AdventureGame", toolui::literal_text("AdventureGame"), {}},
+        {"ArcadeGame", toolui::literal_text("ArcadeGame"), {}},
+        {"BoardGame", toolui::literal_text("BoardGame"), {}},
+        {"BlocksGame", toolui::literal_text("BlocksGame"), {}},
+        {"CardGame", toolui::literal_text("CardGame"), {}},
+        {"KidsGame", toolui::literal_text("KidsGame"), {}},
+        {"LogicGame", toolui::literal_text("LogicGame"), {}},
+        {"RolePlaying", toolui::literal_text("RolePlaying"), {}},
+        {"Shooter", toolui::literal_text("Shooter"), {}},
+        {"Simulation", toolui::literal_text("Simulation"), {}},
+        {"SportsGame", toolui::literal_text("SportsGame"), {}},
+        {"StrategyGame", toolui::literal_text("StrategyGame"), {}},
     };
     return list;
 }
@@ -296,24 +304,21 @@ IconCheck check_icon(const std::string& projectDir, const std::string& relPath, 
     if (rel.empty()) return c;
     c.set = true;
     if (is_absolute_text(rel) || rel == ".." || rel.rfind("../", 0) == 0 || rel.find("/../") != std::string::npos) {
-        c.error = "'" + rel +
-                  "' is not inside the project. Choose the file again (it is copied into assets/) or write a path like "
-                  "\"assets/icon.png\".";
+        c.error = toolui::Text("editor.platform_settings.say.isNotInsideTheProjectChoose"_k, Json{{"rel", rel}});
         return c;
     }
     std::vector<ExportSettingsIssue> warnings;
     auto img = load_icon_image(projectDir, rel, "/icon", &warnings, recommendedSize);
     if (!img.ok()) {
-        c.error = join_hint(without_location(img.error().message), img.error().hint);
+        c.error = toolui::literal_text(join_hint(without_location(img.error().message), img.error().hint));
         return c;
     }
     c.loaded = true;
     c.size = img->width;
-    for (const ExportSettingsIssue& w : warnings) c.warnings.push_back(join_hint(w.message, w.hint));
+    for (const ExportSettingsIssue& w : warnings)
+        c.warnings.push_back(toolui::literal_text(join_hint(w.message, w.hint)));
     if (in_unshipped_folder(rel))
-        c.warnings.push_back("'" + rel +
-                             "' is in a folder the export does not ship, so the window icon of a Windows or Linux "
-                             "build (read from the game's files) will be missing. Keep it in assets/.");
+        c.warnings.push_back(toolui::Text("editor.platform_settings.say.isInAFolderTheExport"_k, Json{{"rel", rel}}));
     return c;
 }
 
@@ -362,8 +367,8 @@ Result<IconImport> import_icon_file(const std::string& projectDir, const std::st
                               "Check that the project's assets folder is writable.");
         out.relPath = "assets/" + name;
         out.copied = true;
-        out.note = "Copied " + src.filename().string() + " into the project as " + out.relPath +
-                   " (icons must be inside the project).";
+        out.note = toolui::Text("editor.platform_settings.say.copiedIntoTheProjectAsIcons"_k,
+                                Json{{"filename", src.filename().string()}, {"relPath", out.relPath}});
         return out;
     }
     return make_error("assets/ already has many different files called " + stem + "*" + src.extension().string() + ".",
@@ -442,35 +447,34 @@ Result<KeystoreRequest> make_keystore_request(const KeystoreForm& f, const std::
     r.country = f.country;
     if (f.password != f.repeat)
         return make_error("The two passwords are different.", "Type the same password in both boxes.");
-    if (std::string why = check_keystore_request(r); !why.empty()) return make_error(why);
+    if (const toolui::Text why = check_keystore_request(r); !why.empty()) return make_error(english_of(why));
     return r;
 }
 
-std::string check_keystore_request(const KeystoreRequest& r) {
+toolui::Text check_keystore_request(const KeystoreRequest& r) {
     std::error_code ec;
-    if (r.jdk.empty())
-        return "No JDK was found: set the JDK folder under \"This computer\" first (keytool, which creates the "
-               "keystore, is part of the JDK).";
+    if (r.jdk.empty()) return toolui::Text("editor.platform_settings.say.noJdkWasFoundSetThe"_k);
     if (!stdfs::exists(keytool_path(r.jdk), ec))
-        return "keytool is not in " + keytool_path(r.jdk).generic_string() +
-               ": choose the folder of a JDK (it has bin/keytool) under \"This computer\".";
-    if (trim(r.path).empty()) return "Choose where to save the keystore file.";
-    if (!stdfs::path(r.path).is_absolute()) return "The keystore path must be absolute: " + r.path;
+        return toolui::Text("editor.platform_settings.say.keytoolIsNotInChooseThe"_k,
+                            Json{{"jdk", keytool_path(r.jdk).generic_string()}});
+    if (trim(r.path).empty()) return toolui::Text("editor.platform_settings.say.chooseWhereToSaveTheKeystore"_k);
+    if (!stdfs::path(r.path).is_absolute())
+        return toolui::Text("editor.platform_settings.say.theKeystorePathMustBeAbsolute"_k, Json{{"path", r.path}});
     if (stdfs::exists(r.path, ec))
-        return "The file " + r.path + " already exists. Choose another name: this window never overwrites a keystore.";
-    if (trim(r.alias).empty()) return "Enter an alias for the key (a name such as \"upload\").";
-    if (r.password.size() < 6) return "The password needs at least 6 characters (a keytool rule).";
-    if (trim(r.name).empty()) return "Enter your name or your studio's: it names the certificate (CN).";
+        return toolui::Text("editor.platform_settings.say.theFileAlreadyExistsChooseAnother"_k, Json{{"path", r.path}});
+    if (trim(r.alias).empty()) return toolui::Text("editor.platform_settings.say.enterAnAliasForTheKey"_k);
+    if (r.password.size() < 6) return toolui::Text("editor.platform_settings.say.thePasswordNeedsAtLeast6"_k);
+    if (trim(r.name).empty()) return toolui::Text("editor.platform_settings.say.enterYourNameOrYourStudio"_k);
     const std::string country = trim(r.country);
     if (!country.empty() && !(country.size() == 2 && std::isalpha(static_cast<unsigned char>(country[0])) &&
                               std::isalpha(static_cast<unsigned char>(country[1]))))
-        return "The country is a two-letter code such as ES or US (or leave it empty).";
-    if (r.validityDays < 1) return "The key must be valid for at least one day.";
+        return toolui::Text("editor.platform_settings.say.theCountryIsATwoLetter"_k);
+    if (r.validityDays < 1) return toolui::Text("editor.platform_settings.say.theKeyMustBeValidFor"_k);
     return {};
 }
 
 Result<KeytoolCommand> make_keytool_command(const KeystoreRequest& r) {
-    if (std::string why = check_keystore_request(r); !why.empty()) return make_error(why);
+    if (const toolui::Text why = check_keystore_request(r); !why.empty()) return make_error(english_of(why));
     KeytoolCommand c;
     c.argv = {keytool_path(r.jdk).string(),
               "-genkeypair",
@@ -604,7 +608,7 @@ void PlatformSettings::clear() {
     machine = {};
     rememberPasswords = false;
     info = {};
-    fileError.clear();
+    fileError = {};
     parseErrors.clear();
     parseWarnings.clear();
     machineError.clear();
@@ -626,7 +630,7 @@ void PlatformSettings::read_project() {
     ++reads_;
     checked_.reset();
     keystoreSeen_.reset();
-    fileError.clear();
+    fileError = {};
     parseErrors.clear();
     parseWarnings.clear();
     info = {};
@@ -636,17 +640,18 @@ void PlatformSettings::read_project() {
     const stdfs::path path = stdfs::path(projectDir_) / kProjectFileName;
     std::error_code ec;
     if (!stdfs::is_regular_file(path, ec)) {
-        fileError =
-            "Cannot read " + path.generic_string() + ": run the editor on a folder that contains factoria.json.";
+        fileError = toolui::Text("editor.platform_settings.say.cannotReadRunTheEditorOn"_k,
+                                 Json{{"path", path.generic_string()}});
         return;
     }
     auto parsed = parse_json(read_all(path), path.generic_string());
     if (!parsed.ok()) {
-        fileError = join_hint(parsed.error().message, parsed.error().hint);
+        fileError = toolui::literal_text(join_hint(parsed.error().message, parsed.error().hint));
         return;
     }
     if (!parsed->is_object()) {
-        fileError = path.generic_string() + ": the project file must be a JSON object.";
+        fileError =
+            toolui::Text("editor.platform_settings.say.theProjectFileMustBeA"_k, Json{{"path", path.generic_string()}});
         return;
     }
     ExportSettingsParse r = parse_export_settings(*parsed);
@@ -795,7 +800,7 @@ Result<void> PlatformSettings::save() {
     };
     if (project_dirty()) {
         if (!fileError.empty()) {
-            fail(Error{"Cannot save the project settings: " + fileError,
+            fail(Error{"Cannot save the project settings: " + english_of(fileError),
                        "Fix factoria.json first (or ask the AI), then press Revert."});
         } else if (auto r = save_export_settings(projectDir_, effective_project()); !r.ok()) {
             fail(r.error());
@@ -843,13 +848,14 @@ SecretStatus describe_secret(const std::string& from, bool set, bool isKey) {
     s.set = set;
     s.from = from;
     if (!set)
-        s.text = "Not set";
+        s.text = toolui::Text("editor.platform_settings.say.notSet"_k);
     else if (from.rfind("FACTORIA_", 0) == 0)
-        s.text = "Set by the environment variable " + from + " (it wins over this computer's file)";
+        s.text = toolui::Text("editor.platform_settings.say.setByTheEnvironmentVariableIt"_k, Json{{"from", from}});
     else if (from == "export.json")
-        s.text = "Saved on this computer";
+        s.text = toolui::Text("editor.platform_settings.say.savedOnThisComputer"_k);
     else
-        s.text = isKey ? "Same as the keystore password" : "Set";
+        s.text = isKey ? toolui::Text("editor.platform_settings.say.sameAsTheKeystorePassword"_k)
+                       : toolui::Text("editor.platform_settings.say.set"_k);
     return s;
 }
 

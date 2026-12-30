@@ -233,7 +233,7 @@ void Anim3DView::update(double now) {
     if (m.is_open() && u.drag == Anim3DUi::Drag::None && !sheet_.dragging() &&
         ed_.files_due(u.lastPoll, u.seen, 0.33)) {
         if (m.poll()) {
-            u.status = "The file changed on disk and was read again.";
+            u.status = toolui::Text("editor.anim3d_view.say.theFileChangedOnDisk"_k);
             ed_.wake_in(0.0, "anim file");
         }
     }
@@ -368,7 +368,7 @@ void Anim3DView::declare(toolui::Ui& ui) {
             scan_lists(ui);
             declare_toolbar(ui);
             if (!u.status.empty()) {
-                mark(nodes_, ui, "a3:status", note(ui, "status", literal_text(u.status), toolui::ColorRole::TextDim));
+                mark(nodes_, ui, "a3:status", note(ui, "status", u.status, toolui::ColorRole::TextDim));
             }
             if (!m.is_open() || !m.clip()) {
                 note(ui, "choose", "editor.anim3d.choose"_k);
@@ -1111,9 +1111,9 @@ void Anim3DView::declare_sheet_bar(toolui::Ui& ui) {
             }
         }
         std::vector<toolui::DropOption> kinds;
-        kinds.push_back({"linear", literal_text("linear")});
-        kinds.push_back({"step", literal_text("step")});
-        kinds.push_back({"bezier", literal_text("bezier")});
+        kinds.push_back({"linear", toolui::Text("editor.anim3d.say.linear"_k)});
+        kinds.push_back({"step", toolui::Text("editor.anim3d.say.step"_k)});
+        kinds.push_back({"bezier", toolui::Text("editor.anim3d.say.bezier"_k)});
         for (const std::string_view ease : clip_ease_names())
             kinds.push_back({std::string(ease), literal_text(std::string(ease))});
         toolui::DropDownProps interp;

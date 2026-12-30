@@ -202,10 +202,10 @@ public:
     const std::map<std::string, std::vector<std::string>, std::less<>>& contested_endings();
     // What this person turned off, kept in the editor's settings, not in the project.
     bool off(std::string_view id) const;
-    std::string set_off(const std::string& id, bool off);  // why not, "": done
+    toolui::Text set_off(const std::string& id, bool off);  // why not, empty: done
     // The one rule of every door that turns on again what the person turned off (set_off, "show the control",
     // "all drawings"): an agent needs writeAnywhere. "": whoever acts now may.
-    std::string why_not_turn_on() const;
+    toolui::Text why_not_turn_on() const;
     // Writes the choice to factoria.json; false: it was not (and a message says why).
     bool choose(const std::string& group, const std::string& key, const std::string& name);
     void reload_file(const std::string& id);    // read again and run from the start

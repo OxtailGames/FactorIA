@@ -12,6 +12,7 @@
 #include "anim3d_view.h"
 #include "anim_clips_panel.h"
 #include "editor_internal.h"
+#include "editor_strings.h"
 #include "log_panel.h"
 #include "log_views.h"
 #include "fa/core/fs.h"
@@ -158,6 +159,14 @@ std::filesystem::path Editor::person_settings_file() const {
 
 void Editor::read_person_interface(std::vector<std::string>& warnings) {
     read_person_settings(person_settings_file(), interface_, warnings);
+    if (shell_ && !interface_.language.empty()) {
+        const std::vector<std::string>& there = shell_->strings().languages();
+        if (std::find(there.begin(), there.end(), interface_.language) == there.end()) {
+            warnings.push_back(fs::path_to_utf8(person_settings_file()) + " /language: the editor has no \"" +
+                               interface_.language + "\"; the system's is used");
+            interface_.language.clear();
+        }
+    }
     savedPerson_ = interface_;
 }
 
@@ -187,13 +196,14 @@ void Editor::save_shell() {
                                          {"memoryMB", timebarPrefs_.memoryMB}});
     }
     if (interface_.theme != savedPerson_.theme || interface_.scale != savedPerson_.scale ||
-        interface_.logLines != savedPerson_.logLines || interface_.logMemoryMb != savedPerson_.logMemoryMb) {
+        interface_.logLines != savedPerson_.logLines || interface_.logMemoryMb != savedPerson_.logMemoryMb ||
+        interface_.language != savedPerson_.language) {
         const InterfaceSettings was = savedPerson_;
         savedPerson_ = interface_;
         const std::filesystem::path file = person_settings_file();  // none: the autotest with no project
         if (const Result<void> wrote = file.empty() ? Result<void>() : write_person_settings(file, interface_, &was);
             !wrote.ok())
-            notify("Cannot save the editor's settings: " + wrote.error().message, 1);
+            notify(toolui::Text("editor.shell.say.cannotSaveTheEditorS"_k, Json{{"error", wrote.error().message}}), 1);
     }
     if (const std::optional<double> in = store.tick(time_)) wake_in(*in, "layout");
     if (const std::string error = store.take_error(); !error.empty()) FA_WARN("editor", "{}", error);
@@ -222,8 +232,21 @@ void Editor::drop_shell() {
     interface_.logMemoryMb = was.logMemoryMb;
 }
 
+std::string Editor::interface_language() const {
+    const toolui::Strings& strings = shell_->strings();
+    const std::vector<std::string>& there = strings.languages();
+    const auto known = [&there](const std::string& code) {
+        return std::find(there.begin(), there.end(), code) != there.end();
+    };
+    if (known(interface_.language)) return interface_.language;
+    if (known(autotestLanguage_)) return autotestLanguage_;
+    return system_language(strings, systemLanguages_);
+}
+
 void Editor::apply_interface() {
     if (!shell_) return;
+    if (const Result<void> set = shell_->strings().set_language(interface_language()); !set)
+        FA_ERROR("editor", "{}", set.error().to_string());
     const bool dark = interface_.theme == ThemeChoice::Dark ||
                       (interface_.theme == ThemeChoice::System && app_system_dark_mode().value_or(true));
     shell_->set_theme(dark ? toolui::Theme::graphite() : toolui::Theme::light());
@@ -268,14 +291,16 @@ void Editor::take_screenshot() {
     const std::string path = ".factoria/screenshots/editor_" + std::to_string(engine_->frame_index()) + ".png";
     std::string error;
     if (!engine_->screenshot(path, &error)) {
-        notify("Screenshot failed: " + error, 2);
+        notify(toolui::Text("editor.shell.say.screenshotFailed"_k, Json{{"error", error}}), 2);
         return;
     }
     const std::string full = projectDir_ + "/" + path;
     notify_action(
-        "Screenshot saved: " + path, std::string("Show in ") + file_manager_name(),
+        toolui::Text("editor.shell.say.screenshotSaved"_k, Json{{"path", path}}),
+        toolui::Text("editor.shell.button.showIn"_k, Json{{"manager", file_manager_name()}}),
         [this, full] {
-            if (const std::string why = reveal_in_file_manager(full); !why.empty()) notify(why, 1);
+            if (const std::string why = reveal_in_file_manager(full); !why.empty())
+                notify(toolui::literal_text(why), 1);
         },
         "toast:screenshot-reveal");
 }

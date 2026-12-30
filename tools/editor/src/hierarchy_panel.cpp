@@ -62,22 +62,42 @@ namespace {
 constexpr const char* kEntityDrag = "entity";
 
 // A ready soft body in one step, with no asset: a SoftBody2D of one preset and the Shape2D that fills its outline.
+// A menu item said in the person's language, found by its English too.
+menus::Item menu_item(const toolui::Strings& words, const char* at, const toolui::Text& label,
+                      std::function<void()> run) {
+    menus::Item item = menus::action(words.resolve(label), std::move(run));
+    if (words.language() != "en") item.searchAlso = words.resolve_english(label);
+    item.key = item.atName = at;
+    return item;
+}
+
+menus::Item menu_submenu(const toolui::Strings& words, toolui::TextKey label, std::vector<menus::Item> items) {
+    menus::Item item = menus::submenu(words.resolve(label), std::move(items));
+    if (words.language() != "en") item.searchAlso = words.resolve_english(label);
+    return item;
+}
+
 struct SoftReady {
-    const char *label, *preset, *shape, *color;
+    const char* label;    // the name of the entity it makes
+    toolui::TextKey say;  // what the menu shows
+    const char *preset, *shape, *color;
     bool filled;
     float radius;
 };
-constexpr SoftReady kSoftReady[] = {{"Jelly", "jelly", "box", "#59d98ce6", true, 32},
-                                    {"Slime", "slime", "circle", "#8ccc40f2", true, 32},
-                                    {"Balloon", "balloon", "circle", "#f25966ff", true, 36},
-                                    {"Tyre", "tyre", "circle", "#292b33ff", false, 32}};
+constexpr SoftReady kSoftReady[] = {
+    {"Jelly", "editor.hierarchy.say.softJelly"_k, "jelly", "box", "#59d98ce6", true, 32},
+    {"Slime", "editor.hierarchy.say.softSlime"_k, "slime", "circle", "#8ccc40f2", true, 32},
+    {"Balloon", "editor.hierarchy.say.softBalloon"_k, "balloon", "circle", "#f25966ff", true, 36},
+    {"Tyre", "editor.hierarchy.say.softTyre"_k, "tyre", "circle", "#292b33ff", false, 32}};
 
 // The interaction kit as entities that work as they are (docs/XR_INTERACTION.md).
 struct Interaction {
-    const char *label, *key, *entity;
+    const char* label;    // the name of the entity it makes
+    toolui::TextKey say;  // what the menu shows
+    const char *key, *entity;
 };
 constexpr Interaction kInteractions[] = {
-    {"XR player", "player",
+    {"XR player", "editor.hierarchy.say.kitPlayer"_k, "player",
      R"({"components":{"Transform":{},"XROrigin":{},"XRLocomotion":{},
          "CharacterController3D":{"radius":0.25,"height":1.7,"center":[0,0.85,0]}},"children":[
          {"name":"Head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
@@ -85,43 +105,44 @@ constexpr Interaction kInteractions[] = {
          {"name":"Left hand","components":{"Transform":{},"XRTracked":{"track":"leftHand"},"XRGrabber":{}}},
          {"name":"Right hand model","components":{"Transform":{},"XRHand":{"hand":"right"}}},
          {"name":"Left hand model","components":{"Transform":{},"XRHand":{"hand":"left"}}}]})"},
-    {"Grabbable box", "box",
+    {"Grabbable box", "editor.hierarchy.say.kitBox"_k, "box",
      R"({"components":{"Transform":{"position":[0,1,0],"scale":[0.2,0.2,0.2]},"MeshRenderer":{"mesh":"cube"},
          "Collider3D":{},"RigidBody3D":{"mass":1},"XRGrabbable":{}}})"},
-    {"Socket", "socket", R"({"components":{"Transform":{"position":[0,1,0]},"XRSocket":{}}})"},
-    {"Lever", "lever",
+    {"Socket", "editor.hierarchy.say.kitSocket"_k, "socket",
+     R"({"components":{"Transform":{"position":[0,1,0]},"XRSocket":{}}})"},
+    {"Lever", "editor.hierarchy.say.kitLever"_k, "lever",
      R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.06,0.4,0.06]},
          "RigidBody3D":{"mass":1},"XRMechanism":{"kind":"lever"},
          "Joint3D":{"type":"hinge","anchor":[0,-0.2,0],"axis":[1,0,0],"useLimits":true,"lowerLimit":-45,
                     "upperLimit":45}},
          "children":[{"name":"Look","components":{"Transform":{"scale":[0.06,0.4,0.06]},
                       "MeshRenderer":{"mesh":"cube"}}}]})"},
-    {"Wheel", "wheel",
+    {"Wheel", "editor.hierarchy.say.kitWheel"_k, "wheel",
      R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.4,0.4,0.05]},
          "RigidBody3D":{"mass":2},"XRMechanism":{"kind":"wheel"},
          "Joint3D":{"type":"hinge","axis":[0,0,1],"useLimits":true,"lowerLimit":-180,"upperLimit":180}},
          "children":[{"name":"Look","components":{"Transform":{"scale":[0.4,0.4,0.05]},
                       "MeshRenderer":{"mesh":"cube"}}}]})"},
-    {"Drawer", "drawer",
+    {"Drawer", "editor.hierarchy.say.kitDrawer"_k, "drawer",
      R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.3,0.15,0.3]},
          "RigidBody3D":{"mass":2},"XRMechanism":{"kind":"slider"},
          "Joint3D":{"type":"slider","axis":[0,0,1],"useLimits":true,"lowerLimit":0,"upperLimit":0.3}},
          "children":[{"name":"Look","components":{"Transform":{"scale":[0.3,0.15,0.3]},
                       "MeshRenderer":{"mesh":"cube"}}}]})"},
-    {"Door", "door",
+    {"Door", "editor.hierarchy.say.kitDoor"_k, "door",
      R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.9,2,0.05]},
          "RigidBody3D":{"mass":10},"XRMechanism":{"kind":"door"},
          "Joint3D":{"type":"hinge","anchor":[-0.45,0,0],"axis":[0,1,0],"useLimits":true,"lowerLimit":0,
                     "upperLimit":110}},
          "children":[{"name":"Look","components":{"Transform":{"scale":[0.9,2,0.05]},
                       "MeshRenderer":{"mesh":"cube"}}}]})"},
-    {"Push button", "button",
+    {"Push button", "editor.hierarchy.say.kitButton"_k, "button",
      R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.1,0.04,0.1]},
          "RigidBody3D":{"mass":0.2},"XRMechanism":{"kind":"button"},
          "Joint3D":{"type":"slider","axis":[0,-1,0],"useLimits":true,"lowerLimit":0,"upperLimit":0.03}},
          "children":[{"name":"Look","components":{"Transform":{"scale":[0.1,0.04,0.1]},
                       "MeshRenderer":{"mesh":"cube"}}}]})"},
-    {"Dial", "dial",
+    {"Dial", "editor.hierarchy.say.kitDial"_k, "dial",
      R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.1,0.1,0.04]},
          "RigidBody3D":{"mass":0.3},"XRMechanism":{"kind":"dial","steps":5},
          "Joint3D":{"type":"hinge","axis":[0,0,1],"useLimits":true,"lowerLimit":-135,"upperLimit":135}},
@@ -204,10 +225,7 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
                         note_scene_edit();
                         redo_.clear();  // the edit happened: a redo list from before it no longer applies
                         lastEditKey_.clear();
-                        notify("This edit cannot be undone: " + name +
-                                   " made something Undo cannot restore (for example a prefab nested more than 64 "
-                                   "levels). Save the scene before editing on, or reload it to revert.",
-                               1);
+                        notify(toolui::Text("editor.hierarchy.say.thisEditCannotBeUndone"_k, Json{{"name", name}}), 1);
                     }
                 }
             } else if (error) {
@@ -291,7 +309,7 @@ void Editor::hierarchy_spawn(const std::string& parentId, const std::string& nam
     std::string err;
     CommandResult r = edit_command("hier:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
     if (!r.ok) {
-        notify("Could not create the entity: " + err, 2);
+        notify(toolui::Text("editor.hierarchy.say.couldNotCreateTheEntity"_k, Json{{"err", err}}), 2);
         return;
     }
     select_id(r.result.value("id", std::string()));
@@ -300,7 +318,7 @@ void Editor::hierarchy_spawn(const std::string& parentId, const std::string& nam
 void Editor::hierarchy_create_items(const std::string& parentId, std::vector<menus::Item>& out) {
     std::vector<menus::Item> soft;
     for (const SoftReady& ready : kSoftReady) {
-        menus::Item item = menus::action(ready.label, [this, parentId, &ready] {
+        menus::Item item = menu_item(menu_words(), "", ready.say, [this, parentId, &ready] {
             Json body = Json::object({{"preset", ready.preset}, {"shape", ready.shape}});
             if (std::string_view(ready.shape) == "box")
                 body["size"] = Json::array({96, 64});
@@ -314,13 +332,13 @@ void Editor::hierarchy_create_items(const std::string& parentId, std::vector<men
         item.atName = std::string("tree:ctx:softbody:") + ready.preset;
         soft.push_back(std::move(item));
     }
-    menus::Item softMenu = menus::submenu("Create soft body", std::move(soft));
+    menus::Item softMenu = menu_submenu(menu_words(), "editor.hierarchy.say.createSoftBody"_k, std::move(soft));
     softMenu.key = softMenu.atName = "tree:ctx:softbody";
     out.push_back(std::move(softMenu));
     if (TypeRegistry::global().find("XRGrabbable")) {  // not in a build or a project without XR
         std::vector<menus::Item> kit;
         for (const Interaction& ready : kInteractions) {
-            menus::Item item = menus::action(ready.label, [this, parentId, &ready] {
+            menus::Item item = menu_item(menu_words(), "", ready.say, [this, parentId, &ready] {
                 Json spec = Json::parse(ready.entity);
                 spec["name"] = ready.label;
                 Json args = {{"entity", std::move(spec)}};  // only `entity` takes children
@@ -328,7 +346,7 @@ void Editor::hierarchy_create_items(const std::string& parentId, std::vector<men
                 std::string err;
                 CommandResult r = edit_command("hier:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
                 if (!r.ok)
-                    notify("Could not create the entity: " + err, 2);
+                    notify(toolui::Text("editor.hierarchy.say.couldNotCreateTheEntity"_k, Json{{"err", err}}), 2);
                 else
                     select_id(r.result.value("id", std::string()));
             });
@@ -336,13 +354,14 @@ void Editor::hierarchy_create_items(const std::string& parentId, std::vector<men
             item.atName = std::string("tree:ctx:interaction:") + ready.key;
             kit.push_back(std::move(item));
         }
-        menus::Item kitMenu = menus::submenu("Create interaction", std::move(kit));
+        menus::Item kitMenu = menu_submenu(menu_words(), "editor.hierarchy.say.createInteraction"_k, std::move(kit));
         kitMenu.key = kitMenu.atName = "tree:ctx:interaction";
         out.push_back(std::move(kitMenu));
     }
-    menus::Item panel = menus::action("Create world panel", [this, parentId] { create_world_panel(parentId); });
-    panel.tooltip = "Widgets on a rectangle of the world, that a mouse, a ray or a finger can press";
-    panel.atName = "tree:ctx:worldpanel";
+    menus::Item panel = menu_item(menu_words(), "tree:ctx:worldpanel", "editor.hierarchy.say.createWorldPanel"_k,
+                                  [this, parentId] { create_world_panel(parentId); });
+    panel.key.clear();
+    panel.tooltip = menu_words().resolve("editor.hierarchy.say.worldPanelTip"_k);
     out.push_back(std::move(panel));
 }
 
@@ -363,7 +382,7 @@ void Editor::create_world_panel(const std::string& parentId) {
     std::string err;
     CommandResult r = edit_command("hier:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
     if (!r.ok)
-        notify("Could not create the entity: " + err, 2);
+        notify(toolui::Text("editor.hierarchy.say.couldNotCreateTheEntity"_k, Json{{"err", err}}), 2);
     else
         select_id(r.result.value("id", std::string()));
 }
@@ -383,7 +402,8 @@ void Editor::hierarchy_destroy_selection() {
         CommandResult r = edit_command(key, "scene.destroy", Json::object({{"id", id}}), &err, snapshot);
         if (!r.ok && failure.empty()) failure = err;
     }
-    if (!failure.empty()) notify("Could not delete the entity: " + failure, 2);
+    if (!failure.empty())
+        notify(toolui::Text("editor.hierarchy.say.couldNotDeleteTheEntity"_k, Json{{"failure", failure}}), 2);
     selection();  // the selected entities that were destroyed leave the set
 }
 
@@ -409,8 +429,9 @@ void Editor::hierarchy_reparent(const std::string& dragged, const std::string& p
         }
     }
     if (!failure.empty())
-        notify("Could not move '" + failedId +
-                   (parentId.empty() ? "' to the top level: " : "' under '" + parentId + "': ") + failure,
+        notify(toolui::Text(parentId.empty() ? toolui::TextKey("editor.hierarchy.say.couldNotMoveTop"_k)
+                                             : toolui::TextKey("editor.hierarchy.say.couldNotMoveUnder"_k),
+                            Json{{"id", failedId}, {"parent", parentId}, {"error", failure}}),
                2);
     if (moved) hierRevealId_ = dragged;
 }
@@ -423,15 +444,7 @@ bool Editor::hierarchy_shows(const std::string& id) const {
 
 std::string Editor::hierarchy_search_text() const { return hierarchy_ ? hierarchy_->filter : std::string(); }
 
-namespace {
-
-menus::Item menu_item(const char* at, std::string label, std::function<void()> run) {
-    menus::Item item = menus::action(std::move(label), std::move(run));
-    item.key = item.atName = at;
-    return item;
-}
-
-}  // namespace
+namespace {}  // namespace
 
 void Editor::declare_hierarchy_panel() {
     toolui::Ui& ui = shell_->ui();
@@ -625,7 +638,7 @@ void Editor::declare_hierarchy_panel() {
         const CommandResult done =
             edit_command("hier:rename:" + r.renamed->key, "scene.set_component",
                          field_edit_args(r.renamed->key, "EntityInfo", "name", r.renamed->value), &err);
-        if (!done.ok) notify("Could not rename: " + err, 2);
+        if (!done.ok) notify(toolui::Text("editor.hierarchy.say.couldNotRename"_k, Json{{"err", err}}), 2);
     }
 
     // A press gives the keyboard to the rows: the editor's frame does not do that by itself. Before the menu is declared,
@@ -647,13 +660,14 @@ void Editor::declare_hierarchy_panel() {
         h.menuAt = {};
         const std::optional<Vec2> pointer = ui.pointer();
         if (row.empty()) {
-            h.menu.push_back(
-                menu_item("tree:ctx:new", "Create empty entity", [this] { hierarchy_spawn("", "New Entity"); }));
-            menus::Item cache = menu_item("tree:ctx:geocache", "Create geometry cache", [this] {
-                hierarchy_spawn("", "Geometry Cache",
-                                Json::object({{"Transform", Json::object()}, {"GeometryCache", Json::object()}}));
-            });
-            cache.tooltip = "An entity with a GeometryCache: choose its .fageo in the Inspector";
+            h.menu.push_back(menu_item(menu_words(), "tree:ctx:new", "editor.hierarchy.say.createEmptyEntity"_k,
+                                       [this] { hierarchy_spawn("", "New Entity"); }));
+            menus::Item cache =
+                menu_item(menu_words(), "tree:ctx:geocache", "editor.hierarchy.say.createGeometryCache"_k, [this] {
+                    hierarchy_spawn("", "Geometry Cache",
+                                    Json::object({{"Transform", Json::object()}, {"GeometryCache", Json::object()}}));
+                });
+            cache.tooltip = menu_words().resolve("editor.hierarchy.say.geometryCacheTip"_k);
             h.menu.push_back(std::move(cache));
             hierarchy_create_items("", h.menu);
         } else {
@@ -718,32 +732,44 @@ std::vector<menus::Item> Editor::entity_menu_items(const std::string& id) {
     World& w = world();
     const Entity e = w.find_by_id(id);
     if (e.is_null()) return out;
-    const std::string many = selection_.size() > 1 ? " (" + std::to_string(selection_.size()) + ")" : std::string();
-    out.push_back(menu_item("tree:ctx:child", "Create empty child", [this, id] { hierarchy_spawn(id, "New Entity"); }));
+    // "Copy", or "Copy (3)" for what a selection of several does.
+    const std::size_t count = selection_.size();
+    const auto many = [count](toolui::TextKey one, toolui::TextKey several) {
+        return count > 1 ? toolui::Text(several, Json{{"selected", count}}) : toolui::Text(one);
+    };
+    out.push_back(menu_item(menu_words(), "tree:ctx:child", "editor.hierarchy.say.createEmptyChild"_k,
+                            [this, id] { hierarchy_spawn(id, "New Entity"); }));
     hierarchy_create_items(id, out);
-    out.push_back(menu_item("tree:ctx:duplicate", "Duplicate" + many, [this] { hierarchy_duplicate_selection(); }));
-    out.push_back(menu_item("tree:ctx:copy", "Copy" + many, [this] { entity_copy(); }));
+    out.push_back(menu_item(menu_words(), "tree:ctx:duplicate",
+                            many("editor.hierarchy.say.duplicate"_k, "editor.hierarchy.say.duplicateMany"_k),
+                            [this] { hierarchy_duplicate_selection(); }));
+    out.push_back(menu_item(menu_words(), "tree:ctx:copy",
+                            many("editor.hierarchy.say.copy"_k, "editor.hierarchy.say.copyMany"_k),
+                            [this] { entity_copy(); }));
     out.back().shortcut = "Mod+C";
-    out.push_back(menu_item("tree:ctx:cut", "Cut" + many, [this] { entity_cut(); }));
+    out.push_back(menu_item(menu_words(), "tree:ctx:cut",
+                            many("editor.hierarchy.say.cut"_k, "editor.hierarchy.say.cutMany"_k),
+                            [this] { entity_cut(); }));
     out.back().shortcut = "Mod+X";
-    out.push_back(menu_item("tree:ctx:paste", "Paste", [this] { entity_paste(); }));
+    out.push_back(
+        menu_item(menu_words(), "tree:ctx:paste", "editor.hierarchy.say.paste"_k, [this] { entity_paste(); }));
     out.back().shortcut = "Mod+V";
     out.back().enabled = clipboard_has_text();
-    out.back().reason = "The clipboard holds no text: copy entities first.";
-    out.push_back(menu_item("tree:ctx:rename", "Rename...", [this, id] {
+    out.back().reason = menu_words().resolve("editor.hierarchy.say.clipboardHoldsNoText"_k);
+    out.push_back(menu_item(menu_words(), "tree:ctx:rename", "editor.hierarchy.say.rename"_k, [this, id] {
         hierarchy_->rename = id;
         shell_->ui().invalidate();
     }));
     out.back().shortcut = "F2";
     const bool active = std::as_const(w).info(e).active;
-    out.push_back(menu_item("tree:ctx:active", "Active", [this, id, active] {
+    out.push_back(menu_item(menu_words(), "tree:ctx:active", "editor.hierarchy.say.active"_k, [this, id, active] {
         std::string err;
         const CommandResult r = edit_command("hier:active:" + id, "scene.set_component",
                                              field_edit_args(id, "EntityInfo", "active", !active), &err);
-        if (!r.ok) notify("Could not change Active: " + err, 2);
+        if (!r.ok) notify(toolui::Text("editor.hierarchy.say.couldNotChangeActive"_k, Json{{"err", err}}), 2);
     }));
     out.back().checked = active;
-    out.push_back(menu_item("tree:ctx:attach", "Attach to bone...", [this, id] {
+    out.push_back(menu_item(menu_words(), "tree:ctx:attach", "editor.hierarchy.say.attachToBone"_k, [this, id] {
         hierarchy_->attachId = id;
         hierarchy_->attachHost.clear();
         hierarchy_->attachFilter.clear();
@@ -752,15 +778,18 @@ std::vector<menus::Item> Editor::entity_menu_items(const std::string& id) {
         shell_->ui().invalidate();
     }));
     if (!w.parent(e).is_null()) {
-        out.push_back(menu_item("tree:ctx:unparent", "Move to the top level", [this, id] {
-            std::string err;
-            const CommandResult r = edit_command("hier:parent:" + std::to_string(uiFrame_), "scene.set_parent",
-                                                 Json::object({{"id", id}, {"parent", nullptr}}), &err);
-            if (!r.ok) notify("Could not move the entity: " + err, 2);
-        }));
+        out.push_back(
+            menu_item(menu_words(), "tree:ctx:unparent", "editor.hierarchy.say.moveToTheTopLevel"_k, [this, id] {
+                std::string err;
+                const CommandResult r = edit_command("hier:parent:" + std::to_string(uiFrame_), "scene.set_parent",
+                                                     Json::object({{"id", id}, {"parent", nullptr}}), &err);
+                if (!r.ok) notify(toolui::Text("editor.hierarchy.say.couldNotMoveTheEntity"_k, Json{{"err", err}}), 2);
+            }));
     }
     out.push_back(menus::separator());
-    out.push_back(menu_item("tree:ctx:delete", "Delete" + many, [this] { hierarchy_destroy_selection(); }));
+    out.push_back(menu_item(menu_words(), "tree:ctx:delete",
+                            many("editor.hierarchy.say.delete"_k, "editor.hierarchy.say.deleteMany"_k),
+                            [this] { hierarchy_destroy_selection(); }));
     out.back().shortcut = "Delete";
     if (projectWindows_) {  // the project's own (tools/actions)
         std::vector<menus::Item> own = projectWindows_->action_items("hierarchy", {selection_.ids(), {}});
@@ -932,7 +961,7 @@ void Editor::attach_to_bone(const std::string& id, const std::string& hostId, co
     if (r.ok)
         r = edit_command(key, "scene.set_component",
                          Json::object({{"id", id}, {"component", "BoneAttachment"}, {"fields", fields}}), &err);
-    if (!r.ok) notify("Could not attach it: " + err, 2);
+    if (!r.ok) notify(toolui::Text("editor.hierarchy.say.couldNotAttachIt"_k, Json{{"err", err}}), 2);
 }
 
 }  // namespace fa::editor

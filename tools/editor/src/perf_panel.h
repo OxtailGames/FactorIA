@@ -22,8 +22,6 @@
 
 namespace fa::editor {
 
-const Json& perf_strings();
-
 struct PerfDevice {
     int id = 0;
     std::string name;

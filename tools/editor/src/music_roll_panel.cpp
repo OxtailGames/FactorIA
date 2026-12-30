@@ -292,7 +292,9 @@ void MusicPanel::declare_chords(toolui::Ui& ui, const MusicHost& host, std::int6
         std::string why;
         const std::vector<int> pitches = m.chord_pitches(chordName_, chordOctave_, &why);
         if (pitches.empty()) {
-            if (host.notify) host.notify("Chord '" + chordName_ + "': " + why, 1);
+            if (host.notify)
+                host.notify(
+                    toolui::Text("editor.music_roll.say.chord"_k, Json{{"chordName", chordName_}, {"why", why}}), 1);
         } else {
             const std::int64_t snap = snap_ticks(snap_);
             const std::int64_t at = std::clamp(static_cast<std::int64_t>(cursorTick_), std::int64_t{0},

@@ -1,0 +1,10 @@
+{
+    "editor": {
+        "common": {
+            "twoSentences": "{first} {second}",
+            "withHint": "{message} (hint: {hint})",
+            "cannotUndo": "This edit cannot be undone.",
+            "cannotUndoWhy": "This edit cannot be undone: {why}"
+        }
+    }
+}

@@ -12,6 +12,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr std::uint64_t kPictureFile = 64u * 1024u * 1024u;  // no larger picture is read
@@ -98,14 +100,14 @@ AiPanelHost Editor::ai_panel_host() {
         const int at = chat_.index_of(id);
         if (at < 0) return;
         if (ai_chat_busy(id))
-            notify("The assistant is still working in this chat. Press Stop first, then close it.", 1);
+            notify("editor.ai.say.theAssistantIsStillWorking"_k, 1);
         else
             chat_.close(at);  // saves it first: it stays in History
     };
     host.history = [this] { return chat_.history(); };
     host.chatBusy = [this](const std::string& id) { return ai_chat_busy(id); };
     host.reopenChat = [this](const std::string& id) {
-        if (!chat_.reopen(id)) notify("Cannot open that chat: its file is missing or damaged.", 2);
+        if (!chat_.reopen(id)) notify("editor.ai.say.cannotOpenThatChatIts"_k, 2);
     };
     host.eraseChat = [this](const std::string& id) {
         if (!ai_chat_busy(id)) chat_.erase(id);
@@ -167,7 +169,7 @@ AiPanelHost Editor::ai_panel_host() {
                 error = reveal_in_file_manager(fs::path_to_utf8(link.file));
             }
         }
-        if (!error.empty()) notify(error, 2);
+        if (!error.empty()) notify(toolui::literal_text(error), 2);
     };
     host.fullPicture = [this](const std::string& path) { return ai_picture(path, true); };
 
@@ -227,7 +229,8 @@ std::size_t Editor::ai_panel_signature() {
     for (const auto& run : aiRuns_) mix(at, (run->running.load() ? 1u : 0u) + (run->detached.load() ? 2u : 0u));
     mix(at, static_cast<std::size_t>(aiApprovals_.generation()));
     mix(at, static_cast<std::size_t>(play_));
-    mix(at, playNotice_.size());
+    mix(at, std::hash<std::string>{}(playNotice_.value()));
+    mix(at, std::hash<const void*>{}(&playNotice_.extra()));
     mix(at, (aiReview_.active ? 1u : 0u) + (aiDetected_.load() ? 8u : 0u) + (aiDetecting_.load() ? 16u : 0u) +
                 (aiFocusInput_ ? 32u : 0u));
     mix(at, static_cast<std::size_t>(aiReview_.next));
@@ -350,7 +353,7 @@ void Editor::declare_ai_panel() {
     const std::string activity = running ? run->activity_line() : std::string();
     state.activity = activity;
     state.locks = d.locks;
-    state.playNotice = playNotice_;
+    state.playNotice = &playNotice_;
 
     state.reviewBusy = runsOn >= ai_max_runs() || aiReview_.active;
     if (aiReview_.active) {

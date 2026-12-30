@@ -49,7 +49,6 @@ const std::array<ShellPanel, kShellPanels>& shell_panels();
 std::size_t shell_panel_index(std::string_view id);
 std::size_t shell_window_index(std::string_view window);
 // The panels' names, or what each is for, by id: their part of the frame's strings.
-Json frame_panel_strings(bool tips);
 
 class Shell {
 public:

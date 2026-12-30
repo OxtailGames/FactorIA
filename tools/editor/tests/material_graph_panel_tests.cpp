@@ -99,7 +99,7 @@ struct Window {
             if (stdfs::exists(dir / kOther)) out.emplace_back(kOther);
             return out;
         };
-        host.notify = [this](const std::string& text, int) { notices.push_back(text); };
+        host.notify = [this](const toolui::Text& text, int) { notices.emplace_back(text.value()); };
         host.edited = [this](const GraphEditOutcome& out) { edits.push_back(out); };
         host.filesChanged = [this] { ++files; };
         host.filesRevision = [this] { return files; };

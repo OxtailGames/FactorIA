@@ -8,6 +8,7 @@
 #pragma once
 
 #include <atomic>
+#include "fa/toolui/text.h"
 #include <deque>
 #include <functional>
 #include <map>
@@ -31,7 +32,7 @@ const std::vector<ExportTarget>& export_targets();
 const ExportTarget* find_export_target(const std::string& platform);
 // What an export of this kind produces, in one line (shown under the platform's button). `format` is the project's
 // export.android.format ("apk", "aab", "gradle"; "" = apk): Android's note says what the export builds.
-std::string export_target_note(const ExportTarget& target, const std::string& format = "");
+toolui::Text export_target_note(const ExportTarget& target, const std::string& format = "");
 // "APK", "AAB" or "Gradle project" for an Android format; "" for anything else.
 std::string export_format_label(const std::string& format);
 
@@ -75,7 +76,7 @@ std::string export_size_text(std::uint64_t bytes);
 ExportOutcome run_export(const ExportOptions& options);
 // One line for the toast and the log: "Exported macOS to <dir>" / "Export for Windows failed: <message>" /
 // "Export for Android cancelled".
-std::string export_summary(const ExportOutcome& outcome);
+toolui::Text export_summary(const ExportOutcome& outcome);
 // The whole report as plain text (Copy report): output folder, format, artifact, mode, warnings, numbered next steps; or the
 // error and hint.
 std::string export_report_text(const ExportOutcome& outcome);
@@ -84,7 +85,7 @@ std::string export_report_text(const ExportOutcome& outcome);
 // "Models:" lines of the CLI), sorted by bytes saved, the most first, ties by file name; a model that shipped as it was has none (it is
 // in ExportReport::geometry and the JSON report). The load times are CPU time on this machine, not a promise for another one.
 struct ExportGeometryRow {
-    std::string text, notes;
+    toolui::Text text, notes;
 };
 std::vector<ExportGeometryRow> export_geometry_rows(const ExportReport& report);
 // An export error without the "export: " every message of export_project starts with.

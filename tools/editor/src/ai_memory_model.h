@@ -8,6 +8,7 @@
 // UI thread); while it runs nothing else is changed. Reading the file is one small read, done by refresh(), never per frame.
 #pragma once
 
+#include "fa/toolui/text.h"
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -28,14 +29,14 @@ namespace fa::editor {
 
 // The entries of one kind, in the order the window lists them (the newest lastSeen first, as ai.memory returns them).
 struct MemoryGroup {
-    std::string kind;   // fact | decision | preference
-    std::string title;  // "Facts", "Decisions", "Preferences"
+    std::string kind;    // fact | decision | preference
+    toolui::Text title;  // "Facts", "Decisions", "Preferences"
     std::vector<ai::MemoryEntry> entries;
 };
 
 // The kinds in the order the window shows them, and the title of a group.
 const std::vector<std::string>& memory_kinds_in_order();
-std::string memory_kind_title(std::string_view kind);
+toolui::Text memory_kind_title(std::string_view kind);
 // What a row says about who wrote it: "user", "ai" or "savers" (anything else is shown as it is).
 std::string memory_source_label(std::string_view source);
 // The entries grouped by kind (an empty group is left out). `query` keeps the entries whose text or id contains it (case-insensitive;
@@ -45,18 +46,18 @@ std::vector<MemoryGroup> memory_groups(const std::vector<ai::MemoryEntry>& entri
 long long memory_epoch_seconds(std::string_view iso);
 // "just now", "5 min ago", "3 h ago", "2 days ago", or the date ("2026-10-01") for a month and more. `nowEpoch` is the current time
 // (the caller passes it, so a test is not tied to the clock). An unreadable time is shown as it is.
-std::string memory_age_label(std::string_view iso, long long nowEpoch);
+toolui::Text memory_age_label(std::string_view iso, long long nowEpoch);
 // "" when `text` can be stored as an entry; else what is wrong (empty or only <private>, longer than the limit), as a short line.
-std::string memory_text_problem(std::string_view text);
+toolui::Text memory_text_problem(std::string_view text);
 // True when `text` has a <private> span that will be cut out.
 bool memory_has_private(std::string_view text);
 // The lines the Tidy preview shows for a result of ai.memory_consolidate: one per merge, drop, link, ignored operation and note.
-std::vector<std::string> memory_tidy_lines(const Json& result);
+std::vector<toolui::Text> memory_tidy_lines(const Json& result);
 
 // What the window can take back with Undo: the window's own edits, newest last.
 struct MemoryUndoStep {
     enum class Op { Edit, Add, Delete } op = Op::Edit;
-    std::string label;       // "edit of mem-3", "added mem-4", "delete of mem-2"
+    toolui::Text label;      // "edit of mem-3", "adding mem-4", "delete of mem-2"
     ai::MemoryEntry before;  // Edit: the entry as it was; Delete: the entry that was removed
     std::string id;          // Edit/Add: the entry
     // Edit/Add: the entry as the step left it. Undo refuses when the entry is different now (the assistant or another program
@@ -79,8 +80,8 @@ struct MemoryTidyReport {
     bool ok = false;
     bool dryRun = true;
     bool useModel = false;
-    Json result;        // ai.memory_consolidate's answer (when ok)
-    std::string error;  // message and hint when not ok
+    Json result;         // ai.memory_consolidate's answer (when ok)
+    toolui::Text error;  // message and hint when not ok
     std::string project;
     std::size_t entriesHash =
         0;  // the entries the pass started from: a preview of entries that changed since is out of date
@@ -116,11 +117,11 @@ public:
     // The text of the last failure (message and hint), "" after a success; and the last success's note.
     // The file exists but could not be read (not JSON, a wrong shape): the lists are empty because of that, not because nothing is kept.
     bool unreadable() const { return !readError_.empty(); }
-    const std::string& error() const { return readError_.empty() ? error_ : readError_; }
-    const std::string& notice() const { return notice_; }
+    const toolui::Text& error() const { return readError_.empty() ? error_ : readError_; }
+    const toolui::Text& notice() const { return notice_; }
     void clear_messages() {
-        error_.clear();
-        notice_.clear();
+        error_ = {};
+        notice_ = {};
     }
 
     // The changes. Each returns whether it worked (error() says why not) and reads the file again. Add and edit store the text with the
@@ -131,7 +132,7 @@ public:
     bool restore(std::string_view id);
     // Undo of the window's own changes: an edit puts the old kind, text and source back, an add deletes the entry, a delete restores it.
     bool can_undo() const { return !undo_.empty(); }
-    const std::string& undo_label() const;
+    const toolui::Text& undo_label() const;
     bool undo();
 
     // Tidy. The command must exist in this build (tidy_available()). preview = a dry run (nothing is written); apply = the real pass.
@@ -141,6 +142,7 @@ public:
     bool tidy_running() const { return tidyRunning_.load(); }
     bool poll_tidy();
     const std::optional<MemoryTidyReport>& tidy_report() const { return report_; }
+    std::uint64_t report_serial() const { return reportSerial_; }  // a new report, another number
     void dismiss_tidy() {
         report_.reset();
         previewStale_ = false;
@@ -159,13 +161,13 @@ private:
         MemoryStamp stamp;  // of the file before it was read: a change while reading is seen afterwards
         std::vector<ai::MemoryEntry> entries;
         std::vector<ai::MemoryDeleted> removed;
-        std::string error;
+        toolui::Text error;
     };
     static Read read_memory(const std::string& projectDir);
     void take(Read read);
     static MemoryStamp stamp_of_file(const std::string& projectDir, bool withHash);
     CommandResult call(const std::string& name, const Json& args);
-    bool fail(const CommandResult& r, const std::string& what);
+    bool fail(const CommandResult& r, const toolui::Text& what);
     std::size_t entries_hash() const;  // of the entries read, not of the file's counters
     void drop_preview();  // a change made in the window: the dry run on screen no longer describes the file
     void record_after(MemoryUndoStep& step) const;
@@ -176,7 +178,7 @@ private:
     std::uint64_t revision_ = 0;
     std::vector<ai::MemoryEntry> entries_;
     std::vector<ai::MemoryDeleted> removed_;
-    std::string error_, readError_, notice_;
+    toolui::Text error_, readError_, notice_;
     std::vector<MemoryUndoStep> undo_;
 
     MemoryStamp stamp_;
@@ -188,6 +190,7 @@ private:
     std::mutex tidyMu_;
     std::optional<MemoryTidyReport> tidyDone_;  // the worker's answer, taken by poll_tidy
     std::optional<MemoryTidyReport> report_;
+    std::uint64_t reportSerial_ = 0;
 };
 
 }  // namespace fa::editor

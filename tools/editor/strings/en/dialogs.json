@@ -1,0 +1,35 @@
+{
+  "editor": {
+    "dialogs": {
+      "blocker": {
+        "ai": "An AI run is in progress. Restarting would stop it: wait for it to finish, or stop it from the AI Assistant.",
+        "export": "An export is running. Wait for it to finish or cancel it from the Export panel.",
+        "keystore": "A keystore is being created. Wait for it to finish.",
+        "play": "A play session is running. Stop it first.",
+        "setup": "An installation of Set Up This Computer is running. Wait for it to finish."
+      },
+      "error": {
+        "cancelled": "Cancelled: no project was created.",
+        "noProjectIn": "No {file} in '{dir}'. Pick the project's root folder, or create a new project below.",
+        "notAllDeleted": "Could not delete everything in '{dir}': {why}. Close the programs using files in it (a terminal, an editor, the game) and delete it again.",
+        "notProject": "'{dir}' is not a FactorIA project (no {file}); nothing was deleted."
+      },
+      "examples": {
+        "badName": "The name '{name}' is a folder name: it cannot hold a path, ':' or any of * ? \" < > |. Put the folders in Folder.",
+        "noFolder": "Pick the folder the project is created in.",
+        "noName": "Give the project a name: it is the name of its new folder."
+      },
+      "pick": {
+        "newProject": "Folder for the new project",
+        "open": "Open a FactorIA project (the folder with factoria.json)"
+      },
+      "say": {
+        "deletedProject": "Deleted project {dlgDelete}"
+      },
+      "update": {
+        "checkFailed": "Update check failed: {error}",
+        "newest": "FactorIA {version} is the newest version."
+      }
+    }
+  }
+}

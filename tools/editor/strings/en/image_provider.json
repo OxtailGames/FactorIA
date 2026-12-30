@@ -1,0 +1,9 @@
+{
+  "editor": {
+    "image_provider": {
+      "say": {
+        "failed": "{what} failed: {e}"
+      }
+    }
+  }
+}

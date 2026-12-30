@@ -155,6 +155,8 @@ struct sapp_event;
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 struct AtScript;         // the autotest's script under construction (autotest_common.h)
 struct AiCompareButton;  // ai_panel_view.h
 struct ImageDock;        // image_editor.cpp
@@ -248,12 +250,12 @@ private:
 
 // ------------------------------------------------------------------------------------------
 struct Toast {
-    std::string text;
-    int level = 0;  // 0 info, 1 warn, 2 error
+    toolui::Text text;  // a key, so that it follows the language; literal for what the engine says
+    int level = 0;      // 0 info, 1 warn, 2 error
     double seconds =
         0;  // how long it stays, counted while it is in sight (the toast widget: a long operation may come first)
     std::uint64_t id = 0;          // of its widget: kept while the same thing is said again (add_toast)
-    std::string actionLabel;       // optional button in the toast (empty: none)
+    toolui::Text actionLabel;      // optional button in the toast (empty: none)
     std::function<void()> action;  // what the button does
     std::string actionId;          // autotest widget name of the button
     int count = 1;                 // how many times in a row it was said
@@ -271,7 +273,7 @@ struct TextureEntry {
 struct ReviewTextureSlot {
     TextureEntry tex;
     std::uint64_t usedBuild = 0;  // the last build of the view that showed it
-    std::string error;            // why it cannot be shown ("" = fine, or not read yet)
+    toolui::Text error;           // why it cannot be shown (empty = fine, or not read yet)
 };
 
 // What the viewport selects, outlines and hit-tests for one entity. The geometry is the engine's own footprint of the
@@ -532,8 +534,10 @@ public:
     // The foliage counterpart (editor_app.cpp): after_command hands every foliage.* result to note_foliage_result, which takes the
     // undo and redo rows of steps the foliage history lost out of both lists (`all`: every foliage command of `id`).
     void note_foliage_result(const Json& args, const CommandResult& r);
+    // Why a foliage history forgot: what the toast says.
+    enum class FoliageWhy { Silent, Cleared, Evicted, Trimmed };
     void drop_foliage_rows(const std::string& id, bool all, std::uint64_t historyId, std::uint64_t lost,
-                           const std::string& why);
+                           FoliageWhy why);
     size_t undo_depth() const { return undo_.size(); }
     size_t redo_depth() const { return redo_.size(); }
 
@@ -549,9 +553,10 @@ public:
     // ---------------------------------------------------------------- UI helpers
     // A message at the top of the window. Three are in sight and the older ones fold into an "N more" line that opens
     // the log; the same one twice in a row is one with a count; one without a button takes no clicks.
-    void notify(const std::string& text, int level = 0);
+    void notify(const toolui::Text& text, int level = 0);
+    std::string english(const toolui::Text& text) const;  // for the Log, which stays English
     // A toast with a button: it stays longer and does not vanish while the mouse is over it.
-    void notify_action(const std::string& text, const std::string& label, std::function<void()> action,
+    void notify_action(const toolui::Text& text, const toolui::Text& label, std::function<void()> action,
                        const std::string& id);
     void add_toast(Toast toast);
     void show_log();  // the Console's Log view, in front
@@ -642,8 +647,15 @@ public:
     void declare_main_menu(toolui::Ui& ui);  // that bar (menu_bar.h), into the shell's row for it
     void track_main_menu();                  // its names for the autotest and the agents, after the build
     menu::BarState menuBar_;
-    std::unique_ptr<NativeMenu> nativeMenu_;  // the macOS system menu bar; null = the window has its own bar
-    bool nativeMenuChecked_ = false;          // nativeMenu_ is made on the first frame
+    std::unique_ptr<NativeMenu> nativeMenu_;    // the macOS system menu bar; null = the window has its own bar
+    bool nativeMenuChecked_ = false;            // nativeMenu_ is made on the first frame
+    std::string nativeMenuLanguage_;            // the language nativeMenu_ was built in
+    const toolui::Strings& menu_words() const;  // the menu's: the frame's, or English before there is one
+    // menu_words().resolve(key), kept until the language changes: a string that already had it takes it without
+    // allocating.
+    const std::string& said(toolui::TextKey key);
+    std::unordered_map<std::string_view, std::string> said_;
+    std::uint64_t saidGeneration_ = 0;
     // The frame (shell.h, shell_editor.cpp): the toolbar, the dock with the panels and the status line. Made with the
     // first frame of an open project, dropped when it closes.
     std::unique_ptr<Shell> shell_;
@@ -670,7 +682,12 @@ public:
     std::filesystem::path person_settings_file() const;
     void read_person_interface(std::vector<std::string>& warnings);
     InterfaceSettings savedPerson_;  // what the person's file was last told
+    // The language to show: the person's choice, else the system's (English if the editor has none that fits).
+    std::string interface_language() const;
+    bool language_chosen_here() const;
     void apply_interface();
+    std::vector<std::string> systemLanguages_;  // filled by run(): empty in tests and the autotest, which read English
+    std::string autotestLanguage_;              // FA_EDITOR_AUTOTEST_LANGUAGE, in the autotest only
     // ---- The Settings window (settings_window.h, settings_editor.cpp)
     std::shared_ptr<SettingsDock> settings_;
     bool showSettings_ = false;
@@ -1351,9 +1368,9 @@ public:
         std::string phase;
         double progress = 0, elapsed = 0, eta = -1;
         std::uint64_t rays = 0;
-        std::string error, hint, note;  // a refused start, a failed or cancelled job, what the hand-over did
-        Json result;                    // the finished job's result (lightmap.bake)
-        double lastPoll = -1;           // time_ of the last lightmap.bake_status
+        toolui::Text error, hint, note;  // a refused start, a failed or cancelled job, what the hand-over did
+        Json result;                     // the finished job's result (lightmap.bake)
+        double lastPoll = -1;            // time_ of the last lightmap.bake_status
     };
     void declare_lightmap_section(toolui::Ui& ui, InspectorHost& host, const InspectorDrawers& drawers);
     bool lightmap_start(std::string* error = nullptr);
@@ -1372,7 +1389,7 @@ public:
     void
     cells_refresh_rows();  // cellsUi_.rows: the loaded cells and the nearest ones of the index, when the view or the state changed
     bool cells_view_point(double& a, double& b);  // the camera's position on the world's plane (absolute metres)
-    bool cells_load_around_view(std::string* message);
+    bool cells_load_around_view(toolui::Text* message);
     bool cells_save(bool only, std::int32_t i, std::int32_t j);
     // "Cell 1,0" under the entity's name in the Inspector, and the warning that Save moves it ("": none).
     void cells_inspector_lines(Entity e, std::string& line, std::string& warning);
@@ -1583,7 +1600,8 @@ public:
     void voxel_tool_drag(Vec3 origin, Vec3 dir);                  // adds what the ray points at to the stroke
     bool voxel_tool_release();  // sends the stroke as one command; false when nothing was sent
     void voxel_tool_cancel();   // drops the stroke, sends nothing
-    bool voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool opposite, VoxelCoord& at, std::string* why);
+    bool voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool opposite, VoxelCoord& at,
+                            toolui::Text* why);
     VoxelUi voxel_;
     std::shared_ptr<VoxelDock> voxelDock_;
     std::shared_ptr<LevelDock> levelDock_;
@@ -2164,7 +2182,7 @@ public:
     bool ai_with_project_config(const std::function<void(const ai::AiConfig&)>& use, Error* error = nullptr,
                                 bool fresh = false);
     // What the Play button says while the assistant works: which chats.
-    std::string ai_editing_note();
+    toolui::Text ai_editing_note();
     std::size_t ai_note_signature();     // changes when ai_editing_note() would say something else
     int ai_last_revertable_run() const;  // index of the active chat's newest Run item not reverted, or -1
     void ai_revert_request(const std::string& chatId,
@@ -2265,7 +2283,7 @@ public:
     std::string scenePath_;
     std::string pendingOpen_;
     bool pendingWelcome_ = false;  // close_project(): back to the welcome screen on the next frame
-    std::string bootError_;
+    toolui::Text bootError_;
     bool gfxUp_ = false;
     bool uiUp_ = false;
     bool dirty_ = false;
@@ -2283,7 +2301,7 @@ public:
     bool markOpen_ = false;
     std::string markNote_;
     PlayMark markPending_;
-    std::string playNotice_;  // offered in the AI panel after Stop when the session has marks or errors ("" = none)
+    toolui::Text playNotice_;  // offered in the AI panel after Stop when the session has marks or errors ("" = none)
     int stepPending_ = 0;
     TimebarModel timebar_;
     TimebarModel::Figures timebarFigures_;
@@ -2557,7 +2575,7 @@ public:
     std::thread updateThread_;
     std::atomic<bool> updateChecking_{false};  // updateThread_ is asking GitHub
     std::atomic<int> updateNoteLevel_{-1};     // the answer of a manual check for the UI thread's toast (-1 = none yet)
-    std::string updateNote_;                   // written before updateNoteLevel_
+    toolui::Text updateNote_;                  // written before updateNoteLevel_
     bool updateCheckAtStart_ =
         true;                     // the setting (fa/editor/update.h, update_check_enabled); the autotest never reads it
     std::thread launcherThread_;  // refresh_launcher at start: an out-of-date Dock/menu launcher of this factoria
@@ -2574,10 +2592,10 @@ public:
     bool diskSettling_ = false;  // the file changed and was not seen twice alike yet: look again in a second
     FileStamp diskDismissed_;    // the file Not now was said to: the notice stays quiet until the file changes again
     bool diskDismissedSet_ = false;
-    bool diskRestartRequested_ = false;  // the autotest: Restart was accepted (it must not really reopen the editor)
-    void poll_disk_update();             // every frame (dialogs.cpp)
-    bool disk_update_due();              // the notice is showing
-    std::string disk_restart_blocker();  // why Restart is not possible now; "" = it is
+    bool diskRestartRequested_ = false;   // the autotest: Restart was accepted (it must not really reopen the editor)
+    void poll_disk_update();              // every frame (dialogs.cpp)
+    bool disk_update_due();               // the notice is showing
+    toolui::Text disk_restart_blocker();  // why Restart is not possible now; "" = it is
     void request_disk_restart();  // quits (the unsaved-changes dialog still asks) and reopens on the same project
     void declare_disk_update_notice();
     std::string pendingScene_;  // open-scene request waiting for the unsaved-changes dialog
@@ -2721,7 +2739,7 @@ public:
     std::string dlgNewName_ = "my-game";
     std::string dlgNewParent_;
     int dlgTemplate_ = 0;
-    std::string dlgError_;
+    toolui::Text dlgError_;
     std::vector<std::string> recentProjects_;
     std::vector<std::string> detectedProjects_;
     bool dlgScanned_ = false;
@@ -2751,7 +2769,7 @@ public:
     std::string dlgExampleName_;     // the new project's folder name (Folder is dlgNewParent_, shared with New project)
     std::string dlgExampleNameKey_;  // what the proposed name was made for: example | folder; changes -> propose again
     bool dlgExampleNameEdited_ = false;  // the user typed a name: no more proposals
-    std::string dlgExampleError_;        // the last create's message and hint
+    toolui::Text dlgExampleError_;       // the last create's message and hint
     SetupContext
     make_examples_context();  // fa::examples_context(): the installed version, curl, ~/.factoria (tests inject)
     void declare_examples_tab();
@@ -3177,6 +3195,7 @@ public:
     void at_section_H(AtScript& at);
     void at_section_DV(AtScript& at);  // autotest_devices.cpp: the Devices panel
     void at_section_DR(AtScript& at);  // autotest_draw_on_demand.cpp: drawing only when needed
+    void at_section_EN(AtScript& at);  // autotest_language.cpp: the language chosen in Settings
     void at_section_FR(AtScript& at);  // autotest_frame.cpp: Panels, View, the field at the bottom, the settings
     void at_section_AU(AtScript& at);  // autotest_agent.cpp: an agent through editor.ui.* alone
     void at_section_PW(AtScript& at);  // autotest_project_windows.cpp

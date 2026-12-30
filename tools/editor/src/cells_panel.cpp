@@ -14,6 +14,7 @@
 #include <format>
 #include <functional>
 
+#include "editor_strings.h"
 #include "editor_internal.h"
 #include "fa/scene/components.h"
 #include "fa/toolui/widgets/basic.h"
@@ -42,63 +43,6 @@ Color state_color(const CellRow& r, int alpha) {
 }
 
 }  // namespace
-
-const Json& cells_strings() {
-    static const Json table = Json::parse(R"json({"editor": {"cells": {
-        "about": "Edit a streamed world cell by cell and save each one to its own file. Edit mode only",
-        "playing": "The game is running: it streams the cells by distance. Stop it to edit cells (the ones you had loaded come back).",
-        "indexError": "The streamed world's index cannot be read: {error}",
-        "none": "This scene has no StreamedWorld. Add one (its `world` names a *.world.json) or cut a scene into cells with world.split_cells (docs/BIG_WORLDS_STREAMING.md, \"Editing a streamed world\").",
-        "noneRereadTip": "Look for the scene's StreamedWorld and read its index again.",
-        "header": "{path}: {dimension}, cells of {size} m, {count} in the index.",
-        "dim2": "2D (cells on x and y)",
-        "dim3": "3D (cells on x and z)",
-        "counts": "Nothing streams here: only the cells you load are in the scene. {loaded} loaded, {dirty} with unsaved changes.",
-        "countsTip": "Edit mode never loads a cell by distance. Play streams them as the game does and Stop puts the ones you loaded back.",
-        "radius": "Cells out",
-        "radiusTip": "How far around the camera 'Load around the view' goes, in cells (0 = the cell under the camera). The editor loads at most 64 cells at a time and 256 in all.",
-        "around": "Load around the view",
-        "aroundTip": "Load, as editable entities, the cells whose area is within that many cells of the camera, nearest first.",
-        "follow": "Follow the view",
-        "followTip": "While the free camera is on, load around it each time it stops. Cells stay loaded until you unload them.",
-        "unloadClean": "Unload clean",
-        "unloadCleanTip": "Unload every loaded cell that has no unsaved changes. The ones with changes stay.",
-        "save": "Save cells",
-        "saveTip": "Write each cell with unsaved changes to its own file (and the index when a cell was added or its height bounds grew). An entity whose position is now in another cell moves to that cell's file. Save in the toolbar does this too.",
-        "saveClean": "No cell has unsaved changes.",
-        "grid": "Show the grid",
-        "gridTip": "Draw the cells in the viewport while this section is in sight: green loaded, orange with unsaved changes, grey not loaded.",
-        "reread": "Read the index again",
-        "rereadTip": "Read the index file again (a tool such as world.split_cells changed it). Loaded cells stay loaded.",
-        "indexChanged": "The index has changes that are not written yet.",
-        "list": "Cells",
-        "listTip": "Enter or a double click loads a cell, or selects the root of a loaded one. Delete unloads it.",
-        "empty": "The index lists no cell.",
-        "noView": "There is no camera to take the view from.",
-        "colCell": "Cell",
-        "colState": "State",
-        "colDistance": "Distance",
-        "distance": "{m} m",
-        "unsaved": "unsaved",
-        "unsavedNew": "unsaved (new)",
-        "rootGone": " (root deleted: Save writes it empty)",
-        "loaded": {"one": "loaded, {count} entity", "other": "loaded, {count} entities"},
-        "notLoaded": "not loaded",
-        "load": "Load",
-        "loadTip": "Load this cell as editable entities under its root entity.",
-        "unload": "Unload",
-        "unloadTip": "Remove this cell's entities from the scene. A cell with unsaved changes asks first.",
-        "select": "Select",
-        "selectTip": "Select this cell's root entity: the Hierarchy and the Inspector show it, and the grid marks it.",
-        "selectGone": "The root entity of this cell was deleted, so there is nothing to select. Undo brings it back; Save writes the cell empty.",
-        "askTitle": "Unsaved cell",
-        "askMessage": "Cell {i},{j} has unsaved changes.",
-        "askSave": "Save and unload",
-        "askDiscard": "Discard changes and unload",
-        "askCancel": "Cancel"
-    }}})json");
-    return table;
-}
 
 std::string CellsModel::state_text(const CellRow& r) const {
     if (!strings) return {};
@@ -190,21 +134,21 @@ void Editor::cells_refresh_rows() {
     ++cellsUi_.model.changes;
 }
 
-bool Editor::cells_load_around_view(std::string* message) {
+bool Editor::cells_load_around_view(toolui::Text* message) {
     double a = 0, b = 0;
     if (!cells_view_point(a, b)) {
-        if (message) *message = "There is no camera to take the view from: load a cell from the list.";
+        if (message) *message = toolui::Text("editor.cells.say.thereIsNoCamera"_k);
         return false;
     }
     const double radius = double(std::clamp(cellsUi_.radiusCells, 0, 8)) * cells_.index().cellSize;
     int loaded = 0, left = 0;
-    std::string err;
+    toolui::Text err;
     const bool ok = cells_.load_around(world(), a, b, radius, CellEdit::kMaxAround, &loaded, &left, &err);
-    std::string text = "Loaded " + std::to_string(loaded) + " cell" + (loaded == 1 ? "" : "s") + " around the camera";
+    toolui::Text text = toolui::Text("editor.cells.say.loadedAroundTheCamera"_k, Json{{"count", loaded}});
     if (left > 0)
-        text += "; " + std::to_string(left) + " more in range (the editor loads at most " +
-                std::to_string(CellEdit::kMaxAround) + " at a time)";
-    if (!ok) text += ". " + err;
+        text = two_sentences(
+            text, toolui::Text("editor.cells.say.moreInRange"_k, Json{{"count", left}, {"max", CellEdit::kMaxAround}}));
+    if (!ok) text = two_sentences(text, err);
     if (message) *message = text;
     cells_.note_edit(world());
     cellsUi_.rowsKey = INT64_MIN;
@@ -214,7 +158,7 @@ bool Editor::cells_load_around_view(std::string* message) {
 
 bool Editor::cells_save(bool only, std::int32_t i, std::int32_t j) {
     if (play_ != PlayState::Edit) {
-        notify("Stop the game before saving cells (play-mode changes are temporary).", 1);
+        notify("editor.cells.say.stopTheGameBeforeSaving"_k, 1);
         return false;
     }
     fx_preview_stop();
@@ -223,18 +167,17 @@ bool Editor::cells_save(bool only, std::int32_t i, std::int32_t j) {
     const CellSaveReport rep = cells_.save(world(), only, i, j);
     cellsUi_.rowsKey = INT64_MIN;
     if (!rep.ok) {
-        cellsUi_.status = "Save failed: " + rep.error;
+        cellsUi_.status = toolui::Text("editor.cells.say.saveFailed"_k, Json{{"why", rep.error}});
         notify(cellsUi_.status, 2);
         return false;
     }
-    if (rep.moved > 0)
-        notify(std::to_string(rep.moved) + " entit" + (rep.moved == 1 ? "y" : "ies") +
-               " moved to the cell of their position (the cell files and the index say so now).");
-    for (const std::string& note : rep.notes)
+    if (rep.moved > 0) notify(toolui::Text("editor.cells.say.entitMovedToTheCell"_k, Json{{"count", rep.moved}}));
+    for (const toolui::Text& note : rep.notes)
         notify(note, 1);  // e.g. the index on disk was unreadable and was overwritten
     if (!rep.written.empty()) {
-        cellsUi_.status = "Saved " + std::to_string(rep.written.size()) + " cell file" +
-                          (rep.written.size() == 1 ? "" : "s") + (rep.indexWritten ? " and the index" : "") + ".";
+        const Json files{{"count", rep.written.size()}};
+        cellsUi_.status = rep.indexWritten ? toolui::Text("editor.cells.say.savedCellFilesAndIndex"_k, files)
+                                           : toolui::Text("editor.cells.say.savedCellFiles"_k, files);
         notify(cellsUi_.status);
     }
     return true;
@@ -340,7 +283,7 @@ void Editor::declare_cells_section(toolui::Ui& ui, InspectorHost& host, const st
         tool_check(ui, "grid", "editor.cells.grid"_k, u.overlay, "editor.cells.gridTip"_k);
         ui.close();
 
-        if (!u.status.empty()) panel_note(ui, "status", toolui::literal_text(u.status));
+        if (!u.status.empty()) panel_note(ui, "status", u.status);
         if (cells_.index_changed()) panel_note(ui, "changed", "editor.cells.indexChanged"_k, true);
 
         u.model.rows = &u.rows;
@@ -461,7 +404,7 @@ void Editor::declare_cells_section(toolui::Ui& ui, InspectorHost& host, const st
     if (!answer.empty()) {
         u.ask = false;
         if (answer == "save" && cells_save(true, u.askI, u.askJ)) {
-            std::string err;
+            toolui::Text err;
             if (!cells_.unload(world(), u.askI, u.askJ, false, &err)) u.status = err;
         } else if (answer == "discard") {
             cells_.unload(world(), u.askI, u.askJ, true, nullptr);
@@ -471,7 +414,7 @@ void Editor::declare_cells_section(toolui::Ui& ui, InspectorHost& host, const st
         return;
     }
     if (act == Act::None) return;
-    std::string err;
+    toolui::Text err;
     switch (act) {
         case Act::Load:
             if (!cells_.load(world(), picked.i, picked.j, &err)) {
@@ -502,7 +445,7 @@ void Editor::declare_cells_section(toolui::Ui& ui, InspectorHost& host, const st
             break;
         case Act::UnloadClean: {
             const int n = cells_.unload_clean(world());
-            u.status = "Unloaded " + std::to_string(n) + " cell" + (n == 1 ? "" : "s") + " without changes.";
+            u.status = toolui::Text("editor.cells.say.unloadedCellsWithoutChanges"_k, Json{{"count", n}});
             break;
         }
         case Act::Reread: cells_.refresh(world(), true); break;
@@ -542,8 +485,10 @@ void Editor::update_cells_section() {
     mix(static_cast<std::size_t>(play_));
     mix(static_cast<std::size_t>((cells_.has_index() ? 1 : 0) | (cells_.index_changed() ? 2 : 0) |
                                  (cells_.any_dirty() ? 4 : 0) | (u.ask ? 8 : 0)));
-    mix(std::hash<std::string>{}(cells_.error()));
-    mix(std::hash<std::string>{}(u.status));
+    mix(std::hash<std::string>{}(cells_.error().value()));
+    mix(std::hash<Json>{}(cells_.error().extra()));
+    mix(std::hash<std::string>{}(u.status.value()));
+    mix(std::hash<Json>{}(u.status.extra()));
     mix(static_cast<std::size_t>(files_revision()));
     if (!u.listId.empty())
         mix(std::hash<float>{}(shell_->ui().last_rect(u.listId).w / shell_->ui().scale() - u.listWidth));

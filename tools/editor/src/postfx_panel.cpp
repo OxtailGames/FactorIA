@@ -15,6 +15,8 @@
 #include <utility>
 
 #include "edit_host.h"
+
+#include "editor_strings.h"
 #include "editor_internal.h"
 #include "fa/core/reflect.h"
 #include "fa/core/strings.h"
@@ -124,68 +126,6 @@ void flip(std::set<std::string>& set, const std::string& key) {
 }
 
 }  // namespace
-
-const Json& postfx_strings() {
-    static const Json table = Json::parse(R"json({"editor": {"postfx": {
-        "about": "The post-processing a camera draws: every effect in the order it runs, looks, and your own passes",
-        "camera": "Camera",
-        "cameraTip": "The camera whose stack is shown: the one the game draws first (the active primary camera with the lowest depth), or any other Camera of the scene.",
-        "mainCamera": "Main camera",
-        "mainCameraId": "Main camera ({id})",
-        "ab": "Stack off (A/B)",
-        "abTip": "Draws the game without any post-processing (no PostProcess component) to compare it with the stack on. It changes no data and is not saved; it ends when this section is folded or not shown. While it is on, every capture of the game (game.screenshot, render.inspect, the captures an AI asks for) shows the picture without the stack too.",
-        "edit": "Edit",
-        "editTip": "Where the switches, fields and presets below write: the PostProcess of the camera (added when it has none), or one of the volumes of the scene (an entity with a PostProcess and no Camera: create one with postprocess.set).",
-        "own": "The camera's own",
-        "volume": "Volume {id}",
-        "looks": "Looks",
-        "keep": "Keep other effects",
-        "keepTip": "Off: a look replaces every effect of the edit target with exactly its own. On: it only sets the effects it names.",
-        "noTarget": "There is no camera to edit: add a Camera to the scene, or choose a volume as the edit target.",
-        "runs": {"one": "{count} effect runs{on}", "other": "{count} effects run{on}"},
-        "layer": "{from}: strength {strength} (weight {weight}){priority}",
-        "nothing": "No PostProcess reaches this camera: pick a look or switch an effect on.",
-        "on": "{effect} on",
-        "switchOwn": "Switch {effect} on or off in the edit target (the camera's own PostProcess).",
-        "switchVolume": "Switch {effect} on or off in the edit target (volume {id}).",
-        "blocked": "{effect} is not drawn here: {why}\nIts fields are stored and saved with the scene.",
-        "blockedField": "This renderer does not draw the effect.",
-        "running": "running",
-        "runningTip": "The stack the camera draws runs this effect.",
-        "notRunning": "on here, not running",
-        "notRunningTip": "The edit target switches it on, but the camera's stack does not run it: the target is a volume the camera is not inside, or a layer too weak to switch it.",
-        "off": "off",
-        "unsupported": "unsupported",
-        "custom": "Custom passes ({count})",
-        "customTip": "Your own full-screen passes: kind \"post\" materials drawn between the built-in effects (PostProcess.customPasses; docs/shaders/SHADERS_POST.md). Every change below is one postprocess.set call and one undo step.",
-        "others": {"one": "{count} more pass comes from another layer (see the resolved stack).", "other": "{count} more passes come from other layers (see the resolved stack)."},
-        "add": "Add a post material...",
-        "addName": "Add a pass",
-        "addTip": "Adds a pass at the end of the list, at the default position (before the tonemap). The material must have \"kind\": \"post\" (docs/shaders/SHADERS_POST.md).",
-        "addFull": "A stack holds at most 8 custom passes: remove one first.",
-        "noMaterials": "No materials in the project (docs/shaders/SHADERS_POST.md).",
-        "noPasses": "No custom passes on this edit target.",
-        "passOn": "Draw {name}",
-        "passOnTip": "Draws this pass (off: it stays in the list and draws nothing).",
-        "passTip": "Drag onto another pass to move it there.",
-        "skipped": "skipped",
-        "skippedTip": "The renderer skipped this pass: the material is missing, is not a \"post\" material or cannot be drawn here. The log says why.",
-        "buildError": "Build error: {error}",
-        "up": "Up",
-        "upTip": "Moves the pass earlier: passes at the same position run in list order, each reading the picture the one before wrote.",
-        "upFirst": "It is the first pass already.",
-        "down": "Down",
-        "downTip": "Moves the pass later.",
-        "downLast": "It is the last pass already.",
-        "remove": "Remove",
-        "removeTip": "Removes the pass from the list (Edit > Undo brings it back). The material file is not touched.",
-        "position": "Position",
-        "positionTip": "Where in the frame the pass runs: before or after a built-in effect. Up to \"before:tonemap\" the pass reads scene-linear colour (the positions before the exposure, the lens effects and the tonemap are the same place, after the bloom); from \"after:tonemap\" on it reads the display-referred, sRGB-encoded picture between two screen effects (the colour grading, vignette, sharpen, outline, posterize, film grain), and the final pass is drawn in two pieces there.",
-        "material": "Material",
-        "materialTip": "The kind \"post\" material this pass draws. Changing it drops the params set below."
-    }}})json");
-    return table;
-}
 
 bool Editor::postfx_fits(Entity e) {
     return engine_ && !e.is_null() && world().alive(e) && (world().has<Camera>(e) || world().has<PostProcess>(e));
@@ -425,7 +365,7 @@ void Editor::declare_postfx_section(toolui::Ui& ui, InspectorHost& base, const I
     ui.row("presets", panel_wrapping_row());
     for (const PostPreset& p : postprocess_presets()) {
         named("postfx:preset:" + p.name, ui.child_id(p.name));
-        if (tool_button(ui, p.name, literal_text(p.name), literal_text(p.doc))) {
+        if (tool_button(ui, p.name, literal_text(p.name), described(ui.strings(), "postPreset", p.name, p.doc))) {
             postfx_preset(p.name);
             ui.invalidate();
         }
@@ -557,7 +497,7 @@ void Editor::declare_postfx_section(toolui::Ui& ui, InspectorHost& base, const I
             named("postfx:label:" + f.name, rowId + "/name");
             toolui::FormRowProps row;
             row.name = literal_text(f.name);
-            row.tooltip = literal_text(f.doc);
+            row.tooltip = described(ui.strings(), "postField", f.name, f.doc);
             toolui::form_row(ui, f.name, row, [&] {
                 toolui::Layout line = panel_line();
                 line.grow = 1.0f;

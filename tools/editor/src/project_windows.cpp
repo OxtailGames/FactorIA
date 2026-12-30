@@ -38,8 +38,6 @@ constexpr double kStillWorking = 0.5;    // seconds before the window says so
 constexpr std::string_view kPanelPrefix = "window.";
 constexpr const char* kFilesKey = "$windowFiles";
 
-toolui::Text words(const char* en, const char* es) { return toolui::Text::localized(Json{{"en", en}, {"es", es}}); }
-
 }  // namespace
 
 // The bytes of a file; nothing: it is not there. `tooBig` is set for one larger than `most`.
@@ -809,7 +807,7 @@ void ProjectWindows::create_new() {
     if (editor_.pressed_by_agent() || editor_.heldCaps_ || (editor_.autotest_ && !editor_.openText_)) return;
     const std::string full = fs::path_to_utf8(fs::path_from_utf8(editor_.projectDir_) / fs::path_from_utf8(file));
     const std::string why = editor_.openText_ ? editor_.openText_(full) : open_in_text_editor(full);
-    if (!why.empty()) editor_.notify(why, 1);
+    if (!why.empty()) editor_.notify(toolui::literal_text(why), 1);
 }
 
 // ---- The panel -------------------------------------------------------------------------------------------------------
@@ -838,30 +836,27 @@ void ProjectWindows::declare(const std::string& id) {
     if (!w.problem.empty()) {
         sentence("problem", toolui::Text::literal(w.path + ": " + w.problem));
     } else if (!w.text) {
-        sentence("missing",
-                 toolui::Text::localized(Json{{"en", w.path + " is not there. The window comes back with the file."},
-                                              {"es", "No está " + w.path + ". La ventana vuelve con el archivo."}}));
+        sentence("missing", toolui::Text("editor.project_windows.say.notThere"_k, Json{{"path", w.path}}));
     } else if (off("windows/" + w.id)) {
-        sentence("off",
-                 toolui::Text::localized(Json{{"en", w.path + " is turned off."}, {"es", w.path + " está apagada."}}));
+        sentence("off", toolui::Text("editor.project_windows.say.isTurnedOff"_k, Json{{"path", w.path}}));
         toolui::ButtonProps on;
-        on.name = words("Turn on", "Encender");
+        on.name = "editor.project_windows.say.turnOn"_k;
         if (toolui::button(ui, "turnOn", on).clicked)
-            if (const std::string why = set_off("windows/" + w.id, false); !why.empty()) editor_.notify(why, 1);
+            if (const toolui::Text why = set_off("windows/" + w.id, false); !why.empty()) editor_.notify(why, 1);
         editor_.at_track_node("turnOn:windows/" + w.id, ui.child_id("turnOn"));
     } else {
         if (!w.runtime) start(w);
         if (w.busySince >= 0.0 && editor_.time_ - w.busySince >= kStillWorking) {
-            sentence("working", words("Still working...", "Sigue trabajando..."));
+            sentence("working", toolui::Text("editor.project_windows.say.stillWorking"_k));
             toolui::ButtonProps stop;
-            stop.name = words("Stop", "Parar");
+            stop.name = toolui::Text("editor.project_windows.say.stop"_k);
             stop.icon = toolui::Icon::Stop;
             if (toolui::button(ui, "stop", stop).clicked) w.runtime->stop();
         }
         if (w.state.fault) {
             sentence("fault", toolui::Text::literal(w.state.fault->text()));
             toolui::ButtonProps again;
-            again.name = words("Start again", "Empezar de nuevo");
+            again.name = toolui::Text("editor.project_windows.say.startAgain"_k);
             again.icon = toolui::Icon::Refresh;
             if (toolui::button(ui, "restart", again).clicked)
                 w.runtime->reload(source(w), cause(w, ++steps_, acting()));
@@ -885,25 +880,22 @@ bool Editor::declare_file_allow_bar(toolui::Ui& ui, const std::string& path, con
     bar.layout.paddingX = bar.layout.paddingY = toolui::Space::X8;
     bar.layout.gap = toolui::Space::X8;
     ui.open("allow", bar);
-    std::string en, es;
+    std::string list;
     for (const std::string& name : asks.missing_from(capability_sets::agent()).names()) {
-        const bool outside = name == capability_name(Capability::WriteAnywhere);
-        const bool publish = name == capability_name(Capability::Publish);
-        en += std::string(en.empty() ? "" : ", ") + (outside   ? "write files outside the project"
-                                                     : publish ? "publish or upload builds"
-                                                               : name.c_str());
-        es += std::string(es.empty() ? "" : ", ") + (outside   ? "escribir archivos fuera del proyecto"
-                                                     : publish ? "publicar o subir builds"
-                                                               : name.c_str());
+        if (!list.empty()) list += ", ";
+        if (name == capability_name(Capability::WriteAnywhere))
+            list += menu_words().resolve("editor.project_windows.allow.writeOutside"_k);
+        else if (name == capability_name(Capability::Publish))
+            list += menu_words().resolve("editor.project_windows.allow.publish"_k);
+        else
+            list += name;
     }
     toolui::LabelProps says;
-    says.text = toolui::Text::localized(
-        Json{{"en", path + " changed since you let it run, and it asks to: " + en + ". Until you allow it, it cannot."},
-             {"es", path + " cambió desde que lo dejaste correr y pide: " + es + ". Hasta que lo permitas no puede."}});
+    says.text = toolui::Text("editor.project_windows.say.changedAsks"_k, Json{{"path", path}, {"list", list}});
     says.wrap = true;
     toolui::label(ui, "says", says);
     toolui::ButtonProps yes;
-    yes.name = words("Allow", "Permitir");
+    yes.name = toolui::Text("editor.project_windows.say.allow"_k);
     yes.icon = toolui::Icon::Check;
     const bool pressed = toolui::button(ui, "yes", yes).clicked && !pressed_by_agent() && !heldCaps_;
     ui.close();
@@ -1164,7 +1156,7 @@ void Editor::window_files_apply_undo(const Json& data, bool forward) {
         bool tooBig = false;
         const std::optional<std::string> now = read_bytes_of(root / fs::path_from_utf8(path), kMaxUndoBytes, tooBig);
         if (tooBig || now != from) {
-            notify(path + " was changed since: it is left as it is.", 1);
+            notify(toolui::Text("editor.project_windows.say.wasChangedSinceItIs"_k, Json{{"path", path}}), 1);
             continue;
         }
         Result<void> wrote;
@@ -1176,7 +1168,7 @@ void Editor::window_files_apply_undo(const Json& data, bool forward) {
             if (ec) wrote = Error{ec.message(), ""};
         }
         if (!wrote) {
-            notify(path + ": " + wrote.error().message, 2);
+            notify(toolui::literal_text(path + ": " + wrote.error().message), 2);
             continue;
         }
         kept.push_back(change);

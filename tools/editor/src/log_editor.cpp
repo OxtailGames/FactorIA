@@ -6,6 +6,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 LogPanel& Editor::log_panel() {
     if (!log_) log_ = std::make_shared<LogPanel>();
     return *log_;
@@ -44,7 +46,7 @@ LogHost Editor::log_host() {
     host.open = [this, relative](const std::filesystem::path& file) { open_project_file(relative(file), "scene"); };
     host.showInFolder = [this](const std::filesystem::path& file) {
         const std::string error = reveal_in_file_manager(fs::path_to_utf8(file));
-        if (!error.empty()) notify(error, 2);
+        if (!error.empty()) notify(toolui::literal_text(error), 2);
     };
     host.askAi = [this](const std::string& text) {
         const AiRun* run = ai_run_of(chat_.current().id);
