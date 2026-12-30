@@ -80,7 +80,7 @@ struct Rig {
         ed->devices_.run_deploy = [](const DeployOptions&) -> Result<Json> {
             return make_error("deploy: the test's failure", "the test's hint");
         };
-        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
+        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "old.ini",
                                              [](std::size_t) {});
         ed->shell_->set_panel_body("devices", [this] { ed->declare_devices_panel(); });
         ed->showDevices_ = true;

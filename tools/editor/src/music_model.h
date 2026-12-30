@@ -1,4 +1,4 @@
-// The logic of the editor's Music panel with no ImGui and no window: the song being edited (a *.song.json), what it renders to for listening,
+// The logic of the editor's Music panel with no window: the song being edited (a *.song.json), what it renders to for listening,
 // the notes of a pattern and the drum grids as an editor sees them, and the undo steps. music_panel.cpp draws it; music_tests.cpp and the
 // autotest drive it.
 //

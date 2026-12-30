@@ -1,5 +1,5 @@
 // The spline tool's maths (spline_tool_model.h): hit priority, the drag, the edits of Spline.points (tangent handles, mode, insert that
-// keeps the shape, remove, append). No window, renderer or ImGui: the projection is built here from the engine's own Mat4.
+// keeps the shape, remove, append). No window or renderer: the projection is built here from the engine's own Mat4.
 #include <algorithm>
 #include <cmath>
 #include <string>

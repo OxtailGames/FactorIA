@@ -458,7 +458,7 @@ TEST_CASE("the Music panel: Ctrl+S while a text is typed in a field saves what w
     std::string err;
     REQUIRE_MESSAGE(ed->engine_->init(config, nullptr, &err), err);
     ed->projectDir_ = dir.generic_string();
-    ed->shell_ = std::make_unique<fe::Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
+    ed->shell_ = std::make_unique<fe::Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "old.ini",
                                              [](std::size_t) {});
     ed->shell_->set_panel_body("music", [&] { ed->declare_music_panel(); });
     const auto frame = [&] {

@@ -45,8 +45,7 @@ struct FoliageUi {
     std::string strokeEntity;   // id of the Foliage the stroke edits
     BrushSettings strokeBrush;  // the settings at the press: a change of the panel mid-stroke does not change it
     FoliageMode strokeMode = FoliageMode::Add;
-    bool strokeInvert =
-        false;  // Ctrl (Cmd on a Mac: ImGui's io.KeyCtrl) held at the press: add removes and remove adds
+    bool strokeInvert = false;  // Ctrl (Cmd on a Mac: the toolkit's Mod) held at the press: add removes and remove adds
     float strokeDensity = 0.5f;
     bool strokeRuleDensity = true;
     double strokeCellDensity = 0.1;  // the density the stroke plants at (the slider's, or the rule's): sizes the pieces

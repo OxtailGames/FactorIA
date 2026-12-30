@@ -1,7 +1,7 @@
 // The Export panel's logic (File > Export Game..., Export Game in the menu bar): the platforms it offers, the fa::ExportOptions a
 // button builds, what each platform's row says before an export, and the export itself on a worker thread.
 //
-// Everything here is plain logic over fa/tooling/export.h: no ImGui, no Editor, no window. export_panel.cpp only draws
+// Everything here is plain logic over fa/tooling/export.h: no Editor, no window. export_panel.cpp only draws
 // it, and tests call it directly. The editor never packages a game its own way: a row is fa::plan_export (the checks
 // export_project runs before it writes anything) and a button press is fa::export_project, the function behind
 // `factoria export` and the project.export command.

@@ -60,7 +60,7 @@ private:
 };
 
 // ---------------------------------------------------------------------------------------------- what a click does
-// The modifier keys of a click or a marquee (Ctrl is Cmd on macOS: Dear ImGui swaps them).
+// The modifier keys of a click or a marquee (Ctrl is Cmd on macOS).
 struct SelectMods {
     bool ctrl = false;
     bool shift = false;

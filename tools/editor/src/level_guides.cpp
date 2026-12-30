@@ -1,4 +1,4 @@
-// The character guides of the Level tool: the body and the maths of the overlay (level_guides.h). No ImGui, no World.
+// The character guides of the Level tool: the body and the maths of the overlay (level_guides.h). No World.
 #include "level_guides.h"
 
 #include <algorithm>

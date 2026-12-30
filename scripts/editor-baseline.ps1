@@ -7,7 +7,7 @@
 #
 # -InputLatency measures input latency instead: the editor gives its own window pointer and wheel events (the pointer
 # over a panel, a splitter dragged, a tab moved, the Hierarchy scrolled) and times each to the submitted frame, with an
-# empty scene and with a scene of N entities (100000). Milliseconds as median, 99th percentile and worst.
+# empty scene, with the example game and with a scene of N entities (100000). Milliseconds as median, 99th percentile and worst.
 #
 # Without -Factoria it builds factoria in Release into build\editor-baseline (from a prompt with MSVC loaded). It opens
 # editor windows (about five minutes in all) with a user folder of its own.
@@ -197,7 +197,9 @@ try {
     $runs = 4
     if ($InputLatency) {
         $result.entities = $Entities
-        $result.input = @((Measure-Input "empty" $empty), (Measure-Input "large" (Get-LargeProject)))
+        $result.input = @((Measure-Input "empty" $empty), (Measure-Input "example" (Get-Project "example")),
+            (Measure-Input "large" (Get-LargeProject)))
+        $result.example = $Example
         $runs = 0
     }
     for ($i = 0; $i -lt $runs; $i++) {  # the first one warms the system's caches and is not counted

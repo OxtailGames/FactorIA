@@ -1,4 +1,4 @@
-// The editor's frame: who gets an event while the tools' toolkit and the ImGui panels share the window
+// The editor's frame: who gets an event, the toolkit or the tools of the scene and the game under it
 // (frame_router.h), and the registry of panels with its first layout and the panels kept from before (shell.h).
 #include <doctest.h>
 
@@ -19,16 +19,16 @@
 namespace stdfs = std::filesystem;
 namespace toolui = fa::toolui;
 using fa::editor::FrameRouter;
-using fa::editor::PanelSide;
 using fa::editor::Routed;
+using fa::editor::SceneKeys;
 using toolui::InputEvent;
 using toolui::PointerButton;
 using toolui::UiKey;
 
 namespace {
 
-// A window of 800 x 600: a toolbar of the toolkit's (a button and a text field), a panel of ImGui's under it, and a
-// menu of the toolkit's that opens over the panel.
+// A window of 800 x 600: a toolbar (a button and a text field), the scene under it (a rectangle the toolkit does not
+// draw), and a menu that opens over the scene.
 struct FrameWindow {
     toolui::Strings strings;
     toolui::Ui ui{"editor", strings};
@@ -121,15 +121,11 @@ struct FrameWindow {
         REQUIRE_MESSAGE(node != nullptr, "no node " << id);
         return {node->rect.x + node->rect.w * 0.5f, node->rect.y + node->rect.h * 0.5f};
     }
-    Routed move(fa::Vec2 at, const PanelSide& side = {}) {
-        return router.route(ui, InputEvent::move(at.x, at.y), side);
-    }
-    Routed down(fa::Vec2 at, const PanelSide& side = {}) {
-        return router.route(ui, InputEvent::down(at.x, at.y), side);
-    }
-    Routed up(fa::Vec2 at, const PanelSide& side = {}) { return router.route(ui, InputEvent::up(at.x, at.y), side); }
-    Routed key(UiKey k, std::uint8_t modifiers = 0, const PanelSide& side = {}) {
-        return router.route(ui, InputEvent::key_down(k, modifiers), side);
+    Routed move(fa::Vec2 at) { return router.route(ui, InputEvent::move(at.x, at.y), {}); }
+    Routed down(fa::Vec2 at) { return router.route(ui, InputEvent::down(at.x, at.y), {}); }
+    Routed up(fa::Vec2 at) { return router.route(ui, InputEvent::up(at.x, at.y), {}); }
+    Routed key(UiKey k, std::uint8_t modifiers = 0, const SceneKeys& keys = {}) {
+        return router.route(ui, InputEvent::key_down(k, modifiers), keys);
     }
     bool clicked(const char* id) {
         const bool out = ui.response(std::string("editor/") + id).clicks > 0;
@@ -140,119 +136,82 @@ struct FrameWindow {
 
 }  // namespace
 
-TEST_CASE("the frame's router: a press over an ImGui popup is ImGui's, and a menu of the toolkit's is not") {
+TEST_CASE("the frame's router: the toolbar's events are the toolkit's, and the scene is told the pointer left") {
     FrameWindow w;
     w.build();
-    const fa::Vec2 play = w.middle("bar/play");
-    PanelSide popup;
-    popup.popupOpen = true;
-    // An ImGui popup is open: the click that closes it presses nothing of the toolbar's.
-    CHECK(w.move(play, popup).toPanels);
-    CHECK(w.down(play, popup).toPanels);
-    CHECK(w.router.panels_hold());
-    CHECK(w.up(play, popup).toPanels);
-    CHECK_FALSE(w.router.panels_hold());
-    CHECK_FALSE(w.clicked("bar/play"));
-    // Without it the same click is the toolkit's, and ImGui is told the pointer left.
+    const fa::Vec2 play = w.middle("bar/play"), scene = w.middle("panel");
+    CHECK(w.move(scene).toScene);
     const Routed over = w.move(play);
-    CHECK_FALSE(over.toPanels);
-    CHECK(over.leavePanels);
-    CHECK_FALSE(w.down(play).toPanels);
-    CHECK_FALSE(w.up(play).toPanels);
+    CHECK_FALSE(over.toScene);
+    CHECK(over.leaveScene);
+    CHECK_FALSE(w.down(play).toScene);
+    CHECK_FALSE(w.up(play).toScene);
     CHECK(w.clicked("bar/play"));
 }
 
-TEST_CASE("the frame's router: a toolkit menu over an old panel takes the pointer") {
+TEST_CASE("the frame's router: a menu over the scene takes the pointer") {
     FrameWindow w;
     w.menu = true;
     w.build();
     w.build();  // the overlay is placed against what the build before measured
     const fa::Vec2 item = w.middle("menu/item");
-    // ImGui has a window there (the panel under the menu): the menu is drawn above it, so the menu has the pointer.
-    PanelSide under;
-    under.over = true;
-    CHECK(w.move(item, under).leavePanels);
-    CHECK_FALSE(w.down(item, under).toPanels);
-    CHECK_FALSE(w.up(item, under).toPanels);
+    CHECK(w.move(item).leaveScene);
+    CHECK_FALSE(w.down(item).toScene);
+    CHECK_FALSE(w.up(item).toScene);
     CHECK(w.clicked("menu/item"));
-    // The wheel over the menu does not scroll the panel under it.
-    CHECK_FALSE(w.router.route(w.ui, InputEvent::wheel(item.x, item.y, 0, 1), under).toPanels);
+    // The wheel over the menu does not scroll or zoom what is under it.
+    CHECK_FALSE(w.router.route(w.ui, InputEvent::wheel(item.x, item.y, 0, 1), {}).toScene);
 }
 
 TEST_CASE("the frame's router: a drag stays with the side it started on") {
     FrameWindow w;
     w.build();
     const fa::Vec2 panel = w.middle("panel"), play = w.middle("bar/play");
-    // The pointer's shape is ImGui's over its panel and while it holds a button, the toolkit's over the toolbar.
+    // The pointer's shape is the scene's over it and while it holds a button, the toolkit's over the toolbar.
     w.move(panel);
-    CHECK_FALSE(w.router.cursor(w.ui));
+    CHECK_FALSE(w.ui.cursor());
     w.move(play);
-    CHECK(w.router.cursor(w.ui) == fa::AppCursor::Arrow);
+    CHECK(w.ui.cursor() == fa::AppCursor::Arrow);
     w.move(panel);
-    CHECK(w.down(panel).toPanels);
-    // Out of the panel, over the toolbar, with the button held: still ImGui's, and nothing of the toolbar reacts.
-    CHECK(w.move(play).toPanels);
-    CHECK_FALSE(w.router.cursor(w.ui));
+    CHECK(w.down(panel).toScene);
+    // Out of the scene, over the toolbar, with the button held: still the scene's, and nothing of the toolbar reacts.
+    CHECK(w.move(play).toScene);
+    CHECK_FALSE(w.ui.cursor());
     CHECK_FALSE(w.ui.response("editor/bar/play").hovered);
-    CHECK(w.up(play).toPanels);
+    CHECK(w.up(play).toScene);
     CHECK_FALSE(w.clicked("bar/play"));
-    // And the other way: a press on the toolbar that is let go over the panel.
+    // And the other way: a press on the toolbar that is let go over the scene.
     w.move(play);
-    CHECK_FALSE(w.down(play).toPanels);
-    CHECK_FALSE(w.move(panel).toPanels);
-    CHECK_FALSE(w.up(panel).toPanels);
+    CHECK_FALSE(w.down(play).toScene);
+    CHECK_FALSE(w.move(panel).toScene);
+    CHECK_FALSE(w.up(panel).toScene);
     CHECK_FALSE(w.clicked("bar/play"));
     // A release that never comes (the window lost the focus) leaves nothing held.
-    CHECK(w.down(panel).toPanels);
+    CHECK(w.down(panel).toScene);
     w.router.route(w.ui, InputEvent::window_focus(false), {});
-    CHECK_FALSE(w.router.panels_hold());
+    CHECK_FALSE(w.ui.pointer_down());
 }
 
-TEST_CASE("the frame's router: a file the toolkit drags takes ImGui's pointer and button with it") {
+TEST_CASE("the frame's router: what is dragged from the window stays the toolkit's over the scene") {
     FrameWindow w;
     w.build();
     w.build();
     const fa::Vec2 from = w.middle("bar/name");  // the field: a node of this window that can be dragged
     const fa::Vec2 to = w.middle("panel");
     const auto send = [&](const InputEvent& e) { return w.router.route(w.ui, e, {}); };
-    const auto drag = [&](const char* kind) {
-        (void)send(InputEvent::down(from.x, from.y, 1.0));
-        (void)send(InputEvent::move(from.x + 8.0f, from.y, 1.05));
-        w.build();
-        fa::toolui::DragData data;
-        data.kind = kind;
-        data.data = "art/hero.png";
-        w.ui.start_drag("editor/bar/name", data);
-        REQUIRE(w.ui.drag_data() != nullptr);
-    };
-
-    drag("asset");
-    Routed r = send(InputEvent::move(to.x, to.y, 1.1));
-    CHECK(r.pressPanels);  // once
-    CHECK(r.toPanels);
-    CHECK_FALSE(r.leavePanels);
-    r = send(InputEvent::move(to.x + 5.0f, to.y, 1.2));
-    CHECK_FALSE(r.pressPanels);
-    CHECK(r.toPanels);
-    r = send(InputEvent::up(to.x + 5.0f, to.y, 1.3));
-    CHECK(r.toPanels);
-    CHECK_FALSE(r.releasePanels);
-    CHECK_FALSE(w.router.carrying());
-
-    drag("asset");
-    (void)send(InputEvent::move(to.x, to.y, 2.1));
-    r = send(InputEvent::key_down(UiKey::Escape, 0, 2.2));
-    CHECK(r.releasePanels);
-    CHECK_FALSE(w.router.carrying());
-    (void)send(InputEvent::up(to.x, to.y, 2.3));
-
-    drag("paintSwatch");  // nothing ImGui's panels know: the drag stays the toolkit's
-    r = send(InputEvent::move(to.x, to.y, 3.1));
-    CHECK_FALSE(r.pressPanels);
-    CHECK_FALSE(r.toPanels);
+    (void)send(InputEvent::down(from.x, from.y, 1.0));
+    (void)send(InputEvent::move(from.x + 8.0f, from.y, 1.05));
+    w.build();
+    fa::toolui::DragData data;
+    data.kind = "asset";
+    data.data = "art/hero.png";
+    w.ui.start_drag("editor/bar/name", data);
+    REQUIRE(w.ui.drag_data() != nullptr);
+    CHECK_FALSE(send(InputEvent::move(to.x, to.y, 1.1)).toScene);
+    CHECK_FALSE(send(InputEvent::up(to.x, to.y, 1.2)).toScene);
 }
 
-TEST_CASE("the frame's router: a press over a floating ImGui window takes the keyboard from the toolkit") {
+TEST_CASE("the frame's router: a press on the scene takes the keyboard from a field") {
     FrameWindow w;
     w.build();
     const fa::Vec2 name = w.middle("bar/name"), panel = w.middle("panel");
@@ -261,13 +220,11 @@ TEST_CASE("the frame's router: a press over a floating ImGui window takes the ke
     w.up(name);
     w.build();
     REQUIRE(w.ui.text_input().wanted);
-    PanelSide floating;
-    floating.over = true;
-    w.move(panel, floating);
-    CHECK(w.down(panel, floating).toPanels);
-    CHECK(w.up(panel, floating).toPanels);
+    w.move(panel);
+    CHECK(w.down(panel).toScene);
+    CHECK(w.up(panel).toScene);
     w.build();
-    CHECK(w.ui.focus().empty());
+    CHECK(w.ui.focus() == "editor/panel");
     CHECK_FALSE(w.ui.text_input().wanted);
 }
 
@@ -275,13 +232,13 @@ TEST_CASE("the frame's router: what a viewport tool has picked takes Delete from
     FrameWindow w;
     w.rows = true;
     w.build();
-    CHECK_FALSE(w.key(UiKey::Delete).toPanels);
+    CHECK_FALSE(w.key(UiKey::Delete).toScene);
     w.router.route(w.ui, InputEvent::key_up(UiKey::Delete), {});
-    PanelSide picked;
+    SceneKeys picked;
     picked.toolDelete = picked.toolBackspace = true;
-    CHECK(w.key(UiKey::Delete, 0, picked).toPanels);
-    CHECK(w.router.route(w.ui, InputEvent::key_up(UiKey::Delete), picked).toPanels);  // never half a key
-    CHECK(w.key(UiKey::Backspace, 0, picked).toPanels);
+    CHECK(w.key(UiKey::Delete, 0, picked).toScene);
+    CHECK(w.router.route(w.ui, InputEvent::key_up(UiKey::Delete), picked).toScene);  // never half a key
+    CHECK(w.key(UiKey::Backspace, 0, picked).toScene);
     // A text being typed keeps both.
     w.build();
     const fa::Vec2 name = w.middle("bar/name");
@@ -290,36 +247,29 @@ TEST_CASE("the frame's router: what a viewport tool has picked takes Delete from
     w.up(name);
     w.build();
     REQUIRE(w.ui.text_input().wanted);
-    CHECK_FALSE(w.key(UiKey::Delete, 0, picked).toPanels);
-    CHECK_FALSE(w.key(UiKey::Backspace, 0, picked).toPanels);
+    CHECK_FALSE(w.key(UiKey::Delete, 0, picked).toScene);
+    CHECK_FALSE(w.key(UiKey::Backspace, 0, picked).toScene);
 }
 
-TEST_CASE("the frame's router: the keyboard moves between an ImGui text field and the toolkit's") {
+TEST_CASE("the frame's router: the keys of a text field do not reach the scene") {
     FrameWindow w;
     w.build();
     const fa::Vec2 name = w.middle("bar/name"), panel = w.middle("panel");
-    PanelSide typing;
-    typing.textActive = true;
-    // Being typed in ImGui: every key is its own.
-    CHECK(w.key(UiKey::A, 0, typing).toPanels);
-    // A press on the toolkit's field: the ImGui field lets go.
-    w.move(name, typing);
-    const Routed press = w.down(name, typing);
-    CHECK_FALSE(press.toPanels);
-    CHECK(press.dropPanelFocus);
-    w.up(name, typing);
+    w.move(name);
+    w.down(name);
+    w.up(name);
     w.build();
-    CHECK_FALSE(w.key(UiKey::A).toPanels);
-    CHECK_FALSE(w.router.route(w.ui, InputEvent::typed("a"), {}).toPanels);
-    // The release goes where the press went: ImGui never saw this A go down, so it does not see it come up.
-    CHECK_FALSE(w.router.route(w.ui, InputEvent::key_up(UiKey::A), {}).toPanels);
-    // Back to the panel: its rectangle has the keyboard again, and keys and text go to ImGui.
+    CHECK_FALSE(w.key(UiKey::A).toScene);
+    CHECK_FALSE(w.router.route(w.ui, InputEvent::typed("a"), {}).toScene);
+    // The release goes where the press went: the scene never saw this A go down, so it does not see it come up.
+    CHECK_FALSE(w.router.route(w.ui, InputEvent::key_up(UiKey::A), {}).toScene);
+    // Back to the scene: it has the keyboard again, and keys and text go to it.
     w.move(panel);
-    CHECK(w.down(panel).toPanels);
+    CHECK(w.down(panel).toScene);
     w.up(panel);
     w.build();
-    CHECK(w.key(UiKey::A).toPanels);
-    CHECK(w.router.route(w.ui, InputEvent::typed("a"), {}).toPanels);
+    CHECK(w.key(UiKey::A).toScene);
+    CHECK(w.router.route(w.ui, InputEvent::typed("a"), {}).toScene);
 }
 
 TEST_CASE("the frame's router: the editor's shortcuts reach it past a focused button, not past a text field") {
@@ -335,26 +285,26 @@ TEST_CASE("the frame's router: the editor's shortcuts reach it past a focused bu
     w.down(play);
     w.up(play);
     w.build();
-    CHECK(w.key(UiKey::S, mod).toPanels);  // Cmd or Ctrl+S saves
-    CHECK(w.key(UiKey::Z, mod).toPanels);
+    CHECK(w.key(UiKey::S, mod).toScene);  // Cmd or Ctrl+S saves
+    CHECK(w.key(UiKey::Z, mod).toScene);
     // F6 is Play and Pause, not the toolkit's "next group"; with Shift it is the toolkit's.
-    CHECK(w.key(UiKey::F6).toPanels);
+    CHECK(w.key(UiKey::F6).toScene);
     CHECK_FALSE(w.clicked("bar/groups"));
-    CHECK(w.key(UiKey::F5).toPanels);
+    CHECK(w.key(UiKey::F5).toScene);
     // Under a dialog neither starts, stops nor resumes the game.
     w.dialog = true;
     w.build();
-    CHECK_FALSE(w.key(UiKey::F6).toPanels);
-    CHECK_FALSE(w.key(UiKey::F5).toPanels);
+    CHECK_FALSE(w.key(UiKey::F6).toScene);
+    CHECK_FALSE(w.key(UiKey::F5).toScene);
     w.dialog = false;
     w.build();
-    CHECK(w.key(UiKey::F6).toPanels);
+    CHECK(w.key(UiKey::F6).toScene);
     w.move(name);
     w.down(name);
     w.up(name);
     w.build();
-    CHECK_FALSE(w.key(UiKey::A, mod).toPanels);  // select all, in the field
-    CHECK(w.key(UiKey::S, mod).toPanels);        // the field has no use for it
+    CHECK_FALSE(w.key(UiKey::A, mod).toScene);  // select all, in the field
+    CHECK(w.key(UiKey::S, mod).toScene);        // the field has no use for it
 }
 
 TEST_CASE("the frame's router: a press of the mouse on the frame leaves the keys where they were") {
@@ -374,15 +324,15 @@ TEST_CASE("the frame's router: a press of the mouse on the frame leaves the keys
     click(panel);
     click(play);
     CHECK(w.ui.focus() == "editor/panel");
-    CHECK(w.key(UiKey::Space).toPanels);
-    CHECK(w.router.route(w.ui, InputEvent::key_up(UiKey::Space), {}).toPanels);
+    CHECK(w.key(UiKey::Space).toScene);
+    CHECK(w.router.route(w.ui, InputEvent::key_up(UiKey::Space), {}).toScene);
     CHECK_FALSE(w.clicked("bar/play"));
     // A button reached by the keyboard lets go of it when the mouse goes elsewhere on the frame.
     w.ui.set_focus("editor/bar/play");
     w.build();
     click(w.middle("bar/groups"));
     CHECK(w.ui.focus().empty());
-    CHECK(w.key(UiKey::Space).toPanels);
+    CHECK(w.key(UiKey::Space).toScene);
     CHECK_FALSE(w.clicked("bar/play"));
     // A text field is what a press gives the keyboard to.
     click(name);
@@ -394,22 +344,22 @@ TEST_CASE("the frame's router: the release of a key goes where its press went") 
     w.build();
     w.ui.set_focus("editor/bar/play");  // as Tab leaves it
     w.build();
-    CHECK_FALSE(w.key(UiKey::Space).toPanels);
+    CHECK_FALSE(w.key(UiKey::Space).toScene);
     w.ui.set_focus("editor/panel");  // the keyboard goes elsewhere while the key is held
     w.build();
-    CHECK_FALSE(w.router.route(w.ui, InputEvent::key_down(UiKey::Space, 0, 0.0, true), {}).toPanels);
-    CHECK_FALSE(w.router.route(w.ui, InputEvent::typed(" "), {}).toPanels);
-    CHECK_FALSE(w.router.route(w.ui, InputEvent::key_up(UiKey::Space), {}).toPanels);
+    CHECK_FALSE(w.router.route(w.ui, InputEvent::key_down(UiKey::Space, 0, 0.0, true), {}).toScene);
+    CHECK_FALSE(w.router.route(w.ui, InputEvent::typed(" "), {}).toScene);
+    CHECK_FALSE(w.router.route(w.ui, InputEvent::key_up(UiKey::Space), {}).toScene);
     // And the other way: the panel's key is the panel's to the end, though a button has the keyboard by then.
-    CHECK(w.key(UiKey::Delete).toPanels);
+    CHECK(w.key(UiKey::Delete).toScene);
     w.ui.set_focus("editor/bar/play");
     w.build();
-    CHECK(w.router.route(w.ui, InputEvent::key_down(UiKey::Delete, 0, 0.0, true), {}).toPanels);
-    CHECK(w.router.route(w.ui, InputEvent::key_up(UiKey::Delete), {}).toPanels);
+    CHECK(w.router.route(w.ui, InputEvent::key_down(UiKey::Delete, 0, 0.0, true), {}).toScene);
+    CHECK(w.router.route(w.ui, InputEvent::key_up(UiKey::Delete), {}).toScene);
     // A window that loses the focus forgets the keys held: their releases may never come.
-    CHECK_FALSE(w.key(UiKey::Space).toPanels);
+    CHECK_FALSE(w.key(UiKey::Space).toScene);
     w.router.route(w.ui, InputEvent::window_focus(false), {});
-    CHECK(w.router.route(w.ui, InputEvent::key_up(UiKey::Space), {}).toPanels);
+    CHECK(w.router.route(w.ui, InputEvent::key_up(UiKey::Space), {}).toScene);
 }
 
 TEST_CASE("the editor's panels: the keys the frame leaves alone, and Play's go to the view") {
@@ -639,7 +589,7 @@ TEST_CASE("the editor's panels: a layout saved with the Audio panel gets the Con
     stdfs::remove_all(dir);
 }
 
-TEST_CASE("the editor's panels: what was open in the ImGui editor is taken over once, and its file is left alone") {
+TEST_CASE("the editor's panels: what was open in the old editor is taken over once, and its file is left alone") {
     const stdfs::path dir = stdfs::temp_directory_path() / "fa_shell_migration";
     stdfs::remove_all(dir);
     stdfs::create_directories(dir);

@@ -593,17 +593,9 @@ void Editor::on_init() {
         }
     } else {
         std::string h = home_dir();
-        // ImGui keeps what is its own (the columns of its tables, its floating windows). Which panels are open and the
-        // switches are in the frame's layout file, taken over once from the older editor's file, which stays as it was.
-        if (!h.empty()) {
-            const std::filesystem::path folder = fs::path_from_utf8(h) / ".factoria";
-            const std::filesystem::path old = folder / "editor_layout2.ini", now = folder / "editor_windows.ini";
-            std::error_code ec;
-            if (!std::filesystem::exists(now, ec) && std::filesystem::exists(old, ec))
-                std::filesystem::copy_file(old, now, ec);
-            oldIniPath_ = fs::path_to_utf8(old);
-            iniPath_ = fs::path_to_utf8(now);
-        }
+        // Which panels are open and the switches are in the frame's layout file. Without one, what the older editor's file
+        // says was open is taken over, once; that file is only read.
+        if (!h.empty()) oldIniPath_ = fs::path_to_utf8(fs::path_from_utf8(h) / ".factoria" / "editor_layout2.ini");
         std::vector<std::string> wrong;
         read_person_interface(wrong);  // the welcome screen is drawn at the person's scale too
         for (const std::string& line : wrong) FA_WARN("editor", "{}", line);
@@ -656,6 +648,7 @@ void Editor::on_cleanup() {
     drop_shell();
     release_painter_pictures();
     if (uiUp_) {
+        textInput_.reset();
         ui::shutdown();
         uiUp_ = false;
     }
@@ -808,6 +801,7 @@ bool Editor::boot(const std::string& dirIn) {
         drop_shell();                // its pictures belong to the painter that goes
         release_painter_pictures();  // last: what is let go of above only waits in the list of the retired ones
         if (uiUp_) {
+            textInput_.reset();
             ui::shutdown();
             uiUp_ = false;
         }
@@ -817,6 +811,7 @@ bool Editor::boot(const std::string& dirIn) {
         drop_shell();
         release_painter_pictures();
         if (uiUp_) {
+            textInput_.reset();
             ui::shutdown();
             uiUp_ = false;
         }
@@ -906,7 +901,8 @@ bool Editor::boot(const std::string& dirIn) {
         if (!Renderer::context_open()) ui::gfx_setup();
         gfxUp_ = true;
     }
-    ui::setup(iniPath_.empty() ? nullptr : iniPath_.c_str());
+    ui::setup();
+    textInput_ = std::make_unique<TextInputBridge>();
     uiUp_ = true;
     queue_.reopen();
 
@@ -1276,7 +1272,7 @@ void Editor::on_event(const sapp_event* e) {
     const bool passing = e->type == SAPP_EVENTTYPE_MOUSE_MOVE || e->type == SAPP_EVENTTYPE_MOUSE_ENTER ||
                          e->type == SAPP_EVENTTYPE_MOUSE_LEAVE || e->type == SAPP_EVENTTYPE_MOUSE_SCROLL;
     if (!passing || vpHovered_) scenePicture_.touch();
-    const bool forPanels = route_event(*e);
+    const bool forScene = route_event(*e);
     if (!engine_) return;
     const bool gameActive = play_ == PlayState::Playing;
     const float dpi = dpi_ > 0 ? dpi_ : 1.0f;
@@ -1291,14 +1287,14 @@ void Editor::on_event(const sapp_event* e) {
         case SAPP_EVENTTYPE_KEY_DOWN:
         case SAPP_EVENTTYPE_KEY_UP:
             if (gameActive && vpFocused_ && !typing() &&
-                forPanels &&  // a key the toolbar took does not reach the game, its press or its release
+                forScene &&  // a key the toolbar took does not reach the game, its press or its release
                 !(e->type == SAPP_EVENTTYPE_KEY_DOWN && e->key_repeat) &&
                 e->key_code != SAPP_KEYCODE_F9) {  // F9 marks a problem (build_ui): the game does not see it
                 engine_->input().on_key(map_key(e->key_code), e->type == SAPP_EVENTTYPE_KEY_DOWN);
             }
             break;
         case SAPP_EVENTTYPE_CHAR:
-            if (gameActive && forPanels && vpFocused_ && !typing() && e->char_code >= 32 && e->char_code != 127)
+            if (gameActive && forScene && vpFocused_ && !typing() && e->char_code >= 32 && e->char_code != 127)
                 engine_->input().on_text(e->char_code);
             break;
         case SAPP_EVENTTYPE_MOUSE_MOVE:
@@ -1315,7 +1311,7 @@ void Editor::on_event(const sapp_event* e) {
             if (b < 0) break;
             const MouseButton mb = b == 0 ? MouseButton::Left : b == 1 ? MouseButton::Right : MouseButton::Middle;
             if (e->type == SAPP_EVENTTYPE_MOUSE_DOWN) {
-                if (gameActive && forPanels && vpHovered_) {
+                if (gameActive && forScene && vpHovered_) {
                     engine_->input().on_mouse_move(to_design(e->mouse_x, e->mouse_y));
                     engine_->input().on_mouse_button(mb, true);
                     vpMouseCaptured_[b] = true;
@@ -1337,7 +1333,7 @@ void Editor::on_event(const sapp_event* e) {
             }
             break;
         case SAPP_EVENTTYPE_MOUSE_SCROLL:
-            if (gameActive && forPanels && vpHovered_) engine_->input().on_mouse_wheel(e->scroll_y);
+            if (gameActive && forScene && vpHovered_) engine_->input().on_mouse_wheel(e->scroll_y);
             break;
         case SAPP_EVENTTYPE_UNFOCUSED:
         case SAPP_EVENTTYPE_ICONIFIED: engine_->input().release_all(); break;
@@ -1934,7 +1930,6 @@ void Editor::on_frame(double dt) {
     }
     timebarDragging_ = false;  // the UI below says again if the bar is still held
 
-    const int fbW = sapp_width(), fbH = sapp_height();
     const auto interfaceStart = std::chrono::steady_clock::now();
     // A dialog that opens and Play that starts take a drag over the scene away.
     const bool dialog = popup_open();
@@ -1944,9 +1939,10 @@ void Editor::on_frame(double dt) {
     scenePlaying_ = playing;
     sceneInput_.next(float(step.ui));
     if (sceneInput_.pending()) wake_in(0.0, "scene");
-    std::optional<AppCursor> cursor = shell_ ? shell_->router().cursor(shell_->ui()) : std::nullopt;
+    std::optional<AppCursor> cursor = shell_ ? shell_->ui().cursor() : std::nullopt;
     if (!cursor) cursor = sceneCursor_;
-    ui::new_frame(fbW, fbH, step.ui, dpi_, cursor);
+    app_set_cursor(cursor.value_or(AppCursor::Arrow));
+    pump_text_input();  // what the input method typed with no event of the window's
     ++uiFrame_;
     free_retired_textures();
     const bool overView = vpHovered_;
@@ -1954,13 +1950,12 @@ void Editor::on_frame(double dt) {
     if (vpHovered_ != overView) scenePicture_.touch();  // what a tool shows under the pointer comes or goes
     if (shell_ && ui::painter()) {
         std::string error;
-        ui::flush([this, &error](std::span<const render::UiDrawList> lists) -> const render::UiFrame& {
-            return shell_->compose(lists, *ui::painter(), &error);
-        });
+        ui::flush([this, &error]() -> const render::UiFrame& { return shell_->compose(*ui::painter(), &error); });
         if (!error.empty()) FA_WARN("editor", "{}", error);
     } else {
         ui::flush();
     }
+    pump_text_input();  // the field that has the keyboard after the build, and where its caret was drawn
     // Panels keep what they read from files for a second or two: after a change, one more frame once those are old.
     if (const std::uint64_t revision = files_revision(); revision != echoSeen_) {
         echoSeen_ = revision;

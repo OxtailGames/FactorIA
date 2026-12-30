@@ -2,7 +2,7 @@
 // platform pages): which setup fixes which export row, one install on a worker thread with its progress, the license
 // text of the Android SDK, and the cached status the UI shows.
 //
-// Everything here is plain logic over fa/tooling/setup.h: no ImGui, no Editor, no window. setup_panel.cpp only draws it, and
+// Everything here is plain logic over fa/tooling/setup.h: no Editor, no window. setup_panel.cpp only draws it, and
 // tests call it directly with an injected fa::SetupContext (a fake downloader and process runner, a temporary home), so
 // nothing here needs the network. The editor never installs anything its own way: a button press is fa::setup_install, the
 // function behind `factoria setup` and the setup.install command.

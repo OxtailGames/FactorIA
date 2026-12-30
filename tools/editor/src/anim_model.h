@@ -1,4 +1,4 @@
-// The logic of the editor's Animation panel with no ImGui and no window: which rows the dopesheet shows, keys picked by
+// The logic of the editor's Animation panel with no window: which rows the dopesheet shows, keys picked by
 // (track, time), what a drag of keys or a pasted selection asks of the anim.* commands, and which keys record mode writes when
 // a field of a part changes. Every edit of a clip is a command call (anim.set_keys, anim.move_keys...): this file builds their
 // arguments and the panel (anim_panel.cpp) runs them, so an AI sees the same calls. anim_tests.cpp covers it.

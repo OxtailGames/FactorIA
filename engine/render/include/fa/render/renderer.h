@@ -566,7 +566,7 @@ public:
     // needed; also fine while one exists (the commit is noted). False when no context is open (nothing is drawn). The
     // player's error screen uses it with red.
     static bool present_clear(const GfxSwapchain& swapchain, Color color = Color{0, 0, 0, 1});
-    // A pass into the window for a client that draws into it itself (the editor's ImGui): clears the swapchain to
+    // A pass into the window for a client that draws into it itself (the editor): clears the swapchain to
     // `clear`, and the caller draws and calls end_window_pass(). Needs an open context (sg_isvalid); no renderer.
     // present_clear is these two and a commit. Not for the game's picture: present() draws that.
     static void begin_window_pass(const GfxSwapchain& swapchain, Color clear);
@@ -998,7 +998,7 @@ public:
     // when asked for (about 40 strings), so a caller that reads the counters of every frame passes false.
     RenderStats stats(bool passTimes = true) const;
 
-    // The picture the editor viewport shows, as the ids UiPainter and the editor's ImGui take (UiTexture::image is the memory, ::view
+    // The picture the editor viewport shows, as the ids UiPainter takes (UiTexture::image is the memory, ::view
     // what a UiDrawCommand names; both 0 until there is one): the finished game image (after the colour filter) in a gamma scene. In a linear scene that image holds linear light, which would be
     // too dark on screen: once set_editor_view(true) was called these are an 8-bit copy encoded to sRGB, made after each frame and
     // freed when the scene goes back to gamma (0 until the first frame of a linear scene made it). The same copy clamps a picture

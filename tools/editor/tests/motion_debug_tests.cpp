@@ -1,5 +1,5 @@
 // The text rows and the paths of the motion matching debug view (motion_debug_model.h), from the JSON anim3d.motion_debug returns.
-// No window or ImGui.
+// No window.
 #include "doctest.h"
 #include "motion_debug_model.h"
 

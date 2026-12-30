@@ -281,7 +281,7 @@ void LayoutStore::set_aside(const std::string& why, LayoutLoad& out) {
     out.message = why + ". It was kept as " + fs::path_to_utf8(to) + " and the default layout is used.";
 }
 
-LayoutLoad LayoutStore::load(const std::filesystem::path& imguiIni) {
+LayoutLoad LayoutStore::load(const std::filesystem::path& oldIni) {
     LayoutLoad out;
     if (file_.empty()) return out;
     std::error_code ec;
@@ -293,9 +293,9 @@ LayoutLoad LayoutStore::load(const std::filesystem::path& imguiIni) {
         return out;
     }
     if (!there) {
-        const std::uintmax_t size = imguiIni.empty() ? 0 : std::filesystem::file_size(fs::os_path(imguiIni), ec);
-        if (imguiIni.empty() || ec || size > kMaxLayoutBytes) return out;
-        const Result<std::string> ini = fs::read_text(fs::path_to_utf8(imguiIni));
+        const std::uintmax_t size = oldIni.empty() ? 0 : std::filesystem::file_size(fs::os_path(oldIni), ec);
+        if (oldIni.empty() || ec || size > kMaxLayoutBytes) return out;
+        const Result<std::string> ini = fs::read_text(fs::path_to_utf8(oldIni));
         if (!ini) return out;
         std::optional<ImguiSwitches> switches = read_imgui_switches(ini.value());
         if (!switches) return out;

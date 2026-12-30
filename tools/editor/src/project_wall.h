@@ -1,6 +1,6 @@
 // The "My games" wall of the start window (dialogs.cpp): one tile per project with its cover picture, name and the time it was
 // last opened. Pure functions of the folders on disk, so tools/editor/tests/project_wall_tests.cpp can run them on a temp dir. No
-// ImGui, no engine, no GPU: the editor loads a picture into a texture itself.
+// window, no engine, no GPU: the editor loads a picture into a texture itself.
 //
 // The cover picture has ONE convention: `.factoria/cover.png`, 320 x 180, written by the editor when Play stops, when the project
 // closes and when the scene is saved (write_cover). A project without one falls back, in this order, to its `icon`, the picture

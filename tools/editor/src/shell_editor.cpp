@@ -86,7 +86,7 @@ void Editor::build_shell() {
     const std::array<bool*, kShellPanels> flags = panel_flags();
     for (std::size_t i = 0; i < kShellPanels; ++i) *flags[i] = shell_->layout().contains(shell_panels()[i].id);
     shell_->sync(flags);
-    // The text fields of the toolkit's copy and paste through the system's clipboard, as ImGui's do.
+    // The toolkit's text fields copy and paste through the system's clipboard.
     shell_->ui().set_clipboard(&toolkit_clipboard());
     shell_->set_scene_canvas(sceneCanvas_);
     shell_->set_scene_build([this](toolui::Ui& ui, const std::string& area) { declare_scene_room(ui, area); });
@@ -581,6 +581,10 @@ std::optional<toolui::InputEvent> to_toolkit(const sapp_event& e, double time) {
         }
         case SAPP_EVENTTYPE_CHAR: {
             if (e.char_code < 32 || e.char_code == 127) return std::nullopt;
+            // A shortcut is not text, and the system sends its letter too (macOS with Cmd, X11 with Ctrl). Ctrl with Alt
+            // is AltGr, which types.
+            if (mods & toolui::mods::kSuper) return std::nullopt;
+            if ((mods & toolui::mods::kCtrl) && !(mods & toolui::mods::kAlt)) return std::nullopt;
             std::string text;
             append_utf8(text, char32_t(e.char_code));
             return InputEvent::typed(std::move(text), time);
@@ -621,26 +625,32 @@ bool Editor::route_event(const sapp_event& e) {
             return false;
         }
     }
-    PanelSide side;
+    SceneKeys keys;
     const bool chorded = (e.modifiers & (SAPP_MODIFIER_CTRL | SAPP_MODIFIER_ALT | SAPP_MODIFIER_SUPER)) != 0;
     if (e.type == SAPP_EVENTTYPE_KEY_DOWN && vpHovered_ && !chorded) {
         const auto drawn = [this](std::uint64_t frame) { return frame != 0 && frame + 1 >= uiFrame_; };
-        side.toolDelete = drawn(spline_.pickedFrame) || drawn(softTool_.pickedFrame);
-        side.toolBackspace =
-            side.toolDelete || (level_.gesture.active && level_.gesture.mode == LevelToolMode::Polygon);
+        keys.toolDelete = drawn(spline_.pickedFrame) || drawn(softTool_.pickedFrame);
+        keys.toolBackspace =
+            keys.toolDelete || (level_.gesture.active && level_.gesture.mode == LevelToolMode::Polygon);
     }
-    const Routed to = shell_->router().route(shell_->ui(), *event, side);
-    const auto to_panels = [this](const sapp_event& s) {
+    pump_text_input();  // what the input method composed before this event goes in before it
+    const Routed to = shell_->router().route(shell_->ui(), *event, keys);
+    pump_text_input();  // a press that ended a composition: the input method is told before it goes on with it
+    const auto to_scene = [this](const sapp_event& s) {
         if (const auto t = to_scene_tools(s, clock_now())) sceneInput_.push(*t, dpi_);
     };
-    if (to.leavePanels) {
+    if (to.leaveScene) {
         sapp_event away = e;
         away.mouse_x = away.mouse_y = -1.0e7f;
-        to_panels(away);
-    } else if (to.toPanels) {
-        to_panels(e);
+        to_scene(away);
+    } else if (to.toScene) {
+        to_scene(e);
     }
-    return to.toPanels;
+    return to.toScene;
+}
+
+void Editor::pump_text_input() {
+    if (textInput_ && shell_) textInput_->pump(shell_->ui(), clock_now());
 }
 
 void Editor::show_log() {

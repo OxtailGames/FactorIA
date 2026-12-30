@@ -59,7 +59,7 @@ public:
     // `textInputActive`: a text box has the keyboard, so the items marked yieldsToText are disabled and their keys reach it.
     virtual void update(const menu::MainMenu& menu, bool textInputActive) = 0;
     // Runs the actions of the items the user picked since the last call (menu actions arrive from the Cocoa event loop,
-    // outside the ImGui frame, so they wait here until the frame starts). An item that is no longer enabled is dropped.
+    // outside the editor's frame, so they wait here until the frame starts). An item that is no longer enabled is dropped.
     // Returns how many ran. Main thread.
     virtual int drain() = 0;
     virtual int pending() const = 0;
@@ -76,7 +76,7 @@ public:
 // The native menu bar, or null when this platform has none. Installs it as the application's main menu unless spec.install is false.
 std::unique_ptr<NativeMenu> make_native_menu(const NativeAppMenuSpec& spec);
 
-// Whether the editor should use the native menu: macOS, and FA_EDITOR_NATIVE_MENU is not "0". (The autotest draws the ImGui
+// Whether the editor should use the native menu: macOS, and FA_EDITOR_NATIVE_MENU is not "0". (The autotest draws the in-window
 // bar regardless: it clicks it.)
 bool native_menu_wanted();
 

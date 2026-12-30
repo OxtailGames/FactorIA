@@ -71,12 +71,12 @@ TEST_CASE("frame policy: a covered editor keeps the game at its speed") {
 
 TEST_CASE("frame policy: the soonest deadline wins and names itself") {
     EditorActivity a;
-    a.caretIn = 0.4;
-    CHECK(frame_request(a).wakeIn == doctest::Approx(0.4));
-    CHECK(std::string(frame_request(a).wakeOwner) == "caret");
-    a.wakeOwner = "interface";  // the toolkit's: a message to take away, a tooltip to show
+    a.job = "import";  // its progress is drawn every kProgressSeconds
+    CHECK(frame_request(a).wakeIn == doctest::Approx(kProgressSeconds));
+    CHECK(std::string(frame_request(a).wakeOwner) == "import");
+    a.wakeOwner = "interface";  // the toolkit's: a caret to blink, a message to take away, a tooltip to show
     a.wakeIn = 3.0;
-    CHECK(frame_request(a).wakeIn == doctest::Approx(0.4));
+    CHECK(frame_request(a).wakeIn == doctest::Approx(kProgressSeconds));
     a.wakeIn = 0.05;
     CHECK(frame_request(a).wakeIn == doctest::Approx(0.05));
     CHECK(std::string(frame_request(a).wakeOwner) == "interface");
@@ -104,7 +104,7 @@ TEST_CASE("frame policy: ten idle seconds draw nothing, and every frame has a na
     CHECK(pacer.step(100.0, frame_request({}), false, false).wait < 0.0);  // until an event or a wake
 }
 
-TEST_CASE("frame policy: a deadline or a caret wakes the sleeping loop at its time, once") {
+TEST_CASE("frame policy: a deadline wakes the sleeping loop at its time, once") {
     FramePacer pacer;
     EditorActivity a;
     a.wakeIn = 2.0;
@@ -116,30 +116,6 @@ TEST_CASE("frame policy: a deadline or a caret wakes the sleeping loop at its ti
     CHECK(due.cause == FrameCause::Deadline);
     CHECK(std::string(due.owner) == "interface");
     CHECK_FALSE(pacer.step(2.1, frame_request({}), false, false).draw);
-}
-
-TEST_CASE("frame policy: the caret asks for a frame only when it changes, and rests") {
-    // ImGui shows the caret while anim <= 0 and in the first 0.8 s of each 1.2 s.
-    CHECK(caret_change_in(-0.3, 0.0) == doctest::Approx(1.102));
-    CHECK(caret_change_in(0.0, 0.0) == doctest::Approx(0.802));
-    CHECK(caret_change_in(0.5, 1.0) == doctest::Approx(0.302));
-    CHECK(caret_change_in(1.0, 1.0) == doctest::Approx(0.202));
-    CHECK(caret_change_in(1.3, 1.0) == doctest::Approx(0.702));
-    // Long without a key: it stays shown.
-    CHECK(caret_change_in(0.5, 31.0) < 0.0);
-    CHECK(caret_change_in(1.0, 31.0) == doctest::Approx(0.202));  // back to shown first
-    // At most twice a second over a whole minute, and none after the rest.
-    double anim = -0.3, t = 0.0;
-    int changes = 0;
-    while (t < 120.0) {
-        const double in = caret_change_in(anim, t);
-        if (in < 0.0) break;
-        t += in;
-        anim += in;
-        ++changes;
-    }
-    CHECK(t < 32.0);
-    CHECK(changes <= int(t * 2.0) + 1);
 }
 
 TEST_CASE("frame policy: a panel looks at its files when they changed, not on a timer") {

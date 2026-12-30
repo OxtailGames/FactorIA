@@ -199,7 +199,7 @@ if(FA_BUILD_TOOLS)
     add_subdirectory(tools/dap)     # fa_dap      Debug Adapter Protocol server of the script debugger (stdio)
     add_subdirectory(tools/ai)      # fa_ai        AI providers (API keys + Claude Code/Codex CLIs), agent loop
     if(FA_BUILD_EDITOR)
-        add_subdirectory(tools/editor)  # fa_editor  ImGui editor with AI assistant panel
+        add_subdirectory(tools/editor)  # fa_editor  the editor with AI assistant panel
     endif()
     add_subdirectory(tools/cli)     # factoria     the single developer binary
     add_subdirectory(tools/bench)   # fa_bench     microbenchmarks with a baseline per machine kind (docs/PERFORMANCE.md)

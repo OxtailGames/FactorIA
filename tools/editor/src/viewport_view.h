@@ -1,6 +1,6 @@
 // The editor's "Viewport view" (View button > Viewport view): which of the renderer's debug views (Renderer::set_debug_view: depth, normals,
 // overdraw, shading cost, texel density...) the editor's viewport draws. Plain logic over the renderer's list (debug_view_infos): no
-// ImGui, no Editor, so tests call it directly.
+// window, no Editor, so tests call it directly.
 //
 // The view belongs to the viewport, not to the game: ViewportViewScope sets it only around the frame the editor draws for its own
 // viewport and puts back what the renderer had. A capture (the toolbar's Screenshot, game.screenshot, render.inspect, a thumbnail)

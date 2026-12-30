@@ -1,7 +1,7 @@
 // The character guides of the Level tool (M113, package 2c; docs/editor/EDITOR_MODELING.md, "Character guides"): which body the guides
 // and the Check button measure the level with, and the maths of what the viewport draws with it (the capsule standing on the surface
 // under the mouse and whether it fits under the ceiling there, the step height, the jump arc from a floor edge, the slope). Plain maths
-// on numbers and on a ray function: no ImGui, no Engine, no World, so it is unit tested (tests/level_guides_tests.cpp).
+// on numbers and on a ray function: no Engine, no World, so it is unit tested (tests/level_guides_tests.cpp).
 //
 // THE BODY comes, number by number, from the first of these that has it:
 //   1. the document's `guides` (height, radius, stepHeight, slopeLimit when set; jumpHeight and reach whenever the document has

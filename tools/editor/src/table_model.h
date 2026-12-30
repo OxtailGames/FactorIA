@@ -1,5 +1,5 @@
 // The model of the Table panel (table_panel.cpp, docs/editor/EDITOR_PANELS.md "Table panel"): a data table (`*.table.json`,
-// fa/scene/table.h) as the panel shows it, with no ImGui and no commands, so it is unit-tested (tests/table_model_tests.cpp).
+// fa/scene/table.h) as the panel shows it, with no commands, so it is unit-tested (tests/table_model_tests.cpp).
 //
 // What it holds: the parsed document, the problems data.check found (a mark per cell), the values of the computed columns (read
 // by the panel with data.query: a computed cell is not stored), the sort (several columns, the order rules of data.query), the

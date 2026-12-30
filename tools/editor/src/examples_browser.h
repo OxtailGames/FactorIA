@@ -2,7 +2,7 @@
 // downloaded by fa/tooling/examples.h (list_examples, cached_examples, create_example_project), the functions behind
 // `project.examples` and `project.create {example}`.
 //
-// Plain logic: no ImGui, no Editor (tests call it with an injected fa::SetupContext). Both calls block (a download), so they run on
+// Plain logic: no Editor (tests call it with an injected fa::SetupContext). Both calls block (a download), so they run on
 // worker threads; the UI thread only starts them, polls every frame and never waits:
 //   show()   the first call of a visit: the saved copy of the list at once (disk only), then list_examples on a worker thread;
 //   close()  the window closed: both jobs are cancelled through SetupContext::cancel and whatever they bring is ignored;

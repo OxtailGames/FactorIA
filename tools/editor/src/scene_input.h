@@ -1,7 +1,7 @@
 #pragma once
 
 // What the tools of the scene read of the pointer and the keyboard: the toolkit's events that reach the panels' side of
-// the window, a frame's worth at a time (docs/design/TOOLUI.md, "What is drawn over the scene"). No ImGui and no window
+// the window, a frame's worth at a time (docs/design/TOOLUI.md, "What is drawn over the scene"). No window
 // here: a test feeds it events of its own.
 
 #include <array>

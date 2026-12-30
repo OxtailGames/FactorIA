@@ -304,7 +304,7 @@ void ToolWindows::text_input(ToolPane& p) {
     const TextInputState state = p.ui->text_input();
     const bool cancel = state.cancels != p.cancels;
     p.cancels = state.cancels;
-    p.window->set_text_input(state.wanted, state.caret, cancel);
+    p.window->set_text_input(state.wanted && !state.secret, state.caret, cancel);
 }
 
 // The system moved, resized, hid or showed a window.

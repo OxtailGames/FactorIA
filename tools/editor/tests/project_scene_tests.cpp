@@ -131,8 +131,8 @@ struct SceneRig {
     }
     // As the editor's window hands an event over.
     void send(const InputEvent& e) {
-        const Routed to = ed->shell_->router().route(ed->shell_->ui(), e, PanelSide{});
-        if (to.toPanels) ed->sceneInput_.push(e, 1.0f);
+        const Routed to = ed->shell_->router().route(ed->shell_->ui(), e, SceneKeys{});
+        if (to.toScene) ed->sceneInput_.push(e, 1.0f);
     }
     void press(Vec2 at, std::uint8_t mods = 0) {
         send(InputEvent::move(at.x, at.y, 0.0, mods));

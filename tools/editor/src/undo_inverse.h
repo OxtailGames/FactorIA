@@ -5,7 +5,7 @@
 // builder in the table gives no plan and keeps the snapshot path, so adding an undoable command is adding one row to
 // the table in undo_inverse.cpp (the structural ones, spawn, destroy, paste, reparent, are there too).
 //
-// Plain functions of (World, command name, args): no ImGui, no Editor, tested in undo_inverse_tests.cpp.
+// Plain functions of (World, command name, args): no Editor, tested in undo_inverse_tests.cpp.
 #pragma once
 
 #include <cstdint>

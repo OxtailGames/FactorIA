@@ -81,8 +81,8 @@ public:
     // Before load(), by a host that opens other windows: theirs are kept. Without it their panels become tabs of the
     // main one.
     void keep_windows() { keepWindows_ = true; }
-    // Reads the file, once, when the window starts. `imguiIni` is read only when there is no layout file.
-    LayoutLoad load(const std::filesystem::path& imguiIni = {});
+    // Reads the file, once, when the window starts. `oldIni` is read only when there is no layout file.
+    LayoutLoad load(const std::filesystem::path& oldIni = {});
     DockLayout& layout() { return layout_; }
     const PanelRegistry& panels() const { return panels_; }
 

@@ -19,8 +19,8 @@ test fails on them.
 `--input` (`-InputLatency`) measures input latency instead. Fifteen seconds after its start the editor gives its own
 window events, one after each frame, and times each from the event to the frame it caused being submitted, without the
 wait for the display's picture: the pointer over the Hierarchy, the tallest splitter dragged, the Inspector's tab dragged
-into the Hierarchy's group and out again, and the wheel over the Hierarchy. It does so with an empty scene and with a scene
-of `--entities` entities (100000). `wallMs` and `cpuMs` (the window's thread; not on Windows) are median, 99th
+into the Hierarchy's group and out again, and the wheel over the Hierarchy. It does so with an empty scene, with the
+example game and with a scene of `--entities` entities (100000). `wallMs` and `cpuMs` (the window's thread; not on Windows) are median, 99th
 percentile and worst. The budgets are 2, 4 and 8 ms of processor time.
 
 ```bash
@@ -91,6 +91,55 @@ Input latency (`--input`, processor time of the window's thread, median / 99th p
 With the large scene every frame is over the budgets. Timers inside the program put it on the ImGui Hierarchy panel
 (21.8 ms of a 22.0 ms frame, median): it walks every entity and draws its rows without clipping. The rest of the frame
 takes what it takes with an empty scene; the virtual tree that replaces that panel is what removes this cost.
+
+### The editor without Dear ImGui, against 0.83.0 (2026-12-30)
+
+Release builds of both, the same machine and window as above, 5 runs of each in turns (the figures are medians of the
+runs), lid closed with the window still drawing, other builds on the machine (load average between 6 and 9). 0.83.0 has
+no probe for `--input`, so it was measured with one added for the measurement only; its gestures aim at its own
+Hierarchy and Inspector. Memory is the footprint.
+
+What got worse:
+
+| | 0.83.0 (Dear ImGui) | Without it |
+|---|---|---|
+| Program | 149.1 MB | 165.3 MB (1.11 times) |
+| Program, stripped | 121.3 MB | 132.5 MB (1.09 times) |
+| Program, stripped and compressed (its share of a package) | 56.7 MB | 61.8 MB (1.09 times) |
+
+Processor time of the frame after an event, empty scene and example, medians over the four gestures: 0.49 to 0.80 ms
+before, 0.70 to 1.01 ms now (1.1 to 1.5 times), within the budget of 2 ms. The slowest single event of the first gesture
+(the one that starts after a rest) took 10 to 12 ms from event to frame with an empty scene and with 100,000 entities,
+against 4 ms with an empty scene before; its processor time was at most 1.34 ms, so the rest was waiting.
+
+What got better or stayed:
+
+| | 0.83.0 (Dear ImGui) | Without it |
+|---|---|---|
+| Idle frames a second, empty and example | 59.8 | 0.0 |
+| Idle processor (% of one CPU), empty / example | 6.9 / 10.4 | 0.0 / 0.0 |
+| Memory after a minute, empty / example | 229 / 242 MB | 174 / 178 MB |
+| Memory at 60 s / after 10 minutes, example (one run each, side by side) | 243 / 260 MB | 199 / 199 MB |
+| Start to first frame (runs from 320 to 800 ms for both) | 617 ms | 579 ms |
+
+Input to submitted frame, processor time, median / 99th percentile / worst in milliseconds:
+
+| | empty, before | empty, now | example, before | example, now | 100,000 entities, before | now |
+|---|---|---|---|---|---|---|
+| Pointer over the Hierarchy | 0.51 / 1.03 / 1.07 | 0.70 / 0.83 / 1.04 | 0.71 / 1.96 / 2.04 | 0.99 / 1.15 / 1.31 | 26.2 / 30.0 / 30.9 | 0.74 / 0.89 / 1.12 |
+| Splitter dragged | 0.66 / 1.01 / 1.04 | 0.73 / 0.89 / 0.95 | 0.75 / 1.98 / 2.11 | 1.01 / 1.27 / 1.33 | 26.6 / 32.2 / 32.8 | 0.78 / 0.95 / 1.04 |
+| Tab moved | 0.52 / 0.90 / 1.06 | 0.71 / 0.90 / 0.91 | 0.80 / 1.91 / 1.95 | 1.01 / 1.29 / 1.36 | 26.7 / 32.1 / 32.4 | 0.72 / 0.94 / 1.02 |
+| Hierarchy scrolled | 0.49 / 0.80 / 0.85 | 0.72 / 0.82 / 0.93 | 0.67 / 1.48 / 1.56 | 0.99 / 1.12 / 1.27 | 26.4 / 29.4 / 30.0 | 0.78 / 0.95 / 1.01 |
+
+Over the 5 runs of the new editor no event took more than 1.94 ms of processor time. The wall time of one event, with
+100,000 entities in the first run, was 36.8 ms (1.12 ms of processor at most in that gesture).
+
+Budgets that need no clock are tests of `fa_test_editor`: every panel costs no frame once still
+(`closing_tests.cpp`), ten idle seconds draw nothing and every frame has a name (`frame_policy_tests.cpp`), a tree over
+100,000 entities declares only the rows on screen (`hierarchy_tests.cpp`), 50,000 files read only what is shown
+(`project_browser_tests.cpp`), an unchanged Model panel allocates nothing (`model_panel_tests.cpp`) and a still time bar
+asks the heap fewer than 60 times a build (`timebar_panel_tests.cpp`, where allocations are counted). The times above
+are what no test checks.
 
 ## Windows and Linux
 

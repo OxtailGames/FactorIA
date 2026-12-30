@@ -1,5 +1,5 @@
 // "Compare" on a run's changes: the viewport as it was when the run started, beside it as it is now, with a line between
-// them that is dragged. This is the plain part (the pictures, the line): no ImGui and no renderer, so tests call it. The
+// them that is dragged. This is the plain part (the pictures, the line): no renderer, so tests call it. The
 // editor's side (taking the picture, the camera, drawing) is ai_compare.cpp.
 #pragma once
 

@@ -17,7 +17,7 @@ double round6(double v) { return std::round(v * 1e6) / 1e6 + 0.0; }
 
 bool same(OutlinePoint a, OutlinePoint b) { return std::abs(a[0] - b[0]) < 1e-9 && std::abs(a[1] - b[1]) < 1e-9; }
 
-// A pixel position a mouse can have: ImGui says -FLT_MAX when it has none.
+// A pixel position a mouse can have: anything further off is none.
 bool usable(double x, double y) { return std::abs(x) <= 1e6 && std::abs(y) <= 1e6; }  // (false for NaN)
 
 std::vector<std::size_t> sizes_of(const OutlineLoops& loops) {

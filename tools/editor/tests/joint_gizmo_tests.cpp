@@ -1,5 +1,5 @@
 // The geometry of the 3D joint overlay (joint_gizmo_model.h): the hinge's arc, the ball's cone and twist zero, the
-// slider's rail, the distance joint's lengths, the handles and what a drag makes of the mouse. No window or ImGui.
+// slider's rail, the distance joint's lengths, the handles and what a drag makes of the mouse. No window.
 #include <cmath>
 #include <limits>
 #include <string>

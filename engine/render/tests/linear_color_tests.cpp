@@ -610,7 +610,7 @@ TEST_CASE(
     camera(w);
     rect(w, {0, 0, 0}, Color{0.5f, 0.5f, 0.5f, 1},
          {400, 300});  // fills the picture: the middle pixel is the whole picture
-    // The middle pixel (red byte) of the image behind game_target_texture().image, the one ImGui shows. Only an 8-bit image can be read back.
+    // The middle pixel (red byte) of the image behind game_target_texture().image, the one the editor shows. Only an 8-bit image can be read back.
     auto viewed = [](Own& o) {
         const std::uint32_t id = o.r.game_target_texture().image;
         REQUIRE(id != 0);

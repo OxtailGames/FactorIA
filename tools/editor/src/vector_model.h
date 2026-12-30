@@ -1,4 +1,4 @@
-// The logic of the editor's Vector panel with no ImGui and no window: the SVG being edited (a *.svg file, or an svg layer of an image
+// The logic of the editor's Vector panel with no window: the SVG being edited (a *.svg file, or an svg layer of an image
 // document), the scene read from it (fa/tooling/vector_edit.h), the selection, the pen, the snapping and the undo steps. vector_panel*.cpp
 // draw it; vector_tests.cpp and the autotest drive it.
 //

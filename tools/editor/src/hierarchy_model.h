@@ -1,6 +1,6 @@
 #pragma once
 // What the Hierarchy shows of a World, for the toolkit's tree and list, and how its selection and the editor's are kept
-// the same. No ImGui and no Editor: the tests read a World alone.
+// the same. No window and no Editor: the tests read a World alone.
 
 #include <cstddef>
 #include <cstdint>

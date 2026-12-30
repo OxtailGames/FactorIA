@@ -70,7 +70,7 @@ struct Rig {
         register_asset_commands(ed->engine_->commands(), c.projectDir);  // worldmap.create
         ed->install_command_overrides();
         ed->autotest_ = true;  // the widgets are noted by their names
-        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
+        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "old.ini",
                                              [](std::size_t) {});
         ed->shell_->set_panel_body("inspector", [this] { ed->declare_inspector_panel(); });
         ed->showInspector_ = true;

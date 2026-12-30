@@ -1,5 +1,5 @@
 // The rules of the Scene settings section (Panels > Scene settings): which SceneSettings fields it shows and in which
-// groups, the scene.set_component arguments of an edit, and what it says about the sky material. No ImGui here, so the
+// groups, the scene.set_component arguments of an edit, and what it says about the sky material. No window here, so the
 // tests of the editor (tools/editor/tests/scene_settings_tests.cpp) run these without a window; the panel
 // (scene_settings_panel.cpp) only draws them.
 #pragma once

@@ -1,5 +1,5 @@
 // The pictures of the Files panel: decoded and scaled down on a thread of their own, uploaded a few at a time on the UI
-// thread and kept within a budget of bytes. Only what is asked for is read. No ImGui and no GPU of its own: the caller
+// thread and kept within a budget of bytes. Only what is asked for is read. No GPU of its own: the caller
 // says how a file is decoded and how a texture is made (tools/editor/tests/project_browser_tests.cpp).
 #pragma once
 

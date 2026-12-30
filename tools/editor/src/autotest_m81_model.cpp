@@ -303,6 +303,8 @@ void Editor::at_section_M6(AtScript& at) {
         const std::vector<std::uint8_t> png = encode_png(ref);
         write_file(projectDir_ + "/" + dir + "/ref.png", std::string(png.begin(), png.end()));
         modeler_.compareOpen = true;
+        // The review sheets took part of the window: a narrow Model panel keeps its side column behind the Tools button.
+        modeler_.sideOpen = true;
         ModelerUi::CompareChoice& choice = modeler_.compareChoice[doc];
         choice.image = dir + "/ref.png";
         choice.view = 0;
@@ -837,6 +839,7 @@ void Editor::at_section_M6(AtScript& at) {
     step(2, [this, dir, drop_tree_files] {
         modeler_cancel_compare();
         modeler_.compareOpen = false;
+        modeler_.sideOpen = false;
         modeler_.compareChoice.clear();
         modeler_cancel_variants();
         modeler_cancel_tree();

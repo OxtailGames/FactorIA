@@ -955,7 +955,7 @@ bool AgentUi::advance_action(Job& job) {
                 host_.pointer(AgentPointer::Move, job.at, job.secondary);
                 // A click with that key held types into a slider or a dragged number; without it the click would give
                 // it another value first. A frame ahead of the press, so that the press is taken with the key down, and
-                // after the move: ImGui takes a move that follows a key one frame late.
+                // after the move.
                 if (job.kind == Job::Kind::Type && target->widget) {
                     job.modifier = true;
                     host_.type_modifier(true);

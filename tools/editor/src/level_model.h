@@ -1,6 +1,6 @@
 // The model of the Blockout panel and of the Level viewport tool (M113): picking a face, edge or corner of a brush, the grid and the
 // working plane, the brushes a click or a drag draws, the edits a drag turns into, the clip plane and the undo entry. Everything
-// here is plain maths on a LevelDoc: no ImGui, no Engine, so it is unit tested (tests/level_model_tests.cpp) and the viewport tool
+// here is plain maths on a LevelDoc: no Engine, so it is unit tested (tests/level_model_tests.cpp) and the viewport tool
 // (2b) only feeds it rays and mouse positions.
 //
 // A drag function returns the NEW LevelDoc or a teaching error: the document it was given is never touched, so a refused drag

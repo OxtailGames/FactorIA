@@ -345,8 +345,8 @@ none carries neither the files nor the texts. The report lists them as `builtinF
 
 Keep it in what you distribute (zip, installer, store build). You may also show it on a credits or licenses screen;
 nothing else is required. `factoria docs licenses` prints the full list, including what only the developer tools
-contain (Dear ImGui, in the editor, and the Gradle wrapper, Apache-2.0, which an Android export writes into its Gradle
-project and which is not part of the game).
+contain (the Gradle wrapper, Apache-2.0, which an Android export writes into its Gradle project and which is not part
+of the game).
 
 ## AI content disclosure
 

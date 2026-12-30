@@ -2,6 +2,7 @@
 // with Dear ImGui, and each panel opens in the editor's own frame, costs nothing once still and closes.
 #include <doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <fstream>
@@ -16,6 +17,8 @@
 #include "editor_internal.h"
 #include "editor_rig.h"
 #include "fa/core/fs.h"
+#include "fa/core/notices.h"
+#include "fa/platform/integrity.h"
 #include "fa/runtime/engine.h"
 #include "fa_test_paths.h"
 #include "shell.h"
@@ -50,9 +53,9 @@ TEST_CASE("editor closing test: the panels are exactly the approved ones") {
     CHECK(registered == approved);
 }
 
-TEST_CASE("editor closing test: no source of the editor draws with Dear ImGui") {
-    // What goes away with the library (M165.8), by name. (The words are split so that this file does not say them.)
-    const std::set<std::string> leaving = {"src/imgui_backend.cpp", "tests/scene_overlay_tests.cpp"};
+// The library the editor drew with is gone for good: nothing includes it, builds it, lists it or links it. (The words
+// looked for are split or written backwards, so that this file and its binary do not say them.)
+TEST_CASE("editor closing test: no source, build file, notice or binary has Dear ImGui") {
     const std::string_view words[] = {"Im"
                                       "Gui::",
                                       "Im"
@@ -65,16 +68,21 @@ TEST_CASE("editor closing test: no source of the editor draws with Dear ImGui") 
                                       "GuiIO",
                                       "Im"
                                       "U32",
+                                      "sokol_im"
+                                      "gui",
+                                      "sokol_gfx_im"
+                                      "gui",
                                       "#include \"im"
                                       "gui",
                                       "#include <im"
                                       "gui"};
-    const stdfs::path editor = fa::fs::path_from_utf8(FA_REPO_ROOT) / "tools/editor";
+    const stdfs::path repo = fa::fs::path_from_utf8(FA_REPO_ROOT);
+    const std::set<std::string> code = {".cpp", ".h", ".mm", ".m", ".c"};
     std::set<std::string> found;
     int read = 0;
-    for (const char* folder : {"src", "include", "tests"}) {
-        for (const auto& entry : stdfs::recursive_directory_iterator(editor / folder)) {
-            if (!entry.is_regular_file()) continue;
+    for (const char* folder : {"engine", "tools"}) {
+        for (const auto& entry : stdfs::recursive_directory_iterator(repo / folder)) {
+            if (!entry.is_regular_file() || !code.contains(fa::fs::path_to_utf8(entry.path().extension()))) continue;
             std::ifstream in(entry.path(), std::ios::binary);
             const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
             ++read;
@@ -85,13 +93,46 @@ TEST_CASE("editor closing test: no source of the editor draws with Dear ImGui") 
                 line = line.substr(0, line.find("//"));  // a comment may tell how it was
                 for (const std::string_view word : words)
                     if (line.find(word) != std::string_view::npos)
-                        found.insert(fa::fs::path_to_utf8(entry.path().lexically_relative(editor)));
+                        found.insert(fa::fs::path_to_utf8(entry.path().lexically_relative(repo)));
                 from = to + 1;
             }
         }
     }
-    CHECK(read > 300);
-    CHECK(found == leaving);
+    CHECK(read > 900);
+    CHECK(found == std::set<std::string>{});
+
+    CHECK_FALSE(stdfs::exists(repo / "external/im"
+                                     "gui"));
+    const auto lower = [](std::string text) {
+        for (char& c : text)
+            if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+        return text;
+    };
+    const std::string name = std::string("im") + "gui";
+    for (const char* file :
+         {"CMakeLists.txt", "external/CMakeLists.txt", "tools/editor/CMakeLists.txt", "tools/toolui/CMakeLists.txt"}) {
+        CAPTURE(file);
+        std::ifstream in(repo / file, std::ios::binary);
+        std::string line;
+        int lines = 0;
+        for (; std::getline(in, line); ++lines)
+            CHECK(lower(line.substr(0, line.find('#'))).find(name) == std::string::npos);
+        CHECK(lines > 10);
+    }
+    for (const ThirdPartyComponent& c : third_party_components())
+        CHECK(lower(c.name + " " + c.url).find(name) == std::string::npos);
+
+    // This program links the whole editor: none of the library's names or texts is in it.
+    std::ifstream in(running_executable_path(), std::ios::binary);
+    const std::string binary{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const auto has = [&](std::string backwards) {
+        std::reverse(backwards.begin(), backwards.end());
+        return binary.find(backwards) != std::string::npos;
+    };
+    CHECK(has("nward eb tonnac IU"));   // a text of the editor's own is found this way
+    CHECK_FALSE(has("txt.gol_iugmi"));  // the library's log file
+    CHECK_FALSE(has("iuGmI5N"));        // its symbols, as GCC and Clang name them
+    CHECK_FALSE(has("@@iuGmI@"));       // and as MSVC does
 }
 
 TEST_CASE("editor closing test: every panel opens, costs no frame once still, and closes") {

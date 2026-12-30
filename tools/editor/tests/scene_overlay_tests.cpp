@@ -1,8 +1,9 @@
-// What is drawn over the scene: the overlay's picture against the one Dear ImGui drew of the same shapes, and the
-// layer that keeps the outlines of the whole world.
+// What is drawn over the scene: the overlay's picture against what the geometry of its shapes asks for, and the layer
+// that keeps the outlines of the whole world.
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <span>
 #include <vector>
 
 #include "../../toolui/tests/raster.h"
@@ -12,7 +13,6 @@
 #include "fa/scene/components.h"
 #include "fa/scene/world.h"
 #include "fa/toolui/paint.h"
-#include "imgui.h"
 #include "scene_overlay.h"
 #include "scene_world_layer.h"
 
@@ -52,50 +52,80 @@ struct Painted {
     }
 };
 
-// The same shapes as Dear ImGui draws them, rasterized the same way.
-toolui_test::Canvas imgui_pixels(const std::function<void(ImDrawList&)>& draw) {
-    ImGuiContext* const before = ImGui::GetCurrentContext();
-    ImGuiContext* const own = ImGui::CreateContext();
-    ImGui::SetCurrentContext(own);
-    ImGuiIO& io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.LogFilename = nullptr;
-    io.DisplaySize = ImVec2(800, 600);
-    io.DeltaTime = 1.0f / 60.0f;
-    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-    ImGui::GetStyle().AntiAliasedLinesUseTex = false;  // the textured lines cannot be read without the texture
-    ImGui::NewFrame();
-    draw(*ImGui::GetForegroundDrawList());
-    ImGui::Render();
-    const ImDrawData& data = *ImGui::GetDrawData();
-    std::vector<std::vector<render::UiVertex>> vertices;
-    std::vector<std::vector<render::UiDrawCommand>> commands;
-    std::vector<render::UiDrawList> lists;
-    for (const ImDrawList* from : data.CmdLists) {
-        auto& v = vertices.emplace_back();
-        for (const ImDrawVert& in : from->VtxBuffer) v.push_back({in.pos.x, in.pos.y, in.uv.x, in.uv.y, in.col});
-        auto& c = commands.emplace_back();
-        for (const ImDrawCmd& in : from->CmdBuffer) {
-            render::UiDrawCommand out;
-            out.clipMaxX = 800;
-            out.clipMaxY = 600;
-            out.indexOffset = in.IdxOffset;
-            out.indexCount = in.ElemCount;
-            out.vertexOffset = in.VtxOffset;
-            c.push_back(out);
-        }
-        lists.push_back({v.data(), int(v.size()), from->IdxBuffer.Data, from->IdxBuffer.Size, c.data(), int(c.size())});
+// What the shapes should cover, worked out from their geometry alone: each pixel is covered as far as its centre lies
+// inside the shape, fading over one pixel at its edge, and shapes are laid over one another as the window blends them.
+// A point is the corner of its pixel.
+struct Expected {
+    toolui_test::Canvas picture;
+
+    Expected() {
+        picture.width = kWide;
+        picture.height = kHigh;
+        picture.pixels.assign(std::size_t(kWide) * std::size_t(kHigh), {0, 0, 0});
     }
-    render::UiFrame frame;
-    frame.displayWidth = 800;
-    frame.displayHeight = 600;
-    frame.lists = lists.data();
-    frame.listCount = int(lists.size());
-    toolui_test::Canvas out = toolui_test::raster(frame);
-    ImGui::DestroyContext(own);
-    ImGui::SetCurrentContext(before);
-    return out;
-}
+    // `outside(p)`: how far p is outside the shape (negative inside it).
+    template <class Outside>
+    void lay(Color color, Outside&& outside) {
+        for (int y = 0; y < kHigh; ++y)
+            for (int x = 0; x < kWide; ++x) {
+                const float d = outside(Vec2{float(x) + 0.5f, float(y) + 0.5f});
+                const float cover = std::clamp(0.5f - d, 0.0f, 1.0f) * color.a;
+                auto& to = picture.pixels[std::size_t(y) * std::size_t(kWide) + std::size_t(x)];
+                const float from[3] = {color.r, color.g, color.b};
+                for (std::size_t i = 0; i < 3; ++i) to[i] = from[i] * cover + to[i] * (1.0f - cover);
+            }
+    }
+    // Outside a straight stroke from a to b, cut square at its ends.
+    static float stroke(Vec2 p, Vec2 a, Vec2 b, float width) {
+        const float dx = b.x - a.x, dy = b.y - a.y, length = std::hypot(dx, dy);
+        const float along = ((p.x - a.x) * dx + (p.y - a.y) * dy) / length;
+        const float across = std::fabs((p.x - a.x) * dy - (p.y - a.y) * dx) / length;
+        return std::max({across - width * 0.5f, -along, along - length});
+    }
+    void segment(Vec2 a, Vec2 b, float width, Color color) {
+        lay(color, [&](Vec2 p) { return stroke(p, a, b, width); });
+    }
+    void loop(std::span<const Vec2> points, float width, Color color) {
+        lay(color, [&](Vec2 p) {
+            float d = 1e9f;
+            for (std::size_t i = 0; i < points.size(); ++i)
+                d = std::min(d, stroke(p, points[i], points[(i + 1) % points.size()], width));
+            return d;
+        });
+    }
+    void ring(Vec2 centre, float radius, float width, Color color) {
+        lay(color,
+            [&](Vec2 p) { return std::fabs(std::hypot(p.x - centre.x, p.y - centre.y) - radius) - width * 0.5f; });
+    }
+    void disc(Vec2 centre, float radius, Color color) {
+        lay(color, [&](Vec2 p) { return std::hypot(p.x - centre.x, p.y - centre.y) - radius; });
+    }
+    void box(Vec2 min, Vec2 max, float rounding, Color color) {
+        lay(color, [&](Vec2 p) {
+            const float x = std::fabs(p.x - (min.x + max.x) * 0.5f) - (max.x - min.x) * 0.5f + rounding;
+            const float y = std::fabs(p.y - (min.y + max.y) * 0.5f) - (max.y - min.y) * 0.5f + rounding;
+            return std::hypot(std::max(x, 0.0f), std::max(y, 0.0f)) + std::min(std::max(x, y), 0.0f) - rounding;
+        });
+    }
+    // A convex area, its corners in order either way round.
+    void area(std::span<const Vec2> points, Color color) {
+        float turn = 0.0f;
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            const Vec2 a = points[i], b = points[(i + 1) % points.size()];
+            turn += a.x * b.y - b.x * a.y;
+        }
+        const float side = turn > 0.0f ? 1.0f : -1.0f;
+        lay(color, [&](Vec2 p) {
+            float d = -1e9f;
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                const Vec2 a = points[i], b = points[(i + 1) % points.size()];
+                const float dx = b.x - a.x, dy = b.y - a.y;
+                d = std::max(d, side * ((p.x - a.x) * dy - (p.y - a.y) * dx) / std::hypot(dx, dy));
+            }
+            return d;
+        });
+    }
+};
 
 float light(const toolui_test::Canvas& c, int x, int y) {
     if (x < 0 || y < 0 || x >= c.width || y >= c.height) return 0.0f;
@@ -124,11 +154,13 @@ float covered(const toolui_test::Canvas& c) {
 }
 
 // The same picture, within what two ways of smoothing an edge differ by.
-void same_picture(const std::function<void(SceneOverlay&)>& now, const std::function<void(ImDrawList&)>& before) {
+void same_picture(const std::function<void(SceneOverlay&)>& draw, const std::function<void(Expected&)>& asked) {
     Painted painted;
-    now(painted.overlay);
+    draw(painted.overlay);
     const toolui_test::Canvas a = painted.pixels();
-    const toolui_test::Canvas b = imgui_pixels(before);
+    Expected expected;
+    asked(expected);
+    const toolui_test::Canvas& b = expected.picture;
     CHECK(painted.list.dropped() == 0);
     REQUIRE(covered(b) > 0.0f);
     CHECK(strays(a, b) == 0);
@@ -164,10 +196,9 @@ std::size_t lines_of(const toolui::Canvas& canvas) {
 
 }  // namespace
 
-TEST_CASE("scene overlay: the toolkit draws the shapes where Dear ImGui drew them") {
+TEST_CASE("scene overlay: the shapes land where they are asked, as thick and as large") {
     const Color white = Color::rgba8(255, 255, 255);
     const Color veil = Color::rgba8(255, 255, 255, 150);
-    const ImU32 iwhite = IM_COL32(255, 255, 255, 255), iveil = IM_COL32(255, 255, 255, 150);
     SUBCASE("lines") {
         same_picture(
             [&](SceneOverlay& o) {
@@ -175,15 +206,14 @@ TEST_CASE("scene overlay: the toolkit draws the shapes where Dear ImGui drew the
                 o.line({10, 60}, {150, 60}, white, 2.0f);
                 o.line({200.5f, 20}, {260.25f, 190}, white, 3.0f);
             },
-            [&](ImDrawList& d) {
-                d.AddLine({10, 10}, {150, 40}, iwhite);
-                d.AddLine({10, 60}, {150, 60}, iwhite, 2.0f);
-                d.AddLine({200.5f, 20}, {260.25f, 190}, iwhite, 3.0f);
+            [&](Expected& e) {  // a line runs through the middles of the pixels its points name
+                e.segment({10.5f, 10.5f}, {150.5f, 40.5f}, 1.0f, white);
+                e.segment({10.5f, 60.5f}, {150.5f, 60.5f}, 2.0f, white);
+                e.segment({201, 20.5f}, {260.75f, 190.5f}, 3.0f, white);
             });
     }
     SUBCASE("outlines") {
         const Vec2 star[5] = {{300, 40}, {330, 130}, {260, 70}, {350, 75}, {275, 135}};
-        const ImVec2 istar[5] = {{300, 40}, {330, 130}, {260, 70}, {350, 75}, {275, 135}};
         same_picture(
             [&](SceneOverlay& o) {
                 o.quad({20, 20}, {120.5f, 30}, {110, 100.25f}, {15, 90}, white);
@@ -193,13 +223,17 @@ TEST_CASE("scene overlay: the toolkit draws the shapes where Dear ImGui drew the
                 o.circle({200, 220}, 6, white, 2.0f);
                 o.polyline(star, white, 1.5f, true);
             },
-            [&](ImDrawList& d) {
-                d.AddQuad({20, 20}, {120.5f, 30}, {110, 100.25f}, {15, 90}, iwhite);
-                d.AddRect({140, 20}, {200, 80}, iwhite);
-                d.AddRect({140, 100}, {230, 160}, iwhite, 0.0f, 2.0f);
-                d.AddCircle({80, 200}, 40, iwhite);
-                d.AddCircle({200, 220}, 6, iwhite, 0, 2.0f);
-                d.AddPolyline(istar, 5, iwhite, 1.5f, ImDrawFlags_Closed);
+            [&](Expected& e) {
+                const Vec2 quad[4] = {{20, 20}, {120.5f, 30}, {110, 100.25f}, {15, 90}};
+                e.loop(quad, 1.0f, white);
+                // A rectangle's line runs half a point inside its corners, a circle's half a point inside its radius.
+                const Vec2 thin[4] = {{140.5f, 20.5f}, {199.5f, 20.5f}, {199.5f, 79.5f}, {140.5f, 79.5f}};
+                e.loop(thin, 1.0f, white);
+                const Vec2 thick[4] = {{140.5f, 100.5f}, {229.5f, 100.5f}, {229.5f, 159.5f}, {140.5f, 159.5f}};
+                e.loop(thick, 2.0f, white);
+                e.ring({80, 200}, 39.5f, 1.0f, white);
+                e.ring({200, 220}, 5.5f, 2.0f, white);
+                e.loop(star, 1.5f, white);
             });
     }
     SUBCASE("areas") {
@@ -212,13 +246,15 @@ TEST_CASE("scene overlay: the toolkit draws the shapes where Dear ImGui drew the
                 o.circle_filled({300, 120}, 30, white);
                 o.circle_filled({300, 200}, 4, white);
             },
-            [&](ImDrawList& d) {
-                d.AddRectFilled({10, 10}, {90, 60}, iveil);
-                d.AddRectFilled({100, 10}, {180, 60}, iwhite, 6.0f);
-                d.AddQuadFilled({20, 80}, {120, 90}, {100, 150}, {30, 140}, iveil);
-                d.AddTriangleFilled({150, 80}, {230, 100}, {170, 160}, iwhite);
-                d.AddCircleFilled({300, 120}, 30, iwhite);
-                d.AddCircleFilled({300, 200}, 4, iwhite);
+            [&](Expected& e) {
+                e.box({10, 10}, {90, 60}, 0.0f, veil);
+                e.box({100, 10}, {180, 60}, 6.0f, white);
+                const Vec2 quad[4] = {{20, 80}, {120, 90}, {100, 150}, {30, 140}};
+                e.area(quad, veil);
+                const Vec2 triangle[3] = {{150, 80}, {230, 100}, {170, 160}};
+                e.area(triangle, white);
+                e.disc({300, 120}, 30, white);
+                e.disc({300, 200}, 4, white);
             });
     }
     SUBCASE("the outlines of the world, a part kept from frame to frame") {
@@ -229,11 +265,12 @@ TEST_CASE("scene overlay: the toolkit draws the shapes where Dear ImGui drew the
         w.get<Collider2D>(round)->radius = 35.0f;
         SceneWorldLayer layer;
         layer.update(w, nullptr, {});
-        const ImU32 green = IM_COL32(80, 255, 120, 150);
+        const Color green = Color::rgba8(80, 255, 120, 150);
         same_picture([&](SceneOverlay& o) { o.kept(layer.picture(flat_camera(), {}, 1.0f, {}, {400, 300})); },
-                     [&](ImDrawList& d) {
-                         d.AddQuad({60, 120}, {140, 120}, {140, 80}, {60, 80}, green);
-                         d.AddCircle({260, 170}, 35, green);
+                     [&](Expected& e) {
+                         const Vec2 box[4] = {{60, 120}, {140, 120}, {140, 80}, {60, 80}};
+                         e.loop(box, 1.0f, green);
+                         e.ring({260, 170}, 35, 1.0f, green);
                      });
     }
 }

@@ -1,4 +1,4 @@
-// The logic of the editor's Sound panel with no ImGui and no window: the sound being edited (a *.sfx.json patch, a *.audio.json document or a
+// The logic of the editor's Sound panel with no window: the sound being edited (a *.sfx.json patch, a *.audio.json document or a
 // plain .wav/.ogg), what it renders to, the measurements, the variants, the A/B slots and the undo steps. sound_panel.cpp draws it;
 // sound_tests.cpp and the autotest drive it.
 //

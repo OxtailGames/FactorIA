@@ -1,5 +1,5 @@
 // What the Sound panel's inspector knows about a sound patch's fields, read from the embedded schemas/sfx.schema.json (the same file editors and AIs
-// validate patches with): which fields an object may have, their kind, range, default, choices and doc string. No ImGui. The panel draws one widget
+// validate patches with): which fields an object may have, their kind, range, default, choices and doc string. No window. The panel draws one widget
 // per field and every doc string is a tooltip, so the schema's descriptions ARE the inspector's help.
 #pragma once
 

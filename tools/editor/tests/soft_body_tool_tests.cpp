@@ -1,5 +1,5 @@
 // The soft body tool's maths (soft_body_tool_model.h): what the mouse is over, the edits of the outline and what keeps the rest
-// of the entity in place. No window, renderer or ImGui.
+// of the entity in place. No window or renderer.
 #include <cmath>
 #include <limits>
 

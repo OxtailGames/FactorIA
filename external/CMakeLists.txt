@@ -138,16 +138,6 @@ endif()
 add_library(fa_ext_vhacd INTERFACE)
 target_include_directories(fa_ext_vhacd SYSTEM INTERFACE ${FA_EXT}/vhacd/include)
 
-# ---- Dear ImGui (editor + debug UI) ----------------------------------------
-add_library(fa_ext_imgui STATIC
-    ${FA_EXT}/imgui/imgui.cpp
-    ${FA_EXT}/imgui/imgui_draw.cpp
-    ${FA_EXT}/imgui/imgui_tables.cpp
-    ${FA_EXT}/imgui/imgui_widgets.cpp
-    ${FA_EXT}/imgui/imgui_demo.cpp
-    ${FA_EXT}/imgui/misc/cpp/imgui_stdlib.cpp)
-target_include_directories(fa_ext_imgui SYSTEM PUBLIC ${FA_EXT}/imgui ${FA_EXT}/imgui/misc/cpp)
-
 # ---- Basis Universal (GPU texture compression, KTX2) ------------------------
 # The transcoder turns a KTX2 file into the GPU format the device samples (fa_render, every platform). The encoder
 # makes the files (fa_tooling, desktop only; `factoria export` compresses textures). Both must see the same BASISD_*
@@ -216,7 +206,7 @@ target_include_directories(fa_ext_sheenbidi SYSTEM PUBLIC ${FA_EXT}/sheenbidi/He
 target_include_directories(fa_ext_sheenbidi PRIVATE ${FA_EXT}/sheenbidi/Source)
 target_compile_definitions(fa_ext_sheenbidi PRIVATE SB_CONFIG_UNITY)
 
-foreach(t fa_ext_quickjs fa_ext_box2d fa_ext_imgui fa_ext_basisu_transcoder fa_ext_basisu_encoder fa_ext_harfbuzz fa_ext_harfbuzz_subset fa_ext_sheenbidi fa_ext_manifold fa_ext_xatlas fa_ext_meshoptimizer)
+foreach(t fa_ext_quickjs fa_ext_box2d fa_ext_basisu_transcoder fa_ext_basisu_encoder fa_ext_harfbuzz fa_ext_harfbuzz_subset fa_ext_sheenbidi fa_ext_manifold fa_ext_xatlas fa_ext_meshoptimizer)
     if(NOT TARGET ${t})
         continue()
     endif()

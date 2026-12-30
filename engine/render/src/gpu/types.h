@@ -1100,7 +1100,7 @@ struct PassDesc {
 // ---------------------------------------------------------------------------------------------------------------------
 
 // The backend's own device objects, for code that talks to the API directly (readbacks, timer queries, MetalFX,
-// Dear ImGui's backends, the vendor SDKs of M78). Null where the backend has none. Every pointer is borrowed: it lives
+// the vendor SDKs of M78). Null where the backend has none. Every pointer is borrowed: it lives
 // as long as the Device and the caller takes no reference (AddRef it to keep it longer).
 struct NativeDevice {
     const void* device = nullptr;  // id<MTLDevice>, ID3D11Device*, ID3D12Device*, VkDevice

@@ -1,4 +1,4 @@
-// The logic of the editor's Image panel with no ImGui and no window: the document being edited, what the canvas shows, the layer
+// The logic of the editor's Image panel with no window: the document being edited, what the canvas shows, the layer
 // tree, brush strokes, selections, the transform of a selection and the undo steps of all of them. image_panel.cpp draws it;
 // image_tests.cpp and the autotest drive it.
 //

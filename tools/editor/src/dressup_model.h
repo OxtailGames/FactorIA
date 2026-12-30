@@ -1,5 +1,5 @@
 // The Dress-up section's model: what a CharacterAppearance wears, as rows the section draws, and the arguments of the
-// commands behind its buttons. No ImGui, no Editor: tests/dressup_tests.cpp drives it. The section never reimplements the kit rules:
+// commands behind its buttons. No Editor: tests/dressup_tests.cpp drives it. The section never reimplements the kit rules:
 // kit_resolve (fa/scene/character_kit.h) says which slots are covered and what the appearance asks that the kit does not have,
 // kit_random makes the Random button's character, and Bake calls `kit.compose`, so the section, the Console, the AI and a script
 // see the same character (docs/editor/EDITOR_DRESSUP.md, docs/animation/ANIMATION_KITS.md).

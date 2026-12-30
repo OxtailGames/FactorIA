@@ -1,4 +1,4 @@
-// UiPainter: the 2D painter of a client that draws its own interface (the editor's Dear ImGui), on the renderer's private GPU
+// UiPainter: the 2D painter of a client that draws its own interface (the editor), on the renderer's private GPU
 // interface. Public API: fa/render/ui_painter.h. docs/design/ARCHITECTURE_RENDERING_GPU.md ("The 2D painter").
 #include "fa/render/ui_painter.h"
 

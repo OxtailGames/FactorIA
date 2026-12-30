@@ -1,4 +1,4 @@
-// The logic of the editor's "Art check" window with no ImGui: assets.check_art on one picture, its rules as rows (ok, warn or fail with
+// The logic of the editor's "Art check" window with no widgets: assets.check_art on one picture, its rules as rows (ok, warn or fail with
 // the message), and the button of every rule that has a `fix` (the rule's own command call, ArtFix in fa/tooling/art_check.h). The
 // window (art_check_panel.cpp) draws it; art_check_tests.cpp and the autotest drive it. Nothing here opens a file itself: both calls
 // go through the `call` the editor gives, so the editor's after_command (undo, reloads, the Project panel) sees them.

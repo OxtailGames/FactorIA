@@ -1,6 +1,6 @@
 // What the Profiler's Network tab shows (docs/editor/EDITOR_REVIEW.md, "Network"): rates made from what
 // `net.info` and `net.stats` answer, of this editor's game or of a linked device's, so that an agent that calls the
-// two commands reads the same numbers. No ImGui.
+// two commands reads the same numbers. No window.
 #pragma once
 
 #include <cstddef>

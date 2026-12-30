@@ -81,7 +81,7 @@ struct Rig {
             ++looks;
             return fake_look(d, s, cancel);
         };
-        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "imgui.ini",
+        ed->shell_ = std::make_unique<Shell>(dir / ".factoria" / "layout.json", dir / ".factoria" / "old.ini",
                                              [](std::size_t) {});
         ed->shell_->set_panel_body("export", [this] { ed->declare_export_panel(); });
         ed->showExport_ = true;

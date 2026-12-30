@@ -1,5 +1,5 @@
 # The developer tools' own interface (docs/design/TOOLUI.md): the tree of a window, its layout, texts and registry, and
-# the drawing helpers, theme and icons (docs/design/TOOLUI_DRAWING.md). It draws with render::UiPainter and knows nothing of ImGui, a World or the editor, and players never link it.
+# the drawing helpers, theme and icons (docs/design/TOOLUI_DRAWING.md). It draws with render::UiPainter and knows nothing of a World or the editor, and players never link it.
 fa_add_module(toolui
     DEPS fa_core fa_platform fa_render fa_scene
 )

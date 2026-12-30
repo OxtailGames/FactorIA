@@ -4,7 +4,7 @@
 // 0, so no hour event is sent) and keeps a copy of every authored value it may write, so unpose() puts them back bit for bit: the
 // TimeOfDay component (with the base and the runtime state of the system), the SceneSettings and the Light and the rotation of the sun and
 // moon entities. The pose never marks the scene changed: the editor unposes before a save, a scene edit, Play and when the section closes
-// (the same places as the Timeline panel's pose). No ImGui here, so the tests run it on a bare World.
+// (the same places as the Timeline panel's pose). No window here, so the tests run it on a bare World.
 #pragma once
 
 #include <cstdint>

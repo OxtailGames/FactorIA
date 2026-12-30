@@ -1,6 +1,6 @@
 // The math behind the spline tool (Panels > Spline tool): what the curve looks like on screen, which point, handle or piece of the curve
 // the mouse is over, what a drag does to a point or a tangent handle, and the edits of the `Spline.points` list (insert a point that
-// keeps the shape, remove one, change its mode, extend the end). No ImGui, renderer or window: the same projection function as the
+// keeps the shape, remove one, change its mode, extend the end). No renderer or window: the same projection function as the
 // transform gizmos (gizmo_model.h) maps local points to panel pixels, so an orthographic 2D camera and a perspective 3D camera share the
 // code. spline_tool.cpp draws and calls these; spline_tool_tests.cpp covers them. Screen coordinates are the viewport panel's pixels,
 // y down. Every edit takes the Json of `Spline.points` and returns the new one (the old one is never changed), so the tool writes it
