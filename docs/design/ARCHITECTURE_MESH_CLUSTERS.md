@@ -436,6 +436,6 @@ level the deltas of vertices it does not have. A skinned model with more than fo
 joints is not clustered either. The visibility buffer and the rays do not read skinned clusters, and collision geometry
 is the model's own (`meshError` refuses a skinned model).
 
-Only the depth prepass reuses a cluster's vertices, and only for some parts (above): the other passes draw 384 sequential indices a cluster,
-three runs of the vertex stage a triangle. The visibility
-buffer is measured and used on Metal only, and takes no alpha-masked part.
+Only the depth prepass reuses a cluster's vertices, and only for some parts (above): the other passes draw 384
+sequential indices a cluster, three runs of the vertex stage a triangle. The visibility buffer is measured and used on
+Metal only, and takes no alpha-masked part.
