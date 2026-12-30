@@ -252,7 +252,8 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     };
     keep(n.name.empty() ? desc.text : desc.name, n.saidName);
     keep(desc.tooltip, n.saidTooltip);
-    keep(desc.enabled ? Text() : desc.reason, n.saidReason);
+    static const Text kNoReason;
+    keep(desc.enabled ? kNoReason : desc.reason, n.saidReason);
     if (n.name.empty()) n.name = n.text;
     n.value = clean_value(desc.value, 0);
     n.valueOnRequest = desc.valueOnRequest;

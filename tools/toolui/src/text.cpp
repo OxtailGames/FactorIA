@@ -1,7 +1,7 @@
 #include "fa/toolui/text.h"
 
-#include <optional>
 #include <algorithm>
+#include <optional>
 
 #include "embedded_toolui_strings.h"
 #include "fa/core/strings.h"
