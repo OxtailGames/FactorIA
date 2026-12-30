@@ -27,9 +27,9 @@ struct GpuClusterDraw;
 inline constexpr std::uint32_t kClusterListCap = 1u << 18;
 // And of all the lists of one set of cuts together: what they take beyond it is shared out (share_lists).
 inline constexpr std::uint64_t kClusterListEntries = 4u << 20;
-// The triangles the compacted indices of one set of cuts hold at most (cluster_cull.glsl): with the 384 sequential indices
-// in front, three words a triangle, 24 MB. A part of a view that chooses more is drawn that frame without them, one
-// instance of 384 indices a cluster, so nothing is missing.
+// The triangles the compacted indices of one set of cuts hold at most (cluster_cull.glsl): with the 384 sequential
+// indices in front, three words a triangle: 24 MB of indices, in a 32 MB buffer (fit rounds up). A part of a view that
+// chooses more is drawn that frame without them, one instance of 384 indices a cluster, so nothing is missing.
 inline constexpr std::uint64_t kClusterIndexTriangles = (1u << 21) - 96;
 // Of a cluster: the triangles it has at most, and the indices of a draw without compaction (the shaders' 384).
 inline constexpr std::uint32_t kClusterTriangles = 128, kClusterSequential = kClusterTriangles * 3;

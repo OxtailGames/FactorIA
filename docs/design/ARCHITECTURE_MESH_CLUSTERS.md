@@ -158,9 +158,10 @@ cluster draws degenerate ones. For the depth prepass of a camera, the cull kerne
 vertex once, and `cluster_finish` writes a second draw for each part (10 words a part: the sequential arguments, then
 these). `fa_mc_fetch_at` tells them apart by the index: below 384 it is a corner of a sequential draw.
 
-- **Room.** The cuts of a job share 2,097,056 triangles (`kClusterIndexTriangles`, a 24 MB buffer). A part whose
-  triangles do not fit, whose list overflowed, or with more than 131,068 clusters (an index past 2^24 - 1, more than
-  every Vulkan device reads) gets the sequential arguments again in the second draw, in the same frame: nothing is missing.
+- **Room.** The cuts of a job share 2,097,056 triangles (`kClusterIndexTriangles`: 24 MB of indices in a buffer of at
+  most 32 MB, rounded up to a power of two as the others are). A part whose triangles do not fit, whose list
+  overflowed, or with more than 131,068 clusters (an index past 2^24 - 1, the most every Vulkan device is sure to
+  read) gets the sequential arguments again in the second draw, in the same frame: nothing is missing.
 - **Which parts.** Those whose prepass samples no texture: not an alpha-masked part, not one with a normal map and not
   one with `groundBlend`. The others draw their sequential arguments, because of the texture difference below.
 - **When.** The camera's lists (and occlusion's late ones) ask for indices when the last prepass of the job drew such a
