@@ -2898,6 +2898,36 @@ TEST_CASE("gpu scene: an animated caster redraws only its virtual shadow pages")
     check_same(kept, paged(g, w, true));
 }
 
+// The pages kept from one step to the next on the CPU path hold the pose of the picture, not the one before.
+TEST_CASE("gpu scene: on the CPU path an animated caster leaves no virtual shadow page a pose behind") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    World w;
+    const Characters c = build_characters(w, true);
+    if (!supported(g, w) || !g.renderer.supports("virtualShadows")) return;
+    update_animators(w, 0.05f);
+    paged(g, w, false);
+    float weight = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        CAPTURE(i);
+        Image kept;
+        for (int step = 0; step < 2; ++step) {  // two poses over the pages the first one drew
+            update_animators(w, 0.1f);
+            puff(w, c.morphed, weight += 0.1f);
+            kept = g.draw(w);  // the picture of the step itself: a later frame could make up for a late page
+            CHECK(g.renderer.stats().gpuInstances == 0);
+            CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+            CHECK(g.renderer.stats().shadowPagesDrawn < g.renderer.stats().shadowPagesResident);
+        }
+        w.bump_scene_generation();  // every page is drawn anew
+        // Not check_same: a kept page keeps the depth range it was drawn with, and an edge pixel of the filter may read
+        // one or two levels of 255 apart (the same pixel on the path of the records). A shadow a pose behind is far more.
+        CHECK(diff_images(kept, paged(g, w, false), 0.0f).maxError <= 2.5 / 255.0);
+    }
+}
+
 TEST_CASE("gpu scene: still characters write no palettes, and a growing image keeps the poses before") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
