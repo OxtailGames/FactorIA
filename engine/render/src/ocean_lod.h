@@ -27,6 +27,9 @@ inline constexpr float kOceanNodeSize = 8.0f;
 inline constexpr int kOceanMaxLevel = 12;              // the widest node is kOceanNodeSize * 4096 = 32 km
 inline constexpr float kOceanMaxDistance = 100000.0f;  // the ocean is not drawn farther than this from the camera
 inline constexpr int kOceanMaxNodes = 4096;            // a safety net: a selection never gets near it
+// Water.nearDetail: the most levels finer than level 0 (nodes of 4 m and 2 m). With `fine` of them the finest node is s0 =
+// kOceanNodeSize / 2^fine wide and every range below is the same rule with that s0, so the whole tree keeps its guarantees.
+inline constexpr int kOceanMaxFineLevels = 2;
 
 // The waves of the vertex stage fade out by the distance, each at its own wavelength L: fully there up to start * P * L metres from the camera,
 // gone from end * P * L (P = the cells of a patch side: a wave needs more than a few vertices to be drawn). The fragment stage fades the
@@ -41,16 +44,17 @@ inline constexpr float kOceanHazeStart = 0.15f;
 // morph pairs the vertices).
 int ocean_patch_cells(float detail);
 
-// Level l: nodes kOceanNodeSize * 2^l wide.
+// Level l: nodes kOceanNodeSize * 2^l wide; l is negative for the finer levels (kOceanMaxFineLevels).
 float ocean_node_size(int level);
 // The distance (3D, from the camera to the box of the node) under which a node of `level` splits into its four children, so a node of
-// `level` is drawn from ocean_range(level - 1) to ocean_range(level) (level 0 from the camera): 6 s - 3 s0 for the node size s. A fine
+// `level` is drawn from ocean_range(level - 1) to ocean_range(level) (the finest, -fine, from the camera): 6 s - 3 s0 for the node
+// size s and the finest node's s0. A fine
 // node next to a coarser one is then within the half of the range the coarse one has not started to morph in.
-float ocean_range(int level);
+float ocean_range(int level, int fine = 0);
 // The vertices of a node of `level` morph toward `level + 1` between ocean_morph_start(level) and ocean_range(level).
-float ocean_morph_start(int level);
+float ocean_morph_start(int level, int fine = 0);
 // 0..1 for a vertex of a node of `level` at `distance` from the camera.
-float ocean_morph(int level, float distance);
+float ocean_morph(int level, float distance, int fine = 0);
 
 struct OceanNode {
     int level = 0;
@@ -72,7 +76,7 @@ struct OceanSelection {
 // a node, and everything under it, whose box it rejects; the box is the node's footprint with the y range `margin` metres either side of
 // the level. The order is deterministic (depth first, row by row). A non-finite or huge camera selects nothing.
 void select_ocean_nodes(Vec3 camera, float level, float farDistance, float margin,
-                        const std::function<bool(Vec3, Vec3)>& visible, OceanSelection& out);
+                        const std::function<bool(Vec3, Vec3)>& visible, OceanSelection& out, int fine = 0);
 
 // What the vertex stage is given: the wave pack of the draw (pack_water_waves_anchored of ocean_gpu_set, 65 vec4) and its anchor, the clock,
 // the camera, the level and the patch cells.
@@ -83,6 +87,7 @@ struct OceanVertexParams {
     Vec3 camera;
     float level = 0.0f;
     int patchCells = 16;
+    int fineLevels = 0;  // the selection's `fine`
 };
 
 // fa_water_disp_fade(): the displacement (x, z horizontal, y height above the still level) of the waves of the pack at the REST point

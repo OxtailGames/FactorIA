@@ -1352,7 +1352,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "`kind` is capability (a fact of the GPU: floatTargets, r11g11b10, sampledDepth, computeShaders, "
          "float32Targets, singlePassStereo), engine "
          "(linearColor, hdrOutput, and the lighting rows of M73: clusteredLights, areaLights, lightCookies, "
-         "iesProfiles, "
+         "lightFunctions, iesProfiles, "
          "cascadedShadows, pointShadows, spotShadows, contactShadows, environmentMap, reflectionProbes, physicalSky, "
          "lightmaps, lightProbes, volumetricFog, decals, subsurface, realtimeGI, clearCoat, sheen, anisotropy, "
          "transmission, and the 2D rows of M74: 2dSoftShadows, 2dShadowCasters, 2dEmission, 2dLightLayers, "
@@ -1368,14 +1368,15 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "temporalAA is the effect row of the same name, and xr, the headsets of xr.info, planned until the engine "
          "draws "
          "into one) or effect "
-         "(one per PostProcess effect: ssao, ssr, fog, sunShafts, underwater, exposure, "
+         "(one per PostProcess effect: ssao, ssgi, ssr, fog, sunShafts, underwater, exposure, "
          "depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom, tonemap, colorGrading, "
          "vignette, sharpen, outline, pixelate, posterize, filmGrain, palette, colorFilter, temporalAA); "
          "`backends` says on which backends "
          "the feature can ever run. `status` is \"supported\", \"planned (<milestone>)\" for an engine feature or "
          "effect the "
          "renderer does not draw (the M73 lighting rows until their step lands; clusteredLights, areaLights, "
-         "lightCookies, iesProfiles, lightmaps, lightProbes, reflectionProbes, volumetricFog, subsurface and "
+         "lightCookies, lightFunctions, iesProfiles, lightmaps, lightProbes, reflectionProbes, volumetricFog, "
+         "subsurface and "
          "transmission are drawn), or one "
          "sentence that names the backend or the missing "
          "GPU capability. "
@@ -1495,7 +1496,8 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "{lightmaps, baked, probes, invalid, groups: [{id, kind: \"grid\" | \"points\", count, invalid, stale}], "
          "unbaked: [ids]}; `invalid` "
          "probes sit inside geometry and are "
-         "skipped. With `entity` (a MeshRenderer): also {entity: {id, name, source: \"probes\" | \"lightmap\" | "
+         "skipped. ProbeVolume components add `volumes` and `unbakedVolumes`. With "
+         "`entity` (a MeshRenderer): also {entity: {id, name, source: \"probes\" | \"lightmap\" | "
          "\"sky\" | \"none\", position, "
          "coverage (0..1: how much of the light comes from the probes, the rest from the sky), probesUsed, sh (nine "
          "[r, g, b] coefficients), "
@@ -1503,16 +1505,26 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "`sky` means no probe reaches "
          "it. Floats are rounded to 3 digits. Needs graphics. Example: render.light_probes "
          "{\"entity\":\"Player\"}" FA_COMMAND_DETAILS
+         "`volumes` is [{id, bricks, probes, invalid, moved, levels: [{spacing, bricks}], hours, bytes (in the "
+         ".probes file), enabled (its component is there and on), stale}] and `unbakedVolumes` lists ids; `baked` is "
+         "true for volumes too, and `probes` counts those of the groups only. "
          "A group is `stale` when its LightProbeGroup was edited (moved, resized, other spacing or points) since the "
          "bake; `unbaked` lists the scene's groups the baked file does not hold (added or edited since): bake again "
-         "for both. Both are left out when the scene has no baked probes. "
+         "for both. Both are left out when the scene has no baked probes. A volume is `stale` when its fields or the "
+         "static geometry of the scene changed since the bake (lights and sky are not compared). "
+         "`realtimeVolumes` lists the volumes captured while the game runs, `pool` ({blocks, used, wanted, bytes}) "
+         "is what the volumes hold on the GPU, and `advice` ([{entity, message, hint}]) says what the lights, volumes "
+         "and RealtimeGI of the scene are set up to do and cannot (project.validate warns the same). With a "
+         "ProbeVolume it draws a frame first when none is current, and `captures` ({settled, blocks, waiting, "
+         "unsettled, done}) says how far the realtime ones are: a test steps and reads it until `settled` before "
+         "it compares a picture. "
          "Errors: `invalid_argument` for an `entity` that is not a string; `not_found` for an entity that does not "
          "exist; `unavailable` "
          "without graphics (graphics=false). The same is Renderer::light_probes_report in C++.",
          parse_schema(R"({"type":"object","properties":{
                "entity":{"type":"string","description":"The MeshRenderer entity (id or name) whose received light to report. Default: only the scene's probes."}}})"),
          true, "game"},
-        [&I](const Json& a) {
+        [&engine, &I](const Json& a) {
             check_args_known(a, {"entity"}, "render.light_probes");
             const bool one = a.is_object() && a.contains("entity") && !a["entity"].is_null();
             if (one && !a["entity"].is_string())
@@ -1526,6 +1538,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                 throw CommandError("unavailable",
                                    "No renderer: the engine runs with graphics=false, so no probe is read.",
                                    "Run with graphics (headless needs Mesa/EGL on Linux), not graphics=false.");
+            if (I.world.count<ProbeVolumeComponent>() > 0) engine.render_now();
             return I.renderer->light_probes_report(I.world, e);
         });
 
@@ -2237,7 +2250,8 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
     I.commands.add(
         {"render.debug_view",
          "Show the depth or the normals of the depth and normal prepass, the ambient occlusion, the cascades of the "
-         "sun's shadow, the occlusion culling, the overdraw, the shading cost or the texel density, instead of the "
+         "sun's shadow, the pages of the virtual shadow maps, the occlusion culling, the overdraw, the shading cost, "
+         "the texel density or the pages of virtual textures, instead of the "
          "game "
          "picture, or report which view is on.",
          "A way to look at the data the depth-based post effects (ssao, depth of field, fog...) read: `depth` paints "
@@ -2246,15 +2260,29 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "colours (a surface that faces the camera is blue), black where no opaque mesh was drawn; `ao` paints the "
          "ambient occlusion alone as a grey (white = open or no mesh, dark = occluded) over the camera's rectangle, "
          "with the camera's own "
-         "PostProcess ssao settings or, when it has none, the defaults; `cascades` tints every mesh by the cascade of "
-         "the directional light's shadow it falls in (red, green, blue, yellow for the first to the fourth, grey past "
-         "the last or with no shadow); `none` shows the game "
+         "PostProcess ssao settings or, when it has none, the defaults; "
+         "`none` shows the "
+         "game "
          "again. It is a look at the data for a person or an AI checking a scene, not an effect: it is not saved and a "
          "game does not set it. Without `view` it only reports the current one. Result: {view, previous}, plus "
          "`counts` "
          "while overdraw, cost or uvDensity is on. The view "
          "shows from the next frame (game.step, then game.screenshot). Example: render.debug_view "
-         "{\"view\":\"depth\"}" FA_COMMAND_DETAILS "`motionVectors` paints the per-pixel motion image the prepass "
+         "{\"view\":\"depth\"}" FA_COMMAND_DETAILS
+         "`cascades` tints every mesh by the cascade of the directional light's shadow it falls in (red, green, blue, "
+         "yellow for the first to the fourth, grey past the last or with no shadow); `shadowPages` "
+         "(SceneSettings.shadowMethod \"virtual\") tints every mesh by the level of the page its shadow is read "
+         "from (the sun's or a lamp's), brighter where this picture drew the page. "
+         "`virtualPages` colours the base colour of every mesh that reads a virtual texture by the mip level it reads, "
+         "with black lines between pages (docs/assets/ASSETS_VIRTUAL_TEXTURES.md); a page still coarse shows the "
+         "colour "
+         "of its coarser level. It does the same for the pages of a ground texture (Terrain.groundTexture, "
+         "docs/rendering/RENDERING_GROUND.md). "
+         "`softwareFields`, `softwareClipmap` and `softwareCache` (docs/SOFTWARE_RAYS.md) replace the opaque picture "
+         "with what a ray from the camera finds in the world of the software rays: the normal where it hits, the "
+         "clipmap level it hits, or the lit point there (magenta: none); choosing one builds that world even with "
+         "SceneSettings.softwareRays off. "
+         "`motionVectors` paints the per-pixel motion image the prepass "
          "writes for temporal antialiasing (the direction "
          "of the motion as a hue, its length as the brightness, black = still, grey = no object wrote a vector: the "
          "sky, blended or additive particles and sprites, a skinned mesh of more than 512 joints); it turns that image "
@@ -2265,6 +2293,16 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "black where no opaque "
          "mesh was drawn (a mesh with a custom or layered material shows its mesh renderer's own colour, roughness "
          "and metallic); they turn the images on while they are shown. "
+         "`probeVolumes` (M126.2b; docs/rendering/RENDERING_PROBE_VOLUMES.md) paints the meshes by the ProbeVolume "
+         "brick each pixel reads: its level as green, yellow, orange or red (finest first), the probe cells as a "
+         "checker, toward magenta where probes are not in use, dark where no volume answers. "
+         "`clusters` and `clusterLevels` (M129.3a; docs/assets/ASSETS_MESH_CLUSTERS.md) keep the game picture and "
+         "paint "
+         "every mesh drawn as clusters (render.meshClusters) flat, each cluster or each level of detail in a colour of "
+         "its own; a mesh drawn whole looks as always. `clusterTiles` paints what the visibility buffer resolved "
+         "(render.clusterVisibility) a colour per material, with the edges of its 8 x 8 tiles; anything else looks as "
+         "always. `clusterStreaming` paints the meshes drawn as clusters red where the view would draw finer "
+         "clusters than the pages on the GPU hold (render.meshClusterBudget) and green elsewhere. "
          "`occlusion` keeps the game picture and draws the Occluder boxes green and "
          "the boxes of the meshes the occlusion culling left out red, with a line of counts (docs/BIG_WORLDS_LOD.md, "
          "\"Occlusion\"; render.occlusion saves its depth buffer). "
@@ -2291,12 +2329,15 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "at start. `depth`, `normals` and `ao` change the picture only on a frame "
          "that draws the prepass (a post effect that reads the depth is on, see docs/RENDERING.md, \"Depth and "
          "normals\"; `cascades` needs only a directional light with castShadows). Errors: `invalid_arguments` for a "
-         "`view` that is not none, depth, normals, ao, cascades, occlusion, motionVectors, albedo, material, "
-         "overdraw, cost or uvDensity (with a "
+         "`view` that is not none, depth, normals, ao, cascades, shadowPages, occlusion, motionVectors, albedo, "
+         "material, "
+         "overdraw, cost, uvDensity, probeVolumes, virtualPages, softwareFields, softwareClipmap, softwareCache, "
+         "clusters, clusterLevels, clusterTiles or clusterStreaming "
+         "(with a "
          "did-you-mean); "
          "`unavailable` without graphics (graphics=false). The same is Renderer::set_debug_view in C++.",
          debug_view_schema(R"({"type":"object","properties":{
-               "view":{"type":"string","description":"none (the game picture), depth, normals, ao (the ambient occlusion), cascades (the meshes tinted by the cascade of the sun's shadow they fall in), occlusion (wire boxes: Occluders green, meshes the occlusion culling hid red), motionVectors (the per-pixel motion of the opaque meshes: the direction as a hue, the length as brightness, grey where no mesh wrote a vector), albedo (the thin G-buffer's albedo), material (its roughness as red and metalness as green), overdraw (fragments per pixel as a heat map), cost (shading work per pixel: 1 + lights + the material's extra passes per fragment) or uvDensity (texels per pixel: blue too few, green 1, red too many). Omitted: report the current view."}}})"),
+               "view":{"type":"string","description":"none (the game picture), depth, normals, ao (the ambient occlusion), cascades (the meshes tinted by the cascade of the sun's shadow they fall in), shadowPages (tinted by the level of the virtual shadow maps' page they read, bright where just drawn), occlusion (wire boxes: Occluders green, meshes the occlusion culling hid red), motionVectors (the per-pixel motion of the opaque meshes: the direction as a hue, the length as brightness, grey where no mesh wrote a vector), albedo (the thin G-buffer's albedo), material (its roughness as red and metalness as green), overdraw (fragments per pixel as a heat map), cost (shading work per pixel: 1 + lights + the material's extra passes per fragment), uvDensity (texels per pixel: blue too few, green 1, red too many), probeVolumes (the ProbeVolume brick each pixel reads: green, yellow, orange, red by level, magenta where probes are not in use, dark where none), virtualPages (virtual and ground textures coloured by the level they read, lines between pages), softwareFields, softwareClipmap or softwareCache (the software rays' world), clusters or clusterLevels (the meshes drawn as clusters, a colour per cluster or per level of detail), clusterTiles (the materials the visibility buffer resolved and their 8 x 8 tiles), clusterStreaming (red where finer cluster pages are wanted than the GPU holds, green elsewhere). Omitted: report the current view."}}})"),
          false, "game"},
         [&I](const Json& a) {
             check_args_known(a, {"view"}, "render.debug_view");

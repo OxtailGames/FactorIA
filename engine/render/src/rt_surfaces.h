@@ -88,6 +88,11 @@ public:
     // The last record() could not give every part its geometry (the budget, or no buffer): some hits are flat and some
     // cutouts cannot be alpha tested.
     bool over_budget() const { return overBudget_; }
+    // record() for `sources` alone, which follow `front` records of the last record(): those stay as they are, and the
+    // BLASes they name (`kept`, sorted) keep their geometry. False when that cannot be done without moving what stays (a
+    // buffer that has to be made again, no room left, over the budget): the whole list is for record() then.
+    bool record_behind(gpu::CommandList& list, std::uint32_t front, std::span<const std::uint32_t> kept,
+                       std::span<const Source> sources);
     // Adds the geometry (t6 / binding 10 / buffer(12)) and record (t7 / binding 11 / buffer(13)) views in the given view
     // slots, the texture table and, on D3D12 and Vulkan, the four samplers (s0 to s3 / bindings 12 to 15) in sampler
     // slots 0 to 3.
@@ -122,6 +127,9 @@ private:
     static bool keys_of(const Source& s, Use& out);
     std::uint64_t words_needed(std::span<const Source> sources) const;
     bool acquire(const Source& s, std::vector<Copy>& copies);
+    void copy_geometry(gpu::CommandList& list, const std::vector<Copy>& copies);
+    // The offsets of each source's record, its deformed positions, and the records written from `front` on.
+    void write_records(gpu::CommandList& list, std::span<const Source> sources, std::uint32_t front);
     std::uint64_t take(const Key& key, gpu::Buffer source, std::vector<Copy>& copies);
     void give_back(const Key& key);
     void drop_regions();
@@ -138,7 +146,7 @@ private:
     RtWordAllocator words_;
     std::map<Key, Shared> shared_;
     std::unordered_map<std::uint32_t, Use> uses_;  // by BLAS id; only looked up
-    gpu::Buffer records_{};
+    gpu::Buffer records_{}, staging_{};
     std::uint32_t recordsCapacity_ = 0;
     std::vector<gpu::View> views_;
     gpu::View geometryView_{}, recordsView_{};  // destroyed with their buffer

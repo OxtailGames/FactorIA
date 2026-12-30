@@ -23,6 +23,8 @@ namespace {
 //   knob                  Low     Medium  High    Ultra
 //   temporalAA            off     on      on      on
 //   ssao                  off     medium  high    ultra
+//   ssgi                  off     low     high    ultra
+//   gather                off     low     medium  high
 //   ssr (steps)           off     off     48      128
 //   sunShafts             off     off     on      on
 //   depthOfField (bokeh)  off     smooth  bokeh   bokeh
@@ -30,6 +32,7 @@ namespace {
 //   shadowCascades        1       2       3       4
 //   shadowAtlasSize       1024    2048    4096    8192
 //   shadowTileSize        512     1024    2048    4096
+//   shadowPageBudget      324     576     900     3600
 //   softShadows           off     off     on      on
 //   localShadows          off     on      on      on
 //   contactShadows        off     off     on      on
@@ -51,7 +54,9 @@ namespace {
 //   animatedImpostorDist  60      100     180     no limit
 //   maxCrowdAgents        500     2000    10000   100000 (no limit)
 //   bakedAnimationTexels  256 Ki  1 Mi    2 Mi    4 Mi (no limit)
+//   textureBudgetMB       192     384     768     65536 (no limit)
 //   realtimeGiProbes      2       4       8       32
+//   probeVolumeBlocks     2048    4096    8192    8192
 //   rtShadows             off     off     hard    soft (no limit)
 //   rt localShadows many  no      no      no      yes (only where rtShadows allows soft)
 //   rtAo                  off     off     on      on
@@ -68,6 +73,9 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.temporalAA = false;
             q.ssao = false;
             q.ssaoQuality = SsaoQuality::Low;
+            q.ssgi = false;
+            q.ssgiQuality = SsgiQuality::Low;
+            q.gather = GatherQuality::Off;
             q.ssr = false;
             q.ssrSteps = 8;
             q.sunShafts = false;
@@ -77,6 +85,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.motionBlurSamples = 4;
             q.shadowCascades = 1;
             q.shadowAtlasSize = 1024;
+            q.shadowPageBudget = 324;
             q.shadowTileSize = 512;
             q.softShadows = false;
             q.localShadows = false;
@@ -96,6 +105,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.gi2dResolutionScale = 0.25f;
             q.lightScale = 0.5f;
             q.realtimeGiProbesPerFrame = 2;
+            q.probeVolumeBlocks = 2048;
             q.maxActiveMorphTargets = 4;
             q.maxSkinInfluences = 4;
             q.animationFullRateDistance = 12.0f;
@@ -103,6 +113,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.animatedImpostorDistance = 60.0f;
             q.maxCrowdAgents = 500;
             q.bakedAnimationTexels = 262144;
+            q.textureBudgetMB = 192;
             q.rtShadows = RtShadows::Off;
             q.rtAo = false;
             q.rtReflections = false;
@@ -115,6 +126,9 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.temporalAA = true;
             q.ssao = true;
             q.ssaoQuality = SsaoQuality::Medium;
+            q.ssgi = true;
+            q.ssgiQuality = SsgiQuality::Low;
+            q.gather = GatherQuality::Low;
             q.ssr = false;
             q.ssrSteps = 16;
             q.sunShafts = false;
@@ -124,6 +138,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.motionBlurSamples = 8;
             q.shadowCascades = 2;
             q.shadowAtlasSize = 2048;
+            q.shadowPageBudget = 576;
             q.shadowTileSize = 1024;
             q.softShadows = false;
             q.localShadows = true;
@@ -143,12 +158,14 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.gi2dResolutionScale = 0.25f;
             q.lightScale = 0.75f;
             q.realtimeGiProbesPerFrame = 4;
+            q.probeVolumeBlocks = 4096;
             q.maxActiveMorphTargets = 8;
             q.animationFullRateDistance = 25.0f;
             q.animationBakedDistance = 60.0f;
             q.animatedImpostorDistance = 100.0f;
             q.maxCrowdAgents = 2000;
             q.bakedAnimationTexels = 1048576;
+            q.textureBudgetMB = 384;
             q.rtShadows = RtShadows::Off;
             q.rtAo = false;
             q.rtReflections = false;
@@ -161,6 +178,9 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.temporalAA = true;
             q.ssao = true;
             q.ssaoQuality = SsaoQuality::High;
+            q.ssgi = true;
+            q.ssgiQuality = SsgiQuality::High;
+            q.gather = GatherQuality::Medium;
             q.ssr = true;
             q.ssrSteps = 48;
             q.sunShafts = true;
@@ -170,6 +190,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.motionBlurSamples = 16;
             q.shadowCascades = 3;
             q.shadowAtlasSize = 4096;
+            q.shadowPageBudget = 900;
             q.shadowTileSize = 2048;
             q.softShadows = true;
             q.localShadows = true;
@@ -195,6 +216,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.animatedImpostorDistance = 180.0f;
             q.maxCrowdAgents = 10000;
             q.bakedAnimationTexels = 2097152;
+            q.textureBudgetMB = 768;
             // Hard sun shadows (one ray per pixel and no denoiser) and the ambient occlusion (a few denoised rays): the cheapest rays that
             // replace what the raster approximates worst. Reflections (up to raysPerPixel rays per glossy pixel, eight history images),
             // glass (a ray per pixel through up to six interfaces) and global illumination are Ultra's.
@@ -221,6 +243,24 @@ const char* ssao_name(SsaoQuality q) {
         case SsaoQuality::Ultra: return "ultra";
     }
     return "medium";
+}
+const char* ssgi_name(SsgiQuality q) {
+    switch (q) {
+        case SsgiQuality::Low: return "low";
+        case SsgiQuality::Medium: return "medium";
+        case SsgiQuality::High: return "high";
+        case SsgiQuality::Ultra: return "ultra";
+    }
+    return "medium";
+}
+const char* gather_name(GatherQuality q) {
+    switch (q) {
+        case GatherQuality::Off: return "off";
+        case GatherQuality::Low: return "low";
+        case GatherQuality::Medium: return "medium";
+        case GatherQuality::High: return "high";
+    }
+    return "high";
 }
 const char* volumetric_name(VolumetricQuality q) {
     switch (q) {
@@ -273,6 +313,9 @@ const std::vector<Knob>& knobs() {
         FA_KNOB_BOOL(temporalAA),
         FA_KNOB_BOOL(ssao),
         FA_KNOB_ENUM(ssaoQuality, ssao_name),
+        FA_KNOB_BOOL(ssgi),
+        FA_KNOB_ENUM(ssgiQuality, ssgi_name),
+        FA_KNOB_ENUM(gather, gather_name),
         FA_KNOB_BOOL(ssr),
         FA_KNOB_INT(ssrSteps),
         FA_KNOB_BOOL(sunShafts),
@@ -283,6 +326,7 @@ const std::vector<Knob>& knobs() {
         FA_KNOB_INT(shadowCascades),
         FA_KNOB_INT(shadowAtlasSize),
         FA_KNOB_INT(shadowTileSize),
+        FA_KNOB_INT(shadowPageBudget),
         FA_KNOB_BOOL(softShadows),
         FA_KNOB_BOOL(localShadows),
         FA_KNOB_BOOL(contactShadows),
@@ -302,6 +346,7 @@ const std::vector<Knob>& knobs() {
         FA_KNOB_NUM(gi2dResolutionScale),
         FA_KNOB_NUM(lightScale),
         FA_KNOB_INT(realtimeGiProbesPerFrame),
+        FA_KNOB_INT(probeVolumeBlocks),
         FA_KNOB_INT(maxActiveMorphTargets),
         FA_KNOB_INT(maxSkinInfluences),
         FA_KNOB_NUM(animationFullRateDistance),
@@ -309,6 +354,7 @@ const std::vector<Knob>& knobs() {
         FA_KNOB_NUM(animatedImpostorDistance),
         FA_KNOB_INT(maxCrowdAgents),
         FA_KNOB_INT(bakedAnimationTexels),
+        FA_KNOB_INT(textureBudgetMB),
         FA_KNOB_ENUM(rtShadows, rt_shadows_name),
         FA_KNOB_BOOL(rtAo),
         FA_KNOB_BOOL(rtReflections),

@@ -383,6 +383,60 @@ TEST_CASE("render.frame_graph: an engine without a renderer says so") {
     CHECK(r.error.dump().find("renderer") != std::string::npos);
 }
 
+TEST_CASE("render.light_probes: a test by commands reads it until a realtime ProbeVolume is settled") {
+    TempProject p("light-probes-settled");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(headless_cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    World& w = e.world();
+    // The captures need what a RealtimeGI grid needs: without a renderer, or on a GPU that cannot blend into RGBA16F,
+    // nothing is captured and there is nothing to wait for.
+    const Entity room = w.create("room");
+    w.add<RealtimeGI>(room).size = {2, 0, 2};
+    e.step(1);
+    auto grid = c.call("render.gi_grid", Json::object());
+    if (!grid.ok) {
+        CHECK(grid.error.dump().find("renderer") != std::string::npos);
+        return;
+    }
+    REQUIRE(grid.result["grids"].size() == 1);
+    if (grid.result["grids"][0]["state"] == "unsupported") {
+        MESSAGE("render.light_probes: this GPU cannot capture probes: ", grid.result["grids"][0]["message"].dump());
+        return;
+    }
+    w.destroy(room);
+    const Entity floor = w.create("floor");
+    w.add<MeshRenderer>(floor).mesh = "plane";
+    const Entity volume = w.create("probes");
+    auto& v = w.add<ProbeVolumeComponent>(volume);
+    v.mode = ProbeVolumeMode::Realtime;
+    v.fitScene = false;
+    v.size = {2, 2, 2};
+    v.minSpacing = 1.0f;
+    v.probesPerFrame = 32;
+    v.hysteresis = 0.0f;
+    Json report;
+    bool settled = false;
+    for (int i = 0; i < 1000 && !settled; ++i) {
+        e.step(1);
+        auto r = c.call("render.light_probes", Json::object());
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        report = r.result;
+        settled = report.contains("captures") && report["captures"].value("settled", false);
+    }
+    CAPTURE(report.dump());
+    REQUIRE(settled);
+    CHECK(report["realtimeVolumes"].size() == 1);
+    CHECK(report["captures"]["blocks"].get<int>() > 0);
+    CHECK(report["captures"]["done"].get<int>() > 0);
+    CHECK(report["captures"]["unsettled"] == 0);
+    e.step(3);
+    auto still = c.call("render.light_probes", Json::object());
+    REQUIRE_MESSAGE(still.ok, still.error.dump());
+    CHECK(still.result["captures"]["done"] == report["captures"]["done"]);
+}
+
 TEST_CASE("render.gi_grid: empty without a RealtimeGI, lists a grid with its probes and says no renderer") {
     TempProject p("gi-grid-command");
     Engine e;
@@ -643,9 +697,12 @@ TEST_CASE("render.debug_view: the schema's enum turns a wrong view into an error
     REQUIRE_MESSAGE(e.init(cfg, nullptr, &err), err);
     const CommandInfo* info = e.commands().info("render.debug_view");
     REQUIRE(info != nullptr);
-    CHECK(info->inputSchema.dump().find("\"enum\":[\"none\",\"depth\",\"normals\",\"ao\",\"cascades\",\"occlusion\","
-                                        "\"motionVectors\",\"albedo\",\"material\",\"overdraw\",\"cost\","
-                                        "\"uvDensity\"]") != std::string::npos);
+    CHECK(info->inputSchema.dump().find(
+              "\"enum\":[\"none\",\"depth\",\"normals\",\"ao\",\"cascades\",\"shadowPages\",\"occlusion\","
+              "\"motionVectors\",\"albedo\",\"material\",\"overdraw\",\"cost\","
+              "\"uvDensity\",\"probeVolumes\",\"virtualPages\",\"softwareFields\",\"softwareClipmap\","
+              "\"softwareCache\",\"clusters\",\"clusterLevels\",\"clusterTiles\",\"clusterStreaming\"]") !=
+          std::string::npos);
     auto r = e.commands().call("render.debug_view", Json::parse(R"({"view":"normal"})"));
     REQUIRE_FALSE(r.ok);
     CHECK(r.error["code"] == "invalid_arguments");  // the schema's own error, not a check of the handler

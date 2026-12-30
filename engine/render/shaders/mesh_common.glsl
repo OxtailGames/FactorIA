@@ -52,6 +52,7 @@
 @include shadow_common.glsl
 @include light_loop.glsl
 @include brdf_layers.glsl
+@include pv_read.glsl
 
 // The snippet contract (docs/SHADERS.md).
 @block fa_types
@@ -277,6 +278,109 @@ float fa_wind_sway(vec3 origin, float freq, float t) {
 }
 @end
 
+// What the sway reads of the vertex and of the instance, apart so that the fetch of a cluster's vertex (mesh_cluster_data.glsl)
+// can fill them before the sway is declared.
+@block fa_wind_globals
+vec2 fa_wind_ch = vec2(0.0);
+float fa_wind_inst_a = -1.0, fa_wind_inst_b = -1.0;  // the instance's packed values (fa_inst_begin reads them from its matrix)
+@end
+
+// The sway itself, apart from the vertex stages' block: the visibility buffer of the mesh clusters (mesh_visbuf.glsl) moves the
+// vertices it rasterizes and the corners it rebuilds with it, under its own uniforms. It needs fa_wind_noise before it and reads
+// fa_time, fa_wind_a and fa_wind_b.
+@block fa_wind_sway
+// The wind of the plants (M111.2b), three levels the engine's own vertex stages apply (FA_WIND_VERTEX: `vs`, the shadow and the prepass variants
+// of mesh_wind.glsl, the alphaMode "clip" programs of mesh_clip_wind.glsl and the cluster programs; a material's programs do not). The vertex channel (the part's COLOR_1, which the `tree` op fills:
+// r = the trunk weight, g = the branch weight, b = the leaf weight, a = the phase of the branch) comes in the uv1 slot, packed by the renderer
+// into two floats (r + 256 g, b + 256 a: exact integers); the instance's values (windStrength, windFrequency, windStiffness, sceneWind,
+// branchWind, leafWind) come packed in the 4th row of its matrix (render_internal.h, pack_instance_wind). The gust noise is the twin of
+// wind_gust_noise of engine/scene/src/wind.cpp, with the same integer hash.
+float fa_wind_take(inout float v, float range) {
+    float lo = mod(v, range);
+    v = floor(v / range);
+    return lo;
+}
+// The world-space displacement of the vertex at `position` of an instance drawn with `model`, at the time fa_time.x (the previous frame's in the
+// prepass's second run): the sway of the whole plant (the trunk weight times what foliage_sway and foliage_wind_sway of the CPU give), the
+// swing of the branches and the flutter of the leaves (level 2 of fa_wind_a.w). Zero for a draw with level 0 or an instance without the values.
+vec3 fa_wind_offset(mat4 model, vec3 position) {
+    if (fa_wind_a.w < 0.5) return vec3(0.0);
+    float pa = fa_wind_inst_a, pb = fa_wind_inst_b;
+    if (pa < 0.0 || pb < 0.0) return vec3(0.0);
+    // The steps of pack_instance_wind (render_internal.h): decimal, so 0.35 swings per second and a stiffness of 0.5 are what they were set to.
+    float strength = fa_wind_take(pa, 1024.0) / 100.0;
+    float freq = pa / 100.0;
+    float scene = fa_wind_take(pb, 128.0) / 20.0;
+    float branch = fa_wind_take(pb, 64.0) / 10.0;
+    float leaf = fa_wind_take(pb, 64.0) / 10.0;
+    float stiff = pb / 20.0;
+    float cx = fa_wind_ch.x, cy = fa_wind_ch.y;
+    float wr = fa_wind_take(cx, 256.0) / 255.0;
+    float wg = cx / 255.0;
+    float wb = fa_wind_take(cy, 256.0) / 255.0;
+    float wa = cy / 255.0;
+    vec3 origin = model[3].xyz;
+    float t = fa_time.x;
+    float s = fa_wind_sway(origin, freq, t);  // -1..1, as foliage_sway
+    float amp = strength;  // metres: what the plant moves by in all, which the branches and the leaves follow
+    vec2 move = strength * s * vec2(0.894, 0.447);
+    vec3 wind = fa_wind_a.xyz;
+    if (scene > 0.0 && dot(wind, wind) > 0.0) {
+        float k = fa_wind_gust_k(origin, wind, t);
+        vec2 sw = wind.xz * (k * scene);
+        float sp = length(sw);
+        if (sp > 0.0) {  // foliage_wind_sway: the lean along the wind and its flutter
+            float lean = min(sp * 0.04, 3.0);
+            move += sw / sp * (lean * (1.0 + s / 3.0));
+            amp += lean;
+        }
+    }
+    vec2 d = move * wr;
+    vec3 flutter = vec3(0.0);
+    if (fa_wind_a.w > 1.5 && amp > 0.0) {
+        vec2 dir = dot(move, move) > 0.0 ? normalize(move) : vec2(0.894, 0.447);
+        float bw = 6.2831853 * freq * 3.1 * t + 6.2831853 * wa;
+        d += (dir * sin(bw) + vec2(-dir.y, dir.x) * (0.5 * sin(1.37 * bw + 1.7))) * (amp * 0.35 * branch * wg);
+        float lw = 6.2831853 * freq * 7.3 * t + 6.2831853 * wa + dot(position, vec3(7.1, 11.3, 5.7));
+        flutter = vec3(sin(lw), 0.5 * sin(1.31 * lw + 0.7), cos(0.93 * lw + 1.9)) * ((0.02 + 0.1 * amp) * leaf * wb);
+    }
+    return (vec3(d.x, 0.0, d.y) + flutter) * (1.0 - stiff);
+}
+@end
+
+// The tint and the vertex data on their own, so that the pass that rebuilds a surface from the visibility image (mesh_visbuf.glsl)
+// computes them as the vertex stages do.
+@block fa_tint
+vec3 fa_decode_tint(float enc) {
+    if (enc < 0.5) return vec3(1.0);
+    int c = 16777215 - clamp(int(enc), 0, 16777215);
+    return vec3(float((c >> 16) & 255), float((c >> 8) & 255), float(c & 255)) / 255.0;
+}
+@end
+
+@block fa_vertex_data
+// World space from the model matrix: the VertexData vertex() receives.
+VertexData fa_vertex_data(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 texcoord0, vec4 color) {
+    VertexData v;
+    v.world_pos = (model * vec4(position, 1.0)).xyz;
+#if defined(FA_WIND_VERTEX) && (defined(FA_LM_BUILTIN) || defined(FA_MC_WIND))
+    v.world_pos += fa_wind_offset(model, position);
+#endif
+    // Normal matrix = cofactor matrix of the upper 3x3 (inverse transpose up to a positive scale), so one
+    // 64-byte matrix per instance is enough. s flips the handedness of mirrored instances.
+    vec3 c0 = model[0].xyz;
+    vec3 c1 = model[1].xyz;
+    vec3 c2 = model[2].xyz;
+    float s = dot(c0, cross(c1, c2)) < 0.0 ? -1.0 : 1.0;
+    v.world_normal = (cross(c1, c2) * normal.x + cross(c2, c0) * normal.y + cross(c0, c1) * normal.z) * s;
+    v.world_tangent = vec4(c0 * tangent.x + c1 * tangent.y + c2 * tangent.z, tangent.w * s);
+    v.uv = texcoord0 * fa_uv_scale.xy;
+    v.color = vec4(color.rgb * fa_inst_tint, color.a);
+    v.object_pos = position;
+    return v;
+}
+@end
+
 @block fa_vs_common
 layout(binding=0) uniform fa_mesh_vs_params {
     mat4 fa_view_proj;
@@ -354,11 +458,7 @@ layout(binding=6) uniform fa_inst_base {
 // The tint of the instance being drawn (fa_inst_begin() sets it; white until then and for a draw from buffers), multiplied into the vertex
 // colour of fa_vertex_data, so vertex() sees it in v.color and the standard surface (fa_base_color * i.vertex_color) applies it.
 vec3 fa_inst_tint = vec3(1.0);
-vec3 fa_decode_tint(float enc) {
-    if (enc < 0.5) return vec3(1.0);
-    int c = 16777215 - clamp(int(enc), 0, 16777215);
-    return vec3(float((c >> 16) & 255), float((c >> 8) & 255), float(c & 255)) / 255.0;
-}
+@include_block fa_tint
 @include_block fa_inst_flags
 @include_block fa_types
 #ifdef FA_PREPASS_VS
@@ -373,91 +473,15 @@ vec4 fa_vtime = vec4(0.0);
 #endif
 @include_block fa_user
 
-#if defined(FA_LM_BUILTIN) && defined(FA_WIND_VERTEX)
+#if defined(FA_WIND_VERTEX) && (defined(FA_LM_BUILTIN) || defined(FA_MC_WIND))
 #ifndef FA_WIND_NOISE
 @include_block fa_wind_noise
 #endif
-// The wind of the plants (M111.2b), three levels the engine's own vertex stages apply (FA_WIND_VERTEX: `vs`, the shadow and the prepass variants
-// of mesh_wind.glsl; a material's programs and the clip programs do not). The vertex channel (the part's COLOR_1, which the `tree` op fills:
-// r = the trunk weight, g = the branch weight, b = the leaf weight, a = the phase of the branch) comes in the uv1 slot, packed by the renderer
-// into two floats (r + 256 g, b + 256 a: exact integers); the instance's values (windStrength, windFrequency, windStiffness, sceneWind,
-// branchWind, leafWind) come packed in the 4th row of its matrix (render_internal.h, pack_instance_wind). The gust noise is the twin of
-// wind_gust_noise of engine/scene/src/wind.cpp, with the same integer hash.
-vec2 fa_wind_ch = vec2(0.0);
-float fa_wind_inst_a = -1.0, fa_wind_inst_b = -1.0;  // the instance's packed values (fa_inst_begin reads them from its matrix)
-float fa_wind_take(inout float v, float range) {
-    float lo = mod(v, range);
-    v = floor(v / range);
-    return lo;
-}
-// The world-space displacement of the vertex at `position` of an instance drawn with `model`, at the time fa_time.x (the previous frame's in the
-// prepass's second run): the sway of the whole plant (the trunk weight times what foliage_sway and foliage_wind_sway of the CPU give), the
-// swing of the branches and the flutter of the leaves (level 2 of fa_wind_a.w). Zero for a draw with level 0 or an instance without the values.
-vec3 fa_wind_offset(mat4 model, vec3 position) {
-    if (fa_wind_a.w < 0.5) return vec3(0.0);
-    float pa = fa_wind_inst_a, pb = fa_wind_inst_b;
-    if (pa < 0.0 || pb < 0.0) return vec3(0.0);
-    // The steps of pack_instance_wind (render_internal.h): decimal, so 0.35 swings per second and a stiffness of 0.5 are what they were set to.
-    float strength = fa_wind_take(pa, 1024.0) / 100.0;
-    float freq = pa / 100.0;
-    float scene = fa_wind_take(pb, 128.0) / 20.0;
-    float branch = fa_wind_take(pb, 64.0) / 10.0;
-    float leaf = fa_wind_take(pb, 64.0) / 10.0;
-    float stiff = pb / 20.0;
-    float cx = fa_wind_ch.x, cy = fa_wind_ch.y;
-    float wr = fa_wind_take(cx, 256.0) / 255.0;
-    float wg = cx / 255.0;
-    float wb = fa_wind_take(cy, 256.0) / 255.0;
-    float wa = cy / 255.0;
-    vec3 origin = model[3].xyz;
-    float t = fa_time.x;
-    float s = fa_wind_sway(origin, freq, t);  // -1..1, as foliage_sway
-    float amp = strength;  // metres: what the plant moves by in all, which the branches and the leaves follow
-    vec2 move = strength * s * vec2(0.894, 0.447);
-    vec3 wind = fa_wind_a.xyz;
-    if (scene > 0.0 && dot(wind, wind) > 0.0) {
-        float k = fa_wind_gust_k(origin, wind, t);
-        vec2 sw = wind.xz * (k * scene);
-        float sp = length(sw);
-        if (sp > 0.0) {  // foliage_wind_sway: the lean along the wind and its flutter
-            float lean = min(sp * 0.04, 3.0);
-            move += sw / sp * (lean * (1.0 + s / 3.0));
-            amp += lean;
-        }
-    }
-    vec2 d = move * wr;
-    vec3 flutter = vec3(0.0);
-    if (fa_wind_a.w > 1.5 && amp > 0.0) {
-        vec2 dir = dot(move, move) > 0.0 ? normalize(move) : vec2(0.894, 0.447);
-        float bw = 6.2831853 * freq * 3.1 * t + 6.2831853 * wa;
-        d += (dir * sin(bw) + vec2(-dir.y, dir.x) * (0.5 * sin(1.37 * bw + 1.7))) * (amp * 0.35 * branch * wg);
-        float lw = 6.2831853 * freq * 7.3 * t + 6.2831853 * wa + dot(position, vec3(7.1, 11.3, 5.7));
-        flutter = vec3(sin(lw), 0.5 * sin(1.31 * lw + 0.7), cos(0.93 * lw + 1.9)) * ((0.02 + 0.1 * amp) * leaf * wb);
-    }
-    return (vec3(d.x, 0.0, d.y) + flutter) * (1.0 - stiff);
-}
+@include_block fa_wind_globals
+@include_block fa_wind_sway
 #endif
 
-// World space from the model matrix: the VertexData vertex() receives.
-VertexData fa_vertex_data(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 texcoord0, vec4 color) {
-    VertexData v;
-    v.world_pos = (model * vec4(position, 1.0)).xyz;
-#if defined(FA_LM_BUILTIN) && defined(FA_WIND_VERTEX)
-    v.world_pos += fa_wind_offset(model, position);
-#endif
-    // Normal matrix = cofactor matrix of the upper 3x3 (inverse transpose up to a positive scale), so one
-    // 64-byte matrix per instance is enough. s flips the handedness of mirrored instances.
-    vec3 c0 = model[0].xyz;
-    vec3 c1 = model[1].xyz;
-    vec3 c2 = model[2].xyz;
-    float s = dot(c0, cross(c1, c2)) < 0.0 ? -1.0 : 1.0;
-    v.world_normal = (cross(c1, c2) * normal.x + cross(c2, c0) * normal.y + cross(c0, c1) * normal.z) * s;
-    v.world_tangent = vec4(c0 * tangent.x + c1 * tangent.y + c2 * tangent.z, tangent.w * s);
-    v.uv = texcoord0 * fa_uv_scale.xy;
-    v.color = vec4(color.rgb * fa_inst_tint, color.a);
-    v.object_pos = position;
-    return v;
-}
+@include_block fa_vertex_data
 
 #ifdef FA_OUTLINE
 // The inverted hull of a material with "outline": the vertex pushed out along its normal, by outlineWidth metres or, with
@@ -628,13 +652,17 @@ vec4 fa_morph_texel(int t, int width) {
 }
 // A GeometryCache that plays from the GPU is a morphed mesh whose entities draw instanced, each at its own time:
 // fa_skin_info.y (and .z) = -2 says the header texel is in the INSTANCE data, where the palettes of a skinned instance
-// are. The vertex shader's main sets these two from it before anything reads them.
+// are. The vertex shader's main sets these two from it before anything reads them. The records of the GPU scene draw
+// instanced too, and carry the first texel of their palettes and headers there (renderer_gpu_skin.h).
 int fa_anim_header = -1;
 int fa_anim_prev = -1;
-int fa_morph_header() {
-    int h = int(fa_skin_info.y);
-    return h == -2 ? fa_anim_header : h;
+// fa_skin_info.y or .z as a texel: -1 none, -2 the instance's own, -3 and below that many texels (-3 - h) past the
+// instance's (a record of the GPU scene, whose headers follow its palettes).
+int fa_morph_at(int h) {
+    if (h == -2) return fa_anim_header;
+    return h <= -3 ? fa_anim_header + (-3 - h) : h;
 }
+int fa_morph_header() { return fa_morph_at(int(fa_skin_info.y)); }
 void fa_morph_blend(inout vec3 position, inout vec3 normal, inout vec4 tangent, bool shading) {
     int h = fa_morph_header();
     if (h < 0) return;
@@ -786,6 +814,96 @@ void main() {
 // fragment shaders of an alphaMode "clip" material include fa_fs_surface = head + fa_fs_nolight + snippet + rest (they must run
 // surface() to know what to discard); the main fragment shader includes fa_fs_head, fa_fs_light (the lights, the shadow and
 // the sky), the snippet and fa_fs_rest, so the snippet's light(), ambient() and lighting() see the lights.
+// Virtual textures (M128.2; docs/design/ARCHITECTURE_RENDERING_VIRTUAL.md). The map's view holds the atlas of pages;
+// `info` (fa_mesh_fs_params fa_vt) says where its page table is in the light data texture (x = first texel), the
+// picture's size (yz, z = 0 for a texture that is not virtual) and the atlas's side in texels (w). Table: 8 texels of
+// (first page, pages across) per level, two levels to a texel, then one value per page, four to a texel:
+// 1 + slot x + 64 slot y + 4096 level of the finest resident page over it. No loops (Direct3D's WARP).
+@block fa_virtual
+vec4 fa_vt_texel(int t) {
+    return texelFetch(sampler2D(FA_LIGHT_TEX, FA_LIGHT_SMP), ivec2(t & 1023, t >> 10), 0);
+}
+// Where the picture's uv is in the atlas at mip `level` (or at the finest level resident over it): xy = the
+// coordinates, zw = atlas units per unit of uv.
+vec4 fa_vt_page(vec4 info, vec2 uv, int level) {
+    int base = int(info.x < 0.0 ? -info.x - 1.0 : info.x);
+    vec4 head = fa_vt_texel(base + (level >> 1));
+    vec2 first_across = (level & 1) == 0 ? head.xy : head.zw;
+    vec2 size = max(floor(info.yz * exp2(-float(level))), vec2(1.0));
+    vec2 at_uv = fract(uv);
+    vec2 page = min(floor(at_uv * size / 128.0), ceil(size / 128.0) - 1.0);
+    int index = int(first_across.x) + int(page.y) * int(first_across.y) + int(page.x);
+    vec4 four = fa_vt_texel(base + 8 + (index >> 2));
+    int c = index & 3;
+    float value = c == 0 ? four.x : (c == 1 ? four.y : (c == 2 ? four.z : four.w));
+    float entry = max(value - 1.0, 0.0);
+    float held = floor(entry / 4096.0);
+    float rest = entry - held * 4096.0;
+    float slot_y = floor(rest / 64.0);
+    vec2 slot = vec2(rest - slot_y * 64.0, slot_y);
+    vec2 held_size = max(floor(info.yz * exp2(-held)), vec2(1.0));
+    vec2 held_page = min(floor(page * exp2(float(level) - held)), ceil(held_size / 128.0) - 1.0);
+    vec2 inside = clamp(at_uv * held_size - held_page * 128.0, vec2(-3.5), vec2(131.5));
+    return vec4((slot * 136.0 + 4.0 + inside) / info.w, held_size / info.w);
+}
+// The two levels around the one the footprint wants (the level of the minor axis, no more than 4 to 1 finer than the
+// major one: the anisotropy of the samplers) and their weight.
+void fa_vt_taps(vec4 info, vec2 uv, vec2 dx, vec2 dy, float bias, out vec4 fine, out vec4 coarse, out float weight) {
+    vec2 a = dx * info.yz;
+    vec2 b = dy * info.yz;
+    float la = dot(a, a);
+    float lb = dot(b, b);
+    float footprint = max(min(la, lb), max(la, lb) / 16.0);
+    float top = max(floor(log2(max(info.y, info.z) / 129.0)) + 1.0, 0.0);
+    float level = clamp(0.5 * log2(max(footprint, 1.0e-8)) + bias, 0.0, top);
+    float low = floor(level);
+    weight = level - low;
+    fine = fa_vt_page(info, uv, int(low));
+    coarse = fa_vt_page(info, uv, int(min(low + 1.0, top)));
+}
+// The derivatives of the atlas coordinates of one tap, no longer than 4 atlas texels (the border of a page).
+vec4 fa_vt_grad(vec2 dx, vec2 dy, vec4 tap, float side) {
+    vec2 gx = dx * tap.zw;
+    vec2 gy = dy * tap.zw;
+    float longest = max(length(gx), length(gy)) * side;
+    float scale = longest > 4.0 ? 4.0 / longest : 1.0;
+    return vec4(gx * scale, gy * scale);
+}
+// The virtualPages debug view: the colour of the level `tap` reads, black along the edges of its page.
+vec4 fa_vt_tint(vec4 info, vec4 tap, float alpha) {
+    float held = floor(log2(info.y / max(tap.z * info.w, 1.0)) + 0.5);
+    vec2 inside = mod(tap.xy * info.w - 4.0, 136.0);
+    vec2 to_edge = min(inside, 128.0 - inside);
+    vec3 hue = 0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + held * 0.19));
+    return vec4(min(to_edge.x, to_edge.y) < 2.0 ? vec3(0.0) : hue, alpha);
+}
+// `result` = the map `tex` at `uv`, from its pages when it is virtual. The derivatives are taken outside the branch,
+// which stays a branch (`[branch]` in the HLSL; its condition is a uniform, so the implicit-gradient sample of the other
+// side is allowed there): a plain map does not pay for the page lookups and the two extra samples.
+#extension GL_EXT_control_flow_attributes : enable
+#ifdef FA_VIS_RESOLVE
+// No 2 x 2 quad on a full tile: the gradients of the triangle, computed by the resolve (mip bias applied).
+#define FA_VT_READ(result, tex, info, uv) { result = textureGrad(sampler2D(tex, fa_smp), uv, fa_vis_ddx_uv, fa_vis_ddy_uv); }
+#else
+#define FA_VT_READ(result, tex, info, uv) \
+    { \
+        vec2 fa_vdx = dFdx(uv); \
+        vec2 fa_vdy = dFdy(uv); \
+        [[dont_flatten]] if (info.z > 0.5) { \
+            vec4 fa_va; vec4 fa_vb; float fa_vf; \
+            fa_vt_taps(info, uv, fa_vdx, fa_vdy, fa_mip_bias, fa_va, fa_vb, fa_vf); \
+            vec4 fa_ga = fa_vt_grad(fa_vdx, fa_vdy, fa_va, info.w); \
+            vec4 fa_gb = fa_vt_grad(fa_vdx, fa_vdy, fa_vb, info.w); \
+            result = mix(textureGrad(sampler2D(tex, fa_smp), fa_va.xy, fa_ga.xy, fa_ga.zw), \
+                         textureGrad(sampler2D(tex, fa_smp), fa_vb.xy, fa_gb.xy, fa_gb.zw), fa_vf); \
+            if (info.x < 0.0) result = fa_vt_tint(info, fa_va, result.a); \
+        } else { \
+            result = texture(sampler2D(tex, fa_smp), uv, fa_mip_bias); \
+        } \
+    }
+#endif
+@end
+
 @block fa_fs_head
 float fa_water_see = 0.0;  // Water over the real world (water3d.glsl): the share of it that shows through this fragment
 layout(binding=0) uniform texture2D fa_tex;             // base color
@@ -910,19 +1028,23 @@ layout(binding=1) uniform fa_mesh_fs_params {
                                 // below runs), z = 1 when the draw belongs to a capture of the grid's own probes (the grid's light is times its bounce),
                                 // w = the LOD cross-fade of the draw (fa_lod_dither): 0 = none, +a = the level fading in, -a = the level fading out
     vec4 fa_gi_px;              // x = 1 when view 26 (fa_lightmap) holds the per-pixel ray traced GI of the camera (M79-P4b-1; fa_indirect_diffuse reads it
-                                // at the pixel the fragment's world position projects to, with the fa_ct_vp* rows and size), 0 = not. y = 1
-                                // when view 28 holds the light of every local light for this draw (M125.3b, fa_rt_many), 2 when besides no local light is
-                                // baked (the light loop ends at the directional ones); zw = 0
+                                // at the pixel the fragment's world position projects to, with the fa_ct_vp* rows and size), 0 = not. y = 1 +
+                                // the mesh's light channels, 0 = every light of the view reaches it (fa_light_reaches). z = 1 when view 28 holds
+                                // the light of the local lights for this draw (M125.3b, fa_rt_many), 2 when besides no local light is left to the
+                                // light loop (it ends at the directional ones); w = 0
+    vec4 fa_pv;                 // the ProbeVolumes of the view (pv_read.glsl): x = the first texel of their region in the light data texture, y = how
+                                // many there are (0 = none: nothing of them is read), z = 1 in the debug view probeVolumes, w = 0
     vec4 fa_retro;              // the retro 3D look of the draw (M80.4): x = bits per colour channel of the lit colour (0 = off), y = 1 for the 4x4
                                 // ordered dither, z = 1 when the scene is linear (the quantising is done on the sRGB-encoded colour), w = 1 for the
                                 // linear fog (the scene's own fog from fa_retro_b.x to fa_retro_b.y; the exp2 fog of fa_fog.w is not used then)
-    vec4 fa_retro_b;            // x = the linear fog's start in metres, y = its end, z = 1 for affine texture mapping (see fa_retro of the vertex stage), w = 0
+    vec4 fa_retro_b;            // x = the linear fog's start in metres, y = its end, z = 1 for affine texture mapping (see fa_retro of the vertex stage), w = the terrain record of MeshRenderer.groundBlend (fa_ground_blend), 0 = none
     vec4 fa_layers_e;           // the hair shading (M82; brdf_layers.glsl): x strength, y shift, z secondary shift, w wrap
     vec4 fa_layers_f;           // rgb the secondary highlight's colour, w = 1 when the normal map's RG is the strand direction
     vec4 fa_leaf_a;             // the light through leaves (M111.2; light_loop.glsl, block fa_light_loop): x transmission (0 = off: nothing of it runs), y the falloff of the glow off the light's axis
-    vec4 fa_leaf_b;             // rgb the tint of the transmitted light (times the albedo), w unused
+    vec4 fa_leaf_b;             // rgb the tint of the transmitted light (times the albedo), w = MeshRenderer.groundBlend in metres
     vec4 fa_weather;            // the weather (M109, docs/SHADERS.md): x = wetness, y = snow cover (both times the draw's weatherResponse), z = lightning flash, w = puddles
     vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
+    vec4 fa_vt[5];              // virtual textures (fa_virtual): base, normal, mr, occlusion, emissive; z = 0 = a plain one
     vec4 fa_weather3;           // the roof map of the weather look (internal, M109; fa_shelter): x = the first texel of its region of the light data texture, -1 = none, yz = the lowest cell of its window (x, z), w unused
     vec4 fa_weather4;           // the world origin the puddles and the ripples are placed by (internal, M109; fa_weather_origin): xy = the x and z of World::origin() in whole metres modulo 1280, 0 at the origin
     vec4 fa_camera_pos_r;       // two eyes in one pass (M124): the right eye's position (fa_camera_pos is the left's)
@@ -938,18 +1060,31 @@ layout(binding=1) uniform fa_mesh_fs_params {
 // antialiasing accumulates jittered frames, so the textures keep the detail of the accumulated picture; 0 everywhere else (an image drawn
 // without them is the same bit for bit). The scene's texture reads add it: texture(sampler2D(t, t_smp), uv, fa_mip_bias). Fragment stage only.
 #define fa_mip_bias (fa_env_horizon.w)
+#ifndef FA_FRONT_FACING
+#define FA_FRONT_FACING gl_FrontFacing
+#endif
 
 // The varyings are declared in the order of the vertex stage's outputs (the instance values first): sokol-shdc matches them
 // by that order.
 @include_block fa_inst_flags
 @include_block fa_inst_in
+// The resolve of the visibility image (mesh_visbuf.glsl) rebuilds these from the triangle: globals there, not varyings.
+#ifdef FA_VIS_RESOLVE
+vec3 fa_world_pos;
+vec3 fa_world_normal;
+vec4 fa_world_tangent;
+vec2 fa_uv;
+vec4 fa_vertex_color;
+#else
 in vec3 fa_world_pos;
 in vec3 fa_world_normal;
 in vec4 fa_world_tangent;
 in vec2 fa_uv;
 in vec4 fa_vertex_color;
+#endif
 
 @include_block fa_types
+@include_block fa_pv_globals
 
 // The dithered cross-fade between two levels of detail (MeshRenderer.lodCrossFade, LodGroup.crossFade): the renderer draws both levels
 // for a few frames, the one fading in with fa_gi.w = +a and the one fading out with -a (0 < a < 1). A screen-space pattern (interleaved
@@ -984,6 +1119,7 @@ vec3 fa_param_color(vec3 c) {
 @end
 
 @block fa_fs_rest
+@include_block fa_virtual
 #ifdef FA_ALPHA_CLIP
 // The cutout of the main and the prepass fragment stages (the shadow stage cuts at alphaCutoff alone, so its holes do not shimmer).
 // A material of its own and the impostors cut hard: a fragment below alphaCutoff is discarded. The engine's clip program
@@ -1066,11 +1202,17 @@ vec3 fa_retro_depth(vec3 c) {
 }
 float fa_fix_of(float packed, float scale) { return mod(floor(packed / scale + 0.01), 4.0); }
 
+// Where the standard maps are read. A program whose surface() replaces them defines it (terrain.glsl).
+#ifndef FA_STD_UV
+#define FA_STD_UV(uv) (uv)
+#endif
+
 // What a MeshRenderer without a material draws: texture * color, normal map, metallic/roughness maps, occlusion,
 // emissive. surface() starts from it.
 Surface fa_standard_surface(in SurfaceInput i) {
     Surface s;
-    vec4 base_t = texture(sampler2D(fa_tex, fa_smp), i.uv, fa_mip_bias);
+    vec4 base_t;
+    FA_VT_READ(base_t, fa_tex, fa_vt[0], FA_STD_UV(i.uv))
     base_t.rgb = fa_tex_fix(base_t.rgb, fa_fix_of(fa_maps.w, 1.0));
     vec4 albedo4 = base_t * fa_base_color * i.vertex_color;
     s.albedo = albedo4.rgb;
@@ -1078,7 +1220,9 @@ Surface fa_standard_surface(in SurfaceInput i) {
     s.normal = i.world_normal;
     s.hair_flow = vec2(0.0);
     if (fa_maps.z > 0.5) {
-        vec3 m = fa_tex_fix(texture(sampler2D(fa_normal_tex, fa_smp), i.uv, fa_mip_bias).xyz, fa_fix_of(fa_maps.w, 16.0)) * 2.0 - 1.0;
+        vec4 normal_t;
+        FA_VT_READ(normal_t, fa_normal_tex, fa_vt[1], i.uv)
+        vec3 m = fa_tex_fix(normal_t.xyz, fa_fix_of(fa_maps.w, 16.0)) * 2.0 - 1.0;
         if (fa_layers_f.w > 0.5 && fa_layers_e.x > 0.0) {
             s.hair_flow = m.xy;  // hair with a flow map: the normal map's RG is the strand direction, not a bump
         } else {
@@ -1086,14 +1230,19 @@ Surface fa_standard_surface(in SurfaceInput i) {
             s.normal = fa_tangent_normal(i, m);
         }
     }
-    vec4 mrt = texture(sampler2D(fa_mr_tex, fa_smp), i.uv, fa_mip_bias);
+    vec4 mrt;
+    FA_VT_READ(mrt, fa_mr_tex, fa_vt[2], FA_STD_UV(i.uv))
     mrt.rgb = fa_tex_fix(mrt.rgb, fa_fix_of(fa_maps.w, 64.0));
     s.metallic = clamp(fa_pbr.x * mrt.b, 0.0, 1.0);
     s.roughness = clamp(fa_pbr.y * mrt.g, 0.05, 1.0);
-    vec4 occ_t = texture(sampler2D(fa_occlusion_tex, fa_smp), i.uv, fa_mip_bias);
+    vec4 occ_t;
+    FA_VT_READ(occ_t, fa_occlusion_tex, fa_vt[3], i.uv)
     vec3 occ_f = fa_tex_fix(occ_t.rgb, fa_fix_of(fa_maps.w, 256.0));
     s.occlusion = 1.0 + fa_maps.y * (occ_f.r - 1.0);
-    s.emission = fa_emissive.rgb + fa_model_emissive.rgb * fa_tex_fix(texture(sampler2D(fa_emissive_tex, fa_smp), i.uv, fa_mip_bias).rgb, fa_fix_of(fa_maps.w, 4.0));
+    vec4 emissive_t;
+    FA_VT_READ(emissive_t, fa_emissive_tex, fa_vt[4], i.uv)
+    if (fa_retro_b.w > 0.0) { emissive_t = vec4(1.0); }  // the slot holds the ground's atlas (fa_ground_blend)
+    s.emission = fa_emissive.rgb + fa_model_emissive.rgb * fa_tex_fix(emissive_t.rgb, fa_fix_of(fa_maps.w, 4.0));
     // The material layers: the factors of the MeshRenderer / glTF material, times the textures the importer packed into the maps.
     s.clearcoat = fa_layers_a.x;
     s.clearcoat_roughness = fa_layers_a.y;
@@ -1159,7 +1308,12 @@ vec2 fa_weather_origin() {
 
 // The metres one pixel covers on the ground (the derivatives of the world position: every pixel of the 2 x 2 quad must run it).
 float fa_world_footprint() {
+#ifdef FA_VIS_RESOLVE
+    vec3 spread = abs(fa_vis_ddx_world) + abs(fa_vis_ddy_world);  // fwidth, from the triangle: a quad here spans others
+    return max(spread.x, spread.z);
+#else
     return max(fwidth(fa_world_pos.x), fwidth(fa_world_pos.z));
+#endif
 }
 // The footprint of this fragment, taken once at the start of main() (fa_world_footprint() is a derivative: it runs where every pixel of the quad does,
 // before any branch, discard or early return, like fa_rt_slope).
@@ -1496,7 +1650,11 @@ vec3 fa_sky_light(in SurfaceInput i, in Surface s) {
 @block fa_fs_light
 // The lightmap varying of the vertex stage (M73.4a, declared last there too: the varyings of the two stages match by order). Declared
 // here, before the light functions, because a baked light is skipped on a lightmapped fragment (fa_light_baked, light_data.glsl).
+#ifdef FA_VIS_RESOLVE
+vec3 fa_lm = vec3(0.0);  // a clustered mesh is never lightmapped
+#else
 in vec3 fa_lm;
+#endif
 @include_block fa_cube_face
 @include_block fa_light_data
 @include_block fa_decals
@@ -1843,11 +2001,10 @@ vec3 fa_gi_grid(int rec, vec3 n, vec3 v, out float cover) {
     return max(acc / wsum, vec3(0.0)) * gain;
 }
 
-// The light of the ready grids at the fragment: `left` is the part the grids do not answer for (1 = none reaches it). The first grid that
+// The light of the ready grids at the fragment, added to `acc`, the light already there: `left` comes in as the part of the fragment
+// that light does not answer for and goes out as what the grids do not answer for either (1 = none reaches it). The first grid that
 // reaches the fragment takes its cover, the next ones what is left.
-vec3 fa_gi_light(vec3 n, out float left) {
-    left = 1.0;
-    vec3 acc = vec3(0.0);
+vec3 fa_gi_light(vec3 n, vec3 acc, inout float left) {
     vec3 v = normalize(fa_camera_pos.xyz - fa_world_pos);
     int first = int(fa_gi.x + 0.5);
     int count = int(fa_gi.y + 0.5);
@@ -1862,17 +2019,21 @@ vec3 fa_gi_light(vec3 n, out float left) {
     return acc;
 }
 
-// The diffuse light of a fragment no baked data reaches: the realtime GI where a ready grid covers it, the ambient light (the reflection
-// probes' SH and the sky's) for the rest.
+@include_block fa_pv_find
+@include_block fa_pv_read
+
+// The diffuse light of a fragment no mesh's baked data reaches: the ProbeVolumes where they cover it (fa_pv_apply), the realtime GI
+// where a ready grid covers what is left, the ambient light (the reflection probes' SH and the sky's) for the rest.
 vec3 fa_realtime_or_ambient(vec3 n) {
-    vec3 gi = vec3(0.0);
-    float left = 1.0;
-    if (fa_gi.y > 0.5) { gi = fa_gi_light(n, left); }
+    vec3 gi = fa_pv_light;
+    float left = 1.0 - fa_pv_cover;
+    if (fa_gi.y > 0.5 && left > 0.0) { gi = fa_gi_light(n, gi, left); }
     if (left <= 0.0) { return gi; }
     return gi + fa_ambient_light(n) * left;
 }
 
-// The diffuse indirect light toward n, by order: the baked texel of a lightmapped surface; else the baked light probes where they cover
+// The diffuse indirect light toward n, by order: the baked texel of a lightmapped surface; else the ProbeVolumes where they cover the
+// pixel (main calls fa_pv_apply), and for the rest: the baked light probes of a LightProbeGroup where they cover
 // the point (blended with the ambient light by their coverage: the part they do not cover gets the ambient light, not the realtime GI
 // grid, a known deviation, docs/design/ARCHITECTURE_PROBES.md); else the realtime GI grid where a ready one covers it (blended with the
 // ambient over the half spacing outside its probes); else the ambient light or the sky's irradiance (with the SH of a reflection probe
@@ -1895,16 +2056,88 @@ vec3 fa_indirect_diffuse(vec3 n) {
         vec2 ndc = vec2(dot(fa_ct_vpx, pv), dot(fa_ct_vpy, pv)) / w;
         vec2 uv = vec2(ndc.x * 0.5 + 0.5, fa_ct_a.y > 0.5 ? ndc.y * 0.5 + 0.5 : 0.5 - ndc.y * 0.5);
         ivec2 px = clamp(ivec2(uv * fa_ct_a.zw), ivec2(0), ivec2(fa_ct_a.zw) - 1);
-        return texelFetch(sampler2D(fa_lightmap, fa_env_smp), px, 0).rgb;  // the image is RGBA16F, or RGBA32F on a device that filters it (main_pass); a new sampler pair would pass the 16 of WebGL2
+        // (RGBA16F, or RGBA32F on a device that filters it, main_pass; a new sampler pair would pass the 16 of WebGL2)
+        return fa_pv_light + texelFetch(sampler2D(fa_lightmap, fa_env_smp), px, 0).rgb * (1.0 - fa_pv_cover);
     }
     if (fa_probe_sh[0].w > 0.0) {
         // Baked light probes (M73.4d): a mesh without a lightmap reads the SH its position got on the CPU, blended into the ambient
         // light where the probes only partly reach it.
         vec3 c[9];
         for (int k = 0; k < 9; k++) { c[k] = fa_probe_sh[k].xyz; }
-        return mix(fa_ambient_light(n), fa_sh_eval(c, n), clamp(fa_probe_sh[0].w, 0.0, 1.0));
+        vec3 group = mix(fa_ambient_light(n), fa_sh_eval(c, n), clamp(fa_probe_sh[0].w, 0.0, 1.0));
+        return fa_pv_light + group * (1.0 - fa_pv_cover);
     }
     return fa_realtime_or_ambient(n);
+}
+
+// A mesh that fades into the ground at its base (M128.3, MeshRenderer.groundBlend): the ground texture of the terrain under
+// it (renderer_ground.cpp), whose atlas of colour, normal, roughness and height is bound in the place of the emissive map (no
+// unit is free; a mesh with an emissive map does not blend). fa_leaf_b.w is the metres of the fade and fa_retro_b.w is 1 +
+// the first of the six texels of the terrain's record in the light data texture, 0 = none. Out of line in Metal: one call.
+vec4 fa_ground_page(vec4 g0, int base_levels, vec2 uv, int level) {
+    int at = base_levels + (level >> 1);
+    vec4 head = fa_light_texel(at);
+    vec2 first_across = (level & 1) == 0 ? head.xy : head.zw;
+    vec2 size = max(floor(g0.yz * exp2(-float(level))), vec2(1.0));
+    vec2 page = min(floor(uv * size / 128.0), ceil(size / 128.0) - 1.0);
+    int index = int(first_across.x) + int(page.y) * int(first_across.y) + int(page.x);
+    vec4 four = fa_light_texel(base_levels + 8 + (index >> 2));
+    int c = index & 3;
+    float value = c == 0 ? four.x : (c == 1 ? four.y : (c == 2 ? four.z : four.w));
+    float entry = max(value - 1.0, 0.0);
+    float held = floor(entry / 4096.0);
+    float rest = entry - held * 4096.0;
+    float slot_y = floor(rest / 64.0);
+    vec2 slot = vec2(rest - slot_y * 64.0, slot_y);
+    vec2 held_size = max(floor(g0.yz * exp2(-held)), vec2(1.0));
+    vec2 held_page = min(floor(page * exp2(float(level) - held)), ceil(held_size / 128.0) - 1.0);
+    vec2 inside = clamp(uv * held_size - held_page * 128.0, vec2(-3.0), vec2(131.0));
+    return vec4(slot * 136.0 + 4.0 + inside, held_size);  // xy = the texel of the atlas, zw = texels of that level
+}
+void fa_ground_blend(vec3 world, inout Surface s) {
+    int rec = int(fa_retro_b.w + 0.5) - 1;
+    vec4 rx = fa_light_texel(rec), ry = fa_light_texel(rec + 1), rz = fa_light_texel(rec + 2);
+    vec4 g0 = fa_light_texel(rec + 3), g1 = fa_light_texel(rec + 4), g2 = fa_light_texel(rec + 5);
+    vec4 w = vec4(world, 1.0);
+    vec3 p = vec3(dot(rx, w), dot(ry, w), dot(rz, w));
+    vec3 dpx = dFdx(world), dpy = dFdy(world);
+    vec2 uv = p.xz * g1.xy + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) { return; }
+    vec2 a = vec2(dot(rx.xyz, dpx), dot(rz.xyz, dpx)) * g1.xy * g0.yz;
+    vec2 b = vec2(dot(rx.xyz, dpy), dot(rz.xyz, dpy)) * g1.xy * g0.yz;
+    float la = dot(a, a), lb = dot(b, b);
+    float level = 0.5 * log2(max(max(min(la, lb), max(la, lb) / 16.0), 1.0e-8));
+    int l = int(clamp(level + 0.5, 0.0, g1.z - 1.0));
+    vec4 at = fa_ground_page(g0, int(g0.x + 0.5), uv, l);
+    vec2 t = at.xy - 0.5;
+    ivec2 i = ivec2(floor(t)), right = ivec2(int(g0.w + 0.5), 0);
+    vec2 f = t - floor(t);
+    vec4 a00 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i, 0);
+    vec4 a10 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i + ivec2(1, 0), 0);
+    vec4 a01 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i + ivec2(0, 1), 0);
+    vec4 a11 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i + ivec2(1, 1), 0);
+    vec4 b00 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i + right, 0);
+    vec4 b10 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i + right + ivec2(1, 0), 0);
+    vec4 b01 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i + right + ivec2(0, 1), 0);
+    vec4 b11 = texelFetch(sampler2D(fa_emissive_tex, fa_smp), i + right + ivec2(1, 1), 0);
+    // The heights are 16 bits in two bytes: 65280 = 255 * 256.
+    float h00 = (a00.a * 65280.0 + b00.a * 255.0) / 65535.0, h10 = (a10.a * 65280.0 + b10.a * 255.0) / 65535.0;
+    float h01 = (a01.a * 65280.0 + b01.a * 255.0) / 65535.0, h11 = (a11.a * 65280.0 + b11.a * 255.0) / 65535.0;
+    float height = g2.x + mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y) * g2.y;
+    float k = 1.0 - smoothstep(0.0, fa_leaf_b.w, (p.y - height) * g2.z);
+    if (k <= 0.0) { return; }
+    vec4 albedo = mix(mix(a00, a10, f.x), mix(a01, a11, f.x), f.y);
+    vec4 surf = mix(mix(b00, b10, f.x), mix(b01, b11, f.x), f.y);
+    // The slope from the same four heights (metres of a texel of the level that holds the point), then the detail normal on it.
+    vec2 texel = 1.0 / max(g1.xy * at.zw, vec2(1.0e-6));
+    float dhdx = mix(h10 - h00, h11 - h01, f.y) * g2.y / texel.x;
+    float dhdz = mix(h01 - h00, h11 - h10, f.x) * g2.y / texel.y;
+    vec2 n = surf.xy * 2.0 - 1.0;
+    vec3 local = normalize(vec3(-dhdx, 1.0, -dhdz)) * sqrt(max(1.0 - dot(n, n), 0.0)) + vec3(n.x, 0.0, n.y);
+    vec3 ground_n = normalize(rx.xyz * local.x + ry.xyz * local.y + rz.xyz * local.z);
+    s.albedo = mix(s.albedo, g1.w > 0.5 ? fa_tex_fix(albedo.rgb, 1.0) : albedo.rgb, k);
+    s.normal = normalize(mix(s.normal, ground_n, k));
+    s.roughness = mix(s.roughness, surf.z, k);
 }
 
 #ifdef FA_SSS
@@ -1926,7 +2159,7 @@ void main() {
     fa_footprint = fa_world_footprint();
     SurfaceInput i;
     i.world_pos = fa_world_pos;
-    i.front_facing = gl_FrontFacing;
+    i.front_facing = FA_FRONT_FACING;
     i.world_normal = normalize(fa_world_normal);
     if (!i.front_facing) { i.world_normal = -i.world_normal; }
     i.world_tangent = fa_world_tangent;
@@ -1940,6 +2173,7 @@ void main() {
     fa_cluster_begin(fa_world_pos);
     Surface s = fa_standard_surface(i);
     surface(i, s);
+    if (fa_retro_b.w > 0.0) { fa_ground_blend(i.world_pos, s); }  // MeshRenderer.groundBlend
     // The projected decals of the cluster paint the surface before the lights see it (before the discard: it takes derivatives).
     fa_apply_decals(i.world_pos, i.world_normal, s.albedo, s.normal);
     if (fa_emissive.w < 0.5) { fa_apply_weather(s, i.world_normal); }  // an unlit surface shows its colour as it is
@@ -1984,6 +2218,8 @@ void main() {
         vec3 gn = i.world_normal;
         vec3 n = normalize(s.normal);
         vec3 v = i.view_dir;
+        // The ProbeVolumes, before anything asks for the indirect light or what a Baked light still adds (a lightmap goes first).
+        if (fa_pv.y > 0.5 && fa_lm.z <= 0.5) { fa_pv_apply(n, v); }
 #ifdef FA_HAS_LIGHTING
         // lighting "custom" with the snippet's lighting(): it writes the light loop and the ambient and sky terms itself.
         s.normal = n;
@@ -2012,10 +2248,10 @@ void main() {
 #endif
 @include_block fa_light_loop
 #if !defined(FA_CUSTOM_LIGHT) && !defined(FA_SSS)
-        if (fa_gi_px.y > 0.5) { lit += fa_rt_many(i.world_pos, diffuse_color, max(f0, vec3(0.04))); }
+        if (fa_gi_px.z > 0.5) { lit += fa_rt_many(i.world_pos, diffuse_color, max(f0, vec3(0.04))); }
         // Image-based lighting: the sky reflected, weighted by the environment BRDF (fa_layers_ibl; a fragment without layers has the neutral
         // FaLayers of fa_layers_setup and gets the plain term, fa_sky_reflection * occlusion, from the same code: ONE call site of fa_environment).
-        lit += fa_layers_ibl(lay, n, v, f0, roughness, s.occlusion);
+        lit += fa_layers_ibl(lay, n, v, f0, roughness, s.occlusion) * fa_pv_reflect(n, roughness);
         if (tr > 0.0) {
             lit += fa_transmitted(s, n, v, roughness, f0, lay.on ? lay.f90 : 1.0, lay.on ? lay.base_scale : 1.0, tr, fa_tr_blend);
         }
@@ -2029,6 +2265,7 @@ void main() {
 #endif
     result += s.emission;
     result = fa_shadow_debug(result, i.world_pos);
+    result = fa_pv_debug(result);
 #endif
     if (fa_fog.w > 0.0 || fa_fog_b.y > 0.0) {
         // The same formula as the fog of the post stack (fog.glsl): from fogStart along the view ray, the distance fog
@@ -2122,6 +2359,7 @@ out vec3 fa_world_normal;
 out vec4 fa_world_tangent;
 out vec2 fa_uv;
 out vec4 fa_vertex_color;
+out vec3 fa_hash_pos;  // object space, for the soft cut-out shadow (shadow_fs)
 #endif
 void main() {
     mat4 model = FA_INST_MODEL;
@@ -2137,6 +2375,7 @@ void main() {
     fa_world_tangent = v.world_tangent;
     fa_uv = v.uv;
     fa_vertex_color = v.color;
+    fa_hash_pos = fa_position;
 #endif
     gl_Position = fa_light_vp * vec4(v.world_pos, 1.0);
 #else
@@ -2172,6 +2411,7 @@ out vec3 fa_world_normal;
 out vec4 fa_world_tangent;
 out vec2 fa_uv;
 out vec4 fa_vertex_color;
+out vec3 fa_hash_pos;  // object space, for the soft cut-out shadow (shadow_fs)
 #endif
 void main() {
     mat4 model = FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights, FA_INST_SKIN_BASE);
@@ -2187,6 +2427,7 @@ void main() {
     fa_world_tangent = v.world_tangent;
     fa_uv = v.uv;
     fa_vertex_color = v.color;
+    fa_hash_pos = fa_position;
 #endif
     gl_Position = fa_light_vp * vec4(v.world_pos, 1.0);
 #else
@@ -2197,9 +2438,34 @@ void main() {
 
 // With alphaMode "clip" this also runs the material's surface() and discards below alphaCutoff, so the shadow has the
 // cutout's holes; without it the pass writes depth only and none of the material is part of the program.
+// MeshRenderer.cutoutShadow "soft" (M127.2; the renderer sets fa_layers_c.w = 2 in the shadow pass) replaces the hard cut
+// with a threshold that varies over the caster's surface, so the shadow's filter averages kept and dropped texels into
+// a soft shadow that follows the alpha.
 @fs shadow_fs
 #ifdef FA_ALPHA_CLIP
 @include_block fa_fs_surface
+in vec3 fa_hash_pos;
+float fa_shadow_hash3(highp vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+}
+// 0..1, uniform, fixed to the caster's surface (object space): neither the camera nor the light carries the pattern with
+// it. Its cell is the size of one shadow-map texel on the surface, taken between the two powers of two around that size
+// and blended, so a change of the map's resolution does not jump from one pattern to another.
+float fa_shadow_threshold() {
+    highp vec3 p = fa_hash_pos;
+    float level = log2(max(max(length(dFdx(p)), length(dFdy(p))), 1e-6));
+    float blend = fract(level);
+    float fine = exp2(-floor(level));
+    // 0.37: a flat card at a whole coordinate is in the middle of its cells, not on their border.
+    float x = mix(fa_shadow_hash3(floor(p * fine + 0.37)), fa_shadow_hash3(floor(p * fine * 0.5 + 0.37)), blend);
+    // The blend of two uniform values is not uniform: put it back (its cumulative distribution).
+    float a = clamp(min(blend, 1.0 - blend), 1e-4, 0.5);
+    if (x < a) { return x * x / (2.0 * a * (1.0 - a)); }
+    if (x < 1.0 - a) { return (x - 0.5 * a) / (1.0 - a); }
+    return 1.0 - (1.0 - x) * (1.0 - x) / (2.0 * a * (1.0 - a));
+}
 #endif
 out vec4 fa_frag_color;
 void main() {
@@ -2216,7 +2482,14 @@ void main() {
     i.view_dir = normalize(fa_camera_pos.xyz - fa_world_pos);
     Surface s = fa_standard_surface(i);
     surface(i, s);
-    if (s.alpha < alphaCutoff) { discard; }
+    float threshold = alphaCutoff;
+    float varied = fa_shadow_threshold();  // outside the branch: it takes derivatives
+    // Around alphaCutoff, as wide as it can be without cutting alpha 0 or keeping alpha 1: at 0.5 the shadow's coverage
+    // is the alpha itself.
+    if (fa_layers_c.w > 1.5) {
+        threshold += (varied * 0.998 + 0.001 - 0.5) * 2.0 * min(alphaCutoff, 1.0 - alphaCutoff);
+    }
+    if (s.alpha < threshold) { discard; }
 #endif
     fa_frag_color = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
 }
@@ -2311,7 +2584,7 @@ void fa_prepass_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec
         VertexData pv = fa_vertex_data(prev_model, position, normal, tangent, texcoord0, color);
         vertex(pv);
         prev_world = pv.world_pos;
-#elif defined(FA_LM_BUILTIN) && defined(FA_WIND_VERTEX)
+#elif defined(FA_WIND_VERTEX) && (defined(FA_LM_BUILTIN) || defined(FA_MC_WIND))
         // the engine's plants (mesh_wind.glsl): the wind of the frame before moves the pixel's vector too
         fa_vtime.x = fa_vel_on.y;
         prev_world = (prev_model * vec4(position, 1.0)).xyz + fa_wind_offset(prev_model, position);
@@ -2421,8 +2694,9 @@ void main() {
 // With FA_GBUFFER (the programs `gbuffer` of mesh.glsl, terrain.glsl and impostor.glsl, M79-P0c: the thin G-buffer the renderer draws only when
 // something asks for it, see docs/design/ARCHITECTURE_RENDERING_GBUFFER.md) the same vertex stage and the same surface() write other outputs:
 //   location 0 (RGBA8)  rgb = the albedo of the surface (the base colour times the texture and the vertex colour, linear, clamped to 0..1;
-//                       a metal's base colour is its albedo here too), a = 1 where a mesh was drawn
-//   location 1 (RGBA8)  r = the roughness (0.05..1), g = the metalness (0..1), b = 0 (spare), a = 1 where a mesh was drawn
+//                       a metal's base colour is its albedo here too), a = 1 where a mesh was drawn (0.5: its light is baked)
+//   location 1 (RGBA8)  r = the roughness (0.05..1), g = the metalness (0..1), b = 1 for an unlit surface, else half of what the
+//                       material's occlusion takes away (0.5 * (1 - occlusion), 0..0.5), a = 1 where a mesh was drawn
 // With FA_GBUFFER_VIS (the mesh programs) a fragment that is not the surface the prepass kept at its pixel is dropped (the prepass is at view 28):
 // an alpha-tested cutout leaves its holes and a mesh behind another one writes nothing, so the engine's own program serves a material whose
 // surface() it does not run.
@@ -2472,11 +2746,16 @@ void main() {
         if (seen.a < 0.5 || abs(fa_pre_depth - seen.r) > 0.02 + 0.01 * fa_pre_depth) { discard; }
     }
 #endif
-    fa_frag_albedo = vec4(clamp(s.albedo, vec3(0.0), vec3(1.0)), 1.0);
-    // The spare channel is 0. It reads the varyings of the prepass's vertex stage (all finite) only so that this fragment stage declares the
-    // same inputs as that stage writes: on the backends that number the stage interface by position (HLSL, Metal) both must list the same.
+    // a = 0.5 where the light of the surface is baked (fill_fs, fa_gi_px.w): "gather" adds nothing there.
+    fa_frag_albedo = vec4(clamp(s.albedo, vec3(0.0), vec3(1.0)), fa_gi_px.w > 0.5 ? 0.5 : 1.0);
+    // b = 1 for an unlit surface (it takes no light: the screen-space global illumination leaves it alone), else 0.5 * (1 - occlusion): the
+    // material's occlusion, by which the lit shader weighs the ambient light (ssgi.glsl reads both). The channel also reads the
+    // varyings of the prepass's vertex stage (all finite) so that this fragment stage declares the same inputs as that stage writes: on the
+    // backends that number the stage interface by position (HLSL, Metal) both must list the same.
     fa_frag_material = vec4(clamp(s.roughness, 0.0, 1.0), clamp(s.metallic, 0.0, 1.0),
-                            0.0 * (fa_pre_r0.x + fa_pre_r1.x + fa_pre_r2.x + fa_vel_cur.x + fa_vel_prev.x), 1.0);
+                            (fa_emissive.w > 0.5 ? 1.0 : 0.5 * (1.0 - clamp(s.occlusion, 0.0, 1.0))) +
+                                0.0 * (fa_pre_r0.x + fa_pre_r1.x + fa_pre_r2.x + fa_vel_cur.x + fa_vel_prev.x),
+                            1.0);
 #else
     vec3 n = normalize(s.normal);
     vec3 nv = normalize(vec3(dot(fa_pre_r0, n), dot(fa_pre_r1, n), dot(fa_pre_r2, n)));

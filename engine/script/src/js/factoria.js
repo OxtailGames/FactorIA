@@ -4187,10 +4187,20 @@
 
   const assets = {
     // Reads the files ahead of time, a few per frame: returns a handle { progress, done, promise, ... } like scene.preload.
-    preload(paths) {
+    // options.fullTextures: streamed textures arrive with every mip level.
+    preload(paths, options) {
       if (!Array.isArray(paths) || paths.length === 0 || paths.some((p) => typeof p !== "string" || p === ""))
         throw new Error(`assets.preload(paths) expects a non-empty array of project paths such as ["assets/hero.glb", "assets/theme.ogg"], got ${inspect(paths)}`);
-      return preloadStart(1, paths, `assets.preload([${paths.length} files])`);
+      if (options !== undefined && options !== null) {
+        if (typeof options !== "object" || Array.isArray(options)) throw new Error(`assets.preload(paths, options): \`options\` must be an object such as {fullTextures: true}, got ${inspect(options)}`);
+        for (const k of Object.keys(options)) {
+          if (k === "fullTextures") continue;
+          const sug = closest(k, ["fullTextures"]);
+          throw new Error(`assets.preload: \`options.${k}\` is not an option.${sug ? ` Did you mean \`${sug}\`?` : ""} Allowed: fullTextures.`);
+        }
+        if (options.fullTextures !== undefined && typeof options.fullTextures !== "boolean") throw new Error(`assets.preload: \`options.fullTextures\` must be true or false, got ${inspect(options.fullTextures)}`);
+      }
+      return preloadStart(1, paths, `assets.preload([${paths.length} files])`, options && options.fullTextures ? { fullTextures: true } : undefined);
     },
     // Pixel size { width, height } of the texture file at `path` (project-relative), as the renderer and entity.bounds() see it.
     // 32 x 32 (the missing-texture checker) when the file is missing or unreadable.
@@ -7149,8 +7159,9 @@
     // Crowd agents handed to the frame in each tier (Full and Baked also in meshes, the cards also in impostors), crowdDropped the agents
     // left out (past QualityLimits.maxCrowdAgents or of a Crowd that cannot be drawn) and crowdDrawCalls the crowd draw calls.
     // geometryCaches counts the entities that play a GeometryCache, geometryCacheVertices the vertices of the frames they hold
-    // and geometryCacheBytes their GPU buffers plus the decoded frames waiting in memory. Throws
-    // without graphics. The same numbers as the game.render_stats command and the perf.measure render fields.
+    // and geometryCacheBytes their GPU buffers plus the decoded frames waiting in memory. translucentShadowCasters counts the
+    // instances and particles drawn into the maps of the coloured shadows made without ray tracing, translucentShadowBytes
+    // their memory. Throws without graphics. The same numbers as the game.render_stats command and the perf.measure render fields.
     renderStats() {
       const s = N.renderStatsNow();
       if (s === null) throw new Error("game.renderStats(): this run has no renderer, so nothing is drawn. Run the tests with graphics (headless needs Mesa/EGL on Linux)");

@@ -86,6 +86,9 @@ class Puppet2DStore;             // scene/puppet2d.h
 class WeatherStore;              // scene/weather.h
 class WaterRippleQueue;          // scene/water.h
 class CharacterAppearanceStore;  // scene/character_appearance.h
+namespace displacement {
+struct ReliefQueue;  // scene/mesh_relief.h
+}
 
 class World {
 public:
@@ -432,6 +435,21 @@ public:
         importLimits_ = limits;
         ++importLimitsGeneration_;
     }
+    // render.terrainDisplacementTriangles, set by the runtime: 0 = the layers of a Terrain do not move its ground.
+    std::uint64_t terrain_relief_triangles() const { return terrainReliefTriangles_; }
+    void set_terrain_relief_triangles(std::uint64_t limit) { terrainReliefTriangles_ = limit; }
+    // render.displacementTriangles of factoria.json, set by the runtime (0: fa::displacement::kDefaultTriangles): the
+    // limit of a displaced mesh is part of its file, so whoever makes that file (the renderer, a collider) uses the same.
+    std::uint64_t displacement_triangles() const { return displacementTriangles_; }
+    void set_displacement_triangles(std::uint64_t limit) {
+        if (limit == displacementTriangles_) return;
+        displacementTriangles_ = limit;
+        ++importLimitsGeneration_;  // the colliders made under the old one are made again
+    }
+    // True in an exported game (the player), set by the runtime: its files are the ones the export packed, so nothing is
+    // made from a source file there (Collider3D.meshError reads the packed cluster file).
+    bool exported_game() const { return exportedGame_; }
+    void set_exported_game(bool exported) { exportedGame_ = exported; }
     // Render interpolation (interpolation.h): the project default, the records of the interpolated entities and the poses
     // drawn_matrix blends this frame. clear() forgets the records and keeps the settings.
     InterpState& interp() { return interp_; }
@@ -509,6 +527,10 @@ public:
     // id. clear() (every scene load that is not additive) releases them all.
     MeshStore& meshes() { return meshes_; }
     const MeshStore& meshes() const { return meshes_; }
+
+    // The displacement reliefs being made for this world (mesh_relief.h); null until one is asked for without waiting.
+    std::shared_ptr<displacement::ReliefQueue>& relief_queue() { return reliefs_; }
+    const std::shared_ptr<displacement::ReliefQueue>& relief_queue() const { return reliefs_; }
 
     // The state of this world's ParticleEmitters (particle_store.h): the live particles, their random sequences and
     // what the renderer draws. Owned by the world, so two worlds that have entities with the same handle (the editor's
@@ -636,6 +658,9 @@ private:
     std::vector<Entity> boneTargets_;
     ImportLimits importLimits_;
     std::uint64_t importLimitsGeneration_ = 0;
+    std::uint64_t displacementTriangles_ = 0;
+    std::uint64_t terrainReliefTriangles_ = 500'000;
+    bool exportedGame_ = false;
     EdgeInsets safeInsets_;
     float uiScale_ = 1.0f;
     UiTooltipSettings tooltipSettings_;
@@ -649,6 +674,7 @@ private:
     std::uint64_t sceneGeneration_ = 0;
     int vfxLive_ = 0;
     MeshStore meshes_;
+    std::shared_ptr<displacement::ReliefQueue> reliefs_;
     std::unique_ptr<ParticleStore> particles_;
     std::unique_ptr<GroundFx> groundFx_;
     std::unique_ptr<Puppet2DStore> puppets2d_;

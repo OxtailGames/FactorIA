@@ -1006,6 +1006,8 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     e.samplerAnisotropy = q.samplerAnisotropy;
     e.independentBlend = q.independentBlend;
     e.dualSrcBlend = q.dualSrcBlend;
+    e.multiDrawIndirect = q.multiDrawIndirect;
+    e.drawIndirectFirstInstance = q.drawIndirectFirstInstance;
     e.shaderClipDistance = q.shaderClipDistance;
     e.depthBiasClamp = q.depthBiasClamp;
     e.imageCubeArray = q.imageCubeArray;
@@ -1017,12 +1019,14 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     e.textureCompressionETC2 = q.textureCompressionETC2;
     e.textureCompressionASTC_LDR = q.textureCompressionASTC_LDR;
     anisotropy_ = q.samplerAnisotropy == VK_TRUE;
+    indirectPerCall_ = q.multiDrawIndirect ? std::max<std::uint32_t>(1u, props_.limits.maxDrawIndirectCount) : 1u;
     depthBiasClamp_ = q.depthBiasClamp == VK_TRUE;
     imageView2DOn3D_ = !portability_ || qPort.imageView2DOn3DImage;
     imageView2DOn3DReal_ = imageView2DOn3D_;
     features_.mrtIndependentBlendState = q.independentBlend == VK_TRUE;
     features_.mrtIndependentWriteMask = q.independentBlend == VK_TRUE;
     features_.dualSourceBlending = q.dualSrcBlend == VK_TRUE;
+    features_.drawIndirectFirstInstance = q.drawIndirectFirstInstance == VK_TRUE;
     features_.clipDistance = q.shaderClipDistance == VK_TRUE;
 
     // The queues of each family: as many as its highest index needs (the async compute queue may be the graphics
@@ -1594,6 +1598,7 @@ void VulkanDevice::init_caps() {
     f.imageClampToBorder = true;
     f.compute = true;
     f.dispatchIndirect = true;
+    f.drawIndirect = true;
     f.msaaTextureBindings = true;
     f.separateBufferTypes = false;
     f.drawBaseVertex = true;
@@ -1619,6 +1624,7 @@ void VulkanDevice::init_caps() {
     l.maxImageSize3d = clamp_int(d.maxImageDimension3D);
     l.maxImageSizeArray = clamp_int(d.maxImageDimension2D);
     l.maxImageArrayLayers = clamp_int(d.maxImageArrayLayers);
+    l.maxDrawIndirectCount = kMaxDrawIndirectCount;
     l.maxVertexAttrs = std::min(clamp_int(d.maxVertexInputAttributes), kMaxVertexAttributes);
     l.maxColorAttachments = std::min(clamp_int(d.maxColorAttachments), kMaxColorAttachments);
     l.maxTextureBindingsPerStage = std::min(clamp_int(d.maxPerStageDescriptorSampledImages), kMaxViews);
@@ -2677,6 +2683,7 @@ void VulkanDevice::commit() {
         for (int k = 0; k < kQueueKinds; ++k) f.values[k] = queues_[k].value;
         frameValues_.push_back(f);
         ring_.end_frame(frame_);
+        reset_uniform_frame();
         ++frame_;
         // The frame that starts now reuses the slot (descriptor pool, ring room) of frame_ - framesInFlight_.
         if (frame_ >= std::uint64_t(framesInFlight_)) {

@@ -120,5 +120,6 @@ void register_foliage_atlas_commands(Engine& engine, Engine::Impl& impl);
 void register_foliage_cut_commands(Engine& engine, Engine::Impl& impl);
 // foliage_wind_commands.cpp: foliage.paint_wind (the wind mask of a Foliage; M111.2c).
 void register_foliage_wind_commands(Engine& engine, Engine::Impl& impl);
+void register_displacement_commands(Engine& engine, Engine::Impl& impl);
 
 }  // namespace fa

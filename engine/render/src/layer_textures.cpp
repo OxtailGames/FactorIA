@@ -7,6 +7,7 @@
 
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
+#include "fa/core/ktx2_file.h"
 #include "render_internal.h"
 
 namespace fa::render {
@@ -132,10 +133,20 @@ struct Sources {
                 error = img.error().message;
                 if (is_import_limit_error(img.error())) error += " " + img.error().hint;
             }
-        } else if (feature_on(player_features(), Feature::KTX2)) {  // the slim player has no KTX2 twins (M89)
+        } else if (usable_texture_twin(r.path + kTextureTwinExtension)) {  // the slim player reads raw twins only (M89)
             if (auto twin = fs::read_bytes(r.path + kTextureTwinExtension); twin) {
                 // An export replaces the picture by its GPU twin: read the twin as RGBA8.
-                auto tex = transcode_ktx2_as(twin->data(), twin->size(), gpu::PixelFormat::Rgba8, limits, r.path);
+                Result<TranscodedTexture> tex = make_error("its GPU twin cannot be read as RGBA8 here");
+                if (is_raw_ktx2(twin->data(), twin->size())) {
+                    auto raw = decode_raw_ktx2(twin->data(), twin->size(), limits, r.path);
+                    if (raw)
+                        tex = TranscodedTexture{
+                            raw->width, raw->height, gpu::PixelFormat::Rgba8, {std::move(raw->rgba)}, {}};
+                    else
+                        tex = raw.error();
+                } else if (feature_on(player_features(), Feature::KTX2)) {
+                    tex = transcode_ktx2_as(twin->data(), twin->size(), gpu::PixelFormat::Rgba8, limits, r.path);
+                }
                 if (tex && !tex->levels.empty() && tex->width > 0 && tex->height > 0 &&
                     tex->levels[0].size() == std::size_t(tex->width) * std::size_t(tex->height) * 4 &&
                     std::uint64_t(tex->width) * std::uint64_t(tex->height) <= kMaxLayerPackPixels) {

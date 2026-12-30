@@ -63,6 +63,7 @@ reader:decompress(Codec::GDeflate)      gdeflate
 reader:zlib_decompress                  zlib
 reader:parse_signature_file             signature
 reader:decode_ktx2                      ktx2
+reader:read_vt_info                     vt
 reader:decode_hdr                       hdr
 reader:decode_exr                       exr
 reader:decode_gif                       gif
@@ -92,6 +93,10 @@ reader:parse_ies                        ies_lut
 reader:parse_cube_lut                   ies_lut
 reader:decode_terrain_heightmap         terrain
 reader:decode_probe_set                 probes
+reader:read_cluster_info                clusters
+reader:read_cluster_page                clusters
+reader:decode_cluster                   clusters
+reader:sdf::deserialize                 mesh_sdf
 reader:Session::feed                    websocket
 reader:parse_client_request             websocket
 reader:parse_url                        websocket

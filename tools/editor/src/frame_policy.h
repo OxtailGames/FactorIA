@@ -68,27 +68,30 @@ public:
     // `always`: a frame that runs draws, but that alone is not a change: a paused game, whose picture still settles.
     bool wants(const SceneKey& key, bool moving, bool always = false) {
         changed_ = moving || left_ > 0 || !(key == last_);
-        if (!changed_ && still_ == 0) return always;
+        if (!changed_ && still_ == 0 && !loading_) return always;
         if (left_ > 0)
             --left_;
-        else if (!changed_)
+        else if (!changed_ && still_ > 0)
             --still_;
         return true;
     }
     // The world was drawn: `key` as it is after the draw, `still` what the renderer says is left to do if nothing else
     // changes (Renderer::still_work().frames()). It counts from the last change: the frames drawn for it count it down.
-    void drawn(const SceneKey& key, int still = 0) {
+    // `loading` (StillWork::loading): something arrives a step a frame, and each step is a change.
+    void drawn(const SceneKey& key, int still = 0, bool loading = false) {
         last_ = key;
-        if (changed_) still_ = still;
+        if (changed_ || loading || loading_) still_ = still;
+        loading_ = loading;
     }
     // Frames the renderer still owes a world that no longer changes: the editor asks for them while there are any.
-    bool settling() const { return still_ > 0; }
+    bool settling() const { return still_ > 0 || loading_; }
 
 private:
     static constexpr int kTouchedFrames = 3;
     SceneKey last_;
     int left_ = kTouchedFrames;
     int still_ = 0;
+    bool loading_ = false;
     bool changed_ = true;
 };
 // Whether a frame that ran for this cause draws the world: a wake from another thread or a panel's timer may bring or

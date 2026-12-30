@@ -20,6 +20,7 @@
 
 #include "shaders/blit.glsl.h"
 #include "shaders/bloom.glsl.h"
+#include "shaders/cluster_cull.glsl.h"
 #include "shaders/colorfilter.glsl.h"
 #include "shaders/debug_quads.glsl.h"
 #include "shaders/dof.glsl.h"
@@ -27,12 +28,18 @@
 #include "shaders/exposure.glsl.h"
 #include "shaders/fog.glsl.h"
 #include "shaders/gi2d.glsl.h"
+#include "shaders/gpu_cull.glsl.h"
+#include "shaders/ground.glsl.h"
 #include "shaders/hdri.glsl.h"
 #include "shaders/hiz.glsl.h"
 #include "shaders/impostor.glsl.h"
+#include "shaders/indirect_probe.glsl.h"
 #include "shaders/light.glsl.h"
 #include "shaders/mesh.glsl.h"
 #include "shaders/mesh_clip.glsl.h"
+#include "shaders/mesh_clip_wind.glsl.h"
+#include "shaders/mesh_cluster.glsl.h"
+#include "shaders/mesh_visbuf.glsl.h"
 #include "shaders/motion_blur.glsl.h"
 #include "shaders/motion_object.glsl.h"
 #include "shaders/ocean_fft.glsl.h"
@@ -45,10 +52,13 @@
 #include "shaders/rt_denoise.glsl.h"
 #include "shaders/rt_skin.glsl.h"
 #include "shaders/screen.glsl.h"
+#include "shaders/shadow_tint.glsl.h"
 #include "shaders/shells.glsl.h"
 #include "shaders/sky.glsl.h"
 #include "shaders/sky_physical.glsl.h"
+#include "shaders/softrays.glsl.h"
 #include "shaders/ssao.glsl.h"
+#include "shaders/ssgi.glsl.h"
 #include "shaders/ssr.glsl.h"
 #include "shaders/subsurface.glsl.h"
 #include "shaders/sun_shafts.glsl.h"
@@ -60,6 +70,8 @@
 #include "shaders/upscale_rr.glsl.h"
 #include "shaders/upscale_spatial.glsl.h"
 #include "shaders/volumetric.glsl.h"
+#include "shaders/vsm.glsl.h"
+#include "shaders/vt_feedback.glsl.h"
 #include "shaders/water2d.glsl.h"
 #include "shaders/water3d.glsl.h"
 #include "shaders/xmit.glsl.h"
@@ -74,6 +86,9 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &bloom_glsl430_pack_texts,
     &bloom_hlsl5_pack_texts,
     &bloom_metal_pack_texts,
+    &cluster_cull_glsl430_pack_texts,
+    &cluster_cull_hlsl5_pack_texts,
+    &cluster_cull_metal_pack_texts,
     &colorfilter_glsl300es_pack_texts,
     &colorfilter_glsl430_pack_texts,
     &colorfilter_hlsl5_pack_texts,
@@ -102,6 +117,13 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &gi2d_glsl430_pack_texts,
     &gi2d_hlsl5_pack_texts,
     &gi2d_metal_pack_texts,
+    &gpu_cull_glsl430_pack_texts,
+    &gpu_cull_hlsl5_pack_texts,
+    &gpu_cull_metal_pack_texts,
+    &ground_glsl300es_pack_texts,
+    &ground_glsl430_pack_texts,
+    &ground_hlsl5_pack_texts,
+    &ground_metal_pack_texts,
     &hdri_glsl300es_pack_texts,
     &hdri_glsl430_pack_texts,
     &hdri_hlsl5_pack_texts,
@@ -113,6 +135,9 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &impostor_glsl430_pack_texts,
     &impostor_hlsl5_pack_texts,
     &impostor_metal_pack_texts,
+    &indirect_probe_glsl430_pack_texts,
+    &indirect_probe_hlsl5_pack_texts,
+    &indirect_probe_metal_pack_texts,
     &light_glsl300es_pack_texts,
     &light_glsl430_pack_texts,
     &light_hlsl5_pack_texts,
@@ -125,6 +150,16 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &mesh_clip_glsl430_pack_texts,
     &mesh_clip_hlsl5_pack_texts,
     &mesh_clip_metal_pack_texts,
+    &mesh_clip_wind_glsl300es_pack_texts,
+    &mesh_clip_wind_glsl430_pack_texts,
+    &mesh_clip_wind_hlsl5_pack_texts,
+    &mesh_clip_wind_metal_pack_texts,
+    &mesh_cluster_glsl430_pack_texts,
+    &mesh_cluster_hlsl5_pack_texts,
+    &mesh_cluster_metal_pack_texts,
+    &mesh_visbuf_glsl430_pack_texts,
+    &mesh_visbuf_hlsl5_pack_texts,
+    &mesh_visbuf_metal_pack_texts,
     &motion_blur_glsl300es_pack_texts,
     &motion_blur_glsl430_pack_texts,
     &motion_blur_hlsl5_pack_texts,
@@ -171,6 +206,10 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &screen_glsl430_pack_texts,
     &screen_hlsl5_pack_texts,
     &screen_metal_pack_texts,
+    &shadow_tint_glsl300es_pack_texts,
+    &shadow_tint_glsl430_pack_texts,
+    &shadow_tint_hlsl5_pack_texts,
+    &shadow_tint_metal_pack_texts,
     &shells_glsl300es_pack_texts,
     &shells_glsl430_pack_texts,
     &shells_hlsl5_pack_texts,
@@ -183,10 +222,17 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &sky_physical_glsl430_pack_texts,
     &sky_physical_hlsl5_pack_texts,
     &sky_physical_metal_pack_texts,
+    &softrays_glsl430_pack_texts,
+    &softrays_hlsl5_pack_texts,
+    &softrays_metal_pack_texts,
     &ssao_glsl300es_pack_texts,
     &ssao_glsl430_pack_texts,
     &ssao_hlsl5_pack_texts,
     &ssao_metal_pack_texts,
+    &ssgi_glsl300es_pack_texts,
+    &ssgi_glsl430_pack_texts,
+    &ssgi_hlsl5_pack_texts,
+    &ssgi_metal_pack_texts,
     &ssr_glsl300es_pack_texts,
     &ssr_glsl430_pack_texts,
     &ssr_hlsl5_pack_texts,
@@ -231,6 +277,12 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &volumetric_glsl430_pack_texts,
     &volumetric_hlsl5_pack_texts,
     &volumetric_metal_pack_texts,
+    &vsm_glsl430_pack_texts,
+    &vsm_hlsl5_pack_texts,
+    &vsm_metal_pack_texts,
+    &vt_feedback_glsl430_pack_texts,
+    &vt_feedback_hlsl5_pack_texts,
+    &vt_feedback_metal_pack_texts,
     &water2d_glsl300es_pack_texts,
     &water2d_glsl430_pack_texts,
     &water2d_hlsl5_pack_texts,
@@ -256,6 +308,11 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &bloom_bright_shader_desc,
     &bloom_composite_shader_desc,
     &bloom_down_shader_desc,
+    &cluster_cull_cluster_cull_shader_desc,
+    &cluster_cull_cluster_cull_skin_shader_desc,
+    &cluster_cull_cluster_expand_shader_desc,
+    &cluster_cull_cluster_expand_skin_shader_desc,
+    &cluster_cull_cluster_finish_shader_desc,
     &colorfilter_colorfilter_shader_desc,
     &debug_quads_debug_quads_shader_desc,
     &dof_composite_shader_desc,
@@ -274,12 +331,20 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &gi2d_jfa_shader_desc,
     &gi2d_seed_shader_desc,
     &gi2d_seed_emit_shader_desc,
+    &gpu_cull_gpu_cull_shader_desc,
+    &gpu_cull_gpu_pyramid_shader_desc,
+    &ground_decal_shader_desc,
+    &ground_layers_shader_desc,
+    &ground_mesh_shader_desc,
     &hdri_hdri_shader_desc,
     &hiz_hiz_shader_desc,
     &impostor_gbuffer_shader_desc,
     &impostor_impostor_shader_desc,
     &impostor_prepass_shader_desc,
     &impostor_shadow_shader_desc,
+    &indirect_probe_copy_shader_desc,
+    &indirect_probe_draw_shader_desc,
+    &indirect_probe_mark_shader_desc,
     &light_light_shader_desc,
     &mesh_debugview_shader_desc,
     &mesh_debugview_morph_shader_desc,
@@ -329,6 +394,22 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &mesh_clip_shadow_morph_shader_desc,
     &mesh_clip_shadow_skin_shader_desc,
     &mesh_clip_shadow_skin_morph_shader_desc,
+    &mesh_clip_wind_mesh_shader_desc,
+    &mesh_clip_wind_prepass_shader_desc,
+    &mesh_clip_wind_shadow_shader_desc,
+    &mesh_cluster_color_shader_desc,
+    &mesh_cluster_color_skin_shader_desc,
+    &mesh_cluster_main_shader_desc,
+    &mesh_cluster_main_skin_shader_desc,
+    &mesh_cluster_prepass_shader_desc,
+    &mesh_cluster_prepass_skin_shader_desc,
+    &mesh_cluster_shadow_shader_desc,
+    &mesh_cluster_shadow_clip_shader_desc,
+    &mesh_cluster_shadow_clip_skin_shader_desc,
+    &mesh_cluster_shadow_skin_shader_desc,
+    &mesh_visbuf_resolve_shader_desc,
+    &mesh_visbuf_tiles_shader_desc,
+    &mesh_visbuf_vis_shader_desc,
     &motion_blur_motion_shader_desc,
     &motion_object_gather_shader_desc,
     &motion_object_tile_shader_desc,
@@ -352,6 +433,7 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &probe_gi_meta_shader_desc,
     &probe_oct_cube_shader_desc,
     &probe_oct_ggx_shader_desc,
+    &probe_pv_resolve_shader_desc,
     &probe_sh_shader_desc,
     &probe_sh_cube_shader_desc,
     &quad_quad_shader_desc,
@@ -367,6 +449,9 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &rt_denoise_up_shader_desc,
     &rt_skin_rt_skin_shader_desc,
     &screen_screen_shader_desc,
+    &shadow_tint_caster_shader_desc,
+    &shadow_tint_particle_shader_desc,
+    &shadow_tint_screen_shader_desc,
     &shells_prepass_shader_desc,
     &shells_prepass_skin_shader_desc,
     &shells_shadow_shader_desc,
@@ -378,9 +463,23 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &skyphys_sky_shader_desc,
     &skyphys_skyview_shader_desc,
     &skyphys_transmittance_shader_desc,
+    &softrays_apply_shader_desc,
+    &softrays_gather_shader_desc,
+    &softrays_light_shader_desc,
+    &softrays_place_shader_desc,
+    &softrays_project_shader_desc,
+    &softrays_resolve_shader_desc,
+    &softrays_trace_shader_desc,
+    &softrays_update_shader_desc,
     &ssao_ao_shader_desc,
     &ssao_apply_shader_desc,
     &ssao_blur_shader_desc,
+    &ssgi_apply_shader_desc,
+    &ssgi_blur_shader_desc,
+    &ssgi_levels_shader_desc,
+    &ssgi_temporal_shader_desc,
+    &ssgi_trace_shader_desc,
+    &ssgi_upsample_shader_desc,
     &ssr_copy_shader_desc,
     &ssr_trace_shader_desc,
     &subsurface_add_shader_desc,
@@ -405,6 +504,10 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &upscale_spatial_spatial_sharpen_shader_desc,
     &volumetric_apply_shader_desc,
     &volumetric_march_shader_desc,
+    &vsm_clear_shader_desc,
+    &vsm_copy_shader_desc,
+    &vsm_mark_shader_desc,
+    &vt_feedback_copy_shader_desc,
     &water2d_copy_shader_desc,
     &water2d_fx_shader_desc,
     &water3d_prepass_shader_desc,

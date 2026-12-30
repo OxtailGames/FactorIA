@@ -24,6 +24,8 @@
 #include "fa/render/probe.h"
 #include "frame.h"
 #include "render_internal.h"
+#include "renderer_probe_volumes.h"
+#include "renderer_pv_live.h"
 
 namespace fa {
 struct ImageF;
@@ -32,8 +34,11 @@ struct ImageF;
 namespace fa::render {
 
 inline constexpr int kGiScratchSlot = kProbeSlots + 1;  // the realtime GI's: one probe at a time is filtered through it
-inline constexpr int kProbeScratchSlots =
-    kProbeSlots + 2;                             // kProbeSlots is the synchronous capture's, the one after it the GI's
+inline constexpr int kPvScratchSlot = kProbeSlots + 2;  // the realtime ProbeVolumes'
+// kProbeSlots is the synchronous capture's, the two after it the GI's and the volumes'.
+inline constexpr int kProbeScratchSlots = kProbeSlots + 3;
+// The view_image keys of the faces the GI and the volumes capture (bit 61 is the probes').
+inline constexpr std::uint64_t kGiViewKeyBit = (1ull << 61) | (1ull << 41);
 inline constexpr int kProbeSyncAtlasSize = 512;  // holds one 256 tile (388 x 259)
 
 // What the plan of a realtime GI capture face tells the graph and gets back (JobPlan::gi, renderer_gi.cpp).
@@ -65,6 +70,8 @@ public:
     bool ready(Gpu& gpu);
     gpu::PixelFormat format() const { return format_; }
     bool rgba8() const { return format_ == gpu::PixelFormat::Rgba8; }
+    // True once ready() or pv_ready() found that this GPU cannot light by probe volumes.
+    bool pv_unusable() const { return state_ < 0 || pvState_ < 0 || (state_ > 0 && rgba8()); }
     gpu::Sampler sampler() const { return sampler_; }
     // Tests only: the next ready() makes RGBA8 images (call before ready()).
     static void force_rgba8_for_tests(bool force);
@@ -113,10 +120,21 @@ public:
     // with weight `blend` (1 replaces it: a probe's first capture; 1 - hysteresis afterwards).
     void filter_gi(Gpu& gpu, Atlas& atlas, int slot, int block, int resolution, float blend, float maxDistance,
                    int* drawCalls);
+    // The same into the block whose first texel is `at` of any image with attachment usage (a ProbeVolume's captured one).
+    // With `meta` the meta texel gets those four values instead, replacing what was there.
+    void filter_block(Gpu& gpu, Atlas& atlas, int slot, GiTexel at, int resolution, float blend, float maxDistance,
+                      const float* meta, int* drawCalls);
     // The blocks `blocks` of the band from the RGBA16F image `band` (the ray traced probes' kernel wrote it, rt_gi.h): each block's texels at
     // (block origin x, block origin y - kProbeAtlasSize) blended into the atlas, each with the weight its own alpha holds. One pass of the
     // atlas for all of them, one draw (counted in `drawCalls`) a block.
     void blit_gi(Gpu& gpu, Atlas& atlas, gpu::View band, const std::vector<int>& blocks, int* drawCalls);
+
+    // ---- the ProbeVolumes (renderer_probe_volumes.cpp) ----
+    // Makes the program of pv_resolve on first use. False (logged once) when this GPU cannot.
+    bool pv_ready();
+    // The rectangles of the atlas's band from the ProbeVolumes' source image, in one pass (probe.glsl, fs_pv_resolve).
+    void pv_resolve(Gpu& gpu, gpu::View atlasTarget, gpu::View source, const std::vector<PvRect>& rects, int hourRows,
+                    int paramRow, int* drawCalls);
 
     void release();
 
@@ -136,6 +154,8 @@ private:
         GiMeta,
         ShBlend,
         BlitBlend,
+        PvMeta,  // gi_meta's shader without blending
+        PvResolve,
         All  // the ones gi_ready() makes (ShBlend, BlitBlend: the Sh and Blit programs that blend)
     };
     struct DistImage {
@@ -145,6 +165,7 @@ private:
     };
     void release_gi();
     int giState_ = 0;  // 0 = not made, 1 = ready, -1 = failed (logged)
+    int pvState_ = 0;  // the same, of pv_ready()
     gpu::Sampler nearest_{};
     std::vector<DistImage> dist_;
     struct Scratch {
@@ -237,8 +258,9 @@ struct GiSystem {
     struct Job {
         std::uint64_t grid = 0;
         int probe = 0, face = 0, distIndex = 0;
-        bool last = false;   // the sixth face of the capture: the block is filtered after it
-        bool first = false;  // the probe's first capture: it replaces the block instead of blending into it
+        bool last = false;           // the sixth face of the capture: the block is filtered after it
+        bool first = false;          // the probe's first capture: it replaces the block instead of blending into it
+        std::uint64_t prevLast = 0;  // the probe's place in the grid's order, for a capture that waits
         // A capture planned next to the ray traced update of the same probe (`rtInsured`): gi_finish drops it when the rays ran, and makes it
         // the probe's update when they did not.
         bool insurance = false;
@@ -319,6 +341,26 @@ struct ProbeSystem {
     std::vector<std::uint64_t> uploads;
     std::string skyState;  // "ready", "noSky" (the scene draws no sky material: the meshes keep the gradient), "failed"
     GiSystem gi;           // the RealtimeGI grids (they share the atlas)
+    PvSystem pv;           // the ProbeVolumes (their blocks are in the band too)
+    std::vector<Vec3> eyes;                      // what pv is planned with: kept, so a frame allocates nothing for it
+    std::vector<PvEye> pvCameras;                // the cameras of the frame's picture
+    std::uint64_t atlasMade = 0, atlasSeen = 0;  // atlases made, and the count the RealtimeGI grids were planned with
+    bool atlasForVolumes = false;                // the atlas is as tall as the ProbeVolumes need
+    // The ProbeVolumes in mode realtime (renderer_pv_capture.cpp).
+    PvLive pvLive;
+    ProbeGpu::Atlas pvCaptured;  // the filtered captures, laid out as pv's source image
+    std::vector<PvEye> pvViews;  // pvCameras in the baked world's coordinates: what is captured first
+    PvChanges pvChanges;
+    struct PvJob {
+        int pick = 0, face = 0, distIndex = 0;
+        gpu::View picture{};
+    };
+    std::vector<PvCaptureJob> pvPicks;  // this frame's
+    std::vector<PvJob> pvJobs;
+    std::deque<Frame> pvFrames;  // as `frames`: a job keeps a reference
+    std::deque<GiFacePlan> pvPlans;
+    int pvFrameCaptures = 0;        // probes of the volumes captured by the last frame
+    bool pvCapturesDenied = false;  // tests: behave as a GPU that cannot capture
 };
 
 }  // namespace fa::render

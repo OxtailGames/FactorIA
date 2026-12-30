@@ -121,7 +121,7 @@ the same reason a replay or a fixed step reproduces the picture.
 last cascade (further than the shadow distance) is unshadowed. With few steps (`low`) and a long `volumetricDistance` each step is long, so thin shafts and
 small gaps come out coarse and grainy: shorten the distance or raise the quality. Point and spot lights are read from the light data texture the mesh shaders use, so a light the renderer left out of it (more lights than the
 per-camera limit, `stats.lightsDropped`) has no shafts either. The medium has no emission, no per-light color of its own and no local fog volumes. The shadow of the
-sun is read from the cascades the camera draws that frame: a sun with `castShadows` off shines through everything. Light cookies (M73.1)
-are not read yet: the march multiplies each local light by its attenuation and cone in `local_atten` (shaders/volumetric.glsl), which is
-where a cookie lookup goes, with the light's table index at hand.
+sun is read from the cascades the camera draws that frame: a sun with `castShadows` off shines through everything. The fog reads a
+light's `cookie` or `function` ([light functions](RENDERING_LIGHT_FUNCTIONS.md)), so its shaft shows the picture; it does not read `ies`
+profiles or `lightChannels`.
 

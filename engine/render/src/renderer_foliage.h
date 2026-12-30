@@ -25,6 +25,7 @@
 #include "mesh_batch.h"
 #include "render_internal.h"
 #include "renderer_impostor.h"
+#include "terrain_lod.h"
 
 namespace fa {
 class World;
@@ -33,6 +34,8 @@ class World;
 namespace fa::render {
 
 class OcclusionBuffer;
+class GpuScene;
+struct GpuPlantView;
 
 class FoliageRenderer {
 public:
@@ -65,11 +68,18 @@ public:
         gpu::Device* device = nullptr;
         ImpostorDraws* impostorDraws = nullptr;
         ImpostorCamera impostorCamera;
+        // With render.gpuDriven: the GPU scene that keeps the instances as records (M129.4c1b), and what this camera draws of them (filled
+        // here). A field the records cannot hold (cards, sheared wind, a mesh the scene does not take, over its limits) stays with the items.
+        GpuScene* records = nullptr;
+        GpuPlantView* plants = nullptr;
+        // The terrains with relief of this camera: an instance standing on one moves with it (null = none).
+        const std::vector<TerrainReliefGround>* reliefGrounds = nullptr;
     };
     struct Counts {
         int entities = 0;  // Foliage entities with instances ready to draw
         int culled = 0;    // instances left out by the frustum, the occlusion or the fade distance (after the density)
         int items = 0;     // MeshItems appended
+        int records = 0;   // instances kept by the density of the fields the GPU scene draws
     };
     // Appends one MeshItem per instance that is drawn, or that casts a shadow into the view, to `out` (and a flag to `blended`, kept in step
     // with it: 1 = a mesh drawn with the blended ones). Starts and adopts the reads of the instances files. At most kFoliageMaxItems items, over
@@ -134,6 +144,8 @@ private:
     std::map<std::pair<const void*, std::uint64_t>, std::unique_ptr<Entry>> entries_;
     std::uint64_t pruned_ = ~std::uint64_t(0);
     std::uint64_t loads_ = 0;
+    std::uint64_t dataSerial_ =
+        0;  // of the data and the masks of the entries: never the same for two, so the records can tell
     std::vector<std::vector<MeshItem>>
         buckets_;  // gather(): the items of one Foliage by (mesh, level), appended in this order
     bool capWarned_ = false;

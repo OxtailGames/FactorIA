@@ -570,6 +570,18 @@ void fa_sapp_loop_pause(double seconds) {
 #endif
 }
 
+// The textures a vertex shader may read on an OpenGL backend (GLES 3 and WebGL2 promise 16); 0 where no such limit applies.
+// Call it with the context current (sg_setup() done).
+int fa_gl_vertex_texture_units(void) {
+#if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
+    GLint units = 0;
+    glGetIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &units);
+    return (int)units;
+#else
+    return 0;
+#endif
+}
+
 void fa_sapp_loop_kick(bool (*frame_wanted)(void)) {
 #if !TARGET_OS_IPHONE && defined(SOKOL_METAL)
     dispatch_async(dispatch_get_main_queue(), ^{

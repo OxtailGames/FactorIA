@@ -80,6 +80,7 @@ struct SplineMesh {
     SplineMeshCollider collider = SplineMeshCollider::None;
     float pieceLength = 4.0f;
     bool castShadows = true;
+    bool inGroundTexture = false;  // MeshRenderer.inGroundTexture of the generated mesh (M128.3)
 };
 
 // A named cross-section: points in metres, x towards the curve's right, y up, listed left to right.

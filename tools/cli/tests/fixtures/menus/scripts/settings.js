@@ -138,7 +138,7 @@ export const GRAPHICS_EFFECTS = [
 
 // The PostProcess switches each quality below "high" turns off (the costly ones first); the effects that shape the picture itself
 // (exposure, tonemap, grading, the colour filter, fog) are never touched.
-const EXPENSIVE = ["ssaoEnabled", "ssrEnabled", "depthOfFieldEnabled", "motionBlurEnabled", "sunShaftsEnabled", "radialBlurEnabled"];
+const EXPENSIVE = ["ssaoEnabled", "ssgiEnabled", "ssrEnabled", "depthOfFieldEnabled", "motionBlurEnabled", "sunShaftsEnabled", "radialBlurEnabled"];
 const QUALITY_OFF = {
   high: [],
   medium: EXPENSIVE,

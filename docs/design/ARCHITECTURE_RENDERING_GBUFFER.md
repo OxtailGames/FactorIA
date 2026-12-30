@@ -21,7 +21,7 @@ Two RGBA8 images of the size of the prepass (the render size of the camera's rec
 | Image | r | g | b | a |
 |---|---|---|---|---|
 | albedo (colour 0) | albedo red | albedo green | albedo blue | 1 where an opaque mesh was drawn, else 0 |
-| material (colour 1) | roughness (0.05 to 1) | metalness (0 to 1) | 0 (spare) | 1 where an opaque mesh was drawn, else 0 |
+| material (colour 1) | roughness (0.05 to 1) | metalness (0 to 1) | 1 on an unlit surface, else 0.5 * (1 - the material's occlusion) | 1 where an opaque mesh was drawn, else 0 |
 
 The albedo is the surface's base colour in **linear** colour (the mesh renderer's colour times the base texture and the vertex colour),
 clamped to 0..1. A metal's base colour is its albedo here too: the consumer derives what it needs (the Ray Reconstruction pass makes the
@@ -97,6 +97,8 @@ texture).
   runtime (a fake Streamline) stay as they were; `RendererTestAccess::rr_guide_programs` builds both guide programs on any GPU.
 - **Debug views** `albedo` and `material` (`prepass_view.glsl` modes 5 and 6): the albedo's rgb, and the material as red = roughness,
   green = metalness; black where nothing was drawn.
+- **Screen-space global illumination** (M126.1, `renderer_ssgi.cpp`) requests it while `ssgiEnabled`: albedo and metalness weigh the
+  bounce, an unlit pixel receives none, and the material's occlusion (colour 1, blue) weighs what a lit one receives.
 - **Screen-space reflections** do not read it: their look does not change (the SSR comment in `src/renderer_ssr.h` says so).
 
 ## Tests

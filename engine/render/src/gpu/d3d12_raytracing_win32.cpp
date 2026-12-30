@@ -527,11 +527,15 @@ Result<void> D3d12CommandList::build_tlas(const TlasBuild& b) {
         int problems = 0;
         for (std::size_t i = 0; i < n; ++i) {
             const AccelInstance& in = b.instances[i];
-            const std::string name = "instances[" + std::to_string(i) + "]";
-            const std::size_t before = what.size();
             const D3d12Device::AccelRecord* blas = device_.accels_.get(in.blas.id);
             std::uint64_t address = 0;
-            if (problems < kMaxReportedProblems) {
+            bool finite = true;
+            for (float v : in.transform) finite = finite && std::isfinite(v);
+            const bool sound = blas && blas->tracked && blas->kind == AccelKind::Blas && blas->built &&
+                               in.customIndex <= kMaxCustomIndex && finite;
+            // A scene has tens of thousands of these: the text is made only for one that is wrong.
+            if (!sound && problems < kMaxReportedProblems) {
+                const std::string name = "instances[" + std::to_string(i) + "]";
                 if (!blas || !blas->tracked)
                     add(what, name + ".blas (acceleration structure " + std::to_string(in.blas.id) +
                                   ") is not a live structure: destroy a BLAS only after the TLAS that names it is no "
@@ -545,12 +549,8 @@ Result<void> D3d12CommandList::build_tlas(const TlasBuild& b) {
                 if (in.customIndex > kMaxCustomIndex)
                     add(what, name + ".customIndex " + std::to_string(in.customIndex) +
                                   " does not fit in 24 bits (at most " + std::to_string(kMaxCustomIndex) + ")");
-                for (float v : in.transform)
-                    if (!std::isfinite(v)) {
-                        add(what, name + ".transform has a NaN or infinite value");
-                        break;
-                    }
-                if (what.size() != before) ++problems;
+                if (!finite) add(what, name + ".transform has a NaN or infinite value");
+                ++problems;
             }
             if (blas && blas->tracked) {
                 address = blas->address;

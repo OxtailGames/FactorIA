@@ -343,6 +343,57 @@ TEST_CASE("local shadows: the shadow region is one index texel per light and a r
     CHECK(at(s + 8, 0) == 2.0f);  // the cube's header
 }
 
+TEST_CASE("local shadows: the record of a light in pages holds its faces' tables, and for a spot its axes") {
+    const std::vector<float> table{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
+    LocalShadowRecord cube;
+    cube.light = 0;
+    cube.kind = 4;
+    cube.paged.levelBias = 0.5f;
+    cube.paged.markSlot = 3;
+    cube.paged.nearPlane = 0.05f;
+    cube.paged.farPlane = 12.0f;
+    cube.paged.tanHalf = 2.0f;
+    cube.paged.faces[2] = {4, 1, table.data(), int(table.size())};  // two texels of table
+    cube.paged.faces[5] = {-1, 2, nullptr, 0};                      // nothing drawn
+    LocalShadowRecord spot = cube;
+    spot.light = 1;
+    spot.kind = 3;
+    spot.paged.faces = {};
+    spot.paged.faces[0] = {5, 0, table.data(), 4};
+    spot.paged.right = {0, 0, 1};
+    spot.paged.up = {0, 1, 0};
+    spot.paged.forward = {1, 0, 0};
+    const std::vector<LocalShadowRecord> records{cube, spot};
+    const std::size_t texels = local_shadow_region_texels(2, records);
+    CHECK(texels == std::size_t(2 + (kPagedCubeTexels + 2) + (kPagedSpotTexels + 1)));
+    std::vector<float> data(texels * 4, -7.0f);
+    pack_local_shadow_region(2, records, 0, data.data());
+    const auto at = [&](std::size_t texel, int c) { return data[texel * 4 + std::size_t(c)]; };
+    const std::size_t a = 2, b = a + kPagedCubeTexels + 2;
+    CHECK(at(0, 0) == float(a));
+    CHECK(at(1, 0) == float(b));
+    CHECK(at(a, 0) == 4.0f);
+    CHECK(at(a + 1, 2) == 0.5f);
+    CHECK(at(a + 1, 3) == 3.0f);
+    CHECK(at(a + 2, 1) == 12.0f);
+    CHECK(at(a + 2, 2) == doctest::Approx(4.0f / 4096.0f));
+    CHECK(at(a + 2, 3) == 2.0f);
+    CHECK(at(a + 3, 1) == -1.0f);  // a face with no page
+    CHECK(at(a + 5, 0) == float(a + kPagedCubeTexels));
+    CHECK(at(a + 5, 1) == 4.0f);
+    CHECK(at(a + 5, 2) == 1.0f);
+    CHECK(at(a + 8, 1) == -1.0f);
+    CHECK(at(a + 8, 2) == 2.0f);
+    CHECK(at(a + kPagedCubeTexels, 0) == 1.0f);
+    CHECK(at(a + kPagedCubeTexels + 1, 3) == 8.0f);
+    CHECK(at(b, 0) == 3.0f);
+    CHECK(at(b + 3, 0) == float(b + kPagedSpotTexels));
+    CHECK(at(b + 4, 2) == 1.0f);
+    CHECK(at(b + 5, 1) == 1.0f);
+    CHECK(at(b + 6, 0) == 1.0f);
+    CHECK(at(b + kPagedSpotTexels, 3) == 4.0f);
+}
+
 TEST_CASE("local shadows: with no records the light texture is the one it was before, with them the region follows the "
           "lists") {
     ClusterCamera cam;

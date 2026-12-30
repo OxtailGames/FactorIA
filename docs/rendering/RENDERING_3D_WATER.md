@@ -189,9 +189,15 @@ Gerstner waves are exactly what they were.
   anchor is a whole number of metres, so it never swims when the camera moves; and the world's origin, which a rebase moves, is in it too: the pattern is the
   absolute position's, so a rebase does not make it jump).
 - **What the shaders do.** The vertex stage adds the tile's displacement near the camera (it fades from 4 to 12 m for the finest 16-cell patch: the
-  geometry is 0.5 m a cell, so it is only a few millimetres of ripple on the nearest nodes). The fragment stage adds the tile's slope to the normal at two scales (the second one, 2.8 times as fine and not a multiple of the first, breaks the repetition
+  geometry is 0.5 m a cell, so it is only a few millimetres of ripple on the nearest nodes; `Water.nearDetail` below is finer). The fragment stage adds the tile's slope to the normal at two scales (the second one, 2.8 times as fine and not a multiple of the first, breaks the repetition
   of the tile) and the tile's jacobian (first scale) to the foam's; it fades out between 15 and 60 m from the camera, and the slope the tile had becomes roughness (the same as for the faded Gerstner
   waves), so the far sea does not look different from the one before it.
+- **Finer patches near the camera.** `Water.nearDetail` (ocean only, 0..2, default 0) adds levels under the quadtree's
+  finest one, so that short waves (the tile's above all) move the surface and not only its normal. Spacing of the vertices for the
+  16-cell patch: today 0.5 m up to 24 m from the camera; with 1, 0.25 m up to 12 m and 0.5 m to 36 m; with 2, 0.125 m
+  (the tile's texel) up to 6 m, 0.25 m to 18 m and 0.5 m to 42 m. Each coarser ring reaches farther too (the ranges are
+  the same rule from the new finest node), which is what keeps the levels without seams, and it costs more triangles.
+  `water.sample` and the buoyancy do not change.
 - **How far it can differ from `water.sample`.** At most 5 cm (`kOceanFftMaxHeight`): the tile is scaled so that four standard deviations of its height
   are within 5 cm (never scaled up: the band's height is about 5 mm from 4 m/s of wind to 7 mm at 40 m/s, so the scale stays 1 for any sea the model makes) and
   the shader clamps the height and the displacement to 5 cm. The

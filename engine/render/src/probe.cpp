@@ -365,6 +365,27 @@ void ProbeScheduler::abandon(std::uint64_t id, std::uint64_t frame, int holdFram
     }
 }
 
+void ProbeScheduler::defer(std::uint64_t id, int slot, int face) {
+    for (State& s : probes_) {
+        if (s.spec.id != id) continue;
+        if (s.completedNow) {  // plan() counted a capture that was not finished
+            --s.info.captures;
+            s.info.lastFrame = s.prevLastFrame;
+            s.refresh = s.prevRefresh;
+            s.completedNow = false;
+        }
+        s.info.facesDone = face;
+        if (face > 0) {
+            s.slot = slot;
+            slotBusy_[slot] = true;
+        } else {
+            if (s.slot >= 0) slotBusy_[s.slot] = false;
+            s.slot = -1;
+        }
+        if (s.info.captures == 0 || s.spec.update == ProbeUpdateKind::OnDemand) s.refresh = true;  // still owed
+    }
+}
+
 std::vector<ProbeScheduler::Work> ProbeScheduler::plan(std::uint64_t frame) {
     std::vector<Work> work;
     int remaining = budget_;

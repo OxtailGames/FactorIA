@@ -87,7 +87,7 @@ on, since it would move a colour off the palette.
 ### Ambient occlusion and the other screen-space effects
 
 `ssaoEnabled` darkens creases and contact points of 3D meshes (passes `ssao-*`, drawn before the bloom). Its section, its costs, the
-effects that follow it (reflections, fog) and the outline (`outlineEnabled`, depth and sprite mode) are on the page
+effects that follow it (screen-space global illumination `ssgiEnabled`, reflections, fog) and the outline (`outlineEnabled`, depth and sprite mode) are on the page
 [Screen-space effects](RENDERING_EFFECTS.md).
 
 A gamma scene's stored colours are display values already: the effects use them as they are, and a scene with exposure or tonemap

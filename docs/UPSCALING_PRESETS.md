@@ -17,11 +17,13 @@ numbers, but it blocks the frame it is called in, from a script's `update` too (
 | `temporalAA` | off | on | on | no limit |
 | `ssao` (quality) | off | on (medium) | on (high) | no limit (ultra) |
 | `ssr` (steps; also the walk of the 3D water's mirror, at most 64 steps there) | off | off | on (48) | no limit (128) |
+| `gather` (`SceneSettings.globalIllumination` `"gather"`: probes over the screen that trace rays, GLOBAL_ILLUMINATION.md) | off | low: a probe each 24 x 24 pixels | medium: 16 x 16 | no limit (high: twice the rays) |
 | `sunShafts` | off | off | on | no limit |
 | `depthOfField` (bokeh discs) | off | on (smooth) | on (bokeh) | no limit |
 | `motionBlur` (samples) | off | on (8) | on (16) | no limit (32) |
 | `shadowCascades` | 1 | 2 | 3 | 4 |
 | `shadowAtlasSize` / `shadowTileSize` | 1024 / 512 | 2048 / 1024 | 4096 / 2048 | 8192 / 4096 |
+| `shadowPageBudget` (pages of virtual shadows) | 324 | 576 | 900 | no limit (3600) |
 | `softShadows` (PCSS lights use PCF when off) | off | off | on | on |
 | `localShadows` (point and spot) | off | on | on | on |
 | `contactShadows` | off | off | on | on |
@@ -42,7 +44,9 @@ numbers, but it blocks the frame it is called in, from a script's `update` too (
 | `animatedImpostorDistance` (metres a Crowd agent plays a baked clip; beyond it is a card of the animated impostor) | 60 | 100 | 180 | no limit |
 | `maxCrowdAgents` (agents a frame draws, the nearest stay) | 500 | 2000 | 10000 | no limit (100000) |
 | `bakedAnimationTexels` (RGBA32F texels the baked clips keep, 16 bytes each) | 262144 | 1048576 | 2097152 | no limit (4194304) |
-| `realtimeGiProbesPerFrame` (the raster captures' rate; the rays' budget is not capped by it) | 2 | 4 | 8 | 32 |
+| `textureBudgetMB` (video memory of the streamed textures; only with `render.textureStreaming`) | 192 | 384 | 768 | no limit |
+| `realtimeGiProbesPerFrame` (the raster captures' rate of `RealtimeGI` and realtime `ProbeVolume`; the rays' budget is not capped by it) | 2 | 4 | 8 | 32 |
+| `probeVolumeBlocks` (`ProbeVolume` probes on the GPU at once; 2048 at most on mobile and web) | 2048 | 4096 | 8192 | 8192 |
 | `rtShadows` (the most ray traced shadows may be) | off | off | hard | no limit (soft) |
 | `rtAo` / `rtReflections` / `rtTranslucency` | off / off / off | off / off / off | on / off / off | no limit (on / on / on) |
 | `rtGi` | off | off | off | no limit (perPixel) |

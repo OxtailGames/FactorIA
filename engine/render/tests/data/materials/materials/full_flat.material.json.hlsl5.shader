@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
-  "engine": "0.79.0",
-  "template": "76c24f3788506ae8f8e1acfdef0c81b2cb7dacdfbe1baca26fb3f8bfc0e21b1c",
+  "engine": "0.81.0",
+  "template": "d3f831c0df94525918a854d6042243465e733a84c931c50d592d5645b575f7f8",
   "slang": "hlsl5",
   "params": [
     "tint"
@@ -24,7 +24,7 @@
   "programs": {
     "mesh": {
       "vs": "cbuffer fa_mesh_vs_params : register(b0)\n{\n    row_major float4x4 _92_fa_view_proj : packoffset(c0);\n    row_major float4x4 _92_fa_light_vp : packoffset(c4);\n    float4 _92_fa_uv_scale : packoffset(c8);\n    float4 _92_fa_time : packoffset(c9);\n    float4 _92_fa_lm_so : packoffset(c10);\n    float4 _92_fa_retro : packoffset(c11);\n    float4 _92_fa_weather : packoffset(c12);\n    float4 _92_fa_weather2 : packoffset(c13);\n    float4 _92_fa_wind_a : packoffset(c14);\n    float4 _92_fa_wind_b : packoffset(c15);\n    row_major float4x4 _92_fa_view_proj_r : packoffset(c16);\n    float4 _92_fa_stereo : packoffset(c20);\n};\n\n\nstatic float4 gl_Position;\nstatic float4 fa_inst_m2;\nstatic float3 fa_position;\nstatic float4 fa_inst_m0;\nstatic float4 fa_inst_m1;\nstatic float4 fa_inst_m3;\nstatic float3 fa_normal;\nstatic float2 fa_texcoord0;\nstatic float4 fa_tangent;\nstatic float4 fa_color;\n\nstruct SPIRV_Cross_Input\n{\n    float3 fa_position : TEXCOORD0;\n    float3 fa_normal : TEXCOORD1;\n    float2 fa_texcoord0 : TEXCOORD2;\n    float4 fa_tangent : TEXCOORD3;\n    float4 fa_color : TEXCOORD4;\n    float4 fa_inst_m0 : TEXCOORD5;\n    float4 fa_inst_m1 : TEXCOORD6;\n    float4 fa_inst_m2 : TEXCOORD7;\n    float4 fa_inst_m3 : TEXCOORD8;\n};\n\nstruct SPIRV_Cross_Output\n{\n    float4 gl_Position : SV_Position;\n};\n\nstatic float3 fa_inst_tint;\nstatic float4x4 fa_model;\n\nfloat3 fa_decode_tint(float enc)\n{\n    if (enc < 0.5f)\n    {\n        return 1.0f.xxx;\n    }\n    int _41 = 16777215 - clamp(int(enc), 0, 16777215);\n    return float3(float((_41 >> 16) & 255), float((_41 >> 8) & 255), float(_41 & 255)) * 0.0039215688593685626983642578125f.xxx;\n}\n\nvoid fa_inst_begin()\n{\n    float param = fa_inst_m2.w;\n    fa_inst_tint = fa_decode_tint(param);\n}\n\nfloat3 fa_world_position(float3 p)\n{\n    return mul(float4(p, 1.0f), fa_model).xyz;\n}\n\nvoid fa_user_main()\n{\n    float3 param = fa_position;\n    gl_Position = mul(float4(fa_world_position(param), 1.0f), _92_fa_view_proj);\n}\n\nvoid vert_main()\n{\n    fa_inst_tint = 1.0f.xxx;\n    fa_inst_begin();\n    fa_model = float4x4(float4(fa_inst_m0.xyz, 0.0f), float4(fa_inst_m1.xyz, 0.0f), float4(fa_inst_m2.xyz, 0.0f), float4(fa_inst_m3.xyz, 1.0f));\n    fa_user_main();\n}\n\nSPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)\n{\n    fa_inst_m2 = stage_input.fa_inst_m2;\n    fa_position = stage_input.fa_position;\n    fa_inst_m0 = stage_input.fa_inst_m0;\n    fa_inst_m1 = stage_input.fa_inst_m1;\n    fa_inst_m3 = stage_input.fa_inst_m3;\n    fa_normal = stage_input.fa_normal;\n    fa_texcoord0 = stage_input.fa_texcoord0;\n    fa_tangent = stage_input.fa_tangent;\n    fa_color = stage_input.fa_color;\n    vert_main();\n    SPIRV_Cross_Output stage_output;\n    stage_output.gl_Position = gl_Position;\n    return stage_output;\n}\n",
-      "fs": "cbuffer fa_material : register(b5)\n{\n    float4 _16_tint : packoffset(c0);\n};\n\n\nstatic float4 fa_frag_color;\n\nstruct SPIRV_Cross_Output\n{\n    float4 fa_frag_color : SV_Target0;\n};\n\nvoid fa_inst_load()\n{\n}\n\nvoid fa_user_main()\n{\n    fa_frag_color = float4(_16_tint.xyz, 1.0f);\n}\n\nvoid frag_main()\n{\n    fa_inst_load();\n    fa_user_main();\n}\n\nSPIRV_Cross_Output main()\n{\n    frag_main();\n    SPIRV_Cross_Output stage_output;\n    stage_output.fa_frag_color = fa_frag_color;\n    return stage_output;\n}\n",
+      "fs": "cbuffer fa_material : register(b5)\n{\n    float4 _26_tint : packoffset(c0);\n};\n\n\nstatic float4 fa_frag_color;\n\nstruct SPIRV_Cross_Output\n{\n    float4 fa_frag_color : SV_Target0;\n};\n\nstatic float fa_shadow_rmax;\nstatic float fa_shadow_want;\nstatic int fa_vsm_level;\nstatic float fa_vsm_fresh;\n\nvoid fa_inst_load()\n{\n}\n\nvoid fa_user_main()\n{\n    fa_frag_color = float4(_26_tint.xyz, 1.0f);\n}\n\nvoid frag_main()\n{\n    fa_shadow_rmax = 16.0f;\n    fa_shadow_want = 0.0f;\n    fa_vsm_level = -1;\n    fa_vsm_fresh = 0.0f;\n    fa_inst_load();\n    fa_user_main();\n}\n\nSPIRV_Cross_Output main()\n{\n    frag_main();\n    SPIRV_Cross_Output stage_output;\n    stage_output.fa_frag_color = fa_frag_color;\n    return stage_output;\n}\n",
       "reflection": {
         "vertex_func": {
           "entry_point": "main",
@@ -113,7 +113,7 @@
             "stage": "fragment",
             "size": 16,
             "struct_name": "fa_material",
-            "inst_name": "_16",
+            "inst_name": "_26",
             "hlsl_register_b_n": 5
           }
         ]
@@ -231,7 +231,7 @@
             "stage": "fragment",
             "size": 16,
             "struct_name": "fa_material",
-            "inst_name": "_16",
+            "inst_name": "_26",
             "hlsl_register_b_n": 5
           }
         ],

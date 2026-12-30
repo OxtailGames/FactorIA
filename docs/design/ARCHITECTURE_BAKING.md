@@ -154,7 +154,9 @@ interpolation), `sample_probes` in `lightmap_bake.cpp`, the `probes` phase in `t
 - **Interpolation.** `probe_light_at(set, p)`: per grid, trilinear over the eight corners with the invalid ones left out and renormalised, times a
   coverage that falls from 1 to 0 over one `spacing` outside the box; a point probe weighs `(1 - d / 5 m)^2`. The groups are summed by weight and
   the mean SH is `ProbeLight.sh`, with `coverage = min(1, total weight)`. `probe_light_key` quantises SH and coverage to 1/1024 into a hash
-  (0 = none). `probe_point()` snaps the sample point to a 0.25 m lattice, so nearby meshes share one key and one instanced draw;
+  (0 = none). `probe_node()` snaps the sample point to a 0.25 m lattice, so nearby meshes share one key and one instanced draw;
+  with ProbeVolumes `probe_drawn_light()` also reads the mesh's own point and takes the node's light (height snapped to 1/32 m) only
+  where the two differ by at most 1/16 of that light's brightest side (a rounded point can lie in or past a thin wall);
   `build_batches` ignores the key for the shadow runs (the shadow pass never reads the SH).
 - **Where the per-draw SH lives.** The nine coefficients are `vec4 fa_probe_sh[9]` at the end of `fa_mesh_fs_params` (and its copy in
   `mesh_full_common.glsl`, which must stay the same size): `[k].xyz` is coefficient k, `[0].w` the coverage (0 = no probe). No texture unit is
@@ -175,6 +177,31 @@ interpolation), `sample_probes` in `lightmap_bake.cpp`, the `probes` phase in `t
   the editor's probe gizmo (`tools/editor/src/probe_gizmo.cpp`) reads the first.
 - **Not done.** No occlusion between a probe and the receiver (a probe through a thin wall counts), no run-time update of the probes, no
   probe specular (reflections stay with the sky and the reflection probes).
+
+## Probe volumes (M126.2)
+
+User page: [RENDERING_PROBE_VOLUMES.md](../rendering/RENDERING_PROBE_VOLUMES.md). Code: `engine/scene/{include/fa/scene,src}/probe_volume*`
+(placement, bake, sampling, file, world), `tools/authoring/src/lightmap_probe_volumes.{h,cpp}` (the plan of a bake, `probes.preview`).
+
+- **Placement** (`place_probe_bricks`, no GPU): a brick is 4 x 4 x 4 probes over 3 cells; level L spaces them `minSpacing << L`. Coarse bricks
+  cover the box of the receivers (grown by one coarse cell, cut by the volume's box) and split while a static receiver triangle is within
+  `density` cells; neighbours differ by one level at most; probes live on one integer lattice (world aligned, shifted 0.375 `minSpacing`), so
+  bricks that touch share them. Over 4096 bricks or 65536 probes the finest level is coarsened for the whole volume and a warning says the
+  spacing that fits. Jobs run in batches that do not depend on the thread count.
+- **Bake** (`bake_probe_volume`): rays test each probe (moved out of geometry by at most 0.45 cell, else invalid; a brick wholly inside closed
+  geometry is dropped), then per hour set `sample_probes`' tracer without the direct view of the sky when `skyOcclusion` (the sky visibility is a
+  scalar SH L2 per probe), then `stitch_levels` (a probe of a fine brick on a coarse face takes the coarse interpolation, so both sides read
+  the same), then 8 x 8 octahedral depth moments. Seeds come from the lattice coordinate.
+- **File**: `FAPR` version 2 when there are volumes (else version 1, byte for byte): the groups, a directory of volumes, then chunks by world
+  cell with offset, size and checksum each (`load_probe_directory` reads the header and directory alone,
+  `load_probe_chunk` one chunk by its index, from its own bytes). SH and depth are half floats. `tools/fuzz` covers the
+  decoder (`probes`).
+- **Reading** (`sample_probe_volume`, `probe_volume_reads`): the finest brick at the point, trilinear times the Chebyshev test of the depth
+  moments, invalid probes left out, the two hour sets blended, the present sky added through `ProbeSkyTransfer`. `probe_light_at` blends volumes
+  (finest spacing first) and gives what is left to the groups; `render_scene` and `render.light_probes` use it, so meshes without a lightmap
+  receive volumes with no shader change.
+- **Stale** compares the hash of the fields and the static geometry, not lights or sky. Lightmap pages and volumes are baked whole: there is no
+  incremental rebake.
 
 ## The GPU bake (M79-P5b)
 

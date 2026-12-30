@@ -20,7 +20,7 @@
 namespace fa {
 
 const std::vector<std::string>& material_kind_names() {
-    static const std::vector<std::string> names = {"mesh", "sprite", "sky", "post", "compute"};
+    static const std::vector<std::string> names = {"mesh", "sprite", "sky", "post", "compute", "light"};
     return names;
 }
 
@@ -40,6 +40,7 @@ std::string material_template_hash(MaterialKind kind) {
         case MaterialKind::Sky: return FA_TEMPLATE_HASH_SKY;
         case MaterialKind::Post: return FA_TEMPLATE_HASH_POST;
         case MaterialKind::Compute: return FA_TEMPLATE_HASH_COMPUTE;
+        case MaterialKind::Light: return FA_TEMPLATE_HASH_LIGHT;
     }
     return {};
 }
@@ -99,6 +100,8 @@ const std::vector<const char*>& material_program_names(MaterialKind kind) {
     static const std::vector<const char*> compute = {"compute"};
     // Post: one full-screen program (post_common.glsl).
     static const std::vector<const char*> post = {"post"};
+    // Light: the one program that draws a Light.function into the light atlas (light_func_common.glsl).
+    static const std::vector<const char*> light = {"light_function"};
     static const std::vector<const char*> none;
     switch (kind) {
         case MaterialKind::Mesh: return mesh;
@@ -106,6 +109,7 @@ const std::vector<const char*>& material_program_names(MaterialKind kind) {
         case MaterialKind::Sky: return sky;
         case MaterialKind::Compute: return compute;
         case MaterialKind::Post: return post;
+        case MaterialKind::Light: return light;
         default: return none;
     }
 }
@@ -1076,8 +1080,9 @@ Result<void> Assets::build_material_checked(MaterialAsset& m) {
     m.instanceVec4 = instanceVec4;
     m.uv1 = uv1;
     m.color1 = color1;
-    m.animated = kind == MaterialKind::Sky && twin.value("animated", false);
+    m.animated = (kind == MaterialKind::Sky || kind == MaterialKind::Light) && twin.value("animated", false);
     m.usesSun = kind == MaterialKind::Sky && twin.value("usesSun", false);
+    m.readsMaps = kind == MaterialKind::Mesh && twin.value("readsMaps", false);
     m.missingNoted.clear();  // the "material-mesh" failures of the old build went too (build_material erases them)
     m.instancedNames.clear();
     for (const MaterialParamDef& p : m.instanced) m.instancedNames.push_back(p.name);
@@ -1197,6 +1202,7 @@ void Assets::build_material(MaterialAsset& m) {
                      (m.ok                              ? "\nThe previous version of the material stays in use."
                       : m.kind == MaterialKind::Post    ? "\nThe custom post passes using it are skipped."
                       : m.kind == MaterialKind::Sky     ? "\nThe sky using it is drawn as the built-in gradient."
+                      : m.kind == MaterialKind::Light   ? "\nThe lights using it shine without it."
                       : m.kind == MaterialKind::Compute ? "\nThe compute.* commands that name it fail with this error."
                                                         : "\nThe meshes and sprites using it are drawn magenta."),
                  r.error().hint);

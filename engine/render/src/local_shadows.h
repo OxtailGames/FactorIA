@@ -11,6 +11,7 @@
 // are metres, and a texel is `texelCoef * distance` metres wide.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -133,14 +134,34 @@ struct LocalShadowTileRecord {
     float nearPlane = 0.05f, farPlane = 1.0f, texelCoef = 0;
 };
 
+// A face of a light whose shadow is in virtual pages: its table (pack_face_table), if it has a page.
+struct PagedShadowFace {
+    int finest = -1;  // the finest mip of the table, -1 = no page
+    int finestCap = 0;
+    const float* table = nullptr;
+    int floats = 0;  // a multiple of 4
+};
+// What such a light's record holds instead of tiles (shadow_common.glsl, "virtual shadow maps of the point, spot and area
+// lights").
+struct PagedShadow {
+    float levelBias = 0;
+    int markSlot = -1;
+    float nearPlane = 0.05f, farPlane = 1.0f, tanHalf = 1.0f;
+    Vec3 right{1, 0, 0}, up{0, 1, 0}, forward{0, 0, -1};  // of the one face (a cube's are fixed)
+    std::array<PagedShadowFace, 6> faces{};
+};
+// Texels of such a record before its tables.
+inline constexpr int kPagedCubeTexels = 9, kPagedSpotTexels = 7;
+
 struct LocalShadowRecord {
     int light = 0;                             // the index in the light table
-    int kind = 1;                              // 1 = one tile (a spot), 2 = six faces (a point light)
+    int kind = 1;                              // 1 = one tile (a spot), 2 = six faces (a point light); in pages: 3, 4
     float fade = 0;                            // metres from the camera past which the shadow fades out (0 = never)
     int filter = 0;                            // 0 pcf, 1 hard, 2 pcss
     float softness = 0;                        // tangent of the light's angular size (pcss)
     float bias = 0, normalBias = 0;            // metres, 0 = automatic
     std::vector<LocalShadowTileRecord> tiles;  // 1 or 6
+    PagedShadow paged;                         // kinds 3 and 4
 };
 
 // The texels the region takes for a table of `lights` lights and these records (0 without records).

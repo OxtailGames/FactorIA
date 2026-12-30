@@ -67,6 +67,7 @@ Y axes, starting at the world origin. A point light projects it all around: the 
 (longitude across, latitude down, the centre of the picture in the light's forward direction, -Z) and turns with the entity. It is
 stored as a cube of six faces of 254 x 254 texels, so a 1024 x 512 or 2048 x 1024 picture is the size that is useful. An area light
 ignores `cookie` and `ies` (a warning says so once). A cookie that cannot be read is reported once and the light is drawn without it.
+`Light.function` draws the cookie with a material, animated or not: [light functions](RENDERING_LIGHT_FUNCTIONS.md).
 
 **IES profiles.** `ies` is an `.ies` file (the LM-63 photometric format of lamp makers, type C) on a point or a spot light: the light
 then shines with the measured distribution of that lamp instead of the same amount in every direction. Import one with `assets.import`
@@ -97,6 +98,8 @@ invisible next to the 2 % the fit itself has.
 | `shape`, `size` | `rectangle`, `disc`, `tube`; metres | `rectangle`, [1, 1] | drawn (M73.1b): the area light's emitter; a directional cookie's tile |
 | `cookie` | a texture | none | drawn (M73.1b): spot, directional and point lights (a point light's is an equirectangular picture) |
 | `ies` | an `.ies` file | none | drawn (M73.1b): point and spot lights |
+| `function`, `functionParams` | a material of kind `light`; its params | none | a cookie that is drawn: [light functions](RENDERING_LIGHT_FUNCTIONS.md) |
+| `lightChannels` | bit mask -1..255 | 1 | lights only the meshes that share a bit: [light channels](RENDERING_LIGHT_FUNCTIONS.md#light-channels) |
 | `castShadows` | bool | false | drawn: the first directional light that casts is the sun (M73.2a); point and spot lights share a budget (M73.2b) |
 | `shadowResolution` | 0..4096 texels per cascade (sun) or per tile (point, spot) | 0 (the engine picks: sun 2048 for one cascade, 1024 for several; point and spot from the distance) | drawn (M73.2a, M73.2b) |
 | `shadowBias`, `shadowNormalBias` | metres, 0..1 | 0 (the engine's own: 1.5 texels of the map) | drawn (M73.2a, M73.2b) |
@@ -114,6 +117,7 @@ invisible next to the 2 % the fit itself has.
 | `shadowCascadeSplit`, `shadowCascadeBlend` | 0..1; 0..0.5 | 0.5, 0.1 | drawn (M73.2a) |
 | `shadowDistance` | metres, 0..100000 | 0 (the engine's own fit) | drawn (M73.2a) |
 | `shadowAtlasSize` | 512..8192 texels per side, the most the atlas may have | 4096 | drawn (M73.2a) |
+| `shadowMethod`, `shadowPageBudget`, `shadowPageBias` | `cascades`, `virtual`; 64..3600 pages; -2..4 | `cascades`, 900, 0 | drawn (see [Virtual shadow maps](RENDERING_VIRTUAL_SHADOWS.md)) |
 | `contactShadows` | bool | false | drawn (M73.2c): the master switch of the lights' `contactShadowLength`, see "Contact shadows" (needs a GPU that can sample the depth) |
 | `environmentMap`, `environmentIntensity`, `environmentRotation` | an equirectangular `.hdr` or `.exr` file; 0..100; degrees | none, 1, 0 | drawn (M73-P3a-2, see "The environment map") |
 | `environmentBackground` | bool: draw the map as the background too | true | M73-P3a-2 |
@@ -240,6 +244,7 @@ The retro 3D fields (`vertexSnap`, `affine`, `filter`, `colorDepth`, `colorDithe
 | Field | Values | Default | Brought by |
 |---|---|---|---|
 | `lightmapScale` | 0..100 | 1 | M73.4a (0 = never lightmapped); the bake's texel density (`lightmap.bake`) |
+| `lightChannels` | bit mask -1..255 | 1 | [light channels](RENDERING_LIGHT_FUNCTIONS.md#light-channels) |
 | `contributeGI`, `receiveGI` | bool | true, true | `receiveGI`: M73.4a (false = ignores its lightmap entry); `contributeGI`: false = the bake ignores the mesh's shadow and bounces; M73.5 (realtime GI) |
 | `clearcoat`, `clearcoatRoughness` | 0..1 | 0, 0.03 | drawn (M73.6a), see "The material layers" |
 | `sheenColor`, `sheenRoughness` | colour; 0..1 | black, 0.5 | drawn (M73.6a) |
@@ -254,13 +259,15 @@ A value outside its range, or a name that is not one of the listed words, is ref
 
 ## Cascaded shadows of the sun (M73.2a)
 
-The first directional light with `castShadows` is the sun. Its shadow is cut into `SceneSettings.shadowCascades` (1..4) cascades along
+The first directional light with `castShadows` is the sun. With the default `shadowMethod` `"cascades"` (for `"virtual"` see
+[Virtual shadow maps](RENDERING_VIRTUAL_SHADOWS.md)) its shadow is cut into `SceneSettings.shadowCascades` (1..4) cascades along
 the camera's view: the first one covers the stretch nearest the camera, with the finest texels, the last one reaches
 `shadowDistance` (the light's, else the scene's, else what the shadow casters need). `shadowCascadeSplit` sets where the cuts fall
 (0 evenly, 1 logarithmic: a lot of detail near the camera) and `shadowCascadeBlend` the part of a cascade over which it fades into the
 next, so no seam shows. Each cascade is a square map of `shadowResolution` texels (0 = 2048 for one cascade, 1024 for several), all of
 them in one shadow atlas that has the size they need, at most `shadowAtlasSize` and the GPU's own limit; when they do not fit, the
-farthest cascade is shrunk first (down to 128) and then dropped, the same on every frame.
+farthest cascade is shrunk first (down to 128) and then dropped, the same on every frame. A map holds solid shadows; glass
+and `MeshRenderer.translucentShadow` meshes throw [coloured ones](RENDERING_TINTED_SHADOWS.md).
 
 - **Stable.** A cascade is a sphere around its slice of the view, so it does not change size as the camera turns, and its centre moves
   in whole texels: a still shadow stays on the same texels while the camera moves (no shimmer, no crawling edges).
@@ -279,7 +286,8 @@ farthest cascade is shrunk first (down to 128) and then dropped, the same on eve
 ## Shadows of point and spot lights (M73.2b)
 
 A `Light` of type `spot` with `castShadows` has one shadow map, a perspective view along its axis; a `point` light (and an `area` light, from its centre) has six, one per face of a cube. A spot whose `spotAngle` is over 70 degrees takes the six faces too, because one
-view cannot hold it. They live in the same shadow atlas as the cascades of the sun (`SceneSettings.shadowAtlasSize`), so a scene that
+view cannot hold it. With `SceneSettings.shadowMethod` `"cascades"` (the default; for `"virtual"`, where they are pages, see
+[Virtual shadow maps](RENDERING_VIRTUAL_SHADOWS.md)) they live in the same shadow atlas as the cascades of the sun (`SceneSettings.shadowAtlasSize`), so a scene that
 casts from many lights shares one image and one pass.
 
 - **The budget.** The lights that cast are ranked every frame by how much they matter to the camera: their brightness (the largest colour
@@ -420,7 +428,8 @@ The edge is not a hard staircase:
   smooths it.
 - With MSAA (the camera's `sampleCount` above 1) the pipeline has alpha to coverage on and the pixel's coverage is the alpha measured against the
   cutoff in screen space, so the edge is anti-aliased by the samples.
-- The shadow maps cut at `alphaCutoff` alone (no band), so the holes of a shadow do not shimmer. The depth prepass has no MSAA of its own: it
+- The shadow maps cut at `alphaCutoff` alone (no band), so the holes of a shadow do not shimmer, unless `MeshRenderer.cutoutShadow` asks for a
+  [soft one](RENDERING_TINTED_SHADOWS.md#soft-shadows-of-leaves-and-hair). The depth prepass has no MSAA of its own: it
   uses the dither band.
 
 The parts of a clip material that the `MeshRenderer` draws with the engine's own shading use a second compiled set of the standard programs

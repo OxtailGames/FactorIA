@@ -4,6 +4,7 @@
 // RendererTestAccess, the one friend of Renderer, so Impl stays closed. RendererTestAccess is defined in renderer.cpp.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -28,12 +29,22 @@ struct PreparedMesh;
 struct MeshAsset;
 class RtScene;
 class RtEffects;
+struct PvCounters;
 class LightGridScene;
 class RtGiProbes;
 class RtDenoiser;
 class WaterRenderer;
 class ShellsRenderer;
 class OceanFft;
+class GpuScene;
+class VisibilityBuffer;
+class Ssgi;
+class SoftRays;
+class AssetVirtual;
+class Assets;
+namespace soft {
+class ClipWorld;
+}
 
 // The targets the frame graph's transients are made of (target_pool.h's TargetPoolStats).
 struct TransientPoolStats {
@@ -92,6 +103,9 @@ struct RendererTestAccess {
     // GeometryCache: the limits on decoded frames, the frames asked from files and the track uploads so far, and the box
     // of what is on screen for an entity (false when nothing is).
     static void geo_cache_limits(Renderer& r, std::uint64_t perCache, std::uint64_t total);
+    // Mesh clusters: draw the depth prepass with compacted indices (the default) or not, and how many draws have so far.
+    static void set_cluster_compaction(Renderer& r, bool on);
+    static std::uint64_t cluster_compacted_draws(Renderer& r);
     static std::uint64_t geo_cache_reads(Renderer& r);
     static std::uint64_t geo_cache_uploads(Renderer& r);
     static std::uint64_t geo_cache_animations(Renderer& r);  // tracks with every frame on the GPU
@@ -100,6 +114,16 @@ struct RendererTestAccess {
     static void geo_cache_anim_limits(Renderer& r, std::uint64_t total, std::uint64_t keepBuilds);
     static bool geo_cache_bounds(Renderer& r, const World& world, Entity e, Vec3& lo, Vec3& hi);
     static render::Gpu* gpu(Renderer& r);
+    // M129.3a: the records of render.gpuDriven and their cuts of mesh clusters (renderer_gpu_scene.h); null before init.
+    static render::GpuScene* gpu_scene(Renderer& r);
+    static render::VisibilityBuffer* visibility(Renderer& r);
+    // M126.2b: the pool of the ProbeVolumes after the last frame (renderer_probe_volumes.h).
+    static render::PvCounters probe_volume_counters(const Renderer& r);
+    // M128.2: the virtual textures of the asset cache; null before init.
+    static render::AssetVirtual* virtual_textures(Renderer& r);
+    static render::Assets* assets(Renderer& r);  // the asset cache; null before init
+    // M126.2c: makes the frames behave as on a GPU that cannot capture probes (mode realtime).
+    static void deny_probe_captures(Renderer& r, bool deny);
     static gpu::Device* device(Renderer& r);  // null before init
     // Where eye `eye` of the last frame drawn in two eyes was: position and view direction in the world. False without one.
     static bool eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward);
@@ -109,6 +133,17 @@ struct RendererTestAccess {
     static render::TransientPoolStats transient_stats(Renderer& r);
     static render::ShadowRowsStats shadow_rows_stats(Renderer& r);
     static int post_history_images(Renderer& r);
+    // M126.1: the screen-space global illumination (renderer_ssgi.h: its histories); null before init.
+    static render::Ssgi* ssgi(Renderer& r);
+    // M126.4: the software rays (soft_rays.h); null before init.
+    static render::SoftRays* soft_rays(Renderer& r);
+    // M129.4b2: the records of the GPU scene the rays of the frame being drawn are given (renderer_gpu_scene.h); how
+    // many are held now, which between frames is none.
+    static std::size_t ray_records(Renderer& r);
+    // Records read so far to make the list of them, the ray tracing scene and the software rays' world, one by one.
+    static std::array<std::uint64_t, 3> ray_walks(Renderer& r);
+    // The entities whose matrix of the frame before is kept for motion vectors.
+    static std::size_t motion_histories(Renderer& r);
     // M75.4b: the rebases the renderer followed, whether it is registered as an origin observer of `world`, and the
     // rebases its 2D GI fields followed.
     static std::uint64_t origin_shifts(Renderer& r);
@@ -259,6 +294,10 @@ struct RendererTestAccess {
     static bool adopt_mesh(Renderer& r, const std::string& key, render::PreparedMesh& mesh);
     // M108.1: the uploaded mesh `key` (null when not loaded): its parts' morph images (SubMesh::morphTargets / morphMaxDelta).
     static const render::MeshAsset* find_mesh(Renderer& r, const std::string& key);
+    // Virtual shadow maps: what the renderer found out about the GPU (0 not asked, 1 it can, -1 it cannot), set to another
+    // value and the old one returned (the warning is due again); and the rows of the page table uploaded so far.
+    static int set_virtual_shadows_support(Renderer& r, int support);
+    static std::uint64_t kept_rows_written(Renderer& r);
     // Loads the texture and gives its average colour (three floats; null before init).
     static const float* texture_average(Renderer& r, const std::string& path);
     // The same for a mesh made at run time ("mesh:N"; null when it was not drawn).
@@ -387,6 +426,7 @@ struct RendererTestAccess {
     static bool gi2d_read(Renderer& r, int slot, int which, std::vector<float>& out, std::string* error);
     static render::Gi2dFieldInfo gi2d_info(Renderer& r, int slot);
     static int gi2d_slots_in_use(Renderer& r);
+    static const render::soft::ClipWorld* software_world(Renderer& r);
 };
 
 namespace render {
@@ -396,6 +436,8 @@ inline Gpu* renderer_gpu(Renderer& r) { return RendererTestAccess::gpu(r); }
 // The frame graph of the last frame the renderer drew (frame_graph.h; every job of the frame is in it, its passes named
 // "<job>/<pass>"); null before init.
 inline const FrameGraph* renderer_frame_graph(Renderer& r) { return RendererTestAccess::frame_graph(r); }
+// The CPU side of the software rays' world; null while nothing of it is made.
+inline const soft::ClipWorld* renderer_software_world(Renderer& r) { return RendererTestAccess::software_world(r); }
 inline TransientPoolStats renderer_transient_stats(Renderer& r) { return RendererTestAccess::transient_stats(r); }
 inline ShadowRowsStats renderer_shadow_rows_stats(Renderer& r) { return RendererTestAccess::shadow_rows_stats(r); }
 inline SkyBuilds renderer_sky_builds(Renderer& r) { return RendererTestAccess::sky_builds(r); }

@@ -673,9 +673,11 @@ bool supported(const FeatureEnv& env, const char* name, std::string* why = nullp
 
 TEST_CASE("features: the table has the capabilities, the engine features and every post effect once") {
     const std::vector<std::string> names = feature_names();
-    // 4 capabilities + 3 engine features + the 21 lighting rows of M73 + the 10 rows of M74 + the 8 rows of M75 + the 5 planned rows of M76 + the 3 vendor upscaler rows of M78 + the 3 low-latency rows of M78 + the 3 frame generation rows of M78 + the DLSS Ray Reconstruction row of M78 + the 2 ray tracing rows of M79 + the raytracingTextures row of M125 + the lowRes, retro3d and 5 display screen rows of M80 + the hair row of M82 + the billboards row of M109 + the water3d row of M109 + the xr, xrQuadLayer, xrDepthLayer, xrEyes, singlePassStereo, xrFoveation, environmentDepth and lightEstimation rows of M124 + the effects
-    CHECK(names.size() == 4 + 1 + 3 + 21 + 10 + 8 + 5 + 3 + 3 + 3 + 1 + 2 + 1 + 2 + 5 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 +
-                              1 + 2 + std::size_t(kPostEffectCount));
+    // 4 capabilities + 3 engine features + the 21 lighting rows of M73 + the 10 rows of M74 + the 8 rows of M75 + the 5 planned rows of M76 + the 3 vendor upscaler rows of M78 + the 3 low-latency rows of M78 + the 3 frame generation rows of M78 + the DLSS Ray Reconstruction row of M78 + the 2 ray tracing rows of M79 + the raytracingTextures row of M125 + the virtualShadows, lightFunctions and translucentShadows rows of M127 + the virtualTextures and groundTexture rows of M128 + the indirectDraws and gpuDriven rows + the lowRes, retro3d and 5 display screen rows of M80 + the hair row of M82 + the billboards row of M109 + the water3d row of M109 + the xr, xrQuadLayer, xrDepthLayer, xrEyes, singlePassStereo and xrFoveation rows of M124 + the effects
+    CHECK(names.size() ==
+          4 + 1 + 3 + 21 + 10 + 8 + 5 + 3 + 3 + 3 + 1 + 2 + 1 + 2 + 5 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 +
+              1 + 1 + 1 + 1 + std::size_t(kPostEffectCount) + 1 + 1 + 1 + 1 +
+              2);  // the last: softwareRays, giGather, gpuDriven, meshClusters, clusterVisibility; mixed reality's two
     CHECK(std::set<std::string>(names.begin(), names.end()).size() == names.size());
     for (const char* n : {"floatTargets", "r11g11b10", "linearColor", "hdrOutput", "sampledDepth", "computeShaders",
                           "postMaterials", "float32Targets"})
@@ -739,29 +741,12 @@ TEST_CASE("features: what the engine does not draw yet is false and says planned
     std::string why;
     CHECK(supported(full, "linearColor", &why));  // M71-B1: drawn on every GPU
     // The effects the renderer draws (M71-B4, C1, C2, C3b, D1, D2, D3a, D3b) answer true on a GPU that can; the others are planned.
-    const std::string_view drawn[] = {"ssao",
-                                      "exposure",
-                                      "bloom",
-                                      "tonemap",
-                                      "colorFilter",
-                                      "lensDistortion",
-                                      "chromaticAberration",
-                                      "colorGrading",
-                                      "vignette",
-                                      "sharpen",
-                                      "outline",
-                                      "pixelate",
-                                      "posterize",
-                                      "filmGrain",
-                                      "palette",
-                                      "depthOfField",
-                                      "motionBlur",
-                                      "radialBlur",
-                                      "ssr",
-                                      "fog",
-                                      "sunShafts",
-                                      "underwater",
-                                      "temporalAA"};
+    const std::string_view drawn[] = {"ssao",         "ssgi",        "exposure",       "bloom",
+                                      "tonemap",      "colorFilter", "lensDistortion", "chromaticAberration",
+                                      "colorGrading", "vignette",    "sharpen",        "outline",
+                                      "pixelate",     "posterize",   "filmGrain",      "palette",
+                                      "depthOfField", "motionBlur",  "radialBlur",     "ssr",
+                                      "fog",          "sunShafts",   "underwater",     "temporalAA"};
     for (const std::string_view e : kPostEffectOrder) {
         CAPTURE(e);
         if (std::find(std::begin(drawn), std::end(drawn), e) != std::end(drawn)) {
@@ -779,6 +764,12 @@ TEST_CASE("features: what the engine does not draw yet is false and says planned
                     supported(gpu_env(FeatureBackend::Gles3, false, false, true), std::string(e).c_str(), &why));
                 CHECK(why.find("RGBA16F") != std::string::npos);
                 CHECK_FALSE(supported(gpu_env(FeatureBackend::Gles3, true, true, false), std::string(e).c_str(), &why));
+                CHECK(why.find("depth") != std::string::npos);
+                CHECK(why.find("planned") == std::string::npos);
+            } else if (e == "ssgi") {  // M126.1: float targets for its images, the prepass for the depth
+                CHECK_FALSE(supported(gpu_env(FeatureBackend::Gles3, false, false, true), "ssgi", &why));
+                CHECK(why.find("RGBA16F") != std::string::npos);
+                CHECK_FALSE(supported(gpu_env(FeatureBackend::Gles3, true, true, false), "ssgi", &why));
                 CHECK(why.find("depth") != std::string::npos);
                 CHECK(why.find("planned") == std::string::npos);
             } else if (e == "ssao") {  // M71-D1: float targets for its images, the prepass for the depth
@@ -1019,7 +1010,7 @@ TEST_CASE("features: realtimeGI is drawn (the meshes read the grid) and asks for
     }
     // The light atlas rows are drawn (M73.1b) and the environment map (M73-P3a-2): they need RGBA16F images (that filter) and say so when
     // they are missing.
-    for (const char* n : {"areaLights", "lightCookies", "iesProfiles", "environmentMap"}) {
+    for (const char* n : {"areaLights", "lightCookies", "lightFunctions", "iesProfiles", "environmentMap"}) {
         CAPTURE(n);
         std::string why;
         REQUIRE(find_feature(n) >= 0);

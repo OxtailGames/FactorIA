@@ -122,6 +122,7 @@ TEST_CASE(
     settle(e);
     CHECK(ids_in_state(e, "loaded") == Ids{"0,0", "0,1", "1,0"});
     CHECK(ids_in_state(e, "unloaded").size() == 6);
+    CHECK(call(e, "world.stream_status")["probesReady"] == true);  // no renderer: nothing to wait for
     // The cell root is named, flagged, and holds the cell's entities.
     const Entity root = e.world().find_by_id("cell_0_0");
     REQUIRE(e.world().alive(root));

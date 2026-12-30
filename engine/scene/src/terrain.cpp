@@ -9,6 +9,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/ktx2_file.h"
 #include "fa/core/log.h"
 #include "fa/scene/world.h"
 #include "snapshot_structs.h"
@@ -672,7 +673,7 @@ Result<TerrainLoad> load_terrain_heightmap(std::string_view path, const ImportLi
                             path, bytes, kTerrainMaxSamples, kTerrainMaxSamples, most),
                 "Resize the heightmap to 4097 x 4097 samples or less, or split the world into several terrains.");
     }
-    auto bytes = fs::read_bytes(path);
+    auto bytes = fs::read_bytes(picture_file(path));
     if (!bytes)
         return make_error(
             std::format("Terrain heightmap '{}' cannot be read: {}", path, bytes.error().message),
@@ -752,7 +753,7 @@ Result<TerrainLayerImages> load_terrain_layer_images(const Terrain3D& t, std::st
         if (it == l.end() || !it->is_string() || it->get<std::string>().empty()) continue;
         const std::string path = it->get<std::string>();
         const std::string at = "/layers/" + std::to_string(i) + "/" + std::string(kind);
-        auto bytes = fs::read_bytes(path);
+        auto bytes = fs::read_bytes(picture_file(path));
         if (!bytes) {
             out.problems.push_back(
                 std::format("Terrain.layers[{}].{} ({}): '{}' cannot be read ({}), so layer {} uses a neutral {}", i,
@@ -892,7 +893,7 @@ void load_planes(TerrainHeights& h, const Terrain3D& t, const World& world, Enti
         h.holesUnsaved = false;
         h.holes_replaced();
         if (!t.holes.empty()) {
-            auto bytes = fs::read_bytes(t.holes);
+            auto bytes = fs::read_bytes(picture_file(t.holes));
             if (!bytes) {
                 fail("Terrain.holes (/holes)",
                      make_error("'" + t.holes + "' cannot be read: " + bytes.error().message,
@@ -935,7 +936,7 @@ void load_planes(TerrainHeights& h, const Terrain3D& t, const World& world, Enti
         s.source = want;
         ++s.version;
         if (want.empty()) continue;
-        auto bytes = fs::read_bytes(want);
+        auto bytes = fs::read_bytes(picture_file(want));
         const std::string what = std::format("Terrain.splatMaps[{}] (/splatMaps/{})", m, m);
         if (!bytes) {
             fail(what,

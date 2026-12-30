@@ -78,6 +78,17 @@ TEST_CASE("ocean lod: the ranges and the patch follow the formulas the shader ha
     CHECK(ocean_morph(1, 0.5f * (ocean_morph_start(1) + ocean_range(1))) == doctest::Approx(0.5f));
     // each range is a whole node and a half away from the one before it: the morph of a fine node ends where the coarse one has not begun
     for (int l = 1; l <= kOceanMaxLevel; ++l) CHECK(ocean_range(l) - ocean_range(l - 1) >= 2.83f * ocean_node_size(l));
+    // Water.nearDetail: the same rule from a finer finest node, and nothing changes without it
+    CHECK(ocean_node_size(-1) == 4.0f);
+    CHECK(ocean_node_size(-2) == 2.0f);
+    CHECK(ocean_range(-3, 2) == 0.0f);
+    CHECK(ocean_range(-2, 2) == 6.0f);
+    CHECK(ocean_range(-1, 2) == 18.0f);
+    CHECK(ocean_range(0, 2) == 42.0f);
+    CHECK(ocean_morph_start(-2, 2) == 3.0f);
+    CHECK(ocean_morph_start(0, 2) == 30.0f);
+    for (int l = -1; l <= kOceanMaxLevel; ++l)
+        CHECK(ocean_range(l, 2) - ocean_range(l - 1, 2) >= 2.83f * ocean_node_size(l));
     CHECK(ocean_patch_cells(1.0f) == 16);
     CHECK(ocean_patch_cells(0.75f) == 12);
     CHECK(ocean_patch_cells(0.5f) == 8);
@@ -174,9 +185,16 @@ TEST_CASE(
     water.oceanWaveCount = 24;
     const WaterWaveSet set = ocean_gpu_set(water_wave_set(water, WindField{}));
     std::array<float, kWaterPackMaxFloats> pack{};
-    int pairs = 0, fineVertices = 0;
+    int pairs = 0, fineVertices = 0, finestNodes = 0;
+    std::vector<std::pair<Camera3, int>> runs;  // every camera without finer levels, the low ones with both as well
     for (const Camera3& c : cameras()) {
-        const OceanSelection sel = select(c.pos, c.level, c.farDist);
+        runs.push_back({c, 0});
+        if (c.pos.y - c.level < 10.0f && c.farDist < 1000.0f) runs.push_back({c, 2});
+    }
+    for (const auto& [c, fine] : runs) {
+        OceanSelection sel;
+        select_ocean_nodes(c.pos, c.level, c.farDist, 1.0f, {}, sel, fine);
+        for (const OceanNode& node : sel.nodes) finestNodes += node.level == -2 ? 1 : 0;
         const double ax = std::round(double(c.pos.x)), az = std::round(double(c.pos.z));
         pack_water_waves_anchored(set, ax, az, pack.data());
         OceanVertexParams p;
@@ -187,6 +205,7 @@ TEST_CASE(
         p.camera = c.pos;
         p.level = c.level;
         p.patchCells = 16;
+        p.fineLevels = fine;
         const int P = p.patchCells;
         INFO("camera " << c.pos.x << " " << c.pos.y << " " << c.pos.z << " far " << c.farDist);
         // The nodes by (level, ix, iz): the neighbours and the coarse nodes a vertex lies on are looked up, never searched for (a selection of
@@ -277,6 +296,7 @@ TEST_CASE(
     }
     CHECK(pairs > 100);
     CHECK(fineVertices > 50);  // the test looked at something
+    CHECK(finestNodes > 20);   // and at the finer levels
 }
 
 TEST_CASE("ocean lod: the vertex stage's twin puts the vertex where water_waves_at_rest says the wave is (a boat "
@@ -457,7 +477,9 @@ TEST_CASE("ocean lod: the numbers the shaders share with the C++ are equal") {
     CHECK(constant("FA_OCEAN_FRAGMENT_FADE_END") == kOceanFragmentFadeEnd);
     CHECK(constant("FA_OCEAN_HAZE_START") == kOceanHazeStart);
     // the morph range of the vertex stage: from 4.5 s - 3 s0 over 1.5 s (ocean_morph_start .. ocean_range of the node of width s)
-    CHECK(water.find("(dist - (4.5 * ps - 3.0 * FA_OCEAN_NODE0)) / (1.5 * ps)") != std::string::npos);
+    CHECK(water.find("(dist - (4.5 * ps - 3.0 * finest)) / (1.5 * ps)") != std::string::npos);
+    CHECK(water.find("finest = FA_OCEAN_NODE0 * (fa_w0.y < 2.5 ? 1.0 : (fa_w0.y < 3.5 ? 0.5 : 0.25))") !=
+          std::string::npos);
     CHECK(ocean_morph_start(2) == doctest::Approx(4.5f * ocean_node_size(2) - 3.0f * kOceanNodeSize));
     CHECK(ocean_range(2) - ocean_morph_start(2) == doctest::Approx(1.5f * ocean_node_size(2)));
     CHECK(waves.find("FA_OCEAN_VERTEX_FADE_START * cells * len, FA_OCEAN_VERTEX_FADE_END * cells * len") !=

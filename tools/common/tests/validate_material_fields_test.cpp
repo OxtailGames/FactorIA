@@ -149,3 +149,30 @@ TEST_CASE("validate: SceneSettings.skyMaterial must be a material of kind sky") 
     r = validate_project(dir.string());
     CHECK(find_error(r, "/settings/skyMaterial") == nullptr);
 }
+
+TEST_CASE("validate: Light.function takes a material of kind light, and says which the project has") {
+    testing::TempDir tmp;
+    REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());
+    const stdfs::path dir = tmp.path / "game";
+    testing::write_all(dir / "materials/wave.material.json", "{}");
+    testing::write_all(dir / "materials/clouds.material.json",
+                       R"({"format":"factoria.material/1","kind":"light","shader":"shaders/clouds.light.glsl"})");
+    testing::write_all(dir / "shaders/clouds.light.glsl",
+                       "void mask(in LightInput i, inout LightMask m) { m.color = vec3(i.uv, 1.0); }\n");
+    auto scene = load_json_file((dir / "scenes/main.scene.json").string());
+    REQUIRE(scene.ok());
+    for (const char* material : {"materials/clouds.material.json", "materials/wave.material.json"})
+        (*scene)["entities"].push_back(
+            Json::object({{"id", std::string(material)},
+                          {"components", Json::object({{"Light", Json::object({{"function", material}})}})}}));
+    REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
+
+    const ValidationReport r = validate_project(dir.string());
+    const std::size_t base = (*scene)["entities"].size() - 2;
+    CHECK(find_error(r, "/entities/" + std::to_string(base) + "/components/Light/function") == nullptr);
+    const ValidationIssue* wrong =
+        find_error(r, "/entities/" + std::to_string(base + 1) + "/components/Light/function");
+    REQUIRE(wrong != nullptr);
+    CHECK(wrong->message.find("kind \"light\"") != std::string::npos);
+    CHECK(wrong->hint.find("materials/clouds.material.json") != std::string::npos);
+}

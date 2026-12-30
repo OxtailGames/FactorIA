@@ -39,6 +39,10 @@ struct FeatureEnv {
     bool compute = false;       // storage buffers and compute shaders
     bool clipDistance = false;  // the vertex stage can clip: the two eyes of a headset in one pass (singlePassStereo)
     bool shadingRateImage = false;  // a pass can be shaded at a rate read from an image (xrFoveation)
+    bool drawIndirect = false;      // a draw can take its arguments from a buffer the GPU wrote (indirectDraws)
+    int storageBuffers = 0;         // maxStorageBufferBindingsPerStage (0 = not asked, a FeatureEnv made by hand)
+    int fragmentStorageBuffers =
+        -1;                // the fragment stage's own (OpenGL, may be 0); -1 = no other limit than storageBuffers
     bool float32 = false;  // R32F and RGBA32F render and can be sampled (the shadow atlas of M73.2 is an R32F target)
     // hdrOutput: whether the window can show HDR now (the display the window is on offers an encoding the renderer writes), and
     // why not. Renderer::supports fills both with set_hdr_env() from the display of the last frame; a FeatureEnv made by hand
@@ -80,6 +84,21 @@ struct FeatureEnv {
     bool textureTable = false;
     std::string textureTableWhy;
 };
+// What the cluster programs of render.meshClusters ask of maxStorageBufferBindingsPerStage. OpenGL compares each buffer's
+// binding number with its limit, and mesh_cluster.glsl reaches binding 10 (GL 4.3 promises 8 bindings only); the other
+// backends count the buffers. The one rule of GpuScene and of the meshClusters row of render.supports.
+inline constexpr int kClusterGlBindings = 11, kClusterStorageBuffers = 8;
+constexpr int cluster_storage_bindings(FeatureBackend backend) {
+    return backend == FeatureBackend::Gl ? kClusterGlBindings : kClusterStorageBuffers;
+}
+// The storage blocks the resolve of the visibility buffer reads in the fragment stage: the clusters' data, list, rows and
+// counters.
+inline constexpr int kClusterResolveStorageBuffers = 4;
+// Whether the visibility buffer of the mesh clusters runs here (render.clusterVisibility "on"): where the clusters draw and the
+// fragment stage reads them. False puts the reason in `why`. The one rule of the renderer and of render.supports.
+bool cluster_visibility_supported(const FeatureEnv& env, std::string* why);
+// Where "auto" turns it on: where it was measured to be faster, Metal on macOS.
+bool cluster_visibility_measured(gpu::Backend backend);
 // Puts what the device reports about ray tracing into `env`: `features` (rayQuery and accelerationStructure both needed) and `why`, the
 // device's own sentence for a device that does not trace (Device::ray_tracing_status).
 void set_ray_tracing_env(FeatureEnv& env, const gpu::Features& features, const std::string& why);

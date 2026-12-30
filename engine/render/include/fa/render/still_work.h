@@ -17,6 +17,10 @@ struct StillWork {
     int exposure = 0;      // automatic exposure (only a frame drawn with time passing adapts)
     int history = 0;       // CRT persistence, LCD ghosting, a custom post effect that reads its last frame
 
+    // Something loads or streams a step a frame (mesh clusters, displaced meshes, the fields and pages of the software
+    // rays): how many frames is not known, only that it ends.
+    bool loading = false;
+
     int frames() const { return std::max({antialiasing, probes, gi, gi2d, pathTracer, rayTracing, exposure, history}); }
 };
 

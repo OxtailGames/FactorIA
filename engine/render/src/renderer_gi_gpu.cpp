@@ -59,7 +59,8 @@ bool ProbeGpu::gi_ready() {
         } pipes[] = {
             {Prog::FaceGi, shaders_[int(Prog::FaceGi)], false},  {Prog::GiDist, shaders_[int(Prog::GiDist)], false},
             {Prog::GiDepth, shaders_[int(Prog::GiDepth)], true}, {Prog::GiMeta, shaders_[int(Prog::GiMeta)], true},
-            {Prog::ShBlend, shaders_[int(Prog::Sh)], true},      {Prog::BlitBlend, shaders_[int(Prog::Blit)], true}};
+            {Prog::ShBlend, shaders_[int(Prog::Sh)], true},      {Prog::BlitBlend, shaders_[int(Prog::Blit)], true},
+            {Prog::PvMeta, shaders_[int(Prog::GiMeta)], false}};
         for (const auto& p : pipes) {
             gpu::PipelineDesc d{};
             d.shader = p.shader;
@@ -111,7 +112,8 @@ void ProbeGpu::release_gi() {
     dist_.clear();
     nearest_ = {};
     // The programs and pipelines of the GI are in the arrays release() empties; a failed gi_ready() leaves the half it made in them.
-    for (Prog p : {Prog::FaceGi, Prog::GiDist, Prog::GiDepth, Prog::GiMeta, Prog::ShBlend, Prog::BlitBlend}) {
+    for (Prog p :
+         {Prog::FaceGi, Prog::GiDist, Prog::GiDepth, Prog::GiMeta, Prog::ShBlend, Prog::BlitBlend, Prog::PvMeta}) {
         if (device && pipelines_[int(p)].id) device->destroy_pipeline(pipelines_[int(p)]);
         pipelines_[int(p)] = {};
         if (device && p != Prog::ShBlend && p != Prog::BlitBlend && shaders_[int(p)].id)
@@ -242,11 +244,15 @@ void ProbeGpu::face_gi(Gpu& gpu, int slot, int face, gpu::View picture, gpu::Vie
 
 void ProbeGpu::filter_gi(Gpu& gpu, Atlas& atlas, int slot, int block, int resolution, float blend, float maxDistance,
                          int* drawCalls) {
+    filter_block(gpu, atlas, slot, gi_block_origin(block), resolution, blend, maxDistance, nullptr, drawCalls);
+}
+
+void ProbeGpu::filter_block(Gpu& gpu, Atlas& atlas, int slot, GiTexel o, int resolution, float blend, float maxDistance,
+                            const float* meta, int* drawCalls) {
     Scratch& s = scratch_[slot];
     const int source = probe_sh_source(resolution);
     for (int i = 1; i <= source && i < s.images; ++i)
         for (int f = 0; f < 6; ++f) pass_cube(gpu, Prog::Down, s.att[i][f], s.tex[i - 1], f, nullptr, drawCalls);
-    const GiTexel o = gi_block_origin(block);
     const float w = std::clamp(blend, 0.0f, 1.0f);
     // The SH row: the light that reaches the probe, as the projection of probe.h's SH row (no gain).
     {
@@ -262,8 +268,12 @@ void ProbeGpu::filter_gi(Gpu& gpu, Atlas& atlas, int slot, int block, int resolu
         pass_rect(gpu, atlas, Prog::GiDepth, o.x, o.y, kGiBlockW, kGiBlockW, s.tex[0], nearest_, region, p, q, nullptr,
                   drawCalls);
     }
-    // The meta texel: the fraction of back-face directions, 1 = captured.
-    {
+    // The meta texel: the fraction of back-face directions, 1 = captured; or the four values given.
+    if (meta) {
+        const float region[4] = {}, q[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        pass_rect(gpu, atlas, Prog::PvMeta, o.x + kGiMetaX, o.y + kGiShRow, 1, 1, s.tex[0], nearest_, region, meta, q,
+                  nullptr, drawCalls);
+    } else {
         const float region[4] = {}, p[4] = {}, q[4] = {0.0f, 0.0f, w, 0.0f};
         pass_rect(gpu, atlas, Prog::GiMeta, o.x + kGiMetaX, o.y + kGiShRow, 1, 1, s.tex[0], nearest_, region, p, q,
                   nullptr, drawCalls);

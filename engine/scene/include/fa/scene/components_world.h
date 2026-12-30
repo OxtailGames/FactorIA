@@ -101,6 +101,9 @@ struct StreamedWorld {
         0.0f;  // metres from an anchor within which a cell that is not loaded draws its HLOD proxy; 0 = none drawn
 };
 
+// Terrain.groundTexture (M128.3): compose the layers, the roads and the ground decals into pages and read them once.
+enum class GroundTextureMode : std::int32_t { Off, On };
+
 // The visual and collision terrain: a heightmap drawn with GPU LOD and splat-mapped material layers. M75.5. The component is
 // called "Terrain" in scenes and scripts; the C++ type is Terrain3D because fa::Terrain is the autotile terrain of fa/scene/autotile.h.
 struct Terrain3D {
@@ -117,9 +120,19 @@ struct Terrain3D {
         holes;  // greyscale PNG that cuts holes (surface, shadow, collider) where its pixel is 128 or more ("" = none)
     float lodQuality = 1.0f;  // multiplier of the mesh density and of the distances at which the terrain coarsens
     bool castShadows = true;
-    bool collision = true;         // an automatic Heightfield3D collider on this entity (static, holes included)
-    float weatherResponse = 1.0f;  // M109: 0..1, how much the Weather's wet and snowy look shows on the terrain
+    bool collision = true;            // an automatic Heightfield3D collider on this entity (static, holes included)
+    bool displacedCollision = false;  // the collider's samples include the layers' relief
+    float weatherResponse = 1.0f;     // M109: 0..1, how much the Weather's wet and snowy look shows on the terrain
+    std::int32_t lightChannels = 1;   // M127.3: MeshRenderer.lightChannels for the ground
+    GroundTextureMode groundTexture = GroundTextureMode::Off;  // M128.3
+    float groundTexelsPerMetre = 32.0f;                        // M128.3: the finest level of the ground texture
+    bool displacement = false;           // M129.5b: the layers' displacementMap moves the ground near the camera
+    float displacementDistance = 24.0f;  // M129.5b: metres (local) within which it does
+    float heightBlend = 0.0f;            // M129.5b: 0..1, the layer whose height stands out wins the blend
 };
+
+// MeshRenderer.cutoutShadow and Foliage.cutoutShadow (M127.2): the shadow-map shadow of a cut-out (alpha-tested) mesh.
+enum class CutoutShadow : std::int32_t { Hard, Soft, Auto };
 
 // GPU-instanced vegetation or rocks: many copies of a few meshes read from a data file. M75.6.
 struct Foliage {
@@ -144,6 +157,7 @@ struct Foliage {
     float fadeStart = 80.0f;  // metres where instances start to fade out
     float fadeEnd = 100.0f;   // metres beyond which instances are not drawn; above fadeStart
     bool castShadows = false;
+    CutoutShadow cutoutShadow = CutoutShadow::Hard;  // as MeshRenderer.cutoutShadow, for every instance
 };
 
 // The rule that foliage.scatter fills a Foliage's instances file from: where, how dense and which meshes. M75.6.

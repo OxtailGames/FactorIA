@@ -79,6 +79,8 @@ heights are replaced only when they differ from the ones in memory and nothing i
 wins over the file); the undo history of the terrain is dropped with the old heights. A heightmap that could not be read
 the first time (the terrain is not drawn and the log says why) is read again when the file is rewritten.
 
+**Relief.** `displacement`, `heightBlend` and the height maps of the layers: [Terrain relief](BIG_WORLDS_RELIEF.md).
+
 **Cost.** Per terrain: 2 bytes per sample on the GPU (33.5 MB for 4097 x 4097) and on the CPU (the same, plus the tile
 bounds), and with `collision` 4 bytes per sample more for the collider (67 MB: it keeps its own copy of the heights, see
 "Collision"); the layer textures take 4/3 of 4 bytes a pixel each (about 45 MB for 8 albedo layers of 1024 x 1024,
@@ -402,6 +404,11 @@ The instances are grouped in chunks of 32 m with a bounding box. A frame draws, 
   (above); `pushRadius`, `pushStrength` and `pushTag` make the plants step aside from an actor ("Wind zones and plants
   that step aside" below).
 - `castShadows` puts the instances (with the wind and the fade) in the shadow maps; false (default) leaves them out.
+
+With `render.gpuDriven` a field is drawn from records on the GPU, with these same rules and without a CPU cost per
+instance; which fields stay on the CPU path, and the few differences, are in
+[design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md](design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md), "The GPU-driven path" (repository
+only, not in the binary). What follows is the CPU path's cost and limit:
 
 At most 262144 instances, over every Foliage entity together, are handed to the draw in a frame per camera (a camera
 with shadow passes counts its own). Whole chunks are taken, nearest first whichever entity they belong to, and the rest

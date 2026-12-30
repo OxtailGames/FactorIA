@@ -75,16 +75,6 @@ std::vector<TerrainLayerInfo> terrain_layers(const Terrain3D& t) {
     return out;
 }
 
-namespace {
-
-void free_texture(gpu::Device& device, TextureAsset& t) {
-    if (t.view.id) device.destroy_view(t.view);
-    if (t.image.id) device.destroy_image(t.image);
-    t.view = {};
-    t.image = {};
-    t.bytes = 0;
-}
-
 // The image `d` makes, or none (the half-made one destroyed) when the GPU rejects it.
 gpu::Image make_valid_image(gpu::Device& device, const gpu::ImageDesc& d) {
     gpu::Image image = device.make_image(d);
@@ -112,6 +102,16 @@ gpu::View make_texture_view(gpu::Device& device, gpu::Image image, const char* l
     vd.texture.image = image;
     vd.label = label;
     return device.make_view(vd);
+}
+
+namespace {
+
+void free_texture(gpu::Device& device, TextureAsset& t) {
+    if (t.view.id) device.destroy_view(t.view);
+    if (t.image.id) device.destroy_image(t.image);
+    t.view = {};
+    t.image = {};
+    t.bytes = 0;
 }
 
 // Wraps `d` (an array image) in a TextureAsset; false (nothing kept) when the GPU rejects it.
@@ -193,6 +193,36 @@ void pack_picture_levels(TerrainLayerImages& li, bool srgbMips, TerrainLayerBuil
             std::memcpy(out.levels[m].data() + chain[m].rgba.size() * std::size_t(s), chain[m].rgba.data(),
                         chain[m].rgba.size());
     }
+}
+
+// Terrain.heightBlend: writes every layer's height (its displacement map at the pictures' size; 0.5 without one) into the alpha
+// of its albedo slice, where the fragment stage and the ground texture read it. A layer without an albedo picture gets a grey
+// slice, which `pictures` (the layers that had one) keeps out of the mask.
+void pack_relief_heights(TerrainLayerImages& li, const fa::TerrainReliefMaps& maps, unsigned& pictures) {
+    const int w = li.width > 0 ? li.width : maps.size, h = li.height > 0 ? li.height : maps.size;
+    pictures = 0;
+    for (std::size_t s = 0; s < li.images.size(); ++s) {
+        Image& img = li.images[s];
+        if (img.empty()) {
+            img.width = w;
+            img.height = h;
+            img.rgba.assign(std::size_t(w) * std::size_t(h) * 4, 128);
+        } else {
+            pictures |= 1u << s;
+        }
+        const bool has = ((maps.mask >> s) & 1u) != 0;
+        const float lod = maps.size > w ? std::log2(float(maps.size) / float(w)) : 0.0f;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const float v =
+                    has ? maps.sample(int(s), (float(x) + 0.5f) / float(w), (float(y) + 0.5f) / float(h), lod) : 0.5f;
+                img.rgba[(std::size_t(y) * std::size_t(w) + std::size_t(x)) * 4 + 3] =
+                    std::uint8_t(std::clamp(v * 255.0f + 0.5f, 0.0f, 255.0f));
+            }
+    }
+    li.width = w;
+    li.height = h;
+    li.present = std::max(li.present, 1);
 }
 
 // The GPU half: one RGBA8 array from the packed levels of `b`. False, with `why`, when it does not fit this GPU or cannot be made.
@@ -345,6 +375,7 @@ TerrainRenderer::Entry::~Entry() {
     free_texture(*device, normalArr);
     free_texture(*device, controlArr);
     free_texture(*device, holesTex);
+    free_texture(*device, reliefArr);
     if (stage.id) device->destroy_buffer(stage);
     if (controlStage.id) device->destroy_buffer(controlStage);
     if (holesStage.id) device->destroy_buffer(holesStage);
@@ -364,6 +395,7 @@ void TerrainRenderer::destroy() {
     if (device_) {
         free_texture(*device_, dummy_);
         free_texture(*device_, dummyHoles_);
+        free_texture(*device_, dummyRelief_);
     }
     for (gpu::Shader& s : shaders_) {
         if (s.id && device_) device_->destroy_shader(s);
@@ -379,21 +411,25 @@ std::size_t TerrainRenderer::bytes() const {
     std::size_t total = 0;
     for (const auto& [key, en] : entries_)
         total += en->tex.bytes + en->albedoArr.bytes + en->normalArr.bytes + en->controlArr.bytes + en->holesTex.bytes +
-                 en->stageCap + en->controlStageCap + en->holesStageCap;
-    return total + dummy_.bytes + dummyHoles_.bytes;
+                 en->stageCap + en->controlStageCap + en->holesStageCap + en->reliefArr.bytes;
+    return total + dummy_.bytes + dummyHoles_.bytes + dummyRelief_.bytes;
 }
 
 bool TerrainRenderer::loading() const {
-    for (const auto& [bits, en] : entries_)
+    for (const auto& [bits, en] : entries_) {
         for (const Entry::LayerJob& j : en->layerJob)
             if (j.handle.valid()) return true;  // running, or done and not adopted yet
+        if (en->reliefHandle.valid()) return true;
+    }
     return false;
 }
 
 void TerrainRenderer::wait_loaded() {
-    for (auto& [bits, en] : entries_)
+    for (auto& [bits, en] : entries_) {
         for (Entry::LayerJob& j : en->layerJob)
             if (j.handle.valid()) (void)jobs::wait(j.handle);
+        if (en->reliefHandle.valid()) (void)jobs::wait(en->reliefHandle);
+    }
 }
 
 // The patch: 33 x 33 vertices at the integers (gx, 0, gz), 32 x 32 cells of two triangles each on the diagonal (0, 0) - (1, 1) (the
@@ -789,6 +825,20 @@ TextureAsset* TerrainRenderer::dummy_array(gpu::Device& device) {
     return &dummy_;
 }
 
+TextureAsset* TerrainRenderer::dummy_relief(gpu::Device& device) {
+    if (dummyRelief_.image.id) return &dummyRelief_;
+    const std::uint8_t middle[2] = {128, 0};
+    gpu::ImageDesc d;
+    d.type = gpu::ImageType::Array;
+    d.width = d.height = 1;
+    d.numSlices = 1;
+    d.pixelFormat = gpu::PixelFormat::Rg8;
+    d.data.mipLevels[0] = gpu::Range{middle, sizeof middle};
+    d.label = "terrain-dummy-relief";
+    finish_array(device, dummyRelief_, d, "terrain-dummy-relief", sizeof middle);
+    return &dummyRelief_;
+}
+
 // The 1 x 1 holes texture of a terrain without holes: the vertex stage declares the texture, so something has to be bound.
 // `fallback` (a 2D texture of the terrain) is returned when the 1 x 1 one cannot be made.
 TextureAsset* TerrainRenderer::dummy_holes(gpu::Device& device, TextureAsset* fallback) {
@@ -823,9 +873,13 @@ void TerrainRenderer::update_layers(Entry& en, const View& v, Entity e, const Te
     for (const TerrainLayerInfo& l : layers)
         for (const std::string* p : {&l.albedo, &l.normal})
             if (!p->empty()) files.insert(fs::normalize(*p));
+    const fa::TerrainReliefLayers relief = fa::terrain_relief_layers(t);
+    for (int i = 0; i < relief.count; ++i)
+        if (!relief.layer[std::size_t(i)].map.empty()) files.insert(fs::normalize(relief.layer[std::size_t(i)].map));
     const bool reloaded = en.reloadSeen != generation && !files.empty() && assets.reloaded_any_of(en.reloadSeen, files);
     en.reloadSeen = generation;
     update_pictures(en, v, t, layers, reloaded, e);
+    update_relief(en, v, t, relief, reloaded, e);
     en.albedoFormat = v.albedoFormat;
     update_control(en, v, layers, e);
     const fa::TerrainHeights& th = *en.heights;
@@ -872,7 +926,7 @@ void TerrainRenderer::update_layers(Entry& en, const View& v, Entity e, const Te
             rebuild();
         }
     }
-    std::string notes = en.layerNote[0] + en.layerNote[1] + en.controlNote + en.holesNote;
+    std::string notes = en.layerNote[0] + en.layerNote[1] + en.controlNote + en.holesNote + en.reliefNote;
     if (!th.planesProblem.empty()) notes += th.planesProblem + " ";
     if (!notes.empty() && notes != en.note) FA_ERROR("render", "{}", notes);
     en.note = notes;
@@ -888,14 +942,21 @@ void TerrainRenderer::update_pictures(Entry& en, const View& v, const Terrain3D&
         const bool albedo = kind == 0;
         const char* name = albedo ? "albedo" : "normal";
         const gpu::PixelFormat fmt = albedo ? v.albedoFormat : gpu::PixelFormat::Rgba8;
+        // Terrain.heightBlend: the albedo array carries the layers' heights in its alpha.
+        const fa::TerrainReliefLayers relief = fa::terrain_relief_layers(t);
+        const bool heights = albedo && t.heightBlend > 0.0f && relief.mask() != 0;
         std::uint64_t key = mix(0x517cc1b727220a95ull, std::uint64_t(fmt));
         key = mix(key, layers.size());
         for (const TerrainLayerInfo& l : layers) key = hash_string(key, albedo ? l.albedo : l.normal);
+        if (heights)
+            for (int i = 0; i < relief.count; ++i)
+                key = mix(hash_string(key, relief.layer[std::size_t(i)].map),
+                          std::uint64_t(relief.layer[std::size_t(i)].channel));
         TextureAsset& arr = albedo ? en.albedoArr : en.normalArr;
         std::uint64_t& loadedKey = albedo ? en.albedoKey : en.normalKey;
         unsigned& mask = albedo ? en.albedoMask : en.normalMask;
         Entry::LayerJob& job = en.layerJob[kind];
-        bool any = false;
+        bool any = heights;
         for (const TerrainLayerInfo& l : layers) any = any || !(albedo ? l.albedo : l.normal).empty();
         if (reloaded) {
             en.layerPending[kind] = true;
@@ -904,6 +965,7 @@ void TerrainRenderer::update_pictures(Entry& en, const View& v, const Terrain3D&
         if (!any) {  // nothing to decode: the array goes, and a job still running for the old layers is dropped when it ends
             free_texture(*device_, arr);
             mask = 0;
+            if (albedo) en.albedoHeights = false;
             loadedKey = key;
             en.layerNote[kind].clear();
             en.layerPending[kind] = false;
@@ -929,6 +991,7 @@ void TerrainRenderer::update_pictures(Entry& en, const View& v, const Terrain3D&
             if (!current) return;
             free_texture(*device_, arr);
             mask = 0;
+            if (albedo) en.albedoHeights = false;
             loadedKey = key;
             std::string note;
             if (!b->error.empty()) {
@@ -943,6 +1006,7 @@ void TerrainRenderer::update_pictures(Entry& en, const View& v, const Terrain3D&
                                            why)) {
                         arr.enc = fmt == gpu::PixelFormat::Rgba8 ? TexEncoding::Raw : TexEncoding::Srgb;
                         mask = b->mask;
+                        if (albedo) en.albedoHeights = b->heights;
                         ++layerBuilds_;
                     } else {
                         note += std::format(
@@ -960,6 +1024,7 @@ void TerrainRenderer::update_pictures(Entry& en, const View& v, const Terrain3D&
         if (loadedKey != key) {  // other layers: the old pictures would show on the wrong layers
             free_texture(*device_, arr);
             mask = 0;
+            if (albedo) en.albedoHeights = false;
         }
         en.layerPending[kind] = false;
         auto build = std::make_shared<TerrainLayerBuild>();
@@ -970,20 +1035,141 @@ void TerrainRenderer::update_pictures(Entry& en, const View& v, const Terrain3D&
         job.stale = false;
         ++layerLoads_;
         const bool srgbMips = albedo && fmt != gpu::PixelFormat::Rgba8;
-        job.handle = jobs::submit("render.terrain_layers", [build, copy = std::move(copy), kindName = std::string(name),
-                                                            srgbMips, limits = v.world->import_limits()] {
-            auto imgs = load_terrain_layer_images(copy, kindName, limits);
-            if (!imgs) {
-                build->error = imgs.error().message;
-                build->hint = imgs.error().hint;
-            } else {
-                build->problems = imgs->problems;
-                pack_picture_levels(*imgs, srgbMips, *build);
-            }
-            build->ran = true;
-        });
+        job.handle =
+            jobs::submit("render.terrain_layers", [build, copy = std::move(copy), kindName = std::string(name),
+                                                   srgbMips, heights, relief, limits = v.world->import_limits()] {
+                try {
+                    auto imgs = load_terrain_layer_images(copy, kindName, limits);
+                    if (!imgs) {
+                        build->error = imgs.error().message;
+                        build->hint = imgs.error().hint;
+                    } else {
+                        build->problems = imgs->problems;
+                        unsigned pictures = ~0u;
+                        if (heights) {
+                            const fa::TerrainReliefMaps maps = fa::load_terrain_relief_maps(relief, limits);
+                            if (maps.mask != 0) {
+                                pack_relief_heights(*imgs, maps, pictures);
+                                build->heights = true;
+                            }
+                        }
+                        pack_picture_levels(*imgs, srgbMips, *build);
+                        build->mask &= pictures;
+                    }
+                } catch (const std::exception& error) {
+                    build->error = std::string("reading the pictures failed (") + error.what() + ")";
+                    build->hint = "Use smaller layer textures.";
+                }
+                build->ran = true;
+            });
         if (job.handle.done()) adopt();  // no workers: it ran inside submit()
     }
+}
+
+// The height maps of the layers, made like the pictures' arrays: a job reads them, this thread makes the image when it is done. The
+// old array stays bound while the same maps are read again.
+void TerrainRenderer::update_relief(Entry& en, const View& v, const Terrain3D& t, const fa::TerrainReliefLayers& relief,
+                                    bool reloaded, Entity e) {
+    const bool wanted =
+        relief.mask() != 0 && ((t.displacement && v.world->terrain_relief_triangles() > 0) || t.heightBlend > 0.0f);
+    std::uint64_t key = mix(0x2d358dccaa6c78a5ull, std::uint64_t(relief.count));
+    key = mix(key, v.world->import_limits_generation());
+    for (int i = 0; i < relief.count; ++i)
+        key = mix(hash_string(key, relief.layer[std::size_t(i)].map),
+                  std::uint64_t(relief.layer[std::size_t(i)].channel));
+    if (reloaded) {
+        en.reliefPending = true;
+        if (en.reliefHandle.valid()) en.reliefStale = true;
+    }
+    auto drop = [&] {
+        free_texture(*device_, en.reliefArr);
+        en.reliefCpu.reset();
+        en.reliefMask = 0;
+        en.reliefNote.clear();
+    };
+    if (!wanted) {
+        drop();
+        en.reliefKey = 0;
+        en.reliefPending = false;
+        if (en.reliefHandle.valid()) en.reliefStale = true;
+    }
+    auto adopt = [&] {
+        std::shared_ptr<TerrainReliefBuild> b = std::move(en.reliefBuild);
+        const bool current = wanted && !en.reliefStale && en.reliefJobKey == key && b != nullptr;
+        en.reliefHandle = {};
+        en.reliefBuild.reset();
+        en.reliefStale = false;
+        if (!current) return;
+        drop();
+        en.reliefKey = key;
+        if (!b->ran) return;  // cancelled: the job system is shutting down
+        for (const std::string& problem : b->problems) en.reliefNote += problem + ". ";
+        if (b->mask == 0 || b->levels.empty()) return;
+        gpu::ImageDesc d;
+        d.type = gpu::ImageType::Array;
+        d.width = d.height = b->size;
+        d.numSlices = b->slices;
+        d.numMipmaps = int(b->levels.size());
+        d.pixelFormat = gpu::PixelFormat::Rg8;
+        d.label = "terrain-relief";
+        std::size_t bytes = 0;
+        for (std::size_t m = 0; m < b->levels.size() && m < std::size_t(gpu::kMaxMipmaps); ++m) {
+            d.data.mipLevels[m] = gpu::Range{b->levels[m].data(), b->levels[m].size()};
+            bytes += b->levels[m].size();
+        }
+        Error why;
+        if (array_over_limit(*device_, b->slices, b->size, b->size, "the layers' height maps",
+                             "Resize the displacement maps to", why) ||
+            !finish_array(*device_, en.reliefArr, d, "terrain-relief", bytes)) {
+            if (why.message.empty())
+                why = array_failed(*device_, "the layers' height maps", b->slices, b->size, b->size, bytes);
+            en.reliefNote +=
+                std::format("Terrain on entity {}: {}. Hint: {} The ground stays flat until this is fixed. ", e.bits(),
+                            why.message, why.hint);
+            return;
+        }
+        en.reliefMask = b->mask;
+        en.reliefMips = d.numMipmaps;
+        en.reliefCpu = b->maps;
+        ++layerBuilds_;
+    };
+    if (en.reliefHandle.valid() && en.reliefHandle.done()) adopt();
+    if (!wanted || en.reliefHandle.valid() || (en.reliefKey == key && !en.reliefPending)) return;
+    if (en.reliefKey != key) drop();
+    en.reliefPending = false;
+    auto build = std::make_shared<TerrainReliefBuild>();
+    en.reliefBuild = build;
+    en.reliefJobKey = key;
+    en.reliefStale = false;
+    ++layerLoads_;
+    en.reliefHandle = jobs::submit("render.terrain_relief", [build, relief, limits = v.world->import_limits()] {
+        try {
+            fa::TerrainReliefMaps maps = fa::load_terrain_relief_maps(relief, limits);
+            build->problems = std::move(maps.problems);
+            if (maps.mask != 0) {
+                build->size = maps.size;
+                build->slices = maps.slices;
+                build->mask = maps.mask;
+                for (const std::vector<std::uint16_t>& level : maps.levels) {
+                    std::vector<std::uint8_t> packed(level.size() * 2);
+                    for (std::size_t i = 0; i < level.size(); ++i) {
+                        packed[i * 2] = std::uint8_t(level[i] >> 8);
+                        packed[i * 2 + 1] = std::uint8_t(level[i] & 255);
+                    }
+                    build->levels.push_back(std::move(packed));
+                }
+                maps.problems.clear();
+                build->maps = std::make_shared<const fa::TerrainReliefMaps>(std::move(maps));
+            }
+        } catch (const std::exception& error) {
+            build->mask = 0;
+            build->levels.clear();
+            build->problems.push_back(std::string("Terrain.layers: reading the height maps failed (") + error.what() +
+                                      ")");
+        }
+        build->ran = true;
+    });
+    if (en.reliefHandle.done()) adopt();  // no workers: it ran inside submit()
 }
 
 // The control array follows the splat maps. The shape (how many maps, their sizes, which objects) decides when it is made again whole;
@@ -1209,6 +1395,7 @@ TerrainRenderer::Entry* TerrainRenderer::prepare(const View& v, Entity e) {
 
 int TerrainRenderer::gather(const View& v, std::deque<TerrainDraw>& draws, std::vector<MeshItem>& out) {
     World& world = *v.world;
+    reliefGrounds_.clear();
     FA_ASSERT(v.gpu, "TerrainRenderer::gather needs the renderer's Gpu");
     device_ = &v.gpu->device();
     if (pruned_ != v.serial) {
@@ -1237,6 +1424,7 @@ int TerrainRenderer::gather(const View& v, std::deque<TerrainDraw>& draws, std::
         TerrainLodRanges ranges;
         Vec3 camLocal;
         bool cull = false;
+        TerrainReliefView relief;
         TerrainSelection sel;
     };
     std::vector<Job> jobs;
@@ -1265,6 +1453,7 @@ int TerrainRenderer::gather(const View& v, std::deque<TerrainDraw>& draws, std::
         TerrainDraw& d = draws.back();
         d.mr.castShadows = t.castShadows;
         d.mr.weatherResponse = t.weatherResponse;
+        d.mr.lightChannels = t.lightChannels;
         d.mr.roughness = layers.empty() ? 0.9f : layers[0].roughness;
         d.mr.metallic = layers.empty() ? 0.0f : layers[0].metallic;
         d.mr.color = Color{0.5f, 0.5f, 0.5f, 1.0f};  // what a layer without an albedo picture shows
@@ -1295,7 +1484,48 @@ int TerrainRenderer::gather(const View& v, std::deque<TerrainDraw>& draws, std::
         d.textures[2] = en->normalArr.image.id ? &en->normalArr : dummy;
         d.textures[3] = en->controlArr.image.id ? &en->controlArr : dummy;
         d.holes = en->holesOn ? &en->holesTex : dummy_holes(*device_, &en->tex);
+        // Relief (rows 20..30 of the block, see shaders/terrain.glsl). The vertex stage moves the ground only for the layers whose
+        // map was read; heightBlend also reaches the fragment stage once the albedo array holds the heights.
+        fa::TerrainReliefLayers relief = fa::terrain_relief_layers(t);
+        for (int k = 0; k < relief.count; ++k)
+            if (!((en->reliefMask >> k) & 1u)) relief.layer[std::size_t(k)].map.clear();
+        const bool maps = en->reliefArr.image.id != 0 && relief.mask() != 0;
+        const int vertexTextures = device_->limits().glMaxVertexTextureImageUnits;
+        if (maps && t.displacement && !terrain_relief_fits(vertexTextures) && !reliefLimitSaid_) {
+            reliefLimitSaid_ = true;
+            FA_WARN("render",
+                    "terrain displacement is off: this GPU's vertex shaders read {} textures and the relief needs {}. "
+                    "The ground stays flat.",
+                    vertexTextures, kTerrainReliefVertexTextures);
+        }
+        if (maps && t.displacement && terrain_relief_fits(vertexTextures)) {
+            const std::uint64_t budget = world.terrain_relief_triangles();
+            j.relief = terrain_relief_view(j.grid, j.ranges, relief, t.displacementDistance,
+                                           int(std::min<std::uint64_t>(budget, 1u << 30)), j.camLocal);
+        }
+        const float blend = maps ? std::clamp(t.heightBlend, 0.0f, 1.0f) : 0.0f;
+        const float base = j.relief.levels > 0 ? j.relief.cell / float(1 << j.relief.levels) : j.relief.cell;
+        const float r0[4] = {j.relief.on ? 1.0f : 0.0f, j.relief.distance, en->albedoHeights ? blend : 0.0f,
+                             float(en->reliefArr.width)};
+        const float r1[4] = {base, j.relief.levels > 0 ? j.relief.range(j.relief.levels) : 1.0e30f,
+                             float(std::max(1, en->reliefMips)), float(relief.mask())};
+        const float r2[4] = {j.ranges.morph_start(0), j.ranges.morph_end(0), blend, 0.0f};
+        std::memcpy(d.relief[0], r0, sizeof r0);
+        std::memcpy(d.relief[1], r1, sizeof r1);
+        std::memcpy(d.relief[2], r2, sizeof r2);
+        for (int k = 0; k < relief.count; ++k) {
+            d.relief[3 + k][0] = relief.layer[std::size_t(k)].scale;
+            d.relief[3 + k][1] = relief.layer[std::size_t(k)].middle;
+        }
+        d.reliefMaps = maps ? &en->reliefArr : dummy_relief(*device_);
         std::uint64_t hash = mix(0x9e3779b97f4a7c15ull, e.bits());
+        for (const auto& row : d.relief)
+            for (float f : row) {
+                std::uint32_t u;
+                std::memcpy(&u, &f, sizeof u);
+                hash = mix(hash, u);
+            }
+        hash = mix(hash, d.reliefMaps->gpu_view().id);
         for (const auto& row : d.params)
             for (float f : row) {
                 std::uint32_t u;
@@ -1305,6 +1535,69 @@ int TerrainRenderer::gather(const View& v, std::deque<TerrainDraw>& draws, std::
         for (const TextureAsset* tex : d.textures) hash = mix(hash, tex->gpu_view().id);
         hash = mix(hash, d.holes->gpu_view().id);
         d.hash = std::size_t(hash);
+        d.contents = mix(en->seenVersion, en->holesSeen);
+        // A shadow page holds the ground's relief: new maps or numbers draw it again.
+        if (j.relief.on) {
+            d.contents = mix(d.contents, en->reliefKey);
+            for (int k = 0; k < relief.count; ++k) {
+                std::uint32_t u[2];
+                std::memcpy(u, d.relief[3 + k], sizeof u);
+                d.contents = mix(mix(d.contents, u[0]), u[1]);
+            }
+            std::uint32_t reach;
+            std::memcpy(&reach, &d.relief[0][1], sizeof reach);
+            d.contents = mix(d.contents, reach);
+        }
+        if (j.relief.on && en->reliefCpu) {
+            TerrainReliefGround& g = reliefGrounds_.emplace_back();
+            g.model = model;
+            g.inverse = model.inverse();
+            g.grid = j.grid;
+            g.view = j.relief;
+            g.heights = en->heights;
+            g.maps = en->reliefCpu;
+            g.layers = relief;
+            g.heightBlend = blend;
+            std::uint64_t key = mix(mix(e.bits(), en->seenVersion), en->reliefKey);
+            for (const TerrainSplat& map : en->heights->splat) key = mix(mix(key, map.serial), map.version);
+            const float numbers[5] = {blend, j.relief.cell, float(j.relief.levels), j.grid.heightScale,
+                                      j.grid.heightOffset};
+            for (const float f : numbers) {
+                std::uint32_t u;
+                std::memcpy(&u, &f, sizeof u);
+                key = mix(key, u);
+            }
+            for (int k = 0; k < relief.count; ++k) {
+                const fa::TerrainReliefLayer& l = relief.layer[std::size_t(k)];
+                for (const float f : {l.scale, l.middle, l.tileSize}) {
+                    std::uint32_t u;
+                    std::memcpy(&u, &f, sizeof u);
+                    key = mix(key, u);
+                }
+                key = mix(key, l.map.empty() ? 0u : 1u);
+            }
+            for (const float f : model.m) {
+                std::uint32_t u;
+                std::memcpy(&u, &f, sizeof u);
+                key = mix(key, u);
+            }
+            g.key = key;
+        }
+        if (t.groundTexture == GroundTextureMode::On) {
+            GroundSource& s = d.source;
+            s.entity = e.bits();
+            s.draw = &d;
+            s.model = model;
+            s.sizeX = t.size.x;
+            s.sizeZ = t.size.y;
+            s.texelsPerMetre = t.groundTexelsPerMetre;
+            s.lowest = std::min(t.heightOffset, t.heightOffset + t.heightScale);
+            s.highest = std::max(t.heightOffset, t.heightOffset + t.heightScale);
+            s.heightOffset = t.heightOffset;
+            s.heightScale = t.heightScale;
+            s.heights = en->heights.get();
+            s.bounds = &en->bounds;
+        }
         j.draw = &d;
         jobs.push_back(std::move(j));
     });
@@ -1319,7 +1612,7 @@ int TerrainRenderer::gather(const View& v, std::deque<TerrainDraw>& draws, std::
             std::function<bool(Vec3, Vec3)> visible;
             if (j.cull)  // a terrain that casts no shadow needs only the nodes in view; one that does keeps the others for the shadow maps
                 visible = [&](Vec3 lo, Vec3 hi) { return box_in_frustum(v.viewProj, v.z01, lo, hi, j.model); };
-            select_terrain_nodes(j.grid, j.entry->bounds, j.ranges, j.camLocal, visible, j.sel);
+            select_terrain_nodes(j.grid, j.entry->bounds, j.ranges, j.camLocal, visible, j.sel, &j.relief);
         }
     });
     for (Job& j : jobs) {
@@ -1337,12 +1630,17 @@ int TerrainRenderer::gather(const View& v, std::deque<TerrainDraw>& draws, std::
             mi.sortKey = kTerrainSortKey;
             mi.terrain = j.draw;
             terrain_node_box(j.grid, n, mi.bmin, mi.bmax);
+            if (j.relief.on && n.level == 0) {
+                mi.bmin.y -= j.relief.amplitude;
+                mi.bmax.y += j.relief.amplitude;
+            }
+            // A fine node of the relief: its step is under one cell and its level is below 0.
             mi.terrainNode = {float(n.first_column()),
                               float(n.first_row()),
-                              float(n.step()),
-                              float(n.level),
-                              j.ranges.morph_start(int(n.level)),
-                              j.ranges.morph_end(int(n.level)),
+                              n.spacing(),
+                              n.fine ? -float(n.fine) : float(n.level),
+                              n.fine ? j.relief.morph_start(n.fine) : j.ranges.morph_start(int(n.level)),
+                              n.fine ? j.relief.range(n.fine) : j.ranges.morph_end(int(n.level)),
                               0.0f,
                               0.0f};
             mi.dist = length(j.model.transform_point((mi.bmin + mi.bmax) * 0.5f) - v.camera);

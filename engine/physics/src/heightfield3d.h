@@ -14,15 +14,20 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
+#include "fa/core/import_limits.h"
 #include "fa/core/math.h"
 #include "fa/scene/components.h"
 #include "fa/scene/terrain.h"
+#include "fa/scene/terrain_relief.h"
 
 namespace fa::detail {
 
@@ -66,17 +71,28 @@ struct HeightfieldShape {
     std::uint64_t revision = 0;  // grows with every change (signatures of what was baked from the field)
     std::uint64_t stamp = 0;     // next_content_stamp() of the last update that did anything (snapshot)
 
+    // Terrain.displacedCollision: the layers' relief added to every sample. The maps are read when `reliefKey` changes.
+    std::shared_ptr<const fa::TerrainReliefMaps> relief;  // null = none
+    fa::TerrainReliefLayers reliefLayers;
+    float heightBlend = 0.0f;
+    std::uint64_t reliefKey = 0;  // what `relief` was read from (0 = nothing)
+    // The disk is asked for the files' key only when the numbers, the limits or the reloads move: what was asked, and the answer.
+    std::uint64_t reliefAsked = 0, reliefFiles = 0;
+
     // What the arrays and numbers were when the copy was last brought in line (or the last attempt failed).
     struct Source {
         std::int32_t rows = 0, cols = 0;
         float dx = 0.0f, dz = 0.0f, scale = 0.0f, offset = 0.0f;
         std::uint64_t hId = 0, hVer = 0, oId = 0, oVer = 0;
+        std::uint64_t reliefKey = 0;           // Terrain.displacedCollision: maps, numbers and files
+        std::array<std::uint64_t, 4> splat{};  // and the two splat maps: serial, version, each
         // Floats compare by bits, so a NaN spacing or scale equals itself and a component that cannot be built is
         // not tried again every frame (0.0 and -0.0 differ: harmless, the build is just redone).
         static bool same(float a, float b) { return std::memcmp(&a, &b, sizeof(float)) == 0; }
         bool operator==(const Source& o) const {
             return rows == o.rows && cols == o.cols && same(dx, o.dx) && same(dz, o.dz) && same(scale, o.scale) &&
-                   same(offset, o.offset) && hId == o.hId && hVer == o.hVer && oId == o.oId && oVer == o.oVer;
+                   same(offset, o.offset) && hId == o.hId && hVer == o.hVer && oId == o.oId && oVer == o.oVer &&
+                   reliefKey == o.reliefKey && splat == o.splat;
         }
     };
     Source built, tried;
@@ -153,6 +169,15 @@ struct HeightfieldShape {
     }
 };
 
+// What a displaced terrain's collider depends on beside its component and its heights.
+struct TerrainReliefInputs {
+    const ImportLimits& limits;          // the project's importLimits, as the renderer reads the maps under
+    std::uint64_t limitsGeneration = 0;  // World::import_limits_generation()
+    // How often hot reload or Engine::reload_assets said that a file changed, per project path, and in all.
+    const std::unordered_map<std::string, std::uint64_t>& reloads;
+    std::uint64_t reloadCount = 0;
+};
+
 // Brings `f` in line with the component and reports what changed in `edit`. Returns "" or why the component cannot be used
 // (the message names the entity `who`, the field and the fix); the same message is returned again, without scanning the
 // arrays, until the component changes. On an error `f` keeps its last good contents but is not valid.
@@ -161,7 +186,7 @@ std::string update_heightfield(HeightfieldShape& f, const std::string& who, Heig
 // triangle), taken in again through the rectangle each mark_dirty() named since the last call. No side limit but the terrain's own
 // (4097); the cells of the holes mask are left out (TerrainHeights::holes, followed through holesVersion).
 std::string update_heightfield(HeightfieldShape& f, const std::string& who, const Terrain3D& t,
-                               const TerrainHeights& heights, HeightfieldEdit& edit);
+                               const TerrainHeights& heights, HeightfieldEdit& edit, const TerrainReliefInputs& inputs);
 
 // First hit of the ray origin + d * t, 0 <= t <= maxT, with the triangles (both sides), in model space. `d` need not be unit:
 // t is in its units. The normal is the triangle's, facing the ray origin. The grid is walked cell by cell along the ray

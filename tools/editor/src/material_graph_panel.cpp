@@ -387,7 +387,7 @@ void MaterialGraphPanel::toolbar(Ui& ui, const MaterialGraphHost& host) {
         if (r.changed && !r.value.empty() && r.value != m.path()) open(host, r.value, false, false);
     }
     {
-        std::vector<toolui::DropOption> kinds(3);
+        std::vector<toolui::DropOption> kinds(4);
         kinds[0].key = "mesh";
         kinds[0].name = "editor.graph.kind_mesh"_k;
         kinds[0].tooltip = "editor.graph.kind_mesh_tip"_k;
@@ -397,6 +397,9 @@ void MaterialGraphPanel::toolbar(Ui& ui, const MaterialGraphHost& host) {
         kinds[2].key = "post";
         kinds[2].name = "editor.graph.kind_post"_k;
         kinds[2].tooltip = "editor.graph.kind_post_tip"_k;
+        kinds[3].key = "light";
+        kinds[3].name = "editor.graph.kind_light"_k;
+        kinds[3].tooltip = "editor.graph.kind_light_tip"_k;
         toolui::DropDownProps p;
         p.name = "editor.graph.new_kind"_k;
         p.options = kinds;

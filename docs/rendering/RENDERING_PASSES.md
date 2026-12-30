@@ -10,8 +10,9 @@ has its own, named `camera:<n>/<pass>`:
 |---|---|---|
 | `bloom-bright`, `bloom-down-*`, `bloom-blur-h`, `bloom-blur-v`, `bloom-composite` | `bloomEnabled` | The glow: threshold with a soft knee, a reduced-resolution blur, added back (times the lens dirt texture). |
 | `exposure-luma`, `exposure-adapt` | `exposureMode` auto | The frame reduced to 32x32 brightness values, then the stored 1x1 exposure moves toward the one that makes the average 18% grey by `1 - exp(-speed * dt)`, kept between `exposureMinEv` and `exposureMaxEv`. No read back; the engine's frame `dt`, so the same frames give the same exposure on every run. Needs a float render target. The 1x1 exposure is kept as two 16-bit numbers (a coarse step and the remainder), so a slow speed at a high frame rate reaches the target on every GPU. Frames of `capture_world` do not count as frames of the game, so a capture does not make it jump. |
-| `prepass` | `outlineEnabled` in depth mode, `ssaoEnabled`, `temporalAAEnabled`, a temporal upscaler, `motionBlurMode` `object` (and the effects of "Depth and normals" in RENDERING.md) | The opaque meshes' depth and normals, read by the outline and the ambient occlusion (see "Depth and normals" in [RENDERING_POSTPROCESS.md](RENDERING_POSTPROCESS.md)). |
+| `prepass` | `outlineEnabled` in depth mode, `ssaoEnabled`, `ssgiEnabled`, `temporalAAEnabled`, a temporal upscaler, `motionBlurMode` `object` (and the effects of "Depth and normals" in RENDERING.md) | The opaque meshes' depth and normals, read by the outline and the ambient occlusion (see "Depth and normals" in [RENDERING_POSTPROCESS.md](RENDERING_POSTPROCESS.md)). |
 | `ssao-ao`, `ssao-blur-h`, `ssao-blur-v` | `ssaoEnabled`, 3D meshes in the view | The ambient occlusion image, made before the camera's main pass, which applies it right after the opaque meshes (see [Screen-space effects](RENDERING_EFFECTS.md)). |
+| `game-opaque`, `ssgi-levels-1`, `ssgi-levels-2`, `ssgi-trace`, `ssgi-temporal`, `ssgi-blur-h`, `ssgi-blur-v`, `ssgi-upsample` | `ssgiEnabled` with an intensity above 0, 3D meshes in the view | The screen-space global illumination: the main pass is split, `game-opaque` draws the sky and the opaque meshes, the bounce is computed from that picture, and the main pass applies it before the ambient occlusion and draws the rest (see [Screen-space effects](RENDERING_EFFECTS.md)). |
 | `quad-velocity`, `quad-reactive` | a camera that needs the velocity image (the temporal antialiasing, the temporal upscalers, `motionBlurMode` `object`, the `motionVectors` debug view) and sprites, tiles, glyphs or quads in the world; the second only when a particle, an additive item or a `reactive` sprite asks | The 2D items' own motion written over the prepass's velocity image (cutouts only), and the reactive mask (R8) that tells the temporal passes to trust this frame at those pixels (see [UPSCALING.md](../UPSCALING.md), "Temporal antialiasing"). |
 | `ssr-trace`, `ssr-copy` | `ssrEnabled` with an intensity above 0, 3D meshes in the view | The screen-space reflections: one trace over the camera's rectangle into a scratch image, one copy back (see [Screen-space effects](RENDERING_EFFECTS.md)). |
 | `shafts-rays`, `shafts-add` | `sunShaftsEnabled` | The sun shafts (see [Screen-space effects](RENDERING_EFFECTS.md)). The distance and height fog is not a pass: the main pass draws it after the opaque meshes. |
@@ -69,6 +70,14 @@ the game's own picture is unchanged.
   of 1. Blue means 1/4 or less (the texture looks blurry), green 1, red 4 or more (it shimmers and the memory is wasted).
   A magenta and grey checker marks a mesh with no texture coordinates (a glTF without `TEXCOORD_0`), plain grey a mesh with no
   texture. `MeshRenderer.uvScale` counts: a texture tiled 4 times has 4 times the density.
+
+**What the GPU draws.** With `render.gpuDriven` the views count what the GPU scene draws, from the lists its culling left (a mesh it
+culled is not counted), and mesh clusters (`render.meshClusters`) at the levels they are drawn at; `clusters` and `clusterLevels` show
+which those are. With the visibility buffer (`render.clusterVisibility`) `overdraw` counts the raster of ids, the same layers as forward,
+and `cost` counts a part the buffer resolves once a pixel, where it is the front-most of the resolved parts: the raster of ids shades
+nothing. A render test measures two overlapping clustered meshes: the counts from the GPU equal the CPU path's pixel for pixel but for
+edges, and resolving brings `cost` down where they overlap while `overdraw` stays. Nothing sways in these views: a mesh with wind
+weights is drawn at rest.
 
 **What is left out:** the layers of a `Shells` (M111; each layer is the mesh drawn again as a cutout, so a furry mesh does cost
 `layers` times its fragments in the frame but the views do not count them; docs/OUTDOORS.md, "Shells"), terrain, impostor cards, meshes placed from GPU buffers, GPU particles, quads drawn from instance buffers,

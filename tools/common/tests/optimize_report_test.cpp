@@ -160,6 +160,17 @@ TEST_CASE("optimize report: budgets of factoria.json move the limits, per platfo
     CHECK(find_finding(r, "texture_memory_over_budget", "(project)") != nullptr);
 }
 
+TEST_CASE("optimize report: with texture streaming, each platform says the memory the textures are kept within") {
+    AssetsProject p;
+    write_png(p.file("assets/a.png"), make_image(256, 256, {10, 20, 30, 255}));
+    write_text(p, "factoria.json",
+               R"({"name":"x","render":{"textureStreaming":{"enabled":true,"budgetMB":400,"mobileBudgetMB":200}}})");
+    const Json r = p.ok("assets.optimize_report", Json{{"platforms", Json::array({"web", "windows", "ios"})}});
+    CHECK(r["platforms"]["windows"]["streamingBudgetMB"] == 400);
+    CHECK(r["platforms"]["ios"]["streamingBudgetMB"] == 200);
+    CHECK(r["platforms"]["web"]["streamingBudgetMB"] == 192);
+}
+
 TEST_CASE("optimize report: a model over its triangle budget names model.generate_lods") {
     AssetsProject p;
     write_text(

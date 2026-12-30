@@ -4,13 +4,14 @@ Part of [FactorIA architecture](ARCHITECTURE.md) (the entry page lists every pag
 
 Big worlds (M75: occlusion, floating origin, terrain, LOD): [rendering, big worlds](ARCHITECTURE_RENDERING_BIGWORLDS.md). `SpriteFx`: [2D effects](ARCHITECTURE_RENDERING_SPRITEFX.md).
 
-The engine's GPU interface (`fa::gpu`: Device, CommandList, the sokol backend and RecordingDevice; M77), which the
-renderer moves onto from sokol_gfx's calls, is on the page [rendering, the GPU interface](ARCHITECTURE_RENDERING_GPU.md); its Vulkan backend is on the page
-[rendering, the Vulkan backend](ARCHITECTURE_RENDERING_VULKAN.md) and its D3D12 backend on
-[rendering, the D3D12 backend](ARCHITECTURE_RENDERING_D3D12.md). How the renderer uses several queues and threads on
-those two (the shadow views recorded on job threads, the depth pyramid on the async compute queue) is on the page
-[rendering on several queues and threads](ARCHITECTURE_RENDERING_QUEUES.md). How a vendor SDK takes part in making those
-two devices and their swapchains is on the page [rendering, device hooks for vendor SDKs](ARCHITECTURE_RENDERING_HOOKS.md). Ray tracing (M79): [the seam](ARCHITECTURE_RENDERING_RAYTRACING.md), [the kernels](ARCHITECTURE_RENDERING_RAYTRACING_SHADERS.md), [the G-buffer](ARCHITECTURE_RENDERING_GBUFFER.md).
+Pages of their own: [the GPU interface](ARCHITECTURE_RENDERING_GPU.md) (`fa::gpu`, M77, which the renderer moves onto
+from sokol_gfx's calls), [the Vulkan backend](ARCHITECTURE_RENDERING_VULKAN.md),
+[the D3D12 backend](ARCHITECTURE_RENDERING_D3D12.md), [several queues and threads](ARCHITECTURE_RENDERING_QUEUES.md)
+(shadow views on job threads, the depth pyramid on async compute),
+[device hooks for vendor SDKs](ARCHITECTURE_RENDERING_HOOKS.md), ray tracing (M79:
+[the seam](ARCHITECTURE_RENDERING_RAYTRACING.md), [the kernels](ARCHITECTURE_RENDERING_RAYTRACING_SHADERS.md),
+[the G-buffer](ARCHITECTURE_RENDERING_GBUFFER.md)), [texture pages](ARCHITECTURE_RENDERING_VIRTUAL.md) and
+[the ground texture](ARCHITECTURE_RENDERING_GROUND.md). [GPU-driven drawing](ARCHITECTURE_RENDERING_GPU_DRIVEN.md).
 
 ## Coordinates & units
 Right-handed, +Y up, angles in degrees, colors 0..1. 2D world units = design

@@ -634,28 +634,27 @@ Result<void> VulkanCommandList::build_tlas(const TlasBuild& b) {
     int problems = 0;
     for (std::size_t i = 0; i < n && problems < kMaxReportedProblems; ++i) {
         const AccelInstance& in = b.instances[i];
-        const std::string name = "instances[" + std::to_string(i) + "]";
-        const std::size_t before = what.size();
         const VulkanDevice::AccelRecord* blas = device_.accels_.get(in.blas.id);
-        if (!blas || !blas->handle)
-            add(what, name + ".blas is acceleration structure " + std::to_string(in.blas.id) +
-                          (blas ? ", whose creation failed" : ", which names no live structure") +
-                          ": destroy a BLAS only after the TLAS that names it is no longer built");
-        else if (blas->kind != AccelKind::Blas)
-            add(what, name + ".blas is the " + accel_label(blas->label, blas->kind) +
-                          ": an instance names a BLAS (a TLAS cannot nest)");
-        else if (!blas->built)
-            add(what, name + ".blas " + accel_label(blas->label, AccelKind::Blas) +
-                          " was never built: record build_blas before build_tlas");
-        if (in.customIndex > kMaxCustomIndex)
-            add(what, name + ".customIndex " + std::to_string(in.customIndex) + " does not fit in 24 bits (at most " +
-                          std::to_string(kMaxCustomIndex) + ")");
-        for (float v : in.transform)
-            if (!std::isfinite(v)) {
-                add(what, name + ".transform has a NaN or infinite value");
-                break;
-            }
-        if (what.size() != before) {
+        bool finite = true;
+        for (float v : in.transform) finite = finite && std::isfinite(v);
+        // A scene has tens of thousands of these: the text is made only for one that is wrong.
+        if (!blas || !blas->handle || blas->kind != AccelKind::Blas || !blas->built ||
+            in.customIndex > kMaxCustomIndex || !finite) {
+            const std::string name = "instances[" + std::to_string(i) + "]";
+            if (!blas || !blas->handle)
+                add(what, name + ".blas is acceleration structure " + std::to_string(in.blas.id) +
+                              (blas ? ", whose creation failed" : ", which names no live structure") +
+                              ": destroy a BLAS only after the TLAS that names it is no longer built");
+            else if (blas->kind != AccelKind::Blas)
+                add(what, name + ".blas is the " + accel_label(blas->label, blas->kind) +
+                              ": an instance names a BLAS (a TLAS cannot nest)");
+            else if (!blas->built)
+                add(what, name + ".blas " + accel_label(blas->label, AccelKind::Blas) +
+                              " was never built: record build_blas before build_tlas");
+            if (in.customIndex > kMaxCustomIndex)
+                add(what, name + ".customIndex " + std::to_string(in.customIndex) +
+                              " does not fit in 24 bits (at most " + std::to_string(kMaxCustomIndex) + ")");
+            if (!finite) add(what, name + ".transform has a NaN or infinite value");
             ++problems;
             continue;
         }

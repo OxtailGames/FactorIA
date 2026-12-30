@@ -178,6 +178,30 @@ profiles, and the light table has eight texels per light when a light uses them 
 whole description (layout of the image, the texels of a light, shading, shadows, approximations, tests) is in
 [ARCHITECTURE_AREA_LIGHTS.md](ARCHITECTURE_AREA_LIGHTS.md), "The light atlas and the area-light shading".
 
+## Light functions
+
+`Light.function` is a cookie that is drawn ([RENDERING_LIGHT_FUNCTIONS.md](../rendering/RENDERING_LIGHT_FUNCTIONS.md)): no shader that
+lights anything knows about it.
+
+- **Material kind `light`** (`MaterialKind::Light`): the snippet contract `mask(in LightInput, inout LightMask)` is compiled into
+  `shaders/light_func_common.glsl` (a full screen triangle; block `light_function_params` at fragment slot 1, the material's own at 5).
+- **The slots** (`src/light_functions.{h,cpp}`, no GPU): one per distinct (material, params, shape, spot angle, colour space), so equal
+  lights share a tile; at most `kMaxLightFunctionTiles` square and `kMaxLightFunctionCubes` cube pictures. `take_due` picks what to draw:
+  every picture that is missing or stale (material generation, atlas rebuild), then animated ones drawn at another time, oldest first, up
+  to `kLightFunctionDrawsPerFrame`.
+- **The atlas** becomes a render target only while a slot exists: the baked image is copied over it once per bake (`seed_view`), and a
+  `<view>/light-functions` pass (`src/renderer_light_functions.cpp`) draws the due tiles with a viewport each, loading the rest. It runs
+  before the passes that read the atlas. A GPU that cannot render RGBA16F keeps the plain image and the lights shine without functions.
+- **The light** reads its slot's tile where it would read its cookie's (`LightAtlas`, key `fn<slot>`); culled lights never ask.
+
+## Light channels
+
+`lightChannels & 255` of a light travels in texel +3 `.y` of its record, and of a mesh in `fa_gi_px.y` of the fragment block (1 + the
+mask; 0 = no test, when every light of the view has channel 0 and the mesh's mask is 1). The test is `fa_light_reaches` (`light_data.glsl`)
+in a full shader's `fa_light`, and written out in `fa_baked_keep` (the engine's loops), behind the same branch as the lightmap and the
+probes, so it costs nothing when unused. No instance data grows: the mask is in the material
+key of the batches, so meshes of different masks are separate draws. Shadow batches ignore it.
+
 ## The feature rows
 
 `render_features.cpp` has one row per feature (docs/design/ARCHITECTURE_POSTPROCESS.md, "What the GPU can do"). M73-P0
@@ -251,7 +275,7 @@ bit-identical, on changes the picture, golden `3d_hair_shading`), `test_material
 `sort_key_tests.cpp` (the fields are part of the batch and sort keys).
 
 **The wind of the plants (M111.2b).** The vertex stage of the engine's own mesh program (`vs`, `mesh_common.glsl` `fa_wind_offset`; the
-clip programs and the materials' programs do not define `FA_WIND_VERTEX`) adds a world-space displacement to a part that has the wind channel:
+materials' programs do not define `FA_WIND_VERTEX`, the clip programs have a second set that does, below) adds a world-space displacement to a part that has the wind channel:
 the part's COLOR_1 (`SubMesh::windVb`, the four bytes as two floats, bound where the uv1 buffer goes, which a lightmapped part still uses
 for its own UV, hence a lightmapped item stays still) and the instance's values (`pack_instance_wind` in `render_internal.h`: windStrength,
 windFrequency, windStiffness, sceneWind, branchWind, leafWind, 4 + 2 integers in the 4th row of its matrix, where a non-skinned instance carries no
@@ -284,7 +308,13 @@ set, `shaders/mesh_clip.glsl` (`FA_ALPHA_CLIP` + `FA_CLIP_BAND`, an empty `surfa
 `ClipMaterial` (`renderer_clip.cpp`, one per renderer, modelled on `ImpostorRenderer::material`) builds the six shaders
 into a built-in in-memory `MaterialAsset`, and `part_draw` gives it to a part with `alphaClip` that has no custom
 material (`PartDraw::mat`, `PartDraw::clip`), so the shadow, prepass and main passes reuse the custom-material path
-(programs, extras, `bind_extras`) unchanged. The cutoff is `fa_layers_d.w` (the specular colour uses xyz), the
+(programs, extras, `bind_extras`) unchanged. A clip part that moves in the wind takes `ClipMaterial::wind` instead, a
+second asset made of the vertex stages of `shaders/mesh_clip_wind.glsl` and the fragment stages of `mesh_clip.glsl`
+(`with_vertex_stage`). The load of a mesh with a clip part and a wind channel builds it and its pipelines (the clip part
+hook, `AssetStore::set_clip_part_hook`), whatever its wind is then. A batch takes it when `MeshBatch::sways` (some item
+of it has a wind channel and a sway of its own or a scene wind that is not calm: set with the instance rows and, for a
+batch of the GPU scene's records, in `GpuScene::append`). `Renderer::Impl::part_wind` picks it and the level for the
+shadow, prepass and main passes; a build that fails holds every plant still (`Gpu::fail_wind`). The cutoff is `fa_layers_d.w` (the specular colour uses xyz), the
 alpha-to-coverage flag `fa_layers_c.w` (set by the main pass only; both written by `fill_layers` / the pass).
 `fa_alpha_clip(alpha)` in `mesh_common.glsl`: with the flag, the coverage `clamp((alpha - cutoff) / max(fwidth(alpha),
 1e-3) + 0.5, 0, 1)` is discarded at 0 and returned as the output alpha (the pipeline has `alphaToCoverageEnabled`:

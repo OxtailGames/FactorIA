@@ -11,6 +11,7 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/jobs.h"
 #include "fa/core/strings.h"
 
 namespace fa {
@@ -20,6 +21,8 @@ namespace fa {
 struct BackgroundLoader::Shared {
     std::mutex mu;
     bool cancelled = false, started = false, done = false;
+    // UnitKind::Relief, whose work is the decode: `stop` ends it early (a cancelled load), `baked` says it ended.
+    std::atomic<bool> stop{false}, baked{false};
     std::vector<std::string> warmed;  // files this item holds a reference to (warm_acquire), each once
     std::string readPath;             // the file the item read (a texture's twin, a sound's .qoa)
     std::uint64_t size = 0;
@@ -144,8 +147,9 @@ bool file_or_twin_exists(const std::string& p, const std::string& ext) {
 }
 
 struct ScanResult {
-    std::vector<std::string> binaries;  // in the order they were found
-    std::vector<std::string> data;      // textures the materials declare "data": true
+    std::vector<std::string> binaries;            // in the order they were found
+    std::vector<std::string> data;                // textures the materials declare "data": true
+    std::vector<displacement::Settings> reliefs;  // of the displaced colliders of a scene and its prefabs
     std::uint64_t bytes = 0;
     std::shared_ptr<const Json> root;  // keepRoot: the parsed root file (the scene of a cell)
     std::string error, hint;
@@ -212,6 +216,11 @@ ScanResult scan_files(const std::vector<std::string>& roots, bool isScene, bool 
                 return out;
             }
             continue;  // a model or a material that is not JSON is its loader's to report, on first use
+        }
+        if (isScene) {
+            for (displacement::Settings& s : displacement::settings_in(*parsed, true))
+                if (std::find(out.reliefs.begin(), out.reliefs.end(), s) == out.reliefs.end())
+                    out.reliefs.push_back(std::move(s));
         }
         if (to_lower(fs::extension(path)) == ".gltf") {  // buffers and images are relative to the model's folder
             const std::string dir = fs::parent(path);
@@ -397,8 +406,12 @@ void BackgroundLoader::submit_scan(Job& job) {
                                 job.tag);
 }
 
-void BackgroundLoader::submit_units(Job& job, Renderer* renderer) {
+void BackgroundLoader::submit_units(Job& job, Renderer* renderer, bool front) {
     while (job.nextSubmit < job.units.size() && job.nextSubmit - job.nextTake < std::size_t(kMaxInFlight)) {
+        // A relief takes seconds and its memory: a few at once, unless it is the unit about to be waited for.
+        if (job.units[job.nextSubmit].kind == UnitKind::Relief && reliefs_running() >= kMaxReliefs &&
+            !(front && job.nextSubmit == job.nextTake))
+            break;
         Unit& u = job.units[job.nextSubmit++];
         if (u.trivial) continue;
         auto sh = std::make_shared<Shared>();
@@ -447,6 +460,29 @@ void BackgroundLoader::submit_units(Job& job, Renderer* renderer) {
                     return r;
                 };
                 break;
+            case UnitKind::Relief:
+                read = [sh]() -> Result<IoFile> {
+                    if (!sh->begin()) return make_error("cancelled");
+                    sh->finish();
+                    return IoFile{};
+                };
+                decode = [sh, settings = *u.relief, options = reliefOptions_](IoFile&) -> IoResult {
+                    IoResult r;
+                    r.ok = true;  // a file that cannot be made is the collider's to report, when the scene takes it
+                    // Behind frames, as the renderer's bakes: most cores are left to them.
+                    const jobs::HelperLimit cores(std::size_t(std::max(1, jobs::worker_count() / 3)));
+                    displacement::Options mine = options;
+                    mine.cancel = &sh->stop;
+                    try {
+                        (void)displacement::bake_to_cache(settings, mine);
+                    } catch (const std::exception& e) {
+                        r.ok = false;
+                        r.error = e.what();
+                    }
+                    sh->baked = true;
+                    return r;
+                };
+                break;
             case UnitKind::Warm:
                 read = [sh, path]() -> Result<IoFile> {
                     if (!sh->begin()) return make_error("cancelled");
@@ -460,9 +496,20 @@ void BackgroundLoader::submit_units(Job& job, Renderer* renderer) {
     }
 }
 
+int BackgroundLoader::reliefs_running() const {
+    int n = 0;
+    for (const Job& job : jobs_)
+        for (std::size_t i = job.nextTake; i < job.nextSubmit; ++i) {
+            const Unit& u = job.units[i];
+            if (u.kind == UnitKind::Relief && u.shared && !u.shared->baked) ++n;
+        }
+    return n;
+}
+
 bool BackgroundLoader::front_ready(const Job& job) const {
     if (!job.scanned) return io_.ready(job.scanTicket);
     if (job.nextTake >= job.units.size()) return true;
+    if (job.nextTake >= job.nextSubmit) return false;  // waiting for its turn (reliefs_running)
     const Unit& u = job.units[job.nextTake];
     return u.trivial || io_.ready(u.ticket);
 }
@@ -515,6 +562,8 @@ void BackgroundLoader::take_scan(Job& job, Renderer* renderer, Audio* audio) {
             u.kind = UnitKind::Render;
             u.renderKind = rk;
             u.trivial = renderer->background_cached(path, rk);
+            if (u.trivial && rk == Renderer::BackgroundKind::Texture && job.full_textures())
+                renderer->request_full_texture(path);
         } else if (audio && is_sound(ext)) {
             u.kind = UnitKind::Sound;
             u.trivial = audio->clip_loaded(path);
@@ -535,6 +584,14 @@ void BackgroundLoader::take_scan(Job& job, Renderer* renderer, Audio* audio) {
         job.units.push_back(std::move(u));
     }
     for (Unit& m : models) job.units.push_back(std::move(m));
+    for (const displacement::Settings& s : res.reliefs) {
+        if (!bakeReliefs_) break;
+        Unit u;
+        u.path = displacement::cache_path(displacement::name_of(s));
+        u.kind = UnitKind::Relief;
+        u.relief = s;
+        job.units.push_back(std::move(u));
+    }
     job.total = 1 + int(job.units.size());
     job.done = 1;
 }
@@ -575,7 +632,7 @@ void BackgroundLoader::run_unit(Job& job, Renderer* renderer, Audio* audio, std:
     if (r.ok && u.kind == UnitKind::Render && renderer) {
         // The upload may look up textures the model names: reads ahead, so they enter the load order on first use.
         const LoadTrace::ReadingFor reading(traceOwner_, job.tag);
-        const std::uint64_t up = renderer->adopt_background(u.path, u.renderKind, r);
+        const std::uint64_t up = renderer->adopt_background(u.path, u.renderKind, r, job.full_textures());
         job.uploaded += up;
         uploaded += up;
         adopted = renderer->background_cached(u.path, u.renderKind);
@@ -606,6 +663,7 @@ void BackgroundLoader::abandon(Job& job) {
         {
             std::lock_guard<std::mutex> lock(sh->mu);
             sh->cancelled = true;
+            sh->stop = true;
             keep = sh->started && !sh->done;  // the IO thread or a decode is on it now
             if (sh->done) warmed = std::move(sh->warmed);
         }
@@ -785,6 +843,7 @@ BackgroundLoader::Frame BackgroundLoader::tick(Renderer* renderer, Audio* audio,
                 halt = true;
                 break;
             }
+            if (job.scanned && job.nextTake >= job.nextSubmit) submit_units(job, renderer, true);
             run_unit(job, renderer, audio, frame.uploadedBytes);
             if (job.scanned)
                 submit_units(job, renderer);  // refill what the IO thread works on (all of it after the scan)

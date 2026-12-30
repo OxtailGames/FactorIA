@@ -11,6 +11,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/ktx2_file.h"
 #include "fa/core/log.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/soft_body2d.h"
@@ -353,7 +354,7 @@ const ContourCache::Alpha& alpha_plane(ContourCache& c, const TextureAsset& tex,
     } else if (std::uint64_t(tex.width) * std::uint64_t(tex.height) > (std::uint64_t(1) << 24)) {
         problem = std::format("the texture is {}x{} pixels, over the 16 million pixels a contour reads", tex.width,
                               tex.height);
-    } else if (!fs::exists(tex.path)) {
+    } else if (!fs::exists(picture_file(tex.path))) {
         problem = "the texture has no image file to read (a render target or a generated texture)";
     } else if (auto img = load_image(tex.path, limits); !img) {
         problem = img.error().message;
@@ -461,7 +462,7 @@ void gather_shadow_casters(World& world, Frame& f, ContourCache& cache, CasterSe
                                 world.id_of(e)),
                     true);
             } else {
-                TextureAsset* tex = s->texture.empty() || !f.assets ? nullptr : f.assets->texture(s->texture);
+                TextureAsset* tex = s->texture.empty() || !f.assets ? nullptr : f.assets->streamed_texture(s->texture);
                 Rect r = s->region;
                 if (tex && (r.w <= 0 || r.h <= 0)) r = Rect{0, 0, float(tex->width), float(tex->height)};
                 Vec2 size = s->size;
@@ -493,7 +494,9 @@ void gather_shadow_casters(World& world, Frame& f, ContourCache& cache, CasterSe
                     const int rw = std::clamp(int(std::ceil(fx1)) - rx, 0, tw - rx);
                     const int rh = std::clamp(int(std::ceil(fy1)) - ry, 0, th - ry);
                     const int thr = int(std::lround(std::clamp(sc.alphaThreshold, 0.0f, 1.0f) * 255.0f));
-                    const std::string planeKey = std::format("{}#{}", tex->path, tex->image.id);
+                    // A streamed texture's image changes with its resident levels, the file it is read from does not.
+                    const std::string planeKey = tex->streamSerial ? std::format("{}#s{}", tex->path, tex->streamSerial)
+                                                                   : std::format("{}#{}", tex->path, tex->image.id);
                     const std::string key = std::format("{}|{},{},{},{}|{}", planeKey, rx, ry, rw, rh, thr);
                     auto it = cache.contours.find(key);
                     if (it == cache.contours.end() && rw > 0 && rh > 0) {

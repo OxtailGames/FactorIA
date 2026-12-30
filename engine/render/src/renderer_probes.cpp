@@ -111,10 +111,30 @@ void Renderer::Impl::probe_face_frame(Frame& fr, World& world, const ReflectionP
 
 // ---- the frame --------------------------------------------------------------------------------------------------------------------
 
+void Renderer::Impl::probes_release_captures() {
+    ProbeSystem& ps = probes;
+    if (ps.entries.empty() && !ps.syncAtlas.valid() && ps.gi.grids.empty()) return;  // the usual frame: nothing
+    ps.gpu.destroy_atlas(ps.syncAtlas);
+    for (const auto& [id, en] : ps.entries) ps.allocator.release(id);
+    ps.entries.clear();
+    ps.scheduler.set_probes({});
+    ps.jobs.clear();
+    ps.frames.clear();
+    ps.uploads.clear();
+    ps.overLimit = 0;
+    gi_release();  // also the records this frame's meshes would have read
+}
+
 void Renderer::Impl::probes_release() {
     ProbeSystem& ps = probes;
     ps.gpu.destroy_atlas(ps.atlas);
     ps.gpu.destroy_atlas(ps.syncAtlas);
+    ps.gpu.destroy_atlas(ps.pvCaptured);
+    ps.pvLive.clear();
+    ps.pvJobs.clear();
+    ps.pvPlans.clear();
+    ps.pvFrames.clear();
+    ps.pvPicks.clear();
     ps.gpu.release();
     ps.allocator = ProbeAtlasAllocator();
     ps.entries.clear();
@@ -130,6 +150,8 @@ void Renderer::Impl::probes_release() {
     ps.frames.clear();
     ps.uploads.clear();
     ps.overLimit = 0;
+    if (gpu.has_device()) ps.pv.release(gpu.device());
+    ps.atlasForVolumes = false;
     gi_release();
 }
 
@@ -176,6 +198,9 @@ void Renderer::Impl::probes_note_picks() {
     if (probeVolumes.empty() || meshPickWatch == 0) return;  // only the mesh `render.probes` was asked about is kept
     for (const SceneMesh& sm : renderScene.meshes())
         if (sm.entity.bits() == meshPickWatch && sm.refl.any()) meshPicks.emplace_back(sm.entity.bits(), sm.refl);
+    if (const render::GpuScene* records = renderScene.gpu_scene(); records && meshPicks.empty())
+        if (const ProbePick refl = records->record_probes(Entity::from_bits(meshPickWatch)); refl.any())
+            meshPicks.emplace_back(meshPickWatch, refl);
 }
 
 void Renderer::Impl::probes_write_sky() {
@@ -190,11 +215,80 @@ void Renderer::Impl::probes_write_sky() {
     ps.skyWrittenFrame = std::max<std::uint64_t>(ps.frame, 1);
 }
 
+bool Renderer::Impl::probe_atlas_ensure(int height, bool replace) {
+    ProbeSystem& ps = probes;
+    if (ps.atlas.valid() && ps.atlas.height >= height) return true;
+    // The new one is made while the old one is still there, so a refusal keeps what the old one holds. `replace` also tries
+    // without it, for a GPU that has no room for both.
+    ProbeGpu::Atlas next;
+    bool made = ps.gpu.make_atlas(next, kProbeAtlasSize, "probe-atlas", height);
+    const int before = ps.atlas.valid() ? ps.atlas.height : 0;
+    if (!made && before > 0) {
+        if (!replace) return false;
+        ps.gpu.destroy_atlas(ps.atlas);
+        made = ps.gpu.make_atlas(next, kProbeAtlasSize, "probe-atlas", height);
+        if (!made) ps.gpu.make_atlas(next, kProbeAtlasSize, "probe-atlas", before);
+    }
+    if (!next.valid()) return false;
+    if (ps.atlas.valid()) ps.gpu.destroy_atlas(ps.atlas);
+    ps.atlas = next;
+    // A new atlas is empty: nothing in the allocator is in it any more.
+    ps.allocator = ProbeAtlasAllocator();
+    ps.skyPlaced = false;
+    ps.skyWrittenFrame = 0;
+    ps.skyKey = 0;
+    ps.atlasForVolumes = false;
+    for (auto& [id, en] : ps.entries) {
+        en.placed = false;
+        en.tileValid = false;  // the new atlas is empty
+        en.uploadedTile = ProbeTile{};
+        en.uploadedGain = 0.0f;
+        en.bakedSerial = 0;
+    }
+    ++ps.atlasMade;
+    return made;
+}
+
+bool Renderer::Impl::pv_frame(World& world, const std::vector<PvEye>& cameras, bool capture) {
+    ProbeSystem& ps = probes;
+    const LightmapSetAsset* file = assets->lightmaps(world.settings().lightmaps);
+    const DVec3& origin = world.origin();
+    std::vector<Vec3>& eyes = ps.eyes;  // in the baked world's coordinates
+    eyes.clear();
+    if (!capture) ps.pvViews.clear();
+    for (const PvEye& c : cameras) {
+        eyes.push_back(
+            Vec3{float(double(c.at.x) + origin.x), float(double(c.at.y) + origin.y), float(double(c.at.z) + origin.z)});
+        if (!capture) ps.pvViews.push_back({eyes.back(), c.forward});
+    }
+    const bool capable = world.any<ProbeVolumeComponent>() && ps.gpu.ready(gpu) && !ps.gpu.rgba8() &&
+                         ps.gpu.gi_ready() && ps.gpu.pv_ready() && !ps.pvCapturesDenied;
+    const PvSet& set = ps.pvLive.volumes(world, file, capable, ps.pv.exact(),
+                                         softRays.exact() ? displacement::Wait::Block : displacement::Wait::Later);
+    int height = ps.pv.plan(gpu, ps.gpu, world, set, eyes, quality.probeVolumeBlocks, capture);
+    // An atlas the GPU refuses: a smaller pool, this frame and until the bake or the preset's blocks change.
+    while (height > 0 && !probe_atlas_ensure(height, ps.pv.smallest())) {
+        ps.pv.refused();
+        height = ps.pv.plan(gpu, ps.gpu, world, set, eyes, quality.probeVolumeBlocks, capture);
+    }
+    if (height == 0) {
+        // An atlas as tall as the volumes needed is not kept for what is left.
+        if (ps.atlasForVolumes && ps.atlas.valid()) ps.gpu.destroy_atlas(ps.atlas);
+        ps.atlasForVolumes = false;
+        if (ps.pvCaptured.valid()) ps.gpu.destroy_atlas(ps.pvCaptured);
+        return false;
+    }
+    ps.atlasForVolumes = true;
+    ps.pv.update(gpu, ps.gpu, world, ps.atlas.att, ps.atlasMade, ps.pvCaptured.tex, &ps.drawCalls);
+    return ps.pv.active();
+}
+
 void Renderer::Impl::probes_plan(World& world) {
     ProbeSystem& ps = probes;
     ps.jobs.clear();
     ps.frames.clear();
     ps.uploads.clear();
+    ps.pvJobs.clear();
     gi_collect(world);  // cheap when the world has no RealtimeGI
     // Entity ids repeat from one scene to the next: another world, or another scene loaded into this one, makes every entry of the
     // last scene a stranger (an on-demand probe would keep showing the old scene). The atlas and the sky's tile stay.
@@ -235,9 +329,14 @@ void Renderer::Impl::probes_plan(World& world) {
     // probe in it. The cameras were planned before this call, so envJobs says whether this frame's meshes sample the sky.
     const bool skyWanted = envFrame == frameSerial && !envJobs.empty();
     if (wants.empty() && !skyWanted && ps.gi.wants.empty()) {
-        if (!ps.entries.empty() || ps.atlas.valid() || ps.syncAtlas.valid() || ps.skyPlaced || !ps.gi.grids.empty())
+        // With ProbeVolumes lighting the scene the atlas stays for them: what probes and grids had in it goes alone.
+        if (ps.pv.active())
+            probes_release_captures();
+        else if (!ps.entries.empty() || ps.atlas.valid() || ps.syncAtlas.valid() || ps.skyPlaced ||
+                 !ps.gi.grids.empty())
             probes_release();
         probeVolumes.clear();
+        pv_capture_plan(world);
         return;
     }
     // The most important first (so a probe that matters takes a tile before one that does not), then the smaller id: the same order on
@@ -300,28 +399,14 @@ void Renderer::Impl::probes_plan(World& world) {
     // A RealtimeGI needs the band of blocks below the square (gi.h): an atlas made without it is made again, once.
     // (not on a GPU that cannot blend into RGBA16F: the grids are "unsupported" there and the band would be 1 MB of nothing)
     const int atlasHeight = ps.gi.wants.empty() || ps.gpu.rgba8() ? 0 : kGiAtlasHeight;
-    if (ps.atlas.valid() && ps.atlas.height < atlasHeight) ps.gpu.destroy_atlas(ps.atlas);
-    bool atlasRemade = false;
-    if (!ps.atlas.valid()) {
-        atlasRemade = true;
-        // A new atlas is empty: nothing in the allocator is in it any more.
-        ps.allocator = ProbeAtlasAllocator();
-        ps.skyPlaced = false;
-        ps.skyWrittenFrame = 0;
-        ps.skyKey = 0;
-        for (auto& [id, en] : ps.entries) {
-            en.placed = false;
-            en.tileValid = false;  // the new atlas is empty
-            en.uploadedTile = ProbeTile{};
-            en.uploadedGain = 0.0f;
-            en.bakedSerial = 0;
-        }
-        if (!ps.gpu.make_atlas(ps.atlas, kProbeAtlasSize, "probe-atlas", atlasHeight)) {
-            fail_all("the " + std::to_string(kProbeAtlasSize) + " x " + std::to_string(kProbeAtlasSize) +
-                     " probe atlas could not be created (out of GPU memory?)");
-            return;
-        }
+    if (!probe_atlas_ensure(atlasHeight)) {
+        fail_all("the " + std::to_string(kProbeAtlasSize) + " x " + std::to_string(kProbeAtlasSize) +
+                 " probe atlas could not be created (out of GPU memory?)");
+        return;
     }
+    // Also when the ProbeVolumes made it again before this: what the grids had in it is gone.
+    const bool atlasRemade = ps.atlasMade != ps.atlasSeen;
+    ps.atlasSeen = ps.atlasMade;
 
     std::vector<std::uint64_t> evicted;
     const auto evict = [&]() {
@@ -466,6 +551,7 @@ void Renderer::Impl::probes_plan(World& world) {
         probe_face_frame(fr, world, *rp, world.drawn_matrix(en.entity, true).translation(), wk.face, en.resolution);
         JobPlan plan;
         plan.name = "probe:" + std::to_string(index);
+        plan.coarseTextures = true;
         plan_view_job(world, fr, *vit->second, key, plan);
         ProbeSystem::Job job;
         job.id = wk.id;
@@ -489,11 +575,32 @@ void Renderer::Impl::probes_plan(World& world) {
         stillWork.probes = std::min(render::kStillProbeRounds * perRound + 1, render::kStillFramesMax);
     }
     gi_plan(world, atlasRemade);
+    pv_capture_plan(world);
 }
+
+// Frames in a row without one capture drawn before the log says so.
+constexpr int kCapturesStarvedFrames = 120;
 
 void Renderer::Impl::probes_finish() {
     ProbeSystem& ps = probes;
+    // Every capture found the frame's uniform memory taken, frame after frame: they would never be drawn.
+    const std::size_t captureJobs = ps.jobs.size() + ps.gi.jobs.size() + ps.pvJobs.size();
+    if (captureJobs > 0) capturesStarved = deferredCaptures.size() >= captureJobs ? capturesStarved + 1 : 0;
+    if (capturesStarved == kCapturesStarvedFrames)
+        FA_WARN(
+            "render",
+            "No probe or GI capture has been drawn for {} frames: the cameras leave no room in the uniform memory of "
+            "a frame for one. Hint: fewer draws a frame (cameras, shadow casters, meshes a capture sees: its "
+            "hideTags); game.render_stats uniformBytes and capturesDeferred show it",
+            kCapturesStarvedFrames);
+    // Newest first: a slot that one probe gave to the next is given back in the order it was taken.
+    for (std::size_t i = ps.jobs.size(); i-- > 0;)
+        if (capture_deferred("probe:", int(i))) {
+            ps.scheduler.defer(ps.jobs[i].id, ps.jobs[i].slot, ps.jobs[i].face);
+            ++stats.capturesDeferred;
+        }
     gi_finish();
+    pv_capture_finish();
     if (ps.jobs.empty() && ps.uploads.empty()) {
         ps.frames.clear();
         // The states that follow the scheduler.
@@ -507,7 +614,9 @@ void Renderer::Impl::probes_finish() {
         return;
     }
     int calls = 0;
-    for (const ProbeSystem::Job& job : ps.jobs) {
+    for (std::size_t i = 0; i < ps.jobs.size(); ++i) {
+        const ProbeSystem::Job& job = ps.jobs[i];
+        if (capture_deferred("probe:", int(i))) continue;  // the scheduler hands the face out again
         ps.gpu.face_to_cube(gpu, job.slot, job.face, job.picture, &calls);
         if (!job.last) continue;
         auto it = ps.entries.find(job.id);
@@ -609,10 +718,16 @@ bool Renderer::Impl::probe_sync_capture(World& world, Entity probe, Renderer::Pr
             viewTargets.erase(it);
         }
         ps.gpu.release_slot(kSlot);
+        ps.pv.capture_eye(nullptr);
     };
     set_target_self({});
     const Vec3 position = world.world_matrix(probe).translation();
+    const DVec3& origin = world.origin();  // a probe volume's blocks are planned in the baked world's coordinates
+    const Vec3 baked{float(double(position.x) + origin.x), float(double(position.y) + origin.y),
+                     float(double(position.z) + origin.z)};
+    ps.pv.capture_eye(&baked);
     int calls = 0;
+    bool completed = false;
     for (int face = 0; face < kProbeFaces; ++face) {
         ramps.begin_frame();
         Frame fr;
@@ -630,11 +745,33 @@ bool Renderer::Impl::probe_sync_capture(World& world, Entity probe, Renderer::Pr
         begin_frame_graph(false);
         JobPlan plan;
         plan.name = "probe-capture";
+        plan.coarseTextures = true;
         plan_view_job(world, fr, *viewTargets[kProbeSyncKey], kProbeSyncKey, plan);
+        const std::uint64_t drops = gpu.device().uniform_drops();
         run_frame_graph();
         graphFromCapture = true;
-        renderScene.reset();
+        reset_render_scene();
+        if (gpu.device().uniform_drops() != drops) {
+            cleanup();
+            return fail(
+                "a face of the capture needs more uniform memory than a frame holds, so it would be half drawn (hint: "
+                "fewer draws in it: hideTags on the probe, or render.gpuDriven)");
+        }
         ps.gpu.face_to_cube(gpu, kSlot, face, tex->view, &calls);
+        if (face + 1 == kProbeFaces && !completed) {
+            completed = true;
+            // The capture goes into the project: it must not depend on which levels, or probe volume blocks, had arrived by
+            // now. Where the pool is short, the plan (the probe's position and the picture's cameras) says what is fine.
+            const bool late = ps.pv.complete() > 0;
+            if (assets->texture_streaming() || late) {
+                gpu.commit_frame();
+                gpu.note_commit();
+                if (assets->complete_streaming() > 0 || late)
+                    face = -1;  // all six again
+                else
+                    gpu.begin_frame();
+            }
+        }
     }
     const ProbeTile tile{0, 0, resolution};
     ps.gpu.filter(gpu, ps.syncAtlas, kSlot, tile, 1.0f, &calls);

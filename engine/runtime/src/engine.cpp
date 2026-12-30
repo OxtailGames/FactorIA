@@ -47,6 +47,7 @@
 #include "fa/scene/camera_query.h"
 #include "fa/scene/feel.h"
 #include "fa/scene/interpolation.h"
+#include "fa/scene/mesh_relief.h"
 #include "fa/scene/mesh_surface.h"
 #include "fa/scene/real_world.h"
 #include "fa/scene/terrain_spline.h"
@@ -374,7 +375,20 @@ void Engine::Impl::apply_project_settings() {
     if (world.import_limits() != project.importLimits)
         invalidate_sprite_outlines();               // outlines traced under other limits
     world.set_import_limits(project.importLimits);  // the terrain readers refuse a picture over the project's limits
+    world.set_exported_game(cfg.exportedPlayer);
+    world.set_displacement_triangles(std::uint64_t(project.renderDisplacementTriangles));
+    world.set_terrain_relief_triangles(std::uint64_t(project.renderTerrainDisplacementTriangles));
     if (renderer) renderer->set_import_limits(project.importLimits);
+    if (renderer) renderer->set_texture_streaming(project.textureStreaming, project.uploadBudgetMB);
+    if (renderer) {
+        renderer->set_gpu_driven(project.renderGpuDriven);
+        renderer->set_mesh_clusters(project.renderMeshClusters, project.renderMeshClusterError,
+                                    project.renderMeshClusterRayDetail);
+        renderer->set_mesh_cluster_budget(project.renderMeshClusterBudget);
+        renderer->set_displacement_limits(std::uint64_t(project.renderDisplacementTriangles),
+                                          std::uint64_t(project.renderDisplacementFallbackTriangles));
+        renderer->set_cluster_visibility(project.renderClusterVisibility);
+    }
     world.feel().pixelsPerMeter = project.pixelsPerMeter;  // the 2D default speed of entity.knockback (fa/scene/feel.h)
     input.set_gamepad_deadzone(float(project.inputDeadzone));
     if (cfg.forceTouch) input.set_force_touch(true);
@@ -746,7 +760,7 @@ BackgroundLoader::Budget Engine::Impl::load_budget() {
         replayLoadUnits.reset();
         return b;
     }
-    if (replaying || !((windowed && !cfg.editorMode) || cfg.timedLoads)) return b;
+    if (exact_loading()) return b;
     b.exact = false;
     b.ms = project.loadBudgetMs;
     b.uploadMB = project.uploadBudgetMB;
@@ -758,6 +772,10 @@ void Engine::Impl::tick_background_loads() {
     const bool loaderBusy = loader && loader->active();
     if (loaderBusy) {
         const bool loading = loader->loading();
+        displacement::Options relief;
+        relief.limits = world.import_limits();
+        relief.maxTriangles = world.displacement_triangles();
+        loader->set_reliefs(relief, world.exported_game());
         f = loader->tick(renderer.get(), &audio, load_budget());
         if (loading && recorder.recording())
             recorder.load_units(frame, f.units);  // a replay takes the same units per frame
@@ -1013,6 +1031,15 @@ void Engine::Impl::draw(double dt, bool settled) {
     ++drawCount;
     renderer->render_world(world, float(dt));
     renderer->end_frame();
+    // Virtual shadow maps after a load or a cut: the pages a picture asks for are known once it has been drawn, so this one
+    // is drawn again, three times at most, before it is shown.
+    if (!xrPlay && renderer->shadow_pages_cut()) {
+        for (int round = 0; round < 3 && renderer->complete_shadow_pages() > 0; ++round) {
+            renderer->begin_frame();
+            renderer->render_world(world, 0.0f);
+            renderer->end_frame();
+        }
+    }
     if (xrPlay)  // a browser's headset is drawn into its page layer; a native one gets the images from the renderer
         if (const xr::PageLayer* layer = xrPlay->page_layer()) renderer->present_layer(*layer);
     // HDR output (docs/RENDERING.md, "HDR output"): the window's swapchain follows SceneSettings.hdrOutput and the display the
@@ -1048,6 +1075,9 @@ void Engine::Impl::render(double dt) {
     ProfSystemScope prof(ProfSystem::Render);
     dt *= scripts.time_scale();
     update_visuals(*renderer, world);
+    renderer->set_streamed_cells(world, probe_cells(), exact_loading());
+    // A game in a window never waits for the software rays' fields; a headless run or a replay does.
+    renderer->set_software_rays_exact(exact_views());
     // A frame played again is never drawn; neither is one of a run that draws only when a picture is asked for, or one
     // whose caller keeps the picture it has (Engine::keep_picture).
     if (resimulating || skipDraw || (cfg.renderMode == RenderMode::OnDemand && !windowed)) {
@@ -1178,6 +1208,8 @@ bool Engine::Impl::reload_asset_file(const std::string& p) {
     }
     if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);  // the triangles rays are cast against
     if (has_ext(p, {".fageo"})) geoCaches.forget(p);
+    if (has_ext(p, {".glb", ".gltf", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".exr"}))
+        physics.forget_reliefs(p);
     if (ends_with(p, ".song.json")) {
         FA_INFO("hotreload", "Song {} changed, the players that play it crossfade to the new version", p);
         audio.reload_song(p);
@@ -1260,6 +1292,7 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         scripts.begin_frame();  // so a scene load applied at the end of this frame is told apart (script budget)
     inFrame = true;
     set_log_frame(frame);
+    displacement::next_relief_frame();  // what this frame asks for is not dropped while the next one is made
     if (profiled) {
         track_display_refresh(dt);    // the rate a targetMs of 0 follows
         dynamic_resolution_tick(dt);  // before anything draws: a new scale is drawn by this frame
@@ -2143,10 +2176,18 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             if (config.shaderCompiler)
                 I.renderer->set_shader_compiler(config.shaderCompiler);  // before any scene loads
             I.renderer->set_import_limits(I.project.importLimits);       // before any texture or model loads
+            I.renderer->set_texture_streaming(I.project.textureStreaming, I.project.uploadBudgetMB);  // the same
             I.renderer->set_ui_scale(I.world.ui_scale());  // the project's, applied before the renderer existed
             I.renderer->set_upscaler(I.self->upscaler());  // the same: apply_project_settings ran before the renderer
             I.renderer->set_ray_tracing(I.rayTracing);     // the same
             I.renderer->set_path_tracer(I.pathTracer);     // the same
+            I.renderer->set_gpu_driven(I.project.renderGpuDriven);  // needs the assets: set after init
+            I.renderer->set_mesh_clusters(I.project.renderMeshClusters, I.project.renderMeshClusterError,
+                                          I.project.renderMeshClusterRayDetail);
+            I.renderer->set_mesh_cluster_budget(I.project.renderMeshClusterBudget);
+            I.renderer->set_displacement_limits(std::uint64_t(I.project.renderDisplacementTriangles),
+                                                std::uint64_t(I.project.renderDisplacementFallbackTriangles));
+            I.renderer->set_cluster_visibility(I.project.renderClusterVisibility);
             // A game in a window never waits for a geometry cache's frame; everything else gets the exact one.
             I.renderer->set_geometry_cache_wait(!I.windowed || I.cfg.editorMode);
             I.renderer->set_shader_compile_wait(
@@ -2558,6 +2599,7 @@ void Engine::shutdown() {
         // Background loads stop first: the IO thread lets go of this engine's files, and the decodes still running are
         // this engine's jobs, which the wait below sees through. Their results are thrown away.
         if (I.loader) I.loader->stop(nullptr);
+        displacement::cancel_reliefs(I.world);  // a displaced mesh being made stops instead of being waited for
         if (auto w = I.jobOwner.wait(); !w) FA_ERROR("engine", "{}", w.error().to_string());
         I.streamer.reset();
         I.loader.reset();
@@ -2825,6 +2867,7 @@ void Engine::reload_assets(const std::vector<std::string>& paths) {
         if (p.empty()) continue;
         if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);
         if (has_ext(p, {".fageo"})) I.geoCaches.forget(p);
+        I.physics.forget_reliefs(p);
         if (I.renderer) I.renderer->reload_asset(p);
         // (read now: the poll must not read it a second time)
         if (I.watchSeeded && fs::exists(p)) I.watched[p] = fs::modified_time(p);
@@ -3003,7 +3046,9 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
     if (!I.inFrame) I.renderer->set_shader_compile_wait(true);
     const bool cachesBehind = !I.inFrame && I.renderer->geometry_caches_behind();
     I.renderer->set_geometry_cache_wait(true);
-    if (I.renderStale) I.draw(I.lastRenderDt);  // OnDemand: draw the state of the current frame
+    I.renderer->set_streamed_cells(I.world, I.probe_cells(),
+                                   I.exact_loading());  // a load that no frame has followed yet
+    if (I.renderStale) I.draw(I.lastRenderDt);          // OnDemand: draw the state of the current frame
     // Also show changes made since the last draw without stepping (a test or script_eval opening a panel right after an
     // earlier screenshot). A game window presents its own frames: there only the initial state is drawn here.
     else if (canDraw || cachesBehind)
@@ -3019,6 +3064,38 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
         I.renderer->wait_foliage_loaded();
         I.draw(0.0);
     }
+    // Displaced meshes: the picture asked for has their final geometry (M129.5a). Their clusters are read after it.
+    if (canDraw && I.renderer->displacements_loading()) {
+        I.renderer->wait_displacements();
+        I.draw(0.0);
+    }
+    // Mesh clusters: read by jobs, then on the GPU a piece a frame. The rounds cover their whole budget at that pace.
+    for (int round = 0; canDraw && round < 200 && I.renderer->clusters_loading(); ++round) {
+        I.renderer->wait_clusters_loaded();
+        I.draw(0.0);
+    }
+    // Their finer pages: the picture asked for has every page its views use, or as many as the budget holds (the same
+    // ones whatever was resident). A level of the hierarchy a round at most.
+    if (canDraw) {
+        struct Capture {
+            Renderer& r;
+            explicit Capture(Renderer& renderer) : r(renderer) { r.begin_cluster_capture(); }
+            ~Capture() { r.end_cluster_capture(); }
+        } clusters{*I.renderer};
+        for (int round = 0; round < 64 && I.renderer->complete_mesh_clusters() > 0; ++round) I.draw(0.0);
+    }
+    // Probe volumes: the picture asked for has every chunk of the loaded cells and every block its view reads.
+    if (canDraw && I.renderer->complete_probe_volumes() > 0) I.draw(0.0);
+    // Texture streaming: the picture asked for has every level of what it shows, the same whatever was resident.
+    if (canDraw && I.renderer->complete_texture_streaming() > 0) I.draw(0.0);
+    // Software rays: the picture asked for has every mesh's distance field in the traced world (they go up to the GPU
+    // over several frames).
+    for (int round = 0; canDraw && round < 16 && I.renderer->software_rays_loading(); ++round) {
+        I.renderer->finish_software_rays();
+        I.draw(0.0);
+    }
+    // Virtual shadow maps: the picture asked for has every page its pixels ask for.
+    for (int round = 0; canDraw && round < 4 && I.renderer->complete_shadow_pages() > 0; ++round) I.draw(0.0);
     std::string cerr;
     if (!(linear ? I.renderer->capture_linear(*linear, &cerr) : I.renderer->capture(*display, &cerr)))
         return fail("Screenshot capture failed: " + cerr);
@@ -3881,6 +3958,56 @@ Json Engine::render_stats_now() {
     Json j = I.renderer->stats(false).to_json();
     j.erase("cpuMs");  // wall-clock: not for scripts that must stay reproducible
     j["textureMB"] = std::round(double(I.renderer->texture_bytes()) / (1024.0 * 1024.0) * 100.0) / 100.0;
+    if (const render::TextureStreamingStats ts = I.renderer->texture_streaming_stats(); ts.enabled) {
+        const auto mb = [](std::uint64_t bytes) {
+            return std::round(double(bytes) / (1024.0 * 1024.0) * 100.0) / 100.0;
+        };
+        j["textureStreaming"] = Json::object({{"textures", ts.textures},
+                                              {"residentMB", mb(ts.residentBytes)},
+                                              {"wantedMB", mb(ts.wantedBytes)},
+                                              {"budgetMB", mb(ts.budgetBytes)},
+                                              {"swaps", ts.swaps},
+                                              {"pending", ts.pending},
+                                              {"failed", ts.failed}});
+    }
+    if (const render::VirtualTextureStats vt = I.renderer->virtual_texture_stats(); vt.textures > 0) {
+        const auto mb = [](std::uint64_t bytes) {
+            return std::round(double(bytes) / (1024.0 * 1024.0) * 100.0) / 100.0;
+        };
+        j["virtualTextures"] = Json::object({{"paging", vt.paging},
+                                             {"textures", vt.textures},
+                                             {"building", vt.building},
+                                             {"resident", vt.residentPages},
+                                             {"wanted", vt.wantedPages},
+                                             {"missing", vt.missingPages},
+                                             {"loading", vt.loadingPages},
+                                             {"capacity", vt.capacityPages},
+                                             {"uploads", vt.uploads},
+                                             {"evictions", vt.evictions},
+                                             {"atlasMB", mb(vt.atlasBytes)},
+                                             {"coarseMB", mb(vt.coarseBytes)},
+                                             {"failed", vt.failed},
+                                             {"feedbackReads", vt.feedbackReads}});
+    }
+    if (const render::SoftwareRaysStats sr = I.renderer->software_rays_stats(); sr.on) {
+        const auto mb = [](std::uint64_t bytes) {
+            return std::round(double(bytes) / (1024.0 * 1024.0) * 100.0) / 100.0;
+        };
+        j["softwareRays"] = Json::object({{"instances", sr.instances},
+                                          {"pages", sr.pages},
+                                          {"updated", sr.updated},
+                                          {"pending", sr.pending},
+                                          {"dropped", sr.dropped},
+                                          {"instancesLost", sr.instancesLost},
+                                          {"lightPages", sr.lightPages},
+                                          {"unsettled", sr.unsettled},
+                                          {"fields", sr.fields},
+                                          {"fieldsBuilding", sr.fieldsBuilding},
+                                          {"fieldsLeft", sr.fieldsLeft},
+                                          {"gpuMB", mb(sr.gpuBytes)},
+                                          {"cpuMB", mb(sr.cpuBytes)},
+                                          {"fieldMB", mb(sr.fieldBytes)}});
+    }
     const double drawnScale =
         I.renderer
             ->render_scale();  // window.renderScale x the upscaler's quality (apply_render_scale); low-resolution rendering: what its size amounts to

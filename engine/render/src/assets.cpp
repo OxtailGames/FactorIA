@@ -25,6 +25,11 @@
 #include "fa/scene/world_canvas.h"
 #include "decal_atlas.h"
 #include "geo_cache_draw.h"
+#include "geometry_pool.h"
+#include "assets_streaming.h"
+#include "assets_virtual.h"
+#include "streaming_wants.h"
+#include "ktx2_levels.h"
 #include "morph.h"
 #include "fa/core/image_tools.h"
 #include "morph.h"
@@ -208,7 +213,8 @@ void compute_bounds(const std::vector<MeshVertex>& v, Vec3& bmin, Vec3& bmax) {
 
 // A buffer of immutable contents: a vertex buffer, or an index buffer when `index`.
 // `accel` (ray tracing is on: Assets::set_accel_input) also lets an acceleration structure build read it. `storage` lets a compute shader
-// read it too (the skinning kernel of the ray tracing scene reads the vertices and the skin weights of a skinned part).
+// read it too (the skinning kernel of the ray tracing scene reads the vertices and the skin weights of a skinned part). With
+// no `data` the buffer is made empty, to be filled with stage_copy.
 gpu::Buffer make_data_buffer(gpu::Device& device, const void* data, std::size_t bytes, const char* label,
                              bool index = false, bool accel = false, bool storage = false) {
     gpu::BufferDesc d;
@@ -219,16 +225,47 @@ gpu::Buffer make_data_buffer(gpu::Device& device, const void* data, std::size_t 
     d.usage.accelBuildInput = accel;
     d.usage.copySrc = accel;  // a ray hit reads a copy of it (rt_surfaces.h)
     d.usage.storageBuffer = storage;
-    d.data = gpu::Range{data, bytes};
+    if (data)
+        d.data = gpu::Range{data, bytes};
+    else
+        d.usage.copyDst = true;
     d.label = label;
     return device.make_buffer(d);
 }
 
+// A part whose data is in the shared buffers: the ranges it draws from.
+void use_pooled(SubMesh& m, const GeometryPool::Mesh& pooled) {
+    m.vb = pooled.vb;
+    m.ib = pooled.ib;
+    m.baseVertex = int(pooled.baseVertex);
+    m.ibOffset = int(std::size_t(pooled.firstIndex) * sizeof(std::uint32_t));
+    m.poolMesh = pooled.id;
+    // The streams are ranges too; a part that is not pooled gets buffers of its own where its streams are made.
+    const auto at = [&](PoolStream k) {
+        return int(std::size_t(pooled.streamBase[std::size_t(k)]) * kPoolStreamStride[std::size_t(k)]);
+    };
+    m.uv1Vb = pooled.stream[std::size_t(PoolStream::Uv1)];
+    m.uv1At = at(PoolStream::Uv1);
+    m.color1Vb = pooled.stream[std::size_t(PoolStream::Color1)];
+    m.color1At = at(PoolStream::Color1);
+    m.windVb = pooled.stream[std::size_t(PoolStream::Wind)];
+    m.windAt = at(PoolStream::Wind);
+}
+
+// `pool` and `list` (both or neither): the part goes to the shared buffers when they take it.
 SubMesh upload_submesh(gpu::Device& device, const std::vector<MeshVertex>& v, const std::vector<std::uint32_t>& idx,
-                       const char* label, bool accel = false, bool storage = false) {
+                       const char* label, bool accel = false, bool storage = false, GeometryPool* pool = nullptr,
+                       gpu::CommandList* list = nullptr, const GeometryPool::Streams& streams = {}) {
     SubMesh m;
-    m.vb = make_data_buffer(device, v.data(), v.size() * sizeof(MeshVertex), label, false, accel, storage);
-    m.ib = make_data_buffer(device, idx.data(), idx.size() * sizeof(std::uint32_t), label, true, accel);
+    std::optional<GeometryPool::Mesh> pooled;
+    if (pool && list)
+        pooled = pool->add(*list, v.data(), v.size(), idx.data(), idx.size(), device.frame_index(), streams);
+    if (pooled) {
+        use_pooled(m, *pooled);
+    } else {
+        m.vb = make_data_buffer(device, v.data(), v.size() * sizeof(MeshVertex), label, false, accel, storage);
+        m.ib = make_data_buffer(device, idx.data(), idx.size() * sizeof(std::uint32_t), label, true, accel);
+    }
     m.vertexCount = int(v.size());
     m.indexCount = int(idx.size());
     compute_bounds(v, m.bmin, m.bmax);
@@ -239,6 +276,22 @@ SubMesh upload_submesh(gpu::Device& device, const std::vector<MeshVertex>& v, co
 }
 
 }  // namespace
+
+void prepare_ray_part(RayPartData& data) { compute_bounds(data.vertices, data.bmin, data.bmax); }
+
+// No emitter geometry: lights sample the meshes of the draws, never a proxy's.
+SubMesh upload_ray_part(gpu::Device& device, const RayPartData& data, const char* label) {
+    SubMesh m;
+    m.vb =
+        make_data_buffer(device, data.vertices.data(), data.vertices.size() * sizeof(MeshVertex), label, false, true);
+    m.ib =
+        make_data_buffer(device, data.indices.data(), data.indices.size() * sizeof(std::uint32_t), label, true, true);
+    m.vertexCount = int(data.vertices.size());
+    m.indexCount = int(data.indices.size());
+    m.bmin = data.bmin;
+    m.bmax = data.bmax;
+    return m;
+}
 
 // ---------------------------------------------------------------------------
 // glTF loader: decode_gltf (CPU, any thread) + MeshLoader::upload (GPU, main thread). A load on first use runs both at
@@ -485,6 +538,7 @@ void prepare_material(const cgltf_material* mat, const cgltf_data* data, const s
     if (!mat) return;
     SubMesh& sm = part.material;
     sm.materialName = gltf_name(mat->name);  // the same text MeshRenderer.materials and materialColors name
+    sm.gltfMaterial = int(mat - data->materials);
     sm.doubleSided = mat->double_sided;
     sm.blended = mat->alpha_mode == cgltf_alpha_mode_blend;
     sm.alphaClip = mat->alpha_mode == cgltf_alpha_mode_mask;
@@ -801,11 +855,33 @@ public:
             // A part with morph targets is read by it too (the morph blend of the ray tracing scene, M108.1): its vertices only.
             const bool vbStorage = skinStorage || (assets_.accelInput_ && part.morph && part.morph->targets > 0 &&
                                                    assets_.gpu_.device().features().compute);
+            const bool fixedShape =
+                !part.skinned() && !(part.morph && part.morph->targets > 0) && !part.material.blended;
+            GeometryPool* const pool = fixedShape ? assets_.upload_pool() : nullptr;
+            // The wind channel (M111.2b): COLOR_1's four bytes as two floats, x = r + 256 g, y = b + 256 a (the low and the
+            // high 16 bits), which the wind programs read in the place of uv1 (render_internal.h SubMesh::windVb).
+            std::vector<float> wind;
+            wind.reserve(part.color1.size() * 2);
+            for (const std::uint32_t c : part.color1) {
+                wind.push_back(float(c & 0xFFFFu));
+                wind.push_back(float(c >> 16));
+            }
+            // A stream whose element count is not the vertices' goes in buffers of its own, as the whole part then does.
+            const bool wholeStreams = (part.uv1.empty() || part.uv1.size() == part.verts.size() * 2) &&
+                                      (part.color1.empty() || part.color1.size() == part.verts.size());
+            GeometryPool::Streams streams{};
+            if (!part.uv1.empty()) streams[std::size_t(PoolStream::Uv1)] = part.uv1.data();
+            if (!part.color1.empty()) {
+                streams[std::size_t(PoolStream::Color1)] = part.color1.data();
+                streams[std::size_t(PoolStream::Wind)] = wind.data();
+            }
             SubMesh sm = upload_submesh(assets_.gpu_.device(), part.verts, part.idx, path.c_str(), assets_.accelInput_,
-                                        vbStorage);
+                                        vbStorage, wholeStreams ? pool : nullptr,
+                                        pool ? &assets_.gpu_.commands() : nullptr, streams);
             bytes += part.verts.size() * sizeof(MeshVertex) + part.idx.size() * sizeof(std::uint32_t);
             const SubMesh& m = part.material;
             sm.materialName = m.materialName;
+            sm.gltfMaterial = m.gltfMaterial;
             sm.baseColor = m.baseColor;
             sm.normalScale = m.normalScale;
             sm.occlusionStrength = m.occlusionStrength;
@@ -820,6 +896,7 @@ public:
             sm.alphaClip = m.alphaClip;
             sm.alphaCutoff = m.alphaCutoff;
             sm.hasUv = m.hasUv;
+            if (assets_.texture_streaming() && m.hasUv) sm.uvDensity = mesh_uv_density(part.verts, part.idx);
             sm.morph = part.morph;  // CPU data only; the GPU copy is made where the part is drawn
             // The order a load on first use looks them up in: base color, metallic-roughness, normal, occlusion, emissive.
             sm.texture = texture(part.base);
@@ -838,24 +915,19 @@ public:
                 bytes += part.skin_bytes();
             }
             if (!part.uv1.empty()) {
-                sm.uv1Vb = make_data_buffer(assets_.gpu_.device(), part.uv1.data(), part.uv1.size() * sizeof(float),
-                                            "uv1", false, assets_.accelInput_);
+                if (!sm.poolMesh)
+                    sm.uv1Vb = make_data_buffer(assets_.gpu_.device(), part.uv1.data(), part.uv1.size() * sizeof(float),
+                                                "uv1", false, assets_.accelInput_);
                 bytes += part.uv1.size() * sizeof(float);
             }
             if (!part.color1.empty()) {
-                sm.color1Vb = make_data_buffer(assets_.gpu_.device(), part.color1.data(),
-                                               part.color1.size() * sizeof(std::uint32_t), "color1");
-                bytes += part.color1.size() * sizeof(std::uint32_t);
-                // The wind channel (M111.2b): the same four bytes as two floats, x = r + 256 g, y = b + 256 a (the low and the high 16 bits),
-                // which the wind programs read in the place of uv1 (render_internal.h SubMesh::windVb).
-                std::vector<float> wind;
-                wind.reserve(part.color1.size() * 2);
-                for (const std::uint32_t c : part.color1) {
-                    wind.push_back(float(c & 0xFFFFu));
-                    wind.push_back(float(c >> 16));
+                if (!sm.poolMesh) {
+                    sm.color1Vb = make_data_buffer(assets_.gpu_.device(), part.color1.data(),
+                                                   part.color1.size() * sizeof(std::uint32_t), "color1");
+                    sm.windVb =
+                        make_data_buffer(assets_.gpu_.device(), wind.data(), wind.size() * sizeof(float), "wind");
                 }
-                sm.windVb = make_data_buffer(assets_.gpu_.device(), wind.data(), wind.size() * sizeof(float), "wind");
-                bytes += wind.size() * sizeof(float);
+                bytes += part.color1.size() * sizeof(std::uint32_t) + wind.size() * sizeof(float);
                 out.hasWind = true;
             }
             if (part.morph && part.morph->targets > 0) {
@@ -863,7 +935,7 @@ public:
                 bytes += assets_.upload_morph(sm, path.c_str());
                 bytes += assets_.trim_morph(sm);
             }
-            if (sm.alphaClip && assets_.clipPartHook_) assets_.clipPartHook_();
+            if (sm.alphaClip && assets_.clipPartHook_) assets_.clipPartHook_(!part.color1.empty());
             if (sm.skinWide && assets_.wideSkinHook_) assets_.wideSkinHook_();
             out.parts.push_back(sm);
         }
@@ -884,7 +956,7 @@ private:
     TextureAsset* texture(PreparedTextureRef& r) {
         switch (r.kind) {
             case PreparedTextureRef::Kind::None: return nullptr;
-            case PreparedTextureRef::Kind::Path: return assets_.texture(r.path);
+            case PreparedTextureRef::Kind::Path: return assets_.streamed_texture(r.path);
             case PreparedTextureRef::Kind::Image: {
                 // The maps packed from a material's layer textures are shared by the parts that use the material.
                 const bool packed = r.name.rfind("<gltf-layers:", 0) == 0;
@@ -913,6 +985,7 @@ private:
 // Assets
 // ---------------------------------------------------------------------------
 Assets::Assets(Gpu& gpu) : gpu_(gpu) {
+    virtual_ = std::make_unique<AssetVirtual>(*this);
     Image white;
     white.width = white.height = 1;
     white.rgba = {255, 255, 255, 255};
@@ -963,6 +1036,8 @@ Assets::~Assets() {
 
 void Assets::destroy_texture(TextureAsset& t) {
     // A texture that failed to load shares the checker's handles (use_placeholder): only the checker itself owns them.
+    if (virtual_) virtual_->forget(t);
+    if (streaming_) streaming_->forget(t);  // one whose levels are still being made has no `stream` yet
     const bool borrowed = t.placeholder && &t != placeholderTex_.get();
     if (!t.atlas && !borrowed) {  // a packed texture borrows the GPU image of its atlas
         if (t.view.id) gpu_.device().destroy_view(t.view);
@@ -983,14 +1058,15 @@ void Assets::destroy_mesh_lightmap(MeshAsset& m) {
 void Assets::set_accel_input(bool on) {
     if (on == accelInput_) return;
     accelInput_ = on;
-    if (!on) return;  // the buffers made so far keep their usage; the next ones are made without it
-    // The meshes uploaded before the switch were made without accelBuildInput and cannot be read by a build: load them again in place (a
-    // placeholder shares the buffers of the missing-mesh cube, which are made without it too and are never traced).
-    std::vector<std::string> keys;
-    for (const auto& [k, m] : meshes_)
-        if (!m->placeholder) keys.push_back(k);
-    std::sort(keys.begin(), keys.end());  // meshes_ is unordered: the same order on every platform
-    for (const std::string& k : keys) load_mesh(k);
+    if (!on) {
+        // The buffers made so far keep their usage and the next ones are made without it, unless the meshes belong in the
+        // shared buffers, which they left while ray tracing was on.
+        if (geometryPool_) reload_meshes();
+        return;
+    }
+    // The meshes uploaded before the switch were made without accelBuildInput (and may sit in the shared buffers) and cannot be
+    // read by a build.
+    reload_meshes();
     for (auto& [id, pm] : procedural_) {
         destroy_procedural(pm);
         if (pm.asset) {
@@ -1011,17 +1087,61 @@ void Assets::set_accel_input(bool on) {
     }
 }
 
+// A placeholder shares the buffers of the missing-mesh cube, which keeps its own (and is never traced).
+void Assets::reload_meshes() {
+    ++meshEpoch_;
+    std::vector<std::string> keys;
+    for (const auto& [k, m] : meshes_)
+        if (!m->placeholder) keys.push_back(k);
+    std::sort(keys.begin(), keys.end());  // meshes_ is unordered: the same order on every platform
+    for (const std::string& k : keys) load_mesh(k);
+}
+
+void Assets::set_geometry_pool(bool on) {
+    if (on == geometryPool_) return;
+    geometryPool_ = on;
+    if (on && !pool_) pool_ = std::make_unique<GeometryPool>(gpu_.device(), sizeof(MeshVertex));
+    reload_meshes();
+}
+
+GeometryPoolStats Assets::geometry_pool_stats() const {
+    GeometryPoolStats out;
+    if (!pool_) return out;
+    const GeometryPool::Stats s = pool_->stats();
+    out.meshes = s.meshes;
+    out.pages = s.pages;
+    out.usedBytes = s.usedBytes;
+    out.pendingBytes = s.pendingBytes;
+    out.reservedBytes = s.reservedBytes;
+    out.largestFreeBytes = s.largestFreeBytes;
+    return out;
+}
+
+GeometryPool* Assets::upload_pool() {
+    // The copy into a page is a command outside a pass: a mesh first asked for inside one has its own buffers.
+    if (!geometryPool_ || accelInput_ || gpu_.commands().pass_state() != gpu::PassState::None) return nullptr;
+    // Outside a frame too (set_geometry_pool reloads the meshes at once): a read back asked for next must commit the
+    // copy first, or it waits for work that nothing submits.
+    gpu_.note_work();
+    return pool_.get();
+}
+
 void Assets::destroy_mesh(MeshAsset& m) {
+    drop_displaced_of(m);
     if (meshRelease_) meshRelease_(&m);
     drop_subsets(m);
     destroy_mesh_lightmap(m);
     for (auto& p : m.parts) {
-        gpu_.device().destroy_buffer(p.vb);
-        gpu_.device().destroy_buffer(p.ib);
+        if (p.poolMesh) {  // ranges of shared buffers: free once the frames in flight are done with them
+            pool_->release(p.poolMesh, gpu_.device().frame_index());
+        } else {
+            gpu_.device().destroy_buffer(p.vb);
+            gpu_.device().destroy_buffer(p.ib);
+            if (p.uv1Vb.id) gpu_.device().destroy_buffer(p.uv1Vb);
+            if (p.color1Vb.id) gpu_.device().destroy_buffer(p.color1Vb);
+            if (p.windVb.id) gpu_.device().destroy_buffer(p.windVb);
+        }
         if (p.skinVb.id) gpu_.device().destroy_buffer(p.skinVb);
-        if (p.uv1Vb.id) gpu_.device().destroy_buffer(p.uv1Vb);
-        if (p.color1Vb.id) gpu_.device().destroy_buffer(p.color1Vb);
-        if (p.windVb.id) gpu_.device().destroy_buffer(p.windVb);
         if (p.morphView.id) gpu_.device().destroy_view(p.morphView);
         if (p.morphTex.id) gpu_.device().destroy_image(p.morphTex);
     }
@@ -1148,6 +1268,9 @@ void Assets::set_geometry_cache_wait(bool wait) {
 }
 
 void Assets::clear() {
+    ++meshEpoch_;
+    clear_displacements();            // before the flat meshes and their textures go
+    if (virtual_) virtual_->close();  // its jobs hold names of files of this project
     if (geo_) geo_->clear();
     for (auto& [k, g] : generatedNormals_)
         if (g.tex) destroy_texture(*g.tex);
@@ -1660,6 +1783,29 @@ Result<PreparedTexture> decode_texture_file(const std::string& key, const std::s
     PreparedTexture p;
     p.key = key;
     p.file = file;
+    if (fs::extension(file) == kTextureTwinExtension && is_raw_ktx2(data, size)) {
+        // Uncompressed levels (texture streaming): the same picture and chain a PNG gives, without Basis code.
+        const Ktx2Reader read = ktx2_memory_reader(data, size);
+        auto info = read_ktx2_info(read, size, limits, key);
+        if (!info) return info.error();
+        auto levels = read_raw_levels(read, *info, 0, limits, key);
+        if (!levels) return levels.error();
+        p.image.width = levels->width;
+        p.image.height = levels->height;
+        p.srgbMips = srgbMips;
+        const bool stored =
+            info->srgb() == srgbMips && int(levels->levels.size()) == full_mip_levels(levels->width, levels->height);
+        if (stored) {
+            p.image.rgba = levels->levels.front();
+            for (std::size_t i = 0; i < levels->levels.size(); ++i)
+                p.chain.push_back(
+                    {std::max(levels->width >> i, 1), std::max(levels->height >> i, 1), std::move(levels->levels[i])});
+        } else {  // averaged for the other colour space, or not every level: made again from the picture
+            p.image.rgba = std::move(levels->levels.front());
+            p.chain = mip_chain(p.image, srgbMips);
+        }
+        return p;
+    }
     if (fs::extension(file) == kTextureTwinExtension) {
         // KTX2 is a feature of the player (M89): the slim one has no Basis transcoder, so a .ktx2 is refused with the way out.
         if (!feature_on(player_features(), Feature::KTX2))
@@ -1679,13 +1825,24 @@ Result<PreparedTexture> decode_texture_file(const std::string& key, const std::s
     return p;
 }
 
-std::uint64_t Assets::adopt_texture(PreparedTexture& p, std::vector<std::string> files) {
+std::uint64_t Assets::adopt_texture(PreparedTexture& p, std::vector<std::string> files, bool full) {
+    if (p.virtualTexture) {  // the preload read nothing: loaded as on first use, which pages it
+        TextureAsset* t = p.data ? data_texture(p.key) : streamed_texture(p.key);
+        return t->bytes;
+    }
     const bool srgbScene = gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
     // Data needs an image of its own only where a colour texture is made as sRGB (data_texture borrows it elsewhere).
     auto& cache = p.data && srgbScene ? dataTextures_ : textures_;
     if (p.key.empty() || cache.count(p.key)) return 0;  // loaded on first use meanwhile: that one stays
     auto t = std::make_unique<TextureAsset>();
     t->path = p.key;
+    // With texture streaming only the smallest levels go up now, read from the file: the prepared pixels are dropped.
+    if (streaming_ && !p.data && !full && streaming_->load(*t, p.key)) {
+        t->untraced = std::move(files);
+        const std::uint64_t uploaded = t->bytes;
+        textures_[p.key] = std::move(t);
+        return uploaded;
+    }
     // decode_texture_file makes no transcoded texture in a player without KTX2; this keeps the upload out of that player's binary.
     const bool ktx2 = feature_on(player_features(), Feature::KTX2) && p.ktx2;
     if (p.ktx2 && !ktx2) return 0;
@@ -1703,8 +1860,18 @@ std::uint64_t Assets::adopt_texture(PreparedTexture& p, std::vector<std::string>
     if (!ok) return 0;  // the GPU rejected the compressed format: the load on first use falls back to RGBA8
     t->untraced = std::move(files);
     const std::uint64_t bytes = t->bytes;
-    cache[p.key] = std::move(t);
+    TextureAsset& added = *(cache[p.key] = std::move(t));
+    if (streaming_ && !p.data) {
+        // Uploaded whole because the preload asked for every level: it streams from here on, like the others.
+        if (full) streaming_->adopt_whole(added, p.key);
+        streaming_->derive(added, p.key);
+    }
     return bytes;
+}
+
+void Assets::want_loaded_texture(const std::string& path) {
+    const auto it = textures_.find(path);
+    if (it != textures_.end()) want_texture(it->second.get(), 0.0f);
 }
 
 std::uint64_t Assets::adopt_mesh(const std::string& key, PreparedMesh& p, std::vector<std::string> files) {
@@ -2022,13 +2189,14 @@ bool Assets::failure_logged(const std::string& kind, const std::string& path) co
     return false;
 }
 
-TextureAsset* Assets::load_texture(const std::string& path, bool data) {
+TextureAsset* Assets::load_texture(const std::string& path, bool data, bool stream) {
     auto& slot = data ? dataTextures_[path] : textures_[path];
     if (!slot) slot = std::make_unique<TextureAsset>();
     TextureAsset& t = *slot;
     t.path = path;
     destroy_texture(t);
     t.placeholder = false;
+    t.pending = false;
     // A successful (re)load clears an older failure record.
     auto loaded = [&]() -> TextureAsset* {
         failures_.erase(std::remove_if(failures_.begin(), failures_.end(),
@@ -2094,22 +2262,39 @@ TextureAsset* Assets::load_texture(const std::string& path, bool data) {
 
     AssetLoadScope trace("texture",
                          path);  // the load trace's read and decode time (fa/core/load_trace.h); free without one
+    // A picture whose use is measured, with a file that holds its levels: only the smallest ones are loaded now.
+    if (virtual_->load(t, path, data)) return loaded();
+    if (streaming_ && stream && !data && streaming_->load(t, path)) return loaded();
     // An export replaces a texture by its compressed twin (path + ".ktx2"): the twin is loaded in place of the original.
     const std::string twin = fs::extension(path) == kTextureTwinExtension ? path : path + kTextureTwinExtension;
     const bool ktx2On = feature_on(player_features(), Feature::KTX2);
-    if (!ktx2On && fs::extension(path) == kTextureTwinExtension) {
+    const bool twinUsable = usable_texture_twin(twin);  // with KTX2 off, only an uncompressed one
+    if (!ktx2On && !twinUsable && fs::extension(path) == kTextureTwinExtension) {
         // The slim player has no Basis transcoder (M89): a .ktx2 is an error that names the way out. A PNG whose twin exists is read as
         // the PNG (the twin is ignored).
         const Error e = feature_unavailable_error(
             path, Feature::KTX2, "the .ktx2 file from the project and use a PNG or WebP picture instead");
         return failed(std::format("texture '{}' could not be loaded: {}", path, e.message), e.hint);
     }
-    if (ktx2On && fs::exists(twin)) {
+    if (twinUsable) {
         std::string error, hint;
         bool limitRefusal = false;
         auto bytes = fs::read_bytes(twin);
         if (!bytes) error = bytes.error().message;
-        if (bytes && upload_ktx2(t, *bytes, twin, error, hint, limitRefusal, data)) return loaded();
+        if (bytes && is_raw_ktx2(bytes->data(), bytes->size())) {
+            const bool srgb = !data && gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
+            auto p = decode_texture_file(path, twin, bytes->data(), bytes->size(), gpu::PixelFormat::Rgba8, srgb,
+                                         importLimits_);
+            if (p) {
+                upload_rgba(t, p->image, p->chain, data);
+                return loaded();
+            }
+            error = p.error().message;
+            limitRefusal = is_import_limit_error(p.error());
+            if (limitRefusal) hint = p.error().hint;
+        } else if (feature_on(player_features(), Feature::KTX2)) {
+            if (bytes && upload_ktx2(t, *bytes, twin, error, hint, limitRefusal, data)) return loaded();
+        }
         return failed(std::format("texture '{}' could not be loaded: {}", twin, error),
                       hint.empty() ? "Export the project again." : hint, limitRefusal);
     }
@@ -2185,7 +2370,63 @@ bool Assets::has_data_texture(const std::string& key) const {
     return gpu_.texture_format(gpu::PixelFormat::Rgba8) == gpu::PixelFormat::Rgba8 && has_texture(key);
 }
 
-TextureAsset* Assets::texture(const std::string& path) {
+void Assets::set_texture_streaming(const TextureStreamingSettings& settings, std::uint64_t uploadPerFrame) {
+    streamingSettings_ = settings;
+    uploadPerFrame_ = uploadPerFrame;
+    if (!settings.enabled) {
+        if (streaming_) streaming_->release_all();
+        streaming_.reset();
+    } else if (!streaming_) {
+        streaming_ = std::make_unique<AssetStreaming>(*this);
+    }
+    apply_streaming_budget();
+}
+
+void Assets::set_streaming_budget_cap(int megabytes) {
+    streamingBudgetCapMB_ = megabytes;
+    apply_streaming_budget();
+}
+
+void Assets::apply_streaming_budget() {
+    const int mb = std::min(texture_streaming_platform_budget_mb(streamingSettings_), streamingBudgetCapMB_);
+    const std::uint64_t budget = std::uint64_t(std::max(mb, 0)) << 20;
+    // Virtual textures page with streaming off too (a texture is virtual by its own import setting); their atlases and
+    // whole copies come out of the same budget.
+    virtual_->configure(true, budget);
+    atlasBytes_ = virtual_->budget_bytes();
+    if (streaming_) streaming_->set_budget(budget - std::min(budget, atlasBytes_), uploadPerFrame_);
+}
+
+void Assets::update_streaming() {
+    virtual_->update();
+    if (virtual_->budget_bytes() != atlasBytes_) apply_streaming_budget();
+    if (streaming_) streaming_->update();
+    if (pool_) pool_->collect(gpu_.device().frame_index());
+}
+
+void Assets::want_texture(const TextureAsset* t, float uvPerPixel) {
+    if (!streaming_ || !t) return;
+    const TextureAsset* s = t->atlas ? t->atlas : t;
+    if (s->stream) streaming_->want(*s->stream, uvPerPixel);
+}
+
+int Assets::complete_streaming() { return virtual_->complete() + (streaming_ ? streaming_->complete() : 0); }
+
+VirtualTextureStats Assets::virtual_stats() const { return virtual_->stats(); }
+
+TextureStreamingStats Assets::streaming_stats() const {
+    return streaming_ ? streaming_->stats() : TextureStreamingStats{};
+}
+
+const StreamedTexture* Assets::streamed(const TextureAsset& t) const {
+    return streaming_ ? streaming_->find(t) : nullptr;
+}
+
+TextureAsset* Assets::texture(const std::string& path) { return find_texture(path, false); }
+
+TextureAsset* Assets::streamed_texture(const std::string& path) { return find_texture(path, streaming_ != nullptr); }
+
+TextureAsset* Assets::find_texture(const std::string& path, bool stream) {
     if (path.empty()) return white_.get();
     if (is_runtime_id(path)) {  // before fs::normalize: the id is not a file path
         if (auto r = runtime_.find(path); r != runtime_.end()) return r->second.get();
@@ -2250,19 +2491,26 @@ TextureAsset* Assets::texture(const std::string& path) {
     auto it = textures_.find(key);
     if (it != textures_.end()) {
         if (it->second->placeholder && retry_limit_refusal("texture", key))
-            return load_texture(key);  // the limits changed
+            return load_texture(key, false, stream);  // the limits changed
         if (!it->second->untraced.empty()) report_first_use(*it->second);
+        // Something that does not say how finely it draws the picture: all of it, from now on.
+        if (!stream && streaming_) streaming_->pin(*it->second);
         return it->second.get();
     }
-    if (LoadTrace::current_ahead_tag() == 0) return load_texture(key);
+    if (LoadTrace::current_ahead_tag() == 0) {
+        TextureAsset* t = load_texture(key, false, stream);
+        if (stream && streaming_ && t && t != placeholderTex_.get()) streaming_->derive(*t, key);
+        return t;
+    }
     // Loaded while a background load adopts a model (its texture was not prepared on its own): the files it reads are
     // reported at its first use, like those of a prepared texture.
     std::vector<std::string> files;
     TextureAsset* t = nullptr;
     {
         const LoadTrace::FileCollector collect(&files);
-        t = load_texture(key);
+        t = load_texture(key, false, stream);
     }
+    if (stream && streaming_ && t && t != placeholderTex_.get()) streaming_->derive(*t, key);
     if (t && t != placeholderTex_.get() && !files.empty()) t->untraced = std::move(files);
     return t;
 }
@@ -2280,7 +2528,10 @@ MeshAsset* Assets::load_mesh(const std::string& name) {
     std::vector<MeshVertex> v;
     std::vector<std::uint32_t> idx;
     if (build_primitive(name, v, idx)) {
-        SubMesh sm = upload_submesh(gpu_.device(), v, idx, name.c_str(), accelInput_);
+        GeometryPool* const pool = upload_pool();
+        SubMesh sm = upload_submesh(gpu_.device(), v, idx, name.c_str(), accelInput_, false, pool,
+                                    pool ? &gpu_.commands() : nullptr);
+        if (texture_streaming()) sm.uvDensity = mesh_uv_density(v, idx);
         m.bmin = sm.bmin;
         m.bmax = sm.bmax;
         m.parts.push_back(sm);
@@ -2345,6 +2596,173 @@ MeshAsset* Assets::load_mesh(const std::string& name) {
     return &m;
 }
 
+void prepare_displaced_part(DisplacedPart& part, bool accel) {
+    // The wind channel, as MeshLoader::upload makes it.
+    part.wind.clear();
+    part.wind.reserve(part.color1.size() * 2);
+    for (const std::uint32_t c : part.color1) {
+        part.wind.push_back(float(c & 0xFFFFu));
+        part.wind.push_back(float(c >> 16));
+    }
+    compute_bounds(part.vertices, part.bmin, part.bmax);
+    if (accel)
+        part.emitter = std::make_shared<const EmitterGeometry>(make_emitter_geometry(
+            part.vertices.data(), sizeof(MeshVertex), part.vertices.size(), part.indices.data(), part.indices.size()));
+}
+
+bool Assets::upload_displaced(DisplacedUpload& up, const DisplacedCut& cut, std::size_t& budget) {
+    // The copy into a page is a command outside a pass.
+    if (gpu_.commands().pass_state() != gpu::PassState::None) return false;
+    const MeshAsset& base = *up.base;
+    while (up.part < cut.parts.size() && !base.parts.empty()) {
+        const DisplacedPart& part = cut.parts[up.part];
+        if (up.piece < 0) {
+            const SubMesh* from = &base.parts[std::min(up.part, base.parts.size() - 1)];
+            for (const SubMesh& p : base.parts)
+                if (p.gltfMaterial == part.material) {
+                    from = &p;
+                    break;
+                }
+            SubMesh sm;
+            // The material is the flat part's; its textures stay the flat mesh's (drop_displaced_of when those go).
+            sm.materialName = from->materialName;
+            sm.gltfMaterial = from->gltfMaterial;
+            sm.baseColor = from->baseColor;
+            sm.normalScale = from->normalScale;
+            sm.occlusionStrength = from->occlusionStrength;
+            sm.hasPbr = from->hasPbr;
+            sm.layers = from->layers;
+            sm.layersPacked = from->layersPacked;
+            sm.metallic = from->metallic;
+            sm.roughness = from->roughness;
+            sm.emissiveFactor = from->emissiveFactor;
+            sm.doubleSided = from->doubleSided;
+            sm.blended = from->blended;
+            sm.alphaClip = from->alphaClip;
+            sm.alphaCutoff = from->alphaCutoff;
+            sm.hasUv = from->hasUv;
+            if (texture_streaming() && sm.hasUv) sm.uvDensity = part.uvDensity;
+            sm.texture = from->texture;
+            sm.mrTex = from->mrTex;
+            sm.normalTex = from->normalTex;
+            sm.occlusionTex = from->occlusionTex;
+            sm.emissiveTex = from->emissiveTex;
+            sm.vertexCount = int(part.vertices.size());
+            sm.indexCount = int(part.indices.size());
+            sm.bmin = part.bmin;
+            sm.bmax = part.bmax;
+            if (accelInput_) {
+                sm.emitter = part.emitter;
+                if (!sm.emitter)  // ray tracing was switched on while the cut was made
+                    sm.emitter = std::make_shared<const EmitterGeometry>(
+                        make_emitter_geometry(part.vertices.data(), sizeof(MeshVertex), part.vertices.size(),
+                                              part.indices.data(), part.indices.size()));
+            }
+            if (GeometryPool* const pool = sm.blended ? nullptr : upload_pool()) {
+                std::uint8_t mask = 0;
+                if (!part.uv1.empty()) mask |= std::uint8_t(1u << std::size_t(PoolStream::Uv1));
+                if (!part.color1.empty())
+                    mask |=
+                        std::uint8_t((1u << std::size_t(PoolStream::Color1)) | (1u << std::size_t(PoolStream::Wind)));
+                if (const auto pooled =
+                        pool->reserve(part.vertices.size(), part.indices.size(), mask, gpu_.device().frame_index()))
+                    use_pooled(sm, *pooled);
+            }
+            up.mesh.parts.push_back(std::move(sm));
+            up.piece = 0;
+            up.first = 0;
+        }
+        SubMesh& sm = up.mesh.parts.back();
+        // The buffers of a part, in the order of `piece`.
+        struct Piece {
+            const void* data;
+            std::size_t count, stride, poolData;
+            gpu::Buffer* own;
+            const char* label;
+        };
+        const auto stream = [](PoolStream k) { return GeometryPool::kStreamData + std::size_t(k); };
+        const std::array<Piece, 5> pieces{{
+            {part.vertices.data(), part.vertices.size(), sizeof(MeshVertex), GeometryPool::kVertexData, &sm.vb,
+             base.key.c_str()},
+            {part.indices.data(), part.indices.size(), sizeof(std::uint32_t), GeometryPool::kIndexData, &sm.ib,
+             base.key.c_str()},
+            {part.uv1.data(), part.uv1.size() / 2, 2 * sizeof(float), stream(PoolStream::Uv1), &sm.uv1Vb, "uv1"},
+            {part.color1.data(), part.color1.size(), sizeof(std::uint32_t), stream(PoolStream::Color1), &sm.color1Vb,
+             "color1"},
+            {part.wind.data(), part.wind.size() / 2, 2 * sizeof(float), stream(PoolStream::Wind), &sm.windVb, "wind"},
+        }};
+        const Piece& p = pieces[std::size_t(up.piece)];
+        if (p.count > 0) {
+            if (budget == 0) return false;
+            if (sm.poolMesh) {
+                const std::size_t count = std::min(p.count - up.first, std::max<std::size_t>(budget / p.stride, 1));
+                gpu_.note_work();
+                if (!pool_->write(gpu_.commands(), sm.poolMesh, p.poolData, up.first,
+                                  static_cast<const std::byte*>(p.data) + up.first * p.stride, std::uint32_t(count))) {
+                    // No memory for the source of the copy: the part gets buffers of its own instead.
+                    pool_->release(sm.poolMesh, gpu_.device().frame_index());
+                    sm.poolMesh = 0;
+                    sm.vb = sm.ib = sm.uv1Vb = sm.color1Vb = sm.windVb = {};
+                    sm.baseVertex = sm.ibOffset = sm.uv1At = sm.color1At = sm.windAt = 0;
+                    up.piece = 0;
+                    up.first = 0;
+                    continue;
+                }
+                up.first += std::uint32_t(count);
+                budget -= std::min(budget, count * p.stride);
+                if (up.first < p.count) continue;
+            } else {
+                // A buffer of its own: made with its data when the whole piece fits what is left of this frame's budget,
+                // else made empty and filled a budget's worth a frame (nothing draws it until the mesh is whole).
+                const std::size_t bytes = p.count * p.stride;
+                const bool index = up.piece == 1;
+                const bool accel = up.piece <= 2 && accelInput_;
+                if (up.first == 0 && bytes <= budget) {
+                    *p.own = make_data_buffer(gpu_.device(), p.data, bytes, p.label, index, accel);
+                    budget -= bytes;
+                } else {
+                    if (up.first == 0) *p.own = make_data_buffer(gpu_.device(), nullptr, bytes, p.label, index, accel);
+                    const std::size_t count = std::min(p.count - up.first, std::max<std::size_t>(budget / p.stride, 1));
+                    gpu_.note_work();
+                    if (stage_copy(gpu_.device(), gpu_.commands(), *p.own, up.first * p.stride,
+                                   static_cast<const std::byte*>(p.data) + up.first * p.stride, count * p.stride,
+                                   index)) {
+                        up.first += std::uint32_t(count);
+                    } else {
+                        // No memory for the source of the copy: the buffer is made with all its data at once.
+                        gpu_.device().destroy_buffer(*p.own);
+                        *p.own = make_data_buffer(gpu_.device(), p.data, bytes, p.label, index, accel);
+                        up.first = std::uint32_t(p.count);
+                    }
+                    budget -= std::min(budget, count * p.stride);
+                    if (up.first < p.count) continue;
+                }
+            }
+        }
+        up.first = 0;
+        if (++up.piece == int(pieces.size())) {
+            up.piece = -1;
+            ++up.part;
+        }
+    }
+    return true;
+}
+
+void Assets::commit_displaced(MeshAsset& out, DisplacedUpload& up, const DisplacedCut& cut) {
+    destroy_mesh(out);
+    ++out.geometryVersion;
+    out.parts = std::move(up.mesh.parts);
+    up.mesh.parts.clear();
+    for (std::size_t i = 0; i < out.parts.size(); ++i) {
+        const bool wind = !cut.parts[i].color1.empty();
+        out.hasWind = out.hasWind || wind;
+        if (out.parts[i].alphaClip && clipPartHook_) clipPartHook_(wind);
+    }
+    out.bmin = cut.bmin;
+    out.bmax = cut.bmax;
+    out.displacedFile = cut.file;
+}
+
 MeshAsset* Assets::sprite_quad(const TextureAsset* tex, const Rect& region, bool flipX, bool flipY, float cutoff) {
     // The uv rectangle of the region (the atlas offset included when the texture is packed). A texture that is not known (a solid
     // quad, a render target before its first frame) or has no size shows the whole of it.
@@ -2407,7 +2825,7 @@ MeshAsset* Assets::sprite_quad(const TextureAsset* tex, const Rect& region, bool
     mesh->bmin = sm.bmin;
     mesh->bmax = sm.bmax;
     mesh->parts.push_back(sm);
-    if (clipPartHook_) clipPartHook_();
+    if (clipPartHook_) clipPartHook_(false);
     return spriteQuads_.emplace(key, std::move(mesh)).first->second.get();
 }
 
@@ -2450,6 +2868,7 @@ std::unique_ptr<MeshAsset> Assets::canvas_mesh(const WorldCanvas& canvas) {
 MeshAsset* Assets::mesh(const std::string& name) {
     if (MeshStore::is_id(name)) return procedural_mesh(name);
     if (is_voxel_name(name)) return voxel_mesh(name);
+    if (displacement::is_name(name)) return displaced_mesh(name);
     std::string key = name.empty() ? std::string("cube") : name;
     auto it = meshes_.find(key);
     if (it != meshes_.end()) {
@@ -2550,7 +2969,14 @@ const LightmapSetAsset* Assets::lightmaps(const std::string& manifestPath) {
         }
         return nullptr;
     }
-    if (manifestPath == lightmapSetPath_) return lightmapSet_ && lightmapSet_->ok ? lightmapSet_.get() : nullptr;
+    if (manifestPath == lightmapSetPath_) {
+        if (!lightmapSet_ || !lightmapSet_->ok) return nullptr;
+        if (lightmapSet_->probesCellular && lightmapSet_->probesStreamed != probeStreaming_) {
+            load_lightmap_probes(*lightmapSet_, manifestPath);
+            lightmapSet_->serial = ++probeBakeSerial_;
+        }
+        return lightmapSet_.get();
+    }
     destroy_lightmap_set();
     lightmapSetPath_ = manifestPath;
     failures_.erase(std::remove_if(failures_.begin(), failures_.end(),
@@ -2561,6 +2987,8 @@ const LightmapSetAsset* Assets::lightmaps(const std::string& manifestPath) {
                     failures_.end());
     lightmapSet_ = std::make_unique<LightmapSetAsset>();
     lightmapSet_->path = manifestPath;
+    lightmapSet_->serial = ++probeBakeSerial_;
+    lightmapSet_->bakeSerial = lightmapSet_->serial;
     const std::string path = fs::normalize(manifestPath);
     auto manifest = load_lightmap_manifest(path);
     if (!manifest) {
@@ -2673,26 +3101,63 @@ const LightmapSetAsset* Assets::lightmaps(const std::string& manifestPath) {
         set.bytes += page.bytes;
         page.ok = true;
     }
-    // The light probes (M73.4d) of the same bake: a file that cannot be read leaves the moving objects on the sky's ambient light.
-    if (!set.manifest.probes.file.empty()) {
-        const std::string& file = set.manifest.probes.file;
-        auto probes = load_probe_set(fs::normalize(file));
-        if (!probes) {
-            note_failure("lightmap-probes", file,
-                         manifestPath + "/probes/file: " + probes.error().message +
-                             " Moving objects are lit by the sky's ambient light.",
-                         probes.error().hint);
-        } else if (std::int64_t(probes->size()) != std::int64_t(set.manifest.probes.count)) {
-            note_failure("lightmap-probes", file,
-                         std::format("{}/probes/count: the manifest says {} probes but '{}' holds {}. Moving objects "
-                                     "are lit by the sky's ambient light.",
-                                     manifestPath, set.manifest.probes.count, file, probes->size()),
-                         "The probe file and the manifest are from different bakes: bake the lightmap again.");
-        } else {
-            set.probes = std::move(*probes);
-        }
-    }
+    load_lightmap_probes(set, manifestPath);
     return &set;
+}
+
+// The light probes (M73.4d) of the bake: a file that cannot be read leaves the moving objects on the sky's ambient light.
+void Assets::load_lightmap_probes(LightmapSetAsset& set, const std::string& manifestPath) {
+    set.probes = {};
+    set.wholeProbes.reset();
+    set.probesStreamed = false;
+    set.probesCellular = false;
+    if (set.manifest.probes.file.empty()) return;
+    const std::string& file = set.manifest.probes.file;
+    set.probesFile = fs::normalize(file);
+    // M126.2b: a streamed world takes the header and the directory of the volumes that follow its cells, not their bricks.
+    auto read = [&]() -> Result<ProbeSet> {
+        if (!probeStreaming_) return load_probe_set(set.probesFile);
+        auto dir = load_probe_directory(set.probesFile);
+        if (!dir) return dir;
+        const bool cellular = std::any_of(dir->volumes.begin(), dir->volumes.end(),
+                                          [](const ProbeVolumeData& v) { return v.cellSize > 0.0; });
+        if (!cellular) return load_probe_set(set.probesFile);
+        for (ProbeVolumeData& v : dir->volumes) {
+            if (v.cellSize > 0.0 || v.chunks.empty()) continue;
+            auto whole = load_probe_chunk(set.probesFile, v, 0);
+            if (!whole) return whole.error();
+            v = std::move(*whole);
+        }
+        set.probesStreamed = true;
+        return dir;
+    };
+    auto probes = read();
+    if (!probes) {
+        note_failure("lightmap-probes", file,
+                     manifestPath + "/probes/file: " + probes.error().message +
+                         " Moving objects are lit by the sky's ambient light.",
+                     probes.error().hint);
+    } else if (std::int64_t(probes->size()) != std::int64_t(set.manifest.probes.count)) {
+        note_failure("lightmap-probes", file,
+                     std::format("{}/probes/count: the manifest says {} probes but '{}' holds {}. Moving objects "
+                                 "are lit by the sky's ambient light.",
+                                 manifestPath, set.manifest.probes.count, file, probes->size()),
+                     "The probe file and the manifest are from different bakes: bake the lightmap again.");
+    } else {
+        set.probes = std::move(*probes);
+        set.probesCellular = std::any_of(set.probes.volumes.begin(), set.probes.volumes.end(),
+                                         [](const ProbeVolumeData& v) { return v.cellSize > 0.0; });
+    }
+    if (set.probes.volumes.empty()) set.probesStreamed = false;
+}
+
+const ProbeSet& Assets::whole_probes(const LightmapSetAsset& set) {
+    if (!set.probesStreamed) return set.probes;
+    if (!set.wholeProbes) {
+        auto whole = load_probe_set(set.probesFile);
+        set.wholeProbes = std::make_unique<ProbeSet>(whole ? std::move(*whole) : set.probes);
+    }
+    return *set.wholeProbes;
 }
 
 bool Assets::lightmap_use(const LightmapSetAsset& set, const std::string& entityId, MeshAsset& mesh,
@@ -2740,9 +3205,12 @@ bool Assets::lightmap_use(const LightmapSetAsset& set, const std::string& entity
                     SubMesh& p = lm.parts[i];
                     p.vb = lm.vb;
                     p.ib = lm.ib;
+                    p.baseVertex = 0;  // buffers of its own
+                    p.poolMesh = 0;
                     p.uv1Vb = lm.uv;
                     p.color1Vb = lm.color1;
                     p.windVb = {};  // a lightmapped part is drawn still
+                    p.uv1At = p.color1At = p.windAt = 0;
                     p.skinVb = {};
                     p.skinWide = false;
                     p.skin = -1;
@@ -2858,7 +3326,7 @@ MeshAsset* Assets::procedural_mesh(const std::string& id) {
     for (std::size_t i = 0; i < pm.asset->parts.size() && i < pm.partTextures.size(); ++i) {
         const auto look = [&](MeshMap map) {
             const std::string& path = pm.partTextures[i][std::size_t(map)];
-            return path.empty() ? nullptr : texture(path);
+            return path.empty() ? nullptr : streamed_texture(path);
         };
         SubMesh& part = pm.asset->parts[i];
         part.texture = look(MeshMap::BaseColor);
@@ -3022,7 +3490,7 @@ void Assets::upload_procedural(ProceduralMesh& pm, const MeshData& d) {
         sm.blended = m.blend;
         sm.alphaClip = m.clip;
         sm.alphaCutoff = m.alphaCutoff;
-        if (sm.alphaClip && clipPartHook_) clipPartHook_();
+        if (sm.alphaClip && clipPartHook_) clipPartHook_(false);
         a.parts.push_back(sm);
         auto& maps = pm.partTextures.emplace_back();
         for (MeshMap map : kMeshMaps) maps[std::size_t(map)] = mesh_map_path(m, map);
@@ -3055,6 +3523,9 @@ void Assets::reload(const std::string& pathIn) {
             entry[1] = path.substr(0, path.size() - std::strlen(kTextureTwinExtension));
         reloadLog_.push_back(std::move(entry));
     }
+    virtual_->forget_plans();
+    stale_displacements(path);
+    for (const std::string& set : virtual_->sets_with(path)) reload(set);  // a tile of a set
     auto t = textures_.find(path);
     if (t == textures_.end() && fs::extension(path) == kTextureTwinExtension)  // the twin of a texture changed
         t = textures_.find(path.substr(0, path.size() - std::strlen(kTextureTwinExtension)));
@@ -3065,7 +3536,10 @@ void Assets::reload(const std::string& pathIn) {
             t->second->image = {};
             t->second->view = {};
         }
-        load_texture(t->first);
+        TextureAsset& asset = *t->second;
+        const bool stream = streaming_ && (asset.stream ? !asset.stream->pinned : streaming_->deriving(asset));
+        load_texture(t->first, false, stream);
+        if (stream) streaming_->derive(asset, t->first);  // of the new file
     }
     // The data twin after the colour one: it borrows its image again, or reads the new file into its own.
     auto d = dataTextures_.find(path);
@@ -3203,6 +3677,7 @@ std::size_t Assets::texture_bytes() const {
     for (const auto& [k, p] : palettes_) total += p->bytes;
     for (const auto& [k, d] : dithers_) total += d->bytes;
     for (const auto& [k, h] : hdris_) total += h->bytes;
+    total += std::size_t(virtual_->atlas_bytes());  // the pages of virtual textures
     return total;
 }
 
@@ -3216,7 +3691,8 @@ Json Assets::report() const {
                       {"height", t->height},
                       {"format", texture_format_name(t->format)},
                       {"bytes", t->bytes}};
-        if (t->atlas) entry["atlas"] = t->atlas->path;  // packed: the bytes are the atlas's
+        if (t->atlas) entry["atlas"] = t->atlas->path;          // packed: the bytes are the atlas's
+        if (virtual_->is_virtual(*t)) entry["virtual"] = true;  // the bytes are its small whole copy
         tex.push_back(std::move(entry));
     }
     for (const auto& [k, t] : dataTextures_) {
@@ -3263,6 +3739,7 @@ Json Assets::report() const {
         mats.push_back(std::move(entry));
     }
     j["textures"] = tex;
+    if (const std::uint64_t atlases = virtual_->atlas_bytes()) j["virtualAtlasBytes"] = atlases;
     j["materials"] = mats;
     j["meshes"] = meshes;
     j["failures"] = fails;

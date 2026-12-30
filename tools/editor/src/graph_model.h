@@ -121,8 +121,8 @@ public:
     // made it a moment ago), and when the write of the snippet fails the files it made are removed and the document
     // that was open stays. Refused (nothing is written) when the snippet it would write (shaders/<name>.surface.glsl,
     // .fragment.glsl for a sprite, .post.glsl for a post pass) is already a file: that one is somebody's. `kind` is the
-    // material kind of the graph (graph_supported_kinds(): "mesh", "sprite" or "post"); a sprite or post material is
-    // written with its "kind" and the output node of that kind.
+    // material kind of the graph (graph_supported_kinds(): "mesh", "sprite", "post" or "light"; a light function's
+    // snippet is .light.glsl); a material that is not a mesh one is written with its "kind" and the output node of it.
     GraphEditOutcome create(const std::string& rel, const std::string& kind = "mesh");
     // The first free `assets/materials/graph[N].material.json` (`sprite_graph[N]` for a sprite, `post_graph[N]` for a
     // post pass) whose snippet `shaders/<name>.surface.glsl` (`.fragment.glsl`, `.post.glsl`) is free too (a

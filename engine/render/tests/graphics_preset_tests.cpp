@@ -54,6 +54,7 @@ PostStack stack_of(const PostProcess& pp) {
         if (on) s.mask |= 1u << int(e);
     };
     set(PostEffect::Ssao, pp.ssaoEnabled);
+    set(PostEffect::Ssgi, pp.ssgiEnabled);
     set(PostEffect::Ssr, pp.ssrEnabled);
     set(PostEffect::SunShafts, pp.sunShaftsEnabled);
     set(PostEffect::TemporalAA, pp.temporalAAEnabled);
@@ -253,6 +254,8 @@ TEST_CASE("graphics presets: a limit lowers the post stack of a camera and never
     PostProcess pp;
     pp.ssaoEnabled = true;
     pp.ssaoQuality = SsaoQuality::Ultra;
+    pp.ssgiEnabled = true;
+    pp.ssgiQuality = SsgiQuality::Ultra;
     pp.ssrEnabled = true;
     pp.ssrSteps = 100;
     pp.motionBlurEnabled = true;
@@ -265,13 +268,15 @@ TEST_CASE("graphics presets: a limit lowers the post stack of a camera and never
     REQUIRE(full.has(PostEffect::Ssao));
     PostStack low = full;
     apply_quality_limits(low, graphics_preset_table(GraphicsPreset::Low).limits);
-    for (PostEffect e : {PostEffect::Ssao, PostEffect::Ssr, PostEffect::MotionBlur, PostEffect::DepthOfField,
-                         PostEffect::TemporalAA, PostEffect::SunShafts})
+    for (PostEffect e : {PostEffect::Ssao, PostEffect::Ssgi, PostEffect::Ssr, PostEffect::MotionBlur,
+                         PostEffect::DepthOfField, PostEffect::TemporalAA, PostEffect::SunShafts})
         CHECK_FALSE(low.has(e));
     PostStack medium = full;
     apply_quality_limits(medium, graphics_preset_table(GraphicsPreset::Medium).limits);
     CHECK(medium.has(PostEffect::Ssao));
     CHECK(medium.fx.ssaoQuality == SsaoQuality::Medium);
+    CHECK(medium.has(PostEffect::Ssgi));
+    CHECK(medium.fx.ssgiQuality == SsgiQuality::Low);
     CHECK(medium.fx.motionBlurSamples == 8);
     CHECK_FALSE(medium.fx.depthOfFieldBokeh);
     CHECK_FALSE(medium.has(PostEffect::Ssr));

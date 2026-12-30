@@ -1082,7 +1082,8 @@ TEST_CASE("rt surfaces: off by default; turning it off frees the geometry") {
     CHECK_FALSE(rig.scene.surfaces().records_buffer().valid());
     CHECK(rig.scene.stats().surfaceInstances == 0);
     CHECK(rig.scene.stats().surfaceBytes == 0);
-    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 0);
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) ==
+          1);  // the instance records, from their staging buffer
 
     rig.scene.set_surfaces(true);
     rig.frame(items);
@@ -1098,7 +1099,7 @@ TEST_CASE("rt surfaces: off by default; turning it off frees the geometry") {
     CHECK_FALSE(rig.scene.surfaces().records_buffer().valid());
     rig.dev->clear_commands();
     rig.frame(items);
-    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 0);
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 1);  // the instance records alone
     CHECK(rig.scene.stats().surfaceBytes == 0);
     CHECK(rig.dev->errors().empty());
 }
@@ -1141,7 +1142,8 @@ TEST_CASE("rt surfaces: one copy of a mesh for all its instances, kept while it 
     rig.frame(both);
     INFO(joined(rig.dev->errors()));
     CHECK(rig.dev->errors().empty());
-    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 4);  // vertices and indices of a and of b
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) ==
+          4 + 2);  // vertices and indices of a and b, both sets of records
     const std::vector<RtScene::FrameInstance> first = rig.scene.frame_instances();
     REQUIRE(first.size() == 3);
     std::map<std::uint32_t, render::RtSurfaceRecord> byEntity;
@@ -1164,7 +1166,7 @@ TEST_CASE("rt surfaces: one copy of a mesh for all its instances, kept while it 
 
     rig.dev->clear_commands();
     rig.frame(both);
-    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 0);  // already there
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 2);  // the records alone: the geometry is there
     for (const RtScene::FrameInstance& f : rig.scene.frame_instances()) CHECK(f.surface.vertexOffset != 0);
 
     // a leaves the TLAS (not forgotten: its BLAS stays): its room is given back and the next mesh takes it.
@@ -1174,7 +1176,8 @@ TEST_CASE("rt surfaces: one copy of a mesh for all its instances, kept while it 
     rig.dev->clear_commands();
     rig.frame({rig.item(b, {4, 0, 0}, 3), rig.item(c, {0, 0, 0}, 4)});
     REQUIRE(rig.scene.frame_instances().size() == 2);
-    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 2);
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) ==
+          2 + 2);  // vertices and indices of c, both sets of records
     for (const RtScene::FrameInstance& f : rig.scene.frame_instances())
         if ((f.entityId & 0xFFFFFu) == 4) CHECK(f.surface.vertexOffset == ra.vertexOffset);
     rig.frame({});
@@ -1200,10 +1203,12 @@ TEST_CASE("rt surfaces: a skinned instance copies its posed positions every fram
     CHECK(r.positionStride == render::kRtSkinVertexWords);  // the posed position, normal and tangent
     CHECK(r.positionOffset != r.vertexOffset);
     CHECK(r.positionOffset != 0);
-    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 3);  // vertices, indices, positions
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) ==
+          3 + 2);  // vertices, indices, positions, both sets of records
     rig.dev->clear_commands();
     rig.frame(items);
-    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 1);  // the positions again
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) ==
+          1 + 2);  // the positions again, both sets of records
     CHECK(rig.dev->errors().empty());
 }
 

@@ -3,6 +3,7 @@
 // renderer_draw.cpp (plan_view_job, plan_job, the frame graph) and renderer_present.cpp (present, capture) each implement part of Impl.
 #pragma once
 
+#include "gi_choice.h"
 #include "fa/render/renderer.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/camera_query.h"
@@ -16,10 +17,12 @@
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <unordered_set>
 
 #include "fa/core/fs.h"
@@ -36,12 +39,14 @@
 #include "command_capture.h"
 #include "decal_atlas.h"
 #include "light_clusters.h"
+#include "renderer_visbuf.h"
 #include "morph.h"
 #include "portal_graph.h"
 #include "renderer_env.h"
 #include "renderer_lod.h"
 #include "baked_animation.h"
 #include "renderer_foliage.h"
+#include "renderer_gpu_scene.h"
 #include "renderer_clip.h"
 #include "renderer_canvas.h"
 #include "renderer_impostor.h"
@@ -59,6 +64,8 @@
 #include "renderer_underwater.h"
 #include "renderer_see_through.h"
 #include "renderer_volumetric.h"
+#include "renderer_vsm.h"
+#include "renderer_vt.h"
 #include "renderer_subsurface.h"
 #include "renderer_custom_post.h"
 #include "screen_text.h"
@@ -82,10 +89,14 @@
 #include "occlusion.h"
 #include "render_scene.h"
 #include "renderer_ssao.h"
+#include "shadow_tint.h"
+#include "renderer_ssgi.h"
+#include "soft_rays.h"
 #include "font_set.h"
 #include "frame_graph.h"
 #include "gi2d.h"
 #include "light_atlas.h"
+#include "light_functions.h"
 #include "render_internal.h"
 #include "render_upscale.h"
 #include "render_upscale_metalfx.h"
@@ -102,6 +113,7 @@
 #include "shaders/xr_depth.glsl.h"
 #include "shaders/light.glsl.h"
 #include "shaders/mesh.glsl.h"
+#include "shaders/mesh_visbuf.glsl.h"
 #include "shaders/quad.glsl.h"
 #include "renderer_hdri.h"
 #include "renderer_sky_phys.h"
@@ -120,6 +132,11 @@ struct Viewport {
 // The counting debug views (M88): they draw an image of their own (Renderer::Impl::plan_debug_view), never the prepass.
 inline bool is_counting_view(DebugView v) {
     return v == DebugView::Overdraw || v == DebugView::Cost || v == DebugView::UvDensity;
+}
+// The views of the mesh clusters draw the picture as it is, with the clusters in colours: the GPU-driven path stays on.
+inline bool is_cluster_view(DebugView v) {
+    return v == DebugView::Clusters || v == DebugView::ClusterLevels || v == DebugView::ClusterTiles ||
+           v == DebugView::ClusterStreaming;
 }
 // The highest count of their RGBA8 image (a GPU that cannot blend half floats): one count = 8/255, so 31 counts = 248/255.
 constexpr int kDebugViewByteCap = 31;
@@ -215,11 +232,13 @@ struct Renderer::Impl {
     Compute* compute =
         nullptr;  // the renderer's Compute (set at init): the buffers a mesh material with "buffers" reads
     std::unique_ptr<Fonts> fonts;
-    ImpostorRenderer impostors;  // the impostor atlases, card and program (renderer_impostor.h)
-    ShellsRenderer shells;       // the layers of the Shells components and their program (renderer_shells.h)
-    ClipMaterial clipMaterial;   // the programs of a standard material with alphaMode "clip" (renderer_clip.h)
-    TerrainRenderer terrains;    // the Terrain components' height textures, patch and program (renderer_terrain.h)
-    WaterRenderer waters;        // the Water components' grids, ribbons and program (renderer_water.h)
+    ImpostorRenderer impostors;    // the impostor atlases, card and program (renderer_impostor.h)
+    ShellsRenderer shells;         // the layers of the Shells components and their program (renderer_shells.h)
+    ClipMaterial clipMaterial;     // the programs of a standard material with alphaMode "clip" (renderer_clip.h)
+    TerrainRenderer terrains;      // the Terrain components' height textures, patch and program (renderer_terrain.h)
+    GroundTextures grounds;        // the composed pages of the terrains with a ground texture (renderer_ground.h)
+    bool completeGrounds = false;  // a picture asked for by command: every page it needs is composed at once
+    WaterRenderer waters;          // the Water components' grids, ribbons and program (renderer_water.h)
     // The ocean's FFT detail (renderer_ocean_fft.h): one tile a frame. The job that planned it first claims the frame (oceanFftFrame) and records
     // the passes; `oceanFftPlan` is what it records (the spectrum of the first ocean it found, the water clock, the scale of the tile).
     render::OceanFft oceanFft;
@@ -258,6 +277,12 @@ struct Renderer::Impl {
     WaterFx
         waterFx;  // the copy of the picture and the shaders of Water2D, DistortionZone2D and fa_scene_color (water2d.h)
     Ssao ssao;    // PostProcess.ssao*: the ambient occlusion passes of each camera (renderer_ssao.h)
+    render::ShadowTint shadowTint;  // the coloured shadows without rays (M127.2, shadow_tint.h)
+    Ssgi ssgi;                  // PostProcess.ssgi*: the bounced light of each camera and its history (renderer_ssgi.h)
+    render::SoftRays softRays;  // SceneSettings.softwareRays (M126.3): the traced world and its passes (soft_rays.h)
+    std::uint64_t softLastUsed = 0;  // the frame (frameSerial) a camera last traced
+    bool softWarned = false;         // "this GPU cannot" was said
+    bool giWarned = false;           // "globalIllumination falls back" was said
     SceneFx
         sceneFx;  // depth of field and motion blur (renderer_dof.h): its shaders, pipelines and the autofocus of each camera
     TaaFx taa;  // temporal antialiasing (renderer_taa.h): its shaders, pipelines and the history of each camera
@@ -458,9 +483,11 @@ struct Renderer::Impl {
         bool reflections = false;  // the reflections (Specular and Coverage) go to Ray Reconstruction
         bool gi = false;           // the per-pixel GI (Diffuse) goes to Ray Reconstruction
         bool many = false;         // M125.3b: the light of rayTracing.localShadows "many" goes to Ray Reconstruction
+        bool gather = false;       // M126.4: the light of globalIllumination "gather" goes to Ray Reconstruction
         std::string why;           // asked and not (fully) taken: what stops it
     };
-    RrSignals rr_signals(bool upscaleCamera, bool postFinal, bool wantReflect, bool wantGi, bool wantMany);
+    RrSignals rr_signals(bool upscaleCamera, bool postFinal, bool wantReflect, bool wantGi, bool wantMany,
+                         bool wantGather);
     // The conditions of one frame that stop Ray Reconstruction, shared by the decision above and by vendor_upscale: empty when none does.
     std::string rr_refusal(bool linear, bool dynamicResolution, bool perspective, bool* permanent);
     RrSignals rrSignalsFrame;
@@ -559,6 +586,9 @@ struct Renderer::Impl {
     // PostPlan::needsVelocity of the last job plan_job planned (RendererTestAccess::last_job_needs_velocity): what the job asked for, before
     // the GPU is asked whether it can make the image.
     bool lastJobNeedsVelocity = false;
+    // By job (its name) and bucket of the GPU scene, 1 where the job's last depth prepass drew a cluster part that can
+    // take compacted indices: its next cull writes them (GpuCullCamera::indices).
+    std::map<std::string, std::vector<std::uint8_t>> compactionJobs;
     // RendererTestAccess::probe_camera: the entity bits of the only camera whose velocity and reactive images the probes copy (probeCameraOnly false = every camera, the last wins; the first entity's bits are 0).
     std::uint64_t probeCamera = 0;
     bool probeCameraOnly = false;
@@ -594,6 +624,7 @@ struct Renderer::Impl {
     struct PrevModel {
         Mat4 prev, cur;
         std::uint64_t frame = 0;
+        std::uint32_t teleports = 0;  // World::teleport_count of `cur`
     };
     std::unordered_map<std::uint64_t, PrevModel> prevModels;  // by Entity::bits()
     std::uint64_t prevModelsPruned = ~std::uint64_t(0);       // the postSerial prevModels was last swept in
@@ -887,12 +918,23 @@ struct Renderer::Impl {
     PathTraceState ptState;
     bool rtWarnedPathTrace = false;  // the one-time message of the kernel
     RtScene rtScene;
+    float rayProxyShare = 1.0f;  // set_mesh_clusters: of a clustered model's triangles, for rtScene (1: all of them)
+    // A ray that leaves a drawn surface starts `base` metres off it, and farther when the scene traces coarse cuts of
+    // clustered models that may lie that far from what is drawn (kRayProxyMaxWorldError at most, which no traced cut passes).
+    float ray_offset(float base) const { return std::max(base, rtScene.stats().proxyError); }
     RtCustomMaterials rtCustom;  // the surface() passes of custom materials at ray hits (rt_custom_passes.h)
     // The grid of lights in world space (light_grid_scene.h, renderer_light_grid.cpp): what a traced hit asks for its lights.
     // Filled by the job whose meshes are the ray tracing scene's, from every Light of the world and the meshes that glow.
     render::LightGridScene lightGrid;
     void collect_light_grid(World& world, const Frame& fr, const std::vector<MeshItem>& opaque,
                             const std::vector<MeshItem>& blended);
+    // The records of the GPU scene of this frame, for the structures rays walk (empty on the CPU path, whose lists hold
+    // every mesh, and while nothing traces).
+    const render::GpuRayScene* rayRecords = nullptr;  // of this frame, when rays are given the GPU scene
+    // The records that glow as items (collect_light_grid), kept while the list's version is the same: only they are
+    // walked again, not every record.
+    std::vector<MeshItem> glowRecords;
+    std::uint64_t glowRecordsVersion = 0;
     // A light of the grid with a cookie or an IES profile: the tiles collect_lights asks the light atlas for.
     struct GridAtlasUse {
         std::size_t light = 0;  // of lightGrid.input.lights
@@ -1059,8 +1101,71 @@ struct Renderer::Impl {
     // The "gpu" object of Renderer::occlusion_report: what the depth pyramid did in the last frame; `level` of the pyramid is saved to
     // `savePath` (a .png) when one is given.
     Json hiz_report(std::string_view savePath, int level);
+    // The virtual shadow maps of the sun (SceneSettings.shadowMethod "virtual"; renderer_vsm.cpp). Null until a scene asks.
+    std::unique_ptr<render::VsmState> vsm;
+    int vsmSupport = 0;
+    // 0 not asked, 1 the GPU can, -1 it cannot (vsmSupport); the frames of the shadow pages: every frame, a capture's too.
+    std::uint64_t vsmFrame = 0;
+    std::string vsmWhy;
+    bool warnedVsm = false, warnedVsmViews = false;
+    // Whether this job's sun takes pages: the scene asks, the job draws the game's picture and the GPU can (else one warning).
+    bool vsm_wanted(DrawContext& ctx);
+    // Asks for the pages of the blended receivers and the volumetric fog of a paged job (they are in no prepass).
+    void vsm_receiver_pages(DrawContext& ctx);
+    // The atlas of a paged job, its draws and the copies (the "shadow-pages" pass of the graph).
+    void vsm_pages_pass(DrawContext& ctx);
+    // Frame start: the marks of the frame before.
+    void vsm_submit();
+    void vsm_release();
+    // Virtual textures (M128.2; renderer_vt.h, renderer_draw.cpp). vt_maps: the virtual maps of one part's draw, false when
+    // none is. vt_plan_job: the virtual textures the job draws (their page tables go in its light data texture). vt_bind:
+    // makes a draw of the main pass read them. vt_feedback_pass: the draw that says which of their pages the view needs.
+    void vt_plan_job(DrawContext& ctx);
+    void vt_feedback_pass(DrawContext& ctx, const Target& t, render::VtFeedback::Copy& copy);
+    void vt_submit(bool wait);  // the feedback written since the last call is asked for, and what came back wanted
+    render::VtFeedback vtFeedback;
+    std::deque<std::vector<render::VtUse>> vtLists;  // one a job of the frame (DrawContext::vtUse)
+    std::size_t vtListsUsed = 0;
+    std::uint64_t vtListsFrame = ~std::uint64_t(0);
+    LightTexture lightScratch;  // upload_lights: the light data of the job being packed
+    bool vtExact = false;       // a capture: the feedback at full size and not jittered
+    // One instanced run of casters into a shadow view (a cascade, a tile of a local light, a rectangle of pages). `glass`:
+    // its last casters whose parts in `glassParts` the rays shadow with their colour (M125): those parts leave them out.
+    void draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mesh_fa_mesh_vs_params_t& u,
+                         const std::vector<MeshItem>& items, const render::MeshBatch& batch, std::uint32_t first,
+                         std::uint32_t count, std::uint32_t extra, gpu::Buffer inst, gpu::Buffer extraBuf,
+                         std::uint32_t glass = 0, std::uint64_t glassParts = 0,
+                         const render::GpuScene::Job* gpuJob = nullptr);  // of a GPU scene's batch; null: ctx.gpuJob
+    // render.gpuDriven (renderer_gpu_scene.h): whether meshes of the job's scene are drawn from records on the GPU, which
+    // are in none of its lists until cull_and_batch adds their buckets; and the draw of one of those buckets.
+    bool gpu_meshes() const { return renderScene.gpu_scene() && !renderScene.gpu_scene()->empty(); }
+    void draw_culled(gpu::CommandList& cl, const render::GpuDrawSlice& slice) {
+        cl.draw_indexed_indirect(slice.args, slice.argsOffset, 1, 20);  // 20: five words
+        ++stats.gpuDraws;
+    }
     // The light atlas (light_atlas.h; view 25): the LTC tables, the cookies and the IES profiles, made at the first light that needs them.
     LightAtlas lightAtlas;
+    // M127.3, Light.function (renderer_light_functions.cpp): the material of one light of a view and its tile.
+    struct LightFunctionUse {
+        std::size_t light = 0;  // index in the view's light list
+        MaterialAsset* material = nullptr;
+        const Json* params = nullptr;  // Light.functionParams, alive while the job is planned
+        LightFunctionShape shape = LightFunctionShape::Spot;
+        float tanOuter = 0.0f;
+        int slot = -1;  // -1: no tile, the light shines without its function
+    };
+    // The material of a Light.function, or nullptr (logged once) when it cannot be drawn.
+    MaterialAsset* light_function_material(const std::string& path);
+    // Gives every use its slot and asks the atlas for its tile.
+    void request_light_functions(std::vector<LightFunctionUse>& uses, bool linear);
+    // Adds the frame graph pass that draws the tiles that are due, if any; call after lightAtlas.sync.
+    void draw_light_functions(const std::vector<LightFunctionUse>& uses, const std::string& passName, float time,
+                              bool linear);
+    LightFunctionSlots lightFunctions;
+    std::unordered_set<std::string> warnedLightFunction;  // "" = the GPU cannot draw them
+    bool warnedLightFunctionLimit = false, warnedAreaFunction = false, warnedFunctionCookie = false;
+    std::uint64_t lightFunctionFrame = ~std::uint64_t(0);  // the frame lightFunctionDrawn counts
+    int lightFunctionDrawn = 0;                            // tiles drawn in that frame, all views together
     // M73.5b, the projected decals (renderer_decals.cpp). A Decal of the view: its world matrix and the component (valid until the
     // frame's jobs have run, like a MeshItem's MeshRenderer).
     struct DecalItem {
@@ -1101,6 +1206,7 @@ struct Renderer::Impl {
     void collect_decals(DrawContext& ctx);
     bool warnedShadowBudget =
         false;  // one warning when point or spot lights lost their shadow to the atlas or view budget
+    bool warnedPagedLights = false;  // one warning when more lights ask for virtual shadow maps than can have one
     // SceneSettings.skyMaterial: the last material that could not draw the sky and was reported (one log line per
     // material).
     std::string warnedSkyMaterial;
@@ -1450,6 +1556,41 @@ struct Renderer::Impl {
     // The 3D world of the frame, gathered once by render() (capture_world: scoped to its subject) before any job and read by the
     // gather_meshes of every camera, render target and CameraView.
     RenderScene renderScene;
+    // Ends what points into the world and the assets after the jobs that read them: the meshes of the frame or of the
+    // capture, and the records the rays were given.
+    void reset_render_scene() {
+        renderScene.reset();
+        rayRecords = nullptr;
+    }
+    // factoria.json "render.gpuDriven" (renderer_gpu_scene.h).
+    bool gpuDriven = false;
+    bool gpuDrivenPool = false;  // set_gpu_driven turned the geometry pool on, so turning it off is its to do
+    render::GpuScene gpuScene;
+    std::optional<CameraInfo> gpuCaptureLens;  // the first main camera of the frame
+    // The visibility buffer of the mesh clusters (renderer_visbuf.h): the parts of a camera's picture that it draws.
+    struct VisDraw {
+        const MeshBatch* batch;
+        const SubMesh* part;
+        render::GpuDrawSlice slice;
+        bool doubleSided;
+    };
+    render::VisibilityBuffer visibility;
+    std::vector<VisDraw> visDraws;         // of the job being drawn
+    bool clusterVisibility = false;        // the clusters draw through the visibility buffer (set_cluster_visibility)
+    bool clusterVisibilityWarned = false;  // why it does not run here was said
+    // The depth prepass draws cluster lists with compacted indices (cluster_cull.glsl). Off: tests only, to compare.
+    bool clusterCompaction = true;
+    std::uint64_t clusterCompactedDraws = 0;  // the draws that bound them, since the renderer started (tests read it)
+    // Draws the ids of the camera's clusters and lists their tiles (outside the main pass), and takes the main pass on
+    // from that depth. Nothing, with visDraws empty, when the picture or no part of it can be drawn so.
+    void draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const mesh_fa_mesh_vs_params_t& vs);
+    // The materials of visDraws over their tiles, inside the main pass.
+    void resolve_visibility(DrawContext& ctx, const mesh_fa_mesh_vs_params_t& vs);
+    bool resolved(const MeshBatch& batch, const SubMesh& part) const {
+        for (const VisDraw& v : visDraws)
+            if (v.batch == &batch && v.part == &part) return true;
+        return false;
+    }
     LodFades lodFades;  // the levels of detail the cameras picked and the cross-fades running (renderer_lod.h)
     InstanceParamCache instanceParams;  // the packed per-instance material params of each entity (mesh_batch.h)
     struct JobPlan {
@@ -1480,6 +1621,9 @@ struct Renderer::Impl {
         // faces) and the "gi-distance" pass turns both into the distance picture `gi->distIndex` of the probe system. `gi->drawn` tells
         // whether it did (a face with no opaque mesh has no picture: every ray of it is maxDistance long).
         GiFacePlan* gi = nullptr;
+        // A capture that must not depend on the pages that happen to be resident (a probe's): virtual textures are read
+        // from their whole copy, and nothing is asked for.
+        bool coarseTextures = false;
     };
     void render(World& world, float dt);
     void setup_frame(Frame& fr, World& world, float dt);
@@ -1495,6 +1639,13 @@ struct Renderer::Impl {
     // probes_finish() runs after run_frame_graph(): it copies the faces into the scratch cubes, filters the completed captures into the
     // atlas, uploads the baked pages and writes the sky's entry.
     void probes_plan(World& world);
+    // The ProbeVolumes of this frame (renderer_probe_volumes.cpp), for cameras at `cameras` (in the world being drawn): what
+    // is resident, its uploads and the resolve into the probe atlas. True when they light the pixels. Outside any pass.
+    bool pv_frame(World& world, const std::vector<PvEye>& cameras, bool capture = false);
+    // Makes the probe atlas at least `height` tall (again when it is shorter, forgetting what was in it). False when the GPU
+    // refuses the image.
+    bool probe_atlas_ensure(int height, bool replace = false);
+    std::vector<float> volumeRegion_;  // scratch of upload_lights: a view's ProbeVolume headers and tables
     void probes_finish();
     // The boxes of this frame's probes that hold a capture (probe_select.h), built once per frame before the scene's meshes pick theirs
     // (gather_meshes); kept for fill_fs, which looks the picked probes' tiles up through them. Empty = every mesh reflects the sky.
@@ -1519,11 +1670,17 @@ struct Renderer::Impl {
     void gi_plan(World& world, bool atlasRemade);
     bool gi_plan_rays();
     void gi_finish();
+    // The captures of the ProbeVolumes in mode realtime (renderer_pv_capture.cpp), after the grids' in the same frame:
+    // pv_capture_plan() declares the face jobs, pv_capture_finish() filters them after the graph ran.
+    void pv_capture_plan(World& world);
+    void pv_capture_finish();
     void gi_release();
     // The Frame of capture face `face` of `rp` seen from `position`: a 90 degree camera into an image of `resolution` squared.
     void probe_face_frame(Frame& fr, World& world, const ReflectionProbe& rp, Vec3 position, int face, int resolution);
     void
     probes_release();  // the atlas, the scratch cubes and the programs (shutdown, and when the world has no probe left)
+    // What ReflectionProbes and RealtimeGI grids keep, when they are gone and the atlas stays for the ProbeVolumes.
+    void probes_release_captures();
     bool probe_sync_capture(World& world, Entity probe, Renderer::ProbePage& out, std::string* error);
     bool probe_read_atlas(int x, int y, int w, int h, std::vector<float>& out, std::string* error);
     // The drawing of Renderer::capture_world and capture_camera: `frames` frames (the passes that keep a history see
@@ -1565,11 +1722,19 @@ struct Renderer::Impl {
         testGpuFrames;  // GPU frame times a test injected; poll_gpu_frames hands them out as the timer's
     void
     poll_gpu_frames();  // reads the timer's answers into gpuFrames and, while the dynamic resolution asks, gpuFrameMs
-    bool passHooksSet = false;      // begin_frame_graph() gave the graph its pass hooks
+    bool passHooksSet = false;  // begin_frame_graph() gave the graph its pass hooks
+    // The capture jobs of this frame's graph ("probe:3", "gi:12", "pv:0") that found no uniform memory left
+    // (gpu::Device::capture_uniforms_ran_out): nothing of them is used, and they are captured in a later frame.
+    std::set<std::string> deferredCaptures;
+    int capturesStarved = 0;  // frames in a row in which every capture waited
+    bool uniformsWarned = false;
+    bool capture_deferred(const char* kind, int index) const {
+        return !deferredCaptures.empty() && deferredCaptures.count(kind + std::to_string(index)) > 0;
+    }
     bool graphFromCapture = false;  // the graph holds the last capture_world's frame, not the last render()'s
     std::unordered_map<std::uint64_t, JobImage> jobImages;
     // The targets the jobs of the frame share, one resource each (imported when the first job that uses it is declared).
-    ResourceId sharedGame, sharedLight, sharedShadow, sharedEnv, sharedSkyLut, sharedCookie;
+    ResourceId sharedGame, sharedLight, sharedShadow, sharedShadowPages, sharedEnv, sharedSkyLut, sharedCookie;
     // The physical sky (SceneSettings.skyModel): its tables are drawn by the first job of a frame that shows the sky
     // ("sky-view" pass); the later jobs read them.
     std::uint64_t skyLutFrame = ~std::uint64_t(0);
@@ -1599,6 +1764,8 @@ struct Renderer::Impl {
     struct Px;
     struct PartDraw;
     struct MaterialInputs;
+    bool vt_maps(const PartDraw& d, std::array<const render::VtView*, render::kVtMaps>& out);
+    void vt_bind(const DrawContext& ctx, PartDraw& d);
     void gather_meshes(DrawContext& ctx);
     // MeshRenderer.materials: an item whose parts take different materials becomes one item per material, each over its
     // parts of the mesh (Assets::mesh_subset).
@@ -1606,6 +1773,12 @@ struct Renderer::Impl {
     std::vector<std::pair<const std::string*, std::vector<int>>> materialGroups;  // split_by_material's scratch
     void collect_lights(DrawContext& ctx);
     void shadow_bounds(DrawContext& ctx);
+    // Shadows of what is not solid, without rays (M127.2). tint_mark, before the casters are batched: the parts of the translucent casters of a job that can
+    // write the image (they go last in their shadow runs). tint_plan, once the prepass is planned: the views, the lights and the draws.
+    bool tint_wanted(const DrawContext& ctx) const;  // whether this job may write the image at all
+    void tint_mark(DrawContext& ctx);
+    void tint_plan(DrawContext& ctx);
+    void tint_pages(DrawContext& ctx);  // called by tint_plan
     void cull_and_batch(DrawContext& ctx);
     void plan_transmission(DrawContext& ctx);
     void plan_water3d(DrawContext& ctx, bool draws);
@@ -1620,6 +1793,10 @@ struct Renderer::Impl {
     // fuScene.
     void plan_env(DrawContext& ctx);
     PartDraw part_draw(DrawContext& ctx, const MeshItem& mi, const SubMesh& part);
+    // The level of the wind of a part drawn whole (wind_level, renderer_draw.cpp), for every pass. An alphaMode "clip" part that sways is
+    // drawn with the wind programs of the clip material, which go into `d.mat`; where they did not build, nothing sways. `sways` is its
+    // batch's (MeshBatch::sways): false = the clip part gets 0 and its programs without wind.
+    int part_wind(PartDraw& d, const MeshItem& mi, const SubMesh& part, bool sways, bool skinned, bool morphed);
     // Reports once per material and mesh that `part` lacks the channel `what` ("uv1" / "color1") the material declares.
     void note_missing_channel(const MeshItem& mi, const SubMesh& part, const char* what);
     // `mbu`: resolve_mesh_buffers of `mi`, asked once per mesh by the draw loop (the per-pixel GI asks which parts the prepass drew).
@@ -1652,7 +1829,7 @@ struct Renderer::Impl {
     // `velocity`: the second attachment of the pass (VelocityRef's image), null for a pass that does not write the motion vectors.
     // `water` (M109-W2e): draws the Water surfaces of the blended meshes instead (the image the ray traced mirror of the water starts from).
     void prepass_pass(DrawContext& ctx, const Target& t, bool backFaces = false, const Target* velocity = nullptr,
-                      bool water = false);
+                      bool water = false, bool late = false);
     // M73.5: the meshes that scatter again with the sss program of the mesh shader, into `a` (diffuse light + depth) and `b` (radius + strength);
     // `pre` is the prepass the shader's visibility test reads.
     void sss_draw_pass(DrawContext& ctx, const Target& a, const Target& b, const Target& pre);
@@ -1664,7 +1841,22 @@ struct Renderer::Impl {
     void draw_group(DrawContext& ctx, const std::vector<QuadBatch>& batches, const Mat4& vp, bool depthTest,
                     const Px& base, int flatMode = 0, const TargetFormat* format = nullptr,
                     const FogFxPlan* fog = nullptr, int passW = 0, int passH = 0);
-    void main_pass(DrawContext& ctx, const PassContext& pc);
+    // phase 0: the whole pass. With screen-space global illumination it runs twice: 1 draws the sky and the opaque meshes (what the
+    // effect reads) and ends; 2 goes on from what that stored.
+    void main_pass(DrawContext& ctx, const PassContext& pc, int phase);
+    void fill_ssgi_ambient(DrawContext& ctx);  // ctx.ssgiAmbient, once the sky's bake is known
+    // SceneSettings.globalIllumination (gi_choice.h): what this machine draws of it, and the post stack of a camera made
+    // to agree with it ("screen" switches the screen-space GI on; "probes" and "gather" off).
+    render::GiChoice gi_choice(const World& world);
+    // Whether a camera of this world is drawn with the software rays (soft_plan traces for it, and the records of the GPU
+    // scene are made for them): the march, or the gather where this machine draws it.
+    bool soft_traces(const World& world);
+    void apply_gi_setting(const World& world, CameraInfo& ci);
+    // The software rays (soft_rays.h): what a camera asks of the prepass, the passes it declares, and their end of the frame.
+    void soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws);
+    void soft_declare(DrawContext& ctx, FrameGraph& frameGraph, std::vector<ResourceId>& reads, ResourceId envRes);
+    void soft_end_frame();
+    SsgiFrame ssgi_frame(const DrawContext& ctx, const JobPlan& plan, ResourceId game);
     void hud_pass(DrawContext& ctx, const Target& into, const char* label);
     // Declares the job's passes in `graph` (plan_job).
     void build_graph(DrawContext& ctx);

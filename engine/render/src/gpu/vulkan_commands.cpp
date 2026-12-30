@@ -1086,6 +1086,7 @@ void VulkanCommandList::set_bindings(const Bindings& b) {
         const VkDeviceSize offset = vbs[i].offset;
         f.vkCmdBindVertexBuffers(c, std::uint32_t(i), 1, &vb, &offset);
     }
+    indexOffset_ = ib.t ? ib.offset : 0;
     if (ib.t)
         f.vkCmdBindIndexBuffer(c, ib.t->buffer, ib.offset,
                                st.indexType == IndexType::Uint16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
@@ -1112,6 +1113,10 @@ void VulkanCommandList::set_uniforms(int slot, Range data) {
     if (!error.empty()) {
         drawsFailed_ = true;
         fail("set_uniforms", error);
+        return;
+    }
+    if (!device_.take_uniforms(size, !pipeline_->compute)) {
+        drawsFailed_ = true;  // the frame's uniform memory is used up (counted by the device)
         return;
     }
     // The block's room in the upload ring, at the dynamic offset alignment (16 to 256 bytes).
@@ -1359,6 +1364,53 @@ void VulkanCommandList::dispatch(int x, int y, int z) {
     if (x == 0 || y == 0 || z == 0) return;  // nothing to run
     if (!ready_to_run("dispatch", true)) return;
     device_.fn_.vkCmdDispatch(cmd_, std::uint32_t(x), std::uint32_t(y), std::uint32_t(z));
+    empty_ = false;
+}
+
+void VulkanCommandList::draw_indexed_indirect(Buffer args, std::size_t offset, int drawCount, int stride) {
+    const char* what = "draw_indexed_indirect";
+    FA_VK_REQUIRE_OPEN(what);
+    std::shared_ptr<TrackedResource> tracked;
+    std::string problem;
+    {
+        std::lock_guard<std::mutex> lock(device_.resMutex_);
+        const VulkanDevice::BufferRecord* b = device_.buffers_.get(args.id);
+        if (!b || !b->tracked || !b->usage.indirect) {
+            problem = "buffer " + std::to_string(args.id) + " is not a live buffer made with BufferUsage::indirect";
+        } else {
+            if (const char* range = draw_indirect_problem(b->size, offset, drawCount, stride)) problem = range;
+            tracked = b->tracked;
+        }
+    }
+    if (!problem.empty()) {
+        fail(what, problem);
+        return;
+    }
+    if (pipeline_ && pipeline_->indexType == IndexType::None) {
+        fail(what, "the pipeline has no index type (hint: PipelineDesc::indexType, and an index buffer bound)");
+        return;
+    }
+    if (!ready_to_run(what, false)) return;
+    if (indexOffset_ != 0) {
+        fail(what, "Bindings::indexBufferOffset must be 0 (hint: say where the indices start in firstIndex)");
+        return;
+    }
+    if (drawCount == 0) return;
+    // The GPU reads the arguments in their own stage: the barrier for it is recorded before the render pass begins,
+    // with what the pass's draws need (a buffer a kernel wrote in an earlier pass is waited for there).
+    const SubState read{VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                        VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT};
+    std::string error;
+    if (!need(tracked, 0, 1, 0, 1, read, error)) {
+        fail(what, error);
+        return;
+    }
+    const VkFunctions& f = device_.fn_;
+    for (std::uint32_t first = 0; first < std::uint32_t(drawCount); first += device_.indirectPerCall_) {
+        const std::uint32_t n = std::min(std::uint32_t(drawCount) - first, device_.indirectPerCall_);
+        f.vkCmdDrawIndexedIndirect(rec_, tracked->buffer, VkDeviceSize(offset) + VkDeviceSize(first) * stride, n,
+                                   std::uint32_t(stride));
+    }
     empty_ = false;
 }
 

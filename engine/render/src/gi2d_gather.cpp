@@ -361,7 +361,7 @@ void gi2d_gather(World& world, Frame& fr, const Gi2dGeometry& g, Gi2dGather& out
         const Color tinted = s.color * inherited_tint(world, fr, e);
         if (tinted.a <= 0.0f) return;
         const bool mapped = !s.emissiveMap.empty();
-        TextureAsset* tex = assets.texture(mapped ? s.emissiveMap : s.texture);
+        TextureAsset* tex = assets.streamed_texture(mapped ? s.emissiveMap : s.texture);
         if (!tex || !tex->gpu_view().id) return;
         const Color em = to_scene(s.emissive, linear);
         const float k = s.emissiveIntensity;
@@ -568,7 +568,7 @@ void gi2d_gather(World& world, Frame& fr, const Gi2dGeometry& g, Gi2dGather& out
                 ++out.skippedCasters;
                 return;
             }
-            TextureAsset* tex = assets.texture(sprite->texture);
+            TextureAsset* tex = assets.streamed_texture(sprite->texture);
             if (!tex || !tex->gpu_view().id) return;
             GiBatch key;
             key.mode = 5;

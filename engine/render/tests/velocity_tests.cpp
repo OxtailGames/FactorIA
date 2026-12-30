@@ -391,6 +391,49 @@ TEST_CASE("velocity: a plant with the wind channel holds the motion of its sway 
     CHECK(rootMax < 0.25f * topMax);
 }
 
+TEST_CASE("velocity: the leaf cards of alphaMode clip hold the motion of their sway, as an opaque crown does") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    write_wind_tree_gltf("assets/wind_tree_solid.gltf", Crown::Solid);
+    write_wind_tree_gltf("assets/wind_tree_opaque.gltf", Crown::Opaque);
+    Own o(g);
+    REQUIRE_MESSAGE(o.ok, o.error);
+    const auto motion = [&](const char* mesh) {
+        World w;
+        const Entity cam = add_camera(w, {0, 2, 0});
+        Entity tree = make(w, "tree", {0, 0, -8});
+        auto& m = w.add<MeshRenderer>(tree);
+        m.mesh = mesh;
+        m.color = Color::white();
+        m.unlit = true;
+        m.windStrength = 1.0f;
+        m.windFrequency = 1.0f;
+        for (int i = 0; i < 3; ++i) {
+            w.advance_clock(0.2);
+            o.frame(w);
+        }
+        (void)matrix_of(o, cam);
+        return read_vel(o);
+    };
+    const Vel opaque = motion("assets/wind_tree_opaque.gltf");
+    const Vel clip = motion("assets/wind_tree_solid.gltf");
+    float topMax = 0.0f;
+    int compared = 0, off = 0;
+    for (int y = 54; y < 128; ++y)
+        for (int x = 140; x < 180; ++x) {
+            if (opaque.none(x, y) || clip.none(x, y)) continue;
+            ++compared;
+            if (std::fabs(opaque.at(x, y).x - clip.at(x, y).x) > 5.0e-4f ||
+                std::fabs(opaque.at(x, y).y - clip.at(x, y).y) > 5.0e-4f)
+                ++off;
+            if (y < 62) topMax = std::max(topMax, std::fabs(clip.at(x, y).x));
+        }
+    INFO("compared " << compared << " off " << off << " top " << topMax);
+    CHECK(compared > 200);
+    CHECK(off <= compared / 100);
+    CHECK(topMax > 0.004f);  // more than a pixel (1 / 320)
+}
+
 TEST_CASE("velocity: the instances of one batch each keep their own previous model") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

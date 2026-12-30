@@ -1871,6 +1871,10 @@ UnflushedWrites::~UnflushedWrites() { --unflushedWrites; }
 bool UnflushedWrites::active() { return unflushedWrites > 0; }
 
 Result<void> write_bytes(std::string_view path, const void* data, std::size_t size) {
+    return write_pieces(path, [data, size](const Append& append) { return append(data, size); });
+}
+
+Result<void> write_pieces(std::string_view path, const std::function<Result<void>(const Append&)>& fill) {
     auto n = normalize_checked(path);
     if (!n) return n.error();
     stdfs::path full = resolve(path);
@@ -1897,6 +1901,7 @@ Result<void> write_bytes(std::string_view path, const void* data, std::size_t si
     stdfs::path tmp = full;
     tmp += ".fa-tmp" + std::to_string(pid) + "_" + std::to_string(counter++);
     const stdfs::path osFull = os_path(full), osTmp = os_path(tmp);
+    std::vector<std::uint8_t> copy;
     {
         std::ofstream out(osTmp, std::ios::binary | std::ios::trunc);
         if (!out) {
@@ -1904,10 +1909,19 @@ Result<void> write_bytes(std::string_view path, const void* data, std::size_t si
                 "Cannot open '" + to_generic(tmp) + "' for writing",
                 "Check permissions; on mobile the project folder is read-only (write to fs::user_dir()).");
         }
-        if (size) out.write(static_cast<const char*>(data), std::streamsize(size));
+        const Result<void> filled = fill([&](const void* data, std::size_t size) -> Result<void> {
+            if (size) out.write(static_cast<const char*>(data), std::streamsize(size));
+            if (!out) return make_error("Failed while writing '" + to_generic(full) + "'", "Is the disk full?");
+            if (!held.empty()) {  // an overlay keeps what was written
+                const auto* bytes = static_cast<const std::uint8_t*>(data);
+                copy.insert(copy.end(), bytes, bytes + size);
+            }
+            return {};
+        });
         out.close();
-        if (!out) {
+        if (!filled || !out) {
             stdfs::remove(osTmp, ec);
+            if (!filled) return filled;
             return make_error("Failed while writing '" + to_generic(full) + "'", "Is the disk full?");
         }
     }
@@ -1930,7 +1944,8 @@ Result<void> write_bytes(std::string_view path, const void* data, std::size_t si
     }
     if (flush) flush_folder(osFull.has_parent_path() ? osFull.parent_path() : stdfs::path("."));
     if (!held.empty())
-        if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire)) o->wrote(held, data, size);
+        if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire))
+            o->wrote(held, copy.data(), copy.size());
     return {};
 }
 

@@ -1,14 +1,17 @@
 #include "renderer_foliage.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <numeric>
 
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/ktx2_file.h"
 #include "fa/core/log.h"
 #include "fa/scene/components.h"
 #include "fa/scene/components_world.h"
@@ -17,6 +20,7 @@
 #include "fa/scene/world.h"
 #include "occlusion.h"
 #include "render_scene.h"
+#include "renderer_gpu_scene.h"
 
 namespace fa::render {
 
@@ -149,7 +153,7 @@ void FoliageRenderer::adopt(Entry& en, const std::string& entityId) {
     en.keptDensity = -1.0f;
     if (load->data) {
         en.data = std::move(load->data);
-        ++en.dataGen;
+        en.dataGen = ++dataSerial_;
         en.failed = false;
         en.warned.clear();
         return;
@@ -178,25 +182,27 @@ void FoliageRenderer::update_mask(Entry& en, const std::string& entityId, const 
             en.maskPixels.clear();
             en.maskW = en.maskH = 0;
             en.maskWarned.clear();
-            ++en.maskGen;
+            en.maskGen = ++dataSerial_;
         }
         return;
     }
     bool read = en.maskFile != path;
-    if (!read && serial >= en.maskChecked + kStatEvery) {
+    if (!read && serial < en.maskChecked + kStatEvery) return;
+    const std::string file = picture_file(path);
+    if (!read) {
         en.maskChecked = serial;
-        read = fs::modified_time(path) != en.maskTime || fs::file_size(path) != en.maskSize;
+        read = fs::modified_time(file) != en.maskTime || fs::file_size(file) != en.maskSize;
     }
     if (!read) return;
     en.maskFile = path;
     en.maskChecked = serial;
-    en.maskTime = fs::modified_time(path);
-    en.maskSize = fs::file_size(path);
+    en.maskTime = fs::modified_time(file);
+    en.maskSize = fs::file_size(file);
     en.maskPixels.clear();
     en.maskW = en.maskH = 0;
-    ++en.maskGen;
+    en.maskGen = ++dataSerial_;
     std::string error;
-    auto bytes = fs::read_bytes(path);
+    auto bytes = fs::read_bytes(file);
     if (!bytes.ok()) {
         error = bytes.error().message;
     } else if (auto size = image_size(bytes->data(), bytes->size()); !size.ok()) {
@@ -283,6 +289,155 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
     std::vector<Job> fields;
     // The actors of each push tag ("" = the CharacterController3D ones), found once per call: the 8 nearest to the camera push (kMaxPushers).
     std::map<std::string, std::vector<Vec3>> pushers;
+    int pushGroups = 0;  // of GpuPlantView::push taken
+    static_assert(kPushActors == kMaxPushers);
+    // Moves the matrix of an instance standing at `at` with the relief of the terrain under it (docs/BIG_WORLDS_RELIEF.md).
+    // Returns the lift and, in `end`, the distance from the camera where that terrain's relief has ended (0: none under it).
+    const auto stand = [&](Mat4& m, Vec3 at, bool faded, float* end = nullptr) {
+        if (!view.reliefGrounds) return Vec3{};
+        for (const TerrainReliefGround& ground : *view.reliefGrounds) {
+            const Vec3 lift = terrain_relief_lift(ground, at, faded);
+            if (lift.x == 0.0f && lift.y == 0.0f && lift.z == 0.0f) continue;
+            m.at(3, 0) += lift.x;
+            m.at(3, 1) += lift.y;
+            m.at(3, 2) += lift.z;
+            // (the ground measures the distance in its own space: a terrain is scaled the same along x and z)
+            if (end)
+                *end = ground.view.distance * length(Vec3{ground.model.m[0], ground.model.m[1], ground.model.m[2]});
+            return lift;
+        }
+        return Vec3{};
+    };
+    // A field as records of the GPU scene (M129.4c1b, docs/design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md): true when the scene draws it for this
+    // camera, so that no item is made. Its instances are walked only when something the records are made from changed.
+    const auto records_field = [&](const Job& job, const Entry& en, const Foliage& f, Entity e, bool windOn,
+                                   float distScale) {
+        GpuPlantView& pv = *view.plants;
+        const FoliageChunks& data = *job.data;
+        if (data.items.size() > kMaxPlants) return false;
+        if (job.impostorDistance > 0.0f)
+            for (const std::string& card : en.impostorNames)
+                if (!card.empty()) return false;      // impostor cards are items
+        std::uint64_t key = 14695981039346656037ull;  // FNV-1a
+        const auto mix = [&](const void* bytes, std::size_t n) {
+            for (std::size_t i = 0; i < n; ++i)
+                key = (key ^ static_cast<const std::uint8_t*>(bytes)[i]) * 1099511628211ull;
+        };
+        const auto mix_value = [&](const auto& value) { mix(&value, sizeof(value)); };
+        thread_local std::vector<GpuPlantMesh> meshes;          // both kept: a still field allocates nothing
+        thread_local std::vector<std::pair<Vec3, Vec3>> boxes;  // of the chunks' origins, in the world
+        meshes.resize(job.meshCount);
+        for (std::size_t i = 0; i < job.meshCount; ++i) {
+            GpuPlantMesh& m = meshes[i];
+            m.lod = nullptr;
+            m.name = en.names[i];
+            m.lodName = en.lodNames[i];
+            m.mesh = assets.mesh(m.name);
+            if (!m.lodName.empty()) m.lod = assets.mesh(m.lodName);
+            m.mr = &en.mrs[i * 2];
+            for (const MeshAsset* mesh : {m.mesh, m.lod}) {
+                if (mesh && !mesh->hasWind && (job.wind > 0.0f || job.sceneWind > 0.0f))
+                    return false;  // its wind is a shear of each matrix, made here
+                mix_value(mesh);
+                mix_value(mesh ? mesh->geometryVersion : 0);
+            }
+            mix(m.name.data(), m.name.size() + 1);
+            mix(m.lodName.data(), m.lodName.size() + 1);
+        }
+        std::uint32_t push = 0;
+        if (job.pushRadius > 0.0f) {
+            std::array<float, kPushActors * 4> group{};
+            for (std::size_t k = 0; k < std::min<std::size_t>(job.actors.size(), kPushActors); ++k) {
+                group[k * 4] = job.actors[k].x;
+                group[k * 4 + 1] = job.actors[k].z;
+                group[k * 4 + 2] = job.pushRadius;
+                group[k * 4 + 3] = job.pushStrength;
+            }
+            int g = 0;
+            while (g < pushGroups && std::memcmp(pv.push + g * kPushActors, group.data(), sizeof(group)) != 0) ++g;
+            if (g == int(kPushGroups)) return false;
+            if (g == pushGroups) {
+                std::memcpy(pv.push + g * kPushActors, group.data(), sizeof(group));
+                ++pushGroups;
+            }
+            push = std::uint32_t(g + 1);
+        }
+        mix_value(en.dataGen);
+        mix_value(windOn ? en.maskGen : std::uint64_t(0));
+        mix_value(windOn);
+        mix_value(assets.reload_generation());
+        mix(job.model.m, sizeof(job.model.m));
+        if (view.reliefGrounds)
+            for (const TerrainReliefGround& ground : *view.reliefGrounds) mix_value(ground.key);
+        for (const float value :
+             {f.windStrength, f.windFrequency, f.sceneWind, f.branchWind, f.leafWind, f.windStiffness})
+            mix_value(value);
+        mix_value(f.castShadows);
+        mix_value(f.cutoutShadow);
+
+        boxes.clear();
+        for (const FoliageChunk& ch : data.chunks) {
+            Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+            for (int corner = 0; corner < 8; ++corner) {
+                const Vec3 at = job.model.transform_point(
+                    {corner & 1 ? ch.hi.x : ch.lo.x, corner & 2 ? ch.hi.y : ch.lo.y, corner & 4 ? ch.hi.z : ch.lo.z});
+                lo = min(lo, at);
+                hi = max(hi, at);
+            }
+            boxes.push_back({lo, hi});
+        }
+        const auto make = [&](GpuPlantField& from) {
+            from.meshes = meshes;
+            from.casts = f.castShadows;
+            from.chunks = boxes;
+            from.plants.reserve(data.items.size());
+            for (std::size_t k = 0; k < data.items.size(); ++k) {
+                const FoliagePacked& p = data.items[k];
+                if (p.mesh >= job.meshCount) continue;
+                GpuPlant& plant = from.plants.emplace_back();
+                plant.model = job.model * foliage_local_matrix(p);
+                // The records do not follow the camera: the instance stands on the whole relief, and the kernel fades it.
+                plant.lift = stand(plant.model, job.model.transform_point(p.position), false, &plant.liftEnd);
+                plant.mesh = p.mesh;
+                plant.rank = p.rank;
+                if (job.calm) plant.calm = float(job.calm[k]) * (1.0f / 255.0f);
+            }
+            float local = 0.0f, largest = 0.0f, stretch = 0.0f;
+            for (const GpuPlantMesh& m : meshes)
+                for (const MeshAsset* mesh : {m.mesh, m.lod})
+                    if (mesh) local = std::max({local, length(mesh->bmin), length(mesh->bmax)});
+            for (const FoliageChunk& ch : data.chunks) largest = std::max(largest, ch.maxScale);
+            for (int col = 0; col < 3; ++col)
+                stretch =
+                    std::max(stretch, length(Vec3{job.model.at(col, 0), job.model.at(col, 1), job.model.at(col, 2)}));
+            from.radius = local * largest * stretch;
+        };
+        const GpuPlantParams params{std::isfinite(f.density) ? std::clamp(f.density, 0.0f, 1.0f) : 0.0f, f.lodDistance,
+                                    f.fadeStart, f.fadeEnd, push};
+        const int id = view.records->plant_field(e, key, params, view.serial, std::cref(make));
+        if (id < 0) return false;
+        pv.mask[id / 32] |= 1u << (id % 32);
+        pv.distanceScale = distScale;
+        pv.density = std::clamp(view.density, 0.0f, 1.0f);
+        // The fade steps the chunks can be in, by their nearest and farthest points (a margin for the GPU's rounding).
+        std::uint32_t steps = 0;
+        for (std::size_t ci = 0; ci < data.chunks.size(); ++ci) {
+            counts.records += int(en.kept[ci]);
+            const float nearest = distance_to_box(view.camera, boxes[ci].first, boxes[ci].second) - 0.05f;
+            const Vec3 a = view.camera - boxes[ci].first, b = view.camera - boxes[ci].second;
+            const float farthest =
+                length(Vec3{std::max(std::fabs(a.x), std::fabs(b.x)), std::max(std::fabs(a.y), std::fabs(b.y)),
+                            std::max(std::fabs(a.z), std::fabs(b.z))}) +
+                0.05f;
+            const int from = foliage_fade_step(nearest, job.fadeStart, job.fadeEnd);
+            if (from < 0) continue;
+            const int to =
+                farthest < job.fadeEnd ? foliage_fade_step(farthest, job.fadeStart, job.fadeEnd) : kFoliageFadeSteps;
+            for (int step = std::max(from, 1); step <= to; ++step) steps |= 1u << (step - 1);
+        }
+        pv.steps[std::size_t(id)] = std::uint8_t(steps);
+        return true;
+    };
     const auto actors_of = [&](const std::string& tag) -> const std::vector<Vec3>& {
         auto [it, fresh] = pushers.try_emplace(tag);
         if (!fresh) return it->second;
@@ -375,6 +530,7 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         }
         for (MeshRenderer& mr : en.mrs) {
             mr.castShadows = f.castShadows;
+            mr.cutoutShadow = f.cutoutShadow;
             // What the GPU wind of a mesh with the wind channel reads (write_instance_rows packs it into each instance); the shear of the
             // others is made here. The values go through as the Foliage has them: the packing clamps them.
             mr.windStrength = f.windStrength;
@@ -495,6 +651,9 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         const Vec3 camLocal = inverse.transform_point(view.camera);
         const Mat4 viewModel = view.viewProj * model;
         const float windLocal = std::max(job.wind + job.sceneReach, job.gpuReach) / sc;
+
+        if (view.records && view.plants && records_field(job, en, f, e, windOn, distScale))
+            return;  // the GPU scene draws it: no item is made
 
         // The chunks that can show something.
         for (std::size_t ci = 0; ci < data.chunks.size(); ++ci) {
@@ -634,7 +793,8 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                     }
                 }
             }
-            const Mat4 local = job.model * foliage_local_matrix(p);
+            Mat4 local = job.model * foliage_local_matrix(p);
+            stand(local, wp, true);
             // An instance in the cross-fade band makes two items (the mesh and its card) but is one instance: it counts as culled once.
             bool culledCounted = false;
             const auto count_culled = [&] {

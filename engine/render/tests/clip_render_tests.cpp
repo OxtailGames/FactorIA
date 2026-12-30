@@ -286,6 +286,150 @@ TEST_CASE("alpha clip: the shadow of a clip quad has the holes of the quad") {
     CHECK(box_mean(holes, 160 + 16, row) < litValue * 0.6);   // the kept half does
 }
 
+namespace {
+
+// A card of constant alpha lying flat 3 m above a white floor, seen from straight above; a light at 45 degrees throws
+// its shadow on the floor beside it.
+struct LeafShadow {
+    float alpha = 1.0f;  // 0 = no card
+    CutoutShadow mode = CutoutShadow::Soft;
+    ShadowMethod method = ShadowMethod::Cascades;
+    float cameraX = 0.0f;
+    ShadowFilter filter = ShadowFilter::Pcf;
+    bool hardTwin = false;  // a second card of the same mesh 4 m to the right, its shadow cut hard
+};
+
+void build_leaf(World& w, const LeafShadow& s) {
+    camera_at(w, {s.cameraX, 10, 0}, {-90, 0, 0});
+    w.settings().ambientLight = Color{0.1f, 0.1f, 0.1f, 1};
+    w.settings().shadowMethod = s.method;
+    w.settings().shadowCascades = 1;
+    Entity floor = make(w, "floor", {0, 0, 0});
+    w.get<Transform>(floor)->scale = {20, 1, 20};
+    auto& fm = w.add<MeshRenderer>(floor);
+    fm.mesh = "plane";
+    fm.color = Color{1, 1, 1, 1};
+    Entity sun = make(w, "sun", {0, 20, 0});
+    w.get<Transform>(sun)->rotation = {-45, 0, 0};
+    auto& l = w.add<Light>(sun);
+    l.type = LightType::Directional;
+    l.intensity = 1.0f;
+    l.shadowFilter = s.filter;
+    l.castShadows = true;
+    if (s.alpha <= 0.0f) return;
+    MeshMaterial m = clip_material();
+    m.color.a = s.alpha;
+    const Entity card = show_mesh(w, quad_with_alpha(1.5f, 1, 1, m), true, {0, 3, 0});
+    w.get<Transform>(card)->rotation = {-90, 0, 0};
+    w.get<MeshRenderer>(card)->cutoutShadow = s.mode;
+    if (!s.hardTwin) return;
+    const Entity twin = make(w, "twin", {4, 3, 0});
+    w.get<Transform>(twin)->rotation = {-90, 0, 0};
+    MeshRenderer copy = *w.get<MeshRenderer>(card);
+    copy.cutoutShadow = CutoutShadow::Hard;
+    w.add<MeshRenderer>(twin) = copy;
+}
+
+// The mean red of a 20 x 20 box of floor at (x, row).
+double floor_mean(const Image& img, int x, int row) {
+    double sum = 0;
+    for (int y = row - 10; y < row + 10; ++y)
+        for (int i = x - 10; i < x + 10; ++i) sum += img.pixel(i, y).r;
+    return sum / 400.0;
+}
+
+}  // namespace
+
+TEST_CASE("alpha clip: cutoutShadow soft follows the alpha and holds still under a moving camera") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const auto picture = [&](const LeafShadow& s) {
+        World w;
+        build_leaf(w, s);
+        Image img;
+        for (int i = 0; i < 2; ++i) {
+            g.renderer.update(w);
+            img = g.draw(w);
+        }
+        for (int round = 0; round < 4 && g.renderer.complete_shadow_pages() > 0; ++round) g.draw(w);
+        if (s.method == ShadowMethod::Virtual) img = g.draw(w);
+        return img;
+    };
+    for (const ShadowMethod method : {ShadowMethod::Cascades, ShadowMethod::Virtual}) {
+        INFO("shadow method " << int(method));
+        LeafShadow s;
+        s.method = method;
+        s.alpha = 0.0f;
+        const Image lit = picture(s);
+        s.alpha = 1.0f;
+        const Image solid = picture(s);
+        // The row the shadow falls on: 3 m from the card, on one side of it or the other.
+        const int up = 90 - 47, down = 90 + 47;
+        const int row = floor_mean(solid, 160, up) < floor_mean(solid, 160, down) ? up : down;
+        const double bright = floor_mean(lit, 160, row);
+        const double dark = floor_mean(solid, 160, row);
+        REQUIRE(bright - dark > 0.2);
+        const auto shaded = [&](const Image& img) { return (bright - floor_mean(img, 160, row)) / (bright - dark); };
+        s.mode = CutoutShadow::Hard;
+        s.alpha = 0.45f;
+        CHECK(shaded(picture(s)) < 0.05);
+        s.alpha = 0.55f;
+        CHECK(shaded(picture(s)) > 0.95);
+        s.mode = CutoutShadow::Soft;
+        for (const float alpha : {0.25f, 0.5f, 0.75f}) {
+            s.alpha = alpha;
+            const double part = shaded(picture(s));
+            INFO("alpha " << alpha << " shades " << part);
+            CHECK(part > alpha - 0.2);
+            CHECK(part < alpha + 0.2);
+        }
+        // Two cards that differ only in this are not drawn as one batch.
+        s.alpha = 0.55f;
+        s.hardTwin = true;
+        const Image both = picture(s);
+        const int twinX = 160 + int(std::lround(4.0f / (2.0f * 10.0f * std::tan(radians(30.0f)) / 180.0f)));
+        CHECK(shaded(both) < 0.75);
+        CHECK((bright - floor_mean(both, twinX, row)) / (bright - dark) > 0.9);
+        s.hardTwin = false;
+        // Seen with a hard filter (each pixel reads the map once), a camera moved by whole pixels of the floor sees the
+        // same pattern, shifted: it is fixed to the card, not to the screen. (A soft filter turns its taps by pixel.)
+        const float pixel = 2.0f * 10.0f * std::tan(radians(30.0f)) / 180.0f;
+        s.alpha = 0.5f;
+        s.filter = ShadowFilter::Hard;
+        const Image first = picture(s);
+        s.cameraX = 7.0f * pixel;
+        const Image moved = picture(s);
+        double difference = 0;
+        for (int y = row - 10; y < row + 10; ++y)
+            for (int x = 150; x < 170; ++x) difference += std::abs(first.pixel(x, y).r - moved.pixel(x - 7, y).r);
+        CHECK(difference / 400.0 < 0.01);
+        // With the soft filter, the camera moved by fractions of a pixel sees the same shade.
+        s.filter = ShadowFilter::Pcf;
+        s.cameraX = 0;
+        const double still = floor_mean(picture(s), 160, row);
+        for (const float step : {0.3f, 1.6f, 2.45f, 7.0f}) {
+            s.cameraX = step * pixel;
+            CHECK(std::abs(floor_mean(picture(s), 160 - int(std::lround(step)), row) - still) < 0.03);
+        }
+        // "auto" follows alpha to coverage: hard on this renderer of one sample.
+        s.cameraX = 0;
+        s.alpha = 0.55f;
+        s.mode = CutoutShadow::Auto;
+        CHECK(shaded(picture(s)) > 0.95);
+    }
+    OwnRenderer msaa(g, 4);
+    REQUIRE_MESSAGE(msaa.ok, msaa.error);
+    World w;
+    LeafShadow s;
+    s.alpha = 0.55f;
+    s.mode = CutoutShadow::Hard;
+    build_leaf(w, s);
+    const Image hard = msaa.draw(w);
+    w.get<MeshRenderer>(w.find("shape"))->cutoutShadow = CutoutShadow::Auto;
+    const Image smoothed = msaa.draw(w);
+    CHECK(mean_diff(hard, smoothed) > 0.002);
+}
+
 TEST_CASE("alpha clip: with MSAA the edge is alpha to coverage, without it a dither") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

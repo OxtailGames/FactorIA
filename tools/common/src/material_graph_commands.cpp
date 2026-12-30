@@ -178,6 +178,46 @@ Json example_sprite_material() {
     })");
 }
 
+// A light function (what the nodes call with kind "light"): clouds passing under a light.
+Json example_light_material() {
+    return Json::parse(R"({
+      "format": "factoria.material/1",
+      "kind": "light",
+      "doc": "Passing clouds: a moving noise dims the light. Set it as Light.function.",
+      "shader": "shaders/passing-clouds.light.glsl",
+      "params": {
+        "cover": { "type": "float", "default": 0.7, "min": 0.0, "max": 1.0, "doc": "How dark the clouds are." }
+      },
+      "graph": {
+        "nodes": [
+          { "id": "uv", "type": "uv", "pos": [0, 0], "inputs": { "tiling": [0.25, 0.25] } },
+          { "id": "clock", "type": "time", "pos": [0, 140], "inputs": { "speed": 0.1 } },
+          { "id": "drift", "type": "math.add", "pos": [200, 60] },
+          { "id": "noise", "type": "noise.fbm", "pos": [400, 60], "inputs": { "scale": 4.0 } },
+          { "id": "clouds", "type": "math.smoothstep", "pos": [600, 60], "inputs": { "edge0": 0.35, "edge1": 0.65 } },
+          { "id": "amount", "type": "param", "pos": [600, 200], "param": "cover" },
+          { "id": "shade", "type": "math.mul", "pos": [800, 100] },
+          { "id": "light", "type": "math.oneminus", "pos": [1000, 100] },
+          { "id": "grey", "type": "math.combine", "pos": [1200, 100] },
+          { "id": "out", "type": "output", "pos": [1400, 100] }
+        ],
+        "links": [
+          { "from": "uv.uv", "to": "drift.a" },
+          { "from": "clock.time", "to": "drift.b" },
+          { "from": "drift.result", "to": "noise.p" },
+          { "from": "noise.value", "to": "clouds.x" },
+          { "from": "clouds.result", "to": "shade.a" },
+          { "from": "amount.value", "to": "shade.b" },
+          { "from": "shade.result", "to": "light.x" },
+          { "from": "light.result", "to": "grey.x" },
+          { "from": "light.result", "to": "grey.y" },
+          { "from": "light.result", "to": "grey.z" },
+          { "from": "grey.vec3", "to": "out.color" }
+        ]
+      }
+    })");
+}
+
 // A post material (what the nodes call with kind "post"): a wobbling vignette, the picture read through a moving noise.
 Json example_post_material() {
     return Json::parse(R"({
@@ -803,20 +843,20 @@ void register_material_graph_commands(CommandRegistry& registry, const std::stri
             "default?, doc}], outputs: [{name, type, doc}]}], example}. `format` says how the \"graph\" "
             "of a *.material.json is "
             "written; `example` is a complete material of the asked kind (a dissolve for mesh and sprite, a wobbly "
-            "vignette for post) whose graph passes material.graph.validate. An input "
+            "vignette for post, passing clouds for light) whose graph passes material.graph.validate. An input "
             "type \"gen\" is a float or a vector; a float widens by itself. `stage` is \"fragment\" for "
             "nodes that sample "
             "textures or read the view direction (not allowed in the path of the output's "
-            "vertexOffset). `kinds` of a node are the material kinds it works in (\"mesh\", \"sprite\", \"post\"; the "
-            "output node has one entry per kind, with that kind's fields); a node used in another kind "
+            "vertexOffset). `kinds` of a node are the material kinds it works in (\"mesh\", \"sprite\", \"post\", "
+            "\"light\"; the output node has one entry per kind, with that kind's fields); a node used in another kind "
             "is an error that says what to use. Filters: `kind` "
-            "(\"mesh\", \"sprite\" or \"post\"; the example is of that kind), "
+            "(\"mesh\", \"sprite\", \"post\" or \"light\"; the example is of that kind), "
             "`category`, `type`. "
             "Example: {\"kind\":\"post\",\"category\":\"input\"}";
         info.inputSchema = Json::parse(R"({
           "type":"object","additionalProperties":false,
           "properties":{
-            "kind":{"type":"string","description":"Only nodes that work in this material kind (\"mesh\", \"sprite\" or \"post\")."},
+            "kind":{"type":"string","description":"Only nodes that work in this material kind (\"mesh\", \"sprite\", \"post\" or \"light\")."},
             "category":{"type":"string","description":"Only this category: constant, input, texture, math, noise, effect or output."},
             "type":{"type":"string","description":"Only this node type, e.g. \"noise.fbm\"."}}})");
         registry.add(info, [](const Json& args) {
@@ -839,9 +879,10 @@ void register_material_graph_commands(CommandRegistry& registry, const std::stri
             }
             Json result = Json::object({{"format", kFormatText}, {"kinds", Json(graph_supported_kinds())}});
             for (auto it = out.begin(); it != out.end(); ++it) result[it.key()] = it.value();
-            result["example"] = kind == "sprite" ? example_sprite_material()
-                                : kind == "post" ? example_post_material()
-                                                 : example_material();
+            result["example"] = kind == "sprite"  ? example_sprite_material()
+                                : kind == "post"  ? example_post_material()
+                                : kind == "light" ? example_light_material()
+                                                  : example_material();
             return result;
         });
     }

@@ -182,6 +182,10 @@ public:
     // The caller could not draw the planned work of `id` this frame: the capture starts again (a capture that plan() completed is
     // undone), and the probe is not due again for `holdFrames` frames (0: at the next one).
     void abandon(std::uint64_t id, std::uint64_t frame, int holdFrames);
+    // A face that plan() handed out in this call was not drawn and can be drawn later: it and the faces after it are
+    // handed out again, the faces before it stay. `slot` and `face` are its Work's. Several are given back in the reverse
+    // of plan()'s order.
+    void defer(std::uint64_t id, int slot, int face);
     Info info(std::uint64_t id) const;
 
 private:

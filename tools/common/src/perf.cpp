@@ -53,6 +53,7 @@ Json perf_sample_json(const PerfSample& s, bool withSlowest) {
     if (s.textureMB >= 0) j["textureMB"] = round3(s.textureMB);
     if (s.startupMs >= 0) j["startupMs"] = std::round(s.startupMs * 10.0) / 10.0;
     if (withSlowest) {  // a measurement only: a baseline entry keeps the fields it gates
+        if (s.textureWantedMB >= 0) j["textureWantedMB"] = std::round(s.textureWantedMB * 100.0) / 100.0;
         if (s.audioDecodedMB >= 0) j["audioDecodedMB"] = std::round(s.audioDecodedMB * 100.0) / 100.0;
         if (s.musicMB >= 0) j["musicMB"] = std::round(s.musicMB * 100.0) / 100.0;
     }
@@ -78,6 +79,7 @@ PerfSample perf_sample_from_json(const Json& j) {
     for (const auto& f : {std::pair<const char*, double*>{"triangles", &s.triangles},
                           {"lights", &s.lights},
                           {"textureMB", &s.textureMB},
+                          {"textureWantedMB", &s.textureWantedMB},
                           {"startupMs", &s.startupMs},
                           {"audioDecodedMB", &s.audioDecodedMB},
                           {"musicMB", &s.musicMB}})
@@ -182,9 +184,13 @@ PerfVerdict perf_compare(const PerfSample& m, const PerfSample& b, const PerfTol
 PerfBudgets perf_budgets_from_json(const Json& j, std::vector<std::string>* problems) {
     PerfBudgets b;
     if (!j.is_object()) return b;
-    const std::pair<const char*, double*> fields[] = {
-        {"maxTriangles", &b.maxTriangles}, {"maxLights", &b.maxLights},     {"maxTextureMB", &b.maxTextureMB},
-        {"maxDrawCalls", &b.maxDrawCalls}, {"maxEntities", &b.maxEntities}, {"maxStartupMs", &b.maxStartupMs}};
+    const std::pair<const char*, double*> fields[] = {{"maxTriangles", &b.maxTriangles},
+                                                      {"maxLights", &b.maxLights},
+                                                      {"maxTextureMB", &b.maxTextureMB},
+                                                      {"maxDrawCalls", &b.maxDrawCalls},
+                                                      {"maxEntities", &b.maxEntities},
+                                                      {"maxStartupMs", &b.maxStartupMs},
+                                                      {"maxTextureWantedMB", &b.maxTextureWantedMB}};
     std::vector<std::string> names;
     for (const auto& f : fields) names.push_back(f.first);
     for (auto it = j.begin(); it != j.end(); ++it) {
@@ -218,6 +224,7 @@ std::vector<PerfCheckRow> perf_budget_rows(const PerfSample& m, const PerfBudget
     add("maxTriangles", m.triangles, b.maxTriangles);
     add("maxLights", m.lights, b.maxLights);
     add("maxTextureMB", m.textureMB, b.maxTextureMB);
+    if (m.textureWantedMB >= 0) add("maxTextureWantedMB", m.textureWantedMB, b.maxTextureWantedMB);
     add("maxDrawCalls", m.drawCalls, b.maxDrawCalls);
     add("maxEntities", m.entities, b.maxEntities);
     if (m.startupMs >= 0) add("maxStartupMs", m.startupMs, b.maxStartupMs, true);
@@ -374,6 +381,7 @@ PerfSample measure(const std::string& projectDir, const RunSpec& spec, int repea
         out.triangles = std::max(out.triangles, s.triangles);
         out.lights = std::max(out.lights, s.lights);
         out.textureMB = std::max(out.textureMB, s.textureMB);
+        out.textureWantedMB = std::max(out.textureWantedMB, s.textureWantedMB);
         out.audioDecodedMB = std::max(out.audioDecodedMB, s.audioDecodedMB);
         out.musicMB = std::max(out.musicMB, s.musicMB);
     }
@@ -526,7 +534,8 @@ void register_perf_commands(CommandRegistry& registry, const std::string& projec
         "cpuFailSlackMs:10, memory:0.1, memoryFail:0.5, memoryFailSlackMB:32, drawCalls:0, entities:0, "
         "triangles:0, lights:0 (counters: exact), textureMB:0.1, startup:2.0, cpuSlackMs:1, memorySlackMB:8, "
         "textureSlackMB:1, startupSlackMs:500, countSlack:0}, budgets?: {maxTriangles, maxLights, "
-        "maxTextureMB, maxDrawCalls, maxEntities, maxStartupMs} (absolute caps, see perf.check; maxStartupMs "
+        "maxTextureMB, maxTextureWantedMB, maxDrawCalls, maxEntities, maxStartupMs} (absolute caps, see perf.check; "
+        "maxTextureWantedMB caps textureWantedMB, measured only with texture streaming; maxStartupMs "
         "is the `perf.startup` budget), runners: {<id>: sample}}. A sample may hold \"provisional\": true "
         "(an estimate: only the counters are enforced; the entry perf.baseline writes never has it). A warn "
         "limit is max(baseline*(1+ratio), baseline+slack), a fail limit max(baseline*(1+failRatio), "
@@ -594,8 +603,8 @@ void register_perf_commands(CommandRegistry& registry, const std::string& projec
         "FAIL, so a baseline is never refreshed to pass (docs/PERFORMANCE.md, \"The band\"). The average and "
         "the maximum are not gated; the message names the slowest frames. An entry with \"provisional\": "
         "true enforces only the counters. Texture memory fails past +10% and 1 MB. Example: {} or "
-        "{\"file\":\"perf.json\"}." FA_COMMAND_DETAILS
-        "The file's \"budgets\" object ({maxTriangles, maxLights, maxTextureMB, maxDrawCalls, maxEntities, "
+        "{\"file\":\"perf.json\"}." FA_COMMAND_DETAILS "The file's \"budgets\" object ({maxTriangles, maxLights, "
+        "maxTextureMB, maxTextureWantedMB, maxDrawCalls, maxEntities, "
         "maxStartupMs}) or the `budgets` argument sets absolute caps that fail whatever the baseline says, "
         "also on a runner with no baseline. maxStartupMs is the `perf.startup` budget: the most CPU "
         "milliseconds the game may take from reading its files to its first frame (startupMs of the sample); "
@@ -613,7 +622,7 @@ void register_perf_commands(CommandRegistry& registry, const std::string& projec
         "file":{"type":"string","default":"perf.json","x-fa-path":"read","description":"Budget file, project-relative (or absolute)."},
         "strictTime":{"type":"boolean","description":"Make a time over its limit fail even outside CI (default: only in CI)."},
         "requireBaseline":{"type":"boolean","default":false,"description":"Fail when this runner has no entry in the file, so a CI job cannot pass without checking anything."},
-        "budgets":{"type":"object","description":"Absolute caps that fail whatever the baseline says (they replace the same keys of the file's \"budgets\"): maxTriangles, maxLights, maxTextureMB, maxDrawCalls, maxEntities, maxStartupMs."}}})");
+        "budgets":{"type":"object","description":"Absolute caps that fail whatever the baseline says (they replace the same keys of the file's \"budgets\"): maxTriangles, maxLights, maxTextureMB, maxTextureWantedMB, maxDrawCalls, maxEntities, maxStartupMs."}}})");
     registry.add(c, [projectDir](const Json& a) {
         require_project(projectDir);
         const std::string file = abs_path(projectDir, tooling_detail::arg_string(a, "file", false, kDefaultFile));
@@ -636,9 +645,9 @@ void register_perf_commands(CommandRegistry& registry, const std::string& projec
             for (auto it = a["budgets"].begin(); it != a["budgets"].end(); ++it) budgetJson[it.key()] = it.value();
         const PerfBudgets caps = perf_budgets_from_json(budgetJson, &problems);
         if (!problems.empty())
-            throw CommandError(
-                "invalid_argument", file + ": " + problems[0],
-                "Budgets: maxTriangles, maxLights, maxTextureMB, maxDrawCalls, maxEntities, maxStartupMs.");
+            throw CommandError("invalid_argument", file + ": " + problems[0],
+                               "Budgets: maxTriangles, maxLights, maxTextureMB, maxTextureWantedMB, maxDrawCalls, "
+                               "maxEntities, maxStartupMs.");
         const bool strictTime = tooling_detail::arg_bool(a, "strictTime", perf_in_ci());
         PerfSample s = measure(projectDir, spec, 1);
         const std::string runner = perf_runner_id(s.graphics);

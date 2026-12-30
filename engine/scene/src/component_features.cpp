@@ -49,6 +49,7 @@ constexpr auto kComponentFeatures = std::to_array<ComponentFeature>({
     {"ReflectionProbe", Feature::Lighting3D},
     {"LightProbeGroup", Feature::Lighting3D},
     {"RealtimeGI", Feature::Lighting3D},
+    {"ProbeVolume", Feature::Lighting3D},
     // Terrain: terrain, foliage and the streamed big world (the Terrain3D struct is registered as "Terrain").
     {"Terrain", Feature::Terrain},
     {"Foliage", Feature::Terrain},

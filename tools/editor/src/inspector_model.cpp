@@ -16,7 +16,9 @@ namespace fa::editor {
 namespace stdfs = std::filesystem;
 
 // ---------------------------------------------------------------------------------------------- field -> widget
-bool is_layer_mask_field(const FieldInfo& f) { return f.kind == FieldKind::Int && f.name == "lightLayers"; }
+bool is_layer_mask_field(const FieldInfo& f) {
+    return f.kind == FieldKind::Int && (f.name == "lightLayers" || f.name == "lightChannels");
+}
 
 std::int32_t layer_mask_with(std::int32_t mask, int bit, bool on) {
     if (bit < 0 || bit > 31) return mask;

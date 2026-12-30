@@ -2121,6 +2121,8 @@ editor.graph.group_title
 editor.graph.help
 editor.graph.input
 editor.graph.keep
+editor.graph.kind_light
+editor.graph.kind_light_tip
 editor.graph.kind_mesh
 editor.graph.kind_mesh_tip
 editor.graph.kind_post
@@ -2860,6 +2862,7 @@ editor.inspector_complex.say.notEditableHere
 editor.inspector_complex.say.overridesThisMaterialDoesNot
 editor.inspector_complex.say.smooth
 editor.inspector_complex.say.step
+editor.inspector_drawers.say.channel
 editor.inspector_drawers.say.layer
 editor.inspector_drawers.say.theDrawerOfFailedThe
 editor.inspector_drawers.say.thisFieldTakesFiles

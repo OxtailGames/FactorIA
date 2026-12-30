@@ -9,6 +9,9 @@ point where the bake stored the light that reaches it from every direction (nine
 "SH"). The renderer blends the probes around a moving object and uses that as its ambient and sky-diffuse light, so a sphere next to a red
 wall gets red light on its red side.
 
+For a whole level, [`ProbeVolume`](RENDERING_PROBE_VOLUMES.md) places the probes itself, tests occlusion and follows the sky and the hour; where
+one covers a point it takes precedence over the groups.
+
 ## What you set
 
 1. Add a `LightProbeGroup` component to an entity (an empty one is fine). By default it is a grid of probes: `size` metres (10 x 4 x 10),
@@ -64,11 +67,15 @@ for the lights a moving object should cast and receive shadows from: the direct 
 
 ## Cost
 
-The probes are read on the CPU once per mesh and frame in the culling job (a few dozen float operations); on the GPU the nine coefficients are
+The probes are read on the CPU in the culling job (a few dozen float operations a read); on the GPU the nine coefficients are
 uniforms of the mesh pass, so no texture unit and no extra pass. The probes are read at the sample point rounded to a 0.25 m lattice, so
 meshes within that distance of each other get the same light and are drawn in one instanced draw (equal light to 1/1024 batches too);
 meshes with different light are separate draws, so objects spread over a big grid with a strong gradient cost more draws than a
-cluster. Shadow draws ignore the probe light and batch as without probes. `probeAnchor` on a group of objects lets them share one
+cluster. With a `ProbeVolume` in the file a rounded point can lie in or past a thin wall, so every mesh also reads its own point: it
+takes the light of the shared one (the height kept to 1/32 m) only where the two differ by at most 1/16 of the brightest side of its
+own light, else its own. Equal meshes in even light still share draws and split by a wall or in a dim room (100 cubes 10 cm apart in
+the engine's test: 28 draws on open ground, about 40 by a wall or indoors, 26 if the rounded point alone were used). That read is per
+mesh and frame. Shadow draws ignore the probe light and batch as without probes. `probeAnchor` on a group of objects lets them share one
 value. A disabled or missing anchor entity counts as none.
 
 ## Realtime global illumination
@@ -118,8 +125,11 @@ the six captures: `rtProbesPerFrame` (1 to 64, default 16; 64 over all grids tog
 and `resolution`, `probesPerFrame`, `showTags` and `hideTags` are not used by the rays (they see the traced scene of ray tracing). `render.gi_grid`
 says `updatedBy: "rays"`. Without a device that traces, the captures above keep working.
 
+Without ray-tracing hardware and without a grid to place, `SceneSettings.softwareRays` traces a bounce of diffuse light through
+distance fields of the scene (docs/SOFTWARE_RAYS.md). Use it or the probes in a scene, not both.
+
 ## Not done yet
 
-Baked probes are not updated at run time (a moving light or a destroyed wall does not change them: bake again, or use a `RealtimeGI` grid), there is no occlusion of the
-probe by geometry between the probe and the object (a probe on the other side of a thin wall still counts: put the grid where the object
-is, or add points; a `RealtimeGI` grid does test it), and no reflection from a realtime grid (reflections come from the sky and the reflection probes).
+Baked probes are not updated at run time (a moving light or a destroyed wall does not change them: bake again, or use a `RealtimeGI` grid), a
+`LightProbeGroup` has no occlusion of the probe by geometry between the probe and the object (a probe on the other side of a thin wall still
+counts: put the grid where the object is, or add points; a `ProbeVolume` or a `RealtimeGI` grid does test it), and no reflection from a realtime grid (reflections come from the sky and the reflection probes).

@@ -10,6 +10,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/json.h"
 #include "fa/core/strings.h"
+#include "mesh_attributes.h"
 
 namespace fa {
 
@@ -27,6 +28,10 @@ bool finite_all(const std::vector<float>& v, std::size_t& badAt) {
         }
     return true;
 }
+
+}  // namespace
+
+namespace mesh_attributes {
 
 // Area-weighted smooth normals: vertices shared by several triangles (through the indices) average them. A hard edge
 // needs duplicated vertices.
@@ -85,6 +90,13 @@ void compute_tangents(const std::vector<float>& pos, const std::vector<float>& n
         out[i * 4 + 3] = dot(cross(nv, t), bit[i]) < 0.0f ? -1.0f : 1.0f;
     }
 }
+
+}  // namespace mesh_attributes
+
+namespace {
+
+using mesh_attributes::compute_normals;
+using mesh_attributes::compute_tangents;
 
 }  // namespace
 

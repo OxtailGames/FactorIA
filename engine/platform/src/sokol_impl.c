@@ -1114,6 +1114,18 @@ void fa_sapp_x11_set_dpi(float dpi) {
 #endif
 }
 
+// The textures a vertex shader may read on an OpenGL backend (GLES 3 and WebGL2 promise 16); 0 where no such limit applies.
+// Call it with the context current (sg_setup() done).
+int fa_gl_vertex_texture_units(void) {
+#if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
+    GLint units = 0;
+    glGetIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &units);
+    return (int)units;
+#else
+    return 0;
+#endif
+}
+
 // ---- Draw on demand (frame_loop.cpp) --------------------------------------------------------------------------------
 bool fa_sapp_loop_can_sleep(void) {
 #if defined(_SAPP_WIN32) && !defined(_SAPP_ANY_GL)

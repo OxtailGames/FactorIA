@@ -27,6 +27,7 @@
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/components.h"
 #include "fa/scene/geo_cache.h"
+#include "fa/scene/light_advice.h"
 #include "fa/runtime/plugins.h"
 #include "fa/runtime/project.h"
 #include "fa/scene/mesh_geometry.h"
@@ -236,6 +237,26 @@ void check_asset_value(Ctx& c, const std::string& file, const std::string& point
                     : "Material '" + path + "' does not exist.",
                 hint);
         return;
+    }
+    // A Light.function is drawn by a material of kind "light": any other kind is ignored at run time.
+    if (f.assetType == "material" && f.name == "function") {
+        const std::string kind = material_kind_of_file(c.dir, path);
+        if (!kind.empty() && kind != "light") {
+            std::vector<std::string> functions;
+            for (const std::string& m : find_material_files(c.dir))
+                if (material_kind_of_file(c.dir, m) == "light") functions.push_back(m);
+            c.error(file, pointer,
+                    "Material '" + path + "' is of kind \"" + kind +
+                        "\", but Light.function needs kind \"light\": the light shines without it.",
+                    (functions.empty() ? std::string("The project has no light function yet: ")
+                                       : "The project's light functions are " +
+                                             join(std::vector<std::string>(
+                                                      functions.begin(),
+                                                      functions.begin() + std::min<std::size_t>(functions.size(), 6)),
+                                                  ", ") +
+                                             (functions.size() > 6 ? ", ..." : "") + ". Or ") +
+                        "set \"kind\": \"light\" in " + path + " (docs/rendering/RENDERING_LIGHT_FUNCTIONS.md).");
+        }
     }
     // The sky of a scene is drawn by a material of kind "sky": any other kind is ignored at run time (the gradient is
     // drawn), which looks like a bug in the shader. A material that cannot be read is validate_materials' to report.
@@ -1863,6 +1884,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
             check_vehicles(c, rel, world, false);
             check_xr_origins(c, rel, world);
             check_xr_ui(c, rel, world);
+            for (const LightAdvice& a : light_advice(world)) c.warn(rel, "", a.message, a.hint);
             auto text = tooling_detail::read_file(stdfs::path(c.dir) / rel);
             if (!text) continue;
             auto parsed = parse_json(*text, rel);

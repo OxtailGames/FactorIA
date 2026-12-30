@@ -1678,6 +1678,12 @@ FrameRequest Editor::needs_frame() {
         a.held = sceneInput_.any_held();
     }
     a.job = running_job();
+    // Mesh cluster streaming moves on a frame at a time: pages go up, and what the next ones are is read back.
+    if (const Renderer* r = engine_ ? engine_->renderer() : nullptr;
+        r && scenePicture_.settling() && !app_window_hidden() && r->cluster_streaming_pending()) {
+        a.waiting = true;
+        a.waitingFor = "mesh clusters";
+    }
     const jobs::Info pool = jobs::info();  // imports, bakes, streaming: their results arrive on a frame
     if (pool.mainTasksQueued > 0) {
         a.waiting = true;
@@ -1919,7 +1925,8 @@ void Editor::on_frame(double dt) {
             engine_->keep_picture(false);
             if (draws) {
                 const Renderer* r = engine_->renderer();
-                scenePicture_.drawn(scene_key(), r ? r->still_work().frames() : 0);
+                const render::StillWork work = r ? r->still_work() : render::StillWork{};
+                scenePicture_.drawn(scene_key(), work.frames(), work.loading);
             }
             sync_scene_path();  // a command of the next frame must not see the scene from before a change this one made
             if (play_ == PlayState::Playing) session_frame(dt, frameBefore);

@@ -95,6 +95,11 @@ PreviewPlan preview_plan(const std::string& kind) {
                       "the Scene view.";
     } else if (kind == "post") {
         plan.kind = PreviewKind::Post;
+    } else if (kind == "light") {
+        plan.kind = PreviewKind::None;
+        plan.reason =
+            "A light function draws the picture of a light and needs that light and a scene around it, so this preview "
+            "cannot draw it. Set it as Light.function and look at the Scene view.";
     } else if (kind == "compute") {
         plan.kind = PreviewKind::None;
         plan.reason =

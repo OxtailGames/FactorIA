@@ -1,10 +1,14 @@
 #include "mesh_batch.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <numeric>
 #include <string_view>
 #include <tuple>
+#include <utility>
 
 #include "render_jobs.h"
 
@@ -59,7 +63,9 @@ auto material_key(const MeshItem& a, bool main = true) {
         r.unlit, r.receiveShadows, r.uvScale.x, r.uvScale.y, r.normalScale, layout_of(a.skinLayout, a.anim), a.material,
         a.paramsHash, a.colorsHash, a.flash.r, a.flash.g, a.flash.b, a.flash.a,
         alone_in_batch(fields_of(a)) ? a.entity.bits() : std::uint64_t(0), decal_recv(r), subsurface_of(r),
-        main ? a.probeKey : std::uint64_t(0), main ? a.lodFade : 0.0f, a.foliage, weather_response_of(r), a.mirrored);
+        main ? light_channels_of(r) : 0, main ? a.probeKey : std::uint64_t(0), main ? a.lodFade : 0.0f, a.foliage,
+        weather_response_of(r), a.mirrored, r.cutoutShadow, main ? a.groundKey : std::uint64_t(0),
+        main && a.groundKey ? r.groundBlend : 0.0f);
 }
 
 // The order of the batches: the same values, with each asset by its name (path or key) and a skinned item by its
@@ -92,8 +98,9 @@ auto order_key(const MeshItem& a) {
         order_float(r.uvScale.x), order_float(r.uvScale.y), order_float(r.normalScale),
         alone_in_batch(fields_of(a)) ? a.entity.bits() : std::uint64_t(0), layout_of(a.skinLayout, a.anim),
         name_of(a.material), a.paramsHash, a.colorsHash, order_float(a.flash.r), order_float(a.flash.g),
-        order_float(a.flash.b), order_float(a.flash.a), decal_recv(r), subsurface_of(r), a.probeKey, a.mirrored,
-        order_float(a.lodFade), a.foliage, order_float(weather_response_of(r)));
+        order_float(a.flash.b), order_float(a.flash.a), decal_recv(r), subsurface_of(r), light_channels_of(r),
+        a.probeKey, a.mirrored, order_float(a.lodFade), a.foliage, order_float(weather_response_of(r)), r.cutoutShadow,
+        a.groundKey, order_float(a.groundKey ? r.groundBlend : 0.0f));
 }
 
 // Items that can share one instanced draw have the same mesh, textures and every MeshRenderer value the shader reads.
@@ -113,6 +120,70 @@ bool material_less(const MeshItem& a, const MeshItem& b) { return order_key(a) <
 // the same order as one std::stable_sort).
 constexpr std::size_t kParallelSortItems = 1024;
 constexpr std::size_t kSortGrain = 256;
+
+// The bins of view depth of the near-to-far order: two to each doubling from 4 m. The instances of a bin keep their
+// order, which gpu_cull.glsl cannot: its bins are finer.
+constexpr int kDepthBins = 16;
+
+int depth_bin(const MeshItem& m, const NearFirst& by) {
+    const float depth = dot(m.model.transform_point((m.bmin + m.bmax) * 0.5f) - by.eye, by.ahead);
+    const float doublings = std::max(depth, 4.0f) * 0.25f;
+    return std::clamp(std::ilogb(doublings * doublings), 0, kDepthBins - 1);
+}
+
+// Reorders `seq` (indices into `items` in batch order, equal materials adjacent) near to far and returns where each batch
+// begins in it: inside a batch by the bin of each instance, batches by their nearest drawn one. Batches that differ only
+// in what the shadow pass does not read stay together, and a terrain's stay after the rest.
+// The result is the thread's own scratch, good until the next call on it: a frame allocates nothing once it has grown.
+const std::vector<std::uint8_t>& order_near_first(const std::vector<MeshItem>& items, std::vector<std::uint32_t>& seq,
+                                                  const NearFirst& by) {
+    struct Run {
+        std::uint32_t first, count;
+        int nearest, group;
+    };
+    thread_local std::vector<std::uint8_t> bin, starts;
+    thread_local std::vector<Run> runs;
+    thread_local std::vector<int> groupNearest;
+    thread_local std::vector<std::uint32_t> ordered;
+    bin.assign(items.size(), 0);
+    runs.clear();
+    groupNearest.clear();
+    for (std::size_t i = 0; i < seq.size(); ++i) {
+        const MeshItem& m = items[seq[i]];
+        const int at = m.terrain ? kDepthBins : depth_bin(m, by);
+        bin[seq[i]] = std::uint8_t(at);
+        if (runs.empty() || !same_material(items[seq[runs.back().first]], m)) {
+            if (runs.empty() || !same_shadow_material(items[seq[runs.back().first]], m))
+                groupNearest.push_back(kDepthBins);
+            runs.push_back({std::uint32_t(i), 0, kDepthBins, int(groupNearest.size()) - 1});
+        }
+        Run& run = runs.back();
+        ++run.count;
+        if (!m.visible) continue;
+        run.nearest = std::min(run.nearest, at);
+        int& group = groupNearest[std::size_t(run.group)];
+        group = std::min(group, at);
+    }
+    std::sort(runs.begin(), runs.end(), [&](const Run& a, const Run& b) {
+        return std::tie(groupNearest[std::size_t(a.group)], a.group, a.nearest, a.first) <
+               std::tie(groupNearest[std::size_t(b.group)], b.group, b.nearest, b.first);
+    });
+    ordered.resize(seq.size());
+    starts.assign(seq.size(), 0);
+    std::size_t at = 0;
+    for (const Run& run : runs) {
+        starts[at] = 1;
+        // Stable by bin (the terrain's included): counted, then each one put in its place.
+        std::array<std::uint32_t, kDepthBins + 1> next{};
+        for (std::uint32_t i = run.first; i < run.first + run.count; ++i) ++next[bin[seq[i]]];
+        std::uint32_t sum = std::uint32_t(at);
+        for (std::uint32_t& n : next) sum += std::exchange(n, sum);
+        for (std::uint32_t i = run.first; i < run.first + run.count; ++i) ordered[next[bin[seq[i]]]++] = seq[i];
+        at += run.count;
+    }
+    seq.swap(ordered);
+    return starts;
+}
 
 // The casters of shadow view `view` among items[first, end), in the order their instances go into the buffers. With
 // `glass`, the items with rtGlass come last: a draw that leaves them out draws a shorter run.
@@ -134,13 +205,26 @@ PrevModelRows prev_model_rows(const Mat4& m) {
     return r;
 }
 
+bool wind_moves(const MeshItem& mi, bool calm) {
+    return mi.mr && mi.mesh && mi.mesh->hasWind && (mi.mr->windStrength > 0.0f || (!calm && mi.mr->sceneWind > 0.0f));
+}
+
 void build_batches(std::vector<MeshItem>& items, bool sortByMaterial, std::vector<MeshBatch>& batches,
                    std::vector<Mat4>& mainMats, std::vector<Mat4>& shadowMats, std::vector<ShadowRun>* runsOut,
-                   std::vector<PrevModelRows>* prevMats, const std::vector<PrevModelRows>* prevRows) {
+                   std::vector<PrevModelRows>* prevMats, const std::vector<PrevModelRows>* prevRows,
+                   const NearFirst* nearFirst) {
     std::vector<ShadowRun> discarded;
     std::vector<ShadowRun>& runs = runsOut ? *runsOut : discarded;
     const std::size_t firstNewBatch = batches.size();
     for (MeshItem& m : items) m.mirrored = mirrors(m.model);
+    const std::vector<std::uint8_t>* starts =
+        nullptr;  // where each batch begins, when the order near to far found them
+    const auto take = [&](const std::vector<std::uint32_t>& seq) {
+        std::vector<MeshItem> sorted;
+        sorted.reserve(items.size());
+        for (const std::uint32_t i : seq) sorted.push_back(std::move(items[i]));
+        items.swap(sorted);
+    };
     if (sortByMaterial) {
         const bool allKeyed = std::all_of(items.begin(), items.end(), [](const MeshItem& m) { return m.keyed; });
         if (allKeyed) {
@@ -161,16 +245,23 @@ void build_batches(std::vector<MeshItem>& items, bool sortByMaterial, std::vecto
                     return std::tie(a.key, a.mirrored, a.fade) < std::tie(b.key, b.mirrored, b.fade);
                 },
                 kParallelSortItems, kSortGrain);
-            std::vector<MeshItem> sorted;
-            sorted.reserve(items.size());
-            for (const Entry& e : order) sorted.push_back(std::move(items[e.index]));
-            items.swap(sorted);
+            std::vector<std::uint32_t> seq;
+            seq.reserve(order.size());
+            for (const Entry& e : order) seq.push_back(e.index);
+            if (nearFirst) starts = &order_near_first(items, seq, *nearFirst);
+            take(seq);
         } else {
             rjobs::stable_sort("render.sort_meshes", items, material_less, kParallelSortItems, kSortGrain);
+            if (nearFirst) {
+                std::vector<std::uint32_t> seq(items.size());
+                std::iota(seq.begin(), seq.end(), 0u);
+                starts = &order_near_first(items, seq, *nearFirst);
+                take(seq);
+            }
         }
     }
     for (std::size_t i = 0; i < items.size(); ++i) {
-        if (batches.empty() || !same_material(items[batches.back().rep], items[i])) {
+        if (starts ? (*starts)[i] != 0 : batches.empty() || !same_material(items[batches.back().rep], items[i])) {
             MeshBatch b;
             b.rep = i;
             b.mainFirst = std::uint32_t(mainMats.size());
@@ -268,6 +359,26 @@ const float* InstanceParamCache::get(Entity entity, const MeshRenderer& mr, Mate
     return e.floats.data();
 }
 
+void append_instance_extra(std::vector<float>& data, const MeshItem& mi, MaterialAsset& mat,
+                           InstanceParamCache* cache) {
+    const std::size_t floats = std::size_t(mat.instanceVec4) * 4;
+    // A node of a terrain, a card of an impostor or a layer of a Shells: its own vec4.
+    if (mi.terrain || mi.impostor || mi.shell) {
+        const std::size_t at = data.size();
+        data.resize(at + floats);
+        std::memcpy(data.data() + at, mi.terrainNode.data(), std::min(floats, mi.terrainNode.size()) * sizeof(float));
+        return;
+    }
+    // The values of an entity: from the cache, or packed straight into the buffer that needs them.
+    const float* packed = cache ? cache->get(mi.entity, *mi.mr, mat) : nullptr;
+    const std::size_t at = data.size();
+    data.resize(at + floats);
+    if (packed)
+        std::memcpy(data.data() + at, packed, floats * sizeof(float));
+    else
+        pack_instance_params(mat, mi.mr->materialParams, data.data() + at);
+}
+
 void pack_instance_extras(const std::vector<MeshItem>& items, std::vector<MeshBatch>& batches,
                           std::vector<float>& mainData, std::vector<float>& shadowData, InstanceParamCache* cache,
                           std::vector<ShadowRun>* runs) {
@@ -276,35 +387,16 @@ void pack_instance_extras(const std::vector<MeshItem>& items, std::vector<MeshBa
         MaterialAsset* mat = items[b.rep].material;
         if (!mat || !mat->ok || mat->instanceVec4 <= 0) continue;
         const std::size_t end = bi + 1 < batches.size() ? batches[bi + 1].rep : items.size();
-        const std::size_t floats = std::size_t(mat->instanceVec4) * 4;
         b.instanceVec4 = std::uint32_t(mat->instanceVec4);
         b.mainExtra = std::uint32_t(mainData.size());
-        // The values of an entity: from the cache, or packed straight into the buffer that needs them.
-        auto append = [&](std::vector<float>& data, const MeshItem& mi) {
-            if (mi.terrain || mi.impostor ||
-                mi.shell) {  // a node of a terrain, a card of an impostor or a layer of a Shells: its own vec4
-                const std::size_t at = data.size();
-                data.resize(at + floats);
-                std::memcpy(data.data() + at, mi.terrainNode.data(),
-                            std::min(floats, mi.terrainNode.size()) * sizeof(float));
-                return;
-            }
-            const float* packed = cache ? cache->get(mi.entity, *mi.mr, *mat) : nullptr;
-            const std::size_t at = data.size();
-            data.resize(at + floats);
-            if (packed)
-                std::memcpy(data.data() + at, packed, floats * sizeof(float));
-            else
-                pack_instance_params(*mat, mi.mr->materialParams, data.data() + at);
-        };
         for (std::size_t i = b.rep; i < end; ++i)
-            if (items[i].visible) append(mainData, items[i]);
+            if (items[i].visible) append_instance_extra(mainData, items[i], *mat, cache);
         if (!runs) continue;
         for (std::uint32_t k = 0; k < b.runCount; ++k) {
             ShadowRun& r = (*runs)[b.runFirst + k];
             r.extra = std::uint32_t(shadowData.size());
             for_each_caster(items, b.rep, b.shadowEnd, r.view, r.glass > 0,
-                            [&](const MeshItem& it) { append(shadowData, it); });
+                            [&](const MeshItem& it) { append_instance_extra(shadowData, it, *mat, cache); });
         }
     }
 }
@@ -385,9 +477,11 @@ SortKeyTable::Rest SortKeyTable::rest_of(const SortFields& f) {
     x.shading[42] = order_float(r.leafTransmissionColor.g);
     x.shading[43] = order_float(r.leafTransmissionColor.b);
     x.shading[44] = order_float(r.leafBacklightFalloff);
+    x.shading[45] = float(static_cast<std::int32_t>(r.cutoutShadow));
     x.unlit = r.unlit;
     x.receiveShadows = r.receiveShadows;
     x.decalRecv = decal_recv(r);
+    x.lightChannels = light_channels_of(r);
     x.uvNormal = {order_float(r.uvScale.x), order_float(r.uvScale.y), order_float(r.normalScale)};
     x.skinEntity = alone_in_batch(f) ? f.entity.bits() : std::uint64_t(0);
     x.skinLayout = layout_of(f.skinLayout, f.anim);
@@ -400,7 +494,8 @@ SortKeyTable::Rest SortKeyTable::rest_of(const SortFields& f) {
     for (float v : x.shading) h = mix(h, bits_of(v));
     for (float v : x.uvNormal) h = mix(h, bits_of(v));
     for (float v : x.flash) h = mix(h, bits_of(v));
-    h = mix(h, std::uint64_t(x.unlit) | std::uint64_t(x.receiveShadows) << 1 | std::uint64_t(x.decalRecv) << 2);
+    h = mix(h, std::uint64_t(x.unlit) | std::uint64_t(x.receiveShadows) << 1 | std::uint64_t(x.decalRecv) << 2 |
+                   std::uint64_t(x.lightChannels) << 8);
     h = mix(h, x.skinEntity);
     h = mix(h, x.skinLayout);
     h = mix(h, x.probeKey);
@@ -414,9 +509,9 @@ SortKeyTable::Rest SortKeyTable::rest_of(const SortFields& f) {
 // The field order of the old comparator (order_key).
 bool SortKeyTable::rest_less(const Rest& a, const Rest& b) {
     return std::tie(a.shading, a.unlit, a.receiveShadows, a.uvNormal, a.skinEntity, a.skinLayout, a.material,
-                    a.paramsHash, a.colorsHash, a.flash, a.decalRecv,
-                    a.probeKey) < std::tie(b.shading, b.unlit, b.receiveShadows, b.uvNormal, b.skinEntity, b.skinLayout,
-                                           b.material, b.paramsHash, b.colorsHash, b.flash, b.decalRecv, b.probeKey);
+                    a.paramsHash, a.colorsHash, a.flash, a.decalRecv, a.lightChannels, a.probeKey) <
+           std::tie(b.shading, b.unlit, b.receiveShadows, b.uvNormal, b.skinEntity, b.skinLayout, b.material,
+                    b.paramsHash, b.colorsHash, b.flash, b.decalRecv, b.lightChannels, b.probeKey);
 }
 
 void SortKeyTable::clear() {

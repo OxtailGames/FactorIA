@@ -404,10 +404,21 @@ bool Renderer::Impl::capture_view(World& world, CameraInfo ci, int w, int h, flo
     auto cleanup = [&]() {
         restore();
         viewTargets.erase(kKey);
+        vtExact = false;
+        completeGrounds = false;
         if (withCustom) customPost.release_history_of(historyCamera);
         portalGather.valid = false;
     };
+    bool completed =
+        false;  // texture streaming: the first picture says which textures, then it is drawn with them whole
+    int pageRounds =
+        0;  // virtual shadow maps: drawn again until the pages its pixels ask for are there (at most 4 times)
+    int textureRounds = 0;  // virtual textures: the same for their pages (at most 3 times)
+    vtExact = true;         // their feedback at full size: the picture has every page it shows
+    completeGrounds =
+        true;  // ... and the ground textures (M128.3) compose every page it needs, whatever the frame budget
     for (int frame = 0; frame < frames; ++frame) {
+        ++vsmFrame;
         ramps.begin_frame();
         Frame fr;
         for (int attempt = 0; attempt < 2; ++attempt) {
@@ -462,10 +473,32 @@ bool Renderer::Impl::capture_view(World& world, CameraInfo ci, int w, int h, flo
         plan_view_job(world, fr, *viewTargets[kKey], kKey, plan);
         run_frame_graph();
         graphFromCapture = true;  // the graph the frame-graph report shows is this one until the next render()
-        renderScene.reset();
+        reset_render_scene();
         // Read-back waits for the GPU, and on Metal the work is only submitted by sg_commit (see capture()).
         gpu.commit_frame();
         gpu.note_commit();
+        vt_submit(true);  // before anything loads: the pages this picture asked for
+        if (!completed) {
+            completed = true;
+            // Streamed assets and the probe volumes: a picture asked for by command has all of what it shows.
+            const bool late = probes.pv.complete() > 0;
+            if (assets->complete_streaming() > 0 || late) {
+                if (withCustom) customPost.reset_history(historyCamera);
+                frame = -1;  // from the start, with the same pictures whatever was resident
+            }
+        }
+        if (frame + 1 == frames && vsm && vsm->frame == vsmFrame && pageRounds < 4 &&
+            render::vsm_complete(*vsm, gpu) > 0) {
+            ++pageRounds;
+            if (withCustom) customPost.reset_history(historyCamera);
+            frame = -1;
+        }
+        if (frame + 1 == frames && textureRounds < 3 && assets->virtual_textures().any() &&
+            assets->virtual_textures().complete() > 0) {
+            ++textureRounds;
+            if (withCustom) customPost.reset_history(historyCamera);
+            frame = -1;
+        }
     }
     const ViewTarget& vt = *viewTargets[kKey];
     std::vector<std::uint8_t> px;
