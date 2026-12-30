@@ -376,4 +376,30 @@ TEST_CASE("material.check: a displacement map that is not applied says why") {
         }
     p.entity["MeshRenderer"].erase("material");
     CHECK(codes(p.call(R"({"entity":"a"})")).count("displacement_ignored") == 0);
+
+    // A card with both its faces on the same points, and a triangle with no UVs.
+    p.write("assets/card.gltf",
+            R"({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}], "meshes": [{"primitives": [
+          {"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 3}, "indices": 4},
+          {"attributes": {"POSITION": 0, "NORMAL": 2, "TEXCOORD_0": 3}, "indices": 5}]}],
+        "accessors": [
+          {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+          {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
+          {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC3"},
+          {"bufferView": 3, "componentType": 5126, "count": 3, "type": "VEC2"},
+          {"bufferView": 4, "componentType": 5123, "count": 3, "type": "SCALAR"},
+          {"bufferView": 5, "componentType": 5123, "count": 3, "type": "SCALAR"}],
+        "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 36},
+          {"buffer": 0, "byteOffset": 72, "byteLength": 36}, {"buffer": 0, "byteOffset": 108, "byteLength": 24},
+          {"buffer": 0, "byteOffset": 132, "byteLength": 6}, {"buffer": 0, "byteOffset": 140, "byteLength": 6}],
+        "buffers": [{"byteLength": 148, "uri": "data:application/octet-stream;base64,)"
+            "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/"
+            "AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAABAAIAAAAAAAIA"
+            "AQAAAA=="
+            R"("}]})");
+    p.entity["MeshRenderer"]["mesh"] = "assets/card.gltf";
+    const Json card = p.call(R"({"entity":"a"})");
+    REQUIRE(codes(card).count("displacement_ignored") == 1);
+    CHECK(card.dump().find("opposite normals") != std::string::npos);
 }

@@ -538,9 +538,12 @@ void check_displacement(const Reader& reader, const Json& mr, const Surface& s, 
     } else {
         std::string mesh = member_string(mr, "mesh");
         if (mesh.empty()) mesh = "cube";
-        const auto fit =
-            displacement::can_displace(mesh, assets_detail::project_import_limits_or_default(reader.projectDir));
-        if (!fit) why = fit.error().message + ". " + fit.error().hint;
+        const ImportLimits limits = assets_detail::project_import_limits_or_default(reader.projectDir);
+        const auto fit = displacement::can_displace(mesh, limits);
+        if (!fit)
+            why = fit.error().message + ". " + fit.error().hint;
+        else if (const auto source = displacement::read_source(mesh, limits))
+            why = displacement::source_warning(*source);
     }
     if (!why.empty())
         out.add(s, "displacement_ignored", "MeshRenderer.displacementMap", map, Json(), std::move(why), "");
@@ -840,8 +843,8 @@ void register_material_check_commands(CommandRegistry& registry, const std::stri
             "A brightness warning adds luminanceLinear and its range is {minLuminanceLinear, maxLuminanceLinear}. "
             "partial_metalness (between 0 and 1 over a whole surface), value_out_of_range, ior_out_of_range (under 1.3 "
             "or over 2.5), ior_on_metal, coloured_reflectance (a tinted specularColor on a non-metal), "
-            "displacement_ignored (a displacementMap on a material with vertex(), or on a skinned, morph, animated or "
-            "blended mesh). A color that a "
+            "displacement_ignored (a displacementMap that builds no relief: material with vertex(), a skinned, morph, "
+            "animated or blended mesh, no UVs, or two sides on the same points). A color that a "
             "texture multiplies, an exactly white color, unlit and custom-lit materials and see-through surfaces "
             "(blend, "
             "color alpha, transmission) are not judged for brightness. A model file's materials are checked, not the "

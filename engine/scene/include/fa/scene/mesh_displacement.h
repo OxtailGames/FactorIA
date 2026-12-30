@@ -109,8 +109,13 @@ Result<void> can_displace(const std::string& mesh, const ImportLimits& limits);
 // (skinned, morph targets, animated, blended) is an error that says why.
 Result<clusters::Source> read_source(const std::string& mesh, const ImportLimits& limits);
 Result<GrayImage16> read_height(const Settings& settings, const ImportLimits& limits);
-// The key of the file a bake would write now: the settings, the limit, the mesh's bytes and the picture's.
-Result<clusters::Key> content_key(const Settings& settings, const Options& options);
+// Why a map would build no relief on this surface, with how to fix it; "" when it would: no UVs, or two sides on the
+// same points with opposite normals (those points do not move).
+std::string source_warning(const clusters::Source& source);
+// The key of the file a bake would write now: the settings, the limit, the mesh's bytes, the picture's and the cluster
+// builder's version (`builder` is for the test that a file of another builder is made again).
+Result<clusters::Key> content_key(const Settings& settings, const Options& options,
+                                  std::uint32_t builder = clusters::kBuilderVersion);
 
 struct Baked {
     std::vector<std::uint8_t> bytes;  // a cluster file

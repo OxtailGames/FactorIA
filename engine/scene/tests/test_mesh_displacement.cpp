@@ -14,7 +14,9 @@
 #include <string>
 
 #include "fa/core/fs.h"
+#include "fa/core/hash.h"
 #include "fa/core/image.h"
+#include "fa/core/jobs.h"
 #include "fa/scene/components.h"
 #include "fa/scene/mesh_displacement.h"
 #include "fa/scene/mesh_geometry.h"
@@ -215,6 +217,53 @@ TEST_CASE("displacement: the surface follows the picture within the error, and t
     CHECK(even.triangles == 12);
     CHECK(open_edges(plain) == 0);
     for (const Vec3& p : plain.positions) CHECK(std::fabs(std::fabs(p.x) - 0.55f) < 1e-4f);
+}
+
+TEST_CASE("displacement: a cached file that an older cluster builder made is baked again") {
+    TempProject project;
+    write_height("assets/height.png", hill(96));
+    const Settings s = settings("plane", 0.1f);
+    Options options;
+    options.maxTriangles = 20'000;
+    const auto now = content_key(s, options), old = content_key(s, options, clusters::kBuilderVersion - 1);
+    REQUIRE(now.ok());
+    REQUIRE(old.ok());
+    CHECK(*now != *old);
+
+    // The file the older builder left under the pair's name.
+    const auto source = read_source("plane", options.limits);
+    REQUIRE(source.ok());
+    const auto built = clusters::build(*source, clusters::BuildOptions{});
+    REQUIRE(built.ok());
+    const auto stale = clusters::write_cluster_file(*built, *old);
+    REQUIRE(stale.ok());
+    REQUIRE(fs::write_bytes(cache_path(name_of(s)), stale->data(), stale->size()).ok());
+
+    const auto made = bake_to_cache(s, options);
+    REQUIRE(made.ok());
+    CHECK(made->built);
+    CHECK_FALSE(bake_to_cache(s, options)->built);
+}
+
+// The bytes are part of the engine's determinism: the same on every platform and with any number of job threads. A change
+// of the builder or of the displacement changes the recorded hash, and its version number with it.
+TEST_CASE("displacement: a small file is the same bytes with 1 and 4 job threads") {
+    TempProject project;
+    write_height("assets/height.png", hill(64));
+    const Settings s = settings("cube", 0.1f);
+    Options options;
+    options.maxTriangles = 6'000;
+    std::vector<std::uint8_t> files[2];
+    for (int k = 0; k < 2; ++k) {
+        REQUIRE(jobs::start(jobs::Settings::threads(k == 0 ? 1 : 4)).ok());
+        const auto baked = bake(s, options);
+        jobs::stop();
+        REQUIRE(baked.ok());
+        files[k] = baked->bytes;
+    }
+    CHECK(files[0] == files[1]);
+    CHECK(sha256_hex(files[0].data(), files[0].size()) ==
+          "5e6f05eaa5eb7aa77a7f48d1fb3a73f4339a1192d4aa3ffdbe8b5c3441c0d293");
 }
 
 TEST_CASE("displacement: a file baked twice is the same, and is made again when its picture changes") {

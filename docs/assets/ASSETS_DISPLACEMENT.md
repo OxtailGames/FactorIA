@@ -62,6 +62,11 @@ Vertices at the same position (UV seams, hard edges, borders between parts and m
 average of their heights along the average of their normals, so no crack opens: the edge of a cube moves diagonally,
 not with either face. Normals and tangents are made again; keep the `normalMap` for the detail the triangles do not reach.
 
+Where two sides of a mesh share their points with opposite normals (a two-sided card or plane), those points cannot
+move both ways and stay: give the surface one side and a double-sided material, or a thickness. A mesh without UVs
+reads the map at one point, so it only moves evenly. `material.check` says either (`displacement_ignored`), and so does
+a warning when the pair is baked.
+
 ## What else sees the relief
 
 Software rays (shadows, global illumination and reflections without ray tracing hardware) trace a distance field made

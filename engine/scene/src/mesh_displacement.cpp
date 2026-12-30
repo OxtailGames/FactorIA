@@ -12,8 +12,11 @@
 #include <filesystem>
 #include <format>
 #include <numeric>
+#include <string>
+#include <tuple>
 #include <unordered_map>
 
+#include "fa/core/log.h"
 #include "fa/core/det_math.h"
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
@@ -1093,6 +1096,29 @@ Result<void> can_displace(const std::string& mesh, const ImportLimits& limits) {
     return {};
 }
 
+std::string source_warning(const clusters::Source& source) {
+    if (source.uv0.empty())
+        return "The mesh has no UVs, so the map is read at one point and the surface only moves evenly. Give the mesh "
+               "UVs.";
+    if (source.normals.size() != source.positions.size()) return {};
+    std::vector<std::uint32_t> order(source.positions.size());
+    std::iota(order.begin(), order.end(), 0u);
+    const auto at = [&](std::uint32_t v) {
+        const Vec3& p = source.positions[v];
+        return std::tuple(p.x, p.y, p.z);
+    };
+    std::sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return at(a) < at(b); });
+    for (std::size_t i = 0, first = 0; i < order.size(); ++i) {
+        if (at(order[i]) != at(order[first])) first = i;
+        const Vec3 a = source.normals[order[first]], b = source.normals[order[i]];
+        if (dot(a, b) < -0.999f * std::sqrt(dot(a, a) * dot(b, b)) && dot(a, a) > 0.0f && dot(b, b) > 0.0f)
+            return "Two sides of the mesh share their points with opposite normals, so those points do not move and "
+                   "the relief is flat there. Give the surface one side (a double-sided material draws both) or a "
+                   "thickness.";
+    }
+    return {};
+}
+
 Result<clusters::Source> read_source(const std::string& mesh, const ImportLimits& limits) {
     if (is_primitive(mesh)) return primitive_source(to_lower(mesh));
     if (!is_model(mesh))
@@ -1112,10 +1138,10 @@ Result<GrayImage16> read_height(const Settings& settings, const ImportLimits& li
     return decode_channel16(bytes->data(), bytes->size(), settings.channel, limits, settings.map);
 }
 
-Result<clusters::Key> content_key(const Settings& settings, const Options& options) {
+Result<clusters::Key> content_key(const Settings& settings, const Options& options, std::uint32_t builder) {
     Sha256 hash;
-    hash.update(std::format("displaced {} {} {} {};", clusters::kFileVersion, clusters::kBuilderVersion,
-                            clusters::kPageBytes, limit_of(options)));
+    hash.update(std::format("displaced {} {} {} {};", clusters::kFileVersion, builder, clusters::kPageBytes,
+                            limit_of(options)));
     hash.update(settings_text(settings));
     if (!is_primitive(settings.mesh)) {
         const auto model = open_model(settings.mesh, options.limits);
@@ -1136,6 +1162,8 @@ Result<Baked> bake(const Settings& settings, const Options& options) {
     if (!height) return height.error();
     auto source = read_source(settings.mesh, options.limits);
     if (!source) return source.error();
+    if (const std::string why = source_warning(*source); !why.empty())
+        FA_WARN("assets", "{}: displacementMap '{}': {}", settings.mesh, settings.map, why);
     Baked out;
     out.key = *key;
     auto moved = displace(*source, *height, settings, limit_of(options), &out.stats, options.cancel);

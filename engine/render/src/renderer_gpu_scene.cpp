@@ -1292,7 +1292,8 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
     for (std::uint32_t k = 1; k < v.levels; ++k) {
         const std::string& name = lod_level_mesh(mr, int(k));
         if (!named_mesh_ok(name)) return kNone;
-        v.meshName[k] = name;
+        // A level that draws the renderer's own mesh goes by the first level's name (the displaced surface's, if any).
+        v.meshName[k] = name == mr.mesh ? v.meshName[0] : name;
         v.mesh[k] = name == mr.mesh ? sm.mesh : assets_->mesh(name);
         if (!mesh_ok(*v.mesh[k], assets_->accel_input(), skins_.on()) || mesh_is_blended(mr, *v.mesh[k], sm.material))
             return kNone;
