@@ -48,10 +48,17 @@ vec3 fa_mc_oct(vec2 o) {
     return normalize(n);
 }
 
-// `draw` is the instance of the indirect draw, `corner` the vertex of its 384 (three a triangle).
+// `draw` is the instance of the indirect draw and `corner` the index of the vertex. Below 384 it is a corner of the 384
+// of a draw of one cluster an instance (three a triangle). From 384 on the draw is of compacted indices (cluster_cull.glsl):
+// the cluster's place in the list and the vertex within the cluster, so the instance says nothing.
 void fa_mc_fetch_at(uint draw, uint corner) {
     uint cluster;
-    if (fa_mc_ctrl.w[fa_mc_a.y].v > fa_mc_a.z) {
+    bool compacted = corner >= 384u;
+    if (compacted) {
+        uvec2 entry = fa_mc_list.item[fa_mc_a.x + ((corner - 384u) >> 7)].v;
+        fa_mc_instance = entry.x;
+        cluster = entry.y;
+    } else if (fa_mc_ctrl.w[fa_mc_a.y].v > fa_mc_a.z) {
         // The list did not fit (or the work list before it): every instance is drawn with its coarsest clusters.
         fa_mc_instance = draw / fa_mc_b.z;
         cluster = fa_mc_data.w[fa_mc_b.y + draw % fa_mc_b.z].v;
@@ -82,7 +89,10 @@ void fa_mc_fetch_at(uint draw, uint corner) {
     uint indices = fa_mc_data.w[at + 8u].v;
     uint triangles = fa_mc_data.w[at + 9u].v >> 16;
     uint local = 0u;
-    if (corner / 3u < triangles) local = (fa_mc_data.w[indices + corner / 3u].v >> ((corner % 3u) * 8u)) & 255u;
+    if (compacted)
+        local = (corner - 384u) & 127u;
+    else if (corner / 3u < triangles)
+        local = (fa_mc_data.w[indices + corner / 3u].v >> ((corner % 3u) * 8u)) & 255u;
 
     uint v = vertices + local * stride;
     fa_mc_position = vec3(uintBitsToFloat(fa_mc_data.w[v].v), uintBitsToFloat(fa_mc_data.w[v + 1u].v),

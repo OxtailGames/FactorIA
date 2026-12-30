@@ -574,6 +574,9 @@ struct Renderer::Impl {
     // PostPlan::needsVelocity of the last job plan_job planned (RendererTestAccess::last_job_needs_velocity): what the job asked for, before
     // the GPU is asked whether it can make the image.
     bool lastJobNeedsVelocity = false;
+    // By job (its name) and bucket of the GPU scene, 1 where the job's last depth prepass drew a cluster part that can
+    // take compacted indices: its next cull writes them (GpuCullCamera::indices).
+    std::map<std::string, std::vector<std::uint8_t>> compactionJobs;
     // RendererTestAccess::probe_camera: the entity bits of the only camera whose velocity and reactive images the probes copy (probeCameraOnly false = every camera, the last wins; the first entity's bits are 0).
     std::uint64_t probeCamera = 0;
     bool probeCameraOnly = false;
@@ -1529,6 +1532,9 @@ struct Renderer::Impl {
     std::vector<VisDraw> visDraws;         // of the job being drawn
     bool clusterVisibility = false;        // the clusters draw through the visibility buffer (set_cluster_visibility)
     bool clusterVisibilityWarned = false;  // why it does not run here was said
+    // The depth prepass draws cluster lists with compacted indices (cluster_cull.glsl). Off: tests only, to compare.
+    bool clusterCompaction = true;
+    std::uint64_t clusterCompactedDraws = 0;  // the draws that bound them, since the renderer started (tests read it)
     // Draws the ids of the camera's clusters and lists their tiles (outside the main pass), and takes the main pass on
     // from that depth. Nothing, with visDraws empty, when the picture or no part of it can be drawn so.
     void draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const mesh_fa_mesh_vs_params_t& vs);
