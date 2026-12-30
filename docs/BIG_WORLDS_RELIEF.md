@@ -47,7 +47,9 @@ distance, so beyond `displacementDistance` it can be off the flat ground by up t
 default scale). A plant on a slope or between two vertices can differ from the drawn ground by a fraction of that height.
 Entities that are not foliage keep their transforms. Decals are projected on the moved surface (their box must be as tall
 as the relief), and what is composed into the [ground texture](rendering/RENDERING_GROUND.md) follows it. Motion vectors, the depth
-prepass and the shadow passes run the same vertex shader.
+prepass and the shadow passes run the same vertex shader. A cached virtual shadow page is drawn again when a level of the
+ground changes under it, not on every step of the camera: in the rings where a level morphs or the relief fades, its
+shadow can be of a slightly earlier camera position (a millimetres-deep relief does not show it; a deep one may).
 
 **Collision.** By default the collider is the heightmap's surface, flat where the picture is not.
 `Terrain.displacedCollision` adds the layers' relief to the collider's samples (with `heightBlend`, and whether

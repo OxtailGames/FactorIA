@@ -1013,6 +1013,13 @@
           "default": 200000,
           "description": "The most triangles a displaced mesh is drawn with where mesh clusters are not (render.meshClusters off, OpenGL ES, WebGL2, the web): the finest cut of its file that fits."
         },
+        "terrainDisplacementTriangles": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4000000,
+          "default": 500000,
+          "description": "The most triangles the finer grids of a Terrain with displacement draw (Terrain.displacement, docs/BIG_WORLDS_RELIEF.md). Over it the finest grid gets coarser, the same wherever the camera looks. 0: terrain has no relief."
+        },
         "gpuDriven": {
           "type": "boolean",
           "default": false,
