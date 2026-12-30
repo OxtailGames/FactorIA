@@ -94,7 +94,8 @@ struct Expected {
         });
     }
     void ring(Vec2 centre, float radius, float width, Color color) {
-        lay(color, [&](Vec2 p) { return std::fabs(std::hypot(p.x - centre.x, p.y - centre.y) - radius) - width * 0.5f; });
+        lay(color,
+            [&](Vec2 p) { return std::fabs(std::hypot(p.x - centre.x, p.y - centre.y) - radius) - width * 0.5f; });
     }
     void disc(Vec2 centre, float radius, Color color) {
         lay(color, [&](Vec2 p) { return std::hypot(p.x - centre.x, p.y - centre.y) - radius; });

@@ -109,16 +109,18 @@ TEST_CASE("editor closing test: no source, build file, notice or binary has Dear
         return text;
     };
     const std::string name = std::string("im") + "gui";
-    for (const char* file : {"CMakeLists.txt", "external/CMakeLists.txt", "tools/editor/CMakeLists.txt",
-                             "tools/toolui/CMakeLists.txt"}) {
+    for (const char* file :
+         {"CMakeLists.txt", "external/CMakeLists.txt", "tools/editor/CMakeLists.txt", "tools/toolui/CMakeLists.txt"}) {
         CAPTURE(file);
         std::ifstream in(repo / file, std::ios::binary);
         std::string line;
         int lines = 0;
-        for (; std::getline(in, line); ++lines) CHECK(lower(line.substr(0, line.find('#'))).find(name) == std::string::npos);
+        for (; std::getline(in, line); ++lines)
+            CHECK(lower(line.substr(0, line.find('#'))).find(name) == std::string::npos);
         CHECK(lines > 10);
     }
-    for (const ThirdPartyComponent& c : third_party_components()) CHECK(lower(c.name + " " + c.url).find(name) == std::string::npos);
+    for (const ThirdPartyComponent& c : third_party_components())
+        CHECK(lower(c.name + " " + c.url).find(name) == std::string::npos);
 
     // This program links the whole editor: none of the library's names or texts is in it.
     std::ifstream in(running_executable_path(), std::ios::binary);
@@ -127,10 +129,10 @@ TEST_CASE("editor closing test: no source, build file, notice or binary has Dear
         std::reverse(backwards.begin(), backwards.end());
         return binary.find(backwards) != std::string::npos;
     };
-    CHECK(has("nward eb tonnac IU"));      // a text of the editor's own is found this way
-    CHECK_FALSE(has("txt.gol_iugmi"));     // the library's log file
-    CHECK_FALSE(has("iuGmI5N"));           // its symbols, as GCC and Clang name them
-    CHECK_FALSE(has("@@iuGmI@"));          // and as MSVC does
+    CHECK(has("nward eb tonnac IU"));   // a text of the editor's own is found this way
+    CHECK_FALSE(has("txt.gol_iugmi"));  // the library's log file
+    CHECK_FALSE(has("iuGmI5N"));        // its symbols, as GCC and Clang name them
+    CHECK_FALSE(has("@@iuGmI@"));       // and as MSVC does
 }
 
 TEST_CASE("editor closing test: every panel opens, costs no frame once still, and closes") {

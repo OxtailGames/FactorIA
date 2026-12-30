@@ -8,7 +8,7 @@
 #
 # --input measures input latency instead: the editor gives its own window pointer and wheel events (the pointer over a
 # panel, a splitter dragged, a tab moved, the Hierarchy scrolled) and times each to the submitted frame, with an empty
-# scene and with a scene of N entities (100000). Milliseconds as median, 99th percentile and worst.
+# scene, with the example game and with a scene of N entities (100000). Milliseconds as median, 99th percentile and worst.
 #
 # Without --factoria it builds factoria in Release into build/editor-baseline. It opens editor windows (about five
 # minutes in all) with a HOME of its own, so no settings of the user are read or written. Without a display that draws
@@ -233,7 +233,9 @@ try:
     empty = project("empty")
     if input_only:
         result["entities"] = entities
-        result["input"] = [measure_input("empty", empty), measure_input("large", large_project())]
+        result["input"] = [measure_input("empty", empty), measure_input("example", project("example")),
+                           measure_input("large", large_project())]
+        result["example"] = os.path.basename(example)
     starts = []
     for i in range(0 if input_only else 4):  # the first one warms the system's caches and is not counted
         editor = Editor(empty, f"start{i}")

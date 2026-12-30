@@ -19,8 +19,8 @@ test fails on them.
 `--input` (`-InputLatency`) measures input latency instead. Fifteen seconds after its start the editor gives its own
 window events, one after each frame, and times each from the event to the frame it caused being submitted, without the
 wait for the display's picture: the pointer over the Hierarchy, the tallest splitter dragged, the Inspector's tab dragged
-into the Hierarchy's group and out again, and the wheel over the Hierarchy. It does so with an empty scene and with a scene
-of `--entities` entities (100000). `wallMs` and `cpuMs` (the window's thread; not on Windows) are median, 99th
+into the Hierarchy's group and out again, and the wheel over the Hierarchy. It does so with an empty scene, with the
+example game and with a scene of `--entities` entities (100000). `wallMs` and `cpuMs` (the window's thread; not on Windows) are median, 99th
 percentile and worst. The budgets are 2, 4 and 8 ms of processor time.
 
 ```bash
