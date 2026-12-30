@@ -3115,6 +3115,36 @@ TEST_CASE("gpu scene: a teleported character, out of the picture and back, is as
     }
 }
 
+TEST_CASE("gpu scene: a character whose parent teleports leaves no trail, on both paths") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    const DrivenOff off;
+    {
+        World w;
+        build_scene(w);
+        if (!supported(g, w)) return;
+    }
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        World w;
+        const Characters c = build_characters(w, false);
+        add_motion_blur(w);
+        const Entity root = w.create("root");
+        w.add<Transform>(root);
+        w.set_parent(c.rigs[1], root);
+        g.renderer.set_gpu_driven(driven);
+        update_animators(w, 0.08f);
+        for (int i = 0; i < 4; ++i) g.render(w, 1.0f / 60.0f);
+        w.get<Transform>(root)->position = {1.5f, 0, 1.0f};
+        w.interp_teleport(root);
+        const Image jumped = g.render(w, 1.0f / 60.0f);
+        if (driven) CHECK(g.renderer.stats().gpuInstances == 9);
+        g.render(w, 1.0f / 60.0f);
+        check_same(jumped, g.render(w, 1.0f / 60.0f));  // as it is when it has stood there for a while
+    }
+}
+
 TEST_CASE("gpu scene: a raised maxActiveMorphTargets reaches the records already made") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

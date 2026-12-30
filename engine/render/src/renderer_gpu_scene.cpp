@@ -54,6 +54,9 @@ constexpr std::uint32_t kRowBytes = 64, kPrevBytes = 48, kArgBytes = 20;
 // gpu_cull.glsl: 96 bins of view depth and 8 fade steps of Foliage counted, then the rows taken of each and the count
 // of each 8 bins of depth.
 constexpr std::size_t kBins = 96, kFadeSteps = 8, kBinWords = 2 * (kBins + kFadeSteps) + kBins / 8;
+// The bins are zeroed, copied and read back every frame (2.6 KB a bucket): with more buckets than this the draws go in
+// their own order, since each holds few instances and the copy would cost more than the overdraw.
+constexpr std::size_t kNearFirstBuckets = 2048;
 constexpr std::uint32_t kStepShift = 20, kBucketMask = (1u << kStepShift) - 1;  // of MeshBatch::gpu
 static_assert(kFadeSteps == std::size_t(kFoliageFadeSteps));
 constexpr std::uint32_t kAlive = 1, kCasts = 2;
@@ -1153,8 +1156,8 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
             place(slot, model);
             if (slot.casts) log_shadow(slot);
             // A teleport is no motion: where it was is nothing to blur from.
-            if (const std::uint32_t t = world.teleport_count(slot.entity); t != slot.teleports) {
-                slot.teleports = t;
+            if (const std::uint32_t jumps = teleports_of(world, slot.entity); jumps != slot.teleports) {
+                slot.teleports = jumps;
                 slot.committed = slot.prev = model;
             }
             if (!slot.changed) {
@@ -1396,7 +1399,7 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
         if (why != GpuStay::None) {
             stay(why);
             if (kept) {
-                left_.push_back({sm.entity, slots_[s].prev, slots_[s].committed, postSerial_});
+                left_.push_back({sm.entity, slots_[s].prev, slots_[s].committed, postSerial_, slots_[s].teleports});
                 release(s);
             }
             continue;
@@ -1431,7 +1434,7 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
             slot.generation = generation;
             slot.entity = sm.entity;
             slot.committed = slot.prev = sm.model;
-            slot.teleports = world.teleport_count(sm.entity);
+            slot.teleports = teleports_of(world, sm.entity);
             if (sm.entity.index >= slotOf_.size()) slotOf_.resize(std::size_t(sm.entity.index) + 1, kNone);
             slotOf_[sm.entity.index] = s;
             ++live_;
@@ -1462,8 +1465,8 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
         const Color t = sm.mr->tint;
         slot.tint = pack_instance_tint(to_scene(Color{t.r, t.g, t.b, 1.0f}, linear_));
         place(slot, sm.model);
-        if (const std::uint32_t t = world.teleport_count(sm.entity); t != slot.teleports) {  // no motion, as above
-            slot.teleports = t;
+        if (const std::uint32_t jumps = teleports_of(world, sm.entity); jumps != slot.teleports) {  // as above
+            slot.teleports = jumps;
             slot.committed = slot.prev = sm.model;
         }
         // The boxes of the casters and the receivers are kept: a mesh, a matrix or a shadow switch changes them.
@@ -2083,7 +2086,7 @@ GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vect
     const std::size_t tailAt = std::size_t(argRows_) * 5 * viewCount;
     // Foliage takes the second pass whatever the order: the fade steps are placed behind the rest.
     const bool fading = !later && plantCount_ && camera.plants;
-    const int order = camera.nearFirst ? 1 : fading ? 2 : 0;
+    const int order = camera.nearFirst && buckets_.size() <= kNearFirstBuckets ? 1 : fading ? 2 : 0;
     const std::size_t argWords = tailAt + 2 + (order ? buckets_.size() * 3 * kBinWords : 0);
     const std::size_t recordCount = plantCount_ ? std::size_t(plantAt_) + plantHigh_ : slots_.size();
     job->plants = !later && camera.plants ? *camera.plants : GpuPlantView{};

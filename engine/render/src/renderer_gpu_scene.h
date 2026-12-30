@@ -113,6 +113,13 @@ struct GpuCullView {
     float texels = 0;          // of a shadow map's side, what the error of its mesh clusters is measured in
 };
 
+// The teleports of `e` and of every parent above it: a jump of any of them moves the model, and none of them is a motion.
+inline std::uint32_t teleports_of(const World& world, Entity e) {
+    std::uint32_t n = 0;
+    for (; !e.is_null(); e = world.transform_parent(e)) n += world.teleport_count(e);
+    return n;
+}
+
 // ---- Foliage (M129.4c1b): its instances are records too ----
 inline constexpr std::uint32_t kMaxPlantFields = 128, kMaxPlants = 1u << 18, kPushGroups = 4, kPushActors = 8;
 
