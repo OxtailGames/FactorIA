@@ -236,6 +236,19 @@ std::vector<std::pair<std::size_t, std::size_t>> weighted_ranges(const std::vect
 Result<void> parallel_for(std::string_view name, std::size_t count, std::size_t grain,
                           const std::function<void(const Chunk&)>& fn, std::uint64_t seed = 0);
 
+// While one lives, a parallel_for of this thread (and one nested in its chunks) asks at most `helpers` workers to help
+// the calling thread: for work behind a frame, which must leave it cores. Chunks and results are the same.
+class HelperLimit {
+public:
+    explicit HelperLimit(std::size_t helpers);
+    ~HelperLimit();
+    HelperLimit(const HelperLimit&) = delete;
+    HelperLimit& operator=(const HelperLimit&) = delete;
+
+private:
+    std::size_t previous_;
+};
+
 // fn's result for every chunk, in chunk order. T must be default-constructible (and not bool: std::vector<bool> packs
 // bits, so two chunks would write the same byte).
 template <class T, class Fn>

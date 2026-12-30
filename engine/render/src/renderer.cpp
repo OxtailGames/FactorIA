@@ -2537,6 +2537,9 @@ std::size_t Renderer::displacement_entries() const {
 std::uint64_t Renderer::displacement_bakes() const {
     return impl_ && impl_->assets ? impl_->assets->displacement_bakes() : 0;
 }
+void Renderer::set_displacement_upload_budget(std::size_t bytes) {
+    if (impl_ && impl_->assets) impl_->assets->set_displacement_upload_budget(bytes);
+}
 
 void Renderer::wait_displacements() {
     if (impl_ && impl_->assets) impl_->assets->wait_displacements();

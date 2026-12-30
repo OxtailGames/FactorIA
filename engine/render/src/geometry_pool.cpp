@@ -158,7 +158,7 @@ std::optional<PageRanges::Range> GeometryPool::take(Space& space, std::uint32_t 
     return space.ranges.allocate(count);
 }
 
-bool GeometryPool::fill(gpu::CommandList& list, Space& space, PageRanges::Range range, const void* data,
+bool GeometryPool::fill(gpu::CommandList& list, Space& space, std::uint32_t page, std::uint32_t at, const void* data,
                         std::uint32_t count) {
     const std::size_t bytes = std::size_t(count) * space.stride;
     gpu::BufferDesc d;
@@ -175,8 +175,8 @@ bool GeometryPool::fill(gpu::CommandList& list, Space& space, PageRanges::Range 
     }
     gpu::BufferCopy c;
     c.src = source;
-    c.dst = space.buffers[range.page];
-    c.dstOffset = std::size_t(range.offset) * space.stride;
+    c.dst = space.buffers[page];
+    c.dstOffset = std::size_t(at) * space.stride;
     c.size = bytes;
     list.copy_buffer_to_buffer(c);
     device_.destroy_buffer(source);  // every backend keeps it until the copy has run
@@ -187,6 +187,26 @@ std::optional<GeometryPool::Mesh> GeometryPool::add(gpu::CommandList& list, cons
                                                     std::size_t vertexCount, const std::uint32_t* indices,
                                                     std::size_t indexCount, std::uint64_t frame,
                                                     const Streams& streams) {
+    std::uint8_t mask = 0;
+    for (std::size_t k = 0; k < kPoolStreams; ++k)
+        if (streams[k]) mask |= std::uint8_t(1u << k);
+    const std::optional<Mesh> out = reserve(vertexCount, indexCount, mask, frame);
+    if (!out) return std::nullopt;
+    const std::uint32_t v = std::uint32_t(vertexCount);
+    bool ok = write(list, out->id, kVertexData, 0, vertices, v) &&
+              write(list, out->id, kIndexData, 0, indices, std::uint32_t(indexCount));
+    for (std::size_t k = 0; ok && k < kPoolStreams; ++k)
+        if (streams[k]) ok = write(list, out->id, kStreamData + k, 0, streams[k], v);
+    if (ok) return out;
+    const auto it = meshes_.find(out->id);  // nothing drew it: back at once
+    give_back(it->second);
+    meshes_.erase(it);
+    drop_empty_pages();
+    return std::nullopt;
+}
+
+std::optional<GeometryPool::Mesh> GeometryPool::reserve(std::size_t vertexCount, std::size_t indexCount,
+                                                        std::uint8_t streamMask, std::uint64_t frame) {
     collect(frame);
     // Byte offsets are bound as int (gpu::Bindings): a mesh past that stays in buffers of its own.
     constexpr std::size_t kMostBytes = std::size_t(std::numeric_limits<std::int32_t>::max()) / 2;
@@ -199,18 +219,17 @@ std::optional<GeometryPool::Mesh> GeometryPool::add(gpu::CommandList& list, cons
     const auto v = take(vertices_, e.vertexCount);
     if (!v) return std::nullopt;
     const auto i = take(indices_, e.indexCount);
-    bool ok =
-        i && fill(list, vertices_, *v, vertices, e.vertexCount) && fill(list, indices_, *i, indices, e.indexCount);
+    bool ok = i.has_value();
     e.vertices = *v;
     if (i) e.indices = *i;
     for (std::size_t k = 0; ok && k < kPoolStreams; ++k) {
-        if (!streams[k]) continue;
+        if (!(streamMask & (1u << k))) continue;
         const auto r = take(streams_[k], e.vertexCount);
         if (r) {
             e.streams[k] = *r;
             e.streamMask |= std::uint8_t(1u << k);
         }
-        ok = r && fill(list, streams_[k], *r, streams[k], e.vertexCount);
+        ok = r.has_value();
     }
     if (!ok) {
         if (!i) e.indexCount = 0;  // nothing was taken there
@@ -231,6 +250,22 @@ std::optional<GeometryPool::Mesh> GeometryPool::add(gpu::CommandList& list, cons
     }
     meshes_.emplace(out.id, e);
     return out;
+}
+
+bool GeometryPool::write(gpu::CommandList& list, std::uint32_t id, std::size_t what, std::uint32_t first,
+                         const void* data, std::uint32_t count) {
+    const auto it = meshes_.find(id);
+    if (it == meshes_.end() || what >= kStreamData + kPoolStreams) return false;
+    const Entry& e = it->second;
+    const std::uint32_t size = what == kIndexData ? e.indexCount : e.vertexCount;
+    if (first > size || count > size - first) return false;
+    if (what >= kStreamData && !(e.streamMask & (1u << (what - kStreamData)))) return false;
+    if (count == 0) return true;
+    Space& space = what == kVertexData ? vertices_ : what == kIndexData ? indices_ : streams_[what - kStreamData];
+    const PageRanges::Range range = what == kVertexData  ? e.vertices
+                                    : what == kIndexData ? e.indices
+                                                         : e.streams[what - kStreamData];
+    return fill(list, space, range.page, range.offset + first, data, count);
 }
 
 void GeometryPool::release(std::uint32_t id, std::uint64_t frame) {

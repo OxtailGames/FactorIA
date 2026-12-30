@@ -338,3 +338,64 @@ TEST_CASE("displacement on a GPU: a value that keeps changing bakes nothing, kee
     CHECK(g.renderer.displacement_entries() == 1);
     CHECK(apart(flat, g.render(w)) == 0);
 }
+
+TEST_CASE("displacement on a GPU: a finished mesh goes up a piece a frame and is switched to when it is whole") {
+    Gfx& g = gfx();
+    Restore restore;
+    struct Budget {
+        ~Budget() {
+            gfx().renderer.set_displacement_upload_budget(4u << 20);
+            gfx().renderer.set_geometry_pool(false);
+        }
+    } const budget;
+    write_picture("assets/dp_bumps.png", 128, 128, bumps);
+    for (const bool pool : {false, true}) {
+        CAPTURE(pool);
+        g.renderer.clear_asset_cache();
+        g.renderer.set_geometry_pool(pool);
+        g.renderer.set_displacement_upload_budget(4u << 20);
+        World w;
+        add_camera(w, {0, 0, 2.6f});
+        const Entity ball = make(w, "ball", {0, 0, 0});
+        w.add<MeshRenderer>(ball).mesh = "sphere";
+        const Image flat = settled(g, w, false);
+        const std::uint32_t alone = g.renderer.geometry_pool_stats().meshes;  // the flat meshes
+        CHECK((alone > 0) == pool);
+        w.get<MeshRenderer>(ball)->displacementMap = "assets/dp_bumps.png";
+        w.get<MeshRenderer>(ball)->displacementScale = 0.3f;
+        const Image moved = settled(g, w, false);
+        REQUIRE(apart(flat, moved) > 20);
+        CHECK(g.renderer.geometry_pool_stats().meshes == (pool ? alone + 1 : 0));
+
+        g.renderer.clear_asset_cache();
+        g.renderer.set_displacement_upload_budget(4u << 10);
+        int frames = 0, flatFrames = 0;
+        Image img = g.render(w);
+        for (; g.renderer.displacements_loading() && frames < 5000; ++frames) {
+            img = g.render(w);
+            // Never half a mesh: the flat one, or a whole displaced one.
+            const bool stillFlat = apart(flat, img) == 0;
+            flatFrames += stillFlat ? 1 : 0;
+            if (!stillFlat) REQUIRE(apart(moved, img) == 0);
+        }
+        // The upload took frames: many of them in pieces, and one a buffer for a mesh that has buffers of its own.
+        CHECK(flatFrames >= (pool ? 20 : 2));
+        CHECK(frames > flatFrames);
+        CHECK(apart(moved, g.render(w)) == 0);
+
+        // Given up halfway: nothing asks for it any more, and what was up goes.
+        g.renderer.clear_asset_cache();
+        for (int i = 0; i < 2; ++i) g.render(w);
+        REQUIRE(g.renderer.displacements_loading());
+        w.get<MeshRenderer>(ball)->displacementMap.clear();
+        for (int i = 0; i < 60; ++i) g.render(w);
+        CHECK(g.renderer.geometry_pool_stats().meshes == alone);
+        // Dropped halfway: the flat mesh it takes its materials from is loaded again.
+        w.get<MeshRenderer>(ball)->displacementMap = "assets/dp_bumps.png";
+        for (int i = 0; i < 2; ++i) g.render(w);
+        g.renderer.set_geometry_pool(!pool);
+        CHECK(apart(flat, g.render(w)) == 0);
+        g.renderer.wait_displacements();
+        CHECK(apart(moved, g.render(w)) == 0);
+    }
+}

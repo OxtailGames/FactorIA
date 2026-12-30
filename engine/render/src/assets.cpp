@@ -229,6 +229,25 @@ gpu::Buffer make_data_buffer(gpu::Device& device, const void* data, std::size_t 
     return device.make_buffer(d);
 }
 
+// A part whose data is in the shared buffers: the ranges it draws from.
+void use_pooled(SubMesh& m, const GeometryPool::Mesh& pooled) {
+    m.vb = pooled.vb;
+    m.ib = pooled.ib;
+    m.baseVertex = int(pooled.baseVertex);
+    m.ibOffset = int(std::size_t(pooled.firstIndex) * sizeof(std::uint32_t));
+    m.poolMesh = pooled.id;
+    // The streams are ranges too; a part that is not pooled gets buffers of its own where its streams are made.
+    const auto at = [&](PoolStream k) {
+        return int(std::size_t(pooled.streamBase[std::size_t(k)]) * kPoolStreamStride[std::size_t(k)]);
+    };
+    m.uv1Vb = pooled.stream[std::size_t(PoolStream::Uv1)];
+    m.uv1At = at(PoolStream::Uv1);
+    m.color1Vb = pooled.stream[std::size_t(PoolStream::Color1)];
+    m.color1At = at(PoolStream::Color1);
+    m.windVb = pooled.stream[std::size_t(PoolStream::Wind)];
+    m.windAt = at(PoolStream::Wind);
+}
+
 // `pool` and `list` (both or neither): the part goes to the shared buffers when they take it.
 SubMesh upload_submesh(gpu::Device& device, const std::vector<MeshVertex>& v, const std::vector<std::uint32_t>& idx,
                        const char* label, bool accel = false, bool storage = false, GeometryPool* pool = nullptr,
@@ -238,21 +257,7 @@ SubMesh upload_submesh(gpu::Device& device, const std::vector<MeshVertex>& v, co
     if (pool && list)
         pooled = pool->add(*list, v.data(), v.size(), idx.data(), idx.size(), device.frame_index(), streams);
     if (pooled) {
-        m.vb = pooled->vb;
-        m.ib = pooled->ib;
-        m.baseVertex = int(pooled->baseVertex);
-        m.ibOffset = int(std::size_t(pooled->firstIndex) * sizeof(std::uint32_t));
-        m.poolMesh = pooled->id;
-        // The streams are ranges too; a part that is not pooled gets buffers of its own where its streams are made.
-        const auto at = [&](PoolStream k) {
-            return int(std::size_t(pooled->streamBase[std::size_t(k)]) * kPoolStreamStride[std::size_t(k)]);
-        };
-        m.uv1Vb = pooled->stream[std::size_t(PoolStream::Uv1)];
-        m.uv1At = at(PoolStream::Uv1);
-        m.color1Vb = pooled->stream[std::size_t(PoolStream::Color1)];
-        m.color1At = at(PoolStream::Color1);
-        m.windVb = pooled->stream[std::size_t(PoolStream::Wind)];
-        m.windAt = at(PoolStream::Wind);
+        use_pooled(m, *pooled);
     } else {
         m.vb = make_data_buffer(device, v.data(), v.size() * sizeof(MeshVertex), label, false, accel, storage);
         m.ib = make_data_buffer(device, idx.data(), idx.size() * sizeof(std::uint32_t), label, true, accel);
@@ -2587,69 +2592,148 @@ MeshAsset* Assets::load_mesh(const std::string& name) {
     return &m;
 }
 
-void Assets::upload_displaced(MeshAsset& out, const DisplacedCut& cut, const MeshAsset& base) {
+void prepare_displaced_part(DisplacedPart& part, bool accel) {
+    // The wind channel, as MeshLoader::upload makes it.
+    part.wind.clear();
+    part.wind.reserve(part.color1.size() * 2);
+    for (const std::uint32_t c : part.color1) {
+        part.wind.push_back(float(c & 0xFFFFu));
+        part.wind.push_back(float(c >> 16));
+    }
+    compute_bounds(part.vertices, part.bmin, part.bmax);
+    if (accel)
+        part.emitter = std::make_shared<const EmitterGeometry>(make_emitter_geometry(
+            part.vertices.data(), sizeof(MeshVertex), part.vertices.size(), part.indices.data(), part.indices.size()));
+}
+
+bool Assets::upload_displaced(DisplacedUpload& up, const DisplacedCut& cut, std::size_t& budget) {
+    // The copy into a page is a command outside a pass.
+    if (gpu_.commands().pass_state() != gpu::PassState::None) return false;
+    const MeshAsset& base = *up.base;
+    while (up.part < cut.parts.size() && !base.parts.empty()) {
+        const DisplacedPart& part = cut.parts[up.part];
+        if (up.piece < 0) {
+            const SubMesh* from = &base.parts[std::min(up.part, base.parts.size() - 1)];
+            for (const SubMesh& p : base.parts)
+                if (p.gltfMaterial == part.material) {
+                    from = &p;
+                    break;
+                }
+            SubMesh sm;
+            // The material is the flat part's; its textures stay the flat mesh's (drop_displaced_of when those go).
+            sm.materialName = from->materialName;
+            sm.gltfMaterial = from->gltfMaterial;
+            sm.baseColor = from->baseColor;
+            sm.normalScale = from->normalScale;
+            sm.occlusionStrength = from->occlusionStrength;
+            sm.hasPbr = from->hasPbr;
+            sm.layers = from->layers;
+            sm.layersPacked = from->layersPacked;
+            sm.metallic = from->metallic;
+            sm.roughness = from->roughness;
+            sm.emissiveFactor = from->emissiveFactor;
+            sm.doubleSided = from->doubleSided;
+            sm.blended = from->blended;
+            sm.alphaClip = from->alphaClip;
+            sm.alphaCutoff = from->alphaCutoff;
+            sm.hasUv = from->hasUv;
+            if (texture_streaming() && sm.hasUv) sm.uvDensity = part.uvDensity;
+            sm.texture = from->texture;
+            sm.mrTex = from->mrTex;
+            sm.normalTex = from->normalTex;
+            sm.occlusionTex = from->occlusionTex;
+            sm.emissiveTex = from->emissiveTex;
+            sm.vertexCount = int(part.vertices.size());
+            sm.indexCount = int(part.indices.size());
+            sm.bmin = part.bmin;
+            sm.bmax = part.bmax;
+            if (accelInput_) {
+                sm.emitter = part.emitter;
+                if (!sm.emitter)  // ray tracing was switched on while the cut was made
+                    sm.emitter = std::make_shared<const EmitterGeometry>(
+                        make_emitter_geometry(part.vertices.data(), sizeof(MeshVertex), part.vertices.size(),
+                                              part.indices.data(), part.indices.size()));
+            }
+            if (GeometryPool* const pool = sm.blended ? nullptr : upload_pool()) {
+                std::uint8_t mask = 0;
+                if (!part.uv1.empty()) mask |= std::uint8_t(1u << std::size_t(PoolStream::Uv1));
+                if (!part.color1.empty())
+                    mask |=
+                        std::uint8_t((1u << std::size_t(PoolStream::Color1)) | (1u << std::size_t(PoolStream::Wind)));
+                if (const auto pooled =
+                        pool->reserve(part.vertices.size(), part.indices.size(), mask, gpu_.device().frame_index()))
+                    use_pooled(sm, *pooled);
+            }
+            up.mesh.parts.push_back(std::move(sm));
+            up.piece = 0;
+            up.first = 0;
+        }
+        SubMesh& sm = up.mesh.parts.back();
+        // The buffers of a part, in the order of `piece`.
+        struct Piece {
+            const void* data;
+            std::size_t count, stride, poolData;
+            gpu::Buffer* own;
+            const char* label;
+        };
+        const auto stream = [](PoolStream k) { return GeometryPool::kStreamData + std::size_t(k); };
+        const std::array<Piece, 5> pieces{{
+            {part.vertices.data(), part.vertices.size(), sizeof(MeshVertex), GeometryPool::kVertexData, &sm.vb,
+             base.key.c_str()},
+            {part.indices.data(), part.indices.size(), sizeof(std::uint32_t), GeometryPool::kIndexData, &sm.ib,
+             base.key.c_str()},
+            {part.uv1.data(), part.uv1.size() / 2, 2 * sizeof(float), stream(PoolStream::Uv1), &sm.uv1Vb, "uv1"},
+            {part.color1.data(), part.color1.size(), sizeof(std::uint32_t), stream(PoolStream::Color1), &sm.color1Vb,
+             "color1"},
+            {part.wind.data(), part.wind.size() / 2, 2 * sizeof(float), stream(PoolStream::Wind), &sm.windVb, "wind"},
+        }};
+        const Piece& p = pieces[std::size_t(up.piece)];
+        if (p.count > 0) {
+            if (budget == 0) return false;
+            if (sm.poolMesh) {
+                const std::size_t count = std::min(p.count - up.first, std::max<std::size_t>(budget / p.stride, 1));
+                gpu_.note_work();
+                if (!pool_->write(gpu_.commands(), sm.poolMesh, p.poolData, up.first,
+                                  static_cast<const std::byte*>(p.data) + up.first * p.stride, std::uint32_t(count))) {
+                    // No memory for the source of the copy: the part gets buffers of its own instead.
+                    pool_->release(sm.poolMesh, gpu_.device().frame_index());
+                    sm.poolMesh = 0;
+                    sm.vb = sm.ib = sm.uv1Vb = sm.color1Vb = sm.windVb = {};
+                    sm.baseVertex = sm.ibOffset = sm.uv1At = sm.color1At = sm.windAt = 0;
+                    up.piece = 0;
+                    up.first = 0;
+                    continue;
+                }
+                up.first += std::uint32_t(count);
+                budget -= std::min(budget, count * p.stride);
+                if (up.first < p.count) continue;
+            } else {
+                // A buffer of its own is made with its data: one piece, however large.
+                const std::size_t bytes = p.count * p.stride;
+                const bool index = up.piece == 1;
+                const bool accel = up.piece <= 2 && accelInput_;
+                *p.own = make_data_buffer(gpu_.device(), p.data, bytes, p.label, index, accel);
+                budget -= std::min(budget, bytes);
+            }
+        }
+        up.first = 0;
+        if (++up.piece == int(pieces.size())) {
+            up.piece = -1;
+            ++up.part;
+        }
+    }
+    return true;
+}
+
+void Assets::commit_displaced(MeshAsset& out, DisplacedUpload& up, const DisplacedCut& cut) {
     destroy_mesh(out);
     ++out.geometryVersion;
-    for (std::size_t i = 0; i < cut.parts.size() && !base.parts.empty(); ++i) {
-        const DisplacedPart& part = cut.parts[i];
-        const SubMesh* from = &base.parts[std::min(i, base.parts.size() - 1)];
-        for (const SubMesh& p : base.parts)
-            if (p.gltfMaterial == part.material) {
-                from = &p;
-                break;
-            }
-        // The wind channel, as MeshLoader::upload makes it.
-        std::vector<float> wind;
-        wind.reserve(part.color1.size() * 2);
-        for (const std::uint32_t c : part.color1) {
-            wind.push_back(float(c & 0xFFFFu));
-            wind.push_back(float(c >> 16));
-        }
-        GeometryPool* const pool = from->blended ? nullptr : upload_pool();
-        GeometryPool::Streams streams{};
-        if (!part.uv1.empty()) streams[std::size_t(PoolStream::Uv1)] = part.uv1.data();
-        if (!part.color1.empty()) {
-            streams[std::size_t(PoolStream::Color1)] = part.color1.data();
-            streams[std::size_t(PoolStream::Wind)] = wind.data();
-        }
-        SubMesh sm = upload_submesh(gpu_.device(), part.vertices, part.indices, out.key.c_str(), accelInput_, false,
-                                    pool, pool ? &gpu_.commands() : nullptr, streams);
-        // The material is the flat part's; its textures stay the flat mesh's (drop_displaced_of when those go).
-        sm.materialName = from->materialName;
-        sm.gltfMaterial = from->gltfMaterial;
-        sm.baseColor = from->baseColor;
-        sm.normalScale = from->normalScale;
-        sm.occlusionStrength = from->occlusionStrength;
-        sm.hasPbr = from->hasPbr;
-        sm.layers = from->layers;
-        sm.layersPacked = from->layersPacked;
-        sm.metallic = from->metallic;
-        sm.roughness = from->roughness;
-        sm.emissiveFactor = from->emissiveFactor;
-        sm.doubleSided = from->doubleSided;
-        sm.blended = from->blended;
-        sm.alphaClip = from->alphaClip;
-        sm.alphaCutoff = from->alphaCutoff;
-        sm.hasUv = from->hasUv;
-        if (texture_streaming() && sm.hasUv) sm.uvDensity = part.uvDensity;
-        sm.texture = from->texture;
-        sm.mrTex = from->mrTex;
-        sm.normalTex = from->normalTex;
-        sm.occlusionTex = from->occlusionTex;
-        sm.emissiveTex = from->emissiveTex;
-        if (!sm.poolMesh) {
-            if (!part.uv1.empty())
-                sm.uv1Vb = make_data_buffer(gpu_.device(), part.uv1.data(), part.uv1.size() * sizeof(float), "uv1",
-                                            false, accelInput_);
-            if (!part.color1.empty()) {
-                sm.color1Vb = make_data_buffer(gpu_.device(), part.color1.data(),
-                                               part.color1.size() * sizeof(std::uint32_t), "color1");
-                sm.windVb = make_data_buffer(gpu_.device(), wind.data(), wind.size() * sizeof(float), "wind");
-            }
-        }
-        out.hasWind = out.hasWind || !part.color1.empty();
-        if (sm.alphaClip && clipPartHook_) clipPartHook_(!part.color1.empty());
-        out.parts.push_back(sm);
+    out.parts = std::move(up.mesh.parts);
+    up.mesh.parts.clear();
+    for (std::size_t i = 0; i < out.parts.size(); ++i) {
+        const bool wind = !cut.parts[i].color1.empty();
+        out.hasWind = out.hasWind || wind;
+        if (out.parts[i].alphaClip && clipPartHook_) clipPartHook_(wind);
     }
     out.bmin = cut.bmin;
     out.bmax = cut.bmax;

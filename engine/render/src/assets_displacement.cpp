@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <limits>
 #include <exception>
 #include <functional>
 #include <new>
@@ -42,7 +43,8 @@ struct DisplaceJob {
     displacement::Options options;
     std::uint64_t fallback = 0;
     bool exported = false;
-    bool fine = false;  // the coarse version is drawn already
+    bool fine = false;   // the coarse version is drawn already
+    bool accel = false;  // ray tracing is on
     std::atomic<bool> cancel{false};
     // Written by the job, read once its handle is done.
     std::optional<DisplacedCut> cut;
@@ -56,8 +58,9 @@ struct Assets::Displaced {
     const MeshAsset* base = nullptr;   // the flat mesh the parts took their materials from
     bool ready = false;                // `asset` has parts
     Step step = Step::First;
-    std::shared_ptr<DisplaceJob> job;
+    std::shared_ptr<DisplaceJob> job;  // until its cut is on the GPU
     jobs::Handle handle;
+    std::unique_ptr<DisplacedUpload> upload;  // that cut on its way there
     std::uint64_t used = 0;
     std::uint64_t born = 0;  // when a component last changed to it
     bool changed = false;    // a component changed to this value from another one: not made while it keeps changing
@@ -225,10 +228,13 @@ Result<DisplacedCut> make_cut(const DisplaceJob& job) {
 }
 
 void run_displacement(DisplaceJob& job) {
+    // Behind frames: the threads it helps itself with leave most cores to them.
+    const jobs::HelperLimit cores(std::size_t(std::max(1, jobs::worker_count() / 3)));
     try {
         auto cut = make_cut(job);
         if (cut) {
             cut->rays = geometry_of(*cut);
+            for (DisplacedPart& part : cut->parts) prepare_displaced_part(part, job.accel);
             job.cut = std::move(*cut);
         } else {
             job.error = cut.error().message;
@@ -327,20 +333,36 @@ bool Assets::displaced_pending(const Displaced& d) const {
     return d.used + kRecentFrames >= displacementTick_ && (d.step == Step::First || d.step == Step::Fine);
 }
 
-void Assets::poll_displacement(Displaced& d) {
+void Assets::poll_displacement(Displaced& d, std::size_t& budget) {
     if (!d.job || !d.handle.done()) return;
+    DisplaceJob& done = *d.job;
+    if (done.cancel.load() || !done.cut) {
+        if (d.upload) {
+            destroy_mesh(d.upload->mesh);
+            d.upload.reset();
+        }
+        if (!done.fine) displacementFirstDone_ = displacementTick_;
+        if (!done.cancel.load()) {  // cancelled: what it was made for changed, and the step it set stands
+            d.step = Step::Failed;
+            FA_WARN("render", "{}: drawn flat, its displacement map '{}' was not applied: {}. {}", d.baseName,
+                    d.settings.map, done.error, done.hint);
+        }
+        d.job.reset();
+        d.handle = {};
+        return;
+    }
+    if (!d.upload) {
+        MeshAsset* const flat = mesh(d.baseName);
+        d.upload = std::make_unique<DisplacedUpload>();
+        d.upload->base = flat;
+    }
+    if (!upload_displaced(*d.upload, *done.cut, budget)) return;  // the rest in the frames that follow
     const std::shared_ptr<DisplaceJob> job = std::move(d.job);
     d.handle = {};
     if (!job->fine) displacementFirstDone_ = displacementTick_;
-    if (job->cancel.load()) return;  // what it was made for changed: the step it set stands
-    if (!job->cut) {
-        d.step = Step::Failed;
-        FA_WARN("render", "{}: drawn flat, its displacement map '{}' was not applied: {}. {}", d.baseName,
-                d.settings.map, job->error, job->hint);
-        return;
-    }
-    MeshAsset* const base = mesh(d.baseName);
-    upload_displaced(*d.asset, *job->cut, *base);
+    const MeshAsset* const base = d.upload->base;
+    commit_displaced(*d.asset, *d.upload, *job->cut);
+    d.upload.reset();
     d.asset->rayGeometry = job->cut->rays;
     d.asset->flat = base;
     d.base = base;
@@ -376,6 +398,7 @@ void Assets::schedule_displacements(bool now) {
             job->options.cancel = &job->cancel;
             job->options.cacheBytes = displacement::kCacheBytes;
             job->fine = step == Step::Fine;
+            job->accel = accelInput_;
             if (job->fine)  // the files this run draws from are not the ones to delete
                 for (const auto& [other, ignored] : displaced_) job->options.keep.push_back(other);
             job->fallback = displacementFallback_;
@@ -402,8 +425,9 @@ void Assets::update_displacements(World& world) {
         badReliefs_.clear();
     }
     if (displaced_.empty() && displacedByFields_.empty() && shownBy_.empty()) return;
+    std::size_t budget = std::max<std::size_t>(displacementBudget_, 1);
     for (const auto& [name, d] : displaced_) {
-        poll_displacement(*d);
+        poll_displacement(*d, budget);
         if (d->job && d->used + kCancelFrames < displacementTick_) d->job->cancel.store(true);
     }
     if (displacementTick_ % kForgetEvery == 0) forget_displacements();
@@ -445,13 +469,19 @@ void Assets::wait_displacements() {
         for (const auto& [name, d] : displaced_) {
             if (!d->job) continue;
             (void)jobs::wait(d->handle);  // run_displacement throws nothing
-            poll_displacement(*d);
+            std::size_t all = std::numeric_limits<std::size_t>::max();
+            poll_displacement(*d, all);
         }
     }
 }
 
 void Assets::drop_displaced_of(const MeshAsset& base) {
     for (const auto& [name, d] : displaced_) {
+        if (d->upload && d->upload->base == &base) {
+            d->job->cancel.store(true);
+            destroy_mesh(d->upload->mesh);
+            d->upload.reset();
+        }
         if (d->base != &base) continue;
         // The parts use the flat mesh's textures, which are about to go.
         d->base = nullptr;
@@ -487,6 +517,8 @@ void Assets::clear_displacements() {
     for (const auto& [name, d] : displaced_) {
         if (d->job) (void)jobs::wait(d->handle);
         d->job.reset();
+        if (d->upload) destroy_mesh(d->upload->mesh);
+        d->upload.reset();
         d->base = nullptr;
         destroy_mesh(*d->asset);
     }

@@ -43,7 +43,9 @@ same mesh and the same fields share it. It is made again when the mesh, the pict
 builder changes, and its bytes are the same on every platform and with any number of threads.
 
 The renderer makes it in a job. The flat mesh is drawn until a coarse version of the relief is ready, and that one
-until the whole file is. Changing the map or a field in the editor goes through the same steps.
+until the whole file is. Changing the map or a field in the editor goes through the same steps. The job helps itself
+with a third of the job threads, and a finished version goes to the GPU 4 MiB a frame; it is drawn from the frame it
+is whole. A mesh with buffers of its own (no shared geometry buffers) goes up a whole buffer at a time.
 
 A script or a slider may change the fields every frame: a new value is baked once it has held for 9 frames (150 ms at
 60 frames per second) or when a first version that was running ends, and the last surface that was ready stays on

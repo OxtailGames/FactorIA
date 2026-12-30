@@ -1174,6 +1174,8 @@ public:
     // What the renderer remembers of displaced pairs, and how many jobs it has started for them.
     std::size_t displacement_entries() const;
     std::uint64_t displacement_bakes() const;
+    // How many bytes of finished displaced meshes go to the GPU in one frame (4 MiB; at least one piece a frame).
+    void set_displacement_upload_budget(std::size_t bytes);
     bool clusters_loading() const;
     // Whether another frame would move the streaming of mesh clusters on with nothing else changed. A loop that draws on
     // demand draws while it is true; it turns false once streaming is at rest.

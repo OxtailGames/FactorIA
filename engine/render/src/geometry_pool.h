@@ -114,6 +114,16 @@ public:
     std::optional<Mesh> add(gpu::CommandList& list, const void* vertices, std::size_t vertexCount,
                             const std::uint32_t* indices, std::size_t indexCount, std::uint64_t frame,
                             const Streams& streams = {});
+    // add() in two halves, for a mesh that goes up over several frames: reserve() takes the ranges, with a stream for
+    // each bit of `streamMask` (bit = PoolStream); nothing is in them yet, so it is not to be drawn until write() has
+    // filled them all. release() gives them back.
+    std::optional<Mesh> reserve(std::size_t vertexCount, std::size_t indexCount, std::uint8_t streamMask,
+                                std::uint64_t frame);
+    // Fills elements [first, first + count) of one buffer of a reserved mesh from `data` (the first of them): `what` is
+    // kVertexData, kIndexData or kStreamData + PoolStream. False: not reserved, out of range or no source buffer.
+    static constexpr std::size_t kVertexData = 0, kIndexData = 1, kStreamData = 2;
+    bool write(gpu::CommandList& list, std::uint32_t id, std::size_t what, std::uint32_t first, const void* data,
+               std::uint32_t count);
     // The mesh's ranges are free again once no frame in flight can read them. An id not in the pool is ignored.
     void release(std::uint32_t id, std::uint64_t frame);
     // Frees what has waited long enough, and destroys the pages left empty.
@@ -142,8 +152,10 @@ private:
     };
     // A range of `count` elements, with a new page when none has room.
     std::optional<PageRanges::Range> take(Space& space, std::uint32_t count);
-    // Records the copy of `count` elements into `range`; false when the source buffer could not be made.
-    bool fill(gpu::CommandList& list, Space& space, PageRanges::Range range, const void* data, std::uint32_t count);
+    // Records the copy of `count` elements to `at`, an element of `page`; false when the source buffer could not be
+    // made.
+    bool fill(gpu::CommandList& list, Space& space, std::uint32_t page, std::uint32_t at, const void* data,
+              std::uint32_t count);
     void drop_empty_pages(Space& space);
     // The ranges of an entry back to their pages, then the pages left empty go.
     void give_back(const Entry& entry);
