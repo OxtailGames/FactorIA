@@ -452,3 +452,10 @@ TEST_CASE("select_terrain_nodes: the selection of a 4097 x 4097 terrain stays sm
     CHECK(sel.visited < 2000);
     CHECK(bestMs < 50.0);  // a safety net, 1000x the time of a normal machine
 }
+
+TEST_CASE("terrain relief: a GPU whose vertex shaders read too few textures keeps the ground flat") {
+    CHECK(terrain_relief_fits(0));   // no such limit (Direct3D, Metal, WebGPU)
+    CHECK(terrain_relief_fits(16));  // the least GLES 3 and WebGL2 allow
+    CHECK(terrain_relief_fits(kTerrainReliefVertexTextures));
+    CHECK_FALSE(terrain_relief_fits(kTerrainReliefVertexTextures - 1));
+}

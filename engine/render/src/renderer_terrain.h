@@ -248,6 +248,7 @@ private:
     std::unordered_map<std::uint64_t, std::uint64_t>
         failedSeen_;                                   // entity -> reload generation of a heightmap that did not read
     std::uint64_t holesUploads_ = 0, holesRects_ = 0;  // holes texture made whole / cells sent as a rectangle
+    bool reliefLimitSaid_ = false;                     // the one warning of a GPU with too few vertex textures
     std::uint64_t uploads_ = 0, rectUploads_ = 0, layerBuilds_ = 0, layerLoads_ = 0, splatRects_ = 0;
 };
 

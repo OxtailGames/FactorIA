@@ -571,6 +571,13 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                 "live in a 32 m square around the camera. They are not drawn where the GPU cannot sample RGBA32F "
                 "(the engine logs a warning once when that is the case), nor at the low graphics preset (it has no "
                 "waterDepth). The command water.ripple asks for one from a script. false = this surface takes none.")
+            .field("nearDetail", &Water::nearDetail,
+                   "Ocean only, 0..2: finer patches near the camera, each step halving the spacing of the surface's "
+                   "vertices there (0.5 m at full water quality, then 0.25 m and 0.125 m), so the short waves (the FFT "
+                   "tile's above all) move the surface instead of only its normal. More triangles: the whole quadtree "
+                   "reaches farther at each step. Picture only: water.sample and Buoyancy do not change. 0 (default) = "
+                   "off.")
+            .range(0, 2)
             .field("castShadows", &Water::castShadows,
                    "true: the water surface casts shadows. Default false: water does not shade what is under it.")
             .field("receiveShadows", &Water::receiveShadows,

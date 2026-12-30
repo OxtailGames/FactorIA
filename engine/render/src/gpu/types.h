@@ -462,6 +462,7 @@ struct Limits {
     int maxStorageImageBindingsPerStage = 0;
     int glMaxVertexUniformComponents = 0;       // GL only
     int glMaxCombinedTextureImageUnits = 0;     // GL only
+    int glMaxVertexTextureImageUnits = 0;       // GL only
     int d3d11MaxUnorderedAccessViews = 0;       // D3D11 only
     int vkMinUniformBufferOffsetAlignment = 0;  // Vulkan only
     // The most bytes a shader sees of one storage buffer (Vulkan's maxStorageBufferRange and GL's

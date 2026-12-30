@@ -163,6 +163,7 @@ TEST_CASE("water: the components are reflected with a doc string on every field"
                               "underwaterColor",
                               "underwaterFogDensity",
                               "ripples",
+                              "nearDetail",
                               "castShadows",
                               "receiveShadows",
                               "sceneWind"}) {

@@ -172,6 +172,12 @@ struct TerrainReliefGround {
 // take, at the finest spacing. Zero unless the point is over the terrain and within kTerrainStandTolerance of its heightmap's surface.
 // `faded`: with the camera's fade and the spacing of its distance; without, the full relief wherever the camera is.
 inline constexpr float kTerrainStandTolerance = 0.5f;  // metres, in the terrain's local space
+// The textures the terrain's vertex shader reads with relief on: heights, holes, control and the layers' height maps.
+inline constexpr int kTerrainReliefVertexTextures = 4;
+// Whether a GPU whose vertex shaders read `vertexTextureUnits` textures at most (0 = no such limit) can draw the relief.
+inline bool terrain_relief_fits(int vertexTextureUnits) {
+    return vertexTextureUnits <= 0 || vertexTextureUnits >= kTerrainReliefVertexTextures;
+}
 Vec3 terrain_relief_lift(const TerrainReliefGround& ground, Vec3 world, bool faded);
 
 }  // namespace fa::render

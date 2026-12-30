@@ -97,10 +97,8 @@ TEST_CASE("terrain collider: displacedCollision adds the layers' relief at the s
         t.splatMaps = Json::array({splat});
         t.layers = Json::array();
         t.layers.push_back(Json{{"tileSize", 16.0}});
-        t.layers.push_back(Json{{"tileSize", 16.0},
-                                {"displacementMap", noise},
-                                {"displacementScale", 2.0},
-                                {"displacementMiddle", 0.0}});
+        t.layers.push_back(Json{
+            {"tileSize", 16.0}, {"displacementMap", noise}, {"displacementScale", 2.0}, {"displacementMiddle", 0.0}});
         std::string problem;
         const auto heights = w.terrain().heights(w, ground, &problem);
         REQUIRE(heights);

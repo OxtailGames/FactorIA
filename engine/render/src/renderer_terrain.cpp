@@ -1489,7 +1489,15 @@ int TerrainRenderer::gather(const View& v, std::deque<TerrainDraw>& draws, std::
         for (int k = 0; k < relief.count; ++k)
             if (!((en->reliefMask >> k) & 1u)) relief.layer[std::size_t(k)].map.clear();
         const bool maps = en->reliefArr.image.id != 0 && relief.mask() != 0;
-        if (maps && t.displacement) {
+        const int vertexTextures = device_->limits().glMaxVertexTextureImageUnits;
+        if (maps && t.displacement && !terrain_relief_fits(vertexTextures) && !reliefLimitSaid_) {
+            reliefLimitSaid_ = true;
+            FA_WARN("render",
+                    "terrain displacement is off: this GPU's vertex shaders read {} textures and the relief needs {}. "
+                    "The ground stays flat.",
+                    vertexTextures, kTerrainReliefVertexTextures);
+        }
+        if (maps && t.displacement && terrain_relief_fits(vertexTextures)) {
             const std::uint64_t budget = world.terrain_relief_triangles();
             j.relief = terrain_relief_view(j.grid, j.ranges, relief, t.displacementDistance,
                                            int(std::min<std::uint64_t>(budget, 1u << 30)), j.camLocal);

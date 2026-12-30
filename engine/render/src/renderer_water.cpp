@@ -626,7 +626,9 @@ bool WaterRenderer::draw_ocean(const View& v, Entity e, const Water& w, const Wa
         return box_in_frustum(v.viewProj, v.z01, lo, hi, identity);
     };
     OceanSelection sel;
-    select_ocean_nodes(v.camera, level, finite_or(v.farDistance, 1000.0f), margin.vertical, visible, sel);
+    // Water.nearDetail: finer nodes near the camera, so the short waves (the FFT tile's above all) move the surface.
+    const int fine = std::clamp(w.nearDetail, 0, kOceanMaxFineLevels);
+    select_ocean_nodes(v.camera, level, finite_or(v.farDistance, 1000.0f), margin.vertical, visible, sel, fine);
     if (sel.nodes.empty()) return false;
 
     const double anchorX = std::round(double(v.camera.x)), anchorZ = std::round(double(v.camera.z));
@@ -642,7 +644,7 @@ bool WaterRenderer::draw_ocean(const View& v, Entity e, const Water& w, const Wa
     pack_water_waves_anchored(sorted, anchorX + v.world->origin().x, anchorZ + v.world->origin().z, &d.params[0][0]);
     const int row = kWaterPackMaxVec4;
     d.params[row][0] = t;
-    d.params[row][1] = 2.0f;  // the ocean
+    d.params[row][1] = 2.0f + float(fine);  // the ocean, and its finer levels
     d.params[row][2] = level;
     d.params[row][3] = float(water_fragment_waves(v.detail));
     d.params[row + 1][0] = float(anchorX);

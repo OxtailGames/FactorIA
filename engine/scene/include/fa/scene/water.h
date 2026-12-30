@@ -127,6 +127,7 @@ struct Water {
     Color underwaterColor{0.05f, 0.25f, 0.35f, 1.0f};
     float underwaterFogDensity = 0.08f;  // per metre
     bool ripples = true;
+    int nearDetail = 0;  // ocean only, 0..2: finer levels of patches near the camera
     bool castShadows = false;
     bool receiveShadows = true;
     float sceneWind = 1.0f;  // 0..4: times the scene wind where windSpeed or windDirection read it
