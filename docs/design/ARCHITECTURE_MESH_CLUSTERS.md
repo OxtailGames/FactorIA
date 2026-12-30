@@ -188,12 +188,35 @@ Measured on an Apple M5 (Metal, Release, every frame waited for, the two ways al
 | Prepass of a part with a normal map | not the same picture: normals off by up to 33/255 in some dozens of pixels of a 320 x 180 picture |
 | Visibility pass (ids) | no gain: 1.24 to 1.13, 1.71 to 1.74, 1.07 to 1.18 and 1.63 to 1.71 ms in the scenes above at 320 x 180 |
 | Shadow maps | no gain: 2.33 to 2.45, 3.78 to 3.86, 3.24 to 3.20 and 4.79 to 4.69 ms |
-| Forward main pass at 1920 x 1080 | 17 to 23 % less frame time (23.4 to 19.5, 27.0 to 20.8, 37.6 to 28.8 ms: one layer, three layers, 100 instances), but not the same picture: Apple GPUs take the texture derivatives of an indexed draw that reuses vertices a little differently (a whole indexed mesh does too), a few hundred pixels of a textured picture off by more than 8/255, not the same from frame to frame |
+| Forward main pass at 1920 x 1080 | 17 to 23 % less frame time with the visibility buffer off (23.4 to 19.5, 27.0 to 20.8, 37.6 to 28.8 ms: one layer, three layers, 100 instances), but a still textured picture changes from frame to frame (below) |
+
+**The forward main pass: what was tried** (Apple M5, 480 x 270, TAA and jitter off, nothing moving; 15 spheres, one
+filling the view and 120 in three layers, textured, with and without a normal map). Sequential draws give the same
+picture in 20 frames. Compacted ones change 955 to 12,675 pixels among them, up to 676 of those by more than 8/255
+and the worst by 110/255: single pixels over the textured surfaces, more where a surface turns away.
+
+- The interpolated values are the sequential ones (uv and world position times 512 written as the colour give the same
+  picture both ways).
+- With every texture read at level 0, so no derivatives, the picture is the sequential one to the bit and still;
+  without texture maps it is still too.
+- With one index a corner (the compacted order, no vertex shared) it is the sequential one to the bit and still.
+- So the implicit derivatives of an indexed draw that shares vertices depend on where each triangle falls in the index
+  stream, and that order is the one the `atomicAdd`s of the cull give the list. Placing each cluster's triangles at
+  128 x its place in the list did not still the picture; an order that does not depend on the list (the cluster's
+  number, tried with one instance) did. A real fixed order needs the visible list sorted on the GPU each frame: not
+  built, its cost not measured.
+- Against the truth (16 samples a pixel; the mean error over the pixels the meshes cover) a compacted frame is 0.1 to
+  0.7 % worse than a sequential one, with the same largest error. It stays out because it is not still, not because it
+  is further from the truth. Alpha-masked parts read their mask with those derivatives, so they stay out too.
+
+On macOS the visibility buffer is the default, so the forward pass draws only the clusters it leaves (alpha-masked and
+skinned ones) unless it is off. Vulkan and Direct3D, where it is not the default, may not have this effect: neither the
+picture nor the gain is measured there.
 
 A mesh shader path (object and mesh functions on Metal reading the same lists, one meshlet a cluster) was measured in
 the forward main pass against both: 20.4, 22.6 and 29.3 ms in the three scenes, against 19.8, 23.3 and 30.0 ms of the
-compacted indices and 24.1, 28.9 and 39.2 ms of the sequential draws. It does not beat compaction by 10 % and has the
-same texture difference, so it is not built. On Vulkan (`VK_EXT_mesh_shader`) and Direct3D 12 (mesh pipelines) it
+compacted indices and 24.1, 28.9 and 39.2 ms of the sequential draws. It does not beat compaction by 10 % and showed the
+same kind of texture difference, so it is not built. On Vulkan (`VK_EXT_mesh_shader`) and Direct3D 12 (mesh pipelines) it
 would need: the extension or feature in `render.supports`, task or amplification and mesh stages in the shader tool's
 output (it writes vertex, fragment and compute only), a pipeline kind and an indirect dispatch for them in the
 backend, and the lists and pool bound to those stages.
