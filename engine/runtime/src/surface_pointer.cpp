@@ -48,8 +48,11 @@ std::string shown_target(const World& world, const MeshRenderer& mr) {
 
 UiSurfaceFn make_ui_surface_pointer(Engine::Impl& I, bool determinate) {
     return [&I, determinate](Vec2 pos, const UiSurfacePin* pin) -> std::optional<UiSurface> {
-        // A pointer that moves over a relief not made yet meets the flat mesh until it is (never a hitch).
-        const auto wait = determinate || I.exact_views() ? displacement::Wait::Block : displacement::Wait::Later;
+        // A pointer that moves over a relief not made yet meets the flat mesh until it is (never a hitch), except when
+        // this step may be played again: what it hits then must not depend on when a job ended.
+        const bool again = I.recorder.recording() || I.resimulating || I.netSession || I.project.rewind.seconds > 0.0;
+        const auto wait =
+            determinate || again || I.exact_views() ? displacement::Wait::Block : displacement::Wait::Later;
         Renderer* r = I.renderer.get();
         if (!r || !r->initialized() || r->cameras().empty()) return std::nullopt;
         if (!pin && !r->design_to_view(pos))

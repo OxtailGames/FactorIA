@@ -39,6 +39,7 @@ struct Relief {
     std::shared_ptr<const clusters::Source> source;  // null when made: it cannot be made
     std::shared_ptr<const MeshSurface> surface;      // the two below from `source`, when first asked for
     std::shared_ptr<const MeshGeometry> geometry;
+    bool copyHere = false;  // a job had no memory for the copy: whoever asks makes it
 
     std::uint64_t triangles() const { return source ? source->indices.size() / 3 : 0; }
 };
@@ -285,8 +286,16 @@ void take(World& world, ReliefQueue& q) {
     Kept& k = kept();
     Relief& r = k.reliefs[w.name];
     if (r.used != 0 && (!(r.mesh == w.mesh) || !(r.map == w.map) || r.limit != w.options.maxTriangles)) return;
-    if (r.used == 0) r = Relief{w.mesh, w.map, w.options.maxTriangles, ++k.clock, {}, false, {}, {}, {}};
-    adopt(r, std::move(running->made), w.settings);
+    if (r.used == 0) r = Relief{w.mesh, w.map, w.options.maxTriangles, ++k.clock, {}, false, {}, {}, {}, false};
+    Made& made = running->made;
+    r.copyHere = made.source && ((running->surface && !made.surface) || (running->geometry && !made.geometry));
+    if (r.source) {  // only the copies were missing: what is drawn with the source keeps it
+        if (made.surface) r.surface = std::move(made.surface);
+        if (made.geometry) r.geometry = std::move(made.geometry);
+        if (!made.source) r.copyHere = true;
+    } else {
+        adopt(r, std::move(made), w.settings);
+    }
     trim(&r);
 }
 
@@ -342,8 +351,11 @@ Relief* relief_of(World& world, const MeshRenderer& renderer, Wait wait, Need ne
     const bool fresh = r.used == 0;
     r.used = ++k.clock;
     if (fresh || !(r.mesh == mesh) || !(r.map == map) || r.limit != options.maxTriangles)
-        r = Relief{mesh, map, options.maxTriangles, r.used, {}, false, {}, {}, {}};
-    const bool there = need == Need::Key ? r.key.has_value() || r.made : r.made;
+        r = Relief{mesh, map, options.maxTriangles, r.used, {}, false, {}, {}, {}, false};
+    // Millions of triangles are copied by a job too, when the source came for somebody who needed only that.
+    const bool copy = wait == Wait::Later && r.source && !r.copyHere &&
+                      ((need == Need::Surface && !r.surface) || (need == Need::Geometry && !r.geometry));
+    const bool there = need == Need::Key ? r.key.has_value() || r.made : r.made && !copy;
     if (!there) {
         if (wait == Wait::Later) {
             want(world, renderer, name, *settings, options, r, need);

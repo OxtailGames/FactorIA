@@ -74,10 +74,12 @@ from a coarse version of the relief; the flat mesh's field stands in while it is
 pointer on a mesh that shows a render target, the probe bake and `world.bake_hlod` use the relief within the file's
 error, the same whether its file is in the cache or not.
 
-While a game is played (not in a replay or a headless run) the pointer and a realtime ProbeVolume never wait for a
-relief that is not made yet: they use the flat mesh while a job makes it, one at a time, and then the pointer meets the
-relief from its next move and the volume places its probes once more. `game.click`, picking and the bake commands wait.
-In the first moments a click near a deep relief can therefore land where the flat mesh is.
+While a game is played (not in a replay, a headless run, a network session, a run that records its input or a game with
+`runtime.rewind`: there the pointer waits, so that the same click hits the same thing when it is played again) the
+pointer and a realtime ProbeVolume never wait for a relief that is not made yet: they use the flat mesh while a job
+makes it, one at a time, and then the pointer meets the relief from its next move and the volume places its probes once
+more. `game.click`, picking and the bake commands wait. In the first moments a click near a deep relief can therefore
+land where the flat mesh is.
 
 The bake of a ProbeVolume tells that a displaced mesh changed by its settings, its mesh, its picture and the triangle
 limit. When the cache folder cannot be written the reliefs are made in memory again in each run, with one warning.

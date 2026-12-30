@@ -177,9 +177,12 @@ TEST_CASE("render target pointer: a mesh that does not show a target leaves the 
 }
 
 TEST_CASE("render target pointer: a game being played meets a relief once it is made, and never waits for it") {
-    for (const bool timed : {true, false}) {
-        CAPTURE(timed);
-        Rig r(timed ? "relief_timed" : "relief_exact", "quad", "[2, 1, 1]", timed);
+    for (const int mode : {0, 1, 2}) {  // a game being played, a headless run, and a game that records its input
+        CAPTURE(mode);
+        const bool timed = mode == 0;
+        const char* names[] = {"relief_timed", "relief_exact", "relief_recorded"};
+        Rig r(names[mode], "quad", "[2, 1, 1]", mode != 1);
+        if (mode == 2) r.e.start_input_recording();
         // A black picture with no middle: the relief lies where the flat quad is, so the page is hit at the same place.
         Image black;
         black.width = black.height = 8;
@@ -190,7 +193,7 @@ TEST_CASE("render target pointer: a game being played meets a relief once it is 
                             Json{{"id", "screen"}, {"component", "MeshRenderer"}, {"fields", fields}});
         r.mouse(r.screen(60, 50), false);
         CHECK(r.ia("toggle").hovered);  // the flat mesh meanwhile
-        // Later (asked, not waited for) only in the game being played.
+        // Later (asked, not waited for) only in the game being played: a recording must hit the same when it is replayed.
         CHECK((displacement::reliefs_missed(r.e.world()) > 0) == timed);
         for (int i = 0; i < 6000 && displacement::reliefs_pending(r.e.world()); ++i)
             std::this_thread::sleep_for(std::chrono::milliseconds(10));

@@ -554,6 +554,17 @@ TEST_CASE("displacement: with Wait::Later the flat mesh stands in until a job ha
     CHECK(receiver_corners(world, specs.value()) == 36);
     CHECK(receiver_corners(world, specs.value()) > 36);
 
+    // Made for somebody who needed only the source: its triangles are copied by a job, and the source stays the same one.
+    m.displacementScale = 0.246f;
+    const auto source = relief_source(world, m, Wait::Block);
+    REQUIRE(source);
+    CHECK_FALSE(relief_surface(world, m, Wait::Later));
+    CHECK(relief_source(world, m, Wait::Later) == source);
+    const auto copied = relief_surface(world, m, Wait::Later);
+    REQUIRE(copied);
+    CHECK(copied->indices.size() == source->indices.size());
+    CHECK(relief_source(world, m, Wait::Later) == source);
+
     // On the pool the same answers arrive, only later.
     REQUIRE(jobs::start(jobs::Settings::threads(4)).ok());
     m.displacementScale = 0.25f;

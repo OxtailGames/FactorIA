@@ -216,6 +216,7 @@ void PvLive::restart(World& world, const LightmapSetAsset* file, displacement::W
         return;
     }
     problem_.clear();
+    const bool unsure = displacement::reliefs_missed(world) > missed;
     std::vector<Volume> next;
     std::vector<ProbeVolumeSpec> place;
     for (const ProbeVolumeSpec& spec : *specs) {
@@ -234,6 +235,8 @@ void PvLive::restart(World& world, const LightmapSetAsset* file, displacement::W
         const auto old = std::find_if(live_.begin(), live_.end(), [&](const Volume& l) { return l.id == spec.id; });
         // The bricks of the file serve while they are those of the scene; a streamed set's are the only ones there are.
         v.fromFile = baked && (file->probesStreamed || baked->hash == spec.hash);
+        // While a displaced mesh's key is being made the hash cannot be told: the file's light stays until it can.
+        if (baked && !v.fromFile && unsure && (old == live_.end() || old->fromFile || !old->data)) v.fromFile = true;
         bool keep = false;
         if (!v.fromFile && old != live_.end() && !old->fromFile && old->data) {
             v.data = old->data;  // shown until the new placement is done
