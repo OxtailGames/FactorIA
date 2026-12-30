@@ -1061,8 +1061,6 @@ void Engine::Impl::render(double dt) {
 namespace {
 // The folders whose files hot reload follows.
 const char* const kWatchedFolders[] = {"scripts", "tools", "scenes", "assets", "locales", "materials", "shaders"};
-// Folders of a project that nothing in the engine reads: build output and packages of other tools.
-const char* const kUnwatchedFolders[] = {"build", "exports", "node_modules"};
 
 bool in_watched_folder(const std::string& path) {
     const std::string top = path.substr(0, path.find('/'));
@@ -1079,7 +1077,8 @@ void Engine::Impl::start_file_watcher() {
     if (fs::pack_mounted() || fs::project_root().empty()) return;
     WatchOptions o;
     o.root = fs::project_root();
-    for (const char* d : kUnwatchedFolders) o.skipTop.emplace_back(d);
+    // Folders of a project that nothing in the engine reads: build output and packages of other tools.
+    for (const char* d : {"build", "exports", "node_modules"}) o.skipTop.emplace_back(d);
     o.baseline = watched;
     for (const char* d : kWatchedFolders) o.baselineFolders.emplace_back(d);
     o.wake = [] { app_wake("watcher"); };

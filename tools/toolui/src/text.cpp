@@ -232,7 +232,8 @@ std::string Strings::said(const Text& text) const {
         }
         case Text::Kind::Key: {
             Json copy;
-            const Json& args = said_args(text.extra(), copy, [this](const Json& v) { return said(Text::of_arg(v)); });
+            const auto say = [this](const Json& v) { return said(Text::of_arg(v)); };
+            const Json& args = said_args(text.extra(), copy, say);
             const std::optional<std::string> found = i18n_.translate(text.value(), args);
             if (!found) {
                 unknown_.insert(text.value());
@@ -267,8 +268,8 @@ std::string Strings::resolve_english(const Text& text) const {
         const auto it = en->entries.find(text.value());
         if (it == en->entries.end()) return text.value();
         Json copy;
-        const Json& args =
-            said_args(text.extra(), copy, [this](const Json& v) { return resolve_english(Text::of_arg(v)); });
+        const auto say = [this](const Json& v) { return resolve_english(Text::of_arg(v)); };
+        const Json& args = said_args(text.extra(), copy, say);
         // A plural entry takes the form of its count, as translate() would in English.
         const StringEntry& entry = it->second;
         const std::string* said = &entry.fallback_text();

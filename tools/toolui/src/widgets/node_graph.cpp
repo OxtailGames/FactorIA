@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <unordered_map>
 #include <unordered_set>
@@ -659,9 +660,13 @@ public:
         std::vector<std::uint32_t> seen;
         graph->wireBoxes.query(painter.visible(), seen);
         ui->note_work(seen.size());
-        const auto hidden = pending && pending->detached ? graph->wire(*pending->detached) : std::nullopt;
-        const auto chosen = selected ? graph->wire(*selected) : std::nullopt;
-        const auto hot = hotLink ? graph->wire(*hotLink) : std::nullopt;
+        static constexpr std::uint32_t kNoWire = std::numeric_limits<std::uint32_t>::max();
+        const auto wire_of = [this](const std::optional<GraphLink>& link) {
+            return link ? graph->wire(*link).value_or(kNoWire) : kNoWire;
+        };
+        const std::uint32_t hidden = pending ? wire_of(pending->detached) : kNoWire;
+        const std::uint32_t chosen = wire_of(selected);
+        const std::uint32_t hot = wire_of(hotLink);
         for (const std::uint32_t w : seen) {
             if (hidden == w || chosen == w) continue;
             const Curve c = graph->curve(graph->wires[w]);
@@ -677,8 +682,8 @@ public:
             else
                 painter.curve(c.a, c.b, c.c, c.d, color, hot == w ? 2.0f : 1.5f);
         }
-        if (chosen && chosen != hidden) {
-            const Curve c = graph->curve(graph->wires[*chosen]);
+        if (chosen != kNoWire && chosen != hidden) {
+            const Curve c = graph->curve(graph->wires[chosen]);
             painter.curve(c.a, c.b, c.c, c.d, painter.color(ColorRole::SelectedLine), 2.0f);
         }
         if (zoom < kBodyZoom) return;
