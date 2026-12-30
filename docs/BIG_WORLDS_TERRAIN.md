@@ -79,6 +79,8 @@ heights are replaced only when they differ from the ones in memory and nothing i
 wins over the file); the undo history of the terrain is dropped with the old heights. A heightmap that could not be read
 the first time (the terrain is not drawn and the log says why) is read again when the file is rewritten.
 
+**Relief.** `displacement`, `heightBlend` and the height maps of the layers: [Terrain relief](BIG_WORLDS_RELIEF.md).
+
 **Cost.** Per terrain: 2 bytes per sample on the GPU (33.5 MB for 4097 x 4097) and on the CPU (the same, plus the tile
 bounds), and with `collision` 4 bytes per sample more for the collider (67 MB: it keeps its own copy of the heights, see
 "Collision"); the layer textures take 4/3 of 4 bytes a pixel each (about 45 MB for 8 albedo layers of 1024 x 1024,

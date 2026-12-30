@@ -111,7 +111,8 @@ Json ProjectSettings::to_json() const {
         graphicsPreset != render::GraphicsPreset::Custom || renderBackend != "auto" || !renderAsyncCompute ||
         !renderMultiThreadRecording || renderMeshClusters || renderGpuDriven || renderMeshClusterError != 1.0f ||
         renderMeshClusterRayDetail != 0.05f || renderMeshClusterBudget != 0 || renderClusterVisibility != "auto" ||
-        renderDisplacementTriangles != 4'000'000 || renderDisplacementFallbackTriangles != 200'000) {
+        renderDisplacementTriangles != 4'000'000 || renderDisplacementFallbackTriangles != 200'000 ||
+        renderTerrainDisplacementTriangles != 500'000) {
         Json render = j.contains("render") && j["render"].is_object() ? j["render"] : Json::object();
         if (renderInterpolation || renderInterpolationSnapDistance > 0.0f)
             render["interpolation"] = renderInterpolation;
@@ -197,6 +198,10 @@ Json ProjectSettings::to_json() const {
             render["displacementTriangles"] = renderDisplacementTriangles;
         else
             render.erase("displacementTriangles");
+        if (renderTerrainDisplacementTriangles != 500'000)
+            render["terrainDisplacementTriangles"] = renderTerrainDisplacementTriangles;
+        else
+            render.erase("terrainDisplacementTriangles");
         if (renderDisplacementFallbackTriangles != 200'000)
             render["displacementFallbackTriangles"] = renderDisplacementFallbackTriangles;
         else
@@ -230,6 +235,7 @@ Json ProjectSettings::to_json() const {
         j["render"].erase("gpuDriven");
         j["render"].erase("displacementTriangles");
         j["render"].erase("displacementFallbackTriangles");
+        j["render"].erase("terrainDisplacementTriangles");
         if (j["render"].empty()) j.erase("render");
     }
     if (floatingOrigin != FloatingOriginSettings{}) {
@@ -979,6 +985,9 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         double fallback = s.renderDisplacementFallbackTriangles;
         FA_TRY(read_double(*it, "displacementFallbackTriangles", "/render", fallback, 0.0, true));
         s.renderDisplacementFallbackTriangles = int(std::clamp(fallback, 1000.0, 4'000'000.0));
+        double ground = s.renderTerrainDisplacementTriangles;
+        FA_TRY(read_double(*it, "terrainDisplacementTriangles", "/render", ground, 0.0, true));
+        s.renderTerrainDisplacementTriangles = int(std::clamp(ground, 0.0, 4'000'000.0));
         FA_TRY(read_bool(*it, "gpuDriven", "/render", s.renderGpuDriven));
         double snap = s.renderInterpolationSnapDistance;
         FA_TRY(read_double(*it, "interpolationSnapDistance", "/render", snap, 0.0, false));
@@ -2167,6 +2176,13 @@ constexpr const char* kSchemaText =
           "maximum": 4000000,
           "default": 200000,
           "description": "The most triangles a displaced mesh is drawn with where mesh clusters are not (render.meshClusters off, OpenGL ES, WebGL2, the web): the finest cut of its file that fits."
+        },
+        "terrainDisplacementTriangles": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4000000,
+          "default": 500000,
+          "description": "The most triangles the finer grids of a Terrain with displacement draw (Terrain.displacement, docs/BIG_WORLDS_RELIEF.md). Over it the finest grid gets coarser, the same wherever the camera looks. 0: terrain has no relief."
         },
         "gpuDriven": {
           "type": "boolean",

@@ -25,6 +25,7 @@
 #include "mesh_batch.h"
 #include "render_internal.h"
 #include "renderer_impostor.h"
+#include "terrain_lod.h"
 
 namespace fa {
 class World;
@@ -71,6 +72,8 @@ public:
         // here). A field the records cannot hold (cards, sheared wind, a mesh the scene does not take, over its limits) stays with the items.
         GpuScene* records = nullptr;
         GpuPlantView* plants = nullptr;
+        // The terrains with relief of this camera: an instance standing on one moves with it (null = none).
+        const std::vector<TerrainReliefGround>* reliefGrounds = nullptr;
     };
     struct Counts {
         int entities = 0;  // Foliage entities with instances ready to draw

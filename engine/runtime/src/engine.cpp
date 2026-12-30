@@ -373,6 +373,7 @@ void Engine::Impl::apply_project_settings() {
     world.set_import_limits(project.importLimits);  // the terrain readers refuse a picture over the project's limits
     world.set_exported_game(cfg.exportedPlayer);
     world.set_displacement_triangles(std::uint64_t(project.renderDisplacementTriangles));
+    world.set_terrain_relief_triangles(std::uint64_t(project.renderTerrainDisplacementTriangles));
     if (renderer) renderer->set_import_limits(project.importLimits);
     if (renderer) renderer->set_texture_streaming(project.textureStreaming, project.uploadBudgetMB);
     if (renderer) {

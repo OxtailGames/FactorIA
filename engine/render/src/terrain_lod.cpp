@@ -164,15 +164,98 @@ float TerrainLodRanges::morph(int level, float distance) const {
 // ---- selection ----
 
 void terrain_node_box(const TerrainGrid& g, const TerrainNode& n, Vec3& bmin, Vec3& bmax) {
-    const int span = kTerrainPatchCells << n.level;
+    const int span = n.cells();
     bmin = {g.x_of(float(n.first_column())), g.y_of(float(n.minRaw)), g.z_of(float(n.first_row()))};
     bmax = {g.x_of(float(n.first_column() + span)), g.y_of(float(n.maxRaw)), g.z_of(float(n.first_row() + span))};
     if (bmax.y < bmin.y)
         std::swap(bmin.y, bmax.y);  // a negative heightScale cannot happen (0..100000) but the box must stay valid
 }
 
+// ---- relief ----
+
+float TerrainReliefView::range(int j) const {
+    float r = 0.0f;
+    // Three node sizes of each level past the finer ones, the rule of TerrainLodRanges, so neighbours are one level apart at most
+    // and a node's edge has not started to morph where a finer node has finished.
+    for (int i = levels; i >= std::max(j, 1); --i) r += 3.0f * float(kTerrainPatchCells >> i) * cell;
+    return j > levels ? 0.0f : r;
+}
+
+float TerrainReliefView::spacing(float d) const {
+    if (levels <= 0) return cell;
+    return cell / float(1 << levels) * std::max(1.0f, d / range(levels));
+}
+
+float TerrainReliefView::fade(float d) const {
+    const float a = 0.7f * distance, b = distance;
+    if (!(b > a)) return 0.0f;
+    const float t = std::clamp((d - a) / (b - a), 0.0f, 1.0f);
+    return 1.0f - t * t * (3.0f - 2.0f * t);
+}
+
+std::uint64_t terrain_relief_triangles(float cell, int levels, float distance) {
+    if (levels <= 0 || !(cell > 0.0f) || !(distance > 0.0f)) return 0;
+    TerrainReliefView v;
+    v.levels = std::min(levels, kTerrainMaxFineLevels);
+    v.cell = cell;
+    v.distance = distance;
+    float split[kTerrainMaxFineLevels]{};  // a node of fine level j splits when it is nearer than split[j]
+    for (int j = 0; j < v.levels; ++j) split[j] = std::min(v.range(j + 1), distance);
+    const float n0 = float(kTerrainPatchCells) * cell;
+    struct Walker {
+        const float* split;
+        int levels;
+        float camX = 0.0f, camZ = 0.0f;
+        std::uint64_t leaves(float x, float z, float size, int j) const {
+            const float dx = std::max({x - camX, 0.0f, camX - (x + size)}),
+                        dz = std::max({z - camZ, 0.0f, camZ - (z + size)});
+            if (j >= levels || !(dx * dx + dz * dz < split[j] * split[j])) return j > 0 ? 1 : 0;
+            std::uint64_t n = 0;
+            const float half = 0.5f * size;
+            for (int k = 0; k < 4; ++k) n += leaves(x + float(k & 1) * half, z + float(k >> 1) * half, half, j + 1);
+            return n;
+        }
+    } walker{split, v.levels};
+    const int reach = int(std::min(std::ceil(distance / n0), 24.0f)) + 1;
+    std::uint64_t worst = 0;
+    // The places of the camera inside one level 0 node: the lattice repeats, and mirrors give the other half.
+    for (int a = 0; a <= 4; ++a)
+        for (int b = 0; b <= 4; ++b) {
+            walker.camX = n0 * float(a) / 8.0f;
+            walker.camZ = n0 * float(b) / 8.0f;
+            std::uint64_t n = 0;
+            for (int z = -reach; z <= reach; ++z)
+                for (int x = -reach; x <= reach; ++x) n += walker.leaves(float(x) * n0, float(z) * n0, n0, 0);
+            worst = std::max(worst, n);
+        }
+    return worst * std::uint64_t(kTerrainTrianglesPerNode);
+}
+
+TerrainReliefView terrain_relief_view(const TerrainGrid& g, const TerrainLodRanges& ranges,
+                                      const fa::TerrainReliefLayers& layers, float distance, int triangleBudget,
+                                      Vec3 cameraLocal) {
+    TerrainReliefView v;
+    v.camera = cameraLocal;
+    v.cell = std::max(g.cellX, g.cellZ);
+    v.amplitude = layers.amplitude();
+    if (ranges.range.empty() || !(ranges.range[0] > 0.0f) || triangleBudget <= 0 || !(v.amplitude > 0.0f) ||
+        !std::isfinite(distance))
+        return v;
+    // Level 0 starts to morph toward level 1 at morph_start(0): the relief is gone before that.
+    v.distance = std::min(distance, ranges.morph_start(0));
+    const float target = layers.smallest_tile() / 32.0f;
+    int k = 0;
+    while (k < kTerrainMaxFineLevels && v.cell / float(1 << k) > target) ++k;
+    while (k > 0 && terrain_relief_triangles(v.cell, k, v.distance) > std::uint64_t(triangleBudget)) --k;
+    v.levels = k;
+    v.on = v.distance > 0.0f;
+    return v;
+}
+
 void select_terrain_nodes(const TerrainGrid& g, const TerrainTileBounds& bounds, const TerrainLodRanges& ranges,
-                          Vec3 cameraLocal, const std::function<bool(Vec3, Vec3)>& visible, TerrainSelection& out) {
+                          Vec3 cameraLocal, const std::function<bool(Vec3, Vec3)>& visible, TerrainSelection& out,
+                          const TerrainReliefView* relief) {
+    if (relief && !relief->on) relief = nullptr;
     out.nodes.clear();
     out.visited = 0;
     if (!bounds.built() || ranges.range.size() < std::size_t(bounds.levels())) return;
@@ -183,6 +266,33 @@ void select_terrain_nodes(const TerrainGrid& g, const TerrainTileBounds& bounds,
         Vec3 cam;
         const std::function<bool(Vec3, Vec3)>& visible;
         TerrainSelection& out;
+        const TerrainReliefView* relief;
+        bool seen(Vec3 lo, Vec3 hi) const {
+            if (!visible) return true;
+            const float a = relief ? relief->amplitude : 0.0f;
+            return visible({lo.x, lo.y - a, lo.z}, {hi.x, hi.y + a, hi.z});
+        }
+        // A node of level 0 or under: split while the camera is nearer than what its children reach.
+        void refine(const TerrainNode& n) {
+            Vec3 lo, hi;
+            terrain_node_box(g, n, lo, hi);
+            if (n.fine < relief->levels &&
+                footprint_distance(lo, hi, cam) < std::min(relief->range(n.fine + 1), relief->distance)) {
+                for (int dy = 0; dy < 2; ++dy)
+                    for (int dx = 0; dx < 2; ++dx) {
+                        TerrainNode c = n;
+                        c.fine = std::uint8_t(n.fine + 1);
+                        c.tx = std::uint16_t(int(n.tx) * 2 + dx);
+                        c.ty = std::uint16_t(int(n.ty) * 2 + dy);
+                        ++out.visited;
+                        Vec3 clo, chi;
+                        terrain_node_box(g, c, clo, chi);
+                        if (seen(clo, chi)) refine(c);
+                    }
+                return;
+            }
+            out.nodes.push_back(n);
+        }
         void visit(int level, int tx, int ty) {
             ++out.visited;
             TerrainNode n;
@@ -193,15 +303,18 @@ void select_terrain_nodes(const TerrainGrid& g, const TerrainTileBounds& bounds,
             n.maxRaw = b.max_raw(level, tx, ty);
             Vec3 lo, hi;
             terrain_node_box(g, n, lo, hi);
-            if (visible && !visible(lo, hi)) return;
+            if (!seen(lo, hi)) return;
             if (level > 0 && footprint_distance(lo, hi, cam) < r.range[std::size_t(level - 1)]) {
                 for (int dy = 0; dy < 2; ++dy)
                     for (int dx = 0; dx < 2; ++dx) visit(level - 1, tx * 2 + dx, ty * 2 + dy);
                 return;
             }
-            out.nodes.push_back(n);
+            if (level == 0 && relief)
+                refine(n);
+            else
+                out.nodes.push_back(n);
         }
-    } walker{g, bounds, ranges, cameraLocal, visible, out};
+    } walker{g, bounds, ranges, cameraLocal, visible, out, relief};
     walker.visit(bounds.levels() - 1, 0, 0);
 }
 
@@ -240,6 +353,97 @@ Vec3 terrain_vertex_position(const fa::TerrainHeights& h, const TerrainGrid& g, 
     const int st = node.step();
     const int c = node.first_column() + gx * st, r = node.first_row() + gz * st;
     return {g.x_of(float(c)), g.y_of(terrain_vertex_raw(h, g, ranges, node, gx, gz, cameraLocal)), g.z_of(float(r))};
+}
+
+float terrain_level0_raw(const fa::TerrainHeights& h, const TerrainGrid& g, const TerrainLodRanges& ranges,
+                         float column, float row, Vec3 cameraLocal) {
+    const int last = std::max(h.samples - 2, 0);
+    const int c = std::clamp(int(std::floor(column)), 0, last), r = std::clamp(int(std::floor(row)), 0, last);
+    const float fx = column - float(c), fz = row - float(r);
+    // A corner of the cell as level 0 draws it (its patch starts at a multiple of 32, so the sample's parity is the vertex's).
+    auto corner = [&](int cc, int rr) {
+        const float fine = raw_at(h, cc, rr);
+        const bool oddX = (cc & 1) != 0, oddZ = (rr & 1) != 0;
+        if (!oddX && !oddZ) return fine;
+        const int ox = oddX ? 1 : 0, oz = oddZ ? 1 : 0;
+        const float coarse = 0.5f * (raw_at(h, cc - ox, rr - oz) + raw_at(h, cc + ox, rr + oz));
+        const float dx = g.x_of(float(cc)) - cameraLocal.x, dz = g.z_of(float(rr)) - cameraLocal.z;
+        return fine + (coarse - fine) * ranges.morph(0, std::sqrt(dx * dx + dz * dz));
+    };
+    // The two triangles of a cell share the diagonal (r, c) - (r + 1, c + 1).
+    const float h00 = corner(c, r), h11 = corner(c + 1, r + 1);
+    if (fx >= fz) {
+        const float h10 = corner(c + 1, r);
+        return h00 + (h10 - h00) * fx + (h11 - h10) * fz;
+    }
+    const float h01 = corner(c, r + 1);
+    return h00 + (h01 - h00) * fz + (h11 - h01) * fx;
+}
+
+Vec3 terrain_relief_position(const fa::TerrainHeights& h, const TerrainGrid& g, const TerrainLodRanges& ranges,
+                             const TerrainReliefView& view, const TerrainReliefSource& source, const TerrainNode& node,
+                             int gx, int gz) {
+    const float st = node.spacing();
+    const float c = float(node.first_column()) + float(gx) * st, r = float(node.first_row()) + float(gz) * st;
+    if (node.level > 0) return terrain_vertex_position(h, g, ranges, node, gx, gz, view.camera);
+    const float cells = float(g.cells());
+    // The relief (metres) at a point given in cells, over the level 0 surface there.
+    auto relief = [&](float column, float row, float& raw) {
+        raw = terrain_level0_raw(h, g, ranges, column, row, view.camera);
+        if (!view.on || !source.maps || !source.layers) return 0.0f;
+        const Vec3 p{g.x_of(column), g.y_of(raw), g.z_of(row)};
+        const float d = length(p - view.camera);
+        const float fade = view.fade(d);
+        if (!(fade > 0.0f)) return 0.0f;
+        return fade * fa::terrain_relief_height(*source.maps, *source.layers, h, source.heightBlend, column / cells,
+                                                row / cells, p.x, p.z, view.spacing(d));
+    };
+    float raw = 0.0f;
+    float up = relief(c, r, raw);
+    if (!node.fine) raw = terrain_vertex_raw(h, g, ranges, node, gx, gz, view.camera);
+    const bool oddX = (gx & 1) != 0, oddZ = (gz & 1) != 0;
+    if (node.fine && (oddX || oddZ)) {
+        const float dx = g.x_of(c) - view.camera.x, dz = g.z_of(r) - view.camera.z;
+        const float a = view.morph_start(node.fine), b = view.range(node.fine);
+        const float d = std::sqrt(dx * dx + dz * dz);
+        const float m = b > a ? std::clamp((d - a) / (b - a), 0.0f, 1.0f) : (d >= b ? 1.0f : 0.0f);
+        if (m > 0.0f) {
+            const float ox = oddX ? st : 0.0f, oz = oddZ ? st : 0.0f;
+            float unused = 0.0f;
+            const float before = relief(c - ox, r - oz, unused), after = relief(c + ox, r + oz, unused);
+            up += (0.5f * (before + after) - up) * m;
+        }
+    }
+    return {g.x_of(c), g.y_of(raw) + up, g.z_of(r)};
+}
+
+Vec3 terrain_relief_lift(const TerrainReliefGround& ground, Vec3 world, bool faded) {
+    if (!ground.view.on || !ground.heights || !ground.maps) return {};
+    const TerrainGrid& g = ground.grid;
+    const Vec3 p = ground.inverse.transform_point(world);
+    const float cells = float(g.cells());
+    if (!(g.cellX > 0.0f) || !(g.cellZ > 0.0f) || !(cells >= 1.0f)) return {};
+    const float column = p.x / g.cellX + 0.5f * cells, row = p.z / g.cellZ + 0.5f * cells;
+    if (!(column >= 0.0f && column <= cells && row >= 0.0f && row <= cells)) return {};
+    const int c = std::clamp(int(column), 0, g.cells() - 1), r = std::clamp(int(row), 0, g.cells() - 1);
+    const float fx = column - float(c), fz = row - float(r);
+    const fa::TerrainHeights& h = *ground.heights;
+    const float h00 = raw_at(h, c, r), h11 = raw_at(h, c + 1, r + 1);
+    const float corner = fx >= fz ? raw_at(h, c + 1, r) : raw_at(h, c, r + 1);
+    const float raw =
+        fx >= fz ? h00 + (corner - h00) * fx + (h11 - corner) * fz : h00 + (corner - h00) * fz + (h11 - corner) * fx;
+    const float surface = g.y_of(raw);
+    if (!(std::fabs(p.y - surface) <= kTerrainStandTolerance)) return {};
+    float fade = 1.0f, spacing = ground.view.spacing(0.0f);
+    if (faded) {
+        const float d = length(Vec3{p.x, surface, p.z} - ground.view.camera);
+        fade = ground.view.fade(d);
+        if (!(fade > 0.0f)) return {};
+        spacing = ground.view.spacing(d);
+    }
+    const float up = fade * fa::terrain_relief_height(*ground.maps, ground.layers, h, ground.heightBlend,
+                                                      column / cells, row / cells, p.x, p.z, spacing);
+    return ground.model.transform_point({p.x, p.y + up, p.z}) - world;
 }
 
 }  // namespace fa::render

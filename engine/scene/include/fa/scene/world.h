@@ -431,6 +431,9 @@ public:
         importLimits_ = limits;
         ++importLimitsGeneration_;
     }
+    // render.terrainDisplacementTriangles, set by the runtime: 0 = the layers of a Terrain do not move its ground.
+    std::uint64_t terrain_relief_triangles() const { return terrainReliefTriangles_; }
+    void set_terrain_relief_triangles(std::uint64_t limit) { terrainReliefTriangles_ = limit; }
     // render.displacementTriangles of factoria.json, set by the runtime (0: fa::displacement::kDefaultTriangles): the
     // limit of a displaced mesh is part of its file, so whoever makes that file (the renderer, a collider) uses the same.
     std::uint64_t displacement_triangles() const { return displacementTriangles_; }
@@ -652,6 +655,7 @@ private:
     ImportLimits importLimits_;
     std::uint64_t importLimitsGeneration_ = 0;
     std::uint64_t displacementTriangles_ = 0;
+    std::uint64_t terrainReliefTriangles_ = 500'000;
     bool exportedGame_ = false;
     EdgeInsets safeInsets_;
     float uiScale_ = 1.0f;

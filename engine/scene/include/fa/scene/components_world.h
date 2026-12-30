@@ -125,6 +125,9 @@ struct Terrain3D {
     std::int32_t lightChannels = 1;  // M127.3: MeshRenderer.lightChannels for the ground
     GroundTextureMode groundTexture = GroundTextureMode::Off;  // M128.3
     float groundTexelsPerMetre = 32.0f;                        // M128.3: the finest level of the ground texture
+    bool displacement = false;           // M129.5b: the layers' displacementMap moves the ground near the camera
+    float displacementDistance = 24.0f;  // M129.5b: metres (local) within which it does
+    float heightBlend = 0.0f;            // M129.5b: 0..1, the layer whose height stands out wins the blend
 };
 
 // MeshRenderer.cutoutShadow and Foliage.cutoutShadow (M127.2): the shadow-map shadow of a cut-out (alpha-tested) mesh.

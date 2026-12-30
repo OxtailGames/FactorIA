@@ -2391,6 +2391,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             fv.distance = quality.foliageDistance;
             fv.vegetation = quality.vegetationQuality;
         }
+        if (terrain_on()) fv.reliefGrounds = &terrains.relief_grounds();
         fv.impostors = &impostors;  // Foliage.impostorDistance: the cards of the instances far away
         fv.device = &gpu.device();
         fv.impostorDraws = &ctx.impostorDraws;
@@ -6279,8 +6280,13 @@ void Renderer::Impl::material_inputs(const MeshItem& mi, MaterialAsset* mat, Mat
         in.ground = mi.terrain->ground[0][0] >= 0.0f;
         // The virtualPages debug view colours the ground by the level of the page each pixel reads.
         in.params[kOwnRows + 3][0] = debugView == DebugView::VirtualPages ? 1.0f : 0.0f;
-        in.vsTextures[3] =
-            mi.terrain->holes;  // the vertex copy of the "control" slot (renderer_terrain.cpp, material())
+        // Then the relief's rows (terrain.glsl).
+        std::memcpy(in.params[kOwnRows + 4], mi.terrain->relief, sizeof(mi.terrain->relief));
+        // The vertex stage's copies of the slots (renderer_terrain.cpp, material()): the splat maps in the albedo's, the layers'
+        // height maps in the normal maps' and the holes in the control's.
+        in.vsTextures[1] = mi.terrain->textures[3];
+        in.vsTextures[2] = mi.terrain->reliefMaps;
+        in.vsTextures[3] = mi.terrain->holes;
         return;
     }
     pack_material_params(*mat, mi.mr->materialParams, in.params);
