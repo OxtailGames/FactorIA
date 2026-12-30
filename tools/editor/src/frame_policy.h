@@ -102,7 +102,7 @@ private:
     bool lacking_ = false;
 };
 // Whether a frame that ran for this cause draws the world: a wake from another thread or a panel's timer may bring or
-// pose something, a caret or a message going away does not.
+// pose something, a caret or a message going away does not, nor the periodic look at the project's files.
 bool wake_draws_scene(FrameCause cause, const char* owner);
 
 // The two steps of a frame. `dt` is the loop's own, `real` the wall time since the frame before (< 0: there was none).

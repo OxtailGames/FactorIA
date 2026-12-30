@@ -1,5 +1,8 @@
 {
   "editor": {
+    "graph_preview": {
+      "reason_light": "A light function draws the picture of a light and needs that light and a scene around it, so this preview cannot draw it. Set it as Light.function and look at the Scene view."
+    },
     "graph": {
       "add_node": "Add node",
       "add_node_tip": "Search the node library. A right click on the canvas opens the same list at the mouse.",

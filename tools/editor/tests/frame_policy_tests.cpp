@@ -482,6 +482,8 @@ TEST_CASE("frame policy: a caret or a message does not draw the scene, a wake or
     CHECK(wake_draws_scene(FrameCause::Deadline, "preview"));
     CHECK_FALSE(wake_draws_scene(FrameCause::Deadline, "caret"));
     CHECK_FALSE(wake_draws_scene(FrameCause::Deadline, "toast"));
+    // Coming back every second, it would draw a scene with ray traced reflections (which settle for longer) for ever.
+    CHECK_FALSE(wake_draws_scene(FrameCause::Deadline, "files"));
     CHECK_FALSE(wake_draws_scene(FrameCause::Settle, "input"));
     CHECK_FALSE(wake_draws_scene(FrameCause::Animate, "interface"));
 }

@@ -2322,6 +2322,7 @@ editor.graph_model.say.thereIsNoNodeInThe
 editor.graph_model.say.thereIsNoNodeInThe2
 editor.graph_model.say.thereIsNoNodeInThe3
 editor.graph_model.say.thereIsNoNodeTypePick
+editor.graph_preview.reason_light
 editor.help.back
 editor.help.copyAddress
 editor.help.docsTab

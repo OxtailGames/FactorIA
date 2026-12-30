@@ -26,7 +26,9 @@ FrameRequest frame_request(const EditorActivity& a) {
 bool wake_draws_scene(FrameCause cause, const char* owner) {
     if (cause == FrameCause::Wake) return true;
     if (cause != FrameCause::Deadline) return false;
-    return !owner || (std::strcmp(owner, "caret") != 0 && std::strcmp(owner, "toast") != 0);
+    // "files" looks at the project's files again: what it finds changed moves the key of the picture.
+    return !owner ||
+           (std::strcmp(owner, "caret") != 0 && std::strcmp(owner, "toast") != 0 && std::strcmp(owner, "files") != 0);
 }
 
 FilesDue files_look(double age, bool changed, bool watched, double seconds) {
