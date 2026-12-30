@@ -158,7 +158,7 @@ struct Scene {
             else
                 icon(Icon::ChevronDown, 10, y + 4, ColorRole::TextDim);
             icon(which, row > 0 ? 30.0f : 28.0f, y + 4, ink);
-            text(row > 0 ? 52 : 50, y + 16, name, FontStep::Body, ink);
+            text(row > 0 ? 52.0f : 50.0f, y + 16, name, FontStep::Body, ink);
             y += 24;
             ++row;
         }

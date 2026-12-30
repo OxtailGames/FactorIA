@@ -75,7 +75,7 @@ private:
     void run(const LevelHost& host, std::string command, Json args, std::function<void()> done = {});
     void run_from(const LevelHost& host, std::function<LevelDoc(const LevelDoc&)> edit);
     bool button(toolui::Ui& ui, const char* key, const char* node, const toolui::Text& name, const toolui::Text& tip,
-                bool enabled, const toolui::Text& reason);
+                bool enabled, const toolui::Text& reason, bool gives = false);  // gives: cut, not past the panel's edge
     void set_slot(const LevelHost& host, const std::string& slot, const char* field, Json value);
     void sync_lists(const LevelDoc& doc, std::uint64_t version);
     void declare_open(toolui::Ui& ui, const LevelHost& host);

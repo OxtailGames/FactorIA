@@ -774,7 +774,7 @@ void Editor::update_level_gen_section() {
     mix(said, u.session.tries().size());
     text(u.session.notice());
     text(u.session.error());
-    mix(said, std::hash<std::string>{}(u.message.value()));
+    mix(said, std::hash<std::string_view>{}(u.message.value()));
     mix(said, std::hash<const void*>{}(&u.message.extra()));  // the address: a dump would allocate every frame
     mix(said, static_cast<std::size_t>((u.messageBad ? 1 : 0) | (u.askReplace ? 2 : 0) | (u.selTilemap ? 4 : 0)));
     text(u.options.sampleEntity);

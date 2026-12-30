@@ -11,6 +11,7 @@
 // Animator itself (the scene writers use them instead of the posed values); anim_unpose() gives them back to the world.
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <format>
 #include <functional>
 
@@ -506,10 +507,10 @@ void Editor::anim_draw_onion(SceneOverlay& dl, Renderer& r) {
                                              double(std::max(1, anim_.onionFrames)))) -
                              1;
         const float fade = 1.0f - 0.65f * float(std::min(distance, maxSide) - 1) / float(std::max(1, maxSide));
-        const Color tint =
-            pose.side < 0 ? Color::rgba8(255, 120, 110, int(110 * fade)) : Color::rgba8(110, 255, 140, int(110 * fade));
-        const Color edge =
-            pose.side < 0 ? Color::rgba8(255, 120, 110, int(190 * fade)) : Color::rgba8(110, 255, 140, int(190 * fade));
+        const Color tint = pose.side < 0 ? Color::rgba8(255, 120, 110, std::uint8_t(110 * fade))
+                                         : Color::rgba8(110, 255, 140, std::uint8_t(110 * fade));
+        const Color edge = pose.side < 0 ? Color::rgba8(255, 120, 110, std::uint8_t(190 * fade))
+                                         : Color::rgba8(110, 255, 140, std::uint8_t(190 * fade));
         for (const OnionQuad& q : pose.quads) {
             Vec2 p[4];
             for (int k = 0; k < 4; ++k) p[k] = to_vp(q.corner[k]);

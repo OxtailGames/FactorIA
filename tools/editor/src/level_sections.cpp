@@ -245,8 +245,8 @@ void Editor::update_level_sections() {
     mix(shown, inspErrors_.size());
     mix(shown, std::hash<std::string>{}(lightmap_.state));
     mix(shown, std::hash<std::string>{}(lightmap_.phase));
-    mix(shown, std::hash<std::string>{}(lightmap_.note.value()));
-    mix(shown, std::hash<std::string>{}(lightmap_.error.value()));
+    mix(shown, std::hash<std::string_view>{}(lightmap_.note.value()));
+    mix(shown, std::hash<std::string_view>{}(lightmap_.error.value()));
     mix(shown, std::hash<double>{}(std::floor(lightmap_.progress * 1000.0)));
     mix(shown, std::hash<double>{}(std::floor(lightmap_.elapsed * 10.0)));
     mix(shown, static_cast<std::size_t>(lightmap_.rays));

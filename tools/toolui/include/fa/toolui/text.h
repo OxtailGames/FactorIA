@@ -42,10 +42,10 @@ public:
     enum class Kind : std::uint8_t { None, Key, Literal, Localized };
 
     Text() = default;
-    Text(TextKey key) : kind_(Kind::Key), value_(key.key()) {}  // NOLINT: implicit, so a widget takes "x"_k as it is
+    Text(TextKey key) : kind_(Kind::Key), key_(key.key()) {}  // NOLINT: implicit, so a widget takes "x"_k as it is
     // A key with {name} arguments; "count" picks the plural form.
     Text(TextKey key, Json args)
-        : kind_(Kind::Key), value_(key.key()), extra_(std::make_shared<const Json>(std::move(args))) {}
+        : kind_(Kind::Key), key_(key.key()), extra_(std::make_shared<const Json>(std::move(args))) {}
     Text(const char*) = delete;         // write "key"_k, or literal_text() for data
     Text(const std::string&) = delete;  // same
     Text(std::nullptr_t) = delete;
@@ -65,7 +65,11 @@ public:
 
     bool empty() const { return kind_ == Kind::None; }
     Kind kind() const { return kind_; }
-    const std::string& value() const { return kept_ ? *kept_ : value_; }  // the key or the literal
+    // The key or the literal; good while this Text lives and is not changed.
+    std::string_view value() const {
+        if (key_.data()) return key_;
+        return kept_ ? std::string_view(*kept_) : std::string_view(value_);
+    }
     // The arguments of a key, or the texts by language; null when there are none. Copies of a Text share it.
     const Json& extra() const { return extra_ ? *extra_ : no_extra(); }
     std::size_t source_bytes() const;  // what it holds: the text limit counts it
@@ -75,7 +79,8 @@ public:
 
 private:
     Kind kind_ = Kind::None;
-    std::string value_;
+    std::string_view key_;  // of a "..."_k literal, which outlives every Text: a copy asks the heap for nothing
+    std::string value_;     // a literal, or a key that came as an argument
     static const Json& no_extra();
     static Text of_arg(const Json& arg);  // what to_json made of a Text
     friend class Strings;

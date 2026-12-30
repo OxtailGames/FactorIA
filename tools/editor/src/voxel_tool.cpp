@@ -13,6 +13,7 @@
 // frame, without a depth buffer: a big document is shown as its box only (voxel_model.h, kVoxelPreviewMaxTriangles).
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 
 #include "brush_view.h"
@@ -286,8 +287,8 @@ void Editor::voxel_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 si
         for (const Item& it : items) {
             const VoxelColor c = pv.colors[it.tri];
             const float shade = 0.5f + 0.5f * std::max(0.0f, dot(pv.normals[it.tri], light));
-            const Color col =
-                Color::rgba8(int(float(c.r) * shade), int(float(c.g) * shade), int(float(c.b) * shade), 255);
+            const Color col = Color::rgba8(std::uint8_t(float(c.r) * shade), std::uint8_t(float(c.g) * shade),
+                                           std::uint8_t(float(c.b) * shade), 255);
             dl.triangle_solid(screen[pv.indices[it.tri * 3]], screen[pv.indices[it.tri * 3 + 1]],
                               screen[pv.indices[it.tri * 3 + 2]], col);  // no seam between a quad's two
         }

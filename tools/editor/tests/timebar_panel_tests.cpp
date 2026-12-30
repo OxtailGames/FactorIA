@@ -8,6 +8,7 @@
 #include <random>
 #include <string>
 
+#include "../../../engine/runtime/tests/script_arena_env.h"
 #include "alloc_count.h"
 #include "doctest.h"
 #include "editor_internal.h"
@@ -20,6 +21,7 @@ namespace {
 namespace stdfs = std::filesystem;
 
 struct Bar {
+    ScriptArenaOn arena;  // the bar keeps the game's past: a sanitizer build leaves the heap that can be copied off
     stdfs::path dir;
     std::unique_ptr<Editor> ed = std::make_unique<Editor>(EditorOptions{});
     float width = 700.0f;  // of the room the bar has

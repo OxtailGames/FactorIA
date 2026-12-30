@@ -1050,14 +1050,14 @@ jobs:
           test -n "$cli" || { echo "::error::factoria was not built under build/macos-release/tools/cli"; exit 1; }
           "$cli" setup shaders
 
-      # The suite takes ~11 min here. Twice in M72 the step stalled past 30 min with no log left (the job's time limit,
-      # then a runner that lost the server). Three things make the next stall name its test: --timeout 600 for the tests
-      # that set no TIMEOUT of their own (render, runtime, tooling_N... would wait ctest's 1500 s), a line every minute
-      # with the test processes still running (the last one that reaches the log, if the VM freezes), and the step's own
-      # limit, which ends it while the runner still answers so the steps below run.
+      # The suite took ~11 min here in M72 and over 30 in 0.84.0. Twice in M72 the step stalled past 30 min with no log
+      # left (the job's time limit, then a runner that lost the server). Three things make the next stall name its test:
+      # --timeout 600 for the tests that set no TIMEOUT of their own (render, runtime, tooling_N... would wait ctest's
+      # 1500 s), a line every minute with the test processes still running (the last one that reaches the log, if the VM
+      # freezes), and the step's own limit, which ends it while the runner still answers so the steps below run.
       - name: Test (macos-release)
         id: test
-        timeout-minutes: 30
+        timeout-minutes: 60  # 30 ended it with 217 of 228 tests run in 0.84.0 (the editor's own tests add about ten)
         env:
           FA_REQUIRE_SHDC: '1'
         run: |

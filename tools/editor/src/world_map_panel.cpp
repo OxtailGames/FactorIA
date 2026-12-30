@@ -623,9 +623,9 @@ std::size_t Editor::worldmap_shown() {
     mix(static_cast<std::size_t>((W.paint3d ? 1 : 0) | (W.built ? 2 : 0) | (W.model->unsaved() ? 4 : 0)));
     mix(static_cast<std::size_t>(W.job ? W.job->pending_tiles() : 0));
     mix(W.undoSerials.size());
-    mix(std::hash<std::string>{}(W.note.value()));
+    mix(std::hash<std::string_view>{}(W.note.value()));
     mix(std::hash<const void*>{}(&W.note.extra()));  // the address: a dump would allocate every frame
-    mix(std::hash<std::string>{}(W.error.value()));
+    mix(std::hash<std::string_view>{}(W.error.value()));
     mix(std::hash<const void*>{}(&W.error.extra()));
     if (worldmap_building()) mix(static_cast<std::size_t>(W.job->progress() * 100.0f));
     return shown;
