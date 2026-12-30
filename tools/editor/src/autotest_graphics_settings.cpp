@@ -145,7 +145,8 @@ void Editor::at_section_Q4(AtScript& at) {
                  "the window has a Low latency group with the mode and the boost");
         at_check(graphicsWork_.latencyMode == "off" && !at_enabled("gfx:latBoost"),
                  "the mode is off by default and the boost is greyed out for it");
-        at_check(graphicsLines_.latency.find("Off") == 0, "...and the line under it says that nothing is paced");
+        at_check(english(graphicsLines_.latency).find("Off") == 0,
+                 "...and the line under it says that nothing is paced");
         pendingFocus_ = "Settings";
     });
     click("gfx:latMode");
@@ -162,7 +163,7 @@ void Editor::at_section_Q4(AtScript& at) {
     step(4, [this] {
         at_check(graphicsWork_.latencyMode == "auto", "picking auto sets the working copy");
         at_check(at_enabled("gfx:latBoost"), "...and auto has a boost switch");
-        at_check(graphicsLines_.latency.find("xell") != std::string::npos,
+        at_check(english(graphicsLines_.latency).find("xell") != std::string::npos,
                  "...and the line names the SDK this machine can run");
         pendingFocus_ = "Settings";
     });
@@ -199,8 +200,8 @@ void Editor::at_section_Q4(AtScript& at) {
     step(2,
          [this] { graphicsWork_.latencyMode = "reflex"; });  // as a project file written for another machine would be
     step(4, [this] {
-        at_check(graphicsLines_.latency.find("Not usable") == 0 &&
-                     graphicsLines_.latency.find("arrives with the Streamline provider") != std::string::npos,
+        at_check(english(graphicsLines_.latency).find("Not usable") == 0 &&
+                     english(graphicsLines_.latency).find("arrives with the Streamline provider") != std::string::npos,
                  "a project that names such a mode shows its reason and what a run does instead");
         at_check(check_graphics_settings(graphicsWork_).empty(), "...but the value is valid, it only cannot run here");
         graphicsWork_.latencyMode = "antilag";
@@ -341,7 +342,7 @@ void Editor::at_section_Q4(AtScript& at) {
         at_check(graphicsWork_.rayTracing == render::RayTracingSettings{} &&
                      graphicsWork_.pathTracer == render::PathTracerSettings{},
                  "a project with no ray tracing keys shows the defaults (off)");
-        at_check(graphicsLines_.rayTracing.find("This machine can trace rays") == 0,
+        at_check(english(graphicsLines_.rayTracing).find("This machine can trace rays") == 0,
                  "...the line says this machine can trace rays");
         at_check(at_enabled("gfx:rtEnabled") && at_enabled("gfx:ptEnabled"), "...the master switches can be ticked");
         at_check(!at_enabled("gfx:rtShadows") && !at_enabled("gfx:rtAo") && !at_enabled("gfx:rtReflections") &&
@@ -451,13 +452,14 @@ void Editor::at_section_Q4(AtScript& at) {
         pendingFocus_ = "Settings";
     });
     step(4, [this] {
-        at_check(graphicsLines_.rayTracing.find("This machine cannot trace rays: opengl cannot trace rays") == 0 &&
-                     graphicsLines_.rayTracing.find("graphics.backend") != std::string::npos,
+        at_check(english(graphicsLines_.rayTracing).find("This machine cannot trace rays: opengl cannot trace rays") ==
+                         0 &&
+                     english(graphicsLines_.rayTracing).find("graphics.backend") != std::string::npos,
                  "on a device that cannot trace the line gives the renderer's reason and names graphics.backend");
-        const std::string english = menu_words().resolve_english("editor.settings.graphics.cannotShow"_k);
-        at_check(english.find("cannot show the effect") != std::string::npos &&
-                     english.find("saved in factoria.json") != std::string::npos &&
-                     graphicsLines_.cannotShow == menu_words().resolve("editor.settings.graphics.cannotShow"_k),
+        const std::string note = menu_words().resolve_english("editor.settings.graphics.cannotShow"_k);
+        at_check(note.find("cannot show the effect") != std::string::npos &&
+                     note.find("saved in factoria.json") != std::string::npos &&
+                     english(graphicsLines_.cannotShow) == english("editor.settings.graphics.cannotShow"_k),
                  "...with a note that this window cannot show the effect but the settings are saved");
         at_check(at_enabled("gfx:rtEnabled") && at_enabled("gfx:rtShadows") && at_enabled("gfx:rtGi") &&
                      at_enabled("gfx:rtAo") && at_enabled("gfx:rtRays") && at_enabled("gfx:ptEnabled") &&
@@ -487,7 +489,7 @@ void Editor::at_section_Q4(AtScript& at) {
         graphicsSupport_ = Json::object();  // no row at all (an older engine): not usable either
     });
     step(4, [this] {
-        at_check(graphicsLines_.rayTracing.find("cannot trace rays") != std::string::npos &&
+        at_check(english(graphicsLines_.rayTracing).find("cannot trace rays") != std::string::npos &&
                      at_enabled("gfx:rtEnabled"),
                  "a table with no raytracing row cannot trace either, and the controls stay editable");
         graphicsWork_.rayTracing = render::RayTracingSettings{};
@@ -571,8 +573,8 @@ void Editor::at_section_Q4(AtScript& at) {
         pendingFocus_ = "Settings";
     });
     step(4, [this] {
-        at_check(graphicsLines_.screenNote.find("cannot draw the crt screen") != std::string::npos &&
-                     graphicsLines_.screenNote.find("opengl cannot draw it.") != std::string::npos,
+        at_check(english(graphicsLines_.screenNote).find("cannot draw the crt screen") != std::string::npos &&
+                     english(graphicsLines_.screenNote).find("opengl cannot draw it.") != std::string::npos,
                  "a screen mode the renderer cannot draw gets the renderer's reason as a note");
         at_check(at_enabled("gfx:scMode") && at_enabled("gfx:scCrtScanlines"),
                  "...and the controls stay editable (the project is written for the players' machines)");

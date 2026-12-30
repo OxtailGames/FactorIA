@@ -377,7 +377,8 @@ bool ReportsPanel::poll(const ReportsHost& host) {
 void ReportsPanel::declare(Ui& ui, const ReportsHost& host) {
     nodes_.clear();
     later_.clear();
-    if (!namesSet_) {  // the rows say these: what was listed before they were known is listed again
+    if (namesLanguage_ != ui.strings().generation() || !namesSet_) {  // the rows say these: listed again with them
+        namesLanguage_ = ui.strings().generation();
         namesSet_ = true;
         byAi_ = ui.strings().resolve("editor.reports.byAi"_k);
         byYou_ = ui.strings().resolve("editor.reports.byYou"_k);

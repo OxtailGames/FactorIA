@@ -45,7 +45,7 @@ bool Editor::bone_autorig(std::string* error) {
     std::string note = "Wrote " + b.rigOut + ": " + std::to_string(r.result.value("bones", Json::array()).size()) +
                        " bones" + (used.empty() ? "" : ", template " + used) + ".";
     if (r.result.contains("unmatched") && r.result["unmatched"].is_array() && !r.result["unmatched"].empty())
-        note += " " + std::to_string(r.result["unmatched"].size()) + " part(s) matched no bone and were left out.";
+        note += " Parts that matched no bone and were left out: " + std::to_string(r.result["unmatched"].size()) + ".";
     if (r.result.contains("warnings") && r.result["warnings"].is_array())
         for (const Json& w : r.result["warnings"])
             if (w.is_string()) note += "\n" + w.get<std::string>();

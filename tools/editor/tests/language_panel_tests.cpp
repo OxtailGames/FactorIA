@@ -1,5 +1,6 @@
 // The editor drawn in other languages: with the pseudo-language nothing on screen is left unmarked but data, and the
 // widgets are the same ones under the same ids.
+#include <array>
 #include <doctest.h>
 
 #include <map>
@@ -21,6 +22,7 @@ namespace {
 
 void speak(EditorRig& rig, const char* language) {
     rig.ed->interface_.language = language;
+    rig.ed->autotestLanguage_ = language;  // a shell built again (the start screen) speaks it too
     rig.ed->apply_interface();
     rig.frames(4);
 }
@@ -33,36 +35,148 @@ void open(EditorRig& rig, const std::string& panel) {
 
 }  // namespace
 
+namespace {
+
+// The texts of the editor on screen that the pseudo-language did not mark, so no key says them.
+void find_unmarked(EditorRig& rig, const std::string& where, std::set<std::string>& unmarked) {
+    // Two words in a row: what a sentence or a label of the editor has, and a name, a number or a path does not.
+    static const std::regex kWords(R"([A-Za-z]{2,}[,:;]? +[A-Za-z]{2,}|^[A-Z][a-z]{2,}[.:]?$)");
+    // The project's own names, the engine's component names, platform and key names are shown as they are.
+    static const std::set<std::string> kData = {"Android", "Box", "Delete", "Linux", "Transform", "Web", "Windows"};
+    // What the engine or the tools say in English, shown as they say it: the setup doctor, the documentation of the
+    // fields of a command, what a toolchain or a build lacks, the frame generation report, an example of a value.
+    static const std::array<std::string_view, 7> kEngine = {"/page:setup/row:setup.",
+                                                            "/page:graphics/row:graphics.rt",
+                                                            "/page:graphics/row:graphics.pt",
+                                                            "/page:graphics/frameGenLine",
+                                                            "/toolWarning:",
+                                                            "/page:feedback/unavailable",
+                                                            "/row:linux.categories/"};
+    for (const toolui::Node& node : rig.ui().nodes()) {
+        if (!node.shown || node.rect.w <= 0 || node.rect.h <= 0) continue;
+        // The engine's documentation and its log are data: both are written in English.
+        const std::string_view id = node.id;
+        if (id.find("/help/docs/") != std::string_view::npos ||
+            id.starts_with("editor/dock/panel/console/area/lines/") ||
+            std::ranges::any_of(kEngine,
+                                [&](std::string_view part) { return id.find(part) != std::string_view::npos; }))
+            continue;
+        for (const std::string* said : {&node.name, &node.text, &node.tooltip, &node.reason}) {
+            if (said->find('[') != std::string::npos || kData.contains(*said) || !std::regex_search(*said, kWords))
+                continue;
+            unmarked.insert(where + ": " + said->substr(0, 90) + "  (" + std::string(node.id) + ")");
+        }
+    }
+}
+
+}  // namespace
+
 TEST_CASE("language drawing: with the pseudo-language every text of every panel is marked, or is data") {
     EditorRig rig;
     rig.frames(8);
     speak(rig, "pseudo");
     REQUIRE(rig.ed->shell_->strings().language() == "pseudo");
     rig.ed->select(rig.ed->engine_->world().find("Box"));
-    // Two words in a row: what a sentence or a label of the editor has, and a name, a number or a path does not.
-    static const std::regex kWords(R"([A-Za-z]{2,}[,:;]? +[A-Za-z]{2,}|^[A-Z][a-z]{2,}[.:]?$)");
-    // The project's own names, the engine's component names and platform names are shown as they are.
-    static const std::set<std::string> kData = {"Android", "Box", "Linux", "Transform", "Web", "Windows"};
     std::set<std::string> unmarked;
     for (const ShellPanel& panel : shell_panels()) {
         open(rig, panel.id);
-        for (const toolui::Node& node : rig.ui().nodes()) {
-            if (!node.shown || node.rect.w <= 0 || node.rect.h <= 0) continue;
-            // The engine's documentation and its log are data: both are written in English.
-            const std::string_view id = node.id;
-            if (id.find("/help/docs/") != std::string_view::npos ||
-                id.starts_with("editor/dock/panel/console/area/lines/"))
-                continue;
-            for (const std::string* said : {&node.name, &node.text, &node.tooltip, &node.reason}) {
-                if (said->find('[') != std::string::npos || kData.contains(*said) || !std::regex_search(*said, kWords))
-                    continue;
-                unmarked.insert(std::string(panel.id) + ": " + said->substr(0, 90) + "  (" + std::string(node.id) +
-                                ")");
-            }
-        }
+        find_unmarked(rig, panel.id, unmarked);
     }
     for (const std::string& line : unmarked) MESSAGE(line);
     CHECK(unmarked.empty());
+}
+
+TEST_CASE("language drawing: what a right click opens, the questions and the start screen are marked too") {
+    EditorRig rig;
+    rig.frames(8);
+    speak(rig, "pseudo");
+    rig.ed->select(rig.ed->engine_->world().find("Box"));
+    std::set<std::string> unmarked;
+    int menus = 0;
+    for (const ShellPanel& panel : shell_panels()) {
+        open(rig, panel.id);
+        // One place of each kind: the rows of a list differ only in their number.
+        std::map<std::string, std::pair<float, float>> places;
+        const std::string under = "editor/dock/panel/" + std::string(panel.id) + "/";
+        for (const toolui::Node& node : rig.ui().nodes()) {
+            if (!node.shown || node.rect.w <= 1 || node.rect.h <= 1 || !std::string_view(node.id).starts_with(under))
+                continue;
+            std::string kind(node.id);
+            std::erase_if(kind, [](char c) { return c >= '0' && c <= '9'; });
+            places.try_emplace(kind, node.rect.x + node.rect.w * 0.5f, node.rect.y + node.rect.h * 0.5f);
+        }
+        for (const auto& [kind, at] : places) {
+            const auto send = [&](const toolui::InputEvent& event) {
+                (void)rig.ui().feed(event);
+                rig.frame();
+            };
+            const std::size_t before = rig.ui().nodes().size();
+            send(toolui::InputEvent::move(at.first, at.second, rig.ed->time_));
+            send(toolui::InputEvent::down(at.first, at.second, rig.ed->time_, toolui::PointerButton::Secondary));
+            send(toolui::InputEvent::up(at.first, at.second, rig.ed->time_, toolui::PointerButton::Secondary));
+            rig.frames(2);
+            if (rig.ui().nodes().size() > before) {
+                ++menus;
+                find_unmarked(rig, std::string(panel.id) + " right click", unmarked);
+            }
+            send(toolui::InputEvent::key_down(toolui::UiKey::Escape, 0, rig.ed->time_));
+            send(toolui::InputEvent::key_up(toolui::UiKey::Escape, 0));
+        }
+    }
+    CHECK(menus > 10);
+    for (const SettingsPage& page : settings_pages()) {
+        rig.ed->open_settings(page.id);
+        rig.frames(4);
+        find_unmarked(rig, "settings " + std::string(page.id), unmarked);
+    }
+    rig.ed->showQuitDialog_ = true;
+    rig.frames(4);
+    find_unmarked(rig, "quit dialog", unmarked);
+    rig.ed->showQuitDialog_ = false;
+    rig.ed->showReloadConfirm_ = true;
+    rig.frames(4);
+    find_unmarked(rig, "reload dialog", unmarked);
+    rig.ed->showReloadConfirm_ = false;
+    rig.no_project();
+    rig.frames(8);
+    find_unmarked(rig, "start screen", unmarked);
+    for (const std::string& line : unmarked) MESSAGE(line);
+    CHECK(unmarked.empty());
+}
+
+TEST_CASE("language drawing: what was resolved and kept is resolved again when the language changes") {
+    EditorRig rig;
+    rig.frames(8);
+    const auto send = [&](const toolui::InputEvent& event) {
+        (void)rig.ui().feed(event);
+        rig.frame();
+    };
+    // The settings search: the results are open, with their words, when the language changes.
+    rig.ed->open_settings("");
+    rig.frames(8);
+    const toolui::Node* box = nullptr;
+    for (const toolui::Node& node : rig.ui().nodes())
+        if (node.shown && std::string_view(node.id).ends_with("/settings/search/box")) box = &node;
+    REQUIRE(box);
+    const float x = box->rect.x + box->rect.w * 0.5f, y = box->rect.y + box->rect.h * 0.5f;
+    send(toolui::InputEvent::move(x, y, rig.ed->time_));
+    send(toolui::InputEvent::down(x, y, rig.ed->time_, toolui::PointerButton::Primary));
+    send(toolui::InputEvent::up(x, y, rig.ed->time_, toolui::PointerButton::Primary));
+    send(toolui::InputEvent::typed("e"));
+    rig.frames(4);
+    const std::vector<toolui::menus::Item> before = rig.ed->view_items();
+    speak(rig, "pseudo");
+    std::set<std::string> unmarked;
+    find_unmarked(rig, "settings search", unmarked);
+    for (const std::string& line : unmarked) MESSAGE(line);
+    CHECK(unmarked.empty());
+    // The View menu's entries are kept between builds.
+    const std::vector<toolui::menus::Item>& after = rig.ed->view_items();
+    REQUIRE(after.size() == before.size());
+    for (std::size_t i = 0; i < after.size(); ++i) {
+        CAPTURE(before[i].label);
+        if (!before[i].label.empty()) CHECK(after[i].label != before[i].label);
+    }
 }
 
 TEST_CASE("language drawing: the widgets and their ids are the same in every language") {

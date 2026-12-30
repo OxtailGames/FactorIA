@@ -5,20 +5,6 @@
       "before": {
         "interface": "Ajustes del editor Preferencias"
       },
-      "doc": {
-        "interface": {
-          "language": "El idioma de los menús, paneles y mensajes del editor: el del sistema, o uno de los que tiene el editor.",
-          "logLines": "Cuántas líneas del registro se guardan en memoria, de 1000 a 2000000.",
-          "logMemory": "La memoria máxima del historial del registro, de 4 a 1024 MB.",
-          "motion": "Nada se desliza ni se funde en la interfaz. También cuenta el ajuste del sistema.",
-          "names": "No: Seleccionar, Mover, Girar, Tamaño, Exportar, Paneles y las pestañas de detrás muestran solo un icono.",
-          "onDemand": "El editor dibuja un fotograma cuando algo cambia: tu entrada, un comando de la IA, un juego en marcha, una animación. El resto del tiempo duerme y ahorra batería. No: un fotograma en cada refresco de la pantalla.",
-          "playFull": "Jugar muestra el juego solo, con Pausa y Detener encima.",
-          "scale": "El tamaño con que se dibuja la interfaz del editor.",
-          "theme": "Los colores de la barra de herramientas, las pestañas, los menús y los campos del marco: el del sistema, oscuro o claro.",
-          "trackpad": "La cámara de la vista se mueve como con un trackpad: dos dedos desplazan y el pellizco acerca, en lugar de la rueda."
-        }
-      },
       "group": {
         "ai": "IA",
         "computer": "Este equipo",

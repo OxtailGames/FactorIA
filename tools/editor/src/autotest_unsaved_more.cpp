@@ -148,7 +148,7 @@ void Editor::at_section_UX(AtScript& at) {
         graph_edited(graph_->set_input("out", "roughness", Json(0.2)));
         platformSettings_.load(w->a);
         platformSettings_.project.android.versionCode = 12;
-        at_check(worldmap_open(kWorldMap), "the world map opens: " + worldMap_.error);
+        at_check(worldmap_open(kWorldMap), "the world map opens: " + english(worldMap_.error));
         if (!worldMap_.model) return;
         WorldMapDoc doc = worldMap_.model->doc();
         doc.heightScale = 410.0f;

@@ -348,6 +348,9 @@ TEST_CASE("no fixed text: what is shown as it is holds no words") {
         // The name of a component or a command before the engine's own message.
         {"anim3d_view_inspector.cpp", "SpringBones: "},
         {"anim3d_view_inspector.cpp", "rig.add_chain: "},
+        // A command's name before its own error, which stays in English.
+        {"world_map_section.cpp", "terrain.from_map: "},
+        {"world_map_section.cpp", "worldmap.create: "},
     };
     std::set<std::pair<std::string, std::string>> used;
     for (const auto& [file, text] : sources()) {
@@ -559,7 +562,7 @@ TEST_CASE("no composed text: no file gains an English piece") {
         {"ai_panel.cpp", 10},
         {"ai_project_edit.cpp", 3},
         {"ai_project_ui.cpp", 5},
-        {"ai_revert.cpp", 5},
+        {"ai_revert.cpp", 4},
         {"ai_review.cpp", 6},
         {"ai_runs.cpp", 13},
         {"ai_settings.cpp", 6},
@@ -664,7 +667,7 @@ TEST_CASE("no composed text: no file gains an English piece") {
         {"particle_panel.cpp", 6},
         {"phone_model.cpp", 6},
         {"platform_settings.cpp", 2},
-        {"play_session.cpp", 2},
+        {"play_session.cpp", 1},
         {"play_sessions_model.cpp", 15},
         {"postfx_custom.cpp", 2},
         {"postfx_panel.cpp", 1},
@@ -679,7 +682,6 @@ TEST_CASE("no composed text: no file gains an English piece") {
         {"review_loader.cpp", 5},
         {"review_model.cpp", 9},
         {"review_panel.cpp", 7},
-        {"review_view.cpp", 3},
         {"scene_paint_tool.cpp", 4},
         {"scene_settings_model.cpp", 6},
         {"scene_settings_panel.cpp", 4},
@@ -689,9 +691,7 @@ TEST_CASE("no composed text: no file gains an English piece") {
         {"settings_ai_pages.cpp", 1},
         {"settings_assets_editor.cpp", 5},
         {"settings_extensions_editor.cpp", 7},
-        {"settings_graphics_page.cpp", 14},
         {"settings_platform_editor.cpp", 2},
-        {"settings_platform_page.cpp", 7},
         {"settings_savers_editor.cpp", 6},
         {"settings_share_editor.cpp", 1},
         {"settings_tools_page.cpp", 3},
@@ -709,7 +709,7 @@ TEST_CASE("no composed text: no file gains an English piece") {
         {"terrain_tool.cpp", 2},
         {"text_search.cpp", 12},
         {"theme.cpp", 4},
-        {"tilemap_palette_view.cpp", 6},
+        {"tilemap_palette_view.cpp", 2},
         {"tilemap_section.cpp", 2},
         {"tilemap_tool.cpp", 17},
         {"time_of_day_preview.cpp", 1},
@@ -734,8 +734,7 @@ TEST_CASE("no composed text: no file gains an English piece") {
         {"voxel_editor.cpp", 3},
         {"voxel_tool.cpp", 3},
         {"world_map_job.cpp", 2},
-        {"world_map_panel.cpp", 11},
-        {"world_map_section.cpp", 7},
+        {"world_map_section.cpp", 5},
     };
     std::map<std::string, std::size_t> found;
     for (const auto& [file, text] : sources()) {

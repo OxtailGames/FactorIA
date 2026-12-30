@@ -229,7 +229,8 @@ std::size_t Editor::ai_panel_signature() {
     for (const auto& run : aiRuns_) mix(at, (run->running.load() ? 1u : 0u) + (run->detached.load() ? 2u : 0u));
     mix(at, static_cast<std::size_t>(aiApprovals_.generation()));
     mix(at, static_cast<std::size_t>(play_));
-    mix(at, playNotice_.size());
+    mix(at, std::hash<std::string>{}(playNotice_.value()));
+    mix(at, std::hash<const void*>{}(&playNotice_.extra()));
     mix(at, (aiReview_.active ? 1u : 0u) + (aiDetected_.load() ? 8u : 0u) + (aiDetecting_.load() ? 16u : 0u) +
                 (aiFocusInput_ ? 32u : 0u));
     mix(at, static_cast<std::size_t>(aiReview_.next));
@@ -352,7 +353,7 @@ void Editor::declare_ai_panel() {
     const std::string activity = running ? run->activity_line() : std::string();
     state.activity = activity;
     state.locks = d.locks;
-    state.playNotice = playNotice_;
+    state.playNotice = &playNotice_;
 
     state.reviewBusy = runsOn >= ai_max_runs() || aiReview_.active;
     if (aiReview_.active) {

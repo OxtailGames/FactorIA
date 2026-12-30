@@ -97,7 +97,7 @@ void Editor::ai_attach_session(const SessionReport& report, const std::string& n
     input += note + report.summary + " (Details: play.report; replay: " + dir + "/input.json)\n";
     for (const SessionMark& mark : report.marks)
         if (!mark.screenshot.empty()) ai_attach_path(fs::path_to_utf8(fs::resolve(dir + "/" + mark.screenshot)));
-    playNotice_.clear();
+    playNotice_ = {};
 }
 
 void Editor::ai_attach_last_session() {

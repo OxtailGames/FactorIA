@@ -225,7 +225,11 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     // The strings keep their buffers, so building the same tree again does not allocate them again.
     std::string kind = kept(n.kind), name = kept(n.name), text = kept(n.text), reason = kept(n.reason),
                 tooltip = kept(n.tooltip);
+    Text saidName = std::move(n.saidName), saidTooltip = std::move(n.saidTooltip), saidReason = std::move(n.saidReason);
     n = Node{};
+    n.saidName = std::move(saidName);
+    n.saidTooltip = std::move(saidTooltip);
+    n.saidReason = std::move(saidReason);
     n.kind = std::move(kind);
     n.name = std::move(name);
     n.text = std::move(text);
@@ -238,12 +242,17 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     strings_.resolve_into(desc.name, n.name);
     strings_.resolve_into(desc.text, n.text);
     const bool translating = strings_.language() != "en";
-    const auto said = [translating](const Text& t) {
-        return translating && (t.kind() == Text::Kind::Key || t.kind() == Text::Kind::Localized) ? t : Text();
+    // Kept for what lists the screen, and only for that: copied into the node's own buffers, so a tree that is built
+    // again asks the heap for nothing.
+    const auto keep = [translating](const Text& from, Text& into) {
+        if (translating && (from.kind() == Text::Kind::Key || from.kind() == Text::Kind::Localized))
+            into = from;
+        else if (!into.empty())
+            into = Text();
     };
-    n.saidName = said(n.name.empty() ? desc.text : desc.name);
-    n.saidTooltip = said(desc.tooltip);
-    if (!desc.enabled) n.saidReason = said(desc.reason);
+    keep(n.name.empty() ? desc.text : desc.name, n.saidName);
+    keep(desc.tooltip, n.saidTooltip);
+    keep(desc.enabled ? Text() : desc.reason, n.saidReason);
     if (n.name.empty()) n.name = n.text;
     n.value = clean_value(desc.value, 0);
     n.valueOnRequest = desc.valueOnRequest;

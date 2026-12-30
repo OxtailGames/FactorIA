@@ -118,6 +118,10 @@ public:
     void resolve_into(const Text& text, std::string& out) const;
     // What it says in English, whatever the language in use: a search finds by both.
     std::string resolve_english(const Text& text) const;
+    // The English of a string that resolve() of the language in use may have made ("Duplicar (3)" is "Duplicate (3)"):
+    // what lists a screen says words made early, which keep no Text, in English too. Empty when no entry made it, in
+    // English, and for a text with arguments under "pseudo". Reads every entry: for a request, never for a frame.
+    std::string english_of_shown(std::string_view shown) const;
     // The text of `key` in the language in use, and `english` when the language has none (or is English, or pseudo,
     // which marks `english` like any other text). For explanations whose English is in the code (doc strings).
     std::string translation_or(std::string_view key, std::string_view english) const;

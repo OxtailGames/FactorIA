@@ -486,7 +486,7 @@ void Editor::ai_revert_apply(bool includeShared) {
         source.undone = true;
         for (ChatItem& run : chat->items)
             if (run.kind == ChatItem::Kind::Run && run.revertedBy == source.safetyId) run.revertedBy.clear();
-        it.text = "Undid the revert: " + std::to_string(file_count(it)) + " file(s) are as the run left them.";
+        it.text = "Undid the revert. Files as the run left them: " + std::to_string(file_count(it)) + ".";
     } else {
         it.safetyId = safety;
         it.sceneChanged = restoreScene && source.sceneChanged;
@@ -494,7 +494,7 @@ void Editor::ai_revert_apply(bool includeShared) {
         for (std::size_t i = static_cast<std::size_t>(req.item); i < chat->items.size(); ++i)
             if (chat->items[i].kind == ChatItem::Kind::Run && chat->items[i].revertedBy.empty())
                 chat->items[i].revertedBy = safety;
-        it.text = "Reverted: " + std::to_string(file_count(it)) + " file(s) went back to how they were before the run" +
+        it.text = "Reverted. Files that went back to how they were before the run: " + std::to_string(file_count(it)) +
                   (it.sceneChanged ? ", and the open scene with them." : ".");
         if (!kept.empty() || (!restoreScene && req.plan.sceneShared && !req.scene.empty())) {
             it.text += " Kept as they are now, because another chat also changed them:";

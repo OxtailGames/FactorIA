@@ -20,7 +20,7 @@ namespace {
 // leaves the mode usable.
 struct LatencyRow {
     bool usable = true;
-    std::string why;
+    Text why;  // the editor's words, or the renderer's
 };
 
 LatencyRow latency_row(const Json& report, const std::string& mode) {
@@ -29,48 +29,51 @@ LatencyRow latency_row(const Json& report, const std::string& mode) {
     const auto features = report.is_object() ? report.find("features") : report.end();
     if (features == report.end() || !features->is_array()) {
         r.usable = false;
-        r.why = "The editor has no GPU to ask whether this mode can run here.";
+        r.why = "editor.settings_graphics.say.noGpuToAsk"_k;
         return r;
     }
     for (const Json& f : *features) {
         if (!f.is_object() || f.value("name", std::string()) != mode) continue;
         r.usable = f.value("supported", false);
-        if (!r.usable) r.why = f.value("status", std::string("not available here"));
+        if (!r.usable) {
+            const std::string status = f.value("status", std::string());
+            r.why = status.empty() ? Text("editor.settings_graphics.say.notAvailable"_k) : literal_text(status);
+        }
         return r;
     }
     return r;
 }
 
 // The line under the latency mode: what the chosen mode does on this machine (from the renderer's own table).
-std::string latency_line(const std::string& mode, const Json& report) {
-    if (mode == "off") return "Off: the loop is the one of a game without this setting; nothing is paced.";
+Text latency_line(const std::string& mode, const Json& report) {
+    if (mode == "off") return "editor.settings_graphics.say.latencyOff"_k;
     if (mode == "auto") {
         std::string usable;
         for (const char* sdk : {"reflex", "antilag2", "xell"})
-            if (latency_row(report, sdk).usable) usable += (usable.empty() ? "" : ", ") + std::string(sdk);
-        if (usable.empty())
-            return "Auto: no vendor SDK can run on this machine, so a run uses the engine's own pacing (a game window, "
-                   "vsync on).";
-        return "Auto: the SDK of the GPU's maker when it can run (usable on this machine: " + usable +
-               "), else the engine's own pacing.";
+            if (latency_row(report, sdk).usable) {
+                if (!usable.empty()) usable += ", ";
+                usable += sdk;
+            }
+        if (usable.empty()) return "editor.settings_graphics.say.latencyAutoNone"_k;
+        return Text("editor.settings_graphics.say.latencyAuto"_k, Json{{"usable", usable}});
     }
     const LatencyRow row = latency_row(report, mode);
-    if (row.usable) return "Usable on this machine: a run of the game uses " + mode + ".";
-    return "Not usable on this machine: " + row.why + " A run of the game uses the engine's own pacing instead.";
+    if (row.usable) return Text("editor.settings_graphics.say.latencyUsable"_k, Json{{"mode", mode}});
+    return Text("editor.settings_graphics.say.latencyNotUsable"_k, Json{{"why", row.why}});
 }
 
 // What the renderer says of one display screen mode (the row screen.<mode> of render.supports). A report with no such row
 // says nothing against the mode: the editor never refuses a project setting, it only notes what this machine does.
-std::string screen_support_note(const Json& report, const std::string& mode) {
+Text screen_support_note(const Json& report, const std::string& mode) {
     if (mode == "none") return {};
     const auto features = report.is_object() ? report.find("features") : report.end();
     if (features == report.end() || !features->is_array()) return {};
     for (const Json& f : *features) {
         if (!f.is_object() || f.value("name", std::string()) != "screen." + mode) continue;
         if (f.value("supported", false)) return {};
-        return "This machine's renderer cannot draw the " + mode +
-               " screen: " + f.value("status", std::string("not available here")) +
-               " The setting is saved; a run on a machine that can draw it uses it.";
+        const std::string status = f.value("status", std::string());
+        const Text why = status.empty() ? Text("editor.settings_graphics.say.notAvailable"_k) : literal_text(status);
+        return Text("editor.settings_graphics.say.screenNote"_k, Json{{"mode", mode}, {"why", why}});
     }
     return {};
 }
@@ -198,7 +201,7 @@ void Rows::latency() {
     for (DropOption& option : options) {
         const LatencyRow row = latency_row(page.support, option.key);
         option.enabled = row.usable;
-        if (!row.usable) option.reason = literal_text(row.why);
+        if (!row.usable) option.reason = row.why;
     }
     if (form.choice("graphics.latMode", "gfx:latMode", options, g.latencyMode) &&
         !latency_mode_has_boost(g.latencyMode))
@@ -211,9 +214,9 @@ void Rows::latency() {
     const bool warn =
         g.latencyMode != "off" && g.latencyMode != "auto" && !latency_row(page.support, g.latencyMode).usable;
     if (warn)
-        form.warning("latencyLine", literal_text(page.lines.latency));
+        form.warning("latencyLine", page.lines.latency);
     else
-        form.note("latencyLine", literal_text(page.lines.latency));
+        form.note("latencyLine", page.lines.latency);
 }
 
 void Rows::frame_generation() {
@@ -264,16 +267,14 @@ void Rows::ray_tracing() {
     form.heading("h:rayTracing", "editor.settings.graphics.rayTracing"_k);
     const RayTracingSupport device = ray_tracing_support(page.support);
     if (device.usable) {
-        page.lines.rayTracing = "This machine can trace rays (render.supports raytracing).";
-        page.lines.cannotShow.clear();
-        form.note("rtDevice", "editor.settings.graphics.canTrace"_k);
+        page.lines.rayTracing = "editor.settings.graphics.canTrace"_k;
+        page.lines.cannotShow = {};
+        form.note("rtDevice", page.lines.rayTracing);
     } else {
-        page.lines.rayTracing = "This machine cannot trace rays: " + device.why;
-        page.lines.cannotShow = page.project
-                                    ? std::string(form.ui.strings().resolve("editor.settings.graphics.cannotShow"_k))
-                                    : std::string();
-        form.warning("rtDevice", literal_text(page.lines.rayTracing));
-        if (page.project) form.warning("rtCannotShow", literal_text(page.lines.cannotShow));
+        page.lines.rayTracing = Text("editor.settings_graphics.say.cannotTrace"_k, Json{{"why", device.why}});
+        page.lines.cannotShow = page.project ? Text("editor.settings.graphics.cannotShow"_k) : Text();
+        form.warning("rtDevice", page.lines.rayTracing);
+        if (page.project) form.warning("rtCannotShow", page.lines.cannotShow);
     }
     // Every tooltip is the doc string of the field in render.ray_tracing or render.path_tracer.
     const auto doc = [&](const char* command, const char* field) {
@@ -416,7 +417,7 @@ void Rows::screen() {
         bad("/render/screen/vhs/wobble");
     }
     page.lines.screenNote = screen_support_note(page.support, mode);
-    if (!page.lines.screenNote.empty()) form.warning("screenNote", literal_text(page.lines.screenNote));
+    if (!page.lines.screenNote.empty()) form.warning("screenNote", page.lines.screenNote);
 }
 
 }  // namespace

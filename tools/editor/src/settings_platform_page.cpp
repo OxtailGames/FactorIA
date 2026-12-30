@@ -72,9 +72,17 @@ struct Rows {
         return form.button(key, std::move(mark), props);
     }
 
-    void text(std::string_view row, std::string& value, const char* placeholder, const char* pointer) {
-        form.text(row, "platform:field:" + std::string(row), value, literal_text(placeholder), error(pointer));
+    // The placeholder is an example of what is written (shown as it is) or a sentence of the editor's.
+    void text(std::string_view row, std::string& value, const char* example, const char* pointer) {
+        said_text(row, value, literal_text(example), pointer);
+    }
+    void said_text(std::string_view row, std::string& value, Text placeholder, const char* pointer) {
+        form.text(row, "platform:field:" + std::string(row), value, std::move(placeholder), error(pointer));
         warning(pointer);
+    }
+    Text build_placeholder() const {
+        if (ps.info.version.empty()) return "editor.settings_platform.say.theGamesVersion"_k;
+        return Text("editor.settings_platform.say.versionIsTheGames"_k, Json{{"version", ps.info.version}});
     }
 
     void icon(std::string_view row, const char* id, std::string& path, const std::string& fallback, int recommended,
@@ -352,8 +360,8 @@ void Rows::windows() {
     WindowsMsixSettings& m = w.msix;
     text("windows.identityName", m.identityName, "12345MyStudio.MyGame", "/export/windows/msix/identityName");
     text("windows.publisher", m.publisher, "CN=0123ABCD-4567-89EF-0123-456789ABCDEF", "/export/windows/msix/publisher");
-    text("windows.publisherDisplayName", m.publisherDisplayName, "My Studio",
-         "/export/windows/msix/publisherDisplayName");
+    said_text("windows.publisherDisplayName", m.publisherDisplayName, "editor.settings_platform.say.exampleStudio"_k,
+              "/export/windows/msix/publisherDisplayName");
     text("windows.displayName", m.displayName, "", "/export/windows/msix/displayName");
     text("windows.description", m.description, "", "/export/windows/msix/description");
     text("windows.backgroundColor", m.backgroundColor, "transparent", "/export/windows/msix/backgroundColor");
@@ -398,9 +406,9 @@ void Rows::macos() {
         u.close();
     });
     text("macos.minimumSystemVersion", m.minimumSystemVersion, "11.0", "/export/macos/minimumSystemVersion");
-    text("macos.copyright", m.copyright, "Copyright 2026 My Studio", "/export/macos/copyright");
-    const std::string from = ps.info.version.empty() ? "the game's version" : ps.info.version + " (the game's version)";
-    text("macos.buildNumber", m.buildNumber, from.c_str(), "/export/macos/buildNumber");
+    said_text("macos.copyright", m.copyright, "editor.settings_platform.say.exampleCopyright"_k,
+              "/export/macos/copyright");
+    said_text("macos.buildNumber", m.buildNumber, build_placeholder(), "/export/macos/buildNumber");
     setup("macos");
 }
 
@@ -599,10 +607,7 @@ void Rows::this_computer() {
     });
     setup("android");
     {
-        const std::string tip = "Keeps the passwords in " + ps.machine_path() +
-                                ", in plain text, readable only by you. Untick it to remove them from the file (the "
-                                "environment variables still work). Never put them in the project.";
-        form.tip(literal_text(tip));
+        form.tip(Text("editor.settings_platform.say.keepsPasswords"_k, Json{{"path", ps.machine_path()}}));
         form.toggle("android.remember", "platform:remember", ps.rememberPasswords);
     }
     const auto password = [&](std::string_view row, const char* mark, const char* clearMark, std::string& value,
@@ -638,9 +643,10 @@ void Rows::ios() {
          "editor.settings.platform.noIconIos"_k);
     colour("ios.iconBackground", "platform:ios-background", s.iconBackground);
     said_of("/export/ios/iconBackground");
-    text("ios.teamId", s.teamId, "ABCDE12345 (empty: FA_IOS_DEVELOPMENT_TEAM)", "/export/ios/teamId");
-    const std::string from = ps.info.version.empty() ? "the game's version" : ps.info.version + " (the game's version)";
-    text("ios.buildNumber", s.buildNumber, from.c_str(), "/export/ios/buildNumber");
+    said_text("ios.teamId", s.teamId,
+              Text("editor.settings_platform.say.exampleTeamId"_k, Json{{"variable", "FA_IOS_DEVELOPMENT_TEAM"}}),
+              "/export/ios/teamId");
+    said_text("ios.buildNumber", s.buildNumber, build_placeholder(), "/export/ios/buildNumber");
     setup("ios");
 }
 
@@ -713,9 +719,8 @@ void declare_platform_footer(SettingsForm& form, PlatformPage& page) {
         const std::string where =
             row.empty() ? first.pointer : std::string(ui.strings().resolve(settings_row(row)->name));
         form.note("toFix",
-                  literal_text(std::to_string(bad) + " " +
-                               std::string(ui.strings().resolve("editor.settings.platform.toFix"_k)) + " " + where +
-                               ": " + first.message),
+                  toolui::Text("editor.settings.platform.fieldsToFix"_k,
+                               Json{{"count", bad}, {"where", where}, {"message", first.message}}),
                   true);
     }
     open_box(ui, "buttons", Direction::Row, false);

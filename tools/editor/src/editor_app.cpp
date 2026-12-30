@@ -1528,7 +1528,7 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
                 *summary += std::to_string(m["passed"].get<int>()) + " passed, " +
                             std::to_string(m["failed"].get<int>()) + " failed";
                 if (!m["loadErrors"].empty())
-                    *summary += ", " + std::to_string(m["loadErrors"].size()) + " file(s) failed to load";
+                    *summary += ", files that failed to load: " + std::to_string(m["loadErrors"].size());
                 m["ok"] = ok;
                 m["summary"] = *summary;
                 m["files"] = files;

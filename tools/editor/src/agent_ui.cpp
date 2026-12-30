@@ -508,6 +508,20 @@ Json AgentUi::list(const Json& args, const CapabilitySet& caps) const {
         return name.empty() || lower(itsName).find(name) != std::string::npos ||
                lower(itsAlias).find(name) != std::string::npos;
     };
+    // Words said early (a menu entry, a sentence put together) keep no Text: their English is looked up in the
+    // tables, once a call. Never for what may be a person's own data (a field, a row).
+    std::map<std::string, std::string, std::less<>> englishKnown;
+    const auto english_of_name = [&](const toolui::Node& node) -> const std::string& {
+        static const std::string none;
+        using Role = toolui::Role;
+        const bool words = node.role == Role::Button || node.role == Role::Menu || node.role == Role::MenuItem ||
+                           node.role == Role::Text || node.role == Role::Tab || node.role == Role::Checkbox;
+        if (!node.saidName.empty() || !words || ui->strings().language() == "en") return none;
+        auto found = englishKnown.find(node.name);
+        if (found == englishKnown.end())
+            found = englishKnown.emplace(node.name, ui->strings().english_of_shown(node.name)).first;
+        return found->second;
+    };
     std::vector<toolui::NodeItem> items;
     if (ui) {
         for (const toolui::Node& node : ui->nodes()) {
@@ -520,7 +534,9 @@ Json AgentUi::list(const Json& args, const CapabilitySet& caps) const {
             // Found by the name on screen or by the English one, which is the one listed.
             if (wanted(node_panel(node.id), toolui::node_role_name(node.role), node.name, node.id, old) ||
                 (!node.saidName.empty() && wanted(node_panel(node.id), toolui::node_role_name(node.role),
-                                                  ui->strings().resolve_english(node.saidName), node.id, old)))
+                                                  ui->strings().resolve_english(node.saidName), node.id, old)) ||
+                (!name.empty() && !english_of_name(node).empty() &&
+                 wanted(node_panel(node.id), toolui::node_role_name(node.role), english_of_name(node), node.id, old)))
                 rows.push_back({&node, {}, nullptr});
             const toolui::NodeItems* held = node.visible() ? ui->items(node.id) : nullptr;
             if (!held) continue;
@@ -570,6 +586,8 @@ Json AgentUi::list(const Json& args, const CapabilitySet& caps) const {
                 if (!said.empty() && entry.contains(key)) entry[key] = ui->strings().resolve_english(said);
             };
             english("name", row.node->saidName);
+            if (const std::string& said = english_of_name(*row.node); !said.empty() && entry.contains("name"))
+                entry["name"] = said;
             english("tooltip", row.node->saidTooltip);
             english("reason", row.node->saidReason);
             const auto alias = aliasOf.find(row.node->id);

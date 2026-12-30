@@ -161,7 +161,7 @@ void Editor::at_section_WM(AtScript& at) {
     // ---- open the map and build the terrain from it
     click("wm:open");
     step(4, [this] {
-        at_check(worldMap_.model != nullptr, "Open loads the map: " + worldMap_.error);
+        at_check(worldMap_.model != nullptr, "Open loads the map: " + english(worldMap_.error));
         at_check(worldMap_.model && worldMap_.model->elevation().w == 129,
                  "...its elevation picture is 129 pixels wide");
         at_check(at_enabled("wm:build"), "Build is enabled now: the target terrain was picked (the only Terrain3D)");
@@ -194,12 +194,12 @@ void Editor::at_section_WM(AtScript& at) {
                  "Build that opened the map again kept its path: '" + worldMap_.openPath + "'");
         at_check(worldMap_.model && worldMap_.model->terrain_samples() == kSamples,
                  "...for the terrain's sample count");
-        at_check(worldMap_.error.empty() && worldmap_save(), "...and Save works: " + worldMap_.error);
+        at_check(worldMap_.error.empty() && worldmap_save(), "...and Save works: " + english(worldMap_.error));
     });
     step(3, [this, heights, m] {
         const std::shared_ptr<TerrainHeights> h = heights();
         at_check(worldMap_.built && h && h->samples == kSamples,
-                 "the terrain is built from the map: " + worldMap_.error);
+                 "the terrain is built from the map: " + english(worldMap_.error));
         at_check(worldMap_.tilesApplied >= 1,
                  "...by the worker (" + std::to_string(worldMap_.tilesApplied) + " result)");
         at_check(worldMap_.job && worldMap_.job->pending_tiles() == 0, "...and no tile is pending");
@@ -373,7 +373,7 @@ void Editor::at_section_WM(AtScript& at) {
     // ---- Save writes the pictures; loading them gives the same grids
     step(2, [this] {
         at_check(has_unsaved_world_map(), "the map has unsaved strokes (the quit and the project switch ask)");
-        at_check(worldmap_save(), "Save writes the map: " + worldMap_.error);
+        at_check(worldmap_save(), "Save writes the map: " + english(worldMap_.error));
         at_check(!has_unsaved_world_map(), "...and the map is saved");
         if (!worldMap_.model) return;
         auto loaded = WorldMapModel::load(kMapPath, kSamples);
@@ -405,7 +405,7 @@ void Editor::at_section_WM(AtScript& at) {
     step(3, [this] { at_check(at_visible("wm:confirm:yes"), "Generate asks first"); });
     click("wm:confirm:yes");
     step(4, [this, heights, m] {
-        at_check(worldMap_.error.empty(), "terrain.from_map ran: " + worldMap_.error);
+        at_check(worldMap_.error.empty(), "terrain.from_map ran: " + english(worldMap_.error));
         at_check(!worldMap_.built, "...and the section asks for a new Build before it paints again");
         at_check(undo_depth() > m->undo0, "...as an undo step of the editor");
         const std::shared_ptr<TerrainHeights> h = heights();

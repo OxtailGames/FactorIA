@@ -164,6 +164,7 @@ private:
     std::string asking_;  // the session whose removal is asked about
     PerfRows compare_;
     bool namesSet_ = false;  // the tips of the rows are in the editor's language
+    std::uint64_t namesLanguage_ = 0;
     std::string byAi_, byYou_, kindArt_, kindGame_;
 
     std::vector<ai::Review> reviews_;

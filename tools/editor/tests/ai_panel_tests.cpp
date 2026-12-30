@@ -463,7 +463,8 @@ TEST_CASE("the AI panel: after Stop the play session can be attached") {
     Window window("fa_ai_panel_notice");
     window.settle();
     CHECK_FALSE(window.button("Attach"));
-    window.state.playNotice = "The play session logged 2 errors.";
+    const toolui::Text notice = toolui::literal_text("The play session logged 2 errors.");
+    window.state.playNotice = &notice;
     window.settle();
     CHECK(window.says("logged 2 errors"));
     CHECK(window.click_button("Attach"));

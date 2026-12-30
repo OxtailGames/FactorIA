@@ -2300,7 +2300,7 @@ public:
     bool markOpen_ = false;
     std::string markNote_;
     PlayMark markPending_;
-    std::string playNotice_;  // offered in the AI panel after Stop when the session has marks or errors ("" = none)
+    toolui::Text playNotice_;  // offered in the AI panel after Stop when the session has marks or errors ("" = none)
     int stepPending_ = 0;
     TimebarModel timebar_;
     TimebarModel::Figures timebarFigures_;

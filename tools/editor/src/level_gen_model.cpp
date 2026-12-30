@@ -236,7 +236,7 @@ bool LevelGenSession::tick(const LevelGenCaller& call, double budgetMs) {
     state_ = State::Ready;
     progress_ = 1.0;
     const int attempts = int_or(preview_.stats, "attempts", 1);
-    tries_.push_back(LevelGenTry{preview_.seed, true, std::to_string(attempts) + " attempt(s)"});
+    tries_.push_back(LevelGenTry{preview_.seed, true, "attempts: " + std::to_string(attempts)});
     if (tries_.size() > kMaxTries) tries_.erase(tries_.begin());
     return false;
 }

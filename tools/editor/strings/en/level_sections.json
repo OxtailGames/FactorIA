@@ -62,7 +62,7 @@
       "lmStartRunning": "A bake is already running.",
       "lmStartTip": "Bake on a job thread: the editor stays usable. A finished bake replaces the pages of the same manifest and sets SceneSettings.lightmaps (one undo step).",
       "lmStarting": "starting",
-      "lmSummary": "{pages} page(s), {texels} texels, {meshes} mesh(es), {rays} rays, {time}",
+      "lmSummary": "Pages: {pages}, texels: {texels}, meshes: {meshes}, rays: {rays}, {time}",
       "lmTpm": "Texels per meter",
       "lmTpmTip": "Lightmap texels per meter of surface (times each MeshRenderer.lightmapScale). 16 is a good start; 64 gives sharp shadows with 16 times the texels and a longer bake.",
       "noPreview": "There is no preview yet: move the hour first.",

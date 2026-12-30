@@ -862,7 +862,7 @@ void Editor::ai_drain_run(AiRun& run) {
                       "back to the orchestrator and the work continues (Stop ends both).";
         } else {
             it.kind = ChatItem::Kind::Info;
-            it.text = "done (" + result->stopReason + ", " + std::to_string(result->turns) + " turn(s))";
+            it.text = "done (" + result->stopReason + ", turns: " + std::to_string(result->turns) + ")";
         }
         items.push_back(std::move(it));
         // The orchestrator's final totals replace its live ones and join the chat's; the workers' (whose usage the

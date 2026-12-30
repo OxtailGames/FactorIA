@@ -65,7 +65,7 @@
       "sheetTip": "Make the levels of this seed and the next ones (same options) as one numbered sheet and open it in the AI Assistant: pick the one you like and this section shows that seed.",
       "size": "Size",
       "sizeTip": "Width and height of the new level in cells (1..2048). A few dozen cells generate in a blink.",
-      "stats": "Seed {seed}: {width} x {height} cells, {attempts} attempt(s), {contradictions} dead end(s), {work} units of work",
+      "stats": "Seed {seed}: {width} x {height} cells, attempts: {attempts}, dead ends: {contradictions}, units of work: {work}",
       "symmetry": "Symmetry",
       "symmetryTip": "1 as drawn, 2 adds mirror images, 4 adds turns, 8 both. Use 1 for anything with an up (platforms, stairs).",
       "tried": "Tried:",

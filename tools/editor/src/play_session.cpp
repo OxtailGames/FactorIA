@@ -24,7 +24,7 @@ void Editor::session_begin() {
     s.name = play_session_name(std::time(nullptr));
     s.scene = scenePath_;
     s.fixedHz = engine_->fixed_dt() > 0 ? 1.0 / engine_->fixed_dt() : 60.0;
-    playNotice_.clear();
+    playNotice_ = {};
     profView_.reset();
     Profiler::get().set_enabled(
         true);  // the session records where the time goes; profile_tick() keeps it on until Stop
@@ -91,8 +91,8 @@ void Editor::session_end() {
         return;
     }
     if (!s.marks.empty() || !s.logs.empty()) {
-        playNotice_ = "Last play: " + std::to_string(s.marks.size()) + " mark(s), " + std::to_string(s.logs.size()) +
-                      " warning(s)/error(s).";
+        playNotice_ = toolui::Text("editor.play_session.say.lastPlay"_k,
+                                   Json{{"marks", s.marks.size()}, {"logs", s.logs.size()}});
     }
     if (reports_) reports_->sessions_changed();  // the Reports panel lists it
     FA_INFO("editor", "play session saved: {}/{}", kPlaySessionsDir, s.name);

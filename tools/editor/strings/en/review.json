@@ -26,7 +26,7 @@
                     "one": "{before} {count} file moved to {dir}/ (moving it back undoes it).",
                     "other": "{before} {count} files moved to {dir}/ (moving one back undoes it)."
                 },
-                "picked": "Picked #{n} \"{label}\" of {id}.",
+                "picked": "Picked #{n}",
                 "seedFrom": "Seed {seed} from {id} (#{n}).",
                 "seedOtherScene": "{before} Its sample '{entity}' is in {scene}: open that scene to generate it here.",
                 "saveSceneForSeeds": "Save the scene first: the sheet of seeds is made from the project as saved on disk, and the sample entity is in this scene.",
@@ -36,7 +36,14 @@
                 "itemFailed": "Item {n} failed to render, so it cannot be picked.",
                 "itemFailedWhy": "Item {n} failed to render ({why}), so it cannot be picked.",
                 "noSlot": "This sheet of asset candidates has no slot in its meta, so assets.pick does not know where the picked file goes.",
-                "couldNotBeDrawn": "Could not be drawn: {why}"
+                "couldNotBeDrawn": "Could not be drawn: {why}",
+                "items": {
+                    "one": "{count} item",
+                    "other": "{count} items"
+                },
+                "kindAssets": "Asset candidates",
+                "kindSeeds": "Level seeds",
+                "supersededNote": "Superseded by a newer sheet of the same slot (read-only)"
             }
         }
     }

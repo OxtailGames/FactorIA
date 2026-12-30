@@ -102,11 +102,13 @@ struct View {
             props.name = literal_text(row.id + (row.label.empty() ? std::string() : "  " + row.label));
             props.style = toolui::ButtonStyle::Toggle;
             props.on = row.id == state.sheetId;
-            std::string facts = std::to_string(row.count) + " item(s)";
-            if (row.kind == "assetCandidates") facts += ", asset candidates";
-            if (row.kind == "levelSeeds") facts += ", level seeds";
-            if (row.picked) facts += ", picked #" + std::to_string(row.picked);
-            if (superseded) facts += ", superseded by a newer sheet of the same slot (read-only)";
+            // One whole clause a fact, one under the other.
+            const auto say = [this](const toolui::Text& text) { return std::string(ui.strings().resolve(text)); };
+            std::string facts = say({"editor.review.say.items"_k, Json{{"count", row.count}}});
+            if (row.kind == "assetCandidates") facts += "\n" + say("editor.review.say.kindAssets"_k);
+            if (row.kind == "levelSeeds") facts += "\n" + say("editor.review.say.kindSeeds"_k);
+            if (row.picked) facts += "\n" + say({"editor.review.say.picked"_k, Json{{"n", row.picked}}});
+            if (superseded) facts += "\n" + say("editor.review.say.supersededNote"_k);
             if (!row.createdAt.empty()) facts += "\n" + row.createdAt;
             props.tooltip = literal_text(facts);
             if (button(row.id, "review:row:" + row.id, props) && host.show) host.show(row.id);

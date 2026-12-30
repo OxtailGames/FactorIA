@@ -147,3 +147,34 @@ TEST_CASE("toolui texts: every key written in the sources of the toolkit is in t
     for (const std::string& key : missing) list += key + " ";
     CHECK_MESSAGE(list.empty(), "keys with no text: " << list);
 }
+
+TEST_CASE("toolui texts: the English of words said early is found in the tables") {
+    Strings strings;
+    REQUIRE(strings.add("en",
+                        Json{{"test",
+                              {{"save", "Save the model"},
+                               {"dup", "Duplicate ({selected})"},
+                               {"undo", "Undo {step}"},
+                               {"files", {{"one", "{count} file saved"}, {"other", "{count} files saved"}}},
+                               {"pair", "{a}: {b}"}}}},
+                        "en"));
+    REQUIRE(
+        strings.add("es",
+                    Json{{"test",
+                          {{"save", "Guardar el modelo"},
+                           {"dup", "Duplicar ({selected})"},
+                           {"undo", "Deshacer {step}"},
+                           {"files", {{"one", "{count} archivo guardado"}, {"other", "{count} archivos guardados"}}},
+                           {"pair", "{a}: {b}"}}}},
+                    "es"));
+    CHECK(strings.english_of_shown("Guardar el modelo").empty());  // in English there is nothing to look up
+    REQUIRE(strings.set_language("es"));
+    CHECK(strings.english_of_shown("Guardar el modelo") == "Save the model");
+    CHECK(strings.english_of_shown("Duplicar (3)") == "Duplicate (3)");
+    CHECK(strings.english_of_shown("1 archivo guardado") == "1 file saved");
+    CHECK(strings.english_of_shown("4 archivos guardados") == "4 files saved");
+    CHECK(strings.english_of_shown("Deshacer Guardar el modelo") == "Undo Save the model");
+    CHECK(strings.english_of_shown("hero: idle").empty());  // too little of the pattern's own to tell
+    CHECK(strings.english_of_shown("player.png").empty());
+    CHECK(strings.english_of_shown("").empty());
+}

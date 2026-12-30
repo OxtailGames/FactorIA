@@ -1,5 +1,6 @@
 #include "fa/toolui/text.h"
 
+#include <optional>
 #include <algorithm>
 
 #include "embedded_toolui_strings.h"
@@ -287,6 +288,92 @@ std::string Strings::resolve_english(const Text& text) const {
         return it != texts.end() && it->is_string() ? valid_utf8(it->get<std::string>()) : std::string();
     }
     return text.empty() ? std::string() : valid_utf8(text.value());
+}
+
+namespace {
+
+// What `shown` holds where `pattern` has its {name} placeholders, and how many of its bytes are the pattern's own.
+// Nothing when it is not made from it.
+std::optional<std::pair<Json, std::size_t>> taken_from(std::string_view pattern, std::string_view shown) {
+    Json args = Json::object();
+    std::size_t at = 0, own = 0;
+    std::string name;  // the placeholder whose text is still open
+    for (bool first = true;; first = false) {
+        const std::size_t open = pattern.find('{');
+        const std::size_t close = open == std::string_view::npos ? open : pattern.find('}', open);
+        const bool last = close == std::string_view::npos;
+        const std::string_view piece = last ? pattern : pattern.substr(0, open);
+        std::size_t found = at;
+        if (first) {
+            if (!shown.starts_with(piece)) return std::nullopt;
+        } else if (last) {
+            if (shown.size() < at + piece.size() || !shown.ends_with(piece)) return std::nullopt;
+            found = shown.size() - piece.size();
+        } else {
+            found = shown.find(piece, at + 1);
+            if (piece.empty() || found == std::string_view::npos) return std::nullopt;
+        }
+        if (!name.empty()) {
+            if (found <= at) return std::nullopt;
+            args[name] = std::string(shown.substr(at, found - at));
+        }
+        at = found + piece.size();
+        own += piece.size();
+        if (last) break;
+        name = std::string(pattern.substr(open + 1, close - open - 1));
+        pattern.remove_prefix(close + 1);
+    }
+    if (at != shown.size()) return std::nullopt;
+    return std::pair{std::move(args), own};
+}
+
+}  // namespace
+
+std::string Strings::english_of_shown(std::string_view shown) const {
+    const StringTable* en = i18n_.table("en");
+    if (shown.empty() || !en || language_ == "en") return {};
+    if (language_ == "pseudo") {
+        for (const auto& [key, entry] : en->entries)
+            if (entry.fallback_text().find('{') == std::string::npos && pseudo_localize(entry.fallback_text()) == shown)
+                return valid_utf8(entry.fallback_text());
+        return {};
+    }
+    const StringTable* table = i18n_.table(language_);
+    if (!table) return {};
+    constexpr std::size_t kLeastOwn = 4;  // "{a}: {b}" alone would take any sentence with a colon
+    constexpr std::size_t kExact = std::size_t(1) << 30;
+    std::size_t best = 0;
+    std::string key;
+    Json args;
+    const auto consider = [&](const std::string& itsKey, const std::string& pattern) {
+        if (pattern.find('{') == std::string::npos) {
+            if (best < kExact && pattern == shown) best = kExact, key = itsKey, args = Json::object();
+            return;
+        }
+        if (auto taken = taken_from(pattern, shown); taken && taken->second >= kLeastOwn && taken->second > best)
+            best = taken->second, key = itsKey, args = std::move(taken->first);
+    };
+    for (const auto& [itsKey, entry] : table->entries) {
+        if (entry.plural())
+            for (const auto& [category, pattern] : entry.forms) consider(itsKey, pattern);
+        else
+            consider(itsKey, entry.fallback_text());
+    }
+    const auto found = best ? en->entries.find(key) : en->entries.end();
+    if (found == en->entries.end()) return {};
+    const StringEntry& entry = found->second;
+    const std::string* pattern = &entry.fallback_text();
+    for (auto& [name, value] : args.items()) {
+        const std::string taken = value.get<std::string>();
+        if (name == "count" && entry.plural() && !taken.empty() &&
+            taken.find_first_not_of("0123456789") == std::string::npos && taken.size() < 10) {
+            const auto form = entry.forms.find(plural_category("en", std::stod(taken)));
+            if (form != entry.forms.end()) pattern = &form->second;
+        }
+        // An argument may be words of the tables too ("Undo {step}").
+        if (const std::string inner = english_of_shown(taken); !inner.empty()) value = inner;
+    }
+    return valid_utf8(format_message(*pattern, args, nullptr, "en"));
 }
 
 std::string Strings::translation_or(std::string_view key, std::string_view english) const {

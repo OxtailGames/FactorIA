@@ -3,7 +3,16 @@
     "settings_graphics": {
       "say": {
         "factoriaJson": "factoria.json: {loadError}",
-        "nowInTheEditor": "Now, in the editor: {frameGenState}"
+        "nowInTheEditor": "Now, in the editor: {frameGenState}",
+        "noGpuToAsk": "The editor has no GPU to ask whether this mode can run here.",
+        "notAvailable": "not available here",
+        "latencyOff": "Off: the loop is the one of a game without this setting; nothing is paced.",
+        "latencyAutoNone": "Auto: no vendor SDK can run on this machine, so a run uses the engine's own pacing (a game window, vsync on).",
+        "latencyAuto": "Auto: the SDK of the GPU's maker when it can run (usable on this machine: {usable}), else the engine's own pacing.",
+        "latencyUsable": "Usable on this machine: a run of the game uses {mode}.",
+        "latencyNotUsable": "Not usable on this machine: {why} A run of the game uses the engine's own pacing instead.",
+        "screenNote": "This machine's renderer cannot draw the {mode} screen: {why} The setting is saved; a run on a machine that can draw it uses it.",
+        "cannotTrace": "This machine cannot trace rays: {why}"
       }
     }
   }

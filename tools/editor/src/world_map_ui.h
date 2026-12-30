@@ -104,8 +104,8 @@ struct WorldMapUi {
     double rebuildStart = -1.0;   // editor time of the last stroke's end, while its tiles are pending
     double lastRebuildMs = -1.0;  // how long the last stroke took to reach the terrain (-1: none yet)
     int tilesApplied = 0;         // tiles written into the terrain since the map was opened
-    std::string error;            // the last problem (shown red)
-    std::string note;             // the last good news (shown dim)
+    toolui::Text error;           // the last problem (shown red)
+    toolui::Text note;            // the last good news (shown dim)
     // ---- the New map form
     std::string newPath = "assets/maps/world.worldmap.json";
     float newSize = 2048.0f;

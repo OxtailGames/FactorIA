@@ -255,9 +255,9 @@ void Editor::declare_world_map_section(toolui::Ui& ui, InspectorHost& host) {
     }
     if (!W.error.empty()) {
         mark("wm:error", "error");
-        panel_note(ui, "error", literal_text(W.error), true);
+        panel_note(ui, "error", W.error, true);
     } else if (!W.note.empty()) {
-        panel_note(ui, "note", literal_text(W.note));
+        panel_note(ui, "note", W.note);
     }
     const CommandInfo* gen = engine_->commands().info("terrain.from_map");
     const bool canGen = gen && W.model && !worldmap_target().is_null();
@@ -307,9 +307,9 @@ void Editor::worldmap_answer(WorldMapAsk ask) {
         const Json args = Json::object({{"entity", world().id_of(worldmap_target())}, {"map", W.openPath}});
         edit_command("worldmap:generate", "terrain.from_map", args, &err, true);
         if (!err.empty()) {
-            W.error = "terrain.from_map: " + err;
+            W.error = toolui::literal_text("terrain.from_map: " + err);  // the command and its error
         } else {
-            W.note = "terrain.from_map ran. Press Build to paint on the terrain again.";
+            W.note = toolui::Text("editor.world_map.say.fromMapRan"_k);
             W.built = false;
             if (W.job) W.job->cancel();
         }
@@ -326,13 +326,13 @@ void Editor::worldmap_create() {
     const CommandResult res = engine_->commands().call("worldmap.create", args);
     after_command("worldmap.create", args, res);
     if (!res.ok) {
-        W.error = "worldmap.create: " + command_error_text(res.error);
+        W.error = toolui::literal_text("worldmap.create: " + command_error_text(res.error));
         return;
     }
     project_files_changed();
     W.path = W.newPath;
     if (W.model && W.model->unsaved())
-        W.note = "Created " + W.newPath + ". Press Open to switch to it (the open map has unsaved strokes).";
+        W.note = toolui::Text("editor.world_map.say.createdOpenIt"_k, Json{{"path", W.newPath}});
     else
         worldmap_open(W.path);
 }
@@ -555,7 +555,7 @@ void Editor::declare_world_map_target(toolui::Ui& ui, InspectorHost& host) {
                         "worldmap:fit", "scene.set_component",
                         Json::object({{"id", world().id_of(target)}, {"component", "Terrain"}, {"fields", fields}}),
                         &err);
-                    if (!err.empty()) W.error = "Fit: " + err;
+                    if (!err.empty()) W.error = toolui::Text("editor.world_map.say.fitFailed"_k, Json{{"why", err}});
                     W.built = false;  // the mapping of the build changed: build again
                     ui.invalidate();
                 }

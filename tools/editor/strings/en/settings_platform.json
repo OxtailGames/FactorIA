@@ -19,7 +19,13 @@
                 "publicAppCategoryGames": "public.app-category.games",
                 "versionWouldGive": "The game's version {version} would give {code}",
                 "xPx": "{side} x {side2} px",
-                "secretLine": "{what}: {state}"
+                "secretLine": "{what}: {state}",
+                "exampleStudio": "My Studio",
+                "exampleCopyright": "Copyright 2026 My Studio",
+                "theGamesVersion": "the game's version",
+                "versionIsTheGames": "{version} (the game's version)",
+                "exampleTeamId": "ABCDE12345 (empty: {variable})",
+                "keepsPasswords": "Keeps the passwords in {path}, in plain text, readable only by you. Untick it to remove them from the file (the environment variables still work). Never put them in the project."
             }
         }
     }

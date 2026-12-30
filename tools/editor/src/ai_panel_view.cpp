@@ -599,12 +599,11 @@ void AiPanel::talk(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost&
 // ---- The run at work --------------------------------------------------------------------------------------------------
 
 void AiPanel::run(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost& host) {
-    if (!state.playNotice.empty()) {
+    if (state.playNotice && !state.playNotice->empty()) {
         toolui::Layout row = wrapping_row();
         row.paddingX = Space::X8;
         ui.row("notice", row);
-        note(ui, "words", toolui::literal_text(std::string(state.playNotice)),
-             toolui::literal_text(std::string(state.playNotice)));
+        note(ui, "words", *state.playNotice, *state.playNotice);
         toolui::ButtonProps add;
         add.name = "editor.ai.panel.attach"_k;
         add.tooltip = "editor.ai.compose.attachSessionTip"_k;

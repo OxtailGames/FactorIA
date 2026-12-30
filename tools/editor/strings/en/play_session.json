@@ -3,7 +3,8 @@
     "play_session": {
       "say": {
         "couldNotSaveThePlay": "Could not save the play session: {error}",
-        "markWithoutPicture": "Mark without picture: {err}"
+        "markWithoutPicture": "Mark without picture: {err}",
+        "lastPlay": "Last play: marks: {marks}; warnings and errors: {logs}."
       }
     },
     "playSession": {

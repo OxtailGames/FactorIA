@@ -348,7 +348,16 @@
       "visible": "Visible",
       "visibleTip": "Uncheck to hide this layer in the viewport while you edit the others. Editor-only, not saved with the scene, and every layer is drawn in Play and in a screenshot. Selecting and the outline still find it.",
       "zoom": "Zoom",
-      "zoomTip": "Pixels on screen per pixel of the tileset. Ctrl+wheel (Cmd on a Mac) or a pinch zooms over the palette."
+      "zoomTip": "Pixels on screen per pixel of the tileset. Ctrl+wheel (Cmd on a Mac) or a pinch zooms over the palette.",
+      "say": {
+        "underMouse": "Under the mouse: tile {tile} (column {column}, row {row})",
+        "animated": {
+          "one": "animated: {count} frame, {ms} ms",
+          "other": "animated: {count} frames, {ms} ms"
+        },
+        "hasShapes": "has collision shapes (Tilemap.tileShapes)",
+        "solid": "solid: the whole cell collides (Tilemap.solidTiles)"
+      }
     },
     "vehicle": {
       "about": "Graphs, the grip of each wheel, engine and tyre curves, live tuning and a check of the vehicle",
