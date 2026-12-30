@@ -384,37 +384,42 @@ Vec3 terrain_relief_position(const fa::TerrainHeights& h, const TerrainGrid& g, 
                              const TerrainReliefView& view, const TerrainReliefSource& source, const TerrainNode& node,
                              int gx, int gz) {
     const float st = node.spacing();
-    const float c = float(node.first_column()) + float(gx) * st, r = float(node.first_row()) + float(gz) * st;
+    float c = float(node.first_column()) + float(gx) * st, r = float(node.first_row()) + float(gz) * st;
     if (node.level > 0) return terrain_vertex_position(h, g, ranges, node, gx, gz, view.camera);
     const float cells = float(g.cells());
-    // The relief (metres) at a point given in cells, over the level 0 surface there.
-    auto relief = [&](float column, float row, float& raw) {
-        raw = terrain_level0_raw(h, g, ranges, column, row, view.camera);
-        if (!view.on || !source.maps || !source.layers) return 0.0f;
-        const Vec3 p{g.x_of(column), g.y_of(raw), g.z_of(row)};
+    float raw = 0.0f;
+    if (node.fine) {
+        const bool oddX = (gx & 1) != 0, oddZ = (gz & 1) != 0;
+        auto from_camera = [&] {
+            const float dx = g.x_of(c) - view.camera.x, dz = g.z_of(r) - view.camera.z;
+            return std::sqrt(dx * dx + dz * dz);
+        };
+        if (oddX || oddZ) {
+            // The odd vertex slides onto the even one before it.
+            const float a = view.morph_start(node.fine), b = view.range(node.fine), d = from_camera();
+            const float m = b > a ? std::clamp((d - a) / (b - a), 0.0f, 1.0f) : (d >= b ? 1.0f : 0.0f);
+            if (oddX) c -= st * m;
+            if (oddZ) r -= st * m;
+        }
+        // Where the relief has ended, every vertex slides onto a sample.
+        if (from_camera() >= view.distance) {
+            c = std::floor(c);
+            r = std::floor(r);
+        }
+        raw = terrain_level0_raw(h, g, ranges, c, r, view.camera);
+    } else {
+        raw = terrain_vertex_raw(h, g, ranges, node, gx, gz, view.camera);
+    }
+    const Vec3 p{g.x_of(c), g.y_of(raw), g.z_of(r)};
+    float up = 0.0f;
+    if (view.on && source.maps && source.layers) {
         const float d = length(p - view.camera);
         const float fade = view.fade(d);
-        if (!(fade > 0.0f)) return 0.0f;
-        return fade * fa::terrain_relief_height(*source.maps, *source.layers, h, source.heightBlend, column / cells,
-                                                row / cells, p.x, p.z, view.spacing(d));
-    };
-    float raw = 0.0f;
-    float up = relief(c, r, raw);
-    if (!node.fine) raw = terrain_vertex_raw(h, g, ranges, node, gx, gz, view.camera);
-    const bool oddX = (gx & 1) != 0, oddZ = (gz & 1) != 0;
-    if (node.fine && (oddX || oddZ)) {
-        const float dx = g.x_of(c) - view.camera.x, dz = g.z_of(r) - view.camera.z;
-        const float a = view.morph_start(node.fine), b = view.range(node.fine);
-        const float d = std::sqrt(dx * dx + dz * dz);
-        const float m = b > a ? std::clamp((d - a) / (b - a), 0.0f, 1.0f) : (d >= b ? 1.0f : 0.0f);
-        if (m > 0.0f) {
-            const float ox = oddX ? st : 0.0f, oz = oddZ ? st : 0.0f;
-            float unused = 0.0f;
-            const float before = relief(c - ox, r - oz, unused), after = relief(c + ox, r + oz, unused);
-            up += (0.5f * (before + after) - up) * m;
-        }
+        if (fade > 0.0f)
+            up = fade * fa::terrain_relief_height(*source.maps, *source.layers, h, source.heightBlend, c / cells,
+                                                  r / cells, p.x, p.z, view.spacing(d));
     }
-    return {g.x_of(c), g.y_of(raw) + up, g.z_of(r)};
+    return {p.x, p.y + up, p.z};
 }
 
 Vec3 terrain_relief_lift(const TerrainReliefGround& ground, Vec3 world, bool faded) {

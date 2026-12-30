@@ -243,7 +243,7 @@ void vertex(inout VertexData v) {
         if (texelFetch(sampler2D(fa_vs_holes, fa_vs_holes_smp), tp, 0).r > 0.5) g = q;
     }
     vec2 p;  // the vertex, in cells
-    float h, up = 0.0;
+    float h;
     bool ox = (g.x & 1) != 0, oz = (g.y & 1) != 0;
     if (!fine) {
         ivec2 cr = ivec2(first) + g * st;
@@ -261,21 +261,20 @@ void vertex(inout VertexData v) {
                 coarse = 0.5 * (fa_t_raw(cr - ivec2(0, st)) + fa_t_raw(cr + ivec2(0, st)));
             h = mix(h, coarse, fa_t_morph((p - 0.5 * fa_t_cam.w) * fa_t_grid.xy, fa_nd1.xy));
         }
-        if (fa_nd0.w < 0.5) up = fa_t_relief(p, h);
     } else {
+        // Toward the next coarser level an odd vertex slides onto the even one before it, so a border with a coarser node has no vertex
+        // of its own (a vertex in the middle of another's edge leaves pinholes there).
         p = first + vec2(g) * step_cells;
-        h = fa_t_surface(p);
-        up = fa_t_relief(p, h);
         if (ox || oz) {
-            // Toward the next coarser level: the mean of the relief of its two neighbouring vertices.
             float m = fa_t_morph((p - 0.5 * fa_t_cam.w) * fa_t_grid.xy, fa_nd1.xy);
-            if (m > 0.0) {
-                vec2 o = vec2(ox ? step_cells : 0.0, oz ? step_cells : 0.0);
-                float before = fa_t_relief(p - o, fa_t_surface(p - o)), after = fa_t_relief(p + o, fa_t_surface(p + o));
-                up = mix(up, 0.5 * (before + after), m);
-            }
+            p -= vec2(ox ? step_cells : 0.0, oz ? step_cells : 0.0) * m;
         }
+        // Where the relief has ended, every vertex slides onto a sample: there level 0's own triangles are drawn, whatever levels touch.
+        if (length((p - 0.5 * fa_t_cam.w) * fa_t_grid.xy - fa_t_cam.xz) >= fa_t_r0.y) p = floor(p);
+        h = fa_t_surface(p);
     }
+    // Level 0 and the fine levels take the relief (one call site: the vertices two levels share come out equal).
+    float up = fa_nd0.w < 0.5 ? fa_t_relief(p, h) : 0.0;
     vec2 xz = (p - 0.5 * fa_t_cam.w) * fa_t_grid.xy;
     vec3 local = vec3(xz.x, fa_t_grid.w + fa_t_grid.z * h + up, xz.y);
     mat4 model = mat4(fa_t_m0, fa_t_m1, fa_t_m2, fa_t_m3);

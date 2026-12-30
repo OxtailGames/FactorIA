@@ -227,6 +227,8 @@ std::size_t check_watertight(const Setup& s, const TerrainSelection& sel, Vec3 c
     std::vector<Box> boxes(sel.nodes.size());
     for (std::size_t i = 0; i < sel.nodes.size(); ++i) terrain_node_box(s.g, sel.nodes[i], boxes[i].lo, boxes[i].hi);
     const float eps = 0.01f;
+    // Fine vertices can be a few millimetres apart while they morph: the segment that holds a point is looked for tighter.
+    const float along = relief ? 1.0e-4f : eps;
     std::size_t compared = 0;
     float worst = 0.0f;
     auto pos = [&](const TerrainNode& n, int gx, int gz) {
@@ -255,8 +257,19 @@ std::size_t check_watertight(const Setup& s, const TerrainSelection& sel, Vec3 c
             const bool bIsRight = alongZ ? std::fabs(A.hi.x - B.lo.x) < eps : std::fabs(A.hi.z - B.lo.z) < eps;
             const int aSide = bIsRight ? 32 : 0,
                       bSide = bIsRight ? 0 : 32;  // the vertex row or column each node has on the border
+            // A fine node's border with a coarser one has no vertex of its own: each is one of the coarser node's.
+            const bool shared = sel.nodes[a].fine > 0 && levelA < levelB;
             for (int k = 0; k <= 32; ++k) {
                 const Vec3 p = pos(sel.nodes[a], alongZ ? aSide : k, alongZ ? k : aSide);
+                if (shared) {
+                    float nearest = 1e30f;
+                    for (int j = 0; j <= 32; ++j)
+                        nearest =
+                            std::min(nearest, length(pos(sel.nodes[b], alongZ ? bSide : j, alongZ ? j : bSide) - p));
+                    const float t = alongZ ? p.z : p.x;
+                    const float lo = alongZ ? B.lo.z : B.lo.x, hi = alongZ ? B.hi.z : B.hi.x;
+                    if (t > lo + eps && t < hi - eps) worst = std::max(worst, nearest);
+                }
                 // find the segment of B's border polyline that holds p
                 const float t = alongZ ? p.z : p.x;
                 float bestY = 0.0f;
@@ -265,7 +278,7 @@ std::size_t check_watertight(const Setup& s, const TerrainSelection& sel, Vec3 c
                     const Vec3 q0 = pos(sel.nodes[b], alongZ ? bSide : j, alongZ ? j : bSide);
                     const Vec3 q1 = pos(sel.nodes[b], alongZ ? bSide : j + 1, alongZ ? j + 1 : bSide);
                     const float t0 = alongZ ? q0.z : q0.x, t1 = alongZ ? q1.z : q1.x;
-                    if (t >= t0 - eps && t <= t1 + eps) {
+                    if (t >= t0 - along && t <= t1 + along) {
                         const float u = t1 > t0 ? std::clamp((t - t0) / (t1 - t0), 0.0f, 1.0f) : 0.0f;
                         bestY = q0.y + (q1.y - q0.y) * u;
                         found = true;

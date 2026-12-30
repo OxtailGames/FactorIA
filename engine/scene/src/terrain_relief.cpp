@@ -62,7 +62,8 @@ std::vector<std::uint16_t> resampled(const GrayImage16& img, int side) {
             const float sy = (float(y) + 0.5f) * float(h) / float(side) - 0.5f;
             const float ffx = std::floor(sx), ffy = std::floor(sy);
             const float tx = sx - ffx, ty = sy - ffy;
-            const int x0 = wrap(int(ffx), w), x1 = wrap(int(ffx) + 1, w), y0 = wrap(int(ffy), h), y1 = wrap(int(ffy) + 1, h);
+            const int x0 = wrap(int(ffx), w), x1 = wrap(int(ffx) + 1, w), y0 = wrap(int(ffy), h),
+                      y1 = wrap(int(ffy) + 1, h);
             auto at = [&](int i, int j) { return float(from[std::size_t(j) * std::size_t(w) + std::size_t(i)]); };
             const float top = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * tx;
             const float bottom = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * tx;
@@ -141,7 +142,8 @@ float TerrainReliefMaps::sample(int slice, float u, float v, float lod) const {
         const float fx = std::floor(x), fy = std::floor(y);
         const float tx = x - fx, ty = y - fy;
         const int x0 = (int(fx) + n) % n, y0 = (int(fy) + n) % n, x1 = (x0 + 1) % n, y1 = (y0 + 1) % n;
-        const std::uint16_t* p = levels[std::size_t(level)].data() + std::size_t(slice) * std::size_t(n) * std::size_t(n);
+        const std::uint16_t* p =
+            levels[std::size_t(level)].data() + std::size_t(slice) * std::size_t(n) * std::size_t(n);
         auto at = [&](int i, int j) { return float(p[std::size_t(j) * std::size_t(n) + std::size_t(i)]); };
         const float top = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * tx;
         const float bottom = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * tx;
@@ -163,10 +165,10 @@ TerrainReliefMaps load_terrain_relief_maps(const TerrainReliefLayers& layers, co
         const TerrainReliefLayer& l = layers.layer[std::size_t(i)];
         if (l.map.empty()) continue;
         auto problem = [&](const std::string& why) {
-            out.problems.push_back(std::format(
-                "Terrain.layers[{}].displacementMap (/layers/{}/displacementMap): '{}' {}, so layer {} does not move the "
-                "ground",
-                i, i, l.map, why, i));
+            out.problems.push_back(std::format("Terrain.layers[{}].displacementMap (/layers/{}/displacementMap): '{}' "
+                                               "{}, so layer {} does not move the "
+                                               "ground",
+                                               i, i, l.map, why, i));
         };
         const std::string file = picture_file(l.map);
         const std::int64_t bytes = fs::exists(file) ? fs::file_size(file) : -1;

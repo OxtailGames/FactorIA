@@ -13,13 +13,13 @@
 
 namespace fa {
 
-inline constexpr int kTerrainReliefMaxSide = 1024;    // texels a side of the height maps (larger ones are filtered down)
-inline constexpr float kTerrainBlendDepth = 0.2f;     // how deep Terrain.heightBlend looks below the highest layer
+inline constexpr int kTerrainReliefMaxSide = 1024;  // texels a side of the height maps (larger ones are filtered down)
+inline constexpr float kTerrainBlendDepth = 0.2f;   // how deep Terrain.heightBlend looks below the highest layer
 
 // The keys of one of Terrain.layers: displacementMap, displacementChannel, displacementScale, displacementMiddle.
 struct TerrainReliefLayer {
-    std::string map;  // "" = the layer does not move the ground
-    int channel = 0;  // 0..3 = r, g, b, a
+    std::string map;      // "" = the layer does not move the ground
+    int channel = 0;      // 0..3 = r, g, b, a
     float scale = 0.05f;  // metres from the map's 0 to its 1, in the terrain's local space
     float middle = 0.5f;  // the value of the map that does not move the ground
     float tileSize = 4.0f;
@@ -27,8 +27,8 @@ struct TerrainReliefLayer {
 struct TerrainReliefLayers {
     int count = 0;  // the layers of the terrain (at most 8)
     std::array<TerrainReliefLayer, kMaxTerrainLayers> layer;
-    unsigned mask() const;    // the layers with a map
-    float amplitude() const;  // the most the relief moves a point up or down
+    unsigned mask() const;        // the layers with a map
+    float amplitude() const;      // the most the relief moves a point up or down
     float smallest_tile() const;  // the smallest tileSize of the layers with a map (0 without any)
 };
 TerrainReliefLayers terrain_relief_layers(const Terrain3D& t);

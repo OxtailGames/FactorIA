@@ -40,6 +40,15 @@ size of the map. Each finer grid turns into the next coarser one before its bord
 the relief has faded to nothing where level 0 ends. The height maps are read with mips that match the spacing of the
 vertices. A turning camera changes nothing. A heightmap hole stays a hole.
 
+**What stands on it.** The picture only moves; positions in the scene do not. A [Foliage](BIG_WORLDS_TERRAIN.md#foliage) instance
+placed within 0.5 m of the ground is drawn moved by the relief under it, from the same maps sampled on the CPU. With
+`render.gpuDriven` off it fades with the distance like the ground; with it on the plant keeps the full relief at any
+distance, so beyond `displacementDistance` it can be off the flat ground by up to the relief's height (0.025 m with the
+default scale). A plant on a slope or between two vertices can differ from the drawn ground by a fraction of that height.
+Entities that are not foliage keep their transforms. Decals are projected on the moved surface (their box must be as tall
+as the relief), and what is composed into the [ground texture](rendering/RENDERING_GROUND.md) follows it. Motion vectors, the depth
+prepass and the shadow passes run the same vertex shader.
+
 **Budget.** `render.terrainDisplacementTriangles` in the project file (default 500000, 0 to 4000000) is the most triangles
 the finer grids draw for one terrain, counted for the worst place of the camera. Over it the finest grid gets coarser, the
 same everywhere, so the picture does not depend on where the camera looks. 0 turns the relief off.
