@@ -238,7 +238,8 @@ void Renderer::Impl::rt_begin_frame() {
     // Coloured shadows through glass, where their kernel runs; elsewhere glass casts a solid shadow.
     rtScene.set_tint_shadows(!rtTintWithheld &&
                              render::rt_effect_kernel_ready(gpu.device().backend(), "rt_shadow_tint"));
-    if (surfaces && rtSettings.maxCustomMaterials > 0 && assets)
+    // Their passes are dispatched with indirect arguments: a device without them (Direct3D 12 today) shows constants.
+    if (surfaces && rtSettings.maxCustomMaterials > 0 && assets && gpu.device().features().dispatchIndirect)
         rtScene.planCustom = [this](std::vector<render::RtCustomUse>& uses, std::vector<float>& values) {
             rtCustom.plan(uses, values, rtSettings.maxCustomMaterials, *assets, gpu);
         };
