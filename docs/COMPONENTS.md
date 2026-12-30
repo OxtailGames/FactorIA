@@ -2116,8 +2116,8 @@ A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, c
 | `bloomLensDirtIntensity` | float | `1.0` | Only used with a bloomLensDirt texture. How much the dirt shows in the glow, 0..10. Range 0.0..10.0. |
 | `colorGradingEnabled` | bool | `false` | Switches the colour grading on: white balance, lift/gamma/gain, contrast, saturation, hue shift and a .cube LUT, applied to the display picture (what the screen shows) in that order, without clipping above white. Cost: part of the final pass. |
 | `colorGradingLift` | color | `[0.0,0.0,0.0,1.0]` | Only used when colorGradingEnabled. Colour added to the shadows (rgb, -1..1; alpha ignored): full in black, fading to nothing at white. [0, 0, 0] = unchanged; a blue tint here gives cold shadows. |
-| `colorGradingGamma` | color | `[1.0,1.0,1.0,1.0]` | Only used when colorGradingEnabled. Midtones per channel (rgb, 0.1..10; alpha ignored). [1, 1, 1] = unchanged; above 1 lightens that channel's midtones (black and white stay). |
-| `colorGradingGain` | color | `[1.0,1.0,1.0,1.0]` | Only used when colorGradingEnabled. Multiplies the highlights per channel (rgb, 0..8; alpha ignored). [1, 1, 1] = unchanged. |
+| `colorGradingGamma` | color | `[1.0,1.0,1.0,1.0]` | Only used when colorGradingEnabled. Midtones per channel (rgb, 0.1..10; alpha ignored). [1, 1, 1] = unchanged; above 1 lightens that channel's midtones (black and white stay). Read as written, never as 0..255. |
+| `colorGradingGain` | color | `[1.0,1.0,1.0,1.0]` | Only used when colorGradingEnabled. Multiplies the highlights per channel (rgb, 0..8; alpha ignored). [1, 1, 1] = unchanged. Read as written, never as 0..255: [1.05, 1, 0.94] warms the light parts. |
 | `colorGradingTemperature` | float | `0.0` | Only used when colorGradingEnabled. White balance, -100 (cooler, blue) to 100 (warmer, orange): at +-100 red and blue gain 20% against each other, the brightness is kept. 0 = unchanged. Range -100.0..100.0. |
 | `colorGradingTint` | float | `0.0` | Only used when colorGradingEnabled. White balance, -100 (green) to 100 (magenta), the same strength as the temperature. 0 = unchanged. Range -100.0..100.0. |
 | `colorGradingSaturation` | float | `1.0` | Only used when colorGradingEnabled. 0 = greyscale, 1 = unchanged, above 1 more vivid. Range 0.0..3.0. |
@@ -2217,7 +2217,7 @@ A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, c
 | `radialBlurIntensity` | float | `0.3` | Only used when radialBlurEnabled. 0..1: how far the streaks reach. Range 0.0..1.0. |
 | `radialBlurCenter` | vec2 | `[0.5,0.5]` | Only used when radialBlurEnabled. The centre of the blur [x, y] as fractions of the picture, (0, 0) the top-left corner and (0.5, 0.5) the middle. |
 | `radialBlurSamples` | int | `12` | Only used when radialBlurEnabled. 4..32 taps; more is smoother and costs more. Range 4..32. |
-| `customPasses` | json | `[]` | Your own full-screen passes, drawn by kind "post" materials (docs/shaders/SHADERS_POST.md). An array (at most 8) of {material, materialParams, enabled, position, name}: `material` is the project path of a post *.material.json; `materialParams` overrides its params by name (`material.info` lists them); `enabled` (default true) false keeps the entry in the list but draws nothing; `position` (default "before:tonemap") puts the pass before or after a built-in effect. Scene-linear colour, before the tonemap: "after:ssao", "after:fog", "before:ssr", "after:ssr", "before:sunShafts", "after:sunShafts", "before:depthOfField", "after:motionBlur", "before:bloom", "after:bloom" or "before:" exposure, radialBlur, lensDistortion, chromaticAberration, tonemap (the last ones are the same place). Display-referred (the picture the tonemap made, sRGB-encoded, 0..1; HDR output above 1): "after:tonemap", "before:colorGrading", "after:colorGrading", "before:vignette", "after:vignette", "before:sharpen", "after:sharpen", "before:outline", "after:outline", "before:posterize", "after:posterize", "before:filmGrain", "after:filmGrain" or "before:colorFilter". Entries at the same position run in array order, and each reads the picture the one before wrote. A pass whose material is missing, broken or not a post material is skipped (the log says why once, and `render.stats.materialFallbacks` counts it). A volume adds its entries to the camera's when its weight times its influence is at least 0.5 (at most 32 entries together; the rest are dropped and the log says so once). Edit it with postprocess.set (the whole array) or the editor's Post-processing panel. (since 0.32.0) |
+| `customPasses` | json | `[]` | Your own full-screen passes, drawn by kind "post" materials (docs/shaders/SHADERS_POST.md). An array (at most 8) of {material, materialParams, enabled, position, name}: `material` is the project path of a post *.material.json; `materialParams` overrides its params by name (`material.info` lists them); `enabled` (default true) false keeps the entry in the list but draws nothing; `position` (default "before:tonemap") puts the pass before or after a built-in effect. Scene-linear colour, before the tonemap: "after:ssao", "after:fog", "before:ssr", "after:ssr", "before:sunShafts", "after:sunShafts", "before:depthOfField", "after:motionBlur", "before:bloom", "after:bloom" or "before:" exposure, radialBlur, lensDistortion, chromaticAberration, tonemap (the last ones are the same place). Display-referred (the picture the tonemap made, sRGB-encoded, 0..1; HDR output above 1): "after:tonemap", "before:colorGrading", "after:colorGrading", "before:vignette", "after:vignette", "before:sharpen", "after:sharpen", "before:outline", "after:outline", "before:posterize", "after:posterize", "before:filmGrain", "after:filmGrain" or "before:colorFilter". Entries at the same position run in array order, and each reads the picture the one before wrote. A pass whose material is missing, broken or not a post material is skipped (the log says why once, and `render.stats.materialFallbacks` counts it). A volume adds its entries to the camera's when its weight times its influence is at least 0.5 (at most 32 entries together; the rest are dropped and the log says so once). Edit it with postprocess.set (the whole array) or the editor's Post-processing section. (since 0.32.0) |
 
 ## 3D
 
@@ -3412,7 +3412,7 @@ Scene-wide settings stored under "settings" in the scene file: lighting, fog, gr
 | `hdrOutput` | enum: off \| auto | `"off"` | off (default): the picture is shown in the standard range. auto: use a high dynamic range display where the platform allows it (Windows scRGB or HDR10, macOS and iOS EDR); on any other display it is the standard range, with no error. Only the tonemap of a camera's PostProcess (exposure or tonemap on) goes above paper white, up to the display's headroom; the HUD, a camera without it and a colour-filtered frame stay at paper white. render.output says what the window shows and why; render.supports {"feature": "hdrOutput"} says whether the window's display could. (since 0.31.0) |
 | `paperWhiteNits` | float | `200.0` | Only used with hdrOutput auto on an HDR display: the brightness of white (1.0) in nits (cd/m2), 80..1000. 200 is comfortable indoors, 400 and more suits a bright room; the display shows brighter highlights above it. Range 80.0..1000.0. (since 0.31.0) |
 | `skyMaterial` | asset (material) | `""` | Project-relative path of a custom material of kind "sky" (a *.material.json), or "" (default) for the skyColor / horizonColor gradient. The material's sky() snippet receives the view direction, the direction of the sun (the scene's directional light of slot 0), the time and the colour the gradient would have drawn, so it can replace or tint it; it draws the background of a perspective camera, opaque. The reflections and the ambient light of the meshes keep following skyColor and horizonColor. `material.info` lists the material's params and `shader.compile` compiles it and reports errors with file:line; a material that does not compile (or is not of kind "sky") shows the gradient and logs why. Guide: docs/SHADERS.md (`factoria docs read shaders`, "Sky materials"). (since 0.32.0) |
-| `skyMaterialParams` | json | `{}` | Values for the params and textures of skyMaterial, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"horizonGlow": [1, 0.4, 0.1, 1], "stars": "textures/stars.png"}. Unnamed params keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings panel shows one control per param of the material. (since 0.32.0) |
+| `skyMaterialParams` | json | `{}` | Values for the params and textures of skyMaterial, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"horizonGlow": [1, 0.4, 0.1, 1], "stars": "textures/stars.png"}. Unnamed params keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings show one control per param of the material. (since 0.32.0) |
 | `shadowCascades` | int | `1` | Cascades of the directional light's shadow map, 1..4: each covers a longer stretch from the camera, so shadows stay sharp near it. Each is fitted to its slice of the view and keeps its texels still while the camera moves (no shimmer). 1 (default) = a single map. A GPU without float32Targets draws no shadow (render.supports cascadedShadows; docs/rendering/RENDERING_LIGHTING.md). Range 1..4. (since 0.33.0) |
 | `shadowCascadeSplit` | float | `0.5` | Where the cascades split along shadowDistance, 0..1: 0 = evenly spaced, 1 = logarithmic (a lot of detail near the camera), 0.5 (default) between. Range 0.0..1.0. (since 0.33.0) |
 | `shadowCascadeBlend` | float | `0.1` | Fraction 0..0.5 of a cascade over which it blends into the next, hiding the seam. 0 = a hard seam. Range 0.0..0.5. (since 0.33.0) |
@@ -3609,7 +3609,7 @@ Remember a fact, decision or preference about this project, edit an entry of the
 
 Capabilities: read, writeProject
 
-Adds an entry to the project memory (.factoria/ai/memory.json), or edits the one with `id`. Use it when the user states a decision or a preference that later chats should know ("always use the pixel font"), one short statement per entry. Text inside <private>...</private> (any letter case, spaces allowed inside the brackets) is cut out before anything is stored; a text that is only private stores nothing (stored:false). At most 1000 bytes of text and 500 entries. `links` are ids of related entries; an unknown id is an error with a did-you-mean. An edit WITHOUT `links` keeps the entry's links; `links:[]` clears them. `source` says who spoke: when an AI calls this command (an agent session, the editor's MCP endpoint, a CLI agent) the stored source is always `ai`, whatever is passed; `user` is only kept when the user's own call (the editor's Memory window, `factoria call`) passes it. `restore:id` brings back an entry that ai.memory_delete or the consolidation removed (ai.memory with deleted:true lists them); it needs no other field and the links other entries had to it do not come back. Returns {stored, id, created, privateRemoved, entry, note}. Example: {"kind":"preference","text":"Menus use the pixel font at 16 px"}
+Adds an entry to the project memory (.factoria/ai/memory.json), or edits the one with `id`. Use it when the user states a decision or a preference that later chats should know ("always use the pixel font"), one short statement per entry. Text inside <private>...</private> (any letter case, spaces allowed inside the brackets) is cut out before anything is stored; a text that is only private stores nothing (stored:false). At most 1000 bytes of text and 500 entries. `links` are ids of related entries; an unknown id is an error with a did-you-mean. An edit WITHOUT `links` keeps the entry's links; `links:[]` clears them. `source` says who spoke: when an AI calls this command (an agent session, the editor's MCP endpoint, a CLI agent) the stored source is always `ai`, whatever is passed; `user` is only kept when the user's own call (the editor's Memory page, `factoria call`) passes it. `restore:id` brings back an entry that ai.memory_delete or the consolidation removed (ai.memory with deleted:true lists them); it needs no other field and the links other entries had to it do not come back. Returns {stored, id, created, privateRemoved, entry, note}. Example: {"kind":"preference","text":"Menus use the pixel font at 16 px"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -3640,7 +3640,7 @@ Install a Claude Code marketplace plugin (the user's action) and add it to ai.js
 
 Capabilities: read, writeAnywhere, network, process
 
-Runs the Claude Code CLI's own commands with the executable of the claude-code provider: `claude plugin marketplace add <marketplace>`, then `claude plugin install <plugin> --scope user`; a step already done (the marketplace listed by `claude plugin marketplace list`, the plugin installed for the user by `claude plugin list`; an install for one folder does not count) is skipped. Then adds a plugin entry name@marketplace to the user's ai.json "extensions" (the other keys stay), with `roles`. It installs software, so only the USER starts it (the editor's AI settings > Extensions > Add TokenEconomizer, or the CLI); the built-in agent and the MCP server never offer it. `preset` "tokeneconomizer" fills marketplace microsoft/TokenEconomizer, plugin tokeneconomizer@tokeneconomizer and requiresPython 3.10 (checks python3 / python before installing). `dryRun` returns what it would do. Returns {ok, dryRun, provider, command, marketplace, plugin, python:{required, command, version, ok, message}, steps:[{id marketplace|plugin|entry, command, needed, status would_run|not_needed|done|skipped|failed, detail}], entry:{name, added, present, path}, message}. Failures name the step, what the CLI said and how to fix it. Example: {"preset":"tokeneconomizer","dryRun":true}
+Runs the Claude Code CLI's own commands with the executable of the claude-code provider: `claude plugin marketplace add <marketplace>`, then `claude plugin install <plugin> --scope user`; a step already done (the marketplace listed by `claude plugin marketplace list`, the plugin installed for the user by `claude plugin list`; an install for one folder does not count) is skipped. Then adds a plugin entry name@marketplace to the user's ai.json "extensions" (the other keys stay), with `roles`. It installs software, so only the USER starts it (the editor's Settings > AI > Token savers > Add TokenEconomizer, or the CLI); the built-in agent and the MCP server never offer it. `preset` "tokeneconomizer" fills marketplace microsoft/TokenEconomizer, plugin tokeneconomizer@tokeneconomizer and requiresPython 3.10 (checks python3 / python before installing). `dryRun` returns what it would do. Returns {ok, dryRun, provider, command, marketplace, plugin, python:{required, command, version, ok, message}, steps:[{id marketplace|plugin|entry, command, needed, status would_run|not_needed|done|skipped|failed, detail}], entry:{name, added, present, path}, message}. Failures name the step, what the CLI said and how to fix it. Example: {"preset":"tokeneconomizer","dryRun":true}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -3795,7 +3795,7 @@ Show the engine's token savers (loop guard, learned tool groups, project facts),
 
 Capabilities: read
 
-The engine has these savers, each with a switch in ai.json "savers" and in the editor's AI settings > Extensions tab (docs/AI_PROVIDERS.md, Token savers): the loop guard, learned tool groups and project facts of the built-in agent loop (the API providers) and the retrospective after a long run (ai.retrospective). Returns {switches:{loopGuard, loopGuardJudge, learnedToolGroups, projectFacts, retrospective, retrospectiveSteps, retrospectiveCostUsd}, thresholds, projectFile:{path, exists} (.factoria/ai/savers.json), runs:{<role>:n}, groups:{<role>:{<group>:{runs, commands:{<command>:n}, status accepted|declined|""}}} (the commands the runs loaded from the tool catalog), acceptedGroups:{<role>:[group]}, facts:{<id>:{runs, status, line}}, proposals:{toolGroups:[{role, group, runs, commands, definitionBytes}], facts:[{id, command, code, runs, line}]}}. A proposal changes nothing until it is accepted with ai.saver_group or ai.saver_fact; nothing is ever denied. Read-only. Example: {}
+The engine has these savers, each with a switch in ai.json "savers" and in the editor's Settings > AI > Token savers (docs/AI_PROVIDERS.md, Token savers): the loop guard, learned tool groups and project facts of the built-in agent loop (the API providers) and the retrospective after a long run (ai.retrospective). Returns {switches:{loopGuard, loopGuardJudge, learnedToolGroups, projectFacts, retrospective, retrospectiveSteps, retrospectiveCostUsd}, thresholds, projectFile:{path, exists} (.factoria/ai/savers.json), runs:{<role>:n}, groups:{<role>:{<group>:{runs, commands:{<command>:n}, status accepted|declined|""}}} (the commands the runs loaded from the tool catalog), acceptedGroups:{<role>:[group]}, facts:{<id>:{runs, status, line}}, proposals:{toolGroups:[{role, group, runs, commands, definitionBytes}], facts:[{id, command, code, runs, line}]}}. A proposal changes nothing until it is accepted with ai.saver_group or ai.saver_fact; nothing is ever denied. Read-only. Example: {}
 
 ### `ai.session_timeline`
 
@@ -3836,9 +3836,9 @@ Change one AI setting of this project; a project change waits for the user to ac
 
 Capabilities: read, writeProject
 
-Writes ONE value, named by its JSON pointer as ai.settings.get lists them (/roles/artist/enabled, /roles/worker/model, /limits/maxCostUsd, /limits/maxAssetCostUsd/perRun and /limits/maxAssetCostUsd/perDay (the most that paid asset generation may spend, estimated dollars, 0 = no limit), /limits/askAboveUsd (a generation estimated above this waits for the user's yes), /savers/loopGuard, /assets/image/provider, /assetSources/images, /mcpServers/<name> true or false, /extensions/plugins/<name> true or false). scope "project" writes <project>/.factoria/ai/settings.json (only what differs from your defaults is kept). scope "user" writes the user's own ~/.factoria/ai.json defaults and is only for the user (`factoria call`): an AI agent or MCP client that asks for it gets the error user_only, and the user changes them in the editor's AI settings window (Your defaults). `value` null removes the setting: from the project file (it goes back to your default) or from ai.json (it goes back to the engine's). Example: {"scope":"project","pointer":"/roles/artist/enabled","value":false} Do not raise the asset limits or askAboveUsd to get a generation past the guard: those are the user's decision.
+Writes ONE value, named by its JSON pointer as ai.settings.get lists them (/roles/artist/enabled, /roles/worker/model, /limits/maxCostUsd, /limits/maxAssetCostUsd/perRun and /limits/maxAssetCostUsd/perDay (the most that paid asset generation may spend, estimated dollars, 0 = no limit), /limits/askAboveUsd (a generation estimated above this waits for the user's yes), /savers/loopGuard, /assets/image/provider, /assetSources/images, /mcpServers/<name> true or false, /extensions/plugins/<name> true or false). scope "project" writes <project>/.factoria/ai/settings.json (only what differs from your defaults is kept). scope "user" writes the user's own ~/.factoria/ai.json defaults and is only for the user (`factoria call`): an AI agent or MCP client that asks for it gets the error user_only, and the user changes them in the editor (Settings > AI > Roles, Your defaults). `value` null removes the setting: from the project file (it goes back to your default) or from ai.json (it goes back to the engine's). Example: {"scope":"project","pointer":"/roles/artist/enabled","value":false} Do not raise the asset limits or askAboveUsd to get a generation past the guard: those are the user's decision.
 
-/providers/<name>/permissionMode (scope "user" only, never in a project's file) is what a CLI agent may do without asking: claude-code manual, plan, dontAsk, acceptEdits, auto or bypassPermissions; codex read-only, default, workspace-write or danger-full-access. ai.settings.get lists every value with what it allows; bypassPermissions and danger-full-access remove the guard rails, so only the user picks them. A new provider for a role or asset route drops its model, effort and voice. A project can only NAME providers, tool servers and extensions that your ai.json defines, and never holds a command, address, header, environment or key: such keys, and pointers that are not settings, are refused with where they belong and a "did you mean" (errors unknown_pointer, rejected_key, invalid_setting). Do not raise the asset limits or askAboveUsd to get a generation past the guard: those are the user's decision, and a project file you write waits for the user's acceptance anyway. IMPORTANT: this command NEVER accepts a project file: setting a value never writes ai-trust.json. A project file written here is NOT applied until the user accepts it once in the editor (AI settings, with this project open); until then the project runs with the user's settings. Setting a value in an already accepted file makes the whole file wait for acceptance again. Removing a value (null) from an accepted file keeps it accepted (it only gets smaller; its acceptance is updated to the smaller file), and a removal that empties the file deletes it and forgets its acceptance; removing a value from a file that is not accepted leaves it waiting. The result says so: needsAcceptance true plus a hint. Returns {ok, scope, pointer, removed (true only when a value was really taken out: null for a setting the file did not hold changes nothing, says removed false and a hint that nothing changed), value (what you asked for), runsWith (what the project runs with right now, which is unchanged while its file waits), source (where runsWith comes from), file, needsAcceptance, applied, hint}; scope "user" also returns changed: [{pointer, from, to}], every setting whose value is different now (a new provider for a role also drops its model, effort and voice).
+/providers/<name>/permissionMode (scope "user" only, never in a project's file) is what a CLI agent may do without asking: claude-code manual, plan, dontAsk, acceptEdits, auto or bypassPermissions; codex read-only, default, workspace-write or danger-full-access. ai.settings.get lists every value with what it allows; bypassPermissions and danger-full-access remove the guard rails, so only the user picks them. A new provider for a role or asset route drops its model, effort and voice. A project can only NAME providers, tool servers and extensions that your ai.json defines, and never holds a command, address, header, environment or key: such keys, and pointers that are not settings, are refused with where they belong and a "did you mean" (errors unknown_pointer, rejected_key, invalid_setting). Do not raise the asset limits or askAboveUsd to get a generation past the guard: those are the user's decision, and a project file you write waits for the user's acceptance anyway. IMPORTANT: this command NEVER accepts a project file: setting a value never writes ai-trust.json. A project file written here is NOT applied until the user accepts it once in the editor (Settings > AI > Roles, with this project open); until then the project runs with the user's settings. Setting a value in an already accepted file makes the whole file wait for acceptance again. Removing a value (null) from an accepted file keeps it accepted (it only gets smaller; its acceptance is updated to the smaller file), and a removal that empties the file deletes it and forgets its acceptance; removing a value from a file that is not accepted leaves it waiting. The result says so: needsAcceptance true plus a hint. Returns {ok, scope, pointer, removed (true only when a value was really taken out: null for a setting the file did not hold changes nothing, says removed false and a hint that nothing changed), value (what you asked for), runsWith (what the project runs with right now, which is unchanged while its file waits), source (where runsWith comes from), file, needsAcceptance, applied, hint}; scope "user" also returns changed: [{pointer, from, to}], every setting whose value is different now (a new provider for a role also drops its model, effort and voice).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -6000,6 +6000,22 @@ Example: assets.list {"folder":"assets","extension":".png"}
 | `folder` | string | no | Project-relative folder. Default "assets". |
 | `extension` | string | no | Only files with this extension, e.g. .png |
 
+### `assets.move` (modifies state)
+
+Since 0.84.0.
+
+Rename or move files and folders, rewriting every reference to them
+
+Capabilities: read, writeProject
+
+Moves files or folders with their sidecar files and rewrites what names them: scenes, prefabs, data documents, factoria.json, path literals and imports in scripts, models, dialogues. All or nothing. `dryRun: true` answers the same and writes nothing. `notRewritten` lists the mentions it could not rewrite (a path built in code, a comment) with file and line: check them. Never use fs.write/fs.delete to rename.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `from` | any | yes | What moves: a project file or folder, or a list of them. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `to` | any | yes | The new path; or a folder that exists, to move into it ("" is the project root). A list gives one new path for each entry of `from`. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `dryRun` | boolean | no | Only answer what would happen. Default false. |
+
 ### `assets.optimize_report`
 
 Since 0.54.0.
@@ -6072,7 +6088,7 @@ Keep the candidate the person chose: it becomes the slot, the others are dropped
 
 Capabilities: read, writeProject
 
-Answers the review sheet that assets.generate_image {count} made for `slot` (its newest one: a newer sheet for the same slot replaces the older ones, which are refused as superseded) with the number the PERSON chose: never pick for them; show the sheet and ask. Candidate `n` is moved to `slot` and the slot's entry in assets.json gets its provenance (prompt, provider, model, seed, plus `candidates`: the sheet, the number picked, how many there were and the estimated cost of the batch); the candidates' own entries are removed. The other candidates move to .factoria/assets/candidates/<sheet id>/, where review.cleanup deletes them after 7 days. An existing slot file needs overwrite (here or in the generate call) and is kept in the same folder. All or nothing: when a file cannot be moved (open in another program: code busy) nothing changes. Refused: a slot whose newest sheet was already answered (already_picked), and a candidate file that is no longer the picture on the sheet (superseded). The editor's Review window calls it with {sheet, n, slot}. Example: {"slot":"assets/items/potion.png","n":2}
+Answers the review sheet that assets.generate_image {count} made for `slot` (its newest one: a newer sheet for the same slot replaces the older ones, which are refused as superseded) with the number the PERSON chose: never pick for them; show the sheet and ask. Candidate `n` is moved to `slot` and the slot's entry in assets.json gets its provenance (prompt, provider, model, seed, plus `candidates`: the sheet, the number picked, how many there were and the estimated cost of the batch); the candidates' own entries are removed. The other candidates move to .factoria/assets/candidates/<sheet id>/, where review.cleanup deletes them after 7 days. An existing slot file needs overwrite (here or in the generate call) and is kept in the same folder. All or nothing: when a file cannot be moved (open in another program: code busy) nothing changes. Refused: a slot whose newest sheet was already answered (already_picked), and a candidate file that is no longer the picture on the sheet (superseded). The review sheet in the editor's assistant calls it with {sheet, n, slot}. Example: {"slot":"assets/items/potion.png","n":2}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -7972,7 +7988,7 @@ Delete a closed feedback entry (rejected, wont-fix, duplicate, fixed) from the f
 
 Capabilities: read, writeProject
 
-Removes entry `id` from ENGINE_FEEDBACK.json or ENGINE_FEEDBACK.archive.json for good, and takes it out of the sharing outbox. Only a closed entry can go (any status but open), or an open one the engine developer refused (its `shared` says rejected or declined): an open entry is a question for the engine developers, so close it first with feedback.update. Its id is not given again. What was already sent to the engine developer stays with them. The editor's Feedback panel offers this with a confirmation. Example: {"id":"FB-0004"}
+Removes entry `id` from ENGINE_FEEDBACK.json or ENGINE_FEEDBACK.archive.json for good, and takes it out of the sharing outbox. Only a closed entry can go (any status but open), or an open one the engine developer refused (its `shared` says rejected or declined): an open entry is a question for the engine developers, so close it first with feedback.update. Its id is not given again. What was already sent to the engine developer stays with them. The editor's Engine Feedback tab offers this with a confirmation. Example: {"id":"FB-0004"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -8674,7 +8690,7 @@ Capabilities: read, state
 
 Names may be input actions from factoria.json, key names (Space, A, Left...) or MouseLeft/MouseRight/MouseMiddle. Forms: {"action":"jump","down":true}, {"key":"Space","down":false}, {"press":["jump"],"release":["fire"]}, {"mouse":{"position":[640,360]}}, {"gamepad":{"index":0,"buttons":{"A":true},"axes":{"LeftX":-1}}}, {"touch":{"id":1,"position":[200,300],"down":true}}. gamepad: index 0..3 (default 0), connected (bool), buttons {A, B, X, Y, Start, Back, Guide, DpadLeft/Right/Up/Down, LeftShoulder, RightShoulder, LeftThumb, RightThumb: bool}, axes {LeftX, LeftY, RightX, RightY: -1..1 with +Y up; LeftTrigger, RightTrigger: 0..1}; the state stays until set again (axes back to 0 to release the stick). touch: id (default 1), position in design pixels, down (default true: a new id begins, a known id moves; false lifts); the first finger also drives the mouse like a device. gamepad and touch also take an array for several pads/fingers. Example: game.input {"press":["jump"],"frames":1}
 
-{"back":true} presses the system Back button of Android: the input.onBack handlers of the game run at the next frame, and when none consumes it the game asks to quit (game.state shows quitRequested). The input is applied now and seen by the next frame: a button that goes up to down is `pressed` (and one that goes down to up `released`) exactly once there, whether that frame comes from game.step, the running game or the editor's Step button, and however many editor frames are drawn while the game is paused in between. `frames` (default 0, max 100000) steps that many frames right after applying the input, exactly like game.step (also while paused); the result then has `frames` and `frame` (the frame counter afterwards). A press stays held afterwards: release it with a later call.
+{"back":true} presses the system Back button of Android: the input.onBack handlers of the game run at the next frame, and when none consumes it the game asks to quit (game.state shows quitRequested). The input is applied now and seen by the next frame: a button that goes up to down is `pressed` (and one that goes down to up `released`) exactly once there, whether that frame comes from game.step, the running game or the editor's Step one frame (F10), and however many editor frames are drawn while the game is paused in between. `frames` (default 0, max 100000) steps that many frames right after applying the input, exactly like game.step (also while paused); the result then has `frames` and `frame` (the frame counter afterwards). A press stays held afterwards: release it with a later call.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -13222,7 +13238,7 @@ Capabilities: read
 
 Use it when the game is slow and you need to know WHY (perf.measure only says how slow). Runs the project like perf.measure (drawing every frame with the GPU renderer when there is one) with the profiler on and returns {runner, graphics, profile}. profile = {frames, clock:"wall", frameMs:{avg,p95,max} (engine time of a frame), systems: {platform, physics, scriptsFixedUpdate, animation, scriptsEvents, ui, scriptsUpdate, audio, scriptsLateUpdate, localization, render, endOfFrame: {avgMs, p95Ms, maxMs}}, behaviours: [{class, path, avgMs (per frame, counting the frames it did not run), maxMs, callsPerFrame}] slowest first (every per-behaviour callback counts: onStart, onUpdate, onFixedUpdate, onLateUpdate, collision/trigger handlers, onEvent; timers, world.on handlers and promise jobs are the bucket "(timers, events and promises)"), gpu: {avgMs, p95Ms, maxMs, samples, reason} (milliseconds the GPU took to draw the world; null with a `reason` where the graphics backend has no timer queries: Metal, GLES3, WebGL2, or no GPU), memory: {start, end, peak: {processMB, jsHeapMB, textureMB, geometryCacheMB, audioDecodedMB, musicMB, entities}}}. Example: {"frames":300,"input":"replays/play.json"}.
 
-profile also has zones: [{name, avgMs, maxMs, callsPerFrame}], the 30 slowest named stretches inside a system: each pass of the renderer's frame graph, named `<job>/<pass>` like `camera:0/bloom-bright` (its CPU time; render.frame_graph shows every pass with its GPU time too). Times are wall-clock milliseconds and vary a little from run to run: compare the ORDER and the big gaps, not the decimals. A system's time includes the behaviours it runs (scriptsUpdate holds every onUpdate). `warmup` frames (default 30) run first and are not counted, because the first frames load assets. Use `input` (an input replay) to reach the heavy part of the game. The profiler only measures: game.state, replays and saves are identical with it on. The editor's play sessions record the same section in play.report, and View > Profiler shows it live. profile also has overBudget: [{name:"scripts", limitMs, frames, maxMs}], the frames of the run whose script time went over runtime.scriptFrameBudgetMs (default 8 ms, set per platform in factoria.json; frames that load a scene are not counted; [] when none). With the profiler off the same frames only log one warning in the category `script.budget` (at most every 5 s of game time), which game.logs and play.report list but game.state leaves out.
+profile also has zones: [{name, avgMs, maxMs, callsPerFrame}], the 30 slowest named stretches inside a system: each pass of the renderer's frame graph, named `<job>/<pass>` like `camera:0/bloom-bright` (its CPU time; render.frame_graph shows every pass with its GPU time too). Times are wall-clock milliseconds and vary a little from run to run: compare the ORDER and the big gaps, not the decimals. A system's time includes the behaviours it runs (scriptsUpdate holds every onUpdate). `warmup` frames (default 30) run first and are not counted, because the first frames load assets. Use `input` (an input replay) to reach the heavy part of the game. The profiler only measures: game.state, replays and saves are identical with it on. The editor's play sessions record the same section in play.report, and Panels > Performance shows it live. profile also has overBudget: [{name:"scripts", limitMs, frames, maxMs}], the frames of the run whose script time went over runtime.scriptFrameBudgetMs (default 8 ms, set per platform in factoria.json; frames that load a scene are not counted; [] when none). With the profiler off the same frames only log one warning in the category `script.budget` (at most every 5 s of game time), which game.logs and play.report list but game.state leaves out.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -14012,7 +14028,7 @@ Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materia
 Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "rewrite", "table", "song", "material", "string"...); the `document` of a VoxelVolume ("voxel") and the `document` of a LevelGeometry ("level"), whose material slots' `texture` and `material` strings are edges of their own; the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
 `unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every *.worldmap.json (so the pictures and biomes it names are used). A candidate is an asset (picture, sound, model, font, video, hdri, material, palette, voxel and level document), scene, prefab, timeline, rewrite rules, table, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
 A .voxel.json is a candidate and a target of references, but it is not scanned for references itself.
-`rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). No command moves a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference listed (scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how many).
+`rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). To rename or move, call assets.move: it rewrites these references. Lists are cut at 200 entries (`total` says how many).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -14029,7 +14045,7 @@ Reads or writes the graphics preset, the upscaler, the dynamic resolution, the l
 
 Capabilities: read, writeProject
 
-Edits the keys `render.graphicsPreset`, `render.upscaler`, `render.dynamicResolution`, `render.latency`, `render.frameGeneration`, `render.rayTracing`, `render.pathTracer`, `render.lowRes` and `render.screen` of factoria.json (docs/UPSCALING_PRESETS.md, "Graphics presets"; docs/UPSCALING.md, "Low-resolution rendering"; docs/LATENCY.md; docs/FRAME_GENERATION.md; docs/RAY_TRACING.md; docs/rendering/RENDERING_SCREENS.md): the settings the run starts with, the ones the editor's View > Graphics window edits. With no argument it only reads and writes nothing. The keys you give replace those of the file, the others stay. A value at its default removes its key (a `render` object left empty is removed) and the rest of the file stays as it is. Every value is checked by the code that loads the project, so a wrong one is named with its JSON pointer and a "did you mean", and nothing is written. Examples: {"preset":"medium"}, {"upscaler":{"mode":"auto","quality":"balanced"}}.
+Edits the keys `render.graphicsPreset`, `render.upscaler`, `render.dynamicResolution`, `render.latency`, `render.frameGeneration`, `render.rayTracing`, `render.pathTracer`, `render.lowRes` and `render.screen` of factoria.json (docs/UPSCALING_PRESETS.md, "Graphics presets"; docs/UPSCALING.md, "Low-resolution rendering"; docs/LATENCY.md; docs/FRAME_GENERATION.md; docs/RAY_TRACING.md; docs/rendering/RENDERING_SCREENS.md): the settings the run starts with, the ones the editor's File > Graphics Settings... page edits. With no argument it only reads and writes nothing. The keys you give replace those of the file, the others stay. A value at its default removes its key (a `render` object left empty is removed) and the rest of the file stays as it is. Every value is checked by the code that loads the project, so a wrong one is named with its JSON pointer and a "did you mean", and nothing is written. Examples: {"preset":"medium"}, {"upscaler":{"mode":"auto","quality":"balanced"}}.
 
 `preset` is low, medium, high, ultra or custom; `upscaler` is {mode, quality, sharpness}, `dynamicResolution` is {enabled, targetMs, minScale, maxScale}, `latency` is {mode, boost} (mode: off, auto, reflex, antilag2 or xell), `frameGeneration` is {mode, minBaseFps} (mode: off, auto, dlss, fsr or xess; minBaseFps a whole number of 0 to 1000), `rayTracing` is {enabled, shadows, ao, reflections, translucency, gi, raysPerPixel, maxInstances} and `pathTracer` is {enabled, maxBounces, samplesPerFrame, maxSamples, fireflyClamp, lights, seed} (the keys of render.ray_tracing and render.path_tracer), `lowRes` is {enabled, width, height, scaling, filter, pixelAspect, hud} (the keys of window.lowRes) and `screen` is {mode, crt, lcd, composite, vhs, ...} (the keys of window.screen; a mode's own object takes any of its keys). It does not change a running game: graphics.preset, render.upscaler, render.dynamic_resolution, render.latency, render.frame_generation, render.ray_tracing, render.path_tracer, window.lowRes and window.screen do that, and the engine does not save the player's choice. Returns {file, preset, upscaler: {mode, quality, sharpness}, dynamicResolution: {enabled, targetMs, minScale, maxScale}, latency: {mode, boost}, frameGeneration: {mode, minBaseFps}, rayTracing: {...}, pathTracer: {...}, lowRes: {...}, screen: {...}, written}; `written` is false when the file's bytes did not change (a read, or the same values written the same way; a key given at its default that the file spelled out is removed, so that counts as a write). Errors: `invalid_argument` (unknown key or wrong value), `failed` (no factoria.json, a file that is not valid JSON, or one that cannot be written).
 
@@ -14088,6 +14104,22 @@ The player dials the computer (it never listens). It listens on 127.0.0.1 unless
 | `port` | integer | no | The TCP port. Left out or 0: the running server's; without one, the one the pairing file had when it is free, else any free port. |
 | `stop` | boolean | no | Stop the server and close its connections. Cannot be combined with the other arguments. Default false. |
 
+### `project.new_action` (modifies state)
+
+Since 0.84.0.
+
+Write a new menu action of the editor (tools/actions/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes an action that runs as it is: it moves the selected entities to whole units, offered in the menus of entities that have a Transform. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, text?, nextSteps[], dryRun?}. Example: {"name": "snap", "title": "Snap to grid"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What the menus say. Default: the name in words. |
+
 ### `project.new_ci_workflow` (modifies state)
 
 Since 0.2.0.
@@ -14106,6 +14138,39 @@ Writes .github/workflows/factoria.yml into the game's folder. On every push to m
 | `version` | string | no | The FactorIA release the workflow downloads: "latest" or a version such as 0.1.6. Default: the version of this factoria (a build from source: latest, with a warning). |
 | `overwrite` | boolean | no | Replace the file when it exists and differs. Without it that is an error. Default false. |
 | `dryRun` | boolean | no | Return the workflow and what would happen; write nothing. Default false. |
+
+### `project.new_control` (modifies state)
+
+Since 0.84.0.
+
+Write a new Inspector control of the project (tools/inspector/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a control that runs as it is: how many are selected, and the Inspector's own editor of each field of what `for` names. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, for, text?, nextSteps[], dryRun?}. Example: {"name": "surface", "for": "MeshRenderer"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `for` | string | no | What it draws: a component, "Component.field", a script ("scripts/enemy.js") or a property of one ("scripts/enemy.js#patrol"). Default "Transform". |
+
+### `project.new_editor` (modifies state)
+
+Since 0.84.0.
+
+Write a new file editor of the project (tools/editors/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes an editor that runs as it is, for the files ending in `ending`: a name and a count, with New in the Project panel. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, ending, text?, nextSteps[], dryRun?}. Example: {"name": "recipe", "ending": ".recipe.json"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What the panel's tab says. Default: the name in words. |
+| `ending` | string | no | The ending of its files, ".recipe.json". Default: ".<name>.json". |
 
 ### `project.new_plugin` (modifies state)
 
@@ -14127,6 +14192,56 @@ With `dryRun` true nothing is written: the result lists the `files` and the `key
 | `platforms` | array | no | The platforms it will be built for (default: this computer's). |
 | `optional` | boolean | no | Written as "optional" in factoria.json: true = the game runs without the plugin (a missing build is a validate warning, not an error). Pass false when the game cannot work without it. Default true. |
 | `dryRun` | boolean | no | true = write nothing: list the files and the factoria.json keys it would write. Default false. |
+
+### `project.new_scene` (modifies state)
+
+Since 0.84.0.
+
+Write a new drawing or brush of the scene view (tools/scene/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a scene file that runs as it is: a circle and the name around each selected entity of what `for` names, or with `brush` true a brush that spawns a sphere at each dab of a stroke. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, for?, text?, nextSteps[], dryRun?}. Example: {"name": "reach", "for": "Light"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What View > Project drawings and the brush's button say. Default: the name in words. |
+| `for` | string | no | What it is for: a component or a script ("scripts/enemy.js"). Default: Transform. Not with `brush`. |
+| `brush` | boolean | no | true = a brush instead of a drawing. Default false. |
+
+### `project.new_tool` (modifies state)
+
+Since 0.84.0.
+
+Write a new command of the project (tools/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a tool that runs as it is: the command project.<name>, which lists the scene's entities, with `capabilities: ["read"]` and an `input` schema. The editor gives it a panel with a form. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, command, text?, nextSteps[], dryRun?}. Example: {"name": "count_coins"}. Details: docs_read {"name":"extending"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The command's name after "project.": letters, digits and _ (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `summary` | string | no | One line that says what the command does. Default: the name in words. |
+
+### `project.new_window` (modifies state)
+
+Since 0.84.0.
+
+Write a new window of the editor (tools/windows/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a window that runs as it is: a button, a count and a list of the scene's entities, with `capabilities: ["read"]`. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, panel, text?, nextSteps[], dryRun?}. Then drive it without the editor with window_test.open, window_test.read, window_test.press and window_test.type, or open it in the editor (Panels, under the project's group). Example: {"name": "level_check", "title": "Level check"}. Details: docs_read {"name":"project-windows"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What the Panels menu and the panel's tab say. Default: the name in words. |
 
 ### `project.package_examples` (modifies state)
 
@@ -14175,7 +14290,7 @@ Serve the game's web build on this computer, or on the Wi-Fi to try it on a phon
 
 Capabilities: read, writeProject, network
 
-Exports the web build (the same as project.export {platform:"web"}, into build/serve-web/, so the real export folder is not touched; the web player must be installed: `factoria setup players --platforms web`) and serves it from a small HTTP server inside this process. It listens on 127.0.0.1 (this computer only) unless `lan` is true, on a random port, and the URL has a random token in its path: http://<address>:<port>/<token>/ (a request without the token is a 404). Returns {running, state, url (this computer), lanUrl and urls[] (lan), port, version, warnings[]}. While the server runs, a changed script, scene, asset or factoria.json exports the build again and every open page reloads itself (a banner on the page says when it is rebuilding or when the export failed); what the page logs (console.log/warn/error and uncaught errors) comes back to the log with category "phone" (read it with game.logs or in the editor console). With lan, open the URL on a phone on the same Wi-Fi; the editor's File > Play on Phone... window shows it as a QR code.
+Exports the web build (the same as project.export {platform:"web"}, into build/serve-web/, so the real export folder is not touched; the web player must be installed: `factoria setup players --platforms web`) and serves it from a small HTTP server inside this process. It listens on 127.0.0.1 (this computer only) unless `lan` is true, on a random port, and the URL has a random token in its path: http://<address>:<port>/<token>/ (a request without the token is a 404). Returns {running, state, url (this computer), lanUrl and urls[] (lan), port, version, warnings[]}. While the server runs, a changed script, scene, asset or factoria.json exports the build again and every open page reloads itself (a banner on the page says when it is rebuilding or when the export failed); what the page logs (console.log/warn/error and uncaught errors) comes back to the log with category "phone" (read it with game.logs or in the editor console). With lan, open the URL on a phone on the same Wi-Fi; the editor's File > Play on Phone... (in its Devices panel) shows it as a QR code.
 
 Opening the address answers a redirect to / and a session cookie (HttpOnly, SameSite=Lax) that carries the token from then on, so it is not in the browser's address bar; a request with neither the token nor the cookie is a 404, and without lan a Host that is not 127.0.0.1, localhost or [::1] on this port is a 403. With lan the traffic is plain HTTP: anyone on the same network can read the build and the token, so use it on a network you trust. The server stops with the process or with {"stop":true}; it lives in the process that runs it: the editor, `factoria mcp` and `factoria session` keep it, a one-shot `factoria call` ends it when the call returns. Calling it again with the same project and `lan` returns the current status; with another `lan` it restarts the server (new port and token). In the editor the call never waits: it answers {running:false, state:"starting"} while the server starts and exports on a helper thread; call it again (same arguments) until state is "ready" (a start that failed is reported as an error by that call). Elsewhere (CLI, MCP, session) it waits for the first export. Limits: 8 connections answered at a time (32 waiting), requests bounded to 32 KB. Details: docs_read {"name":"exporting"}, section Web, and MOBILE.md.
 
@@ -14545,9 +14660,9 @@ Where the last frame's time went, pass by pass: the frame graph with the CPU and
 
 Capabilities: read
 
-Returns the frame graph of the last frame the renderer drew and what each of its passes cost, so you can see which job and which pass makes a frame slow. Result: {source, backend, frame, profileFrames, graph, passTimes, jobTimes, gpu, postProcess}. `passTimes` has one {name, job, cpuMs, gpuMs} per pass that ran, in order (cpuMs: time to record the pass on the CPU; gpuMs: GPU time, or -1 when not measured: D3D11 and desktop OpenGL only, while the profiler is on); `jobTimes` adds them per job; `gpu` says whether GPU times exist and why not. Compare passes with each other, not the decimals. Draws a frame first when none is current. The GPU times need the profiler: with `profileFrames` (default 8, 0 to 60) this command switches it on for the call when it is off and the backend can time the GPU, draws the current state up to that many times until the GPU times arrive, and puts the profiler back; `profileFrames: 0` is the call that only reads: it neither switches the profiler on nor draws a frame again (gpuMs is then -1 unless a profile or the editor's Profiler panel already runs). Example: render.frame_graph {"profileFrames":8}
+Returns the frame graph of the last frame the renderer drew and what each of its passes cost, so you can see which job and which pass makes a frame slow. Result: {source, backend, frame, profileFrames, graph, passTimes, jobTimes, gpu, postProcess}. `passTimes` has one {name, job, cpuMs, gpuMs} per pass that ran, in order (cpuMs: time to record the pass on the CPU; gpuMs: GPU time, or -1 when not measured: D3D11 and desktop OpenGL only, while the profiler is on); `jobTimes` adds them per job; `gpu` says whether GPU times exist and why not. Compare passes with each other, not the decimals. Draws a frame first when none is current. The GPU times need the profiler: with `profileFrames` (default 8, 0 to 60) this command switches it on for the call when it is off and the backend can time the GPU, draws the current state up to that many times until the GPU times arrive, and puts the profiler back; `profileFrames: 0` is the call that only reads: it neither switches the profiler on nor draws a frame again (gpuMs is then -1 unless a profile or the editor's Performance panel already runs). Example: render.frame_graph {"profileFrames":8}
 
-`frame` is the engine's frame counter (the same number as game.state's `frame`) when the graph was read: the graph itself is the one of the last frame drawn. `profileFrames` is how many frames this call drew with the profiler switched on to get the GPU times (0 when it did not need to: the profiler was already on, or profileFrames was 0, or the backend has no GPU timer; `gpu.reason` says which). `source` is "frame" (a normal frame) or "capture" (the last graph was the picture of one entity's subtree, not a frame of the game: the next frame shows the game's own). `backend` is the graphics backend (metal, d3d11, glcore, gles3, dummy). READ `graph` like this: a JOB is one picture the frame draws: `camera:<i>` (a camera of the frame, in depth order), `screen` (the screen-space items of a split frame), `view:<n>` (a CameraView's image), `target:<name>` (a Camera.renderTarget texture) or `capture`; a PASS is named `<job>/<pass>` (`game` draws the world, `light-buffer` the 2D lights, `shadow` the shadow map, `bloom-*` the glow, `hud-over-bloom`, `color-filter`, `flip`). graph.resources are the images the passes read and write: `imported` ones are owned by the renderer and persist (the game image, a view's image, the light buffer, the shadow map); `transient` ones exist only inside the frame (the bloom levels) and share a physical target when their lifetimes do not overlap (`aliasSlot`, listed in graph.aliasSlots; `firstUse` and `lastUse` are positions in `order`). graph.passes lists every declared pass with what it reads and writes; a pass is `culled` when nothing reads what it writes and it has no side effect, so it did not run (graph.culled names them) and it has no time. graph.order is the order the live passes ran. graph.cycleBreaks lists passes that ran before a pass they waited for because two render targets show each other: the one that went first shows the other's picture of the PREVIOUS frame (empty is normal). `passTimes` has one entry per pass that ran, in `order`: {name, job, cpuMs, gpuMs}. cpuMs is the wall-clock time the pass took to record its GPU commands on the CPU (a pass that is cheap here can still be slow on the GPU). gpuMs is the GPU time of that pass in a recent frame (timer queries are read a few frames late and never waited for), or -1 when it was not measured; the numbers jitter from frame to frame, so compare passes against each other rather than reading the decimals. `jobTimes` adds the passes of each job: {job, passes, cpuMs, gpuMs} (gpuMs is -1 when no pass of the job has one). `gpu` says whether GPU times exist: {supported, measuring, reason, maxTimedPasses}: they exist on Direct3D 11 (Windows) and desktop OpenGL (Linux), only while the profiler is on (this command's profileFrames, perf.profile, play.report's profile, the editor's Profiler panel), and at most maxTimedPasses passes per frame are timed; `reason` says why there are none (Metal, GLES3 and WebGL2 have no timer queries here). `postProcess` is the post-processing alone: {passes: [{name, job, cpuMs, gpuMs}], cpuMs, gpuMs, gpuStatus, gpuReason, gpuPassesTimed, gpuPartial, note}, the passes named bloom-*, exposure-*, post and the other effect passes (prepass and sprite-coverage are not in it), with their summed times. `gpuMs` is null, `gpuStatus` "unavailable" and `gpuReason` the reason (the `gpu.reason` text, which says when the profiler is off, or that the frame has no post pass) when no GPU time exists, never 0. When only some passes came back with a time, `gpuMs` is their sum, `gpuPassesTimed` counts them and `gpuPartial` is true: a lower bound, not the whole cost. The effects folded into the single `post` pass (vignette, grain, grading, sharpen, outline...) are not timed one by one: `post` is their total, and no per-effect estimate is made. The same pass times are in the profiler's `zones`. Like game.render_stats it draws a frame first when none was drawn since the last change (a headless run draws on demand). Errors: `unavailable` without graphics, or when no frame could be drawn, and `invalid_argument` for a profileFrames that is not an integer from 0 to 60. Example: render.frame_graph {"profileFrames":8}
+`frame` is the engine's frame counter (the same number as game.state's `frame`) when the graph was read: the graph itself is the one of the last frame drawn. `profileFrames` is how many frames this call drew with the profiler switched on to get the GPU times (0 when it did not need to: the profiler was already on, or profileFrames was 0, or the backend has no GPU timer; `gpu.reason` says which). `source` is "frame" (a normal frame) or "capture" (the last graph was the picture of one entity's subtree, not a frame of the game: the next frame shows the game's own). `backend` is the graphics backend (metal, d3d11, glcore, gles3, dummy). READ `graph` like this: a JOB is one picture the frame draws: `camera:<i>` (a camera of the frame, in depth order), `screen` (the screen-space items of a split frame), `view:<n>` (a CameraView's image), `target:<name>` (a Camera.renderTarget texture) or `capture`; a PASS is named `<job>/<pass>` (`game` draws the world, `light-buffer` the 2D lights, `shadow` the shadow map, `bloom-*` the glow, `hud-over-bloom`, `color-filter`, `flip`). graph.resources are the images the passes read and write: `imported` ones are owned by the renderer and persist (the game image, a view's image, the light buffer, the shadow map); `transient` ones exist only inside the frame (the bloom levels) and share a physical target when their lifetimes do not overlap (`aliasSlot`, listed in graph.aliasSlots; `firstUse` and `lastUse` are positions in `order`). graph.passes lists every declared pass with what it reads and writes; a pass is `culled` when nothing reads what it writes and it has no side effect, so it did not run (graph.culled names them) and it has no time. graph.order is the order the live passes ran. graph.cycleBreaks lists passes that ran before a pass they waited for because two render targets show each other: the one that went first shows the other's picture of the PREVIOUS frame (empty is normal). `passTimes` has one entry per pass that ran, in `order`: {name, job, cpuMs, gpuMs}. cpuMs is the wall-clock time the pass took to record its GPU commands on the CPU (a pass that is cheap here can still be slow on the GPU). gpuMs is the GPU time of that pass in a recent frame (timer queries are read a few frames late and never waited for), or -1 when it was not measured; the numbers jitter from frame to frame, so compare passes against each other rather than reading the decimals. `jobTimes` adds the passes of each job: {job, passes, cpuMs, gpuMs} (gpuMs is -1 when no pass of the job has one). `gpu` says whether GPU times exist: {supported, measuring, reason, maxTimedPasses}: they exist on Direct3D 11 (Windows) and desktop OpenGL (Linux), only while the profiler is on (this command's profileFrames, perf.profile, play.report's profile, the editor's Performance panel), and at most maxTimedPasses passes per frame are timed; `reason` says why there are none (Metal, GLES3 and WebGL2 have no timer queries here). `postProcess` is the post-processing alone: {passes: [{name, job, cpuMs, gpuMs}], cpuMs, gpuMs, gpuStatus, gpuReason, gpuPassesTimed, gpuPartial, note}, the passes named bloom-*, exposure-*, post and the other effect passes (prepass and sprite-coverage are not in it), with their summed times. `gpuMs` is null, `gpuStatus` "unavailable" and `gpuReason` the reason (the `gpu.reason` text, which says when the profiler is off, or that the frame has no post pass) when no GPU time exists, never 0. When only some passes came back with a time, `gpuMs` is their sum, `gpuPassesTimed` counts them and `gpuPartial` is true: a lower bound, not the whole cost. The effects folded into the single `post` pass (vignette, grain, grading, sharpen, outline...) are not timed one by one: `post` is their total, and no per-effect estimate is made. The same pass times are in the profiler's `zones`. Like game.render_stats it draws a frame first when none was drawn since the last change (a headless run draws on demand). Errors: `unavailable` without graphics, or when no frame could be drawn, and `invalid_argument` for a profileFrames that is not an integer from 0 to 60. Example: render.frame_graph {"profileFrames":8}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -15641,6 +15756,45 @@ Capabilities: read, state
 | `fields` | object | no | Field name -> value. |
 | `merge` | boolean | no | true = read `fields` as an RFC 7386 JSON merge-patch: objects (Script.props) merge into the current value recursively, null deletes a key (or resets a plain field to its default). false = every given field is replaced as a whole. Default false. |
 | `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision (the hint has the current component). Omitted: no check. Not for SceneSettings. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+
+### `scene.set_components` (modifies state)
+
+Since 0.84.0.
+
+Set fields of one component on several entities at once, all of them or none.
+
+Capabilities: read, state
+
+What scene.set_component does to one entity, done to each of `entities` in one call: each has its own `fields` (a partial object, as there) and, when you read it before, its `expectedRevision`. The component is added where it is missing. Everything is checked as scene.set_component checks it; one entity that is not there, is listed twice, changed since you read it or refuses a value fails the call with its place in the list (/entities/3) and nothing is written. In the editor the call is one undo step. Not for SceneSettings. Example: scene.set_components {"component":"Transform","entities":[{"id":"a","fields":{"position":[1,0,0]}},{"id":"b","fields":{"position":[2,0,0]}}]}. The result has `count` and the new `revisions`, in the order of the list.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `diff` | boolean | no | true = the result also carries `diff`: what this call changed, in the shape of scene.diff. Default: no diff. |
+| `component` | string | yes | Component name, e.g. Transform, Sprite. |
+| `entities` | array | yes | The entities to write, each once. |
+| `merge` | boolean | no | true = read every `fields` as an RFC 7386 JSON merge-patch, as scene.set_component does. Default false. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+
+### `scene.set_element` (modifies state)
+
+Since 0.84.0.
+
+Set one element of an array field of a component.
+
+Capabilities: read, state
+
+For a long array (Tilemap tiles, MorphWeights weights, a list of points) this writes the one element where it is, where scene.set_component takes the whole array again. The value is checked as scene.set_component checks it, the array keeps its size (an index past the end is refused) and a bad value changes nothing. Example: scene.set_element {"id":"level","component":"Tilemap","field":"tiles","index":12,"value":3}. The result has the `value` now there, the `previous` one and the new `revision`.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `diff` | boolean | no | true = the result also carries `diff`: what this call changed, in the shape of scene.diff. Default: no diff. |
+| `id` | string | yes | Entity id (or name). |
+| `component` | string | yes | Component name, e.g. Tilemap. |
+| `field` | string | yes | An array field of it, or a field that holds a JSON list. |
+| `index` | integer | yes | The element, from 0. |
+| `value` | any | yes | Its new value: a number for a number array, any JSON for a JSON list. |
+| `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision. Omitted: no check. |
 | `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `scene.set_parent` (modifies state)
@@ -18962,7 +19116,7 @@ Write a new effect document (*.vfx.json) with one burst emitter, as a starting p
 
 Capabilities: read, writeProject
 
-Writes `path` (under assets/, ending in .vfx.json; format factoria.vfx/1, docs/PARTICLES.md "Effect documents") with one emitter part that bursts 16 soft dots, so there is something to see and edit. An existing file is an error unless `overwrite` is true. Change it with vfx.edit, play it with vfx.play, list its problems with vfx.check. The editor's Particle panel (View > Particles) edits the same file. Example: {"path":"assets/vfx/hit.vfx.json","doc":"A hit: sparks."}
+Writes `path` (under assets/, ending in .vfx.json; format factoria.vfx/1, docs/PARTICLES.md "Effect documents") with one emitter part that bursts 16 soft dots, so there is something to see and edit. An existing file is an error unless `overwrite` is true. Change it with vfx.edit, play it with vfx.play, list its problems with vfx.check. The editor's Particle panel (Panels > Particles) edits the same file. Example: {"path":"assets/vfx/hit.vfx.json","doc":"A hit: sparks."}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -19837,6 +19991,111 @@ Creates the document that Weather.state (or a schedule or pool entry) names (doc
 | `preset` | string ["clear","cloudy","rain","storm","snow","fog","sandstorm"] | no | The built-in state whose values the file starts with. Default "rain". |
 | `overwrite` | boolean | no | Replace the file if it exists. Default false. |
 
+## project
+
+### `window_test.close` (modifies state)
+
+Since 0.84.0.
+
+Close a window opened with window_test.open.
+
+Capabilities: read, state
+
+Returns {closed}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window. |
+
+### `window_test.open` (modifies state)
+
+Since 0.84.0.
+
+Open a window of the project (tools/windows/<id>.js) without the editor.
+
+Capabilities: read, state
+
+Loads the window's file, runs its `open` and `view`, and keeps it for window_test.read, press, type and set until window_test.close (opening it again starts it anew). Its commands run for real, with your rights, no wider than the window declares; a command named in `answers` is not run: the window gets that answer. A project that is not trusted runs a window that asks for more than {read, state} only for who has no more than that (a test). Returns {window, title?, fault?, errors?[], warnings?[], calls[], callsLeftOut?}: what the window called while it opened (the last 1000; `callsLeftOut` counts those before them). Example: {"window": "level_check", "answers": {"project.validate": {"result": {"errors": []}}}}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `width` | integer | no | Of the panel, in points. Default 800. |
+| `height` | integer | no | Of the panel, in points. Default 600. |
+| `answers` | object | no | Stand-in answers by command name: those commands do not run. |
+
+### `window_test.press` (modifies state)
+
+Since 0.84.0.
+
+Press a widget of a window opened with window_test.open.
+
+Capabilities: read, state
+
+By `id`, or by `role` and `name` (window_test.read gives them). A widget that is off, hidden or covered is an error that says why, as for a person. Returns {window, fault?, errors?, warnings?, calls[]}: what the window called because of it. Example: {"window": "level_check", "role": "button", "name": "Check"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `id` | string | no | The widget, by the id window_test.read gives ("root/form/apply"). |
+| `role` | string | no | Or by role ("button", "textField"...), with `name`. |
+| `name` | string | no | Its accessible name: the words it shows. |
+| `button` | string ["primary","secondary","middle"] | no | secondary: the context menu. Default "primary". |
+| `times` | integer | no | 2: a double click. Default 1. |
+
+### `window_test.read` (modifies state)
+
+Since 0.84.0.
+
+The tree of a window opened with window_test.open: what a person sees, by role and name.
+
+Capabilities: read, state
+
+Returns {window, title?, fault?, errors?[{widget, message, hint, at}], warnings?[], nodes[], more?}. A node is {id, role, name, value?, enabled, reason?, shown, actions?}; `role` and `name` narrow the list. `at` of an error is the line of the window's file, as near as it can be told. Example: {"window": "level_check", "role": "button"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `role` | string | no | Only the nodes of this role ("button", "textField", "listItem"...). |
+| `name` | string | no | Only the nodes with this name. |
+
+### `window_test.set` (modifies state)
+
+Since 0.84.0.
+
+Give a value to a widget of a window opened with window_test.open.
+
+Capabilities: read, state
+
+For what is not pressed or typed: a slider or a number (a number), a checkbox or a switch (true/false), a choice (its id). By `id`, or by `role` and `name`; the widget's "actions" say "set". Returns {window, fault?, errors?, warnings?, calls[]}. Example: {"window": "batch", "role": "slider", "name": "Quality", "value": 0.5}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `id` | string | no | The widget, by the id window_test.read gives ("root/form/apply"). |
+| `role` | string | no | Or by role ("button", "textField"...), with `name`. |
+| `name` | string | no | Its accessible name: the words it shows. |
+| `value` | any | yes | The value, as the widget reports it in an event. |
+
+### `window_test.type` (modifies state)
+
+Since 0.84.0.
+
+Type a text into a field of a window opened with window_test.open.
+
+Capabilities: read, state
+
+The field's text is replaced with `text`, as typed by a person; with `submit` Enter is pressed after it. By `id`, or by `role` and `name`. Returns {window, fault?, errors?, warnings?, calls[]}. Example: {"window": "table", "role": "textField", "name": "Search", "text": "sword"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `id` | string | no | The widget, by the id window_test.read gives ("root/form/apply"). |
+| `role` | string | no | Or by role ("button", "textField"...), with `name`. |
+| `name` | string | no | Its accessible name: the words it shows. |
+| `text` | string | yes | What the field holds afterwards. |
+| `submit` | boolean | no | Press Enter after it. Default false. |
+
 ## world
 
 ### `world.absolute_position`
@@ -20002,7 +20261,7 @@ Write a new world map file (*.worldmap.json) and, without `elevation`, a blank e
 
 Capabilities: read, writeProject
 
-Creates the document that terrain.from_map reads (docs/BIG_WORLDS_WORLDMAP.md, "The *.worldmap.json document"): the painted elevation picture (and optionally a rainfall picture), the seed, the size in metres, the height of a white pixel and the biome set. When `elevation` is not given it writes a gentle island as a 16-bit grayscale PNG of `resolution` x `resolution` pixels (default 129) next to the document (same name, .png) and names it, so the World Map panel has something to paint on; an existing picture is only replaced with `overwrite`. A given `elevation`, `rainfall` or `biomes` path is written as is (project.validate checks it; it need not exist yet). The document is checked with the game's own parser before anything is written; with `dryRun` nothing is written and the result says what would be. Result: {path, elevation, elevationWritten, resolution (only for a blank picture), written, dryRun}. Example: worldmap.create {"path":"assets/maps/island.worldmap.json","size":4096,"seed":7}
+Creates the document that terrain.from_map reads (docs/BIG_WORLDS_WORLDMAP.md, "The *.worldmap.json document"): the painted elevation picture (and optionally a rainfall picture), the seed, the size in metres, the height of a white pixel and the biome set. When `elevation` is not given it writes a gentle island as a 16-bit grayscale PNG of `resolution` x `resolution` pixels (default 129) next to the document (same name, .png) and names it, so the World Map section has something to paint on; an existing picture is only replaced with `overwrite`. A given `elevation`, `rainfall` or `biomes` path is written as is (project.validate checks it; it need not exist yet). The document is checked with the game's own parser before anything is written; with `dryRun` nothing is written and the result says what would be. Result: {path, elevation, elevationWritten, resolution (only for a blank picture), written, dryRun}. Example: worldmap.create {"path":"assets/maps/island.worldmap.json","size":4096,"seed":7}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -25015,6 +25274,11 @@ declare module "factoria" {
      */
     call(name: string, args?: Json): any;
     commands(): CommandInfoJS[];
+    /**
+     * Says how far a long tool is, in a short sentence ("120 of 400 scenes"). `factoria call` prints it to stderr, MCP sends it to a client that asked for progress, and the editor lists the last ones with the tool's result. With nobody listening it does nothing.
+     * @since 0.84.0
+     */
+    progress(message: string): void;
   }
 
   /**
@@ -36629,13 +36893,13 @@ declare module "factoria" {
     get colorGradingLift(): Color;
     set colorGradingLift(value: ColorLike);
     /**
-     * Only used when colorGradingEnabled. Midtones per channel (rgb, 0.1..10; alpha ignored). [1, 1, 1] = unchanged; above 1 lightens that channel's midtones (black and white stay).
+     * Only used when colorGradingEnabled. Midtones per channel (rgb, 0.1..10; alpha ignored). [1, 1, 1] = unchanged; above 1 lightens that channel's midtones (black and white stay). Read as written, never as 0..255.
      * @since 0.31.0
      */
     get colorGradingGamma(): Color;
     set colorGradingGamma(value: ColorLike);
     /**
-     * Only used when colorGradingEnabled. Multiplies the highlights per channel (rgb, 0..8; alpha ignored). [1, 1, 1] = unchanged.
+     * Only used when colorGradingEnabled. Multiplies the highlights per channel (rgb, 0..8; alpha ignored). [1, 1, 1] = unchanged. Read as written, never as 0..255: [1.05, 1, 0.94] warms the light parts.
      * @since 0.31.0
      */
     get colorGradingGain(): Color;
@@ -37148,7 +37412,7 @@ declare module "factoria" {
      */
     radialBlurSamples: number;
     /**
-     * Your own full-screen passes, drawn by kind "post" materials (docs/shaders/SHADERS_POST.md). An array (at most 8) of {material, materialParams, enabled, position, name}: `material` is the project path of a post *.material.json; `materialParams` overrides its params by name (`material.info` lists them); `enabled` (default true) false keeps the entry in the list but draws nothing; `position` (default "before:tonemap") puts the pass before or after a built-in effect. Scene-linear colour, before the tonemap: "after:ssao", "after:fog", "before:ssr", "after:ssr", "before:sunShafts", "after:sunShafts", "before:depthOfField", "after:motionBlur", "before:bloom", "after:bloom" or "before:" exposure, radialBlur, lensDistortion, chromaticAberration, tonemap (the last ones are the same place). Display-referred (the picture the tonemap made, sRGB-encoded, 0..1; HDR output above 1): "after:tonemap", "before:colorGrading", "after:colorGrading", "before:vignette", "after:vignette", "before:sharpen", "after:sharpen", "before:outline", "after:outline", "before:posterize", "after:posterize", "before:filmGrain", "after:filmGrain" or "before:colorFilter". Entries at the same position run in array order, and each reads the picture the one before wrote. A pass whose material is missing, broken or not a post material is skipped (the log says why once, and `render.stats.materialFallbacks` counts it). A volume adds its entries to the camera's when its weight times its influence is at least 0.5 (at most 32 entries together; the rest are dropped and the log says so once). Edit it with postprocess.set (the whole array) or the editor's Post-processing panel. Returns a plain-object COPY; assign a new value to write.
+     * Your own full-screen passes, drawn by kind "post" materials (docs/shaders/SHADERS_POST.md). An array (at most 8) of {material, materialParams, enabled, position, name}: `material` is the project path of a post *.material.json; `materialParams` overrides its params by name (`material.info` lists them); `enabled` (default true) false keeps the entry in the list but draws nothing; `position` (default "before:tonemap") puts the pass before or after a built-in effect. Scene-linear colour, before the tonemap: "after:ssao", "after:fog", "before:ssr", "after:ssr", "before:sunShafts", "after:sunShafts", "before:depthOfField", "after:motionBlur", "before:bloom", "after:bloom" or "before:" exposure, radialBlur, lensDistortion, chromaticAberration, tonemap (the last ones are the same place). Display-referred (the picture the tonemap made, sRGB-encoded, 0..1; HDR output above 1): "after:tonemap", "before:colorGrading", "after:colorGrading", "before:vignette", "after:vignette", "before:sharpen", "after:sharpen", "before:outline", "after:outline", "before:posterize", "after:posterize", "before:filmGrain", "after:filmGrain" or "before:colorFilter". Entries at the same position run in array order, and each reads the picture the one before wrote. A pass whose material is missing, broken or not a post material is skipped (the log says why once, and `render.stats.materialFallbacks` counts it). A volume adds its entries to the camera's when its weight times its influence is at least 0.5 (at most 32 entries together; the rest are dropped and the log says so once). Edit it with postprocess.set (the whole array) or the editor's Post-processing section. Returns a plain-object COPY; assign a new value to write.
      * @since 0.32.0
      */
     customPasses: any;
@@ -41238,7 +41502,7 @@ declare module "factoria" {
      */
     skyMaterial: string;
     /**
-     * Values for the params and textures of skyMaterial, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"horizonGlow": [1, 0.4, 0.1, 1], "stars": "textures/stars.png"}. Unnamed params keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings panel shows one control per param of the material. Returns a plain-object COPY; assign a new value to write.
+     * Values for the params and textures of skyMaterial, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"horizonGlow": [1, 0.4, 0.1, 1], "stars": "textures/stars.png"}. Unnamed params keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings show one control per param of the material. Returns a plain-object COPY; assign a new value to write.
      * @since 0.32.0
      */
     skyMaterialParams: any;

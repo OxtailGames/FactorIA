@@ -168,7 +168,7 @@ Capabilities: read
 
 Use it when the game is slow and you need to know WHY (perf.measure only says how slow). Runs the project like perf.measure (drawing every frame with the GPU renderer when there is one) with the profiler on and returns {runner, graphics, profile}. profile = {frames, clock:"wall", frameMs:{avg,p95,max} (engine time of a frame), systems: {platform, physics, scriptsFixedUpdate, animation, scriptsEvents, ui, scriptsUpdate, audio, scriptsLateUpdate, localization, render, endOfFrame: {avgMs, p95Ms, maxMs}}, behaviours: [{class, path, avgMs (per frame, counting the frames it did not run), maxMs, callsPerFrame}] slowest first (every per-behaviour callback counts: onStart, onUpdate, onFixedUpdate, onLateUpdate, collision/trigger handlers, onEvent; timers, world.on handlers and promise jobs are the bucket "(timers, events and promises)"), gpu: {avgMs, p95Ms, maxMs, samples, reason} (milliseconds the GPU took to draw the world; null with a `reason` where the graphics backend has no timer queries: Metal, GLES3, WebGL2, or no GPU), memory: {start, end, peak: {processMB, jsHeapMB, textureMB, geometryCacheMB, audioDecodedMB, musicMB, entities}}}. Example: {"frames":300,"input":"replays/play.json"}.
 
-profile also has zones: [{name, avgMs, maxMs, callsPerFrame}], the 30 slowest named stretches inside a system: each pass of the renderer's frame graph, named `<job>/<pass>` like `camera:0/bloom-bright` (its CPU time; render.frame_graph shows every pass with its GPU time too). Times are wall-clock milliseconds and vary a little from run to run: compare the ORDER and the big gaps, not the decimals. A system's time includes the behaviours it runs (scriptsUpdate holds every onUpdate). `warmup` frames (default 30) run first and are not counted, because the first frames load assets. Use `input` (an input replay) to reach the heavy part of the game. The profiler only measures: game.state, replays and saves are identical with it on. The editor's play sessions record the same section in play.report, and View > Profiler shows it live. profile also has overBudget: [{name:"scripts", limitMs, frames, maxMs}], the frames of the run whose script time went over runtime.scriptFrameBudgetMs (default 8 ms, set per platform in factoria.json; frames that load a scene are not counted; [] when none). With the profiler off the same frames only log one warning in the category `script.budget` (at most every 5 s of game time), which game.logs and play.report list but game.state leaves out.
+profile also has zones: [{name, avgMs, maxMs, callsPerFrame}], the 30 slowest named stretches inside a system: each pass of the renderer's frame graph, named `<job>/<pass>` like `camera:0/bloom-bright` (its CPU time; render.frame_graph shows every pass with its GPU time too). Times are wall-clock milliseconds and vary a little from run to run: compare the ORDER and the big gaps, not the decimals. A system's time includes the behaviours it runs (scriptsUpdate holds every onUpdate). `warmup` frames (default 30) run first and are not counted, because the first frames load assets. Use `input` (an input replay) to reach the heavy part of the game. The profiler only measures: game.state, replays and saves are identical with it on. The editor's play sessions record the same section in play.report, and Panels > Performance shows it live. profile also has overBudget: [{name:"scripts", limitMs, frames, maxMs}], the frames of the run whose script time went over runtime.scriptFrameBudgetMs (default 8 ms, set per platform in factoria.json; frames that load a scene are not counted; [] when none). With the profiler off the same frames only log one warning in the category `script.budget` (at most every 5 s of game time), which game.logs and play.report list but game.state leaves out.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -328,7 +328,7 @@ Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materia
 Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "rewrite", "table", "song", "material", "string"...); the `document` of a VoxelVolume ("voxel") and the `document` of a LevelGeometry ("level"), whose material slots' `texture` and `material` strings are edges of their own; the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
 `unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every *.worldmap.json (so the pictures and biomes it names are used). A candidate is an asset (picture, sound, model, font, video, hdri, material, palette, voxel and level document), scene, prefab, timeline, rewrite rules, table, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
 A .voxel.json is a candidate and a target of references, but it is not scanned for references itself.
-`rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). No command moves a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference listed (scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how many).
+`rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). To rename or move, call assets.move: it rewrites these references. Lists are cut at 200 entries (`total` says how many).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -345,7 +345,7 @@ Reads or writes the graphics preset, the upscaler, the dynamic resolution, the l
 
 Capabilities: read, writeProject
 
-Edits the keys `render.graphicsPreset`, `render.upscaler`, `render.dynamicResolution`, `render.latency`, `render.frameGeneration`, `render.rayTracing`, `render.pathTracer`, `render.lowRes` and `render.screen` of factoria.json (docs/UPSCALING_PRESETS.md, "Graphics presets"; docs/UPSCALING.md, "Low-resolution rendering"; docs/LATENCY.md; docs/FRAME_GENERATION.md; docs/RAY_TRACING.md; docs/rendering/RENDERING_SCREENS.md): the settings the run starts with, the ones the editor's View > Graphics window edits. With no argument it only reads and writes nothing. The keys you give replace those of the file, the others stay. A value at its default removes its key (a `render` object left empty is removed) and the rest of the file stays as it is. Every value is checked by the code that loads the project, so a wrong one is named with its JSON pointer and a "did you mean", and nothing is written. Examples: {"preset":"medium"}, {"upscaler":{"mode":"auto","quality":"balanced"}}.
+Edits the keys `render.graphicsPreset`, `render.upscaler`, `render.dynamicResolution`, `render.latency`, `render.frameGeneration`, `render.rayTracing`, `render.pathTracer`, `render.lowRes` and `render.screen` of factoria.json (docs/UPSCALING_PRESETS.md, "Graphics presets"; docs/UPSCALING.md, "Low-resolution rendering"; docs/LATENCY.md; docs/FRAME_GENERATION.md; docs/RAY_TRACING.md; docs/rendering/RENDERING_SCREENS.md): the settings the run starts with, the ones the editor's File > Graphics Settings... page edits. With no argument it only reads and writes nothing. The keys you give replace those of the file, the others stay. A value at its default removes its key (a `render` object left empty is removed) and the rest of the file stays as it is. Every value is checked by the code that loads the project, so a wrong one is named with its JSON pointer and a "did you mean", and nothing is written. Examples: {"preset":"medium"}, {"upscaler":{"mode":"auto","quality":"balanced"}}.
 
 `preset` is low, medium, high, ultra or custom; `upscaler` is {mode, quality, sharpness}, `dynamicResolution` is {enabled, targetMs, minScale, maxScale}, `latency` is {mode, boost} (mode: off, auto, reflex, antilag2 or xell), `frameGeneration` is {mode, minBaseFps} (mode: off, auto, dlss, fsr or xess; minBaseFps a whole number of 0 to 1000), `rayTracing` is {enabled, shadows, ao, reflections, translucency, gi, raysPerPixel, maxInstances} and `pathTracer` is {enabled, maxBounces, samplesPerFrame, maxSamples, fireflyClamp, lights, seed} (the keys of render.ray_tracing and render.path_tracer), `lowRes` is {enabled, width, height, scaling, filter, pixelAspect, hud} (the keys of window.lowRes) and `screen` is {mode, crt, lcd, composite, vhs, ...} (the keys of window.screen; a mode's own object takes any of its keys). It does not change a running game: graphics.preset, render.upscaler, render.dynamic_resolution, render.latency, render.frame_generation, render.ray_tracing, render.path_tracer, window.lowRes and window.screen do that, and the engine does not save the player's choice. Returns {file, preset, upscaler: {mode, quality, sharpness}, dynamicResolution: {enabled, targetMs, minScale, maxScale}, latency: {mode, boost}, frameGeneration: {mode, minBaseFps}, rayTracing: {...}, pathTracer: {...}, lowRes: {...}, screen: {...}, written}; `written` is false when the file's bytes did not change (a read, or the same values written the same way; a key given at its default that the file spelled out is removed, so that counts as a write). Errors: `invalid_argument` (unknown key or wrong value), `failed` (no factoria.json, a file that is not valid JSON, or one that cannot be written).
 
@@ -404,6 +404,22 @@ The player dials the computer (it never listens). It listens on 127.0.0.1 unless
 | `port` | integer | no | The TCP port. Left out or 0: the running server's; without one, the one the pairing file had when it is free, else any free port. |
 | `stop` | boolean | no | Stop the server and close its connections. Cannot be combined with the other arguments. Default false. |
 
+## `project.new_action` (modifies state)
+
+Since 0.84.0.
+
+Write a new menu action of the editor (tools/actions/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes an action that runs as it is: it moves the selected entities to whole units, offered in the menus of entities that have a Transform. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, text?, nextSteps[], dryRun?}. Example: {"name": "snap", "title": "Snap to grid"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What the menus say. Default: the name in words. |
+
 ## `project.new_ci_workflow` (modifies state)
 
 Since 0.2.0.
@@ -422,6 +438,39 @@ Writes .github/workflows/factoria.yml into the game's folder. On every push to m
 | `version` | string | no | The FactorIA release the workflow downloads: "latest" or a version such as 0.1.6. Default: the version of this factoria (a build from source: latest, with a warning). |
 | `overwrite` | boolean | no | Replace the file when it exists and differs. Without it that is an error. Default false. |
 | `dryRun` | boolean | no | Return the workflow and what would happen; write nothing. Default false. |
+
+## `project.new_control` (modifies state)
+
+Since 0.84.0.
+
+Write a new Inspector control of the project (tools/inspector/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a control that runs as it is: how many are selected, and the Inspector's own editor of each field of what `for` names. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, for, text?, nextSteps[], dryRun?}. Example: {"name": "surface", "for": "MeshRenderer"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `for` | string | no | What it draws: a component, "Component.field", a script ("scripts/enemy.js") or a property of one ("scripts/enemy.js#patrol"). Default "Transform". |
+
+## `project.new_editor` (modifies state)
+
+Since 0.84.0.
+
+Write a new file editor of the project (tools/editors/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes an editor that runs as it is, for the files ending in `ending`: a name and a count, with New in the Project panel. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, ending, text?, nextSteps[], dryRun?}. Example: {"name": "recipe", "ending": ".recipe.json"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What the panel's tab says. Default: the name in words. |
+| `ending` | string | no | The ending of its files, ".recipe.json". Default: ".<name>.json". |
 
 ## `project.new_plugin` (modifies state)
 
@@ -443,6 +492,56 @@ With `dryRun` true nothing is written: the result lists the `files` and the `key
 | `platforms` | array | no | The platforms it will be built for (default: this computer's). |
 | `optional` | boolean | no | Written as "optional" in factoria.json: true = the game runs without the plugin (a missing build is a validate warning, not an error). Pass false when the game cannot work without it. Default true. |
 | `dryRun` | boolean | no | true = write nothing: list the files and the factoria.json keys it would write. Default false. |
+
+## `project.new_scene` (modifies state)
+
+Since 0.84.0.
+
+Write a new drawing or brush of the scene view (tools/scene/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a scene file that runs as it is: a circle and the name around each selected entity of what `for` names, or with `brush` true a brush that spawns a sphere at each dab of a stroke. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, for?, text?, nextSteps[], dryRun?}. Example: {"name": "reach", "for": "Light"}. Details: docs_read {"name":"extending-editor"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What View > Project drawings and the brush's button say. Default: the name in words. |
+| `for` | string | no | What it is for: a component or a script ("scripts/enemy.js"). Default: Transform. Not with `brush`. |
+| `brush` | boolean | no | true = a brush instead of a drawing. Default false. |
+
+## `project.new_tool` (modifies state)
+
+Since 0.84.0.
+
+Write a new command of the project (tools/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a tool that runs as it is: the command project.<name>, which lists the scene's entities, with `capabilities: ["read"]` and an `input` schema. The editor gives it a panel with a form. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, command, text?, nextSteps[], dryRun?}. Example: {"name": "count_coins"}. Details: docs_read {"name":"extending"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The command's name after "project.": letters, digits and _ (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `summary` | string | no | One line that says what the command does. Default: the name in words. |
+
+## `project.new_window` (modifies state)
+
+Since 0.84.0.
+
+Write a new window of the editor (tools/windows/<name>.js) from a template.
+
+Capabilities: read, writeProject
+
+Writes a window that runs as it is: a button, a count and a list of the scene's entities, with `capabilities: ["read"]`. Never writes over a file. With `dryRun` true nothing is written and `text` holds what would be. Returns {file, panel, text?, nextSteps[], dryRun?}. Then drive it without the editor with window_test.open, window_test.read, window_test.press and window_test.type, or open it in the editor (Panels, under the project's group). Example: {"name": "level_check", "title": "Level check"}. Details: docs_read {"name":"project-windows"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The file's name without .js: letters, digits, _ - and . (at most 64). |
+| `dryRun` | boolean | no | true = write nothing, return the text. Default false. |
+| `title` | string | no | What the Panels menu and the panel's tab say. Default: the name in words. |
 
 ## `project.package_examples` (modifies state)
 
@@ -491,7 +590,7 @@ Serve the game's web build on this computer, or on the Wi-Fi to try it on a phon
 
 Capabilities: read, writeProject, network
 
-Exports the web build (the same as project.export {platform:"web"}, into build/serve-web/, so the real export folder is not touched; the web player must be installed: `factoria setup players --platforms web`) and serves it from a small HTTP server inside this process. It listens on 127.0.0.1 (this computer only) unless `lan` is true, on a random port, and the URL has a random token in its path: http://<address>:<port>/<token>/ (a request without the token is a 404). Returns {running, state, url (this computer), lanUrl and urls[] (lan), port, version, warnings[]}. While the server runs, a changed script, scene, asset or factoria.json exports the build again and every open page reloads itself (a banner on the page says when it is rebuilding or when the export failed); what the page logs (console.log/warn/error and uncaught errors) comes back to the log with category "phone" (read it with game.logs or in the editor console). With lan, open the URL on a phone on the same Wi-Fi; the editor's File > Play on Phone... window shows it as a QR code.
+Exports the web build (the same as project.export {platform:"web"}, into build/serve-web/, so the real export folder is not touched; the web player must be installed: `factoria setup players --platforms web`) and serves it from a small HTTP server inside this process. It listens on 127.0.0.1 (this computer only) unless `lan` is true, on a random port, and the URL has a random token in its path: http://<address>:<port>/<token>/ (a request without the token is a 404). Returns {running, state, url (this computer), lanUrl and urls[] (lan), port, version, warnings[]}. While the server runs, a changed script, scene, asset or factoria.json exports the build again and every open page reloads itself (a banner on the page says when it is rebuilding or when the export failed); what the page logs (console.log/warn/error and uncaught errors) comes back to the log with category "phone" (read it with game.logs or in the editor console). With lan, open the URL on a phone on the same Wi-Fi; the editor's File > Play on Phone... (in its Devices panel) shows it as a QR code.
 
 Opening the address answers a redirect to / and a session cookie (HttpOnly, SameSite=Lax) that carries the token from then on, so it is not in the browser's address bar; a request with neither the token nor the cookie is a 404, and without lan a Host that is not 127.0.0.1, localhost or [::1] on this port is a 403. With lan the traffic is plain HTTP: anyone on the same network can read the build and the token, so use it on a network you trust. The server stops with the process or with {"stop":true}; it lives in the process that runs it: the editor, `factoria mcp` and `factoria session` keep it, a one-shot `factoria call` ends it when the call returns. Calling it again with the same project and `lan` returns the current status; with another `lan` it restarts the server (new port and token). In the editor the call never waits: it answers {running:false, state:"starting"} while the server starts and exports on a helper thread; call it again (same arguments) until state is "ready" (a start that failed is reported as an error by that call). Elsewhere (CLI, MCP, session) it waits for the first export. Limits: 8 connections answered at a time (32 waiting), requests bounded to 32 KB. Details: docs_read {"name":"exporting"}, section Web, and MOBILE.md.
 
@@ -560,4 +659,107 @@ Capabilities: read
 Run after every batch of edits. Returns {ok, errors[], warnings[], notes[], scenesChecked, scriptsChecked, materialsChecked}; each issue has file, JSON pointer, message and a fix hint. Example: {}
 
 Checks every *.scene.json and *.prefab.json of the project, wherever it is kept (scenes/, prefabs/, levels/...; folders starting with '.', node_modules and a top-level build/ are skipped, like scene.format). Loads every scene, and every prefab on its own, into a temporary world, so it does not disturb a running game; anything the loader refuses is an error with the JSON pointer, e.g. an unknown field or a value outside a field's range ("Field 'sides': value 200 is outside the allowed range 3..64"; the offending field keeps its default, nothing is clamped). Scene and prefab files whose whitespace differs from what scene.save writes are valid: they give ONE entry in `notes` (informational, not a warning; optional fix: scene.format). The result has `ok`, `errors`, `warnings`, `notes`, `scenesChecked`, `scriptsChecked`, `materialsChecked`. It reports a .json that a script imports and that is not valid JSON once, as that file with line and column. Warns about a scene entity that repeats a prefab's components inline instead of being an instance of it (the copy does not follow later changes of the prefab; the hint gives the {id, prefab, differences} entry that replaces it), and about an instance that also saves two or more components with the prefab's own values. It looks at the entities of scenes (children included) and at the parts of prefab files; it lists the first 5 copies of a file and counts the rest in one more warning. Warns about Script.props keys that do not exist on the behaviour, and about behaviour methods that look like misspelled lifecycle hooks (update() or onupdate() instead of onUpdate()), and about a class field that shadows a Behaviour method (on, after, every, world). Reports, as file:line:column, a name imported from "factoria" that does not exist, a member the engine's objects lack (physics.raycats), a literal component name that is wrong, a module whose top level throws, and a colour array that mixes 0..1 and 0..255, or that has channels over 1 (none over 8) and none in 0..1, so it reads as almost black (for MeshRenderer.emissive the warning points to emissiveStrength), or that is written 0..255 throughout, with the 0..1 value to write (not for emissive and light colours) (docs/SCRIPTING.md, "What factoria validate checks in a script").
+
+## `window_test.close` (modifies state)
+
+Since 0.84.0.
+
+Close a window opened with window_test.open.
+
+Capabilities: read, state
+
+Returns {closed}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window. |
+
+## `window_test.open` (modifies state)
+
+Since 0.84.0.
+
+Open a window of the project (tools/windows/<id>.js) without the editor.
+
+Capabilities: read, state
+
+Loads the window's file, runs its `open` and `view`, and keeps it for window_test.read, press, type and set until window_test.close (opening it again starts it anew). Its commands run for real, with your rights, no wider than the window declares; a command named in `answers` is not run: the window gets that answer. A project that is not trusted runs a window that asks for more than {read, state} only for who has no more than that (a test). Returns {window, title?, fault?, errors?[], warnings?[], calls[], callsLeftOut?}: what the window called while it opened (the last 1000; `callsLeftOut` counts those before them). Example: {"window": "level_check", "answers": {"project.validate": {"result": {"errors": []}}}}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `width` | integer | no | Of the panel, in points. Default 800. |
+| `height` | integer | no | Of the panel, in points. Default 600. |
+| `answers` | object | no | Stand-in answers by command name: those commands do not run. |
+
+## `window_test.press` (modifies state)
+
+Since 0.84.0.
+
+Press a widget of a window opened with window_test.open.
+
+Capabilities: read, state
+
+By `id`, or by `role` and `name` (window_test.read gives them). A widget that is off, hidden or covered is an error that says why, as for a person. Returns {window, fault?, errors?, warnings?, calls[]}: what the window called because of it. Example: {"window": "level_check", "role": "button", "name": "Check"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `id` | string | no | The widget, by the id window_test.read gives ("root/form/apply"). |
+| `role` | string | no | Or by role ("button", "textField"...), with `name`. |
+| `name` | string | no | Its accessible name: the words it shows. |
+| `button` | string ["primary","secondary","middle"] | no | secondary: the context menu. Default "primary". |
+| `times` | integer | no | 2: a double click. Default 1. |
+
+## `window_test.read` (modifies state)
+
+Since 0.84.0.
+
+The tree of a window opened with window_test.open: what a person sees, by role and name.
+
+Capabilities: read, state
+
+Returns {window, title?, fault?, errors?[{widget, message, hint, at}], warnings?[], nodes[], more?}. A node is {id, role, name, value?, enabled, reason?, shown, actions?}; `role` and `name` narrow the list. `at` of an error is the line of the window's file, as near as it can be told. Example: {"window": "level_check", "role": "button"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `role` | string | no | Only the nodes of this role ("button", "textField", "listItem"...). |
+| `name` | string | no | Only the nodes with this name. |
+
+## `window_test.set` (modifies state)
+
+Since 0.84.0.
+
+Give a value to a widget of a window opened with window_test.open.
+
+Capabilities: read, state
+
+For what is not pressed or typed: a slider or a number (a number), a checkbox or a switch (true/false), a choice (its id). By `id`, or by `role` and `name`; the widget's "actions" say "set". Returns {window, fault?, errors?, warnings?, calls[]}. Example: {"window": "batch", "role": "slider", "name": "Quality", "value": 0.5}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `id` | string | no | The widget, by the id window_test.read gives ("root/form/apply"). |
+| `role` | string | no | Or by role ("button", "textField"...), with `name`. |
+| `name` | string | no | Its accessible name: the words it shows. |
+| `value` | any | yes | The value, as the widget reports it in an event. |
+
+## `window_test.type` (modifies state)
+
+Since 0.84.0.
+
+Type a text into a field of a window opened with window_test.open.
+
+Capabilities: read, state
+
+The field's text is replaced with `text`, as typed by a person; with `submit` Enter is pressed after it. By `id`, or by `role` and `name`. Returns {window, fault?, errors?, warnings?, calls[]}. Example: {"window": "table", "role": "textField", "name": "Search", "text": "sword"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `window` | string | yes | The window: the name of tools/windows/<window>.js. |
+| `id` | string | no | The widget, by the id window_test.read gives ("root/form/apply"). |
+| `role` | string | no | Or by role ("button", "textField"...), with `name`. |
+| `name` | string | no | Its accessible name: the words it shows. |
+| `text` | string | yes | What the field holds afterwards. |
+| `submit` | boolean | no | Press Enter after it. Default false. |
 
