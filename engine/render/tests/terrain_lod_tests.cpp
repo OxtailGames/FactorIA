@@ -358,8 +358,8 @@ TEST_CASE("terrain relief: finer nodes near the camera, with no cracks between t
         r.layers.layer[0].tileSize = knob.tile;
         Setup s(257, 256.0f, knob.quality, 60.0f);  // 1 m cells
         std::size_t compared = 0;
-        const Vec3 near[] = {{0.3f, 0, 0.7f}, {-30.5f, 0, 41.25f}, {100.0f, 0, -100.0f}, {-127, 0, 5}};
-        for (Vec3 cam : near) {
+        const Vec3 places[] = {{0.3f, 0, 0.7f}, {-30.5f, 0, 41.25f}, {100.0f, 0, -100.0f}, {-127, 0, 5}};
+        for (Vec3 cam : places) {
             const int c = int(cam.x + 128.0f), row = int(cam.z + 128.0f);
             cam.y = s.g.y_of(float(s.h->at(c, row))) + 1.7f;
             const TerrainReliefView view = terrain_relief_view(s.g, s.ranges, r.layers, knob.distance, 4'000'000, cam);

@@ -1543,9 +1543,9 @@ int TerrainRenderer::gather(const View& v, std::deque<TerrainDraw>& draws, std::
                 std::memcpy(u, d.relief[3 + k], sizeof u);
                 d.contents = mix(mix(d.contents, u[0]), u[1]);
             }
-            std::uint32_t far;
-            std::memcpy(&far, &d.relief[0][1], sizeof far);
-            d.contents = mix(d.contents, far);
+            std::uint32_t reach;
+            std::memcpy(&reach, &d.relief[0][1], sizeof reach);
+            d.contents = mix(d.contents, reach);
         }
         if (j.relief.on && en->reliefCpu) {
             TerrainReliefGround& g = reliefGrounds_.emplace_back();
