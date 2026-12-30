@@ -374,9 +374,9 @@ bool ProjectWindows::inspector_rows(ControlSurface& surface, InspectorBlock& blo
                 names.push_back(stem_of(f->id));
                 list += (list.empty() ? "" : ", ") + stem_of(f->id) + ".js";
             }
-            declare_choice("inspector", key, names,
-                           {"editor.project_controls.say.twoControlsForTheFirst"_k,
-                            Json{{"target", key}, {"names", list}}});
+            declare_choice(
+                "inspector", key, names,
+                {"editor.project_controls.say.twoControlsForTheFirst"_k, Json{{"target", key}, {"names", list}}});
         }
         return control_declare(surface, block, control_for(type, key, isScript, files), field);
     };

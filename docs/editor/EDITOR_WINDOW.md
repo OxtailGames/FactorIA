@@ -69,10 +69,11 @@ and the fields of the frame; the panels that are not redrawn yet stay dark.
 
 ## Language
 
-The editor is in English. Its texts are in tables ready to be translated (docs/design/TOOLUI.md, "Texts"), and a
-language is offered, on the Interface page and to a system set to it, once its translation is whole. Spanish has begun:
-`"language": "es"` in `editor_interface.json`, written by hand, shows what there is of it, with the rest in English. An
-agent reads and writes that key only as the rules for your own settings allow.
+The editor is in English. Its texts are in tables ready to be translated (docs/design/TOOLUI.md, "The
+editor's texts"; repository only, not in the binary), and a language is offered, on the Interface page and to a system
+set to it, once its translation is whole. Spanish has begun: `"language": "es"` in `editor_interface.json`, written by
+hand, shows what there is of it, with the rest in English. An agent reads and writes that key only as the rules for
+your own settings allow.
 
 What the project wrote (names, its windows' texts), what the engine says (errors, logs) and code names are shown as they
 are. What goes to disk or to a command result is in English in every language, `editor.ui.*` node ids are the same, and

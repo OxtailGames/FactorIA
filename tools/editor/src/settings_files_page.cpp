@@ -98,9 +98,9 @@ void Editor::settings_editor_files_page(SettingsForm& form) {
         ui.keyed(nth == 1 ? node : node + "-" + std::to_string(nth));
         std::vector<std::string> names;
         for (const std::string& name : c.names) names.push_back(name + ".js");
-        const Json said{{"key", c.key}, {"names", joined(names)}, {"used", c.used}};
-        form.note("says", c.chosen ? toolui::Text("editor.settings.editorfiles.twoFilesChosen"_k, said)
-                                   : toolui::Text("editor.settings.editorfiles.twoFiles"_k, said));
+        const Json args{{"key", c.key}, {"names", joined(names)}, {"used", c.used}};
+        form.note("says", c.chosen ? toolui::Text("editor.settings.editorfiles.twoFilesChosen"_k, args)
+                                   : toolui::Text("editor.settings.editorfiles.twoFiles"_k, args));
         ui.row("choose", button_row());
         for (const std::string& name : c.names) {
             if (name == c.used) continue;
