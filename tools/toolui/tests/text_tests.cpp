@@ -45,6 +45,14 @@ TEST_CASE("toolui texts: keys, arguments, plurals and a language switch") {
     CHECK(strings.language() == "es");
 }
 
+TEST_CASE("toolui texts: a copy of a key shares its name, whatever its length") {
+    // A widget copies its texts at each build: a key longer than a short string would ask the heap each time.
+    const Text text = "editor.a.key.longer.than.any.short.string"_k;
+    const Text copy = text;
+    CHECK(copy.value() == "editor.a.key.longer.than.any.short.string");
+    CHECK(copy.value().data() == text.value().data());
+}
+
 TEST_CASE("toolui texts: a text given as an argument is said in the language of the sentence") {
     Strings strings;
     REQUIRE(strings.add("en", Json{{"test", {{"frame", "Not saved: {why}"}, {"why", "{name} is open"}}}}, "en"));

@@ -12,6 +12,7 @@
 #include "editor_internal.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
+#include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/toolui/widgets/text.h"
 #include "settings_ai_parts.h"
@@ -69,7 +70,7 @@ std::string with_tilde(const std::string& path) {
     if (home.empty()) return path;
     const stdfs::path rel = utf8_path(path).lexically_relative(utf8_path(home));
     if (rel.empty() || *rel.begin() == ".." || rel.is_absolute()) return path;
-    return rel == "." ? "~" : "~/" + utf8_string(rel);
+    return rel == "." ? "~" : "~/" + fs::path_to_utf8(rel);  // forward slashes on every system: the file travels
 }
 
 // The commands a hooks object would run, one per line.
@@ -449,7 +450,7 @@ void Editor::settings_extensions_page(SettingsForm& form, bool footer) {
             if (s.is_engine())
                 e.path = s.dir;
             else if (project)
-                e.path = utf8_string(utf8_path(s.dir).lexically_relative(utf8_path(projectDir_)));
+                e.path = fs::path_to_utf8(utf8_path(s.dir).lexically_relative(utf8_path(projectDir_)));
             else
                 e.path = with_tilde(s.dir);
             list.push_back(std::move(e));
@@ -808,7 +809,7 @@ void Editor::add_ai_extension() {
                     "'" + raw + "' is outside the project. Keep it in your ai.json, or move it into the project.";
                 return;
             }
-            path = utf8_string(rel);
+            path = fs::path_to_utf8(rel);
         } else {
             path = with_tilde(expanded.is_absolute() ? utf8_string(expanded) : raw);
         }

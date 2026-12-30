@@ -14,7 +14,7 @@ TEST_CASE("icons: every icon has a name of its own and ink of its own, inside it
     REQUIRE(names.size() == kIconCount);
     CHECK(kIconCount >= 40);
     CHECK(std::set<std::string>(names.begin(), names.end()).size() == kIconCount);
-    std::set<std::vector<std::uint8_t>> pictures;
+    std::set<std::string> pictures;  // text: GCC 13 warns of comparing vectors of bytes in a set
     for (std::size_t i = 0; i < kIconCount; ++i) {
         const Icon icon = Icon(i);
         CAPTURE(names[i]);
@@ -37,7 +37,7 @@ TEST_CASE("icons: every icon has a name of its own and ink of its own, inside it
             CHECK(ink >= size);
             CHECK(area < size * size * 255 / 2);  // an outline, not a blot
             CHECK_FALSE(edge);
-            pictures.insert(coverage);
+            pictures.insert(std::string(coverage.begin(), coverage.end()));
         }
     }
     CHECK(pictures.size() == kIconCount * 2);

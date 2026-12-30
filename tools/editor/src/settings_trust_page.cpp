@@ -1,6 +1,8 @@
 #include "settings_trust_page.h"
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 
 #include "fa/toolui/widgets/layout.h"
 
@@ -166,24 +168,26 @@ void declare_trust_body(Ui& ui, const TrustView& view, std::vector<std::pair<std
 
 std::vector<TrustButton> trust_buttons(const TrustView& view) {
     const ProjectTrustStatus& t = view.trust;
-    std::vector<TrustButton> out;
     const TrustButton later{"later", "trust:later", "editor.settings.trust.notNow"_k, TrustAct::Later};
+    // Three at most, put together here: GCC 13 warns of a vector that grows by push_back in these branches.
+    std::array<TrustButton, 3> list{later, later, later};
+    std::size_t count = 0;
+    const auto add = [&list, &count](const TrustButton& button) { list[count++] = button; };
     if (record_only(t)) {
         // The folder when factoria.json has an id (what a project of the person's own keeps), else this version of it.
         const bool cannot = !view.hasId && t.incomplete;  // grant_project_trust refuses a version of that
-        out.push_back({"record", "trust:record", "editor.settings.trust.trustProject"_k, TrustAct::Record, !cannot});
-        if (view.asked) out.push_back(later);
+        add({"record", "trust:record", "editor.settings.trust.trustProject"_k, TrustAct::Record, !cannot});
+        if (view.asked) add(later);
     } else if (!t.trusted && (t.needsDecision || !t.items.empty())) {
         if (!t.incomplete)  // what cannot all be hashed can be trusted by folder only
-            out.push_back({"version", "trust:version", "editor.settings.trust.trustVersion"_k, TrustAct::Version});
-        out.push_back({"folder", "trust:folder", "editor.settings.trust.trustFolder"_k, TrustAct::Folder});
-        if (view.asked) out.push_back(later);
+            add({"version", "trust:version", "editor.settings.trust.trustVersion"_k, TrustAct::Version});
+        add({"folder", "trust:folder", "editor.settings.trust.trustFolder"_k, TrustAct::Folder});
+        if (view.asked) add(later);
     } else {
-        if (t.recorded)
-            out.push_back({"forget", "trust:forget", "editor.settings.trust.forget"_k, TrustAct::Forget, true, true});
-        if (view.asked) out.push_back(later);
+        if (t.recorded) add({"forget", "trust:forget", "editor.settings.trust.forget"_k, TrustAct::Forget, true, true});
+        if (view.asked) add(later);
     }
-    return out;
+    return std::vector<TrustButton>(list.begin(), list.begin() + std::ptrdiff_t(count));
 }
 
 }  // namespace fa::editor

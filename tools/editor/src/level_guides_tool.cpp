@@ -6,6 +6,7 @@
 // player will touch: a ceiling made by a subtract brush is a ceiling here too.
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 
 #include "brush_view.h"
@@ -51,9 +52,9 @@ LevelCharacterBody character_body(const World& w, Entity e,
 }
 
 Color severity_colour(const std::string& severity, int alpha) {
-    if (severity == "error") return Color::rgba8(255, 95, 85, alpha);
-    if (severity == "warning") return Color::rgba8(255, 190, 70, alpha);
-    return Color::rgba8(120, 190, 255, alpha);
+    if (severity == "error") return Color::rgba8(255, 95, 85, std::uint8_t(alpha));
+    if (severity == "warning") return Color::rgba8(255, 190, 70, std::uint8_t(alpha));
+    return Color::rgba8(120, 190, 255, std::uint8_t(alpha));
 }
 
 }  // namespace

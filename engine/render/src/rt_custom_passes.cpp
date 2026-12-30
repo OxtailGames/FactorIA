@@ -1,5 +1,6 @@
 #include "rt_custom_passes.h"
 
+#include <cmath>
 #include <algorithm>
 #include <tuple>
 #include <unordered_map>
@@ -112,7 +113,7 @@ void RtCustomMaterials::plan(std::vector<RtCustomUse>& uses, std::vector<float>&
     for (std::size_t i = 0; i < order.size(); ++i) {
         order[i] = i;
         const Group& g = groups[i];
-        const float dist = g.dist == g.dist ? g.dist : 0.0f;
+        const float dist = std::isnan(g.dist) ? 0.0f : g.dist;
         rank[i] = rt_custom_rank(dist, had_.count({g.material, g.textures}) > 0);
     }
     std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {

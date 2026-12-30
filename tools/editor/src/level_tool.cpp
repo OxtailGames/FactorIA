@@ -17,6 +17,7 @@
 // built from the whole document and cannot leave a group out cheaply.
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <unordered_map>
 #include <unordered_set>
@@ -826,7 +827,7 @@ void Editor::level_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 si
         constexpr int kHalf = 6;
         for (int i = -kHalf; i <= kHalf + 1; ++i) {
             const float fade = 1.0f - std::fabs(float(i) - 0.5f) / float(kHalf + 1);
-            const Color col = Color::rgba8(150, 200, 255, int(110.0f * std::clamp(fade, 0.0f, 1.0f)));
+            const Color col = Color::rgba8(150, 200, 255, std::uint8_t(110.0f * std::clamp(fade, 0.0f, 1.0f)));
             line(level_plane_point(plane, s0 + float(i) * step, t0 - float(kHalf) * step),
                  level_plane_point(plane, s0 + float(i) * step, t0 + float(kHalf + 1) * step), col, 1.0f);
             line(level_plane_point(plane, s0 - float(kHalf) * step, t0 + float(i) * step),

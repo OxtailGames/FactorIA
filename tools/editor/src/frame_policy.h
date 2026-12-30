@@ -67,6 +67,7 @@ public:
     // True: this frame draws the world. `moving`: whatever the key says (a preview, a held button, the game).
     // `always`: a frame that runs draws, but that alone is not a change: a paused game, whose picture still settles.
     bool wants(const SceneKey& key, bool moving, bool always = false) {
+        asked_ = key;
         changed_ = moving || left_ > 0 || !(key == last_);
         if (!changed_ && still_ == 0 && !loading_) return always;
         if (left_ > 0)
@@ -82,17 +83,23 @@ public:
         last_ = key;
         if (changed_ || loading || loading_) still_ = still;
         loading_ = loading;
+        // A file reloaded, or a scene loaded, at the end of that frame: after its draw, so the picture lacks it.
+        lacking_ = key.files != asked_.files || key.generation != asked_.generation;
+        if (lacking_) touch();
     }
-    // Frames the renderer still owes a world that no longer changes: the editor asks for them while there are any.
-    bool settling() const { return still_ > 0 || loading_; }
+    // The renderer still owes frames to a world that no longer changes, or the last picture lacks what its own frame
+    // brought: the editor asks for frames meanwhile.
+    bool settling() const { return still_ > 0 || loading_ || lacking_; }
 
 private:
     static constexpr int kTouchedFrames = 3;
     SceneKey last_;
+    SceneKey asked_;  // wants() was given: the key before the frame
     int left_ = kTouchedFrames;
     int still_ = 0;
     bool loading_ = false;
     bool changed_ = true;
+    bool lacking_ = false;
 };
 // Whether a frame that ran for this cause draws the world: a wake from another thread or a panel's timer may bring or
 // pose something, a caret or a message going away does not.

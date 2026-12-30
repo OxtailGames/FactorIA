@@ -108,13 +108,13 @@ constexpr PanelAbout kAbout[kShellPanels] = {
 }  // namespace
 
 const std::array<ShellPanel, kShellPanels>& shell_panels() {
-    constexpr DockPlace kLeft = DockPlace::Left, kRight = DockPlace::Right, kLower = DockPlace::RightLower,
+    constexpr DockPlace kLeft = DockPlace::Left, kAtRight = DockPlace::Right, kLower = DockPlace::RightLower,
                         kBottom = DockPlace::Bottom, kBeside = DockPlace::BesideCentre,
                         kCentre =
                             DockPlace::Centre;  // the editors of one asset: a tab over the scene, with all its room
     static const std::array<ShellPanel, kShellPanels> panels{{
         {"viewport", "###Viewport", "Scene", "editor.panel.viewport"_k, Icon::Image, DockPlace::Centre, 800, 600},
-        {"hierarchy", "Hierarchy", "Hierarchy", "editor.panel.hierarchy"_k, Icon::Entity, kRight, 300, 360},
+        {"hierarchy", "Hierarchy", "Hierarchy", "editor.panel.hierarchy"_k, Icon::Entity, kAtRight, 300, 360},
         {"inspector", "Inspector", "Inspector", "editor.panel.inspector"_k, Icon::Settings, kLower, 340, 520},
         {"console", "Console", "Console", "editor.panel.console"_k, Icon::Console, kBottom, 720, 240},
         {"project", "Project", "Project", "editor.panel.project"_k, Icon::Folder, kBottom, 720, 240},

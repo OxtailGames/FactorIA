@@ -427,4 +427,27 @@ TEST_CASE("process runner: .cmd in a path with spaces, multi-line stdin, unsafe 
     }
 }
 
+TEST_CASE("process: a server left running keeps none of this process's handles") {
+    // Stands for the output of this process: whoever reads it waits until every copy of the write end is closed.
+    SECURITY_ATTRIBUTES inherited{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+    HANDLE readEnd = nullptr, writeEnd = nullptr;
+    REQUIRE(CreatePipe(&readEnd, &writeEnd, &inherited, 0) != FALSE);
+
+    ProcessOptions po;
+    po.argv = {"cmd.exe", "/d", "/c", "start", "/b", "ping", "-n", "6", "127.0.0.1"};
+    po.keepDescendants = true;
+    po.timeoutSeconds = 60;
+    const auto r = run_process(po);
+    REQUIRE(r.ok());
+    CHECK(r->exitCode == 0);
+
+    CloseHandle(writeEnd);
+    DWORD waiting = 0;
+    const BOOL stillOpen = PeekNamedPipe(readEnd, nullptr, 0, nullptr, &waiting, nullptr);
+    const DWORD why = GetLastError();
+    CHECK(stillOpen == FALSE);
+    CHECK(why == ERROR_BROKEN_PIPE);
+    CloseHandle(readEnd);
+}
+
 #endif  // _WIN32

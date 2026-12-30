@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -13,6 +14,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include "editor_internal.h"
 #include "editor_rig.h"
@@ -129,7 +131,7 @@ TEST_CASE("editor closing test: no source, build file, notice or binary has Dear
         std::reverse(backwards.begin(), backwards.end());
         return binary.find(backwards) != std::string::npos;
     };
-    CHECK(has("nward eb tonnac IU"));   // a text of the editor's own is found this way
+    CHECK(has("{' tcejorp denepo"));    // a text of the editor's own is found this way
     CHECK_FALSE(has("txt.gol_iugmi"));  // the library's log file
     CHECK_FALSE(has("iuGmI5N"));        // its symbols, as GCC and Clang name them
     CHECK_FALSE(has("@@iuGmI@"));       // and as MSVC does
@@ -156,8 +158,10 @@ TEST_CASE("editor closing test: every panel opens, costs no frame once still, an
         CHECK(drawn);
         // Whatever it loads when it opens may take a while; then it is still.
         std::string busy = rig.busy();
-        for (int tries = 0; tries < 600 && !busy.empty(); ++tries) {
+        for (int tries = 0; tries < 5000 && !busy.empty(); ++tries) {
             rig.frame();
+            // The frames' clock runs ahead of the disk's: a file being written gets real time to end.
+            if (tries > 200) std::this_thread::sleep_for(std::chrono::milliseconds(1));
             busy = rig.busy();
         }
         CHECK(busy == "");

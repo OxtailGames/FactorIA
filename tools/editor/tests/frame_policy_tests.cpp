@@ -332,6 +332,21 @@ TEST_CASE("frame policy: the scene's picture is kept until something can have ch
     CHECK(picture.wants(moved, false));
     picture.drawn(moved);
 
+    SceneKey reloaded = moved;  // a file that changed on disk is loaded at the end of a frame, after its draw
+    SceneKey cut = moved;
+    reloaded.files = 9;
+    cut.camera[0] = 3.0;
+    CHECK(picture.wants(cut, false));
+    reloaded.camera[0] = 3.0;
+    picture.drawn(reloaded);
+    CHECK(picture.settling());  // nothing else would ask for the frame that shows it
+    CHECK(picture.wants(reloaded, false));
+    picture.drawn(reloaded);
+    CHECK_FALSE(picture.settling());
+    moved = reloaded;
+    for (int i = 0; i < 2; ++i) CHECK(picture.wants(moved, false));
+    CHECK_FALSE(picture.wants(moved, false));
+
     picture.touch();  // a click: the panels act after the scene of its frame was drawn
     for (int i = 0; i < 3; ++i) CHECK(picture.wants(moved, false));
     CHECK_FALSE(picture.wants(moved, false));

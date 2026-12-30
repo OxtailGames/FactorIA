@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 
 #include "editor_internal.h"
 #include "fa/scene/lightmap_bake.h"
@@ -84,7 +85,7 @@ Color probe_color(const ShL2& sh) {
     auto ch = [](float v) {  // a soft shoulder, then a gamma 2.2 for the screen
         v = std::max(v, 0.0f);
         v = v / (1.0f + v);
-        return int(std::clamp(std::pow(v * 2.0f, 1.0f / 2.2f), 0.0f, 1.0f) * 255.0f + 0.5f);
+        return std::uint8_t(std::clamp(std::pow(v * 2.0f, 1.0f / 2.2f), 0.0f, 1.0f) * 255.0f + 0.5f);
     };
     return Color::rgba8(ch(l.x), ch(l.y), ch(l.z), 255);
 }

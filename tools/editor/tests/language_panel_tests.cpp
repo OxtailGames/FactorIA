@@ -3,11 +3,13 @@
 #include <array>
 #include <doctest.h>
 
+#include <chrono>
 #include <map>
 #include <regex>
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include "editor_internal.h"
 #include "editor_rig.h"
@@ -30,7 +32,10 @@ void speak(EditorRig& rig, const char* language) {
 void open(EditorRig& rig, const std::string& panel) {
     rig.ed->open_panel(panel);
     rig.frames(8);
-    for (int tries = 0; tries < 600 && !rig.busy().empty(); ++tries) rig.frame();
+    for (int tries = 0; tries < 5000 && !rig.busy().empty(); ++tries) {
+        rig.frame();
+        if (tries > 200) std::this_thread::sleep_for(std::chrono::milliseconds(1));  // a file being written
+    }
 }
 
 }  // namespace
@@ -44,14 +49,22 @@ void find_unmarked(EditorRig& rig, const std::string& where, std::set<std::strin
     // The project's own names, the engine's component names, platform and key names are shown as they are.
     static const std::set<std::string> kData = {"Android", "Box", "Delete", "Linux", "Transform", "Web", "Windows"};
     // What the engine or the tools say in English, shown as they say it: the setup doctor, the documentation of the
-    // fields of a command, what a toolchain or a build lacks, the frame generation report, an example of a value.
-    static const std::array<std::string_view, 7> kEngine = {"/page:setup/row:setup.",
-                                                            "/page:graphics/row:graphics.rt",
-                                                            "/page:graphics/row:graphics.pt",
-                                                            "/page:graphics/frameGenLine",
-                                                            "/toolWarning:",
-                                                            "/page:feedback/unavailable",
-                                                            "/row:linux.categories/"};
+    // fields of a command, what a toolchain or a build lacks, the frame generation report, an example of a value, the
+    // providers of the AI with what each of their modes allows, and the groups of its roles.
+    static const std::array<std::string_view, 14> kEngine = {"/page:setup/row:setup.",
+                                                             "/page:graphics/row:graphics.rt",
+                                                             "/page:graphics/row:graphics.pt",
+                                                             "/page:graphics/frameGenLine",
+                                                             "/toolWarning:",
+                                                             "/setupWhy:",
+                                                             "/row:android.found/",
+                                                             "/page:feedback/unavailable",
+                                                             "/row:linux.categories/",
+                                                             "/page:agents/claude-code/mode",
+                                                             "/page:agents/claude-code/provider",
+                                                             "/page:agents/codex/mode",
+                                                             "/page:agents/codex/provider",
+                                                             "/page:roles/group"};
     for (const toolui::Node& node : rig.ui().nodes()) {
         if (!node.shown || node.rect.w <= 0 || node.rect.h <= 0) continue;
         // The engine's documentation and its log are data: both are written in English.

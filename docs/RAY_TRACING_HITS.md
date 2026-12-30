@@ -75,7 +75,7 @@ finds an emissive surface by hitting it.
 
 - **Baked lightmaps and baked light probes are not read.** Where a scene is lit by them and has no `RealtimeGI` probes, a surface seen
   in a mirror has the ambient or the sky for indirect light and looks different (usually darker) than on screen.
-- **A custom material's `surface()` runs only for reflections and per-pixel GI** (up to `maxCustomMaterials` of them); its `vertex()` and
+- **A custom material's `surface()` runs only for reflections and per-pixel GI** (up to `maxCustomMaterials` of them; on Direct3D 12 for none, they show their constants); its `vertex()` and
   `light()` never do. Decals, particles, terrain and impostor cards are not traced ("Which objects are traced"
   in [RAY_TRACING.md](RAY_TRACING.md)).
 - **Emissive surfaces** light other surfaces only in the path tracer and through global illumination: a reflection's hit does not sample

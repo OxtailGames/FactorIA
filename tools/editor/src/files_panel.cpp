@@ -385,7 +385,8 @@ bool Editor::poll_files_meaning() {
 
 bool Editor::files_busy() const {
     const ProjectBrowser& pb = projBrowser_;
-    return pb.scanJob.running() || pb.meaningJob.running() || files_move_running() || (files_ && files_->thumbs.busy());
+    // A read that has ended is still to be picked up by the next frame: the list is not up to date before.
+    return pb.scanJob.valid() || pb.meaningJob.running() || files_move_running() || (files_ && files_->thumbs.busy());
 }
 
 void Editor::declare_files_panel() {
@@ -1283,8 +1284,9 @@ void Editor::regenerate_assets(const Json& args) {
 // "N assets are out of date  [Regenerate] [Not now]", over the bottom of the window.
 void Editor::declare_recipe_notice() {
     ProjectBrowser& pb = projBrowser_;
-    if (!engine_ || !shell_ || !files_ || pb.project != projectDir_ || pb.staleList.empty()) return;
+    if (!engine_ || !shell_ || !files_) return;
     std::erase_if(files_->dialogNodes, [](const auto& node) { return node.first.starts_with("recipe:"); });
+    if (pb.project != projectDir_ || pb.staleList.empty()) return;
     if (pb.staleJoinedAt != pb.revision) {
         pb.staleJoinedAt = pb.revision;
         pb.staleJoined.clear();

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <format>
 #include <functional>
@@ -37,9 +38,9 @@ std::string cell_widget(const char* what, const CellRow& r) {
 }
 
 Color state_color(const CellRow& r, int alpha) {
-    if (r.dirty) return Color::rgba8(255, 160, 40, alpha);
-    if (r.loaded) return Color::rgba8(80, 220, 120, alpha);
-    return Color::rgba8(150, 150, 150, alpha);
+    if (r.dirty) return Color::rgba8(255, 160, 40, std::uint8_t(alpha));
+    if (r.loaded) return Color::rgba8(80, 220, 120, std::uint8_t(alpha));
+    return Color::rgba8(150, 150, 150, std::uint8_t(alpha));
 }
 
 }  // namespace
@@ -485,9 +486,9 @@ void Editor::update_cells_section() {
     mix(static_cast<std::size_t>(play_));
     mix(static_cast<std::size_t>((cells_.has_index() ? 1 : 0) | (cells_.index_changed() ? 2 : 0) |
                                  (cells_.any_dirty() ? 4 : 0) | (u.ask ? 8 : 0)));
-    mix(std::hash<std::string>{}(cells_.error().value()));
+    mix(std::hash<std::string_view>{}(cells_.error().value()));
     mix(std::hash<Json>{}(cells_.error().extra()));
-    mix(std::hash<std::string>{}(u.status.value()));
+    mix(std::hash<std::string_view>{}(u.status.value()));
     mix(std::hash<Json>{}(u.status.extra()));
     mix(static_cast<std::size_t>(files_revision()));
     if (!u.listId.empty())

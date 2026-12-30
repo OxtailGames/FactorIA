@@ -42,6 +42,10 @@ case: aircraft: what is wrong in a scene says how to fix it
 file: billboard_component_tests.cpp
 # test_bone_attachment.cpp: BoneAttachment is a skeleton component (Feature::Mesh3D) and every scene of the file hangs from a glTF rig
 file: test_bone_attachment.cpp
+# test_curve.cpp: the case whose bright colour is a MeshRenderer's (Feature::Mesh3D); the ones of the gradients run
+case: components: a colour brighter than white survives a save
+# test_postprocess.cpp: the case that also reads a Light's fields (Feature::Lighting3D)
+case: PostProcess: the gain and the gamma are multipliers, read as they are written
 # test_skin_influences.cpp: reads the skins of glTF files (Feature::Mesh3D)
 file: test_skin_influences.cpp
 # components_world_m75_tests.cpp: 8 of 11 cases (the scenes of the last one have a Foliage, which the profile does not load)

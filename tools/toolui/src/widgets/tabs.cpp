@@ -242,6 +242,9 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
     // The menu is asked before anything is declared: what is chosen in it is the chosen tab of this build.
     const bool overflows = fit < count;
     const bool searched = count - fit > kMostInMenu;
+    // A row with less room than one tab's least: the tab takes what there is, never past the edge.
+    const float beside = overflows && !searched ? theme.size(Size::Name) * 0.7f + theme.space(Space::X4) : 0.0f;
+    const float leastHere = total > 0.0f && fit == 1 ? std::clamp(total - beside, 1.0f, least) : least;
     const Response moreButton = ui.response(id + "/more");
     bool wantsItems = state.moreOpen || moreButton.clicked() || !moreButton.input.empty();
 
@@ -306,7 +309,7 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
         tab.layout.justify = Justify::Center;
         tab.layout.gap = Space::X6;
         tab.layout.paddingX = Space::X8;
-        tab.layout.minWidth = least;
+        tab.layout.minWidth = leastHere;
         tab.layout.maxWidth = most;
         ui.open_rooted(scope, ids.node, tab);
         const ColorRole ink = chosen ? ColorRole::Text : ColorRole::TextDim;

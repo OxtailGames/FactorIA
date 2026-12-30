@@ -4,6 +4,7 @@
 // file and visible to an AI; a brush stroke or a handle drag shares one undo step.
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <format>
 
 #include "editor_internal.h"
@@ -85,7 +86,8 @@ Color heat(float weight, int alpha) {
     // blue (none) -> green -> red (full)
     const float r = t < 0.5f ? 0.0f : (t - 0.5f) * 2.0f, g = t < 0.5f ? t * 2.0f : 1.0f - (t - 0.5f) * 2.0f,
                 b = t < 0.5f ? 1.0f - t * 2.0f : 0.0f;
-    return Color::rgba8(int(40 + 215 * r), int(60 + 195 * g), int(60 + 195 * b), alpha);
+    return Color::rgba8(std::uint8_t(40 + 215 * r), std::uint8_t(60 + 195 * g), std::uint8_t(60 + 195 * b),
+                        std::uint8_t(alpha));
 }
 
 std::vector<Entity> all_bones(const World& w) {

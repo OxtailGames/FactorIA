@@ -467,7 +467,7 @@ TEST_CASE("the Reports panel: a short dock and a narrow one keep the report's bu
     one.score = 7.5;
     REQUIRE(fa::ai::save_review(window.host.project, one));
     window.panel.open("reviews");
-    for (const auto [width, height] :
+    for (const auto& [width, height] :
          {std::pair{480.0f, 200.0f}, std::pair{300.0f, 200.0f}, std::pair{300.0f, 600.0f}}) {
         CAPTURE(width);
         CAPTURE(height);
