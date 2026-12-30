@@ -16,9 +16,9 @@ void setup();
 void shutdown();
 // What a frame draws, put together by the one who owns its lists.
 using Compose = std::function<const render::UiFrame&()>;
-void flush(
-    const Compose& compose = {});  // outside any pass: uploads the vertices and indices (nothing without compose)
-render::UiPainter* painter();      // null before setup() and after shutdown()
+// Outside any pass: uploads the vertices and indices (nothing without compose).
+void flush(const Compose& compose = {});
+render::UiPainter* painter();  // null before setup() and after shutdown()
 // Inside the window pass on `swapchain`: draws the frame flush() prepared.
 void draw(const fa::GfxSwapchain& swapchain);
 // Creates an RGBA8 texture; returns {image id, view id} packed in the out params. False when there is no UI or the
