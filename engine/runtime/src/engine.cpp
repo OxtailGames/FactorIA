@@ -1238,6 +1238,7 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         scripts.begin_frame();  // so a scene load applied at the end of this frame is told apart (script budget)
     inFrame = true;
     set_log_frame(frame);
+    displacement::next_relief_frame();  // what this frame asks for is not dropped while the next one is made
     if (profiled) {
         track_display_refresh(dt);    // the rate a targetMs of 0 follows
         dynamic_resolution_tick(dt);  // before anything draws: a new scale is drawn by this frame

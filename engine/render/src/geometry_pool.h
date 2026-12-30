@@ -78,6 +78,11 @@ enum class PoolStream : std::uint8_t { Uv1, Color1, Wind };
 constexpr std::size_t kPoolStreams = 3;
 constexpr std::array<std::size_t, kPoolStreams> kPoolStreamStride = {8, 4, 8};
 
+// Copies `bytes` of `data` into `dst` (usage.copyDst) at byte `offset` through a staging buffer, outside a pass;
+// `index` when `dst` is an index buffer. False, with nothing recorded, when there is no memory for the staging buffer.
+bool stage_copy(gpu::Device& device, gpu::CommandList& list, gpu::Buffer dst, std::size_t offset, const void* data,
+                std::size_t bytes, bool index);
+
 class GeometryPool {
 public:
     // The data of each PoolStream of a mesh, one element per vertex; null = the mesh has no such stream.

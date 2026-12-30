@@ -378,8 +378,9 @@ TEST_CASE("displacement on a GPU: a finished mesh goes up a piece a frame and is
             flatFrames += stillFlat ? 1 : 0;
             if (!stillFlat) REQUIRE(apart(moved, img) == 0);
         }
-        // The upload took frames: many of them in pieces, and one a buffer for a mesh that has buffers of its own.
-        CHECK(flatFrames >= (pool ? 20 : 2));
+        // The upload took frames: many of them, in pieces no larger than the budget, in the pool's pages and in
+        // buffers of the mesh's own alike.
+        CHECK(flatFrames >= 20);
         CHECK(frames > flatFrames);
         CHECK(apart(moved, g.render(w)) == 0);
 
