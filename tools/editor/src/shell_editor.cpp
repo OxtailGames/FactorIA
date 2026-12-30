@@ -581,6 +581,10 @@ std::optional<toolui::InputEvent> to_toolkit(const sapp_event& e, double time) {
         }
         case SAPP_EVENTTYPE_CHAR: {
             if (e.char_code < 32 || e.char_code == 127) return std::nullopt;
+            // A shortcut is not text, and the system sends its letter too (macOS with Cmd, X11 with Ctrl). Ctrl with Alt
+            // is AltGr, which types.
+            if (mods & toolui::mods::kSuper) return std::nullopt;
+            if ((mods & toolui::mods::kCtrl) && !(mods & toolui::mods::kAlt)) return std::nullopt;
             std::string text;
             append_utf8(text, char32_t(e.char_code));
             return InputEvent::typed(std::move(text), time);

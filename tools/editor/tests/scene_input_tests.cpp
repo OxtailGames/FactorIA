@@ -162,6 +162,23 @@ TEST_CASE("scene input: a modifier pressed or released alone comes from the wind
     CHECK_FALSE(to_scene_tools(e, 0.0));
 }
 
+TEST_CASE("window events: the letter of a shortcut is not typed") {
+    sapp_event e{};
+    e.type = SAPP_EVENTTYPE_CHAR;
+    e.char_code = 'v';
+    const auto types = [&](std::uint32_t held) {
+        e.modifiers = held;
+        return to_toolkit(e, 0.0).has_value();
+    };
+    CHECK(types(0));
+    CHECK(types(SAPP_MODIFIER_SHIFT));
+    CHECK(types(SAPP_MODIFIER_ALT));                       // Option types letters on macOS
+    CHECK(types(SAPP_MODIFIER_CTRL | SAPP_MODIFIER_ALT));  // AltGr
+    CHECK_FALSE(types(SAPP_MODIFIER_SUPER));               // macOS sends the letter of Cmd+V
+    CHECK_FALSE(types(SAPP_MODIFIER_SUPER | SAPP_MODIFIER_SHIFT));
+    CHECK_FALSE(types(SAPP_MODIFIER_CTRL));  // X11 sends the letter of Ctrl+V
+}
+
 TEST_CASE("scene input: on macOS a click with Control held is the secondary one until it ends") {
     for (const bool mac : {true, false}) {
         CAPTURE(mac);

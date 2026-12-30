@@ -82,7 +82,8 @@ TEST_CASE("toolui text: an input method's composition stays with its field until
     w.ui.feed(InputEvent::composition("ni", 1));
     w.ui.feed(InputEvent::window_focus(false));
     CHECK(w.ui.composition().text.empty());
-    CHECK(w.ui.response("test/tag").input.empty());  // the window took it away: dropped
+    REQUIRE(w.ui.response("test/tag").input.size() == 1);  // kept, as when the keyboard leaves the field
+    CHECK(w.ui.response("test/tag").input[0].kind == FieldInput::Kind::Commit);
     CHECK_FALSE(w.ui.text_input().wanted);
     w.ui.feed(InputEvent::window_focus(true));
     CHECK(w.ui.text_input().wanted);  // the keyboard is still where it was

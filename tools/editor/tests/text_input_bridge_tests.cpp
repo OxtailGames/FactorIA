@@ -71,6 +71,14 @@ TEST_CASE("text input bridge: the input method follows the field and types into 
         pump();
         CHECK_FALSE(stage.ui.text_input().secret);
         CHECK(ime_platform_state().enabled);
+
+        // So does the window losing the keyboard halfway through a word.
+        bridge.sink().on_composition_update(U"yy", 2, 0);
+        pump();
+        stage.ui.feed(toolui::InputEvent::window_focus(false, now));
+        pump();
+        CHECK(ime_tool_state().cancels == 2);
+        CHECK(title == "yy");  // over the whole text, which the field selected when it got the keyboard
     }
     CHECK_FALSE(ime_platform_state().enabled);  // given back
     ime_reset_state();

@@ -518,8 +518,8 @@ InputResult Ui::feed(const InputEvent& event) {
         case EventType::SetValue: set_event(event, out); break;
         case EventType::WindowFocus:
             if (!event.focused) {
+                confirm_composition();  // what was being composed is kept, as when the keyboard leaves the field
                 release(true);
-                end_composition();
                 io.escapeTaken = false;  // its release will not arrive
                 io.spaceHeld = false;
                 io.spaceFor.clear();
