@@ -156,10 +156,16 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
     const std::vector<std::uint32_t> listShare = share_lists(listWants, kClusterListEntries);
     const std::vector<std::uint32_t> runShare = share_lists(runWants, kRunEntries);
     std::vector<ListWant> triWants;
+    std::uint64_t triMost = 0;
     for (std::size_t i = 0; i < cuts.size(); ++i) {
         const ListWant& w = listWants[i];
         triWants.push_back({cuts[i].indices ? w.each * kClusterTriangles : 0, w.parts, w.camera});
+        triMost += triWants.back().each * w.parts;
     }
+    // Where they do not all fit, the lists of what the depth pyramid's second look finds, nearly empty, ask for less.
+    if (triMost > indexCap_)
+        for (std::size_t i = 0; i < cuts.size(); ++i)
+            if (cuts[i].occlude) triWants[i].each /= 4;
     const std::vector<std::uint32_t> triShare = share_lists(triWants, indexCap_);
     std::uint64_t triangles = 0;
     std::uint32_t lists = 0, runs = 0, draws = 0, index = 0;
@@ -220,6 +226,7 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
     gpu::BufferUsage arguments{};
     arguments.storageBuffer = true;
     arguments.indirect = true;
+    arguments.copySrc = true;  // tests read the draws back
     gpu::BufferUsage indices{};
     indices.storageBuffer = true;
     indices.indexBuffer = true;
@@ -229,10 +236,15 @@ bool ClusterPasses::lay_out(Gpu& gpu, std::vector<ClusterCut>& cuts, const Clust
         !fit(device, runs_, std::size_t(runs) * 8, plain, "cluster-runs") ||
         !fit(device, list_, std::size_t(lists) * 8, copied, "cluster-list") ||
         !fit(device, draws_, std::size_t(draws) * 4, arguments, "cluster-draws") ||
-        !fit(device, dispatch_, std::size_t(index) * 12, arguments, "cluster-dispatch") ||
-        !fit(device, index_, (std::size_t(kClusterSequential) + std::size_t(triangles) * 3) * 4, indices,
-             "cluster-indices"))
+        !fit(device, dispatch_, std::size_t(index) * 12, arguments, "cluster-dispatch"))
         return false;
+    if (!fit(device, index_, (std::size_t(kClusterSequential) + std::size_t(triangles) * 3) * 4, indices,
+             "cluster-indices")) {
+        // No memory for them: the clusters are drawn without, from now on (asking again would fail in every frame).
+        indexCap_ = 0;
+        for (ClusterCut& cut : cuts) cut.triBase = cut.triCapacity = 0;
+        if (!fit(device, index_, std::size_t(kClusterSequential) * 4, indices, "cluster-indices")) return false;
+    }
     layout.push_back(ctrl_.buffer.id);
     laidOut_ = std::move(layout);
     zero_.assign(ctrlWords_, 0);

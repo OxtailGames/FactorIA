@@ -159,15 +159,17 @@ vertex once, and `cluster_finish` writes a second draw for each part (10 words a
 these). `fa_mc_fetch_at` tells them apart by the index: below 384 it is a corner of a sequential draw.
 
 - **Room.** The cuts of a job share 2,097,056 triangles (`kClusterIndexTriangles`: 24 MB of indices in a buffer of at
-  most 32 MB, rounded up to a power of two as the others are). A part whose triangles do not fit, whose list
+  most 32 MB, rounded up to a power of two as the others are; each camera of a split screen has its own, up to 128 MB
+  with four). When they do not all fit, occlusion's late lists ask for a quarter. A GPU without memory for the buffer
+  draws without it. A part whose triangles do not fit, whose list
   overflowed, or with more than 131,068 clusters (an index past 2^24 - 1, the most every Vulkan device is sure to
   read) gets the sequential arguments again in the second draw, in the same frame: nothing is missing.
 - **Which parts.** Those whose prepass samples no texture: not an alpha-masked part, not one with a normal map and not
   one with `groundBlend`. The others draw their sequential arguments, because of the texture difference below.
 - **When.** The camera's lists (and occlusion's late ones) ask for indices when the last prepass of the job drew such a
-  part (`GpuCullCamera::indices`), so a first frame draws sequentially; a wrong guess costs the indices or their gain,
-  never the picture. Shadow maps and frames without a prepass ask for none. A job with parts of both kinds writes the
-  indices of all of them.
+  part of that model (`GpuCullCamera::indices`), so a first frame draws sequentially; a wrong guess costs the indices or their gain,
+  never the picture. Shadow maps and frames without a prepass ask for none. A model with parts of both kinds
+  writes the indices of all of them.
 - **Backends.** A storage buffer that is also an index buffer is taken by Metal, Vulkan, Direct3D 11 and 12 and OpenGL,
   every backend that draws clusters (they need compute shaders), so there is no rule to fall back by.
 - **The same picture.** Depth, normals and motion vectors are then the sequential draw's to the bit (a test compares

@@ -1694,7 +1694,9 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     }
     if (mesh3d_on()) {
         plan_prepass(ctx);
-        compactionJobs[ctx.plan.name] = false;  // the prepass of this frame says again (prepass_pass)
+        // The prepass of this frame says again (prepass_pass).
+        std::vector<std::uint8_t>& compacted = compactionJobs[ctx.plan.name];
+        std::fill(compacted.begin(), compacted.end(), std::uint8_t(0));
     }
     // The pyramid needs the prepass: a frame that has none culls the records by the frustum alone.
     if (ctx.gpuJob && !ctx.doPrepass && renderScene.gpu_scene()->occluding(*ctx.gpuJob)) {
@@ -3750,10 +3752,10 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     cc.nearPlane = camera ? std::max(1e-3f, camera->nearPlane) : 0.1f;  // as camera_geometry.cpp builds the projection
     cc.forward = ctx.fr.cam.forward;
     cc.nearFirst = nearToFar;
-    // Whether this job's prepass drew a part with compacted indices last frame: a wrong guess costs the indices or
-    // their gain, never the picture.
+    // The models this job's prepass drew a part of with compacted indices last frame: a wrong guess (the buckets are
+    // numbered again when the scene changes) costs the indices or their gain, never the picture.
     const auto compaction = compactionJobs.find(ctx.plan.name);
-    cc.indices = clusterCompaction && compaction != compactionJobs.end() && compaction->second;
+    if (clusterCompaction && compaction != compactionJobs.end()) cc.indices = compaction->second;
     if (ctx.plantsKept) cc.plants = &ctx.plants;
     // A camera the depth pyramid culls (ctx.hiz) culls the records against this frame's own depth, between two halves of
     // its prepass.
@@ -7387,7 +7389,12 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                     // texture: Apple GPUs take the derivatives of shared vertices a little differently, so a clip mask,
                     // a normal map or the ground's atlas would not give the pixels of the sequential draw.
                     const bool shares = !pd0.clip && !pd0.normal && !pd0.groundBlend;
-                    if (shares) compactionJobs[ctx.plan.name] = true;
+                    if (shares) {
+                        std::vector<std::uint8_t>& share = compactionJobs[ctx.plan.name];
+                        const std::size_t at = culled.cluster.bucket;
+                        if (share.size() <= at) share.resize(at + 1);
+                        share[at] = 1;
+                    }
                     const bool compacted = shares && culled.cluster.indices.valid();
                     if (compacted) {
                         culled.argsOffset = culled.cluster.indexedArgsOffset;

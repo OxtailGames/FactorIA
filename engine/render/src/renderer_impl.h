@@ -574,9 +574,9 @@ struct Renderer::Impl {
     // PostPlan::needsVelocity of the last job plan_job planned (RendererTestAccess::last_job_needs_velocity): what the job asked for, before
     // the GPU is asked whether it can make the image.
     bool lastJobNeedsVelocity = false;
-    // The jobs (by name) whose last depth prepass drew a cluster part that can take compacted indices: their next cull
-    // writes them (GpuCullCamera::indices).
-    std::map<std::string, bool> compactionJobs;
+    // By job (its name) and bucket of the GPU scene, 1 where the job's last depth prepass drew a cluster part that can
+    // take compacted indices: its next cull writes them (GpuCullCamera::indices).
+    std::map<std::string, std::vector<std::uint8_t>> compactionJobs;
     // RendererTestAccess::probe_camera: the entity bits of the only camera whose velocity and reactive images the probes copy (probeCameraOnly false = every camera, the last wins; the first entity's bits are 0).
     std::uint64_t probeCamera = 0;
     bool probeCameraOnly = false;

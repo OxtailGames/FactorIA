@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -170,7 +171,8 @@ struct GpuCullCamera {
     Vec3 forward{0.0f, 0.0f, -1.0f};       // the way the camera looks
     bool nearFirst = true;                 // the camera's lists are written near to far (96 bins of view depth)
     const GpuPlantView* plants = nullptr;  // the Foliage records it draws (null: none)
-    bool indices = false;                  // the prepass of these lists can draw compacted indices: write them
+    // By GpuClusterDraw::bucket: 1 where the prepass can draw these lists with compacted indices (write them).
+    std::span<const std::uint8_t> indices{};
 };
 
 // The camera whose levels of detail the structures rays walk hold.
@@ -226,6 +228,7 @@ struct GpuClusterDraw {
     // `args`. Invalid: the lists of this view have none.
     gpu::Buffer indices{};
     std::size_t indexedArgsOffset = 0;
+    std::uint32_t bucket = 0;  // of its records (GpuCullCamera::indices)
 };
 
 // Where one indirect draw of a bucket reads.
@@ -299,6 +302,9 @@ public:
     // Tests: the (instance row, cluster) pairs the newest cut of a main view listed, one vector for each part of each
     // clustered model, in the order of the clusters on the GPU (by level). Waits for the GPU; false without a cut.
     bool read_cluster_list(Gpu& gpu, std::vector<std::vector<std::array<std::uint32_t, 2>>>& parts) const;
+    // Tests: how many draws of the newest cut the GPU gave compacted indices, and how many asked for them and got the
+    // sequential ones (empty draws count in neither). Waits for the GPU; false without a cut.
+    bool read_compacted_draws(Gpu& gpu, std::uint32_t& compacted, std::uint32_t& sequential) const;
     // Tests: where the instances of the newest camera list stand, one vector for each draw in the order they are drawn
     // and in the order of the rows. Waits for the GPU; false without one.
     bool read_camera_list(Gpu& gpu, std::vector<std::vector<Vec3>>& draws) const;

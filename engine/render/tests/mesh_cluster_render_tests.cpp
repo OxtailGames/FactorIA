@@ -3225,6 +3225,13 @@ Entity stage(World& w) {
     return e;
 }
 
+// The draws the GPU gave compacted indices, and those it gave the sequential ones for want of room, in the last frame of
+// every picture of shoot().
+struct GpuDraws {
+    std::uint32_t compacted = 0, sequential = 0;
+};
+GpuDraws gDraws;
+
 // The pictures that read the prepass: its depth and normals as they are, the ambient occlusion, and with `step` (which
 // moves the world between frames) the motion blur of its velocities. A debug view would not do: it draws on the CPU path.
 void shoot(Gfx& g, World& w, Entity post, std::vector<Image>& out, const std::function<void()>& step = {}) {
@@ -3243,22 +3250,39 @@ void shoot(Gfx& g, World& w, Entity post, std::vector<Image>& out, const std::fu
             img = g.render(w);
         }
         out.push_back(std::move(img));
+        GpuDraws now;
+        CHECK(RendererTestAccess::gpu_scene(g.renderer)
+                  ->read_compacted_draws(*RendererTestAccess::gpu(g.renderer), now.compacted, now.sequential));
+        gDraws.compacted += now.compacted;
+        gDraws.sequential += now.sequential;
     }
 }
 
-void both_ways(Gfx& g, const std::function<std::vector<Image>()>& scene) {
+enum class Room { Enough, None, Either };  // of the compacted indices
+
+void both_ways(Gfx& g, const std::function<std::vector<Image>()>& scene, Room room = Room::Enough) {
     std::vector<Image> got[2];
     for (const bool compacted : {true, false}) {
         CAPTURE(compacted);
         RendererTestAccess::set_cluster_compaction(g.renderer, compacted);
         g.renderer.clear_asset_cache();
         const std::uint64_t before = RendererTestAccess::cluster_compacted_draws(g.renderer);
+        gDraws = {};
         got[compacted] = scene();
         const std::uint64_t ran = RendererTestAccess::cluster_compacted_draws(g.renderer) - before;
-        if (compacted)
+        CAPTURE(gDraws.compacted);
+        CAPTURE(gDraws.sequential);
+        if (compacted) {
             CHECK(ran > 0);
-        else
+            if (room == Room::Enough) CHECK(gDraws.compacted > 0);
+            if (room == Room::None) {
+                CHECK(gDraws.compacted == 0);
+                CHECK(gDraws.sequential > 0);
+            }
+        } else {
             CHECK(ran == 0);
+            CHECK(gDraws.compacted == 0);
+        }
     }
     REQUIRE(got[0].size() == got[1].size());
     for (std::size_t k = 0; k < got[0].size(); ++k) {
@@ -3306,29 +3330,33 @@ TEST_CASE("mesh clusters: the prepass of compacted indices writes what a draw of
     SUBCASE("a list, or the indices, past their room: that frame without them, and no hole") {
         for (const bool indices : {false, true}) {
             CAPTURE(indices);
-            both_ways(g, [&] {
-                World w;
-                add_camera(w, {0, 0, 4});
-                add_sun(w);
-                const Entity post = stage(w);
-                add_mesh(w, one, {-1.1f, 0, 0});
-                add_mesh(w, two, {1.1f, 0, 0});
-                const Image coarsest = clustered(g, w, 100000.0f);
-                if (indices)
-                    RendererTestAccess::gpu_scene(g.renderer)->set_cluster_index_cap(1024);
-                else
-                    RendererTestAccess::gpu_scene(g.renderer)->set_cluster_list_cap(8);
-                const Image got = clustered(g, w, 0.001f);
-                // Reach 2: half of one of its spheres is a clip mask. Past the room of the indices only the prepass
-                // changes its draw.
-                if (!indices) CHECK(holes(coarsest, got, 2) == 0);
-                std::vector<Image> out;
-                shoot(g, w, post, out);
-                RendererTestAccess::gpu_scene(g.renderer)->set_cluster_list_cap(render::kClusterListCap);
-                RendererTestAccess::gpu_scene(g.renderer)
-                    ->set_cluster_index_cap(std::uint32_t(render::kClusterIndexTriangles));
-                return out;
-            });
+            both_ways(
+                g,
+                [&] {
+                    World w;
+                    add_camera(w, {0, 0, 4});
+                    add_sun(w);
+                    const Entity post = stage(w);
+                    add_mesh(w, one, {-1.1f, 0, 0});
+                    add_mesh(w, two, {1.1f, 0, 0});
+                    const Image coarsest = clustered(g, w, 100000.0f);
+                    if (indices)
+                        RendererTestAccess::gpu_scene(g.renderer)->set_cluster_index_cap(1024);
+                    else
+                        RendererTestAccess::gpu_scene(g.renderer)->set_cluster_list_cap(8);
+                    const Image got = clustered(g, w, 0.001f);
+                    // Reach 2: half of one of its spheres is a clip mask. Past the room of the indices only the prepass
+                    // changes its draw.
+                    if (!indices) CHECK(holes(coarsest, got, 2) == 0);
+                    std::vector<Image> out;
+                    shoot(g, w, post, out);
+                    RendererTestAccess::gpu_scene(g.renderer)->set_cluster_list_cap(render::kClusterListCap);
+                    RendererTestAccess::gpu_scene(g.renderer)
+                        ->set_cluster_index_cap(std::uint32_t(render::kClusterIndexTriangles));
+                    return out;
+                },
+                // The error the lists need grows until they fit; the indices ask for nothing.
+                indices ? Room::None : Room::Either);
         }
     }
     SUBCASE("wind, moving: the motion vectors too") {
