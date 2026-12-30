@@ -11,7 +11,9 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <mutex>
 #include <numeric>
+#include <set>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -1180,6 +1182,32 @@ Result<Baked> bake(const Settings& settings, const Options& options) {
     return out;
 }
 
+clusters::Reader memory_reader(const std::vector<std::uint8_t>& bytes) {
+    return [&bytes](std::uint64_t offset, std::uint64_t n) -> Result<std::vector<std::uint8_t>> {
+        if (offset > bytes.size() || n > bytes.size() - offset)
+            return make_error("the cluster file ends too soon", "Make it again.");
+        return std::vector<std::uint8_t>(bytes.begin() + std::ptrdiff_t(offset),
+                                         bytes.begin() + std::ptrdiff_t(offset + n));
+    };
+}
+
+namespace {
+
+// Once per folder: a cache that cannot be written would say so for every mesh and every frame that asks again.
+void warn_unwritten(const std::string& file, const std::string& why) {
+    static std::mutex lock;
+    static std::set<std::string> folders;
+    const std::string folder = file.substr(0, file.find_last_of('/'));
+    const std::lock_guard held(lock);
+    if (folders.insert(folder).second)
+        FA_WARN("assets",
+                "{}: a displaced mesh could not be written there ({}). It is used from memory and made again each time "
+                "it is needed. Hint: check that the folder can be written and the disk has room.",
+                folder, why);
+}
+
+}  // namespace
+
 Result<CacheResult> bake_to_cache(const Settings& settings, const Options& options) {
     CacheResult out;
     out.file = cache_path(name_of(settings));
@@ -1205,16 +1233,21 @@ Result<CacheResult> bake_to_cache(const Settings& settings, const Options& optio
     }
     auto baked = bake(settings, options);
     if (!baked) return baked.error();
-    if (auto saved = fs::write_bytes(out.file, baked->bytes.data(), baked->bytes.size()); !saved) return saved.error();
+    out.built = true;
+    out.fileBytes = baked->bytes.size();
+    out.triangles = baked->stats.triangles;
+    out.stats = baked->stats;
+    if (auto saved = fs::write_bytes(out.file, baked->bytes.data(), baked->bytes.size()); !saved) {
+        out.unwritten = saved.error().message;
+        warn_unwritten(out.file, out.unwritten);
+        out.bytes = std::make_shared<const std::vector<std::uint8_t>>(std::move(baked->bytes));
+        return out;
+    }
     if (options.cacheBytes > 0) {
         std::vector<std::string> keep = options.keep;
         keep.push_back(name_of(settings));
         prune_cache(options.cacheBytes, keep);
     }
-    out.built = true;
-    out.fileBytes = baked->bytes.size();
-    out.triangles = baked->stats.triangles;
-    out.stats = baked->stats;
     return out;
 }
 
@@ -1319,6 +1352,7 @@ Result<std::shared_ptr<const MeshGeometry>> geometry(const Settings& settings, f
                                                      bool exportedGame) {
     const std::string name = name_of(settings);
     std::string file = packed_path(name);
+    std::shared_ptr<const std::vector<std::uint8_t>> held;  // the file's bytes, when the cache could not take them
     if (exportedGame) {
         if (!fs::exists(file))
             return make_error("the game's package has no '" + file + "'",
@@ -1328,11 +1362,12 @@ Result<std::shared_ptr<const MeshGeometry>> geometry(const Settings& settings, f
         const auto made = bake_to_cache(settings, options);
         if (!made) return made.error();
         file = made->file;
+        held = made->bytes;
     }
-    const std::int64_t size = fs::file_size(file);
-    const clusters::Reader read = [&](std::uint64_t offset, std::uint64_t n) {
-        return fs::read_range(file, offset, n);
-    };
+    const std::int64_t size = held ? std::int64_t(held->size()) : fs::file_size(file);
+    const clusters::Reader read =
+        held ? memory_reader(*held)
+             : clusters::Reader([&](std::uint64_t offset, std::uint64_t n) { return fs::read_range(file, offset, n); });
     const auto info = clusters::read_cluster_info(read, size < 0 ? 0 : std::uint64_t(size), file);
     if (!info) return info.error();
     if (!(maxError > 0.0f))

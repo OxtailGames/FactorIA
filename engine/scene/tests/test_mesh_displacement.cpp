@@ -12,6 +12,7 @@
 #include <limits>
 #include <map>
 #include <string>
+#include <thread>
 
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
@@ -22,6 +23,7 @@
 #include "fa/scene/mesh_geometry.h"
 #include "fa/scene/mesh_relief.h"
 #include "fa/scene/mesh_surface.h"
+#include "fa/scene/probe_volume_world.h"
 #include "fa/scene/world.h"
 
 using namespace fa;
@@ -421,6 +423,146 @@ TEST_CASE("displacement: a skinned model and one with morph targets are refused"
 }
 
 // Picking, the probe bake and the like work on the surface that is drawn, not on the flat mesh.
+// The cube of the next two cases, beside a realtime volume.
+MeshRenderer& walled(World& world) {
+    const Entity volume = world.create("probes");
+    auto& v = world.add<ProbeVolumeComponent>(volume);
+    v.mode = ProbeVolumeMode::Realtime;
+    v.fitScene = false;
+    v.size = {4, 3, 4};
+    v.minSpacing = v.maxSpacing = 1.0f;
+    return world.add<MeshRenderer>(world.create("wall"));
+}
+
+std::uint64_t volume_hash(World& world, Wait wait = Wait::Block) {
+    const auto specs = collect_probe_volumes(world, wait);
+    REQUIRE(specs);
+    REQUIRE(specs.value().size() == 1);
+    return specs.value()[0].hash;
+}
+
+std::size_t receiver_corners(World& world, const std::vector<ProbeVolumeSpec>& specs) {
+    BakeScene scene;
+    std::vector<std::vector<Vec3>> triangles;
+    gather_probe_geometry(world, specs, scene, triangles, Wait::Later);
+    REQUIRE(triangles.size() == 1);
+    return triangles[0].size();
+}
+
+TEST_CASE("displacement: a probe bake is the same with a cache file, without one and where none can be written") {
+    TempProject project;
+    write_height("assets/height.png", hill(64));
+    World world;
+    MeshRenderer& m = walled(world);
+    // A volume with no displaced mesh keeps the hash it had before displacement maps.
+    CHECK(volume_hash(world) == 4420384077907791186ull);
+    CHECK(reliefs_missed(world) == 0);
+    m.displacementMap = "assets/height.png";
+    m.displacementScale = 0.21f;
+    m.displacementMiddle = 0.0f;
+
+    struct Seen {
+        std::uint64_t hash = 0;
+        std::vector<Vec3> positions;
+        std::vector<std::uint32_t> indices;
+    };
+    const auto seen = [&] {
+        // What is kept under another triangle limit is dropped: the relief is made again.
+        const std::uint64_t limit = world.displacement_triangles();
+        world.set_displacement_triangles(limit / 2);
+        CHECK(relief_key(world, m, Wait::Block));
+        world.set_displacement_triangles(limit);
+        Seen out;
+        out.hash = volume_hash(world);
+        const auto geometry = relief_geometry(world, m, Wait::Block);
+        REQUIRE(geometry);
+        out.positions = geometry->positions;
+        out.indices = geometry->indices;
+        return out;
+    };
+    const auto same = [](const Seen& a, const Seen& b) {
+        return a.hash == b.hash && a.indices == b.indices && a.positions.size() == b.positions.size() &&
+               std::memcmp(a.positions.data(), b.positions.data(), a.positions.size() * sizeof(Vec3)) == 0;
+    };
+    const Settings s = *settings_of(m);
+    Options options;
+    options.limits = world.import_limits();
+    options.maxTriangles = world.displacement_triangles();
+    const std::string file = cache_path(name_of(s));
+
+    const Seen none = seen();
+    CHECK_FALSE(fs::exists(file));
+    CHECK(none.indices.size() > 36);
+
+    const auto made = bake_to_cache(s, options);
+    REQUIRE(made.ok());
+    CHECK(made->unwritten.empty());
+    CHECK(fs::exists(file));
+    CHECK(same(seen(), none));
+
+    // A file where the cache folder belongs.
+    std::filesystem::remove_all(project.dir / ".factoria/cache/displacement");
+    REQUIRE(fs::write_text(".factoria/cache/displacement", "in the way").ok());
+    CHECK(same(seen(), none));
+    const auto unwritten = bake_to_cache(s, options);
+    REQUIRE(unwritten.ok());
+    CHECK_FALSE(unwritten->unwritten.empty());
+    REQUIRE(unwritten->bytes);
+    CHECK(unwritten->bytes->size() == unwritten->fileBytes);
+    CHECK_FALSE(fs::exists(file));
+    const auto collides = geometry(s, 0.0f, options, false);
+    REQUIRE(collides.ok());
+    CHECK((*collides)->bmax.z > 0.6f);  // the relief, not the flat cube
+}
+
+// With no job pool a job runs inside submit, so what arrives when is fixed; the pool is tried at the end.
+TEST_CASE("displacement: with Wait::Later the flat mesh stands in until a job has made the relief") {
+    TempProject project;
+    write_height("assets/height.png", hill(64));
+    World world;
+    MeshRenderer& m = walled(world);
+    m.displacementMap = "assets/height.png";
+    m.displacementScale = 0.22f;
+    m.displacementMiddle = 0.0f;
+    CHECK_FALSE(reliefs_pending(world));
+
+    CHECK_FALSE(relief_surface(world, m, Wait::Later));
+    CHECK(reliefs_missed(world) == 1);
+    CHECK_FALSE(reliefs_pending(world));  // taken
+    CHECK(relief_surface(world, m, Wait::Later));
+    CHECK(reliefs_missed(world) == 1);
+    CHECK_FALSE(fs::exists(cache_path(name_of(*settings_of(m)))));
+
+    // Cancelled before it is taken: dropped, and asked for again.
+    m.displacementScale = 0.23f;
+    CHECK_FALSE(relief_surface(world, m, Wait::Later));
+    cancel_reliefs(world);
+    CHECK_FALSE(reliefs_pending(world));
+    CHECK_FALSE(relief_surface(world, m, Wait::Later));
+    CHECK(reliefs_missed(world) == 3);
+
+    // A volume placed meanwhile reads the flat mesh, and the relief once it is there.
+    m.displacementScale = 0.24f;
+    const std::uint64_t flatHash = volume_hash(world, Wait::Later);  // asks, and the answer is taken by the next ask
+    const std::uint64_t reliefHash = volume_hash(world, Wait::Later);
+    CHECK(reliefHash != flatHash);
+    CHECK(volume_hash(world) == reliefHash);
+    // And so does the geometry gathered for it.
+    const auto specs = collect_probe_volumes(world, Wait::Block);
+    REQUIRE(specs);
+    m.displacementScale = 0.245f;
+    CHECK(receiver_corners(world, specs.value()) == 36);
+    CHECK(receiver_corners(world, specs.value()) > 36);
+
+    // On the pool the same answers arrive, only later.
+    REQUIRE(jobs::start(jobs::Settings::threads(4)).ok());
+    m.displacementScale = 0.25f;
+    CHECK_FALSE(relief_surface(world, m, Wait::Later));
+    for (int i = 0; i < 6000 && reliefs_pending(world); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(relief_surface(world, m, Wait::Later));
+    jobs::stop();
+}
+
 TEST_CASE("displacement: the CPU surface of a displaced component is the relief") {
     TempProject project;
     Image white;
@@ -430,21 +572,21 @@ TEST_CASE("displacement: the CPU surface of a displaced component is the relief"
     World world;
     const Entity e = world.create("box");
     auto& m = world.add<MeshRenderer>(e);
-    CHECK_FALSE(relief_surface(world, m));
+    CHECK_FALSE(relief_surface(world, m, Wait::Block));
     m.displacementMap = "height.png";
     m.displacementScale = 0.4f;
     m.displacementMiddle = 0.0f;
     m.displacementError = 0.01f;
 
-    const auto surface = relief_surface(world, m);
+    const auto surface = relief_surface(world, m, Wait::Block);
     REQUIRE(surface);
     CHECK(surface->bmax.z == doctest::Approx(0.9f).epsilon(0.02));
     CHECK(surface->uvs.size() == surface->positions.size());
     const auto hit = raycast_surface(*surface, Mat4::identity(), {0, 0, 5}, {0, 0, -1});
     REQUIRE(hit);
     CHECK(hit->distance == doctest::Approx(4.1f).epsilon(0.02));
-    CHECK(relief_surface(world, m) == surface);  // kept
-    const auto geometry = relief_geometry(world, m);
+    CHECK(relief_surface(world, m, Wait::Block) == surface);  // kept
+    const auto geometry = relief_geometry(world, m, Wait::Block);
     REQUIRE(geometry);
     CHECK(geometry->indices.size() == surface->indices.size());
 
@@ -455,17 +597,57 @@ TEST_CASE("displacement: the CPU surface of a displaced component is the relief"
     black.height = 2;
     black.rgba.resize(16);
     REQUIRE(save_png(black, "height.png").ok());
-    const auto after = relief_surface(world, m);
+    const auto after = relief_surface(world, m, Wait::Block);
     REQUIRE(after);
     CHECK(after->bmax.z == doctest::Approx(0.5f).epsilon(0.02));
 
     REQUIRE(fs::write_text("wave.glsl", "void vertex(inout VertexData v) {}\n").ok());
     REQUIRE(fs::write_text("wave.material.json", R"({"shader": "wave.glsl"})").ok());
     m.material = "wave.material.json";
-    CHECK_FALSE(relief_surface(world, m));
+    CHECK_FALSE(relief_surface(world, m, Wait::Block));
     m.material.clear();
     m.displacementMap = "nothing.png";
-    CHECK_FALSE(relief_surface(world, m));  // drawn flat, with a warning
+    CHECK_FALSE(relief_surface(world, m, Wait::Block));  // drawn flat, with a warning
+}
+
+TEST_CASE("displacement: a ray over the runs of a surface hits what testing every triangle hits") {
+    TempProject project;
+    write_height("rock.png", rough(64));
+    World world;
+    auto& m = world.add<MeshRenderer>(world.create("box"));
+    m.displacementMap = "rock.png";
+    m.displacementScale = 0.3f;
+    m.displacementError = 0.002f;
+    const auto surface = relief_surface(world, m, Wait::Block);
+    REQUIRE(surface);
+    REQUIRE(surface->runs.size() > 4);
+    MeshSurface every = *surface;
+    every.runs.clear();
+    const Mat4 model = Mat4::trs({1, -2, 3}, {10, 35, -5}, {2, 1, 0.5f});
+    int hits = 0;
+    for (int i = -12; i <= 12; ++i)
+        for (int j = -12; j <= 12; ++j) {
+            const Vec3 from = model.transform_point({0.3f, -0.2f, 3.0f});
+            const Vec3 to = model.transform_point({float(i) * 0.07f, float(j) * 0.07f, 0.0f});
+            const auto fast = raycast_surface(*surface, model, from, to - from);
+            const auto slow = raycast_surface(every, model, from, to - from);
+            REQUIRE(fast.has_value() == slow.has_value());
+            if (!fast) continue;
+            ++hits;
+            CHECK(fast->triangle == slow->triangle);
+            CHECK(fast->distance == slow->distance);
+        }
+    CHECK(hits > 100);
+    CHECK(hits < 625);
+    // Along the faces of the boxes, where a run is as thin as its face.
+    for (const Vec3 dir : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}})
+        for (int k = -5; k <= 5; ++k) {
+            const Vec3 from = Vec3{float(k) * 0.09f, float(k) * 0.07f, float(k) * 0.05f} - dir * 3.0f;
+            const auto fast = raycast_surface(*surface, Mat4::identity(), from, dir);
+            const auto slow = raycast_surface(every, Mat4::identity(), from, dir);
+            REQUIRE(fast.has_value() == slow.has_value());
+            if (fast) CHECK(fast->triangle == slow->triangle);
+        }
 }
 
 // Where a texture is mirrored, the two sides of the seam share position, normal and UV but not the tangent.

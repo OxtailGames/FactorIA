@@ -12,6 +12,7 @@
 #include "fa/core/jobs.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
+#include "fa/scene/mesh_relief.h"
 #include "fa/scene/probe_volume_world.h"
 #include "probe_volume_live.h"
 #include "render_internal.h"
@@ -43,8 +44,10 @@ struct PvLiveVolume {
 class PvLive {
 public:
     // `capable`: this GPU can capture; without it the realtime volumes light with their baked file, if they have one.
-    // `exact` (a replay, a headless run): a placement is waited for.
-    const PvSet& volumes(World& world, const LightmapSetAsset* file, bool capable, bool exact);
+    // `exact` (a replay, a headless run): a placement is waited for. `reliefs`: whether a displaced mesh not made yet
+    // is made now or placed flat and, once when it arrives, placed again.
+    const PvSet& volumes(World& world, const LightmapSetAsset* file, bool capable, bool exact,
+                         displacement::Wait reliefs);
     const PvSet& last() const { return set_; }
     const PvLiveVolume& settings(std::size_t volume) const { return settings_[volume]; }
     bool any() const { return anyLive_; }
@@ -72,7 +75,7 @@ private:
         std::vector<std::string> messages;
     };
 
-    void restart(World& world, const LightmapSetAsset* file);
+    void restart(World& world, const LightmapSetAsset* file, displacement::Wait reliefs);
     void take();
     bool fields_moved(const World& world, bool exact);
 
@@ -83,6 +86,7 @@ private:
     jobs::Handle job_;
     bool anyLive_ = false;
     bool warned_ = false;      // the GPU cannot capture
+    bool awaiting_ = false;    // live_ was made with a displaced mesh still flat
     std::string problem_;      // what collect_probe_volumes said last: warned once
     std::uint64_t scene_ = 0;  // of the components and the scene live_ was made for, 0 = none
     std::uint64_t key_ = 0;    // of what set_ holds

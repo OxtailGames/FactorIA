@@ -5,10 +5,12 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "fa/core/types.h"
+#include "fa/scene/mesh_relief.h"
 #include "fa/scene/probe_volume.h"
 
 namespace fa {
@@ -29,14 +31,32 @@ struct ProbeVolumeSpec {
 // kMaxProbeVolumes volumes, or hours in a world without a TimeOfDay.
 // A receiver is an active MeshRenderer with receiveGI and contributeGI, not unlit, that no RigidBody3D other than a static
 // one moves (on the entity or an ancestor), and that the volume's showTags / hideTags keep.
-Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world);
+// A displaced mesh not made yet counts as its flat one with Wait::Later (mesh_relief.h).
+Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world,
+                                                           displacement::Wait wait = displacement::Wait::Block);
 
 // The static geometry of the world as a bake of its volumes sees it, for a volume that is placed while the game runs:
 // `scene` gets one mesh (world space; no lights, materials or atlases) for each static renderer that blocks or receives
 // light, and `triangles[i]` the corners, three per triangle, of the receivers of volumes[i]. A mesh that cannot be read is
 // left out. `volumes` are those of collect_probe_volumes.
 void gather_probe_geometry(World& world, const std::vector<ProbeVolumeSpec>& volumes, BakeScene& scene,
-                           std::vector<std::vector<Vec3>>& triangles);
+                           std::vector<std::vector<Vec3>>& triangles,
+                           displacement::Wait wait = displacement::Wait::Block);
+
+// gather_probe_geometry in two steps, for a caller that keeps the main thread short. The first reads the world: for each
+// renderer the bake sees its shared geometry and matrix, nothing copied. The second makes the triangles of that and may
+// run on any thread.
+struct ProbeGeometrySource {
+    std::string id;                                  // of the entity
+    std::shared_ptr<const MeshGeometry> mesh;        // this
+    std::shared_ptr<const clusters::Source> relief;  // or this, of a displaced mesh
+    Mat4 world;
+    bool castsShadow = false;
+};
+std::vector<ProbeGeometrySource> probe_geometry_sources(World& world,
+                                                        displacement::Wait wait = displacement::Wait::Block);
+void expand_probe_geometry(const std::vector<ProbeGeometrySource>& sources, const std::vector<ProbeVolumeSpec>& volumes,
+                           BakeScene& scene, std::vector<std::vector<Vec3>>& triangles);
 
 // The sky tables probe_volume_reads has worked out, by what each was made of (source, colour space and the colours, or the
 // baked sky times environmentIntensity). Whoever reads every frame keeps one: a frame in which no sky changed works out nothing.

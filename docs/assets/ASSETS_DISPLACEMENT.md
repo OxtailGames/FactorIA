@@ -70,8 +70,17 @@ a warning when the pair is baked.
 ## What else sees the relief
 
 Software rays (shadows, global illumination and reflections without ray tracing hardware) trace a distance field made
-from a coarse version of the relief; the flat mesh's field stands in while it is being made. Picking in the editor,
-`SurfacePointer` hits on a render target, the probe bake and `world.bake_hlod` use the relief within the file's error.
+from a coarse version of the relief; the flat mesh's field stands in while it is being made. Picking in the editor, the
+pointer on a mesh that shows a render target, the probe bake and `world.bake_hlod` use the relief within the file's
+error, the same whether its file is in the cache or not.
+
+While a game is played (not in a replay or a headless run) the pointer and a realtime ProbeVolume never wait for a
+relief that is not made yet: they use the flat mesh while a job makes it, one at a time, and then the pointer meets the
+relief from its next move and the volume places its probes once more. `game.click`, picking and the bake commands wait.
+In the first moments a click near a deep relief can therefore land where the flat mesh is.
+
+The bake of a ProbeVolume tells that a displaced mesh changed by its settings, its mesh, its picture and the triangle
+limit. When the cache folder cannot be written the reliefs are made in memory again in each run, with one warning.
 
 ## Without mesh clusters
 
@@ -86,7 +95,10 @@ finest cut with at most `render.displacementFallbackTriangles` triangles (defaul
   vertices itself. `material.check` answers `displacement_ignored` and `model.check` says it for a model.
 - The levels of `MeshRenderer.lods` are drawn flat, and so are the instances of foliage.
 - A displaced mesh takes no baked lightmap, and the bounds of a level piece are those of the flat mesh.
-- An `Occluder` of shape `mesh` with no mesh of its own uses the flat one. Give it a mesh that stays inside the relief.
+- An `Occluder` of shape `mesh` with no mesh of its own uses the flat one. When the relief has hollows
+  (`displacementScale` below 0 or `displacementMiddle` above 0, so also with the default 0.5) that would hide what shows
+  through them, so the entity hides nothing: set `Occluder.mesh` to a mesh that stays inside the relief, or set
+  `displacementMiddle` to 0 with a positive scale.
 
 ## Collision
 

@@ -130,7 +130,13 @@ struct CacheResult {
     std::uint64_t fileBytes = 0;
     std::uint64_t triangles = 0;  // of the finest cut
     Stats stats;                  // only when built
+    // Set when the file could not be written (one warning per folder says so): the bytes just made, to use from
+    // memory instead of the file, and why the write failed.
+    std::shared_ptr<const std::vector<std::uint8_t>> bytes;
+    std::string unwritten;
 };
+// A cluster file held in memory; `bytes` outlives the reader.
+clusters::Reader memory_reader(const std::vector<std::uint8_t>& bytes);
 // The file in the project's cache, made again only when the mesh, the picture, a setting or the builder changed.
 Result<CacheResult> bake_to_cache(const Settings& settings, const Options& options);
 

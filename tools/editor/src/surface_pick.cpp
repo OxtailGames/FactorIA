@@ -49,7 +49,9 @@ SurfaceScene collect_surface_scene(World& world, Entity root, std::size_t maxIte
             scene.truncated = true;
             return;
         }
-        Result<std::shared_ptr<const MeshSurface>> loaded = displacement::relief_surface(world, *mr);
+        // A click answers with what the entity is, so the relief is waited for.
+        Result<std::shared_ptr<const MeshSurface>> loaded =
+            displacement::relief_surface(world, *mr, displacement::Wait::Block);
         if (!loaded.value()) loaded = load_mesh_surface(world.meshes(), mr->mesh, limits);
         if (!loaded.ok()) scene.skipped = true;
         if (!loaded.ok() || !loaded.value() || loaded.value()->positions.empty() || loaded.value()->indices.size() < 3)

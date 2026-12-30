@@ -44,6 +44,7 @@
 #include "fa/scene/camera_query.h"
 #include "fa/scene/feel.h"
 #include "fa/scene/interpolation.h"
+#include "fa/scene/mesh_relief.h"
 #include "fa/scene/mesh_surface.h"
 #include "fa/scene/terrain_spline.h"
 #include "fa/script/script_budget.h"
@@ -1022,7 +1023,7 @@ void Engine::Impl::render(double dt) {
     update_visuals(*renderer, world);
     renderer->set_streamed_cells(world, probe_cells(), exact_loading());
     // A game in a window never waits for the software rays' fields; a headless run or a replay does.
-    renderer->set_software_rays_exact(replaying || (!windowed && !cfg.timedLoads));
+    renderer->set_software_rays_exact(exact_views());
     // A frame played again is never drawn; neither is one of a run that draws only when a picture is asked for.
     if (resimulating || (cfg.renderMode == RenderMode::OnDemand && !windowed)) {
         renderStale = true;
@@ -2510,6 +2511,7 @@ void Engine::shutdown() {
         // Background loads stop first: the IO thread lets go of this engine's files, and the decodes still running are
         // this engine's jobs, which the wait below sees through. Their results are thrown away.
         if (I.loader) I.loader->stop(nullptr);
+        displacement::cancel_reliefs(I.world);  // a displaced mesh being made stops instead of being waited for
         if (auto w = I.jobOwner.wait(); !w) FA_ERROR("engine", "{}", w.error().to_string());
         I.streamer.reset();
         I.loader.reset();

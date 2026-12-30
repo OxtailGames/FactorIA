@@ -112,9 +112,9 @@ Result<MeshData> flat_data_of(const World& w, const MeshRenderer& mr) {
 }
 
 // What is drawn: a displaced mesh's surface (within its file's error) with the materials of the flat mesh, matched by name.
-Result<MeshData> mesh_data_of(const World& w, const MeshRenderer& mr) {
+Result<MeshData> mesh_data_of(World& w, const MeshRenderer& mr) {
     Result<MeshData> flat = flat_data_of(w, mr);
-    const auto relief = displacement::relief_source(w, mr);
+    const auto relief = displacement::relief_source(w, mr, displacement::Wait::Block);
     if (!flat.ok() || !relief || flat.value().submeshes.empty()) return flat;
     const clusters::Source& s = *relief;
     MeshInput in;

@@ -4,10 +4,12 @@
 // picture). The vertices and UVs are the ones the renderer draws (fa_render assets.cpp), which a test keeps true.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fa/core/import_limits.h"
@@ -22,7 +24,14 @@ struct MeshSurface {
     std::vector<std::uint32_t> indices;  // three per triangle, indexing `positions`
     // The box of `positions`, filled for a primitive and a model file (a procedural mesh has it in MeshStore::Entry::data).
     Vec3 bmin{}, bmax{};
+    // The box of each run of kRayRunTriangles triangles in `indices` order, so that a ray passes over the runs it misses
+    // (build_ray_runs). Empty: every triangle is tested. Only worth it where neighbours in the list lie together.
+    std::vector<std::pair<Vec3, Vec3>> runs;
 };
+
+inline constexpr std::size_t kRayRunTriangles = 64;
+// Fills `surface.runs` from its triangles (again after they change). The hits of raycast_surface are the same either way.
+void build_ray_runs(MeshSurface& surface);
 
 // The surface of `mesh`: a primitive name ("cube", "sphere", "plane", "cylinder", "capsule", "cone", "quad") or a
 // project-relative .gltf/.glb path (every mesh node, node transforms applied, triangle primitives only).

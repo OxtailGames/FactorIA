@@ -3,6 +3,7 @@
 #include "renderer_pv_live.h"
 
 #include <algorithm>
+#include <new>
 #include <bit>
 #include <cmath>
 #include <functional>
@@ -74,7 +75,8 @@ void gone_with_the_origin(BakeScene& scene, std::vector<std::vector<Vec3>>& tria
 
 }  // namespace
 
-const PvSet& PvLive::volumes(World& world, const LightmapSetAsset* file, bool capable, bool exact) {
+const PvSet& PvLive::volumes(World& world, const LightmapSetAsset* file, bool capable, bool exact,
+                             displacement::Wait reliefs) {
     // The realtime components, and what their placement depends on besides the geometry of the scene.
     Hash scene;
     bool any = false;
@@ -116,6 +118,7 @@ const PvSet& PvLive::volumes(World& world, const LightmapSetAsset* file, bool ca
         live_.clear();
         pending_.reset();
         scene_ = 0;
+        awaiting_ = false;
         lights_.clear();
         sky_.clear();
         meshes_.clear();
@@ -128,7 +131,13 @@ const PvSet& PvLive::volumes(World& world, const LightmapSetAsset* file, bool ca
         scene.u(file ? file->serial : 0);
         if (scene.h != scene_ && !pending_) {
             scene_ = scene.h;
-            restart(world, file);
+            const std::uint64_t missed = displacement::reliefs_missed(world);
+            restart(world, file, reliefs);
+            awaiting_ = displacement::reliefs_missed(world) > missed;
+        } else if (awaiting_ && !displacement::reliefs_pending(world) && !pending_) {
+            // Once: what is still flat after this (a budget made it leave) stays so until the scene changes.
+            awaiting_ = false;
+            restart(world, file, reliefs);
         }
         if (pending_) {
             if (exact) finish();
@@ -196,8 +205,9 @@ const PvSet& PvLive::volumes(World& world, const LightmapSetAsset* file, bool ca
     return set_;
 }
 
-void PvLive::restart(World& world, const LightmapSetAsset* file) {
-    const auto specs = collect_probe_volumes(world);
+void PvLive::restart(World& world, const LightmapSetAsset* file, displacement::Wait reliefs) {
+    const std::uint64_t missed = displacement::reliefs_missed(world);
+    const auto specs = collect_probe_volumes(world, reliefs);
     if (!specs) {
         const std::string message = specs.error().to_string();
         if (message != problem_) FA_WARN("render", "ProbeVolume mode realtime is not captured: {}", message);
@@ -234,22 +244,36 @@ void PvLive::restart(World& world, const LightmapSetAsset* file) {
     }
     live_ = std::move(next);
     if (place.empty()) return;
-    auto scene = std::make_shared<BakeScene>();
-    auto triangles = std::make_shared<std::vector<std::vector<Vec3>>>();
-    gather_probe_geometry(world, place, *scene, *triangles);
+    // What the world gives is read here; the triangles are made by the job (a displaced mesh has millions).
+    auto sources = std::make_shared<std::vector<ProbeGeometrySource>>(probe_geometry_sources(world, reliefs));
+    if (displacement::reliefs_missed(world) > missed)  // placed around a flat stand-in: not what the hash says
+        for (Volume& l : live_)
+            if (std::any_of(place.begin(), place.end(), [&](const ProbeVolumeSpec& s) { return s.id == l.id; }))
+                l.hash = 0;
     const DVec3 origin = world.origin();
-    gone_with_the_origin(*scene, *triangles, origin);
     for (ProbeVolumeSpec& spec : place) {
         spec.placement.boxMin = baked(spec.placement.boxMin, origin);
         spec.placement.boxMax = baked(spec.placement.boxMax, origin);
     }
     auto pending = std::make_shared<Pending>();
     pending_ = pending;
-    job_ = jobs::submit("probe-placement", [pending, scene, triangles, place = std::move(place)] {
-        for (std::size_t i = 0; i < place.size() && i < triangles->size(); ++i) {
+    job_ = jobs::submit("probe-placement", [pending, sources, origin, place = std::move(place)] {
+        BakeScene scene;
+        std::vector<std::vector<Vec3>> triangles;
+        try {
+            expand_probe_geometry(*sources, place, scene, triangles);
+            gone_with_the_origin(scene, triangles, origin);
+        } catch (const std::bad_alloc&) {
+            pending->messages.push_back(
+                "realtime ProbeVolumes: there is not enough memory for the triangles of the scene. Hint: simplify its "
+                "meshes (for a displaced one, a larger displacementError)");
+            return;
+        }
+        sources->clear();
+        for (std::size_t i = 0; i < place.size() && i < triangles.size(); ++i) {
             const ProbeVolumeSpec& spec = place[i];
             ProbePlacement placement = spec.placement;
-            placement.triangles = std::move((*triangles)[i]);
+            placement.triangles = std::move(triangles[i]);
             auto fail = [&](const Error& e) {
                 pending->messages.push_back("probe volume '" + spec.id + "': " + e.to_string());
             };
@@ -262,7 +286,7 @@ void PvLive::restart(World& world, const LightmapSetAsset* file) {
                 pending->messages.push_back("probe volume '" + spec.id + "': " + w);
             ProbeVolumeBakeSettings settings = spec.bake;
             settings.skySeparate = false;
-            auto data = settle_probe_volume(*scene, *layout, settings);
+            auto data = settle_probe_volume(scene, *layout, settings);
             if (!data) {
                 fail(data.error());
                 continue;
@@ -405,6 +429,7 @@ void PvLive::clear() {
     pending_.reset();
     anyLive_ = false;
     scene_ = key_ = 0;
+    awaiting_ = false;
     problem_.clear();
     lights_.clear();
     sky_.clear();

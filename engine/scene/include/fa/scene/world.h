@@ -86,6 +86,9 @@ class Puppet2DStore;             // scene/puppet2d.h
 class WeatherStore;              // scene/weather.h
 class WaterRippleQueue;          // scene/water.h
 class CharacterAppearanceStore;  // scene/character_appearance.h
+namespace displacement {
+struct ReliefQueue;  // scene/mesh_relief.h
+}
 
 class World {
 public:
@@ -518,6 +521,10 @@ public:
     MeshStore& meshes() { return meshes_; }
     const MeshStore& meshes() const { return meshes_; }
 
+    // The displacement reliefs being made for this world (mesh_relief.h); null until one is asked for without waiting.
+    std::shared_ptr<displacement::ReliefQueue>& relief_queue() { return reliefs_; }
+    const std::shared_ptr<displacement::ReliefQueue>& relief_queue() const { return reliefs_; }
+
     // The state of this world's ParticleEmitters (particle_store.h): the live particles, their random sequences and
     // what the renderer draws. Owned by the world, so two worlds that have entities with the same handle (the editor's
     // scene and its Play session) never see each other's emitters. clear() empties it.
@@ -659,6 +666,7 @@ private:
     std::uint64_t sceneGeneration_ = 0;
     int vfxLive_ = 0;
     MeshStore meshes_;
+    std::shared_ptr<displacement::ReliefQueue> reliefs_;
     std::unique_ptr<ParticleStore> particles_;
     std::unique_ptr<GroundFx> groundFx_;
     std::unique_ptr<Puppet2DStore> puppets2d_;

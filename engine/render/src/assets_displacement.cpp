@@ -170,10 +170,9 @@ std::shared_ptr<const MeshGeometry> geometry_of(const DisplacedCut& cut) {
     return out;
 }
 
-// The cut of the file that is drawn without clusters.
-Result<DisplacedCut> cut_from_file(const std::string& file, std::uint64_t budget) {
-    const std::int64_t size = fs::file_size(file);
-    const clusters::Reader read = file_reader(file);
+// The cut of a cluster file (`file` names it) that is drawn without clusters.
+Result<DisplacedCut> cut_from(const clusters::Reader& read, std::int64_t size, const std::string& file,
+                              std::uint64_t budget) {
     const auto info = clusters::read_cluster_info(read, size < 0 ? 0 : std::uint64_t(size), file);
     if (!info) return info.error();
     const auto source = displacement::decode_cut(read, *info, displacement::error_for_budget(*info, budget), file);
@@ -181,7 +180,12 @@ Result<DisplacedCut> cut_from_file(const std::string& file, std::uint64_t budget
     DisplacedCut out = cut_of(*source);
     out.bmin = info->boundsMin;
     out.bmax = info->boundsMax;
-    out.file = true;
+    return out;
+}
+
+Result<DisplacedCut> cut_from_file(const std::string& file, std::uint64_t budget) {
+    auto out = cut_from(file_reader(file), fs::file_size(file), file, budget);
+    if (out) out->file = true;
     return out;
 }
 
@@ -224,7 +228,10 @@ Result<DisplacedCut> make_cut(const DisplaceJob& job) {
     }
     const auto baked = displacement::bake_to_cache(job.settings, job.options);
     if (!baked) return baked.error();
-    return cut_from_file(baked->file, job.fallback);
+    if (!baked->bytes) return cut_from_file(baked->file, job.fallback);
+    // The cache could not be written: from memory, and without clusters, whose pages are read from the file.
+    return cut_from(displacement::memory_reader(*baked->bytes), std::int64_t(baked->bytes->size()), baked->file,
+                    job.fallback);
 }
 
 void run_displacement(DisplaceJob& job) {
@@ -367,7 +374,7 @@ void Assets::poll_displacement(Displaced& d, std::size_t& budget) {
     d.asset->flat = base;
     d.base = base;
     d.ready = true;
-    d.step = job->cut->file ? Step::Done : Step::Fine;
+    d.step = job->fine || job->cut->file ? Step::Done : Step::Fine;
     d.standIn = nullptr;
     if (!d.component) return;
     // The value moved on while this one was made: show this one until the latest has its own.

@@ -23,8 +23,9 @@ namespace fa {
 namespace {
 
 // The surface the pointer meets: the relief of a displaced mesh, else the mesh.
-Result<std::shared_ptr<const MeshSurface>> drawn_surface(World& world, const MeshRenderer& mr) {
-    if (auto relief = displacement::relief_surface(world, mr)) return relief;
+Result<std::shared_ptr<const MeshSurface>> drawn_surface(World& world, const MeshRenderer& mr,
+                                                         displacement::Wait wait) {
+    if (auto relief = displacement::relief_surface(world, mr, wait)) return relief;
     return load_mesh_surface(world.meshes(), mr.mesh, world.import_limits());
 }
 
@@ -45,8 +46,10 @@ std::string shown_target(const World& world, const MeshRenderer& mr) {
 
 }  // namespace
 
-UiSurfaceFn make_ui_surface_pointer(Engine::Impl& I) {
-    return [&I](Vec2 pos, const UiSurfacePin* pin) -> std::optional<UiSurface> {
+UiSurfaceFn make_ui_surface_pointer(Engine::Impl& I, bool determinate) {
+    return [&I, determinate](Vec2 pos, const UiSurfacePin* pin) -> std::optional<UiSurface> {
+        // A pointer that moves over a relief not made yet meets the flat mesh until it is (never a hitch).
+        const auto wait = determinate || I.exact_views() ? displacement::Wait::Block : displacement::Wait::Later;
         Renderer* r = I.renderer.get();
         if (!r || !r->initialized() || r->cameras().empty()) return std::nullopt;
         if (!pin && !r->design_to_view(pos))
@@ -70,7 +73,7 @@ UiSurfaceFn make_ui_surface_pointer(Engine::Impl& I) {
             std::string target = shown_target(world, mr);
             if (target.empty()) return;
             static std::set<std::string> warned;
-            auto surface = drawn_surface(world, mr);
+            auto surface = drawn_surface(world, mr, wait);
             if (!surface) {
                 if (warned.insert(mr.mesh).second)
                     FA_WARN("ui",
@@ -154,7 +157,7 @@ UiPageAimFn make_ui_page_aim(Engine::Impl& I) {
 
         const Vec2 design = I.design_size();
         const VisualMeasure measure = I.measure();
-        const UiSurfaceFn forward = make_ui_surface_pointer(I);
+        const UiSurfaceFn forward = make_ui_surface_pointer(I, true);
         const std::string who = "'" + world.id_of(widget) + "'";
         std::vector<std::string> notes;  // why no point worked, one line per page
         for (const Page& page : pages) {
@@ -239,7 +242,8 @@ UiPageAimFn make_ui_page_aim(Engine::Impl& I) {
                 for (Entity m : meshes) {
                     MeshRenderer& mr = *world.get<MeshRenderer>(m);
                     if (!world.active_in_hierarchy(m)) continue;
-                    auto surface = drawn_surface(world, mr);
+                    // game.click answers: it waits for the relief
+                    auto surface = drawn_surface(world, mr, displacement::Wait::Block);
                     if (!surface) continue;
                     // forward is uv * uvScale (tiled); the first tile is the way back
                     const Vec2 uv{q.x / W / std::max(mr.uvScale.x, 1e-6f), q.y / H / std::max(mr.uvScale.y, 1e-6f)};

@@ -99,6 +99,8 @@ public:
     // frame that asks, so the same calls give the same pictures on every machine; else a frame takes the ones that are done
     // and reads the geometry of one mesh at most.
     void set_exact(bool exact) { exact_ = exact; }
+    // The frames are a replay's or a headless run's: what is drawn must not depend on when a job ends.
+    bool exact() const { return exact_; }
     std::uint64_t records_walked() const { return walked_; }  // records put in the world one by one, so far (tests)
     // Some mesh of the last world has no field yet, or one that is not on the GPU. finish() makes the next update_world
     // wait for every field, also those of runtime meshes that keep changing (a capture calls it, then draws).

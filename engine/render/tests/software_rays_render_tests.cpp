@@ -16,6 +16,7 @@
 #include "fa/scene/lightmap_bake.h"
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/lightmap_uv.h"
+#include "fa/scene/mesh_relief.h"
 #include "fa/scene/mesh_store.h"
 #include "frame_graph.h"
 #include "renderer_ssgi.h"
@@ -453,6 +454,32 @@ TEST_CASE("software rays: an interactive frame leaves the fields to jobs, a capt
     own.r.set_software_rays_exact(false);
     own.draw(room.w);
     CHECK(own.r.software_rays_loading());
+}
+
+TEST_CASE("software rays: a realtime probe volume of a game being played asks for a relief instead of making it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    for (const bool exact : {false, true}) {
+        CAPTURE(exact);
+        Room room(0.4f, 0.8f, 0.0f, false);
+        const Entity volume = room.w.create("probes");
+        auto& v = room.w.add<ProbeVolumeComponent>(volume);
+        v.mode = ProbeVolumeMode::Realtime;
+        v.fitScene = false;
+        v.size = {6, 3, 6};
+        v.minSpacing = v.maxSpacing = 1.5f;
+        const Entity wall = make(room.w, "relief", {0, 1, 0});
+        auto& m = room.w.add<MeshRenderer>(wall);
+        m.displacementMap = "no/such/height.png";  // asked for like any other; it ends flat
+        m.displacementScale = exact ? 0.31f : 0.32f;
+        Own own(g);
+        REQUIRE_MESSAGE(own.ok, own.error);
+        own.r.set_software_rays_exact(exact);
+        own.draw(room.w, 4);
+        CHECK((displacement::reliefs_missed(room.w) > 0) == !exact);
+        CHECK_FALSE(displacement::reliefs_pending(room.w));  // no job pool here: taken by the frames
+    }
 }
 
 TEST_CASE("software rays: a still frame allocates no more for hundreds of meshes than for a few") {

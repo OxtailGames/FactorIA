@@ -89,7 +89,7 @@ struct StaticMesh {
     Mat4 world;
     bool receiver = false;
     bool castShadows = false;
-    std::shared_ptr<const MeshGeometry> relief;  // what is drawn when a displacement map moves it
+    std::optional<clusters::Key> relief;  // of a mesh a displacement map moves
 };
 
 // What a mesh holds as a number, for `stale`: its positions and triangles, to a tenth of a millimetre. The loader keeps the
@@ -102,6 +102,13 @@ std::uint64_t content_of(const MeshGeometry& g) {
     return h.h;
 }
 
+// A displaced mesh: what it is made from, never its triangles, which a cache may or may not hold.
+std::uint64_t key_content(const clusters::Key& key) {
+    Hasher h;
+    for (const std::uint8_t byte : key) h.i(std::int64_t(byte));
+    return h.h;
+}
+
 std::uint64_t mesh_content(const std::string& mesh, const ImportLimits& limits) {
     const auto g = load_mesh_geometry(mesh, limits);
     return g ? content_of(*g.value()) : 0;
@@ -109,7 +116,7 @@ std::uint64_t mesh_content(const std::string& mesh, const ImportLimits& limits) 
 
 }  // namespace
 
-Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world) {
+Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world, displacement::Wait wait) {
     std::vector<std::pair<std::string, Entity>> volumes;
     world.each<ProbeVolumeComponent>([&](Entity e, ProbeVolumeComponent&) {
         if (world.active_in_hierarchy(e)) volumes.emplace_back(world.id_of(e), e);
@@ -131,7 +138,7 @@ Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world) {
         if (moves(world, e)) return;
         std::string mesh = mr.mesh.empty() ? std::string("cube") : mr.mesh;
         // A displaced mesh is another surface: the pair's name stands for it.
-        const auto relief = displacement::relief_geometry(world, mr);
+        const auto relief = displacement::relief_key(world, mr, wait);
         if (relief) mesh = displacement::name_of(*displacement::settings_of(mr));
         meshes.push_back({world.id_of(e), std::move(mesh), e, world.world_matrix(e), receiver, mr.castShadows, relief});
     });
@@ -140,7 +147,7 @@ Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world) {
     std::map<std::string, std::uint64_t> content;  // by mesh: each is hashed once
     for (const StaticMesh& m : meshes)
         if (const auto [at, isNew] = content.try_emplace(m.mesh, 0); isNew)
-            at->second = m.relief ? content_of(*m.relief) : mesh_content(m.mesh, world.import_limits());
+            at->second = m.relief ? key_content(*m.relief) : mesh_content(m.mesh, world.import_limits());
 
     const bool hasDay = preview_time_of_day(world, 12.0).has_value();
     for (const auto& [id, e] : volumes) {
@@ -220,10 +227,7 @@ Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world) {
     return out;
 }
 
-void gather_probe_geometry(World& world, const std::vector<ProbeVolumeSpec>& volumes, BakeScene& scene,
-                           std::vector<std::vector<Vec3>>& triangles) {
-    scene = BakeScene{};
-    triangles.assign(volumes.size(), {});
+std::vector<ProbeGeometrySource> probe_geometry_sources(World& world, displacement::Wait wait) {
     // By id: the receivers of a spec are ids.
     std::vector<std::pair<std::string, Entity>> meshes;
     world.each<MeshRenderer>([&](Entity e, MeshRenderer& mr) {
@@ -234,36 +238,64 @@ void gather_probe_geometry(World& world, const std::vector<ProbeVolumeSpec>& vol
     });
     std::sort(meshes.begin(), meshes.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     const ImportLimits& limits = world.import_limits();
+    std::vector<ProbeGeometrySource> out;
+    out.reserve(meshes.size());
     for (const auto& [id, e] : meshes) {
         const MeshRenderer& mr = *world.get<MeshRenderer>(e);
-        Result<std::shared_ptr<const MeshGeometry>> loaded = displacement::relief_geometry(world, mr);
-        if (!loaded.value()) loaded = load_mesh_geometry(mr.mesh.empty() ? std::string("cube") : mr.mesh, limits);
-        if (!loaded) continue;  // a script's mesh or a missing file: the bake does not see it either
-        const MeshGeometry& g = *loaded.value();
-        const Mat4 m = world.world_matrix(e);
+        ProbeGeometrySource s;
+        s.relief = displacement::relief_source(world, mr, wait);
+        if (!s.relief) {
+            auto loaded = load_mesh_geometry(mr.mesh.empty() ? std::string("cube") : mr.mesh, limits);
+            if (!loaded) continue;  // a script's mesh or a missing file: the bake does not see it either
+            s.mesh = std::move(loaded.value());
+        }
+        s.id = id;
+        s.world = world.world_matrix(e);
+        s.castsShadow = mr.castShadows;
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+void expand_probe_geometry(const std::vector<ProbeGeometrySource>& sources, const std::vector<ProbeVolumeSpec>& volumes,
+                           BakeScene& scene, std::vector<std::vector<Vec3>>& triangles) {
+    scene = BakeScene{};
+    triangles.assign(volumes.size(), {});
+    for (const ProbeGeometrySource& source : sources) {
+        const Mat4& m = source.world;
+        const std::vector<Vec3>& positions = source.relief ? source.relief->positions : source.mesh->positions;
         BakeMesh out;
-        out.name = id;
-        out.positions.reserve(g.positions.size());
-        for (const Vec3& p : g.positions) out.positions.push_back(m.transform_point(p));
-        out.indices = g.indices;
+        out.name = source.id;
+        out.positions.reserve(positions.size());
+        for (const Vec3& p : positions) out.positions.push_back(m.transform_point(p));
+        out.indices = source.relief ? source.relief->indices : source.mesh->indices;
         // Front faces as drawn: a mirrored node of the model and a mirrored entity each turn the winding round.
         const bool flipped = mirrors_winding(m);
         std::size_t range = 0;
         for (std::size_t i = 0; i + 2 < out.indices.size(); i += 3) {
-            while (range < g.mirrored.size() && i >= g.mirrored[range].second) ++range;
-            const bool mirrored = range < g.mirrored.size() && i >= g.mirrored[range].first;
+            bool mirrored = false;
+            if (source.mesh) {
+                const auto& ranges = source.mesh->mirrored;
+                while (range < ranges.size() && i >= ranges[range].second) ++range;
+                mirrored = range < ranges.size() && i >= ranges[range].first;
+            }
             if (mirrored != flipped) std::swap(out.indices[i + 1], out.indices[i + 2]);
         }
         out.atlas = -1;
-        out.castsShadow = mr.castShadows;
+        out.castsShadow = source.castsShadow;
         for (std::size_t v = 0; v < volumes.size(); ++v) {
-            if (!std::binary_search(volumes[v].receivers.begin(), volumes[v].receivers.end(), id)) continue;
+            if (!std::binary_search(volumes[v].receivers.begin(), volumes[v].receivers.end(), source.id)) continue;
             triangles[v].reserve(triangles[v].size() + out.indices.size());
             for (std::uint32_t i : out.indices)
                 if (i < out.positions.size()) triangles[v].push_back(out.positions[i]);
         }
         scene.meshes.push_back(std::move(out));
     }
+}
+
+void gather_probe_geometry(World& world, const std::vector<ProbeVolumeSpec>& volumes, BakeScene& scene,
+                           std::vector<std::vector<Vec3>>& triangles, displacement::Wait wait) {
+    expand_probe_geometry(probe_geometry_sources(world, wait), volumes, scene, triangles);
 }
 
 std::vector<ProbeVolumeRead> probe_volume_reads(World& world, const std::vector<ProbeVolumeData>& volumes,

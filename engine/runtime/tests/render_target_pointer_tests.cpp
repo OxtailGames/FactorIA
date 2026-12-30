@@ -3,12 +3,16 @@
 // stretched cylinder. Real engine, real renderer (the headless GPU), real meshes.
 #include <doctest.h>
 
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 #include "fa/core/fs.h"
+#include "fa/core/image.h"
 #include "fa/runtime/engine.h"
+#include "fa/scene/mesh_relief.h"
 #include "fa/scene/mesh_store.h"
 
 using namespace fa;
@@ -70,12 +74,14 @@ struct Rig {
     Engine e;
     bool cylinder;
 
-    Rig(const char* name, const char* mesh, const char* scale)
+    // `timed`: a game being played, which waits for nothing.
+    Rig(const char* name, const char* mesh, const char* scale, bool timed = false)
         : project(name, mesh, scale), cylinder(std::string(mesh) == "cylinder") {
         EngineConfig c;
         c.projectDir = project.dir.generic_string();
         c.headless = true;
         c.hotReload = false;
+        c.timedLoads = timed;
         std::string err;
         REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
         REQUIRE(e.renderer());
@@ -168,6 +174,32 @@ TEST_CASE("render target pointer: a mesh that does not show a target leaves the 
     r.e.step(2);
     r.mouse(r.screen(60, 50), false);
     CHECK_FALSE(r.ia("toggle").hovered);
+}
+
+TEST_CASE("render target pointer: a game being played meets a relief once it is made, and never waits for it") {
+    for (const bool timed : {true, false}) {
+        CAPTURE(timed);
+        Rig r(timed ? "relief_timed" : "relief_exact", "quad", "[2, 1, 1]", timed);
+        // A black picture with no middle: the relief lies where the flat quad is, so the page is hit at the same place.
+        Image black;
+        black.width = black.height = 8;
+        black.rgba.assign(8 * 8 * 4, 0);
+        REQUIRE(save_png(black, "height.png").ok());
+        const Json fields{{"displacementMap", "height.png"}, {"displacementScale", 0.1}, {"displacementMiddle", 0.0}};
+        r.e.commands().call("scene.set_component",
+                            Json{{"id", "screen"}, {"component", "MeshRenderer"}, {"fields", fields}});
+        r.mouse(r.screen(60, 50), false);
+        CHECK(r.ia("toggle").hovered);  // the flat mesh meanwhile
+        // Later (asked, not waited for) only in the game being played.
+        CHECK((displacement::reliefs_missed(r.e.world()) > 0) == timed);
+        for (int i = 0; i < 6000 && displacement::reliefs_pending(r.e.world()); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK_FALSE(displacement::reliefs_pending(r.e.world()));
+        const std::uint64_t missed = displacement::reliefs_missed(r.e.world());
+        r.mouse(r.screen(50, 80), false);
+        CHECK(r.ia("slider").hovered);
+        CHECK(displacement::reliefs_missed(r.e.world()) == missed);  // the relief answers now
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------- procedural meshes

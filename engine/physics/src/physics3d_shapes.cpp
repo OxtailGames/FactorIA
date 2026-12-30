@@ -4,6 +4,7 @@
 #include <bit>
 #include <optional>
 #include <cmath>
+#include <new>
 #include <string_view>
 #include <unordered_set>
 
@@ -387,10 +388,22 @@ std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::
             options.limits = world.import_limits();
             options.maxTriangles = world.displacement_triangles();
             const double start = Profiler::now_ms();
-            const auto made =
-                displacement::geometry(*relief, meshError > 0.0f ? meshError : 0.0f, options, world.exported_game());
-            if (made) {
-                auto data = make_shape_data(made.value(), !bvh, bvh);
+            std::shared_ptr<ShapeData> data;
+            std::string error, hint;
+            try {
+                const auto made = displacement::geometry(*relief, meshError > 0.0f ? meshError : 0.0f, options,
+                                                         world.exported_game());
+                if (made) {
+                    data = make_shape_data(made.value(), !bvh, bvh);
+                } else {
+                    error = made.error().message;
+                    hint = made.error().hint;
+                }
+            } catch (const std::bad_alloc&) {
+                error = "there is not enough memory for the shape of the relief.";
+                hint = "Set a larger MeshRenderer.displacementError or Collider3D.meshError.";
+            }
+            if (data) {
                 shapes_[key] = data;
                 // A shape that arrives when a job ends would make the simulation depend on it: the step waits.
                 if (stepped_ && !warnedReliefStep_) {
@@ -403,8 +416,8 @@ std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::
                 }
                 return data;
             }
-            FA_WARN("physics", "Collider3D.displaced: '{}' collides without its relief. {} {}", relief->mesh,
-                    made.error().message, made.error().hint);
+            FA_WARN("physics", "Collider3D.displaced: '{}' collides without its relief: {} {}", relief->mesh, error,
+                    hint);
         }
         // Kept under the displaced name, so a failure is tried and said once.
         auto plain = shape_data(world, relief->mesh, bvh, meshError, problem);

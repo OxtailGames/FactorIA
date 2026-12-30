@@ -75,11 +75,13 @@ Json do_bake(Engine::Impl& I, const Json& args) {
         report_command_progress(std::format("displacement {}/{}: {}", ++done, pairs.size(), pair.settings.mesh));
         const auto start = std::chrono::steady_clock::now();
         const auto made = displacement::bake_to_cache(pair.settings, options);
-        if (!made) {
+        if (!made || made->bytes) {  // the command's work is the file: made and not written is not baked
             skipped.push_back({{"entities", pair.entities},
                                {"mesh", pair.settings.mesh},
-                               {"why", made.error().message},
-                               {"fix", made.error().hint}});
+                               {"why", made ? made->unwritten : made.error().message},
+                               {"fix", made ? "Check that the project's .factoria folder can be written and the disk "
+                                              "has room."
+                                            : made.error().hint}});
             continue;
         }
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();

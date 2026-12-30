@@ -63,6 +63,7 @@ class BackgroundLoader {
 public:
     static constexpr int kFixedUnitsPerFrame = 4;   // the exact budget of a run that does not depend on the machine
     static constexpr int kMaxInFlight = 16;         // units one job has queued on the IO thread at once
+    static constexpr int kMaxReliefs = 2;           // displaced meshes being made at once
     static constexpr std::size_t kHistory = 16;     // finished jobs load.status still answers for
     static constexpr int kMaxReplayUnits = 100000;  // the most units a replay entry may ask for in one frame
 
@@ -196,7 +197,9 @@ private:
         }
     };
     void submit_scan(Job& job);
-    void submit_units(Job& job, Renderer* renderer);
+    // `front`: the job's next unit is about to be run, so it is submitted whatever else is running.
+    void submit_units(Job& job, Renderer* renderer, bool front = false);
+    int reliefs_running() const;  // UnitKind::Relief units submitted and not yet made
     bool front_ready(const Job& job) const;
     void run_unit(Job& job, Renderer* renderer, Audio* audio, std::uint64_t& uploaded);
     void take_scan(Job& job, Renderer* renderer, Audio* audio);

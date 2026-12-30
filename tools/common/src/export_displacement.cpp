@@ -100,6 +100,14 @@ std::set<std::string> read_elsewhere(const std::vector<std::string>& files, cons
     return out;
 }
 
+// Bytes of a packed file, written in the export's own folder.
+Result<stdfs::path> staged_file(ExportAssets& ea, const std::string& name, const std::vector<std::uint8_t>& bytes) {
+    const stdfs::path file = ea.cacheDir / fs::path_from_utf8(displacement::packed_path(name));
+    std::string e;
+    if (!write_file(file, std::string(bytes.begin(), bytes.end()), &e)) return make_error(e, "");
+    return file;
+}
+
 // The file of a build that draws no clusters: the same surface, subdivided no further than its fallback holds. Kept in the
 // export's cache under its name while it is what the key says.
 Result<stdfs::path> coarse_file(ExportAssets& ea, const std::string& name, const Pair& pair,
@@ -118,9 +126,7 @@ Result<stdfs::path> coarse_file(ExportAssets& ea, const std::string& name, const
     }
     const auto baked = displacement::bake(pair.settings, options);
     if (!baked) return baked.error();
-    std::string e;
-    if (!write_file(file, std::string(baked->bytes.begin(), baked->bytes.end()), &e)) return make_error(e, "");
-    return file;
+    return staged_file(ea, name, baked->bytes);
 }
 
 // The numbers of a packed file for the report.
@@ -169,10 +175,12 @@ Result<void> convert_displacement(ExportAssets& ea, bool server) {
         Result<stdfs::path> file = stdfs::path();
         if (whole) {
             const auto made = displacement::bake_to_cache(pair.settings, options);
-            if (made)
+            if (!made)
+                file = made.error();
+            else if (!made->bytes)
                 file = ea.project.dir / fs::path_from_utf8(made->file);
             else
-                file = made.error();
+                file = staged_file(ea, name, *made->bytes);  // the project's cache could not be written
         } else {
             file = coarse_file(ea, name, pair, options);
         }
