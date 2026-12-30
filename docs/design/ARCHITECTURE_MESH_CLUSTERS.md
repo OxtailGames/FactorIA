@@ -190,13 +190,13 @@ Measured on an Apple M5 (Metal, Release, every frame waited for, the two ways al
 | Shadow maps | no gain: 2.33 to 2.45, 3.78 to 3.86, 3.24 to 3.20 and 4.79 to 4.69 ms |
 | Forward main pass at 1920 x 1080 | 17 to 23 % less frame time (23.4 to 19.5, 27.0 to 20.8, 37.6 to 28.8 ms: one layer, three layers, 100 instances), but not the same picture: Apple GPUs take the texture derivatives of an indexed draw that reuses vertices a little differently (a whole indexed mesh does too), a few hundred pixels of a textured picture off by more than 8/255, not the same from frame to frame |
 
-A mesh shader path (object and mesh functions on Metal reading the same lists, one meshlet a cluster) was measured in the
-forward main pass against both: 20.4, 22.6 and 29.3 ms in the three scenes, against 19.8, 23.3 and 30.0 ms of the
-compacted indices and 24.1, 28.9 and 39.2 ms of the sequential draws. It does not beat compaction by 10 % and has the same
-texture difference, so it is not built. On Vulkan (`VK_EXT_mesh_shader`) and Direct3D 12 (mesh pipelines) it would need:
-the extension or feature in `render.supports`, task or amplification and mesh stages in the shader tool's output (it
-writes vertex, fragment and compute only), a pipeline kind and an indirect dispatch for them in the backend, and the
-lists and pool bound to those stages.
+A mesh shader path (object and mesh functions on Metal reading the same lists, one meshlet a cluster) was measured in
+the forward main pass against both: 20.4, 22.6 and 29.3 ms in the three scenes, against 19.8, 23.3 and 30.0 ms of the
+compacted indices and 24.1, 28.9 and 39.2 ms of the sequential draws. It does not beat compaction by 10 % and has the
+same texture difference, so it is not built. On Vulkan (`VK_EXT_mesh_shader`) and Direct3D 12 (mesh pipelines) it
+would need: the extension or feature in `render.supports`, task or amplification and mesh stages in the shader tool's
+output (it writes vertex, fragment and compute only), a pipeline kind and an indirect dispatch for them in the
+backend, and the lists and pool bound to those stages.
 
 ## Skinned models
 
