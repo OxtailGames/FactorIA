@@ -563,7 +563,8 @@ void GpuScene::lift(std::uint32_t s) {
 const std::vector<GpuHistory>& GpuScene::hand_over() {
     left_.clear();
     for (const Slot& slot : slots_)
-        if (!slot.entity.is_null()) left_.push_back({slot.entity, slot.prev, slot.committed, postSerial_, slot.teleports});
+        if (!slot.entity.is_null())
+            left_.push_back({slot.entity, slot.prev, slot.committed, postSerial_, slot.teleports});
     return left_;
 }
 
