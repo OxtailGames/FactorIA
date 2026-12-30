@@ -66,6 +66,7 @@ struct GpuSkinRecord {
     bool boxed = false;               // lo and hi hold one
     bool fresh = true;                // nothing of it is in the images yet
     bool changed = false;             // pack() found another pose or box
+    bool still = false;               // of this build: pack() would find nothing to do, so it is not called
     std::uint64_t serial = 0;         // Animator::rt.poseSerial of the palettes packed (0: unknown)
     std::uint64_t grown = 0;          // of the weights the box was found with
     std::vector<MorphNameMap> names;  // one for each of GpuSkinDraw::morphs

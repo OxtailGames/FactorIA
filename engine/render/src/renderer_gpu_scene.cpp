@@ -1082,8 +1082,10 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
             if (const GpuSkinDraw* skin = variants_[slot.variant].skin.get()) {
                 const Animator* a = read.get<Animator>(slot.entity);
                 // The same write of the palettes as the record holds fits: their sizes need no look.
-                const bool held = a && slot.skin != kNone && a->rt.poseSerial != 0 &&
-                                  a->rt.poseSerial == skins_.records()[slot.skin].serial;
+                GpuSkinRecord* record = slot.skin != kNone ? &skins_.records()[slot.skin] : nullptr;
+                const bool held = a && record && a->rt.poseSerial != 0 && a->rt.poseSerial == record->serial;
+                // Its own slot's alone: no other chunk writes it. A morph's weights have no serial to go by.
+                if (record) record->still = held && record->boxed && !record->fresh && skin->morphs.empty();
                 if (!held && !skin->fits(a)) {
                     verdict_[i] = 2;
                     continue;
@@ -1182,6 +1184,10 @@ void GpuScene::update_skins(World& world) {
         for (std::size_t i = c.begin; i < c.end; ++i) {
             GpuSkinRecord& r = records[i];
             if (r.slot == GpuSkinRecord::kNone) continue;
+            if (r.still) {  // found by check(): a character that stands still costs nothing here
+                r.still = false;
+                continue;
+            }
             const Slot& slot = slots_[r.slot];
             const Variant& v = variants_[slot.variant];
             skins_.pack(r, *v.skin, v.mesh, v.levels, v.skin->jointed ? read.get<Animator>(slot.entity) : nullptr,
