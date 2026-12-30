@@ -243,11 +243,21 @@ void Editor::at_section_P3(AtScript& at) {
             size_t undo = 0;
             std::string original, afterGradient;
             double len = 0, t1 = 0;
+            double doubleClickSeconds = 0;
             int count = 0;
             float x0 = 0, y0 = 0;
             Vec2 start{};
         };
         auto ps = std::make_shared<Ps>();
+        // two clicks a few frames apart are a double click, however slow the frames
+        auto slow_double_clicks = [this, &step, ps](bool on) {
+            step(1, [this, ps, on] {
+                toolui::InputSettings settings = shell_->ui().input_settings();
+                if (on) ps->doubleClickSeconds = settings.doubleClickSeconds;
+                settings.doubleClickSeconds = on ? 5.0 : ps->doubleClickSeconds;
+                shell_->ui().set_input_settings(settings);
+            });
+        };
         const std::string rel = "assets/vfx/effect.vfx.json";
         auto wait_until = [this, &step](std::function<bool()> cond) {
             step(1, [this, cond] {
@@ -419,8 +429,10 @@ void Editor::at_section_P3(AtScript& at) {
         });
 
         // ---- curve keys: one added by a double click, dragged, and a second one by another double click
+        slow_double_clicks(true);
         click_widget("pt:curve:sizeCurve");
         click_widget("pt:curve:sizeCurve");
+        slow_double_clicks(false);
         step(3, [this, ps, emitter_of] {
             const Json c = emitter_of().contains("sizeCurve") ? emitter_of()["sizeCurve"] : Json::array();
             at_check(c.is_array() && c.size() == 1, "a double click on the size curve added one key: " + c.dump());
@@ -436,8 +448,10 @@ void Editor::at_section_P3(AtScript& at) {
             at_check(undo_depth() == ps->undo + 3, "...as one undo step");
         });
         step(40, [] {});
+        slow_double_clicks(true);
         drag("pt:curve:sizeCurve", Vec2{-80, 0}, Vec2{0, 0});
         drag("pt:curve:sizeCurve", Vec2{-80, 0}, Vec2{0, 0});
+        slow_double_clicks(false);
         step(3, [this, ps, emitter_of] {
             const Json c = emitter_of().contains("sizeCurve") ? emitter_of()["sizeCurve"] : Json::array();
             at_check(c.is_array() && c.size() == 2 && c[0][0].get<double>() < c[1][0].get<double>(),
