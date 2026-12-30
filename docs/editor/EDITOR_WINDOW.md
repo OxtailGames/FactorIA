@@ -69,17 +69,15 @@ and the fields of the frame; the panels that are not redrawn yet stay dark.
 
 ## Language
 
-**Language** on that page (also on the start screen) is the language of the editor's own texts: **System** (the default:
-the first of your system's languages the editor has a table for, else English) or one of the languages by its own name.
-It changes at once, menus, window titles, open windows and toasts included, without reloading the project. It is kept as
-`language` in `editor_interface.json` (`""` or `"system"` for the system's). An agent reads and writes it only as the
-rules for your own settings allow.
+The editor is in English. Its texts are in tables ready to be translated (docs/design/TOOLUI.md, "Texts"), and a
+language is offered, on the Interface page and to a system set to it, once its translation is whole. Spanish has begun:
+`"language": "es"` in `editor_interface.json`, written by hand, shows what there is of it, with the rest in English. An
+agent reads and writes that key only as the rules for your own settings allow.
 
 What the project wrote (names, its windows' texts), what the engine says (errors, logs) and code names are shown as they
 are. What goes to disk or to a command result is in English in every language, `editor.ui.*` node ids are the same, and
 `editor.ui.list` gives the English names (menu entries, and texts put together with a project's names, can show in
-yours). The search fields of Settings and of the menus find an entry by its name in your language or in English. Spanish
-covers the menu bar, the start screen and Interface settings; the rest of the editor still shows in English.
+yours). The search fields of Settings and of the menus find an entry by its name in your language or in English.
 
 ## The layout file
 

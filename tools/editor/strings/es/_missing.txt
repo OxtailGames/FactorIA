@@ -4767,6 +4767,7 @@ editor.settings.extensions.nameHint
 editor.settings.extensions.nameTip
 editor.settings.extensions.noFile
 editor.settings.extensions.noHooks
+editor.settings.extensions.noProject
 editor.settings.extensions.noRuns
 editor.settings.extensions.noSkills
 editor.settings.extensions.noneYet

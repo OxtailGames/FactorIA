@@ -64,6 +64,8 @@ public:
     static bool needs_project(const SettingsPage& page) {
         return page.group == SettingsArea::Project || page.id == "memory";
     }
+    // A row its page does not show now: the search does not find it.
+    void set_hidden(std::string_view row, bool hidden);
     const std::string& lit() const { return lit_; }
     const std::string& query() const { return query_; }
     bool narrow() const { return narrow_; }
@@ -96,7 +98,10 @@ private:
     void declare_results(toolui::Ui& ui);
     void declare_page(toolui::Ui& ui);
 
+    std::vector<const SettingsRow*> found(const toolui::Strings& strings) const;
+
     std::vector<Page> pages_;
+    std::vector<std::string_view> hidden_;
     std::string page_ = "general";
     std::string query_, lit_, reveal_, rootId_;
     double litUntil_ = 0.0;

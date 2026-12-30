@@ -12,7 +12,7 @@ using namespace toolui;
 
 void declare_interface_page(SettingsForm& form, InterfacePage& page) {
     InterfaceSettings& s = page.settings;
-    {
+    if (page.chooseLanguage) {
         std::vector<DropOption> options;
         options.reserve(page.languages.size() + 2);
         options.push_back({.key = "system",

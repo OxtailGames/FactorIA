@@ -684,6 +684,7 @@ public:
     InterfaceSettings savedPerson_;  // what the person's file was last told
     // The language to show: the person's choice, else the system's (English if the editor has none that fits).
     std::string interface_language() const;
+    bool language_chosen_here() const;
     void apply_interface();
     std::vector<std::string> systemLanguages_;  // filled by run(): empty in tests and the autotest, which read English
     std::string autotestLanguage_;              // FA_EDITOR_AUTOTEST_LANGUAGE, in the autotest only

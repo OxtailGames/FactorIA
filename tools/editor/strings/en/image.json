@@ -116,7 +116,7 @@
         "x": "X",
         "y": "Y"
       },
-      "invalid": "This document does not load: {why}",
+      "invalid": "This document does not load:",
       "invalidFix": "Fix the file (image.info says what is wrong), then Reload.",
       "invalidShort": "The document does not load.",
       "larger": "Larger",

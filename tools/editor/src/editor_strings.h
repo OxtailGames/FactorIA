@@ -5,6 +5,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "fa/toolui/text.h"
 
@@ -12,6 +13,12 @@ namespace fa::editor {
 
 // Adds the editor's tables to `strings`: English and the language in use at once, the others when they are chosen.
 void add_editor_strings(toolui::Strings& strings);
+
+// The languages a person is offered, and the system's can bring: those whose tables are whole. The others are there to be
+// worked on: "language" in editor_interface.json, written by hand, shows one, and the tests read them.
+bool language_offered(std::string_view language);
+// The language to start in on a system that prefers `wanted`, in that order.
+std::string system_language(const toolui::Strings& strings, const std::vector<std::string>& wanted);
 
 // An explanation whose English is in the code (the doc string of a field, a component or a command): what table
 // "reference" of the language in use says for reference.<kind>.<name>, else the English.

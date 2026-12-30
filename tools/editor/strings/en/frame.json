@@ -140,7 +140,7 @@
       "regenerate": "Regenerate",
       "regenerateNoneTip": "Select a made asset (one with a recipe) to make it again; none is out of date",
       "regenerateStale": "Regenerate stale ({n})",
-      "regenerateStaleTip": "Make every out-of-date asset again (assets.regenerate {stale: true})",
+      "regenerateStaleTip": "Make every out-of-date asset again (assets.regenerate with stale)",
       "regenerateTip": "Make the selected asset again from its recipe (assets.regenerate)",
       "renameDot": "A name cannot start with a dot, or end with a dot or a space",
       "renameEmpty": "Type a name",

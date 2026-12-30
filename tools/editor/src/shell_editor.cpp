@@ -12,6 +12,7 @@
 #include "anim3d_view.h"
 #include "anim_clips_panel.h"
 #include "editor_internal.h"
+#include "editor_strings.h"
 #include "log_panel.h"
 #include "log_views.h"
 #include "fa/core/fs.h"
@@ -239,7 +240,7 @@ std::string Editor::interface_language() const {
     };
     if (known(interface_.language)) return interface_.language;
     if (known(autotestLanguage_)) return autotestLanguage_;
-    return strings.best_language(systemLanguages_);
+    return system_language(strings, systemLanguages_);
 }
 
 void Editor::apply_interface() {

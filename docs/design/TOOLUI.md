@@ -175,7 +175,8 @@ in use are parsed.
   are `{name}`; a text with a number takes `count` and has one form per plural category (`{"one": ..., "other": ...}`).
   Until it is translated, add its key to `strings/es/_missing.txt`.
 - **Add a language**: a folder `strings/<tag>/` with the same files and nesting, its own name in `$name` of one of them,
-  and a `_missing.txt` with what it does not translate yet. The choice in Interface settings lists it.
+  and a `_missing.txt` with what it does not translate yet. `language_offered` (editor_strings.cpp) names it once it is
+  whole: until then Interface settings does not list it and a system set to it starts in English.
 - **Models and jobs** return a `Text` (key and arguments), not a sentence; `Editor::english` gives the English one for
   what an agent reads or a file keeps.
 

@@ -16,8 +16,9 @@ struct InterfacePage {
     bool project = true;    // the switches a project's layout keeps need one
     // What a build changed: the caller's to apply and to keep.
     bool changed = false, trackpadChanged = false;
-    // The languages there are (code, own name), the name of the one "the system's" comes to, and whether the
+    // Whether there is a language to choose. Then: the languages there are (code, own name), the name of the one "the system's" comes to, and whether the
     // pseudo-language is offered too.
+    bool chooseLanguage = true;
     std::vector<std::pair<std::string, std::string>> languages{};
     std::string systemLanguage{};
     bool pseudo = false;

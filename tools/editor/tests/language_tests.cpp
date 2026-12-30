@@ -191,6 +191,12 @@ TEST_CASE("language: English and the languages there are, named in their own wor
     CHECK(strings.best_language({"ja-JP"}) == "en");
     CHECK(strings.best_language({}) == "en");
 
+    // Only a whole translation is offered: a system in another language starts in English.
+    CHECK(fa::editor::language_offered("en"));
+    CHECK_FALSE(fa::editor::language_offered("es"));
+    CHECK(fa::editor::system_language(strings, {"es-ES", "en-US"}) == "en");
+    CHECK(fa::editor::system_language(strings, {}) == "en");
+
     const auto generation = strings.generation();
     CHECK_FALSE(strings.set_language("xx").ok());
     CHECK(strings.language() == "en");

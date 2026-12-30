@@ -46,7 +46,7 @@
                 "alreadyExistsAShaderSnippetWritten": "'{doc}' already exists (a shader snippet written by hand?) and the new material would use that name. Pick another name for the material; nothing was written.",
                 "cannotWrite": "Cannot write {rel}: {why} {hint}",
                 "cannotWrite2": "Cannot write {rel}: {why}",
-                "cannotWriteTheShaderSnippetOf": "Cannot write the shader snippet of {rel}: {error}{strayNote}",
+                "cannotWriteTheShaderSnippetOf": "Cannot write the shader snippet of {rel}: {error}",
                 "finishTheDragFirst": "Finish the drag first.",
                 "thereIsNoNodeTypePick": "There is no node type \"{type}\": pick one from the palette (material.graph.nodes lists them).",
                 "theGraphHasAnOutputNode": "The graph has an output node already: a graph has exactly one.",

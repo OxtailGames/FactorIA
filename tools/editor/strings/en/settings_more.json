@@ -114,6 +114,7 @@
         "off": "Off",
         "onTip": "Off: no agent loads it; its settings stay.",
         "onlyProject": "Only for this project",
+        "noProject": "Open a project first: this is kept with a project.",
         "onlyProjectTip": "Kept in this project's .factoria/extensions.json instead of your ai.json. A project's plugin runs only after you trust the project.",
         "pasteHooks": "Paste hooks...",
         "path": "Folder or plugin",

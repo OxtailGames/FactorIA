@@ -25,6 +25,13 @@ toolui::Text described(const toolui::Strings& strings, std::string_view kind, st
     return toolui::literal_text(strings.translation_or(key, english));
 }
 
+bool language_offered(std::string_view language) { return language == "en"; }
+
+std::string system_language(const toolui::Strings& strings, const std::vector<std::string>& wanted) {
+    std::string best = strings.best_language(wanted);
+    return language_offered(best) ? best : std::string("en");
+}
+
 std::string english_of(const toolui::Text& text) {
     static const toolui::Strings strings = [] {
         toolui::Strings out;
