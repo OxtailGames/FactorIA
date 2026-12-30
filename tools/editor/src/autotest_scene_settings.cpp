@@ -83,6 +83,8 @@ void Editor::at_section_Q3(AtScript& at) {
         at_check(p.is_object() && p.value("strength", 0.0) == 1.5 && !p.contains("tint"),
                  "...and writes only that param to SceneSettings.skyMaterialParams");
         at_check(undo_depth() == *depth0 + 2, "...as a second undo step");
+        lastEditKey_
+            .clear();  // what the control does when its gesture ends: the Reset below is another step, however soon
     });
     step(6, [this] {
         at_check(at_enabled("insp:SceneSettings:matreset:strength") && !at_enabled("insp:SceneSettings:matreset:tint"),

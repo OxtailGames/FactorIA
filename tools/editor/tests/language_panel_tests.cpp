@@ -51,11 +51,13 @@ void find_unmarked(EditorRig& rig, const std::string& where, std::set<std::strin
     // What the engine or the tools say in English, shown as they say it: the setup doctor, the documentation of the
     // fields of a command, what a toolchain or a build lacks, the frame generation report, an example of a value, the
     // providers of the AI with what each of their modes allows, and the groups of its roles.
-    static const std::array<std::string_view, 12> kEngine = {"/page:setup/row:setup.",
+    static const std::array<std::string_view, 14> kEngine = {"/page:setup/row:setup.",
                                                              "/page:graphics/row:graphics.rt",
                                                              "/page:graphics/row:graphics.pt",
                                                              "/page:graphics/frameGenLine",
                                                              "/toolWarning:",
+                                                             "/setupWhy:",
+                                                             "/row:android.found/",
                                                              "/page:feedback/unavailable",
                                                              "/row:linux.categories/",
                                                              "/page:agents/claude-code/mode",

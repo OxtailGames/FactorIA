@@ -1284,8 +1284,9 @@ void Editor::regenerate_assets(const Json& args) {
 // "N assets are out of date  [Regenerate] [Not now]", over the bottom of the window.
 void Editor::declare_recipe_notice() {
     ProjectBrowser& pb = projBrowser_;
-    if (!engine_ || !shell_ || !files_ || pb.project != projectDir_ || pb.staleList.empty()) return;
+    if (!engine_ || !shell_ || !files_) return;
     std::erase_if(files_->dialogNodes, [](const auto& node) { return node.first.starts_with("recipe:"); });
+    if (pb.project != projectDir_ || pb.staleList.empty()) return;
     if (pb.staleJoinedAt != pb.revision) {
         pb.staleJoinedAt = pb.revision;
         pb.staleJoined.clear();

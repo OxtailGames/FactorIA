@@ -146,6 +146,10 @@ void Editor::at_section_Y(AtScript& at) {
             atWaitUntil_ = [this] { return at_visible("recipe:notice"); };
         });
         click("recipe:regenerate");
+        step(1, [this] {  // the list of files is read again on its job
+            atWaitCount_ = 0;
+            atWaitUntil_ = [this] { return !at_visible("recipe:notice"); };
+        });
         step(6, [this, png] {
             at_check(stale_assets(projBrowser_.listing).empty(),
                      "the banner's Regenerate made the stale picture again");

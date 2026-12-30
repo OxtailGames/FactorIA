@@ -225,6 +225,20 @@ TEST_CASE("toolui tabs: a drag and Shift with the arrows move one, and Escape gi
     CHECK(r.order() == "b c a ");
 }
 
+TEST_CASE("toolui tabs: a strip narrower than one tab keeps the chosen one inside it") {
+    Row r(numbered_keys(5));
+    Stage s([&](Ui& ui) { r.declare(ui); });
+    for (const float width : {90.0f, 70.0f}) {
+        CAPTURE(width);
+        s.width = width;
+        settle(s);
+        REQUIRE(s.has("t/strip/tab:Tab 1"));
+        const fa::Rect tab = s.at("t/strip/tab:Tab 1").rect;
+        CHECK(tab.w >= 1.0f);
+        CHECK(tab.x + tab.w <= width);
+    }
+}
+
 TEST_CASE("toolui tabs: the ones that do not fit are in a menu, and the chosen one is always on screen") {
     Row r(numbered_keys(30));
     Stage s([&](Ui& ui) { r.declare(ui); });
