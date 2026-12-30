@@ -3,11 +3,13 @@
 #include <array>
 #include <doctest.h>
 
+#include <chrono>
 #include <map>
 #include <regex>
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include "editor_internal.h"
 #include "editor_rig.h"
@@ -30,7 +32,10 @@ void speak(EditorRig& rig, const char* language) {
 void open(EditorRig& rig, const std::string& panel) {
     rig.ed->open_panel(panel);
     rig.frames(8);
-    for (int tries = 0; tries < 600 && !rig.busy().empty(); ++tries) rig.frame();
+    for (int tries = 0; tries < 5000 && !rig.busy().empty(); ++tries) {
+        rig.frame();
+        if (tries > 200) std::this_thread::sleep_for(std::chrono::milliseconds(1));  // a file being written
+    }
 }
 
 }  // namespace
