@@ -563,7 +563,7 @@ void GpuScene::lift(std::uint32_t s) {
 const std::vector<GpuHistory>& GpuScene::hand_over() {
     left_.clear();
     for (const Slot& slot : slots_)
-        if (!slot.entity.is_null()) left_.push_back({slot.entity, slot.prev, slot.committed, postSerial_});
+        if (!slot.entity.is_null()) left_.push_back({slot.entity, slot.prev, slot.committed, postSerial_, slot.teleports});
     return left_;
 }
 
@@ -1149,6 +1149,11 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
             if (slot.casts) log_shadow(slot);
             place(slot, model);
             if (slot.casts) log_shadow(slot);
+            // A teleport is no motion: where it was is nothing to blur from.
+            if (const std::uint32_t t = world.teleport_count(slot.entity); t != slot.teleports) {
+                slot.teleports = t;
+                slot.committed = slot.prev = model;
+            }
             if (!slot.changed) {
                 slot.changed = true;
                 changed_.push_back(s);
@@ -1419,6 +1424,7 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
             slot.generation = generation;
             slot.entity = sm.entity;
             slot.committed = slot.prev = sm.model;
+            slot.teleports = world.teleport_count(sm.entity);
             if (sm.entity.index >= slotOf_.size()) slotOf_.resize(std::size_t(sm.entity.index) + 1, kNone);
             slotOf_[sm.entity.index] = s;
             ++live_;
@@ -1449,6 +1455,10 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
         const Color t = sm.mr->tint;
         slot.tint = pack_instance_tint(to_scene(Color{t.r, t.g, t.b, 1.0f}, linear_));
         place(slot, sm.model);
+        if (const std::uint32_t t = world.teleport_count(sm.entity); t != slot.teleports) {  // no motion, as above
+            slot.teleports = t;
+            slot.committed = slot.prev = sm.model;
+        }
         // The boxes of the casters and the receivers are kept: a mesh, a matrix or a shadow switch changes them.
         if (std::memcmp(&lo, &slot.lo, sizeof(lo)) != 0 || std::memcmp(&hi, &slot.hi, sizeof(hi)) != 0 ||
             cast != slot.casts || received != slot.receives)

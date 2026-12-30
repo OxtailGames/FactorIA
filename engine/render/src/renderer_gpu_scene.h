@@ -89,6 +89,7 @@ struct GpuHistory {
     Entity entity;
     Mat4 prev, cur;          // the models of the history steps `step - 1` and `step`
     std::uint64_t step = 0;  // the postSerial they are of
+    std::uint32_t teleports = 0;  // World::teleport_count when `cur` was taken
 };
 
 // Counted by the GPU and read back a few frames later; what was recorded this frame otherwise.
@@ -440,6 +441,7 @@ private:
         std::uint8_t rayLevel = 0;  // of ray_records, for its hysteresis
         std::uint64_t seen = 0;
         std::uint64_t movedAt = 0;  // the history step in which it last moved
+        std::uint32_t teleports = 0;  // World::teleport_count of the model it holds
         Mat4 model, committed, prev;
         std::uint32_t tint = 0;  // pack_instance_tint
         Vec3 lo, hi;             // the world box of the nearest level

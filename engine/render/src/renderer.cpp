@@ -361,7 +361,7 @@ namespace {
 template <class Models>
 void keep_histories(Models& models, const std::vector<render::GpuHistory>& from, std::uint64_t postSerial) {
     if (from.empty()) return;
-    for (const render::GpuHistory& h : from) models[h.entity.bits()] = {h.prev, h.cur, h.step};
+    for (const render::GpuHistory& h : from) models[h.entity.bits()] = {h.prev, h.cur, h.step, h.teleports};
     std::erase_if(models, [&](const auto& kv) { return kv.second.frame + 1 < postSerial; });
 }
 

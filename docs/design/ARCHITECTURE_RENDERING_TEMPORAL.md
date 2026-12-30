@@ -167,7 +167,8 @@ The readers of the image: the temporal antialiasing and the temporal upscaler (r
 - **The history of the models (`Impl::prevModels`).** Each opaque item the camera draws has an entry keyed by its entity: its
   previous and current model and the frame stamp (`postSerial`) it was last drawn in. `fill_prev_models` runs before
   `build_batches`: an entity drawn in the frame before takes its previous model; a new one, or one not drawn in the frame before
-  (culled, hidden, another camera), takes its own current model (no motion of its own, only the camera's), and so does every item in the
+  (culled, hidden, another camera), takes its own current model (no motion of its own, only the camera's), as does a teleported one
+  (`World::teleport_count` changed: `entity.teleport()`; a record of the GPU scene follows the same rule), and so does every item in the
   first frame after a camera cut (`PostPlan::prevValid` false). Entries not touched for a frame are dropped, once per frame. The floating
   origin shift moves both models of every entry by the same shift as the camera's matrices (`origin_shifted`), so a rebase is not a
   motion. Instances of one batch keep each their own previous model: the rows are uploaded next to the instance matrices, in the same order.
