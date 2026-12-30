@@ -191,6 +191,9 @@ struct ProjectSettings {
     // with without clusters.
     int renderDisplacementTriangles = 4'000'000;
     int renderDisplacementFallbackTriangles = 200'000;
+    // "render": {"terrainDisplacementTriangles": 500000} (docs/BIG_WORLDS_RELIEF.md): the most triangles the
+    // finer grids of a Terrain with displacement draw; 0 = no terrain relief.
+    int renderTerrainDisplacementTriangles = 500'000;
     // "render": {"meshClusterBudget": 512} (M129.4a): the GPU memory the clusters share, in MB, 16 to 2047; 0 (unwritten)
     // is the platform's: 512, and 256 on Android and iOS.
     int renderMeshClusterBudget = 0;

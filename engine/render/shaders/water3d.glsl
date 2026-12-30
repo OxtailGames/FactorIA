@@ -107,7 +107,9 @@ void fa_ocean_vertex(inout VertexData v) {
     float m = 0.0;
     if (odd.x + odd.y > 0.5) {
         float dist = distance(vec3(xz.x, fa_w0.z, xz.y), fa_w9.xyz);
-        m = clamp((dist - (4.5 * ps - 3.0 * FA_OCEAN_NODE0)) / (1.5 * ps), 0.0, 1.0);
+        // the width of the finest node: fa_w0.y is 2 + the levels finer than level 0 (Water.nearDetail)
+        float finest = FA_OCEAN_NODE0 * (fa_w0.y < 2.5 ? 1.0 : (fa_w0.y < 3.5 ? 0.5 : 0.25));
+        m = clamp((dist - (4.5 * ps - 3.0 * finest)) / (1.5 * ps), 0.0, 1.0);
     }
     vec2 pa = xz;
     vec2 pb = xz;

@@ -40,6 +40,11 @@ std::optional<clusters::Key> relief_key(World& world, const MeshRenderer& render
 // Takes what a job of this world finished and starts the next (one at a time). True while something asked with Later
 // has not arrived. What was asked for before a scene or a project change is dropped.
 bool reliefs_pending(World& world);
+// The engine calls it once a frame: the triangles kept for every world have a budget, and what was asked for in this
+// frame or the one before is never dropped to make room.
+void next_relief_frame();
+// For tests: the budget of triangles kept (0 = the default); returns the one before.
+std::uint64_t set_relief_budget(std::uint64_t triangles);
 // How many answers of this world so far were "flat for now".
 std::uint64_t reliefs_missed(const World& world);
 // Cancels the job of this world and forgets what waits (the engine, before it waits for its jobs).

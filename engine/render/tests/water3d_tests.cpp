@@ -696,6 +696,39 @@ TEST_CASE("water3d: the ocean's patch is built once, and a camera that moves bui
     CHECK(waters->ocean_patch_builds() == built);
 }
 
+TEST_CASE("water3d: Water.nearDetail draws finer patches near the camera and no sky shows between the levels") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    WaterRenderer* waters = RendererTestAccess::waters(g.renderer);
+    REQUIRE(waters != nullptr);
+    const Color magenta{1.0f, 0.0f, 1.0f, 1.0f};
+    for (float height : {1.0f, 2.5f, 5.0f, 9.0f}) {
+        World w;
+        add_sea_camera(w, height, 2000.0f);
+        const Entity cam = w.entities_with<Camera>().front();
+        w.get<Transform>(cam)->rotation = {-45.0f, 0.0f, 0.0f};  // only water in sight
+        w.settings().skyColor = magenta;
+        w.settings().horizonColor = magenta;
+        auto sky_at = [](const Image& img, int x, int y) {
+            const Color c = img.pixel(x, y);
+            return c.r > 0.9f && c.g < 0.1f && c.b > 0.9f;
+        };
+        REQUIRE(sky_at(g.render(w), 160, 90));  // without the sea, a hole reads as this
+        const Entity sea = add_sea(w, 10.0f, 0.5f);
+        w.get<Water>(sea)->reflection = 0.0f;  // the sea must not be the sky's colour itself
+        g.render(w);
+        const std::size_t plain = waters->ocean_nodes();
+        w.get<Water>(sea)->nearDetail = 2;
+        const Image img = g.render(w);
+        INFO("camera " << height << " m up");
+        CHECK(waters->ocean_nodes() > plain);
+        int holes = 0;
+        for (int y = 0; y < img.height; ++y)
+            for (int x = 0; x < img.width; ++x) holes += sky_at(img, x, y) ? 1 : 0;
+        CHECK(holes == 0);
+    }
+}
+
 // ---- W2a: what the water does with what is under it ----
 
 TEST_CASE("water3d depth: a shallow bottom shows through and is lighter than a deep one") {

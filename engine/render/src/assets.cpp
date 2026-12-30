@@ -213,7 +213,8 @@ void compute_bounds(const std::vector<MeshVertex>& v, Vec3& bmin, Vec3& bmax) {
 
 // A buffer of immutable contents: a vertex buffer, or an index buffer when `index`.
 // `accel` (ray tracing is on: Assets::set_accel_input) also lets an acceleration structure build read it. `storage` lets a compute shader
-// read it too (the skinning kernel of the ray tracing scene reads the vertices and the skin weights of a skinned part).
+// read it too (the skinning kernel of the ray tracing scene reads the vertices and the skin weights of a skinned part). With
+// no `data` the buffer is made empty, to be filled with stage_copy.
 gpu::Buffer make_data_buffer(gpu::Device& device, const void* data, std::size_t bytes, const char* label,
                              bool index = false, bool accel = false, bool storage = false) {
     gpu::BufferDesc d;
@@ -224,7 +225,10 @@ gpu::Buffer make_data_buffer(gpu::Device& device, const void* data, std::size_t 
     d.usage.accelBuildInput = accel;
     d.usage.copySrc = accel;  // a ray hit reads a copy of it (rt_surfaces.h)
     d.usage.storageBuffer = storage;
-    d.data = gpu::Range{data, bytes};
+    if (data)
+        d.data = gpu::Range{data, bytes};
+    else
+        d.usage.copyDst = true;
     d.label = label;
     return device.make_buffer(d);
 }
@@ -2708,12 +2712,31 @@ bool Assets::upload_displaced(DisplacedUpload& up, const DisplacedCut& cut, std:
                 budget -= std::min(budget, count * p.stride);
                 if (up.first < p.count) continue;
             } else {
-                // A buffer of its own is made with its data: one piece, however large.
+                // A buffer of its own: made with its data when the whole piece fits what is left of this frame's budget,
+                // else made empty and filled a budget's worth a frame (nothing draws it until the mesh is whole).
                 const std::size_t bytes = p.count * p.stride;
                 const bool index = up.piece == 1;
                 const bool accel = up.piece <= 2 && accelInput_;
-                *p.own = make_data_buffer(gpu_.device(), p.data, bytes, p.label, index, accel);
-                budget -= std::min(budget, bytes);
+                if (up.first == 0 && bytes <= budget) {
+                    *p.own = make_data_buffer(gpu_.device(), p.data, bytes, p.label, index, accel);
+                    budget -= bytes;
+                } else {
+                    if (up.first == 0) *p.own = make_data_buffer(gpu_.device(), nullptr, bytes, p.label, index, accel);
+                    const std::size_t count = std::min(p.count - up.first, std::max<std::size_t>(budget / p.stride, 1));
+                    gpu_.note_work();
+                    if (stage_copy(gpu_.device(), gpu_.commands(), *p.own, up.first * p.stride,
+                                   static_cast<const std::byte*>(p.data) + up.first * p.stride, count * p.stride,
+                                   index)) {
+                        up.first += std::uint32_t(count);
+                    } else {
+                        // No memory for the source of the copy: the buffer is made with all its data at once.
+                        gpu_.device().destroy_buffer(*p.own);
+                        *p.own = make_data_buffer(gpu_.device(), p.data, bytes, p.label, index, accel);
+                        up.first = std::uint32_t(p.count);
+                    }
+                    budget -= std::min(budget, count * p.stride);
+                    if (up.first < p.count) continue;
+                }
             }
         }
         up.first = 0;

@@ -957,7 +957,9 @@ void Physics3D::sync(World& world) {
                 else {
                     if (!b.hf) b.hf = std::make_shared<HeightfieldShape>();
                     HeightfieldEdit edit;
-                    problem = update_heightfield(*b.hf, world.id_of(e), *terrain, *heights, edit);
+                    problem = update_heightfield(
+                        *b.hf, world.id_of(e), *terrain, *heights, edit,
+                        {world.import_limits(), world.import_limits_generation(), reliefReloads_, reliefReloadCount_});
                     if (problem.empty() && edit.changed && existed) fieldEdits.push_back({key, edit});
                     if (problem.empty() && edit.boundsChanged) b.boxStale = true;
                 }

@@ -94,7 +94,9 @@ finest cut with at most `render.displacementFallbackTriangles` triangles (defaul
 - `render.displacementTriangles` (default 4000000, from 1000 to 8000000): the most triangles one mesh is subdivided
   to. A bake that reaches it keeps them where the error is largest and says so (`limited`).
 - Not displaced: skinned, morph-target and animated models, and materials whose shader has `vertex()`, which moves the
-  vertices itself. `material.check` answers `displacement_ignored` and `model.check` says it for a model.
+  vertices itself. `material.check` answers `displacement_ignored` and `model.check` says it for a model. Nothing
+  refines them close up either: put that detail in the model or its `normalMap`. A static mesh whose entity moves as a
+  whole (a rigid body, a script) keeps its relief.
 - The levels of `MeshRenderer.lods` are drawn flat, and so are the instances of foliage.
 - A displaced mesh takes no baked lightmap, and the bounds of a level piece are those of the flat mesh.
 - An `Occluder` of shape `mesh` with no mesh of its own uses the flat one. When the relief has hollows

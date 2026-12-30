@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <new>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "fa/core/fs.h"
@@ -39,7 +40,9 @@ struct Relief {
     std::shared_ptr<const clusters::Source> source;  // null when made: it cannot be made
     std::shared_ptr<const MeshSurface> surface;      // the two below from `source`, when first asked for
     std::shared_ptr<const MeshGeometry> geometry;
-    bool copyHere = false;  // a job had no memory for the copy: whoever asks makes it
+    bool copyHere = false;    // a job had no memory for the copy: whoever asks makes it
+    std::uint64_t asked = 0;  // the frame it was last asked for in (next_relief_frame)
+    std::uint64_t since = 0;  // the frame it was first asked for while it was not there; 0 once it arrived
 
     std::uint64_t triangles() const { return source ? source->indices.size() / 3 : 0; }
 };
@@ -48,6 +51,8 @@ struct Kept {
     std::unordered_map<std::string, Relief> reliefs;                    // by name_of
     std::unordered_map<std::string, std::pair<Stamp, bool>> materials;  // whether its shader moves the vertices
     std::uint64_t clock = 0;
+    std::uint64_t frame = 1;  // next_relief_frame
+    std::uint64_t budget = kKeptTriangles;
 };
 
 Kept& kept() {
@@ -179,21 +184,23 @@ void adopt(Relief& r, Made&& made, const Settings& settings) {
     if (!r.source) warn_flat(settings, made.error, made.hint);
 }
 
-// Over the budgets, the least recently asked for goes (never `keep`): its triangles first, its key only when there are
-// too many entries.
-void trim(const Relief* keep) {
+// Over the budgets, the least recently asked for goes: its triangles first, its key only when there are too many
+// entries. Called when something was added, never on a plain hit, and never takes `keep` or what was asked in frame
+// `since` (when `keep` was asked for) or the one before: what is in use together stays together, over the budget if it
+// must, instead of each one expelling the next one asked for and making it again on every call.
+void trim(const Relief* keep, std::uint64_t since) {
     Kept& k = kept();
     std::uint64_t total = 0;
     for (const auto& [name, r] : k.reliefs) total += r.triangles();
     const auto oldest = [&](bool withTriangles) {
         auto at = k.reliefs.end();
         for (auto it = k.reliefs.begin(); it != k.reliefs.end(); ++it)
-            if (&it->second != keep && (!withTriangles || it->second.triangles() > 0) &&
+            if (&it->second != keep && it->second.asked + 1 < since && (!withTriangles || it->second.triangles() > 0) &&
                 (at == k.reliefs.end() || it->second.used < at->second.used))
                 at = it;
         return at;
     };
-    while (total > kKeptTriangles) {
+    while (total > k.budget) {
         const auto at = oldest(true);
         if (at == k.reliefs.end()) break;
         total -= at->second.triangles();
@@ -295,8 +302,10 @@ void take(World& world, ReliefQueue& q) {
         if (!made.source) r.copyHere = true;
     } else {
         adopt(r, std::move(made), w.settings);
+        const std::uint64_t since = r.since ? r.since : k.frame;
+        r.since = 0;
+        trim(&r, since);
     }
-    trim(&r);
 }
 
 void want(World& world, const MeshRenderer& renderer, const std::string& name, const Settings& settings,
@@ -350,13 +359,15 @@ Relief* relief_of(World& world, const MeshRenderer& renderer, Wait wait, Need ne
     Relief& r = k.reliefs[name];
     const bool fresh = r.used == 0;
     r.used = ++k.clock;
+    r.asked = k.frame;
     if (fresh || !(r.mesh == mesh) || !(r.map == map) || r.limit != options.maxTriangles)
-        r = Relief{mesh, map, options.maxTriangles, r.used, {}, false, {}, {}, {}, false};
+        r = Relief{mesh, map, options.maxTriangles, r.used, {}, false, {}, {}, {}, false, k.frame, 0};
     // Millions of triangles are copied by a job too, when the source came for somebody who needed only that.
     const bool copy = wait == Wait::Later && r.source && !r.copyHere &&
                       ((need == Need::Surface && !r.surface) || (need == Need::Geometry && !r.geometry));
     const bool there = need == Need::Key ? r.key.has_value() || r.made : r.made && !copy;
     if (!there) {
+        if (!r.since) r.since = k.frame;
         if (wait == Wait::Later) {
             want(world, renderer, name, *settings, options, r, need);
             return nullptr;
@@ -372,8 +383,9 @@ Relief* relief_of(World& world, const MeshRenderer& renderer, Wait wait, Need ne
         } else {
             adopt(r, make(*settings, options), *settings);
         }
+        r.since = 0;
+        trim(&r, k.frame);
     }
-    trim(&r);
     if (need == Need::Key) return r.key ? &r : nullptr;
     return r.source ? &r : nullptr;
 }
@@ -411,6 +423,12 @@ bool reliefs_pending(World& world) {
     take(world, *q);
     start_next(*q);
     return q->running != nullptr || !q->waiting.empty();
+}
+
+void next_relief_frame() { ++kept().frame; }
+
+std::uint64_t set_relief_budget(std::uint64_t triangles) {
+    return std::exchange(kept().budget, triangles ? triangles : kKeptTriangles);
 }
 
 std::uint64_t reliefs_missed(const World& world) {

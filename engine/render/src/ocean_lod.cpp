@@ -30,23 +30,27 @@ int ocean_patch_cells(float detail) {
 }
 
 float ocean_node_size(int level) {
-    return kOceanNodeSize * float(std::int64_t(1) << std::clamp(level, 0, kOceanMaxLevel));
+    return std::ldexp(kOceanNodeSize, std::clamp(level, -kOceanMaxFineLevels, kOceanMaxLevel));
 }
 
-float ocean_range(int level) {
-    if (level < 0) return 0.0f;  // the range under level 0: nothing is finer
-    return 6.0f * ocean_node_size(level) - 3.0f * kOceanNodeSize;
+float ocean_range(int level, int fine) {
+    fine = std::clamp(fine, 0, kOceanMaxFineLevels);
+    if (level < -fine) return 0.0f;  // the range under the finest level: nothing is finer
+    return 6.0f * ocean_node_size(level) - 3.0f * ocean_node_size(-fine);
 }
 
-float ocean_morph_start(int level) { return 0.5f * (ocean_range(level - 1) + ocean_range(level)); }
+float ocean_morph_start(int level, int fine) {
+    return 0.5f * (ocean_range(level - 1, fine) + ocean_range(level, fine));
+}
 
-float ocean_morph(int level, float distance) {
-    const float start = ocean_morph_start(level), end = ocean_range(level);
+float ocean_morph(int level, float distance, int fine) {
+    const float start = ocean_morph_start(level, fine), end = ocean_range(level, fine);
     return std::clamp((distance - start) / (end - start), 0.0f, 1.0f);
 }
 
 void select_ocean_nodes(Vec3 camera, float level, float farDistance, float margin,
-                        const std::function<bool(Vec3, Vec3)>& visible, OceanSelection& out) {
+                        const std::function<bool(Vec3, Vec3)>& visible, OceanSelection& out, int fine) {
+    fine = std::clamp(fine, 0, kOceanMaxFineLevels);
     out.nodes.clear();
     out.visited = 0;
     out.topLevel = 0;
@@ -58,7 +62,7 @@ void select_ocean_nodes(Vec3 camera, float level, float farDistance, float margi
         return;
     const float maxDist = std::clamp(farDistance, 1.0f, kOceanMaxDistance);
     int top = 0;
-    while (top < kOceanMaxLevel && ocean_range(top) < maxDist) ++top;
+    while (top < kOceanMaxLevel && ocean_range(top, fine) < maxDist) ++top;
     out.topLevel = top;
     const float margin_y = std::max(margin, 0.0f);
 
@@ -67,6 +71,7 @@ void select_ocean_nodes(Vec3 camera, float level, float farDistance, float margi
         float level, maxDist, margin;
         const std::function<bool(Vec3, Vec3)>& visible;
         OceanSelection& out;
+        int fine;
         void visit(int l, std::int32_t ix, std::int32_t iz) {
             ++out.visited;
             if (out.visited > std::uint32_t(8 * kOceanMaxNodes)) return;
@@ -76,14 +81,14 @@ void select_ocean_nodes(Vec3 camera, float level, float farDistance, float margi
             const float d = node_distance(cam, level, x0, z0, s);
             if (d > maxDist) return;
             if (visible && !visible(Vec3{x0, level - margin, z0}, Vec3{x0 + s, level + margin, z0 + s})) return;
-            if (l > 0 && d < ocean_range(l - 1)) {
+            if (l > -fine && d < ocean_range(l - 1, fine)) {
                 for (int dz = 0; dz < 2; ++dz)
                     for (int dx = 0; dx < 2; ++dx) visit(l - 1, ix * 2 + dx, iz * 2 + dz);
                 return;
             }
             if (out.nodes.size() < std::size_t(kOceanMaxNodes)) out.nodes.push_back(n);
         }
-    } walker{camera, level, maxDist, margin_y, visible, out};
+    } walker{camera, level, maxDist, margin_y, visible, out, fine};
 
     const double s = double(ocean_node_size(top));
     const std::int32_t ix0 = std::int32_t(std::floor((double(camera.x) - double(maxDist)) / s)),
@@ -143,7 +148,7 @@ Lattice lattice_of(const OceanVertexParams& p, const OceanNode& node, int gx, in
     l.z = node.z0() + size * (float(gz) / cells);
     const bool oddX = (gx & 1) != 0, oddZ = (gz & 1) != 0;
     l.morph = 0.0f;
-    if (oddX || oddZ) l.morph = ocean_morph(node.level, length(Vec3{l.x, p.level, l.z} - p.camera));
+    if (oddX || oddZ) l.morph = ocean_morph(node.level, length(Vec3{l.x, p.level, l.z} - p.camera), p.fineLevels);
     if (oddX && oddZ) {  // the diagonal of the cell (the patch cuts its cells from the low corner to the high one)
         l.partnerA = {l.x - l.cell, l.z - l.cell};
         l.partnerB = {l.x + l.cell, l.z + l.cell};

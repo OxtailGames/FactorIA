@@ -330,9 +330,9 @@ TEST_CASE("snapshot: every member of World is one a snapshot knows about") {
         // cut back to the past, not copied
         "groundFx_",
         // the machine's or the watcher's, not the simulation's
-        "importLimits_", "importLimitsGeneration_", "displacementTriangles_", "exportedGame_", "safeInsets_",
-        "uiScale_", "tooltipSettings_", "warnedSpriteClips_", "rtl_", "uiMirrorRtl_", "language_", "originObservers_",
-        "nextOriginObserver_", "lifetime_", "netPeer_",
+        "importLimits_", "importLimitsGeneration_", "displacementTriangles_", "terrainReliefTriangles_",
+        "exportedGame_", "safeInsets_", "uiScale_", "tooltipSettings_", "warnedSpriteClips_", "rtl_", "uiMirrorRtl_",
+        "language_", "originObservers_", "nextOriginObserver_", "lifetime_", "netPeer_",
         // of the picture only: a headset's frame sets it again before anything is drawn (World::set_drawn_pose)
         "drawnPoses_",
         // the reliefs a job is making for the pointer and the probes of a game being played: they follow the scene

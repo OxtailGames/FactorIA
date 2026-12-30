@@ -373,6 +373,7 @@ void Engine::Impl::apply_project_settings() {
     world.set_import_limits(project.importLimits);  // the terrain readers refuse a picture over the project's limits
     world.set_exported_game(cfg.exportedPlayer);
     world.set_displacement_triangles(std::uint64_t(project.renderDisplacementTriangles));
+    world.set_terrain_relief_triangles(std::uint64_t(project.renderTerrainDisplacementTriangles));
     if (renderer) renderer->set_import_limits(project.importLimits);
     if (renderer) renderer->set_texture_streaming(project.textureStreaming, project.uploadBudgetMB);
     if (renderer) {
@@ -1238,6 +1239,7 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         scripts.begin_frame();  // so a scene load applied at the end of this frame is told apart (script budget)
     inFrame = true;
     set_log_frame(frame);
+    displacement::next_relief_frame();  // what this frame asks for is not dropped while the next one is made
     if (profiled) {
         track_display_refresh(dt);    // the rate a targetMs of 0 follows
         dynamic_resolution_tick(dt);  // before anything draws: a new scale is drawn by this frame

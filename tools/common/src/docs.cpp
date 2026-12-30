@@ -440,6 +440,8 @@ const std::vector<DocManifestEntry>& manifest() {
          aud({kGameAi, kUser, kEngineDev})},
         {"big-worlds-lod", "Big worlds, part: levels of detail (LodGroup, LOD chains) and occlusion culling.",
          aud({kGameAi, kUser, kEngineDev})},
+        {"big-worlds-relief", "Big worlds, part: terrain relief from the layers' height maps (drawing and collision).",
+         aud({kGameAi, kUser, kEngineDev})},
         {"big-worlds-streaming", "Big worlds, part: streamed cells, tilemap chunks, anchors and the floating origin.",
          aud({kGameAi, kUser, kEngineDev})},
         {"big-worlds-terrain", "Big worlds, part: heightmap terrain (layers, holes, commands, formats) and foliage.",

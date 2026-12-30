@@ -129,6 +129,10 @@ struct GpuPlant {
     Mat4 model;
     std::uint16_t mesh = 0, rank = 0;  // its place in Foliage.meshes and its thinning rank
     float calm = 1.0f;                 // the share of the wind at its place (Foliage.windMask)
+    // On displaced ground (Terrain.displacement): how far `model` was moved by the whole relief, and the distance from the
+    // camera where the ground's relief has ended (0: not on it). The kernel fades `lift` as the ground does.
+    Vec3 lift;
+    float liftEnd = 0.0f;
 };
 struct GpuPlantMesh {
     MeshAsset* mesh = nullptr;

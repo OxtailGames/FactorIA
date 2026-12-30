@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <utility>
 
@@ -109,9 +111,23 @@ std::uint64_t key_content(const clusters::Key& key) {
     return h.h;
 }
 
+// content_of, once per geometry object: the loader hands out the same one until the file changes, and hashing millions of
+// triangles takes tens of milliseconds on the thread that draws.
 std::uint64_t mesh_content(const std::string& mesh, const ImportLimits& limits) {
     const auto g = load_mesh_geometry(mesh, limits);
-    return g ? content_of(*g.value()) : 0;
+    if (!g) return 0;
+    const std::shared_ptr<const MeshGeometry> geometry = g.value();
+    static std::mutex mutex;
+    static std::map<std::weak_ptr<const MeshGeometry>, std::uint64_t, std::owner_less<>> known;
+    {
+        const std::lock_guard lock(mutex);
+        if (const auto it = known.find(geometry); it != known.end()) return it->second;
+    }
+    const std::uint64_t content = content_of(*geometry);
+    const std::lock_guard lock(mutex);
+    std::erase_if(known, [](const auto& entry) { return entry.first.expired(); });
+    known.emplace(geometry, content);
+    return content;
 }
 
 }  // namespace

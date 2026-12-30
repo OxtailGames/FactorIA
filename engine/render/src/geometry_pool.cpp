@@ -158,29 +158,34 @@ std::optional<PageRanges::Range> GeometryPool::take(Space& space, std::uint32_t 
     return space.ranges.allocate(count);
 }
 
-bool GeometryPool::fill(gpu::CommandList& list, Space& space, std::uint32_t page, std::uint32_t at, const void* data,
-                        std::uint32_t count) {
-    const std::size_t bytes = std::size_t(count) * space.stride;
+bool stage_copy(gpu::Device& device, gpu::CommandList& list, gpu::Buffer dst, std::size_t offset, const void* data,
+                std::size_t bytes, bool index) {
     gpu::BufferDesc d;
     d.size = bytes;
-    d.usage.vertexBuffer = !space.index;
-    d.usage.indexBuffer = space.index;
+    d.usage.vertexBuffer = !index;
+    d.usage.indexBuffer = index;
     d.usage.copySrc = true;
     d.data = gpu::Range{data, bytes};
-    d.label = "geometry-pool-upload";
-    const gpu::Buffer source = device_.make_buffer(d);
-    if (!source.id || device_.state(source) != gpu::ResourceState::Valid) {
-        if (source.id) device_.destroy_buffer(source);
+    d.label = "geometry-upload";
+    const gpu::Buffer source = device.make_buffer(d);
+    if (!source.id || device.state(source) != gpu::ResourceState::Valid) {
+        if (source.id) device.destroy_buffer(source);
         return false;
     }
     gpu::BufferCopy c;
     c.src = source;
-    c.dst = space.buffers[page];
-    c.dstOffset = std::size_t(at) * space.stride;
+    c.dst = dst;
+    c.dstOffset = offset;
     c.size = bytes;
     list.copy_buffer_to_buffer(c);
-    device_.destroy_buffer(source);  // every backend keeps it until the copy has run
+    device.destroy_buffer(source);  // every backend keeps it until the copy has run
     return true;
+}
+
+bool GeometryPool::fill(gpu::CommandList& list, Space& space, std::uint32_t page, std::uint32_t at, const void* data,
+                        std::uint32_t count) {
+    return stage_copy(device_, list, space.buffers[page], std::size_t(at) * space.stride, data,
+                      std::size_t(count) * space.stride, space.index);
 }
 
 std::optional<GeometryPool::Mesh> GeometryPool::add(gpu::CommandList& list, const void* vertices,

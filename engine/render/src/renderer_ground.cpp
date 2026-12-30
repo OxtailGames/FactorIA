@@ -574,6 +574,7 @@ void GroundTextures::add(const GroundSource& s, const GroundView& view) {
     std::uint64_t pictures = mix_hash(s.draw->textures[1]->gpu_view().id, s.draw->textures[2]->gpu_view().id);
     for (int row = 5; row < 16; ++row)
         for (float f : s.draw->params[row]) pictures = mix_float(pictures, f);
+    pictures = mix_float(pictures, s.draw->relief[0][2]);
     for (float f : {s.grey.r, s.grey.g, s.grey.b, s.draw->mr.roughness, s.draw->mr.metallic})
         pictures = mix_float(pictures, f);
     if (pictures != r.pictures) {
@@ -665,6 +666,7 @@ void GroundTextures::draw_page(Gpu& gpu, const TextureAsset* white, Record& r, i
             u.grey[2] = r.source.grey.b;
             u.grey[3] = draw.mr.roughness;
             u.bare[0] = draw.mr.metallic;
+            u.bare[1] = draw.relief[0][2];
             list.set_uniforms(UB_ground_page_vs_params, gpu::Range{&vs, sizeof vs});
             list.set_uniforms(UB_ground_layers_params, gpu::Range{&u, sizeof u});
             list.draw(0, 3, 1);

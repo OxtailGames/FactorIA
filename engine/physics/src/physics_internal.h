@@ -406,7 +406,8 @@ class Physics3D {
     friend struct Physics3DTestAccess;
 
 public:
-    // Drops the shapes made from the displaced mesh or the map at `path` (a file that changed).
+    // Drops the shapes made from the displaced mesh or the map at `path` (a file that changed); a displaced terrain's collider
+    // asks its files again.
     void forget_reliefs(const std::string& path);
     std::size_t cached_shapes() const { return shapes_.size(); }  // the shared mesh and hull shapes
     void sync(World& world);                                      // bodies <-> components without simulating
@@ -1217,6 +1218,9 @@ private:
     const std::string& relief_name(const displacement::Settings& settings);
     std::map<std::string, std::shared_ptr<ShapeData>> shapes_;
     std::uint64_t shapesLimitsGen_ = 0;  // World::import_limits_generation() the shapes of glTF files were read under
+    // forget_reliefs calls, per file and in all: of the disk, not of the game, so a snapshot holds neither.
+    std::unordered_map<std::string, std::uint64_t> reliefReloads_;
+    std::uint64_t reliefReloadCount_ = 0;
     std::shared_ptr<const ShapeData> shape_data(World& world, const std::string& mesh, bool bvh, float meshError,
                                                 std::string& problem, const MeshRenderer* displaced = nullptr);
     void prune_procedural_shapes(

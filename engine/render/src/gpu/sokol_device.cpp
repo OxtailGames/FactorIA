@@ -13,6 +13,8 @@
 #include "gpu/sokol_native.h"
 #include "render_internal.h"
 
+extern "C" int fa_gl_vertex_texture_units(void);  // fa/platform: sokol_impl.c, sokol_impl_apple.m
+
 namespace fa::gpu {
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1597,6 +1599,7 @@ SokolDevice::SokolDevice(bool ownsContext) : ownsContext_(ownsContext), thread_(
     features_.clipDistance = b == SG_BACKEND_D3D11 || b == SG_BACKEND_METAL_MACOS || b == SG_BACKEND_METAL_IOS ||
                              b == SG_BACKEND_METAL_SIMULATOR;
     limits_ = from_sg(sg_query_limits());
+    limits_.glMaxVertexTextureImageUnits = fa_gl_vertex_texture_units();  // sokol does not ask for this one
     limits_.maxStorageBuffersFragment = native_gl_fragment_storage_blocks();
     limits_.maxStorageBufferRange = native_gl_storage_block_size();
     if (features_.drawIndirect) limits_.maxDrawIndirectCount = kMaxDrawIndirectCount;

@@ -291,6 +291,23 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
     std::map<std::string, std::vector<Vec3>> pushers;
     int pushGroups = 0;  // of GpuPlantView::push taken
     static_assert(kPushActors == kMaxPushers);
+    // Moves the matrix of an instance standing at `at` with the relief of the terrain under it (docs/BIG_WORLDS_RELIEF.md).
+    // Returns the lift and, in `end`, the distance from the camera where that terrain's relief has ended (0: none under it).
+    const auto stand = [&](Mat4& m, Vec3 at, bool faded, float* end = nullptr) {
+        if (!view.reliefGrounds) return Vec3{};
+        for (const TerrainReliefGround& ground : *view.reliefGrounds) {
+            const Vec3 lift = terrain_relief_lift(ground, at, faded);
+            if (lift.x == 0.0f && lift.y == 0.0f && lift.z == 0.0f) continue;
+            m.at(3, 0) += lift.x;
+            m.at(3, 1) += lift.y;
+            m.at(3, 2) += lift.z;
+            // (the ground measures the distance in its own space: a terrain is scaled the same along x and z)
+            if (end)
+                *end = ground.view.distance * length(Vec3{ground.model.m[0], ground.model.m[1], ground.model.m[2]});
+            return lift;
+        }
+        return Vec3{};
+    };
     // A field as records of the GPU scene (M129.4c1b, docs/design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md): true when the scene draws it for this
     // camera, so that no item is made. Its instances are walked only when something the records are made from changed.
     const auto records_field = [&](const Job& job, const Entry& en, const Foliage& f, Entity e, bool windOn,
@@ -350,6 +367,8 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         mix_value(windOn);
         mix_value(assets.reload_generation());
         mix(job.model.m, sizeof(job.model.m));
+        if (view.reliefGrounds)
+            for (const TerrainReliefGround& ground : *view.reliefGrounds) mix_value(ground.key);
         for (const float value :
              {f.windStrength, f.windFrequency, f.sceneWind, f.branchWind, f.leafWind, f.windStiffness})
             mix_value(value);
@@ -377,6 +396,8 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                 if (p.mesh >= job.meshCount) continue;
                 GpuPlant& plant = from.plants.emplace_back();
                 plant.model = job.model * foliage_local_matrix(p);
+                // The records do not follow the camera: the instance stands on the whole relief, and the kernel fades it.
+                plant.lift = stand(plant.model, job.model.transform_point(p.position), false, &plant.liftEnd);
                 plant.mesh = p.mesh;
                 plant.rank = p.rank;
                 if (job.calm) plant.calm = float(job.calm[k]) * (1.0f / 255.0f);
@@ -772,7 +793,8 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
                     }
                 }
             }
-            const Mat4 local = job.model * foliage_local_matrix(p);
+            Mat4 local = job.model * foliage_local_matrix(p);
+            stand(local, wp, true);
             // An instance in the cross-fade band makes two items (the mesh and its card) but is one instance: it counts as culled once.
             bool culledCounted = false;
             const auto count_culled = [&] {

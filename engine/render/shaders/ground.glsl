@@ -82,7 +82,7 @@ layout(binding=1) uniform layers_params {
     vec4 layer[8];  // 1 / tileSize, roughness, metallic, normalScale
     vec4 section;   // x = 0..2, y, z = the metres of a page texel along x and z, w = 1 in a linear scene
     vec4 grey;      // the colour of a layer without a picture (scene space), a = the roughness without layers
-    vec4 bare;      // x = the metallic without layers
+    vec4 bare;      // x = the metallic without layers, y = Terrain.heightBlend (0 until the albedo alpha holds the heights)
 };
 layout(binding=1) uniform texture2DArray lay_albedo;
 layout(binding=2) uniform texture2DArray lay_normal;
@@ -91,6 +91,29 @@ layout(binding=1) uniform sampler layer_smp;
 layout(binding=2) uniform sampler control_smp;
 in vec2 at;
 out vec4 frag_color;
+
+// As terrain.glsl (fa_t_blend_heights, fa_t_height_of): the higher layer wins where two meet.
+float g_height_of(int k, float w) {
+    if (w <= 0.0) return 0.5;
+    float tile = layer[k].x;
+    vec2 dx = vec2(section.y * tile, 0.0), dy = vec2(0.0, section.z * tile);
+    return textureGrad(sampler2DArray(lay_albedo, layer_smp), vec3(at * tile, float(k)), dx, dy).a;
+}
+void g_blend_heights(inout vec4 w0, inout vec4 w1, float blend) {
+    vec4 h0 = vec4(g_height_of(0, w0.x), g_height_of(1, w0.y), g_height_of(2, w0.z), g_height_of(3, w0.w));
+    vec4 h1 = vec4(g_height_of(4, w1.x), g_height_of(5, w1.y), g_height_of(6, w1.z), g_height_of(7, w1.w));
+    vec4 e0 = w0 * (vec4(1.0) + h0), e1 = w1 * (vec4(1.0) + h1);
+    vec4 m = max(e0, e1);
+    float top = max(max(max(m.x, m.y), max(m.z, m.w)) - 0.2, 0.0);
+    e0 = max(e0 - top, vec4(0.0));
+    e1 = max(e1 - top, vec4(0.0));
+    float sum = dot(e0, vec4(1.0)) + dot(e1, vec4(1.0));
+    if (sum > 1.0e-6) {
+        float t = min(blend, 1.0);
+        w0 = mix(w0, e0 / sum, t);
+        w1 = mix(w1, e1 / sum, t);
+    }
+}
 
 void g_layer(int k, float w, int aMask, int nMask, inout vec3 albedo, inout vec3 dsum, inout float rough, inout float metal) {
     if (w <= 0.0) return;
@@ -133,6 +156,7 @@ void main() {
                 w1 = c1 / sum;
             }
         }
+        if (bare.y > 0.0) g_blend_heights(w0, w1, bare.y);
         int aMask = int(nrm.x + 0.5), nMask = int(nrm.y + 0.5);
         albedo = vec3(0.0);
         rough = 0.0;

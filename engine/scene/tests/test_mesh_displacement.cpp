@@ -621,6 +621,50 @@ TEST_CASE("displacement: the CPU surface of a displaced component is the relief"
     CHECK_FALSE(relief_surface(world, m, Wait::Block));  // drawn flat, with a warning
 }
 
+TEST_CASE("displacement: what is in use together is kept together, over the budget too") {
+    TempProject project;
+    Image white;
+    white.width = white.height = 4;
+    white.rgba.assign(64, 255);
+    REQUIRE(save_png(white, "height.png").ok());
+    struct Budget {
+        std::uint64_t before = set_relief_budget(1);  // one triangle: every relief is over it
+        ~Budget() { set_relief_budget(before); }
+    } const budget;
+    World world;
+    std::vector<MeshRenderer> screens(3);
+    for (std::size_t i = 0; i < screens.size(); ++i) {
+        screens[i].displacementMap = "height.png";
+        screens[i].displacementScale = 0.1f * float(i + 1);
+        screens[i].displacementError = 0.05f;
+    }
+    const auto ask_all = [&](Wait wait) {
+        std::vector<std::shared_ptr<const MeshSurface>> out;
+        for (const MeshRenderer& s : screens) out.push_back(relief_surface(world, s, wait));
+        return out;
+    };
+    next_relief_frame();
+    const auto first = ask_all(Wait::Block);
+    for (const auto& s : first) REQUIRE(s);
+    // A pointer that moves over the three every frame, or only now and then: nothing is made again (`first` keeps the
+    // old ones alive, so a new one could not have their address).
+    for (const int gap : {1, 1, 10, 10}) {
+        for (int i = 0; i < gap; ++i) next_relief_frame();
+        CHECK(ask_all(Wait::Later) == first);
+    }
+    CHECK_FALSE(reliefs_pending(world));
+
+    // Only the first stays in use and a new one arrives: the two nobody asks for go.
+    for (int i = 0; i < 3; ++i) next_relief_frame();
+    CHECK(relief_surface(world, screens[0], Wait::Block) == first[0]);
+    MeshRenderer other = screens[0];
+    other.displacementScale = 0.7f;
+    REQUIRE(relief_surface(world, other, Wait::Block));
+    CHECK(relief_surface(world, screens[0], Wait::Block) == first[0]);
+    CHECK(relief_surface(world, screens[1], Wait::Block) != first[1]);
+    CHECK(relief_surface(world, screens[2], Wait::Block) != first[2]);
+}
+
 TEST_CASE("displacement: a ray over the runs of a surface hits what testing every triangle hits") {
     TempProject project;
     write_height("rock.png", rough(64));
