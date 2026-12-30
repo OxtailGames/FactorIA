@@ -18,7 +18,7 @@ void surface(in SurfaceInput i, inout Surface s) {}
 @include mesh_common.glsl
 @include mesh_cluster_data.glsl
 
-@vs vis_vs
+@block fa_vis_vs_body
 #define FA_MC_WIND
 layout(binding=0) uniform fa_vis_camera {
     mat4 fa_vis_view_proj;
@@ -34,6 +34,11 @@ layout(binding=0) uniform fa_vis_camera {
 @include_block fa_wind_sway
 @include_block fa_mc_vs
 flat out uint fa_vis_id;
+#ifdef FA_VIS_INDEXED
+// A draw of compacted indices shades a vertex once for all its triangles, so the vertex stage cannot say which triangle a
+// pixel is of: 1 + the word the draw's triangle ids start at (the fragment stage adds the primitive), 0 a draw without.
+flat out uint fa_vis_base;
+#endif
 void main() {
     // fa_mc_b.w carries the slot + 1 here (the debug colour it also picks is not read).
     fa_mc_fetch_at(uint(gl_InstanceIndex), uint(gl_VertexIndex));
@@ -41,13 +46,46 @@ void main() {
     vec3 world = (model * vec4(fa_mc_position, 1.0)).xyz + fa_wind_offset(model, fa_mc_position);
     gl_Position = fa_vis_view_proj * vec4(world, 1.0);
     fa_vis_id = (uint(fa_mc_b.w) << 26) | (uint(gl_InstanceIndex) << 7) | (uint(gl_VertexIndex) / 3u);
+#ifdef FA_VIS_INDEXED
+    fa_vis_base = 0u;
+    if (uint(gl_VertexIndex) >= 384u) {
+        fa_vis_id = uint(fa_mc_b.w) << 26;
+        fa_vis_base = uint(fa_mc_mi.w) + 1u;
+    }
+#endif
 }
+@end
+
+@vs vis_vs
+@include_block fa_vis_vs_body
+@end
+
+@vs vis_idx_vs
+#define FA_VIS_INDEXED
+@include_block fa_vis_vs_body
 @end
 
 @fs vis_fs
 flat in uint fa_vis_id;
 layout(location=0) out uint fa_vis_out;
 void main() { fa_vis_out = fa_vis_id; }
+@end
+
+@fs vis_idx_fs
+struct fa_vis_word { uint v; };
+layout(binding=10) readonly buffer fa_vis_tri_buf { fa_vis_word w[]; } fa_vis_tri;
+flat in uint fa_vis_id;
+flat in uint fa_vis_base;
+layout(location=0) out uint fa_vis_out;
+void main() {
+#ifdef SOKOL_MSL
+    // gl_PrimitiveID needs MSL 2.2 on macOS, which the shader compiler does not make: the renderer gives this program a
+    // fragment stage written by hand (renderer_visbuf.cpp). This one only declares what that one binds.
+    fa_vis_out = fa_vis_id | fa_vis_tri.w[fa_vis_base].v;
+#else
+    fa_vis_out = fa_vis_base == 0u ? fa_vis_id : (fa_vis_id | fa_vis_tri.w[fa_vis_base - 1u + uint(gl_PrimitiveID)].v);
+#endif
+}
 @end
 
 // args: six words a slot (an indexed indirect draw of one quad; word 1 = the tiles; word 5 = they did not fit). list: `capacity` tiles a slot; a
@@ -231,5 +269,6 @@ void main() {
 @end
 
 @program vis vis_vs vis_fs
+@program vis_idx vis_idx_vs vis_idx_fs
 @program tiles tiles_cs
 @program resolve tile_vs resolve_fs

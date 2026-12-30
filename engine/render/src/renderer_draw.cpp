@@ -8818,8 +8818,11 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
         }
     }
     if (visDraws.empty()) return;
-    bool built = gpu.cluster_program(render::ClusterProgram::Vis, false) &&
-                 gpu.cluster_program(render::ClusterProgram::Resolve, false);
+    const auto vis_program = [](const VisDraw& d) {
+        return d.slice.cluster.indices.valid() ? render::ClusterProgram::VisIndexed : render::ClusterProgram::Vis;
+    };
+    bool built = gpu.cluster_program(render::ClusterProgram::Resolve, false) != nullptr;
+    for (const VisDraw& d : visDraws) built = built && gpu.cluster_program(vis_program(d), false);
     // A backend can take a shader and refuse the pipeline made of it (Metal's compiler on the resolve as MoltenVK
     // writes it): the clusters are then drawn forward, not lost. The failure stays cached, so it is tried once.
     built = built && gpu.device().state(gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve,
@@ -8830,9 +8833,8 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
     if (built) {
         vp = visibility.pass(mp.depth, mp.format.depth);
         for (const VisDraw& d : visDraws)
-            built =
-                built && gpu.device().state(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, false,
-                                                                 d.doubleSided, false)) == gpu::ResourceState::Valid;
+            built = built && gpu.device().state(gpu.cluster_pipeline(vp.format, vis_program(d), false, d.doubleSided,
+                                                                     false)) == gpu::ResourceState::Valid;
     }
     if (!built) {
         if (!clusterVisibilityWarned)
@@ -8853,9 +8855,10 @@ void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const 
         const VisDraw& d = visDraws[slot];
         const MeshItem& mi = ctx.opaque[d.batch->rep];
         const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
-        cl.set_pipeline(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, false, d.doubleSided, false));
+        cl.set_pipeline(gpu.cluster_pipeline(vp.format, vis_program(d), false, d.doubleSided, false));
         gpu::Bindings b;
         render::bind_cluster(gpu, b, d.slice.cluster, false);
+        if (d.slice.cluster.indices.valid()) b.views[VIEW_mesh_visbuf_fa_vis_tri_buf] = d.slice.cluster.tris;
         cl.set_bindings(b);
         render::apply_cluster(cl, d.slice.cluster, int(slot) + 1);
         camera.fa_vis_wind_a[3] =

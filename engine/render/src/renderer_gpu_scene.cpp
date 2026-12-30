@@ -2811,6 +2811,11 @@ GpuDrawSlice GpuScene::slice(const Job& job, std::uint32_t batchGpu, std::uint32
         d.b[0] = int(cut.prevBase);
         d.b[1] = int(cut.model->base + cp.rootsOffset);
         d.b[2] = int(cp.rootsCount);
+        if (cut.triCapacity) {
+            d.indices = job.passes.index_buffer();
+            d.tris = job.passes.index_view();
+            d.triStart = job.passes.tri_start() + cut.triBase + std::uint32_t(of) * cut.triCapacity;
+        }
         s.args = job.passes.draws();
         s.argsOffset = (std::size_t(cut.drawsBase) + std::size_t(of) * 5) * 4;
     }

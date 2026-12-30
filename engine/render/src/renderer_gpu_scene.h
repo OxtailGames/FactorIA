@@ -221,6 +221,11 @@ struct GpuClusterDraw {
     // A skinned model's (cluster_store.h, joints): its programs blend the palettes of the records, now and the frame before.
     bool skinned = false;
     gpu::View palette{}, prevPalette{};
+    // Compacted indices (cluster_cull.glsl): the cut's index buffer (invalid: the shared 0 .. 383), its storage view and
+    // the word the triangle ids of this part's draw start at.
+    gpu::Buffer indices{};
+    gpu::View tris{};
+    std::uint32_t triStart = 0;
 };
 
 // Where one indirect draw of a bucket reads.

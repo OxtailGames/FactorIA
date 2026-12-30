@@ -285,6 +285,7 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &mesh_visbuf_resolve_shader_desc,
     &mesh_visbuf_tiles_shader_desc,
     &mesh_visbuf_vis_shader_desc,
+    &mesh_visbuf_vis_idx_shader_desc,
     &motion_blur_motion_shader_desc,
     &motion_object_gather_shader_desc,
     &motion_object_tile_shader_desc,

@@ -27,6 +27,12 @@ struct GpuClusterDraw;
 inline constexpr std::uint32_t kClusterListCap = 1u << 18;
 // And of all the lists of one set of cuts together: what they take beyond it is shared out (share_lists).
 inline constexpr std::uint64_t kClusterListEntries = 4u << 20;
+// The triangles the compacted indices of one set of cuts hold at most (cluster_cull.glsl): with the 384 sequential indices
+// in front, three indices and one id a triangle, 32 MB of words. A part of a view that chooses more is drawn that frame
+// without them, one instance of 384 indices a cluster, so nothing is missing.
+inline constexpr std::uint64_t kClusterIndexTriangles = (1u << 21) - 96;
+// Of a cluster: the triangles it has at most, and the indices of a draw without compaction (the shaders' 384).
+inline constexpr std::uint32_t kClusterTriangles = 128, kClusterSequential = kClusterTriangles * 3;
 // What one list of a frame would hold if nothing capped it (already within the cap of a list), and how many of them it
 // makes (one a part).
 struct ListWant {
@@ -66,6 +72,8 @@ struct ClusterCut {
     // Set by ClusterPasses::lay_out.
     std::uint32_t ctrlBase = 0, runsBase = 0, runsCapacity = 0, listBase = 0, listCapacity = 0, drawsBase = 0,
                   dispatchAt = 0, wantBase = 0;
+    // The room of the cut's compacted indices: its first triangle and how many each part holds (0: drawn without).
+    std::uint32_t triBase = 0, triCapacity = 0;
     std::uint64_t listMost = 0, runsMost = 0;  // what the list and the runs could ever be asked to hold
 };
 
@@ -128,6 +136,10 @@ public:
     void destroy(Gpu& gpu);
 
     gpu::Buffer draws() const { return draws_.buffer; }
+    // The index buffer of the cuts that have compacted indices, its storage view, and the word their triangle ids start at.
+    gpu::Buffer index_buffer() const { return index_.buffer; }
+    gpu::View index_view() const { return index_.view; }
+    std::uint32_t tri_start() const { return triStart_; }
     gpu::View list() const { return list_.view; }
     gpu::View ctrl() const { return ctrl_.view; }
     gpu::Buffer list_buffer() const { return list_.buffer; }
@@ -152,7 +164,8 @@ private:
     };
     static void give(const std::vector<Wants>& layout, const std::vector<std::uint8_t>& bytes, const WantSink& sink);
 
-    Store ctrl_, runs_, list_, draws_, dispatch_;
+    Store ctrl_, runs_, list_, draws_, dispatch_, index_;
+    std::uint32_t triStart_ = 0;
     std::vector<Wants> wants_, readWants_;  // of the last lay_out, and of the read in flight
     std::size_t ctrlWords_ = 0;
     // What the counters are laid out for, at the last lay_out and at the last read_back. A read queued in a frame may
