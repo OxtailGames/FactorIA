@@ -6,10 +6,14 @@
 #include <cmath>
 #include <functional>
 
+#include "fa/core/import_limits.h"
+#include "fa/core/log.h"
 #include "fa/scene/foliage.h"
 #include "fa/scene/terrain.h"
 #include "fa/scene/terrain_relief.h"
 #include "render_internal.h"
+#include "renderer_gpu_scene.h"
+#include "renderer_test_access.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -328,4 +332,237 @@ TEST_CASE("terrain relief: a constant map lifts the ground and the foliage that 
     for (int y = 0; y < c.height; ++y)
         for (int x = 0; x < c.width; ++x) apart += diff_from(c.pixel(x, y), d.pixel(x, y)) > 0.02f;
     CHECK(apart < 30);
+}
+
+TEST_CASE("terrain relief: virtual shadow pages follow painted splats and heightBlend under a still camera") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!g.renderer.supports("virtualShadows")) return;
+    const std::string flat = write_heights("relief_vsm_flat.png", 33, [](int, int) { return 0.1; });
+    const std::string level = write_picture("relief_vsm_level.png", 4, [](int, int) { return 0.5; });
+    const std::string ridge =
+        write_picture("relief_vsm_ridge.png", 64, [](int, int y) { return y < 2 || y > 61 ? 1.0 : 0.0; });
+    const std::string splat = project_file("relief_vsm_splat.png");
+    {
+        Image img;
+        img.width = img.height = 32;
+        img.rgba.assign(32 * 32 * 4, 0);
+        for (std::size_t i = 0; i < img.rgba.size(); i += 4) img.rgba[i] = 255;  // layer 0 everywhere
+        const auto png = encode_png(img);
+        REQUIRE(fs::write_bytes(splat, png.data(), png.size()).ok());
+    }
+    World w;
+    add_camera(w, {0, kGround + 8.0f, 0}, -90.0f);
+    add_sun(w, {-20, 180, 0}, true);
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 40.0f;
+    // Layer 0 is level ground, layer 1 a thin ridge every 8 m.
+    const Entity ground = add_ground(w, flat, 16.0f, level, 0.5f, 8.0f);
+    Terrain3D& t = *w.get<Terrain3D>(ground);
+    t.layers.push_back(
+        Json{{"tileSize", 8.0}, {"displacementMap", ridge}, {"displacementScale", 0.8}, {"displacementMiddle", 0.0}});
+    t.splatMaps = Json::array({splat});
+    const Entity sun = w.find("sun");
+    // The pages a picture shows were asked for by the frames before it: a few frames pass before one is compared.
+    auto settled = [&] {
+        for (int i = 0; i < 3; ++i) g.render(w);
+        return g.render(w);
+    };
+    // The same scene with every page drawn again: the sun turns away and back.
+    auto redrawn = [&] {
+        w.get<Transform>(sun)->rotation = {-25, 180, 0};
+        g.render(w);
+        w.get<Transform>(sun)->rotation = {-20, 180, 0};
+        return settled();
+    };
+    render_loaded(g, w);
+    const Image before = settled();
+    CHECK(g.renderer.stats().shadowPagesResident > 0);
+    std::string problem;
+    const auto heights = w.terrain().heights(w, ground, &problem);
+    REQUIRE(heights);
+    TerrainSplat& map = heights->splat[0];
+    REQUIRE(map.size == 32);
+    auto paint = [&](std::uint8_t first, std::uint8_t second) {
+        for (std::size_t i = 0; i < map.rgba.size(); i += 4) {
+            map.rgba[i] = first;
+            map.rgba[i + 1] = second;
+        }
+        map.mark_dirty(TerrainRect{0, 0, 31, 31});
+    };
+    SUBCASE("painting the splat map") {
+        paint(0, 255);
+        const Image cached = settled();
+        CHECK(differing(before, cached) > 500);
+        const Image fresh = redrawn();
+        CHECK(differing(cached, fresh) < 50);
+    }
+    SUBCASE("heightBlend") {
+        paint(128, 127);
+        const Image mixed = settled();
+        t.heightBlend = 1.0f;
+        g.render(w);  // the maps are read again when the blend asks for them
+        g.renderer.wait_terrain_loaded();
+        const Image cached = settled();
+        CHECK(differing(mixed, cached) > 500);
+        const Image fresh = redrawn();
+        CHECK(differing(cached, fresh) < 50);
+    }
+}
+
+TEST_CASE("terrain relief: a map over the project's import limits leaves the ground flat and says why") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string flat = write_heights("relief_limit.png", 33, [](int, int) { return 0.1; });
+    const std::string map = noise_map("relief_limit_map.png");  // 64 pixels a side
+    World w;
+    add_camera(w, {0, kGround + 3.0f, 6.0f}, -35.0f);
+    add_sun(w, {-20, 35, 0}, true);  // low, so that the bumps throw shadows
+    const Entity ground = add_ground(w, flat, 16.0f, map, 0.5f);
+    const Image moved = render_loaded(g, w);
+    w.get<Terrain3D>(ground)->displacement = false;
+    const Image off = render_loaded(g, w);
+    w.get<Terrain3D>(ground)->displacement = true;
+    CHECK(differing(moved, off) > 1000);
+    ImportLimits small;
+    small.maxImageSide = 48;  // takes the heightmap
+    w.set_import_limits(small);
+    clear_recent_logs();
+    const Image refused = render_loaded(g, w);
+    CHECK(differing(refused, off) == 0);
+    bool told = false;
+    for (const LogEntry& e : recent_logs(200, LogLevel::Error))
+        told |= e.message.find("/layers/0/displacementMap") != std::string::npos;
+    CHECK(told);
+    w.set_import_limits(ImportLimits{});
+}
+
+TEST_CASE("terrain relief: plants drawn from records fade with the ground as on the CPU path") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string flat = write_heights("relief_far.png", 33, [](int, int) { return 0.1; });
+    const std::string white = write_picture("relief_far_white.png", 4, [](int, int) { return 1.0; });
+    std::vector<FoliageInstance> plants;
+    for (int k = 0; k < 40; ++k) {
+        FoliageInstance f;
+        f.position = {float(k % 5) * 1.5f - 3.0f, kGround, 2.0f - float(k / 5) * 2.5f};
+        f.scale = 0.6f;
+        plants.push_back(f);
+    }
+    const std::string file = project_file("relief_far.foliage");
+    REQUIRE(write_foliage(file, plants, 1).ok());
+    World w;
+    add_camera(w, {0, kGround + 3.0f, 7.0f}, -22.0f);
+    add_sun(w, {-50, 35, 0}, false);
+    // The relief is whole to 7 m, gone past 10: the near rows stand on it, the far ones on the heightmap.
+    const Entity ground = add_ground(w, flat, 64.0f, white, 0.5f, 4.0f, 0.0f);
+    w.get<Terrain3D>(ground)->displacementDistance = 10.0f;
+    w.add<Foliage>(make(w, "forest", {0, 0, 0})).instances = file;
+    const auto picture = [&](bool driven) {
+        g.renderer.set_gpu_driven(driven);
+        g.render(w);
+        g.renderer.wait_terrain_loaded();
+        g.renderer.wait_foliage_loaded();
+        Image img;
+        for (int i = 0; i < 4; ++i) img = g.render(w);
+        return img;
+    };
+    const Image cpu = picture(false);
+    const std::uint64_t made = RendererTestAccess::gpu_scene(g.renderer)->plants_made();
+    const Image driven = picture(true);
+    const gpu::Features features = RendererTestAccess::device(g.renderer)->features();
+    if (features.compute && features.drawIndirect && features.drawIndirectFirstInstance) {
+        CHECK(RendererTestAccess::gpu_scene(g.renderer)->plants_made() - made == plants.size());
+        CHECK(diff_images(cpu, driven, 0.05f).differingPixels < 10);
+    }
+    g.renderer.set_gpu_driven(false);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("terrain relief: a decal lands on the moved surface") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string flat = write_heights("relief_decal.png", 33, [](int, int) { return 0.1; });
+    const std::string white = write_picture("relief_decal_white.png", 4, [](int, int) { return 1.0; });
+    World w;
+    add_camera(w, {0, kGround + 4.0f, 0}, -90.0f);
+    add_sun(w, {-50, 35, 0}, false);
+    const Entity ground = add_ground(w, flat, 16.0f, white, 0.3f, 4.0f, 0.0f);  // the whole ground 0.3 m up
+    const Image moved = render_loaded(g, w);
+    w.get<Terrain3D>(ground)->displacement = false;
+    const Image down = render_loaded(g, w);
+    // A thin red box around the moved surface: 0.2 to 0.4 m above the heightmap.
+    const Entity mark = make(w, "mark", {0, kGround + 0.3f, 0});
+    w.get<Transform>(mark)->rotation = {-90, 0, 0};
+    w.get<Transform>(mark)->scale = {1.5f, 1.5f, 0.2f};
+    w.add<Decal>(mark).color = Color::hex(0xe02010);
+    const Image missed = g.render(w);
+    CHECK(g.renderer.stats().decals == 1);
+    CHECK(differing(down, missed) == 0);
+    w.get<Terrain3D>(ground)->displacement = true;
+    const Image landed = render_loaded(g, w);
+    CHECK(differing(moved, landed) > 500);
+    const Color centre = landed.pixel(160, 90);
+    CHECK(centre.r > centre.g + 0.2f);
+}
+
+TEST_CASE("terrain relief: a still ground has no motion of its own, also while its levels follow the camera") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string flat = write_heights("relief_motion.png", 33, [](int, int) { return 0.1; });
+    const std::string white = write_picture("relief_motion_white.png", 4, [](int, int) { return 1.0; });
+    World w;
+    const Vec3 from{0, kGround + 2.5f, 6.0f}, to{0.25f, kGround + 2.5f, 5.0f};
+    const Entity cam = add_camera(w, from, -35.0f);
+    add_sun(w, {-30, 35, 0}, false);
+    add_ground(w, flat, 32.0f, white, 0.3f, 4.0f, 0.0f);  // the whole ground 0.3 m up, with every level of the relief
+    RendererTestAccess::force_velocity(g.renderer, true);
+    render_loaded(g, w);
+    std::vector<float> velocity;
+    int width = 0, height = 0;
+    std::string error;
+    auto read = [&] {
+        const bool ok = RendererTestAccess::read_velocity(g.renderer, velocity, width, height, &error);
+        INFO(error);
+        REQUIRE(ok);
+    };
+    // The same place: no motion anywhere the ground is.
+    g.render(w);
+    g.render(w);
+    read();
+    int ground = 0, moving = 0;
+    for (std::size_t i = 0; i < velocity.size(); i += 4) {
+        if (velocity[i] > 1000.0f) continue;  // nothing drawn there
+        ++ground;
+        moving += std::fabs(velocity[i]) > 1e-4f || std::fabs(velocity[i + 1]) > 1e-4f;
+    }
+    CHECK(ground > width * height / 2);
+    CHECK(moving == 0);
+    // Moved: every near pixel of the ground moves as its point of the raised plane does between the two cameras.
+    w.get<Transform>(cam)->position = to;
+    g.render(w);
+    read();
+    RendererTestAccess::force_velocity(g.renderer, false);
+    const float pitch = 35.0f * 3.14159265f / 180.0f, tangent = std::tan(30.0f * 3.14159265f / 180.0f);
+    const float aspect = float(width) / float(height);
+    const Vec3 ahead{0, -std::sin(pitch), -std::cos(pitch)}, up{0, std::cos(pitch), -std::sin(pitch)};
+    int compared = 0, wrong = 0;
+    float largest = 0.0f;
+    for (int y = height / 2; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const float* v = &velocity[(std::size_t(y) * std::size_t(width) + std::size_t(x)) * 4];
+            const float u = (float(x) + 0.5f) / float(width), t = (float(y) + 0.5f) / float(height);
+            const Vec3 ray =
+                ahead + Vec3{1, 0, 0} * ((2.0f * u - 1.0f) * tangent * aspect) + up * ((1.0f - 2.0f * t) * tangent);
+            const Vec3 q = to + ray * ((kGround + 0.3f - to.y) / ray.y) - from;
+            const float z = dot(q, ahead);
+            const float du = 0.5f * (q.x / (z * tangent * aspect) + 1.0f) - u;
+            const float dv = 0.5f * (1.0f - dot(q, up) / (z * tangent)) - t;
+            ++compared;
+            largest = std::max({largest, std::fabs(du), std::fabs(dv)});
+            wrong += std::fabs(v[0] - du) > 0.002f || std::fabs(v[1] - dv) > 0.002f;
+        }
+    CHECK(largest > 0.1f);  // the move is far above the tolerance
+    CHECK(compared > 10000);
+    CHECK(wrong == 0);
 }

@@ -10,6 +10,8 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/import_limits.h"
+#include "fa/core/log.h"
 #include "fa/physics/physics.h"
 #include "fa/scene/terrain.h"
 #include "fa/scene/terrain_relief.h"
@@ -140,6 +142,52 @@ TEST_CASE("terrain collider: displacedCollision adds the layers' relief at the s
         t.displacedCollision = false;
         physics.sync(w);
         CHECK(worst_error(w, physics, flat) < 2e-3f);
+    }
+    std::error_code ec;
+    fs::remove_tree(dir, ec);
+}
+
+TEST_CASE("terrain collider: the maps are read under the project's limits, and again when a reload says so") {
+    const std::filesystem::path dir = fs::make_temp_dir("fa_terrain_relief_limits").value();
+    {
+        World w;
+        Physics physics;
+        physics.init(PhysicsSettings{});
+        const Entity ground = add_ground(w, dir);
+        const std::string map = write_grey(dir, "map.png", 64, [](int, int) { return 255; });
+        Terrain3D& t = *w.get<Terrain3D>(ground);
+        t.layers = Json::array();
+        t.layers.push_back(Json{
+            {"tileSize", 16.0}, {"displacementMap", map}, {"displacementScale", 2.0}, {"displacementMiddle", 0.0}});
+        t.displacedCollision = true;
+        std::string problem;
+        const auto heights = w.terrain().heights(w, ground, &problem);
+        REQUIRE(heights);
+        auto lifted = [&](float by) {
+            return [&, by](int c, int r, float, float) { return 20.0f * float(heights->at(c, r)) / 65535.0f + by; };
+        };
+        // A limit that takes the heightmap (33) and refuses the map (64): the ground is flat, with the message.
+        ImportLimits small;
+        small.maxImageSide = 48;
+        w.set_import_limits(small);
+        clear_recent_logs();
+        physics.sync(w);
+        CHECK(worst_error(w, physics, lifted(0.0f)) < 2e-3f);
+        bool told = false;
+        for (const LogEntry& e : recent_logs(100, LogLevel::Warn))
+            told |= e.message.find("/layers/0/displacementMap") != std::string::npos &&
+                    e.message.find("in the collider either") != std::string::npos;
+        CHECK(told);
+        w.set_import_limits(ImportLimits{});
+        physics.sync(w);
+        CHECK(worst_error(w, physics, lifted(2.0f)) < 2e-3f);
+        // A new picture in the same file is read when a reload says so, not by looking at the disk at every sync.
+        write_grey(dir, "map.png", 32, [](int, int) { return 0; });
+        physics.sync(w);
+        CHECK(worst_error(w, physics, lifted(2.0f)) < 2e-3f);
+        physics.forget_reliefs(map);
+        physics.sync(w);
+        CHECK(worst_error(w, physics, lifted(0.0f)) < 2e-3f);
     }
     std::error_code ec;
     fs::remove_tree(dir, ec);

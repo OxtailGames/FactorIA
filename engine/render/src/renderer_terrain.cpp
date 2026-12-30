@@ -1073,6 +1073,7 @@ void TerrainRenderer::update_relief(Entry& en, const View& v, const Terrain3D& t
     const bool wanted =
         relief.mask() != 0 && ((t.displacement && v.world->terrain_relief_triangles() > 0) || t.heightBlend > 0.0f);
     std::uint64_t key = mix(0x2d358dccaa6c78a5ull, std::uint64_t(relief.count));
+    key = mix(key, v.world->import_limits_generation());
     for (int i = 0; i < relief.count; ++i)
         key = mix(hash_string(key, relief.layer[std::size_t(i)].map),
                   std::uint64_t(relief.layer[std::size_t(i)].channel));

@@ -15,7 +15,7 @@ of the heightmap near the camera. It is off by default, and then nothing changes
   "heightBlend": 0.6,
   "layers": [
     {"albedo": "grass.png", "tileSize": 4},
-    {"albedo": "rock.png", "normalMap": "rock_n.png", "tileSize": 2,
+    {"albedo": "rock.png", "normal": "rock_n.png", "tileSize": 2,
      "displacementMap": "rock_h.png", "displacementScale": 0.08, "displacementMiddle": 0.5}
   ]
 }
@@ -31,7 +31,7 @@ A layer has the four numbers of a material's displacement ([Displacement](assets
 `displacementMap` (a picture, repeating every `tileSize` metres), `displacementChannel` (`r`, `g`, `b` or `a`),
 `displacementScale` (metres from black to white, default 0.05, in the terrain's local space) and `displacementMiddle`
 (the value that does not move the ground, default 0.5). A layer without a map does not move; for `heightBlend` it counts
-as 0.5. The lighting reads the heightmap's normal and the layer's `normalMap`, not the moved geometry: give a layer with a
+as 0.5. The lighting reads the heightmap's normal and the layer's `normal`, not the moved geometry: give a layer with a
 map a normal map made from the same heights.
 
 **The grid.** Under level 0 of the quadtree the nodes near the camera split again, up to 5 times: vertices 1/2, 1/4, down
@@ -41,15 +41,15 @@ the relief has faded to nothing where level 0 ends. The height maps are read wit
 vertices. A turning camera changes nothing. A heightmap hole stays a hole.
 
 **What stands on it.** The picture only moves; positions in the scene do not. A [Foliage](BIG_WORLDS_TERRAIN.md#foliage) instance
-placed within 0.5 m of the ground is drawn moved by the relief under it, from the same maps sampled on the CPU. With
-`render.gpuDriven` off it fades with the distance like the ground; with it on the plant keeps the full relief at any
-distance, so beyond `displacementDistance` it can be off the flat ground by up to the relief's height (0.025 m with the
-default scale). A plant on a slope or between two vertices can differ from the drawn ground by a fraction of that height.
+placed within 0.5 m of the ground is drawn moved by the relief under it, from the same maps sampled on the CPU, and it
+fades with the distance like the ground, with `render.gpuDriven` off or on (the terrain scaled the same along x and z).
+With it on, the plant fades the height it has near the camera and leaves out the coarser filtering of the maps that the
+ground gets far away. A plant on a slope or between two vertices can differ from the drawn ground by a fraction of the
+relief's height.
 Entities that are not foliage keep their transforms. Decals are projected on the moved surface (their box must be as tall
 as the relief), and what is composed into the [ground texture](rendering/RENDERING_GROUND.md) follows it. Motion vectors, the depth
-prepass and the shadow passes run the same vertex shader. A cached virtual shadow page is drawn again when a level of the
-ground changes under it, not on every step of the camera: in the rings where a level morphs or the relief fades, its
-shadow can be of a slightly earlier camera position (a millimetres-deep relief does not show it; a deep one may).
+prepass and the shadow passes run the same vertex shader. A terrain is drawn into its virtual shadow pages again every
+frame, so its shadow follows the ground as it changes: painting, the numbers, the levels under the camera.
 
 **Collision.** By default the collider is the heightmap's surface, flat where the picture is not.
 `Terrain.displacedCollision` adds the layers' relief to the collider's samples (with `heightBlend`, and whether
@@ -57,16 +57,19 @@ shadow can be of a slightly earlier camera position (a millimetres-deep relief d
 map is averaged to the spacing of the samples (`size` / (samples - 1)), and between samples the collider is flat
 triangles, so bumps smaller than about two samples are not there. With 1 m samples and a 2 m tile almost nothing is left.
 The sum is the same on every platform. A painted or sculpted rectangle is computed again; turning the field on reads the
-maps and goes over every sample once (seconds for a 4097 x 4097 map). The other height queries (`terrain_height_at`,
-scattering) read the heightmap alone.
+maps and goes over every sample once (seconds for a 4097 x 4097 map). The collider reads its maps under the project's
+`importLimits`, as the picture does, and reads them again when a number changes or an asset reload says that a file did
+(hot reload, the editor, a command that wrote it): it does not look at the files at every step. The other height queries
+(`terrain_height_at`, scattering) read the heightmap alone.
 
 **Budget.** `render.terrainDisplacementTriangles` in the project file (default 500000, 0 to 4000000) is the most triangles
 the finer grids draw for one terrain, counted for the worst place of the camera. Over it the finest grid gets coarser, the
 same everywhere, so the picture does not depend on where the camera looks. 0 turns the relief off.
 
 **Loading and memory.** The maps are decoded off the render thread into one 16-bit array with mips (at most 1024 a side:
-about 2.7 MB a layer); until it is ready the ground is flat. A map that cannot be read leaves its layer flat and is named in
-the terrain's note. A change to a map file is read again when the asset is reloaded.
+about 2.7 MB a layer); until it is ready the ground is flat. A map that cannot be read, or is over the project's
+`importLimits`, leaves its layer flat and is named in the terrain's note. A change to a map file is read again when the
+asset is reloaded.
 
 **GPUs.** No tessellation: plain grids whose vertex shader reads the maps with `texelFetch`, on every backend, WebGL2 and
 GLES3 included (they guarantee 16 vertex texture units; the terrain uses 4).

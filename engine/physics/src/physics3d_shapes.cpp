@@ -493,6 +493,8 @@ const std::string& Physics3D::relief_name(const displacement::Settings& s) {
 }
 
 void Physics3D::forget_reliefs(const std::string& path) {
+    ++reliefReloads_[fs::normalize(path)];  // a displaced terrain's collider asks its files again
+    ++reliefReloadCount_;
     for (const auto& [fields, relief] : reliefNames_) {
         if (relief.mesh != path && relief.map != path) continue;
         const auto made_of_it = [&](const std::string& key) { return key.find(relief.name) != std::string::npos; };

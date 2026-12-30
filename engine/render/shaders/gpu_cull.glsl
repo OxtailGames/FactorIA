@@ -227,6 +227,22 @@ float gc_push(inout gc_instance s, uint group) {
     return max(abs(k.x), abs(k.y));
 }
 
+// A Foliage record on displaced ground (Terrain.displacement) stands on the whole relief and carries in its first previous
+// row the lift that gave it and, in w, where the ground's relief ends (0: none). It fades with the distance to the camera as
+// the ground does. A plant is still: its previous matrix is this one.
+void gc_ground(inout gc_instance s) {
+    if (s.p0.w > 0.0) {
+        float d = length(vec3(s.m0.w, s.m1.w, s.m2.w) - s.p0.xyz - camera.xyz);
+        float gone = smoothstep(0.7 * s.p0.w, s.p0.w, d);
+        s.m0.w -= s.p0.x * gone;
+        s.m1.w -= s.p0.y * gone;
+        s.m2.w -= s.p0.z * gone;
+    }
+    s.p0 = s.m0;
+    s.p1 = s.m1;
+    s.p2 = s.m2;
+}
+
 // Writes an instance the first pass counted into bin `bin` of list `list`, behind `base` rows and those of the earlier
 // bins. A fade step also gets its instance counts and the row its draws start at.
 void gc_put(gc_instance s, gc_table b, uint bucket, uint list, uint view, uint bin, uint base, int prev_base) {
@@ -252,6 +268,7 @@ void gc_place(uint i) {
     if ((word & 3072u) == 0u) return;
     gc_instance s = gc_instances.item[i];
     gc_table ch = gc_tables.item[s.info.x];
+    if (ch.c.x == 2u) gc_ground(s);
     if (ch.c.x == 2u && ch.c.w != 0u) gc_push(s, ch.c.w);
     uint bucket = ch.a[word & 3u];
     uint bin = (word >> 3u) & 127u;
@@ -284,6 +301,7 @@ void main() {
     uint plant_level = 0u;
     float pushed = 0.0;
     if (plant) {
+        gc_ground(s);
         uint field = ch.b.x;
         float density = uintBitsToFloat(ch.c.z) * foliage.y;
         uint below = !(density > 0.0) ? 0u : (density >= 1.0 ? 65536u : uint(density * 65536.0));

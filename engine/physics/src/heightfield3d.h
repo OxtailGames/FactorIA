@@ -20,8 +20,10 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
+#include "fa/core/import_limits.h"
 #include "fa/core/math.h"
 #include "fa/scene/components.h"
 #include "fa/scene/terrain.h"
@@ -74,6 +76,8 @@ struct HeightfieldShape {
     fa::TerrainReliefLayers reliefLayers;
     float heightBlend = 0.0f;
     std::uint64_t reliefKey = 0;  // what `relief` was read from (0 = nothing)
+    // The disk is asked for the files' key only when the numbers, the limits or the reloads move: what was asked, and the answer.
+    std::uint64_t reliefAsked = 0, reliefFiles = 0;
 
     // What the arrays and numbers were when the copy was last brought in line (or the last attempt failed).
     struct Source {
@@ -165,6 +169,15 @@ struct HeightfieldShape {
     }
 };
 
+// What a displaced terrain's collider depends on beside its component and its heights.
+struct TerrainReliefInputs {
+    const ImportLimits& limits;          // the project's importLimits, as the renderer reads the maps under
+    std::uint64_t limitsGeneration = 0;  // World::import_limits_generation()
+    // How often hot reload or Engine::reload_assets said that a file changed, per project path, and in all.
+    const std::unordered_map<std::string, std::uint64_t>& reloads;
+    std::uint64_t reloadCount = 0;
+};
+
 // Brings `f` in line with the component and reports what changed in `edit`. Returns "" or why the component cannot be used
 // (the message names the entity `who`, the field and the fix); the same message is returned again, without scanning the
 // arrays, until the component changes. On an error `f` keeps its last good contents but is not valid.
@@ -173,7 +186,7 @@ std::string update_heightfield(HeightfieldShape& f, const std::string& who, Heig
 // triangle), taken in again through the rectangle each mark_dirty() named since the last call. No side limit but the terrain's own
 // (4097); the cells of the holes mask are left out (TerrainHeights::holes, followed through holesVersion).
 std::string update_heightfield(HeightfieldShape& f, const std::string& who, const Terrain3D& t,
-                               const TerrainHeights& heights, HeightfieldEdit& edit);
+                               const TerrainHeights& heights, HeightfieldEdit& edit, const TerrainReliefInputs& inputs);
 
 // First hit of the ray origin + d * t, 0 <= t <= maxT, with the triangles (both sides), in model space. `d` need not be unit:
 // t is in its units. The normal is the triangle's, facing the ray origin. The grid is walked cell by cell along the ray

@@ -960,6 +960,11 @@ void GpuScene::add_plants(std::size_t field, const GpuPlantField& from) {
         GpuInstance& r = p.records[k];
         rows_of(r.m, plant.model);
         std::memcpy(r.p, r.m, sizeof(r.p));
+        // (a plant is still: the kernel writes its previous matrix from m, so the first previous row carries the relief)
+        r.p[0] = plant.lift.x;
+        r.p[1] = plant.lift.y;
+        r.p[2] = plant.lift.z;
+        r.p[3] = plant.liftEnd;
         const InstanceWind wind = of.windy ? pack_instance_wind(*of.mr, plant.calm) : InstanceWind{};
         r.extra[0] = wind.a;
         r.extra[1] = wind.b;

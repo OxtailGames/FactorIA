@@ -270,11 +270,15 @@ std::string update_heightfield(HeightfieldShape& f, const std::string& who, Heig
 
 namespace {
 
-// What the relief of a terrain's collider is read from: the layers' keys and their files as they are now (0 = no relief).
-std::uint64_t relief_key(const fa::TerrainReliefLayers& layers, float heightBlend) {
+constexpr std::uint64_t kReliefHash = 0xcbf29ce484222325ull;
+
+std::uint64_t relief_mix(std::uint64_t key, std::uint64_t v) { return (key ^ v) * 0x100000001b3ull; }
+
+// The layers' numbers and the limits the maps are read under, without asking the disk (0 = no relief).
+std::uint64_t relief_numbers(const fa::TerrainReliefLayers& layers, float heightBlend, std::uint64_t limitsGeneration) {
     if (layers.mask() == 0 || !(layers.amplitude() > 0.0f)) return 0;
-    std::uint64_t key = 0xcbf29ce484222325ull;
-    auto mix = [&](std::uint64_t v) { key = (key ^ v) * 0x100000001b3ull; };
+    std::uint64_t key = relief_mix(kReliefHash, limitsGeneration);
+    auto mix = [&](std::uint64_t v) { key = relief_mix(key, v); };
     mix(std::bit_cast<std::uint32_t>(heightBlend));
     mix(std::uint64_t(layers.count));
     for (int i = 0; i < layers.count; ++i) {
@@ -286,10 +290,22 @@ std::uint64_t relief_key(const fa::TerrainReliefLayers& layers, float heightBlen
         for (const char ch : l.map) mix(std::uint64_t(static_cast<unsigned char>(ch)) + 1u);
         mix(std::uint64_t(l.channel));
         for (const float v : {l.scale, l.middle, l.tileSize}) mix(std::bit_cast<std::uint32_t>(v));
+    }
+    return key == 0 ? 1 : key;
+}
+
+// What the relief is read from: those numbers and the files as they are now, with the times each was reloaded.
+std::uint64_t relief_files(std::uint64_t key, const fa::TerrainReliefLayers& layers,
+                           const TerrainReliefInputs& inputs) {
+    for (int i = 0; i < layers.count; ++i) {
+        const fa::TerrainReliefLayer& l = layers.layer[std::size_t(i)];
+        if (l.map.empty()) continue;
+        const auto reloaded = inputs.reloads.find(fs::normalize(l.map));
+        key = relief_mix(key, reloaded == inputs.reloads.end() ? 0 : reloaded->second);
         const std::string file = picture_file(l.map);
         const bool there = fs::exists(file);
-        mix(std::uint64_t(there ? fs::file_size(file) : -1));
-        mix(std::uint64_t(there ? fs::modified_time(file) : -1));
+        key = relief_mix(key, std::uint64_t(there ? fs::file_size(file) : -1));
+        key = relief_mix(key, std::uint64_t(there ? fs::modified_time(file) : -1));
     }
     return key == 0 ? 1 : key;
 }
@@ -297,7 +313,7 @@ std::uint64_t relief_key(const fa::TerrainReliefLayers& layers, float heightBlen
 }  // namespace
 
 std::string update_heightfield(HeightfieldShape& f, const std::string& who, const Terrain3D& t,
-                               const TerrainHeights& th, HeightfieldEdit& edit) {
+                               const TerrainHeights& th, HeightfieldEdit& edit, const TerrainReliefInputs& inputs) {
     edit = HeightfieldEdit{};
     const int n = th.samples;
     const float cells = float(std::max(n - 1, 1));
@@ -308,7 +324,14 @@ std::string update_heightfield(HeightfieldShape& f, const std::string& who, cons
     fa::TerrainReliefLayers layers;
     if (t.displacedCollision) {
         layers = fa::terrain_relief_layers(t);
-        now.reliefKey = relief_key(layers, t.heightBlend);
+        if (const std::uint64_t numbers = relief_numbers(layers, t.heightBlend, inputs.limitsGeneration)) {
+            const std::uint64_t asked = relief_mix(numbers, inputs.reloadCount);
+            if (asked != f.reliefAsked) {
+                f.reliefAsked = asked;
+                f.reliefFiles = relief_files(numbers, layers, inputs);
+            }
+            now.reliefKey = f.reliefFiles;
+        }
         if (now.reliefKey != 0 && layers.count > 1)
             now.splat = {th.splat[0].serial, th.splat[0].version, th.splat[1].serial, th.splat[1].version};
     }
@@ -332,7 +355,7 @@ std::string update_heightfield(HeightfieldShape& f, const std::string& who, cons
         f.reliefKey = now.reliefKey;
         f.relief.reset();
         if (now.reliefKey != 0) {
-            auto maps = std::make_shared<fa::TerrainReliefMaps>(fa::load_terrain_relief_maps(layers, ImportLimits{}));
+            auto maps = std::make_shared<fa::TerrainReliefMaps>(fa::load_terrain_relief_maps(layers, inputs.limits));
             for (const std::string& problem : maps->problems)
                 FA_WARN("physics", "entity '{}': {} in the collider either.", who, problem);
             if (maps->mask != 0) f.relief = std::move(maps);

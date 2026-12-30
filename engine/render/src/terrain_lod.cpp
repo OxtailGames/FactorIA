@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace fa::render {
 
@@ -193,8 +194,10 @@ float TerrainReliefView::fade(float d) const {
     return 1.0f - t * t * (3.0f - 2.0f * t);
 }
 
-std::uint64_t terrain_relief_triangles(float cell, int levels, float distance) {
-    if (levels <= 0 || !(cell > 0.0f) || !(distance > 0.0f)) return 0;
+namespace {
+
+// The walk behind terrain_relief_triangles: milliseconds with small cells and a long distance.
+std::uint64_t walk_relief_triangles(float cell, int levels, float distance) {
     TerrainReliefView v;
     v.levels = std::min(levels, kTerrainMaxFineLevels);
     v.cell = cell;
@@ -229,6 +232,25 @@ std::uint64_t terrain_relief_triangles(float cell, int levels, float distance) {
             worst = std::max(worst, n);
         }
     return worst * std::uint64_t(kTerrainTrianglesPerNode);
+}
+
+}  // namespace
+
+std::uint64_t terrain_relief_triangles(float cell, int levels, float distance) {
+    if (levels <= 0 || !(cell > 0.0f) || !(distance > 0.0f)) return 0;
+    // Every terrain asks for up to five of these a frame with numbers that seldom change: the last answers are kept.
+    struct Answer {
+        float cell = 0.0f, distance = 0.0f;
+        int levels = 0;
+        std::uint64_t triangles = 0;
+    };
+    thread_local Answer kept[32];
+    thread_local std::size_t next = 0;
+    for (const Answer& a : kept)
+        if (a.levels == levels && a.cell == cell && a.distance == distance) return a.triangles;
+    Answer& a = kept[next++ % std::size(kept)];
+    a = {cell, distance, levels, walk_relief_triangles(cell, levels, distance)};
+    return a.triangles;
 }
 
 TerrainReliefView terrain_relief_view(const TerrainGrid& g, const TerrainLodRanges& ranges,
