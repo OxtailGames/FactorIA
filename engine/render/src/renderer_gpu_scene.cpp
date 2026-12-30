@@ -51,8 +51,9 @@ struct GpuView {
 static_assert(sizeof(GpuView) == 96);
 
 constexpr std::uint32_t kRowBytes = 64, kPrevBytes = 48, kArgBytes = 20;
-// gpu_cull.glsl: 16 bins of view depth and 8 fade steps of Foliage counted, then the rows taken of each.
-constexpr std::size_t kBins = 16, kFadeSteps = 8, kBinWords = 2 * (kBins + kFadeSteps);
+// gpu_cull.glsl: 96 bins of view depth and 8 fade steps of Foliage counted, then the rows taken of each and the count
+// of each 8 bins of depth.
+constexpr std::size_t kBins = 96, kFadeSteps = 8, kBinWords = 2 * (kBins + kFadeSteps) + kBins / 8;
 constexpr std::uint32_t kStepShift = 20, kBucketMask = (1u << kStepShift) - 1;  // of MeshBatch::gpu
 static_assert(kFadeSteps == std::size_t(kFoliageFadeSteps));
 constexpr std::uint32_t kAlive = 1, kCasts = 2;
@@ -562,7 +563,8 @@ void GpuScene::lift(std::uint32_t s) {
 const std::vector<GpuHistory>& GpuScene::hand_over() {
     left_.clear();
     for (const Slot& slot : slots_)
-        if (!slot.entity.is_null()) left_.push_back({slot.entity, slot.prev, slot.committed, postSerial_});
+        if (!slot.entity.is_null())
+            left_.push_back({slot.entity, slot.prev, slot.committed, postSerial_, slot.teleports});
     return left_;
 }
 
@@ -1078,10 +1080,17 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
                 continue;
             }
             // Its animator went, or its palettes are of other sizes: the record was laid out for those it had.
-            if (const GpuSkinDraw* skin = variants_[slot.variant].skin.get();
-                skin && !skin->fits(read.get<Animator>(slot.entity))) {
-                verdict_[i] = 2;
-                continue;
+            if (const GpuSkinDraw* skin = variants_[slot.variant].skin.get()) {
+                const Animator* a = read.get<Animator>(slot.entity);
+                // The same write of the palettes as the record holds fits: their sizes need no look.
+                GpuSkinRecord* record = slot.skin != kNone ? &skins_.records()[slot.skin] : nullptr;
+                const bool held = a && record && a->rt.poseSerial != 0 && a->rt.poseSerial == record->serial;
+                // Its own slot's alone: no other chunk writes it. A morph's weights have no serial to go by.
+                if (record) record->still = held && record->boxed && !record->fresh && skin->morphs.empty();
+                if (!held && !skin->fits(a)) {
+                    verdict_[i] = 2;
+                    continue;
+                }
             }
             if (anyFlash || !hovered.empty())
                 for (Entity x = slot.entity; x != kNullEntity; x = world.parent(x))
@@ -1143,6 +1152,11 @@ void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vect
             if (slot.casts) log_shadow(slot);
             place(slot, model);
             if (slot.casts) log_shadow(slot);
+            // A teleport is no motion: where it was is nothing to blur from.
+            if (const std::uint32_t t = world.teleport_count(slot.entity); t != slot.teleports) {
+                slot.teleports = t;
+                slot.committed = slot.prev = model;
+            }
             if (!slot.changed) {
                 slot.changed = true;
                 changed_.push_back(s);
@@ -1171,16 +1185,20 @@ void GpuScene::update_skins(World& world) {
         for (std::size_t i = c.begin; i < c.end; ++i) {
             GpuSkinRecord& r = records[i];
             if (r.slot == GpuSkinRecord::kNone) continue;
+            if (r.still) {  // found by check(): a character that stands still costs nothing here
+                r.still = false;
+                continue;
+            }
             const Slot& slot = slots_[r.slot];
             const Variant& v = variants_[slot.variant];
-            skins_.pack(r, *v.skin, v.mesh, v.levels, read.get<Animator>(slot.entity),
-                        read.get<MorphWeights>(slot.entity), scratch);
+            skins_.pack(r, *v.skin, v.mesh, v.levels, v.skin->jointed ? read.get<Animator>(slot.entity) : nullptr,
+                        v.skin->morphs.empty() ? nullptr : read.get<MorphWeights>(slot.entity), scratch);
         }
     });
     for (GpuSkinRecord& r : records) {
         if (r.slot == GpuSkinRecord::kNone || !r.changed) continue;
         r.changed = false;
-        skins_.mark();
+        skins_.mark(r);
         Slot& slot = slots_[r.slot];
         const Vec3 lo = slot.lo, hi = slot.hi;
         place(slot, slot.model);
@@ -1263,7 +1281,7 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
         const Variant& v = variants_[it->second];
         if (v.live && v.mesh[0] == sm.mesh && v.tex == sm.tex && v.normalTex == sm.normalTex &&
             v.material == sm.material && v.refl.key() == sm.refl.key() && same_mesh_renderer(mr, *v.mr) &&
-            (!v.skin || v.skin->fits(sm.anim)))
+            (!v.skin || (v.skin->maxActive == skins_.max_active() && v.skin->fits(sm.anim))))
             return it->second;
     }
     Variant v;
@@ -1413,6 +1431,7 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
             slot.generation = generation;
             slot.entity = sm.entity;
             slot.committed = slot.prev = sm.model;
+            slot.teleports = world.teleport_count(sm.entity);
             if (sm.entity.index >= slotOf_.size()) slotOf_.resize(std::size_t(sm.entity.index) + 1, kNone);
             slotOf_[sm.entity.index] = s;
             ++live_;
@@ -1443,6 +1462,10 @@ void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
         const Color t = sm.mr->tint;
         slot.tint = pack_instance_tint(to_scene(Color{t.r, t.g, t.b, 1.0f}, linear_));
         place(slot, sm.model);
+        if (const std::uint32_t t = world.teleport_count(sm.entity); t != slot.teleports) {  // no motion, as above
+            slot.teleports = t;
+            slot.committed = slot.prev = sm.model;
+        }
         // The boxes of the casters and the receivers are kept: a mesh, a matrix or a shadow switch changes them.
         if (std::memcmp(&lo, &slot.lo, sizeof(lo)) != 0 || std::memcmp(&hi, &slot.hi, sizeof(hi)) != 0 ||
             cast != slot.casts || received != slot.receives)

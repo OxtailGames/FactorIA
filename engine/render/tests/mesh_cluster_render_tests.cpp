@@ -211,6 +211,9 @@ Entity add_camera(World& w, Vec3 pos) {
     c.projection = Projection::Perspective;
     c.fov = 50;
     c.clearColor = Color{1, 0, 1, 1};
+    // The default 3D background is a gradient that covers clearColor: what a hole shows has to be magenta too.
+    w.settings().skyColor = Color{1, 0, 1, 1};
+    w.settings().horizonColor = Color{1, 0, 1, 1};
     w.settings().ambientLight = Color{0.3f, 0.3f, 0.35f, 1};
     return cam;
 }
@@ -271,16 +274,42 @@ bool magenta(const Image& img, int x, int y) {
 }
 
 // Background pixels of `got` where `want` shows the mesh with its eight neighbours: a hole or a crack.
-int holes(const Image& want, const Image& got) {
+// `reach`: how far (pixels) from the clear colour in `want` a pixel of `got` is still an edge. A clip mask's holes are
+// read at other derivatives on coarser clusters and move by up to two pixels.
+int holes(const Image& want, const Image& got, int reach = 1) {
     int n = 0;
-    for (int y = 1; y + 1 < want.height; ++y)
-        for (int x = 1; x + 1 < want.width; ++x) {
+    for (int y = reach; y + reach < want.height; ++y)
+        for (int x = reach; x + reach < want.width; ++x) {
             if (!magenta(got, x, y)) continue;
             bool inside = true;
-            for (int dy = -1; dy <= 1; ++dy)
-                for (int dx = -1; dx <= 1; ++dx) inside = inside && !magenta(want, x + dx, y + dy);
+            for (int dy = -reach; dy <= reach; ++dy)
+                for (int dx = -reach; dx <= reach; ++dx) inside = inside && !magenta(want, x + dx, y + dy);
             n += inside ? 1 : 0;
         }
+    return n;
+}
+
+// Pixels of the clear colour that no path of them joins to the border of the picture: a crack or a missing piece within
+// a silhouette, whatever its shape.
+int enclosed(const Image& image) {
+    const int w = image.width, h = image.height;
+    std::vector<char> open(std::size_t(w) * std::size_t(h), 0);
+    std::vector<std::pair<int, int>> next;
+    const auto reach = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= w || y >= h || !magenta(image, x, y) || open[std::size_t(y * w + x)]) return;
+        open[std::size_t(y * w + x)] = 1;
+        next.emplace_back(x, y);
+    };
+    for (int x = 0; x < w; ++x) reach(x, 0), reach(x, h - 1);
+    for (int y = 0; y < h; ++y) reach(0, y), reach(w - 1, y);
+    while (!next.empty()) {
+        const auto [x, y] = next.back();
+        next.pop_back();
+        reach(x - 1, y), reach(x + 1, y), reach(x, y - 1), reach(x, y + 1);
+    }
+    int n = 0;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) n += magenta(image, x, y) && !open[std::size_t(y * w + x)] ? 1 : 0;
     return n;
 }
 
@@ -490,7 +519,7 @@ TEST_CASE("mesh clusters: clip, both faces, a mirrored instance, a normal map, v
     CHECK(holes(want, finest) == 0);
     CHECK(off_pixels(want, finest, 12) <= covered(want) / 200);
     const Image allowed = clustered(g, w, 1.0f);
-    CHECK(holes(want, allowed) <= 2);  // the mask's own holes may move by a pixel
+    CHECK(holes(want, allowed, 2) == 0);  // the mask's own holes may move
     CHECK(off_pixels(want, allowed, 48) <= covered(want) / 33);
     MESSAGE("pixels off: finest " << off_pixels(want, finest, 12) << ", 1 px " << off_pixels(want, allowed, 48)
                                   << " of " << covered(want));
@@ -633,8 +662,11 @@ TEST_CASE("mesh clusters: a list that does not fit draws the coarsest clusters, 
     const Image got = clustered(g, w, 0.001f);
     RendererTestAccess::gpu_scene(g.renderer)->set_cluster_list_cap(render::kClusterListCap);
     CHECK(g.renderer.stats().clusterFallbacks > 0);
+    // The coarsest cut chosen on purpose (nothing is too coarse): its silhouette is inside the whole mesh's.
+    const Image coarsest = clustered(g, w, 100000.0f);
     CHECK(covered(got) > covered(want) * 9 / 10);
-    CHECK(holes(want, got) == 0);
+    CHECK(holes(coarsest, got) == 0);
+    CHECK(enclosed(got) == 0);
 }
 
 TEST_CASE("mesh clusters: a damaged file leaves the whole mesh") {
@@ -1355,13 +1387,16 @@ TEST_CASE("cluster visibility: an overflowing cluster list still has no hole") {
     VisScene s;
     g.renderer.set_cluster_visibility("off");
     const Image coarse = clustered(g, s.w);
+    const Image coarsest = clustered(g, s.w, 100000.0f);  // what an overflowing list draws
+    CHECK(covered(coarsest) > covered(coarse) * 9 / 10);
+    clustered(g, s.w);
     RendererTestAccess::gpu_scene(g.renderer)->set_cluster_list_cap(8);
     g.renderer.set_cluster_visibility("on");
     const Image got = frames(g, s.w, 6);
     RendererTestAccess::gpu_scene(g.renderer)->set_cluster_list_cap(render::kClusterListCap);
     CHECK(g.renderer.stats().clusterFallbacks > 0);
     CHECK(g.renderer.stats().clusterMaterialsResolved > 0);
-    CHECK(holes(coarse, got) == 0);
+    CHECK(holes(coarsest, got, 2) == 0);  // reach 2: half of one of its spheres is a clip mask
 }
 
 TEST_CASE("cluster visibility: a camera with a render target resolves, a split screen draws forward") {
@@ -2730,7 +2765,7 @@ TEST_CASE(
             const Image got = clustered(g, s.w);
             CHECK(g.renderer.stats().clusterInstances == 4);
             INFO("camera at " << z);
-            CHECK(holes(want, got) == 0);
+            CHECK(holes(want, got, 2) == 0);
             CHECK(off_pixels(want, got, 24) <= covered(want) / 100);  // the masked half too: it covers a third
             s.w.settings().wind = {0.0f, 0.0f, 0.0f};
             const Image calm = clustered(g, s.w);

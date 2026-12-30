@@ -121,7 +121,8 @@ bool material_less(const MeshItem& a, const MeshItem& b) { return order_key(a) <
 constexpr std::size_t kParallelSortItems = 1024;
 constexpr std::size_t kSortGrain = 256;
 
-// The bins of view depth of the near-to-far order (those of gpu_cull.glsl): two to each doubling from 4 m.
+// The bins of view depth of the near-to-far order: two to each doubling from 4 m. The instances of a bin keep their
+// order, which gpu_cull.glsl cannot: its bins are finer.
 constexpr int kDepthBins = 16;
 
 int depth_bin(const MeshItem& m, const NearFirst& by) {

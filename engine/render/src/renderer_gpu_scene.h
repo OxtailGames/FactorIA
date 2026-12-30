@@ -87,8 +87,9 @@ struct GpuNeeds {
 // The motion history of a mesh that changes path: what Renderer::Impl::PrevModel holds of a mesh of the CPU path.
 struct GpuHistory {
     Entity entity;
-    Mat4 prev, cur;          // the models of the history steps `step - 1` and `step`
-    std::uint64_t step = 0;  // the postSerial they are of
+    Mat4 prev, cur;               // the models of the history steps `step - 1` and `step`
+    std::uint64_t step = 0;       // the postSerial they are of
+    std::uint32_t teleports = 0;  // World::teleport_count when `cur` was taken
 };
 
 // Counted by the GPU and read back a few frames later; what was recorded this frame otherwise.
@@ -160,7 +161,7 @@ struct GpuCullCamera {
     float viewHeight = 1.0f;  // of the picture, in pixels
     float nearPlane = 0.1f;
     Vec3 forward{0.0f, 0.0f, -1.0f};       // the way the camera looks
-    bool nearFirst = true;                 // the camera's lists are written near to far (16 bins of view depth)
+    bool nearFirst = true;                 // the camera's lists are written near to far (96 bins of view depth)
     const GpuPlantView* plants = nullptr;  // the Foliage records it draws (null: none)
 };
 
@@ -439,7 +440,8 @@ private:
         std::uint32_t generation = 0;
         std::uint8_t rayLevel = 0;  // of ray_records, for its hysteresis
         std::uint64_t seen = 0;
-        std::uint64_t movedAt = 0;  // the history step in which it last moved
+        std::uint64_t movedAt = 0;    // the history step in which it last moved
+        std::uint32_t teleports = 0;  // World::teleport_count of the model it holds
         Mat4 model, committed, prev;
         std::uint32_t tint = 0;  // pack_instance_tint
         Vec3 lo, hi;             // the world box of the nearest level

@@ -23,7 +23,7 @@ inline constexpr std::uint32_t kMaxClusterTriangles = 128;
 inline constexpr std::uint32_t kMaxClusterVertices = 128;
 inline constexpr std::uint32_t kGroupClusters = 16;     // the size the grouping aims at
 inline constexpr std::uint32_t kMaxGroupClusters = 24;  // no group is ever larger (a page holds whole groups)
-inline constexpr std::uint32_t kBuilderVersion = 1;     // part of every cache key: change it when the bytes change
+inline constexpr std::uint32_t kBuilderVersion = 2;     // part of every cache key: change it when the bytes change
 inline constexpr std::uint64_t kMaxSourceTriangles = 8'000'000;  // checked before anything is allocated
 
 // What the mesh has beyond positions, normals and indices.

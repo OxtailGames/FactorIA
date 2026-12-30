@@ -3848,8 +3848,11 @@ void Renderer::Impl::fill_prev_models(DrawContext& ctx) {
         if (kept && mi.visible && !mi.foliage && !mi.terrain && !mi.impostor && !mi.entity.is_null()) {
             auto [it, fresh] = prevModels.try_emplace(mi.entity.bits());
             PrevModel& e = it->second;
-            if (fresh || e.frame + 1 < postSerial) {  // new, or not drawn in the frame before: no motion of its own
+            const std::uint32_t teleports = ctx.world.teleport_count(mi.entity);
+            // New, not drawn in the frame before, or teleported: no motion of its own.
+            if (fresh || e.frame + 1 < postSerial || e.teleports != teleports) {
                 e.prev = e.cur = mi.model;
+                e.teleports = teleports;
             } else if (e.frame + 1 ==
                        postSerial) {  // the first time this frame: last frame's model is the previous one
                 e.prev = e.cur;

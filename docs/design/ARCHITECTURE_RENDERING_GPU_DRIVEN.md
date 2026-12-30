@@ -115,11 +115,15 @@ record. A bucket is drawn in every view it can cast into, also when no row passe
 and the views, not the meshes.
 
 **Near to far.** What a camera draws is ordered roughly near to far, so that hidden surfaces are rejected before they
-are shaded: by 16 bins of view depth, two to each doubling from 4 m. For the records the kernel then runs twice: the
-first pass culls and counts the instances of each bin, the second writes each row behind those of the nearer bins
-(inside a bin the order is the GPU's, not the scene's), and the draws go by the nearest bin of each bucket, from counts
-read back a few frames later. The CPU path does the same with its opaque meshes, on either setting: the meshes of a
-batch by bin (those of one bin keep their order), then the batches by their nearest drawn mesh. No batch is split, so
+are shaded, by bins of view depth. For the records the kernel runs twice: the first pass culls and counts the
+instances of each bin, the second writes each row behind those of the nearer bins, and the draws go by the nearest bin
+of each bucket, from counts read back a few frames later. Inside a bin the order is the GPU's (its atomics give the rows
+out), not the scene's, so the kernel's bins are narrow: 96, sixteen to each doubling from 4 to 128 m and four from
+there to 2048 m. With 16 bins (two to each doubling) a crowd of 33 million triangles, created front to back, took 12 to
+14 % more GPU time than on the CPU path on an Apple M5; with these it takes 1 to 5 % more, and 8 % less when the same
+crowd is created in no order. The CPU path does the same with its opaque meshes, on either setting, with 16 bins, two
+to each doubling: the meshes of a batch by bin (those of one bin keep their order), then the batches by their nearest
+drawn mesh. No batch is split, so
 there are as many draws as before, and a terrain's nodes stay after the rest. Shadow maps and blended meshes (far to
 near) are ordered as before, and so is a scene with a retro look or pixel-perfect window scaling. Where surfaces of two
 materials lie at exactly the same depth the one drawn first stays: now that of the batch holding the nearer mesh. Two
@@ -190,6 +194,7 @@ hidden behind others (1,192 drawn in that forest, under dense tree crowns), whic
 | runtime meshes (`mesh:`, voxel, procedural, geometry caches), billboards, canvases | new each frame, or made on the CPU |
 | a skinned mesh with no `Animator` | drawn at rest, with no palette of its own |
 | skinned or morphed with the wind channel | the row has no place for both |
+| skinned or morphed while rays walk the scene: hardware ray tracing, `globalIllumination` `gather` in software, or `softwareRays` not off with `globalIllumination` `none` | rays need the posed triangles, which only the CPU path's draws give |
 | skinned or morphed with a custom material that has its own skinned shadow program, or on a GPU that cannot sample float images, or with morph deltas no image holds | the records' programs or images cannot give it |
 | custom materials with `vertex()` or `alphaMode: "clip"`, full programs, buffers, per-instance values, the second UV set or the second colour | the box does not bound the vertices, or the row carries other values |
 | `materials` (per slot), `instances`, impostors, `inGroundTexture`, `groundBlend` | more than one row or program each |

@@ -40,6 +40,7 @@ struct GpuSkinDraw {
     // from, as for a drawn Animator.
     Animator shape;
     bool jointed = false;  // a part has joints
+    int maxActive = 0;     // the cap on morph targets the headers were laid out with
     std::vector<Morph> morphs;
     std::uint32_t texels = 0;  // of one record
 
@@ -65,6 +66,9 @@ struct GpuSkinRecord {
     bool boxed = false;               // lo and hi hold one
     bool fresh = true;                // nothing of it is in the images yet
     bool changed = false;             // pack() found another pose or box
+    bool still = false;               // of this build: pack() would find nothing to do, so it is not called
+    std::uint64_t serial = 0;         // Animator::rt.poseSerial of the palettes packed (0: unknown)
+    std::uint64_t grown = 0;          // of the weights the box was found with
     std::vector<MorphNameMap> names;  // one for each of GpuSkinDraw::morphs
     std::vector<std::uint32_t> morphCur,
         morphPrev;  // the same: where its two headers are, from the images' first texel
@@ -103,8 +107,8 @@ public:
     // A game frame is about to be drawn: when it is the next one the images trade places; after a gap neither holds the
     // frame before.
     void step(std::uint64_t postSerial);
-    // A record came or changed since the last upload().
-    void mark() { pending_ = true; }
+    // pack() changed `r` (or it is new): both images have to take it.
+    void mark(const GpuSkinRecord& r);
     // Brings this frame's image up to date, and the other one where a record is new. False when they cannot be made.
     // Outside passes.
     bool upload(Gpu& gpu, std::uint64_t frameSerial);
@@ -128,13 +132,15 @@ private:
         std::vector<std::uint8_t> dirty;  // by row
     };
     bool flush(Gpu& gpu, std::uint64_t frameSerial, Image& image);
+    void touch(std::size_t first, std::size_t texels);  // these texels of content_ were written
     bool on_ = false;
     int maxActive_ = 8, rowCap_ = 1;
     std::vector<GpuSkinRecord> records_;
     std::vector<std::uint32_t> free_;
     std::map<std::uint32_t, std::vector<std::uint32_t>> ranges_;  // free ranges by size
     std::uint32_t live_ = 0, high_ = 0;
-    std::vector<float> content_;  // this frame's palettes and headers
+    std::vector<float> content_;      // this frame's palettes and headers
+    std::vector<std::uint8_t> todo_;  // by row of content_; bit i: images_[i] has not taken what was written
     Image images_[2];
     std::vector<Staging> staging_;
     std::vector<float> packed_;  // the rows of one flush
