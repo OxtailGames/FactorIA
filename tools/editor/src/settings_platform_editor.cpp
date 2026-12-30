@@ -253,10 +253,10 @@ void Editor::settings_setup_buttons(SettingsForm& form, std::string_view platfor
     for (const SetupAction& a : actions) {
         if (!a.why.empty()) form.note("why:" + a.key, literal_text(a.why));
         ButtonProps props;
-        props.name = literal_text(a.label);
+        props.name = a.label;
         props.enabled = !busy;
         props.reason = "editor.settings.platform.setupBusy"_k;
-        props.tooltip = literal_text(a.tooltip);
+        props.tooltip = a.tooltip;
         if (form.button("setup:" + a.key, "setup:platform:" + name + ":" + a.key, props)) d.setupAsked = a;
     }
 }

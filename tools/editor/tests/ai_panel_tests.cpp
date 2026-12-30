@@ -641,7 +641,7 @@ TEST_CASE("the AI panel: the review sheets are picked with the keys and the poin
         if (may) read.push_back(key);
         return fa::editor::ReviewPicture{1, 420.0f, 140.0f, {}};
     };
-    host.refusal = [&](int) { return refusal; };
+    host.refusal = [&](int) { return refusal.empty() ? toolui::Text() : toolui::literal_text(refusal); };
     host.show = [&](const std::string& id) { window.did.push_back("show " + id); };
     host.pick = [&](int n) { window.did.push_back("pick " + std::to_string(n)); };
     host.refresh = [&] { window.did.push_back("refresh"); };
@@ -746,8 +746,9 @@ TEST_CASE("the AI panel: the review sheets are picked with the keys and the poin
     past.note = "round";
     past.dropped = {{2, "c", "art/c.png", ".factoria/review/dropped/sheet-0001/c.png", "expired"}};
     view.history = {past};
-    view.pickMessage = "Picked #1.";
-    view.pickLines = {"one", "two", "three", "four", "five"};
+    view.pickMessage = toolui::literal_text("Picked #1.");
+    view.pickLines.clear();
+    for (const char* w : {"one", "two", "three", "four", "five"}) view.pickLines.push_back(toolui::literal_text(w));
     press("review:tab:History");
     CHECK(view.tab == 2);
     CHECK(window.says("picked by you"));

@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstddef>
+#include "fa/toolui/text.h"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -45,7 +46,7 @@ struct DialoguePanelHost {
     const std::vector<std::string>* files = nullptr;     // the *.dialogue of the project, sorted
     std::uint64_t filesRevision = 0;                     // changes when `files` does
     const LocalizationSettings* localization = nullptr;  // of the project; null or not enabled: one language
-    std::string error, note;                             // the last problem and the last thing that happened
+    toolui::Text error, note;                            // the last problem and the last thing that happened
     bool writeIds = true;
     // The question about unsaved edits that waits for an answer: another file was asked for, or the file again.
     enum class Question { None, Switch, Reload };

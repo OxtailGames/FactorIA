@@ -494,9 +494,9 @@ void DialoguePanel::declare_toolbar(toolui::Ui& ui, const DialoguePanelHost& hos
     if (toolui::button(ui, "play", playIt).clicked) later_ = [this, &host] { play(host, node_at_cursor()); };
 
     if (!host.error.empty())
-        note(ui, "error", literal_text(host.error), toolui::ColorRole::Danger, true);
+        note(ui, "error", host.error, toolui::ColorRole::Danger, true);
     else if (!host.note.empty())
-        note(ui, "note", literal_text(host.note), toolui::ColorRole::TextDim, true);
+        note(ui, "note", host.note, toolui::ColorRole::TextDim, true);
     ui.close();
 }
 

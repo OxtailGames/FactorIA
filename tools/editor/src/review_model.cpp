@@ -11,6 +11,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 std::string str_of(const Json& j, const char* key) {
@@ -249,24 +251,23 @@ ReviewPickPlan review_pick_plan(const ReviewSheetView& s, int n, bool drop, cons
     plan.command = candidates ? "assets.pick" : "review.pick";
     plan.canKeepFiles = !candidates;
     if (s.is_picked()) {
-        plan.error = s.id + " was already answered: number " + std::to_string(s.picked_n()) +
-                     " was picked. A choice is final; make a new sheet to choose again.";
+        plan.error = toolui::Text("editor.review.say.alreadyPicked"_k, Json{{"id", s.id}, {"n", s.picked_n()}});
         return plan;
     }
     const ReviewItemView* chosen = s.item(n);
     if (!chosen) {
-        plan.error = "Number " + std::to_string(n) + " is not on " + s.id + "; its numbers go from 1 to " +
-                     std::to_string(s.items.size()) + ".";
+        plan.error =
+            toolui::Text("editor.review.say.noSuchNumber"_k, Json{{"n", n}, {"id", s.id}, {"last", s.items.size()}});
         return plan;
     }
     if (!chosen->ok) {
-        plan.error = "Item " + std::to_string(n) + " failed to render" +
-                     (chosen->error.empty() ? std::string() : " (" + chosen->error + ")") + ", so it cannot be picked.";
+        plan.error = chosen->error.empty()
+                         ? toolui::Text("editor.review.say.itemFailed"_k, Json{{"n", n}})
+                         : toolui::Text("editor.review.say.itemFailedWhy"_k, Json{{"n", n}, {"why", chosen->error}});
         return plan;
     }
     if (candidates && s.slot.empty()) {
-        plan.error = "This sheet of asset candidates has no slot in its meta, so assets.pick does not know where the "
-                     "picked file goes.";
+        plan.error = toolui::Text("editor.review.say.noSlot"_k);
         return plan;
     }
     plan.args = Json::object({{"sheet", s.id}, {"n", n}});

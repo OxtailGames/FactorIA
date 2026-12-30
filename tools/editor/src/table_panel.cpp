@@ -248,8 +248,8 @@ void TablePanel::opened() {
 
 void TablePanel::give_up() {
     close_pop();
-    error_.clear();
-    note_.clear();
+    error_ = {};
+    note_ = {};
     errorData_ = Json();
     forceCommand_.clear();
     forceArgs_ = Json();
@@ -257,9 +257,9 @@ void TablePanel::give_up() {
 }
 
 void TablePanel::show_error(const std::string& error, const Json& data) {
-    error_ = error;
+    error_ = error.empty() ? toolui::Text() : toolui::literal_text(clipped(error, 2000));  // the engine's
     errorData_ = data;
-    note_.clear();
+    note_ = {};
     forceCommand_.clear();
     forceArgs_ = Json();
 }
@@ -320,15 +320,15 @@ std::vector<std::string> TablePanel::selected_ids(const TableModel& model) const
 
 bool TablePanel::run(const TableHost& host, const std::string& key, const std::string& command, const Json& args) {
     ran_ = true;
-    error_.clear();
-    note_.clear();
+    error_ = {};
+    note_ = {};
     errorData_ = Json();
     forceCommand_.clear();
     forceArgs_ = Json();
     if (!host.edit) return false;
     const TableEditResult result = host.edit(key, command, args);
     if (result.ok) return true;
-    error_ = result.error;
+    if (!result.error.empty()) error_ = toolui::literal_text(clipped(result.error, 2000));
     errorData_ = result.data;
     // A removal that other rows refer to can be repeated with `force` (data.check then lists the references). A column
     // that a computed column of the same table reads cannot be removed at all: the table would be invalid.
@@ -367,8 +367,10 @@ void TablePanel::type_cell(const TableHost& host, int row, int column, const std
     const TableColumn& col = m.doc().columns[std::size_t(column)];
     auto value = table_parse_cell(col, text);
     if (!value.ok()) {
-        error_ =
-            "row '" + m.doc().rows[std::size_t(row)].id + "', column '" + col.name + "': " + value.error().to_string();
+        error_ = toolui::Text("editor.table_panel.say.rowColumnError"_k,
+                              Json{{"row", m.doc().rows[std::size_t(row)].id},
+                                   {"column", col.name},
+                                   {"error", clipped(value.error().to_string(), 1800)}});
         return;
     }
     if (table_value_text(*value) == m.cell_text(row, column)) return;
@@ -380,7 +382,7 @@ void TablePanel::rename_row(const TableHost& host, const std::string& from, cons
     if (!run(host, once("rename"), "data.rename_row", host.model->rename_args(from, to))) return;
     selection_.select(to);
     reveal_ = to;
-    note_ = "Renamed '" + from + "' to '" + to + "'.";
+    note_ = toolui::Text("editor.table_panel.say.renamedRow"_k, Json{{"from", from}, {"to", to}});
 }
 
 void TablePanel::paste(const TableHost& host, const std::string& text) {
@@ -393,13 +395,14 @@ void TablePanel::paste(const TableHost& host, const std::string& text) {
     if (first > last) std::swap(first, last);
     auto cells = table_plan_paste(m.doc(), m.view(), m.selected_rows(), first, last, text);
     if (!cells.ok()) {
-        error_ = "Paste: " + cells.error().to_string();
+        error_ = toolui::Text("editor.table_panel.say.pasteError"_k,
+                              Json{{"error", clipped(cells.error().to_string(), 1900)}});
         return;
     }
     const std::size_t count = cells->size();
     const std::string table = m.doc().file.empty() ? m.doc().name : m.doc().file;
     if (run(host, once("paste"), "data.set", Json::object({{"table", table}, {"cells", std::move(*cells)}})))
-        note_ = "Pasted " + std::to_string(count) + " cell(s).";
+        note_ = toolui::Text("editor.table_panel.say.pastedCells"_k, Json{{"count", count}});
 }
 
 void TablePanel::remove_rows(const TableHost& host) {
@@ -410,7 +413,7 @@ void TablePanel::remove_rows(const TableHost& host) {
     if (ids.empty()) return;
     if (run(host, once("remove"), "data.remove", m.remove_ids_args(ids, false))) {
         selection_.clear();
-        note_ = "Removed " + std::to_string(ids.size()) + " row(s).";
+        note_ = toolui::Text("editor.table_panel.say.removedRows"_k, Json{{"count", ids.size()}});
     }
 }
 
@@ -432,7 +435,8 @@ void TablePanel::clear_cells(const TableHost& host) {
         cells.push_back(Json::object(
             {{"row", m.doc().rows[std::size_t(c.row)].id}, {"column", col.name}, {"value", Json(nullptr)}}));
         if (cells.size() > kTableMaxPasteCells) {
-            error_ = "Clear: more than " + std::to_string(kTableMaxPasteCells) + " cells are selected.";
+            error_ = toolui::Text("editor.table_panel.say.clearMoreThanCellsAreSelected"_k,
+                                  Json{{"kTableMaxPasteCells", kTableMaxPasteCells}});
             return;
         }
     }
@@ -440,7 +444,7 @@ void TablePanel::clear_cells(const TableHost& host) {
     const std::size_t count = cells.size();
     const std::string table = m.doc().file.empty() ? m.doc().name : m.doc().file;
     if (run(host, once("clear"), "data.set", Json::object({{"table", table}, {"cells", std::move(cells)}})))
-        note_ = "Cleared " + std::to_string(count) + " cell(s).";
+        note_ = toolui::Text("editor.table_panel.say.clearedCells"_k, Json{{"count", count}});
 }
 
 void TablePanel::add_row(Ui& ui, const TableHost& host) {
@@ -455,7 +459,7 @@ void TablePanel::add_row(Ui& ui, const TableHost& host) {
     if (!run(host, once("add"), "data.add", m.new_row_args(row, after))) return;
     selection_.select(id);
     reveal_ = id;
-    note_ = "Added row '" + id + "'.";
+    note_ = toolui::Text("editor.table_panel.say.addedRow"_k, Json{{"id", id}});
     ui.invalidate();
 }
 
@@ -501,7 +505,7 @@ void TablePanel::run_later(Ui& ui) {
     const std::function<void()> rename = std::exchange(rename_, nullptr);
     if (acts.empty() && !rename) return;
     // An edit that fails is the last one: the next would take its message away.
-    const std::string before = std::exchange(error_, {});
+    const toolui::Text before = std::exchange(error_, {});
     ran_ = false;
     for (const std::function<void()>& act : acts)
         if (error_.empty()) act();
@@ -738,13 +742,13 @@ void TablePanel::declare_filters(Ui& ui, const TableHost& host) {
     line.decor.ink = toolui::ColorRole::TextDim;
     line.layout.shrink = 0.0f;
     ui.leaf("status", line);
-    if (!note_.empty()) text_line(ui, "note", literal_text(note_));
+    if (!note_.empty()) text_line(ui, "note", note_);
 }
 
 void TablePanel::declare_error(Ui& ui, const TableHost& host) {
     if (error_.empty()) return;
     node("tbl:error", ui.child_id("error"));
-    text_line(ui, "error", literal_text(clipped(error_, 2000)), true);
+    text_line(ui, "error", error_, true);
     std::size_t listed = 0, total = 0;
     for (const char* key : {"references", "uses", "cells", "issues"}) {
         if (!errorData_.is_object()) break;
@@ -767,7 +771,7 @@ void TablePanel::declare_error(Ui& ui, const TableHost& host) {
     }
     node("tbl:error:dismiss", ui.child_id("dismiss"));
     if (button_of(ui, "dismiss", "editor.table.dismiss"_k)) {
-        error_.clear();
+        error_ = {};
         errorData_ = Json();
         forceCommand_.clear();
         ui.invalidate();
@@ -1142,7 +1146,7 @@ void TablePanel::declare_popups(Ui& ui, const TableHost& host) {
     if ((pop_ == Pop::List && m->cell_value(row, column) != listFrom_) ||
         (pop_ == Pop::EditColumn && m->column_json(column) != columnFrom_)) {
         close_pop();
-        note_ = "The file changed: open it again to edit what it holds now.";
+        note_ = toolui::Text("editor.table_panel.say.theFileChangedOpenItAgain"_k);
         ui.invalidate();
         return;
     }
@@ -1251,7 +1255,7 @@ void TablePanel::declare_popups(Ui& ui, const TableHost& host) {
                     const std::string what = adding ? "Add column" : "Edit column";
                     const Json parsed = Json::parse(columnEditor_.text(), nullptr, false);
                     if (parsed.is_discarded() || !parsed.is_object()) {
-                        error_ = what + ": the text is not a JSON object.";
+                        error_ = toolui::Text("editor.table_panel.say.theTextIsNotAJson"_k, Json{{"what", what}});
                         ui.invalidate();
                         return;
                     }
@@ -1272,7 +1276,7 @@ void TablePanel::declare_popups(Ui& ui, const TableHost& host) {
                     if (before.is_object()) before.erase("name");
                     const Json diff = table_column_edit_spec(before, after);
                     if (!diff.is_object() || diff.empty()) {
-                        error_ = "Edit column: nothing changed.";
+                        error_ = toolui::Text("editor.table_panel.say.editColumnNothingChanged"_k);
                         ui.invalidate();
                         return;
                     }
@@ -1676,14 +1680,15 @@ void TablePanel::declare_bulk(Ui& ui, const TableHost& host) {
             } else if (into.spec.type == TableColumnType::List) {
                 const Json parsed = Json::parse(bulkText_, nullptr, false);
                 if (parsed.is_discarded() || !parsed.is_array()) {
-                    error_ = "Bulk set: the list must be a JSON array, for example [\"a\", \"b\"].";
+                    error_ = toolui::Text("editor.table_panel.say.bulkSetTheListMustBe"_k);
                     return;
                 }
                 value = parsed;
             } else {
                 auto parsed = table_parse_cell(into, bulkText_);
                 if (!parsed.ok()) {
-                    error_ = "Bulk set: " + parsed.error().to_string();
+                    error_ =
+                        toolui::Text("editor.table_panel.say.bulkSet"_k, Json{{"error", parsed.error().to_string()}});
                     return;
                 }
                 value = *parsed;
@@ -1692,12 +1697,12 @@ void TablePanel::declare_bulk(Ui& ui, const TableHost& host) {
         sync_picks(host);
         auto args = bulkCells_ ? model.cells_set_args(value) : model.bulk_set_args(bulkColumn_, value);
         if (!args.ok()) {
-            error_ = "Bulk set: " + args.error().to_string();
+            error_ = toolui::Text("editor.table_panel.say.bulkSet"_k, Json{{"error", args.error().to_string()}});
             return;
         }
         const std::size_t cellCount = (*args)["cells"].size();
         if (run(host, once("bulk"), "data.set", *args)) {
-            note_ = "Set " + std::to_string(cellCount) + " cell(s).";
+            note_ = toolui::Text("editor.table_panel.say.setCells"_k, Json{{"count", cellCount}});
             close_pop();
             toGrid_ = true;
         }
@@ -1743,7 +1748,8 @@ void TablePanel::declare_csv(Ui& ui, const TableHost& host) {
         const Json args =
             Json::object({{"table", table}, {"file", csvPath_}, {"mode", csvReplace_ ? "replace" : "merge"}});
         later([this, &host, args, file = csvPath_] {
-            if (run(host, once("import"), "data.import_csv", args)) note_ = "Imported " + file + ".";
+            if (run(host, once("import"), "data.import_csv", args))
+                note_ = toolui::Text("editor.table_panel.say.imported"_k, Json{{"file", file}});
         });
         close_pop();
         toGrid_ = true;
@@ -1753,7 +1759,8 @@ void TablePanel::declare_csv(Ui& ui, const TableHost& host) {
                   "editor.table.csvPath"_k)) {
         const Json args = Json::object({{"table", table}, {"file", csvPath_}});
         later([this, &host, args, file = csvPath_] {
-            if (run(host, once("export"), "data.export_csv", args)) note_ = "Wrote " + file + ".";
+            if (run(host, once("export"), "data.export_csv", args))
+                note_ = toolui::Text("editor.table_panel.say.wrote"_k, Json{{"file", file}});
         });
         close_pop();
         toGrid_ = true;

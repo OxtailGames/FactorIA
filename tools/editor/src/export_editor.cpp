@@ -25,7 +25,7 @@ void Editor::reset_export_state() {
 void Editor::poll_export() {
     std::optional<ExportOutcome> done = export_.take_finished();
     if (!done) return;
-    notify(toolui::literal_text(export_summary(*done)), done->ok ? (done->report.warnings.empty() ? 0 : 1) : 2);
+    notify(export_summary(*done), done->ok ? (done->report.warnings.empty() ? 0 : 1) : 2);
     exportPanel_.show_report();
     if (shell_) shell_->ui().invalidate();
 }

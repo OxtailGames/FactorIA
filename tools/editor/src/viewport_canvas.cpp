@@ -98,8 +98,8 @@ bool Editor::canvas_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
             if (std::hypot(p.x - mouse.x, p.y - mouse.y) <= kCanvasHitPx) canvasHover_ = side;
         }
         if (canvasHover_)
-            sceneTipSays_ = std::string("Drag to set the canvas ") + (canvasHover_ == 1 ? "width" : "height") +
-                            " (hold Ctrl to snap, Esc cancels)";
+            sceneTipSays_ = said(canvasHover_ == 1 ? "editor.viewport.say.dragCanvasWidth"_k
+                                                   : "editor.viewport.say.dragCanvasHeight"_k);
         if (canvasHover_ && sceneInput_.clicked[0]) {
             const bool width = canvasHover_ == 1;
             const Vec2 px = handle_pixel(*c, width);

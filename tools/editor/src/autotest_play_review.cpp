@@ -167,7 +167,8 @@ void Editor::at_section_R3(AtScript& at) {
             const Json doc = parsed.ok() ? parsed.value() : Json();
             at_check(doc.is_object() && doc.contains("rows") && doc["rows"].size() == 12 && doc.contains("legend"),
                      "Save level file writes the rows and the legend to levels/at-generated.json");
-            at_check(!levelGenUi_.messageBad && levelGenUi_.message.find("at-generated.json") != std::string::npos,
+            at_check(!levelGenUi_.messageBad &&
+                         english(levelGenUi_.message).find("at-generated.json") != std::string::npos,
                      "...and says so");
             at_check(!at_shown("levelgen:replace"), "...a new file is written without asking");
             undo();
@@ -206,7 +207,7 @@ void Editor::at_section_R3(AtScript& at) {
             at_check(parsed.ok() && parsed.value().contains("rows") &&
                          parsed.value()["rows"] == Json(levelGenUi_.session.preview().rows),
                      "...the rows shown in the section");
-            at_check(!levelGenUi_.messageBad && levelGenUi_.message.find("Wrote") == 0, "...and says so");
+            at_check(!levelGenUi_.messageBad && english(levelGenUi_.message).find("Wrote") == 0, "...and says so");
             at_check(!at_shown("levelgen:replace"), "...and the popup is gone");
         });
         // ---- leave the editor as the other sections expect it
@@ -980,11 +981,11 @@ void Editor::at_section_R4(AtScript& at) {
                      "the toast's button opens the review sheets view on the sheet");
             at_check(review_.sheet && review_.sheet->items.size() == 4 && !review_.sheet->is_picked(),
                      "...four numbers, waiting for an answer");
-            at_check(
-                review_.textures.count("sheet") && review_.textures.at("sheet").tex.view,
-                "...the sheet's picture is on the GPU (" +
-                    (review_.textures.count("sheet") ? review_.textures.at("sheet").error : std::string("no slot")) +
-                    ")");
+            at_check(review_.textures.count("sheet") && review_.textures.at("sheet").tex.view,
+                     "...the sheet's picture is on the GPU (" +
+                         (review_.textures.count("sheet") ? english(review_.textures.at("sheet").error)
+                                                          : std::string("no slot")) +
+                         ")");
             at_check(at_shown("review:picture") && at_shown("review:item:1") && at_shown("review:item:4") &&
                          at_shown("review:pick"),
                      "...the picture, its numbered thumbnails and the Pick button are on screen at this window size");
@@ -1097,14 +1098,14 @@ void Editor::at_section_R4(AtScript& at) {
             if (!rv->exe) {
                 atLog_.push_back("NOTE no factoria next to the editor and no FA_FACTORIA_EXE: the pick's error path "
                                  "was tested instead");
-                at_check(review_.pickBad && review_.pickMessage.find("not found") != std::string::npos,
+                at_check(review_.pickBad && english(review_.pickMessage).find("not found") != std::string::npos,
                          "with no factoria tool the pick says what is missing");
                 return;
             }
             Result<Json> m =
                 parse_json(read_file(project_file(".factoria/review/" + rv->sheet + "/manifest.json")), "manifest");
             const Json n = m.ok() ? json_at(m.value(), "/picked/n") : Json();
-            at_check(!review_.pickBad, "the pick worked (" + review_.pickMessage + ")");
+            at_check(!review_.pickBad, "the pick worked (" + english(review_.pickMessage) + ")");
             at_check(n.is_number_integer() && n.get<int>() == 3, "...the manifest records number 3");
             std::error_code ec;
             const bool movedAway = !stdfs::exists(stdfs::path(project_file("art/at_review_1.png")), ec) &&
@@ -1187,11 +1188,11 @@ void Editor::at_section_R4(AtScript& at) {
             if (!rv->exe) {
                 atLog_.push_back("NOTE no factoria next to the editor and no FA_FACTORIA_EXE: the sheet of seeds' "
                                  "error path was tested instead");
-                at_check(levelGenUi_.messageBad && levelGenUi_.message.find("not found") != std::string::npos,
+                at_check(levelGenUi_.messageBad && english(levelGenUi_.message).find("not found") != std::string::npos,
                          "with no factoria tool the button says what is missing");
                 return;
             }
-            at_check(!levelGenUi_.messageBad, "the sheet of seeds was made (" + levelGenUi_.message + ")");
+            at_check(!levelGenUi_.messageBad, "the sheet of seeds was made (" + english(levelGenUi_.message) + ")");
             rv->seedsSheet = review_.sheetId;
         });
         wait_for([this, rv] {
@@ -1237,7 +1238,7 @@ void Editor::at_section_R4(AtScript& at) {
             2);
         step(3, [this, rv] {
             if (!rv->exe) return;
-            at_check(!review_.pickBad, "the level is picked (" + review_.pickMessage + ")");
+            at_check(!review_.pickBad, "the level is picked (" + english(review_.pickMessage) + ")");
             at_check(levelGenUi_.options.seed == 6 &&
                          levelGenUi_.options.sampleFile == "levels/at_review_sample.json" &&
                          levelGenUi_.options.width == 16,
@@ -1321,12 +1322,13 @@ void Editor::at_section_R4(AtScript& at) {
         wait_for([this] { return !reviewPickJob_.running() && !review_.pickSheet && !review_.pickPending; }, 2);
         step(3, [this, rv, project_file] {
             if (!rv->exe) {
-                at_check(review_.pickBad && review_.pickMessage.find("not found") != std::string::npos,
+                at_check(review_.pickBad && english(review_.pickMessage).find("not found") != std::string::npos,
                          "with no factoria tool the candidate pick says what is missing");
                 return;
             }
-            at_check(!review_.pickBad && review_.pickMessage.find("assets/at_review/gem.png") != std::string::npos,
-                     "the candidate is picked and the window names the slot (" + review_.pickMessage + ")");
+            at_check(!review_.pickBad &&
+                         english(review_.pickMessage).find("assets/at_review/gem.png") != std::string::npos,
+                     "the candidate is picked and the window names the slot (" + english(review_.pickMessage) + ")");
             at_check(read_file(project_file("assets/at_review/gem.png")) == rv->cand2,
                      "...the slot's file is the second candidate's picture");
             std::error_code ec;

@@ -10,6 +10,7 @@
 #include <format>
 
 #include "editor_internal.h"
+#include "editor_strings.h"
 #include "fa/tooling/review.h"
 #include "shell.h"
 #include "ui_backend.h"
@@ -82,7 +83,7 @@ void Editor::review_show_sheet(const std::string& id) {
     review_.zoom = 0;
     review_.compareA = 1;
     review_.compareB = 2;
-    review_.pickMessage.clear();
+    review_.pickMessage = {};
     review_.pickLines.clear();
     review_.pickBad = false;
     ++review_.sheetGen;
@@ -191,19 +192,16 @@ void Editor::poll_review() {
     // The Level generator's sheet of seeds.
     if (std::optional<ChildCommandOutcome> done = reviewSeedsJob_.take_result()) {
         if (done->cancelled) {
-            levelGenUi_.message = "The sheet of seeds was cancelled; no sheet was made.";
+            levelGenUi_.message = toolui::Text("editor.review.say.seedsCancelled"_k);
             levelGenUi_.messageBad = false;
         } else if (!done->ok) {
-            levelGenUi_.message = "Could not make the sheet of seeds: " + done->error +
-                                  (done->hint.empty() ? std::string() : " " + done->hint);
+            levelGenUi_.message = toolui::Text("editor.review.say.couldNotMakeSeeds"_k,
+                                               Json{{"why", with_hint(done->error, done->hint)}});
             levelGenUi_.messageBad = true;
         } else {
             const auto s = done->value.find("sheet");
             const std::string id = s != done->value.end() && s->is_string() ? s->get<std::string>() : std::string();
-            levelGenUi_.message =
-                "Made " + id +
-                ": pick the level you like in the assistant's sheets (1-9 or the arrows, then Enter); the "
-                "Level generator section then shows that seed.";
+            levelGenUi_.message = toolui::Text("editor.review.say.madeSeeds"_k, Json{{"id", id}});
             levelGenUi_.messageBad = false;
             if (!id.empty()) open_review(id);
         }
@@ -306,14 +304,15 @@ void Editor::poll_review() {
         if (it != review_.textures.end() && !it->second.tex.view) {
             ReviewTextureSlot& slot = it->second;
             if (!up.error.empty() || up.picture.empty()) {
-                slot.error = up.error.empty() ? std::string("the picture is empty") : up.error;
+                slot.error = up.error.empty() ? toolui::Text("editor.review.say.pictureEmpty"_k)
+                                              : toolui::literal_text(up.error);
                 slot.tex.failed = true;
             } else if (ui::make_texture(up.picture.width, up.picture.height, up.picture.rgba.data(), slot.tex.image,
                                         slot.tex.view)) {
                 slot.tex.w = up.picture.width;
                 slot.tex.h = up.picture.height;
             } else {
-                slot.error = "the picture could not be uploaded to the GPU";
+                slot.error = toolui::Text("editor.review.say.pictureNotUploaded"_k);
                 slot.tex.failed = true;
             }
         }
@@ -361,10 +360,9 @@ ReviewPickPlan Editor::review_plan_for(const ReviewSheetView& sheet, int n, bool
     ReviewPickPlan plan = review_pick_plan(sheet, n, drop, note);
     if (!plan.error.empty()) return plan;
     if (reviewPickJob_.running() || review_.pickPending)
-        plan.error = "A pick is running: wait for it to finish.";
+        plan.error = toolui::Text("editor.review.say.pickRunning"_k);
     else if (const std::string newest = review_superseded_by(review_.superseded, sheet); !newest.empty())
-        plan.error = "Superseded by " + newest + ", a newer sheet of candidates for " + sheet.slot +
-                     ": only the newest one can be picked, so this one is read-only. Open " + newest + " to choose.";
+        plan.error = toolui::Text("editor.review.say.superseded"_k, Json{{"newest", newest}, {"slot", sheet.slot}});
     return plan;
 }
 
@@ -412,8 +410,8 @@ void Editor::review_do_pick() {
     }
     if (reviewLoader_.reading_project_file()) {
         review_.pickPending = true;  // poll_review starts it once the reader closed the file
-        review_.pickMessage = std::format("Picking #{} of {}... (waiting for the editor to let go of the files)",
-                                          review_.pickN, sheet.id);
+        review_.pickMessage =
+            toolui::Text("editor.review.say.pickingWaiting"_k, Json{{"n", review_.pickN}, {"id", sheet.id}});
         review_.pickBad = false;
         return;
     }
@@ -427,7 +425,8 @@ void Editor::review_start_pick() {
     // Windows) and writes the manifest (assets.pick also assets.json). It is the command itself, exactly what the AI would call.
     reviewPickJob_.start(stdfs::path(projectDir_), review_.pickPlan.command, review_.pickPlan.args,
                          kPickTimeoutSeconds);
-    review_.pickMessage = std::format("Picking #{} of {}...", review_.pickN, review_.pickSheet->id);
+    review_.pickMessage =
+        toolui::Text("editor.review.say.picking"_k, Json{{"n", review_.pickN}, {"id", review_.pickSheet->id}});
     review_.pickBad = false;
 }
 
@@ -450,24 +449,19 @@ void Editor::review_finish_pick(const ChildCommandOutcome& done) {
     review_.sheetDirty = true;
     if (!done.ok) {
         if (done.code == "busy")
-            review_.pickMessage = "Nothing was picked: a file of this sheet is open in another program, or another "
-                                  "program is changing the "
-                                  "review sheets right now. Close it and try again." +
-                                  (done.error.empty() ? std::string() : " (" + done.error + ")");
+            review_.pickMessage = done.error.empty()
+                                      ? toolui::Text("editor.review.say.pickBusy"_k)
+                                      : toolui::Text("editor.review.say.pickBusyWhy"_k, Json{{"why", done.error}});
         else if (done.code == "unknown_command")
-            review_.pickMessage =
-                "Nothing was picked: picking from this sheet needs the command " + plan.command +
-                ", which the factoria tool next to "
-                "the editor does not have. Update FactorIA, or ask the AI that made the sheet to finish the choice.";
+            review_.pickMessage = toolui::Text("editor.review.say.pickNoCommand"_k, Json{{"command", plan.command}});
         else if (done.code == "superseded")
-            review_.pickMessage = "Nothing was picked: a newer sheet of candidates for " + sheet.slot +
-                                  " replaced this one. " + done.error +
-                                  (done.hint.empty() ? std::string() : " " + done.hint);
+            review_.pickMessage = toolui::Text("editor.review.say.pickSuperseded"_k,
+                                               Json{{"slot", sheet.slot}, {"why", with_hint(done.error, done.hint)}});
         else
             review_.pickMessage =
-                "The pick failed: " + done.error + (done.hint.empty() ? std::string() : " " + done.hint);
+                toolui::Text("editor.review.say.pickFailed"_k, Json{{"why", with_hint(done.error, done.hint)}});
         review_.pickBad = true;
-        notify(toolui::literal_text(review_.pickMessage), 2);
+        notify(review_.pickMessage, 2);
         return;
     }
     const Json& res = done.value;
@@ -476,16 +470,20 @@ void Editor::review_finish_pick(const ChildCommandOutcome& done) {
         for (const Json& f : *d) {
             if (!f.is_object()) continue;
             const std::string from = json_text(f, "from"), to = json_text(f, "to");
-            review_.pickLines.push_back("moved " + from + " -> " + to);
+            review_.pickLines.push_back(
+                toolui::Text("editor.review.say.movedLine"_k, Json{{"from", from}, {"to", to}}));
             ++moved;
         }
     if (const auto w = res.find("warnings"); w != res.end() && w->is_array())
         for (const Json& line : *w)
-            if (line.is_string()) review_.pickLines.push_back(line.get<std::string>());
+            if (line.is_string()) review_.pickLines.push_back(toolui::literal_text(line.get<std::string>()));
     const ReviewItemView* item = sheet.item(n);
-    review_.pickMessage = std::format("Picked #{} \"{}\" of {}.", n, item ? item->label : std::string(), sheet.id);
+    const toolui::Text picked("editor.review.say.picked"_k,
+                              Json{{"n", n}, {"label", item ? item->label : std::string()}, {"id", sheet.id}});
+    review_.pickMessage = picked;
     if (plan.command == "assets.pick") {
-        review_.pickMessage += " It is now the asset of " + sheet.slot + ".";
+        review_.pickMessage =
+            toolui::Text("editor.review.say.nowAsset"_k, Json{{"picked", picked}, {"slot", sheet.slot}});
         // The slot's file changed in the child: the scene shows the new picture now, not at the next poll of the files (whose time
         // can match the old file's on a coarse clock). assets.json is re-read by fa::assets::manifest() when it changes on disk.
         std::string slot = json_text(res, "slot");
@@ -496,10 +494,11 @@ void Editor::review_finish_pick(const ChildCommandOutcome& done) {
         }
     }
     if (moved > 0)
-        review_.pickMessage +=
-            std::format(" {} file(s) moved to {}/{}/ (moving one back undoes it).", moved, sheet.dropDir, sheet.id);
+        review_.pickMessage = toolui::Text(
+            "editor.review.say.andMoved"_k,
+            Json{{"before", review_.pickMessage}, {"count", moved}, {"dir", sheet.dropDir + "/" + sheet.id}});
     review_.pickBad = false;
-    notify(toolui::literal_text(review_.pickMessage));
+    notify(review_.pickMessage);
     // A sheet of level seeds: the Level generator shows the picked level (its sample, size, options and seed).
     if (sheet.kind == "levelSeeds") {
         LevelGenOptions o = levelGenUi_.options;
@@ -515,13 +514,16 @@ void Editor::review_finish_pick(const ChildCommandOutcome& done) {
             levelGenUi_.sampleStale = true;
             open_level_section("levelGen");
             levelGenUi_.session.start(levelGenUi_.options, call);
-            levelGenUi_.message = std::format("Seed {} from {} (#{}).", static_cast<long long>(o.seed), sheet.id, n);
+            const toolui::Text from("editor.review.say.seedFrom"_k,
+                                    Json{{"seed", static_cast<long long>(o.seed)}, {"id", sheet.id}, {"n", n}});
+            levelGenUi_.message = from;
             levelGenUi_.messageBad = false;
             const auto scene = sheet.meta.find("sampleScene");
             if (o.sampleFile.empty() && scene != sheet.meta.end() && scene->is_string() &&
                 fs::normalize(scene->get<std::string>()) != fs::normalize(scenePath_)) {
-                levelGenUi_.message += " Its sample '" + o.sampleEntity + "' is in " + scene->get<std::string>() +
-                                       ": open that scene to generate it here.";
+                levelGenUi_.message = toolui::Text(
+                    "editor.review.say.seedOtherScene"_k,
+                    Json{{"before", from}, {"entity", o.sampleEntity}, {"scene", scene->get<std::string>()}});
                 levelGenUi_.messageBad = true;
             }
         }
@@ -533,8 +535,7 @@ void Editor::start_level_seeds_sheet() {
     std::string scene;
     if (levelGenUi_.options.sampleFile.empty()) {
         if (has_unsaved_scene()) {
-            levelGenUi_.message = "Save the scene first: the sheet of seeds is made from the project as saved on disk, "
-                                  "and the sample entity is in this scene.";
+            levelGenUi_.message = toolui::Text("editor.review.say.saveSceneForSeeds"_k);
             levelGenUi_.messageBad = true;
             return;
         }
@@ -542,16 +543,15 @@ void Editor::start_level_seeds_sheet() {
     }
     Result<Json> args = review_level_seeds_args(levelGenUi_.options, review_.seedsCount, scene);
     if (!args.ok()) {
-        levelGenUi_.message =
-            args.error().message + (args.error().hint.empty() ? std::string() : " " + args.error().hint);
+        levelGenUi_.message = with_hint(args.error().message, args.error().hint);
         levelGenUi_.messageBad = true;
         return;
     }
     // In a child process: N levels take seconds, and review.sheet sets the process-wide project root while it works.
     reviewSeedsJob_.start(stdfs::path(projectDir_), "review.sheet", *args, kSeedsTimeoutSeconds);
     levelGenUi_.message =
-        std::format("Making a sheet of {} seeds from seed {}... it opens in the assistant panel when it is done.",
-                    review_.seedsCount, static_cast<long long>(levelGenUi_.options.seed));
+        toolui::Text("editor.review.say.makingSeeds"_k,
+                     Json{{"count", review_.seedsCount}, {"seed", static_cast<long long>(levelGenUi_.options.seed)}});
     levelGenUi_.messageBad = false;
 }
 
@@ -582,7 +582,7 @@ void Editor::declare_review_view(toolui::Ui& ui) {
         return p;
     };
     host.refusal = [this](int n) {
-        return review_.sheet ? review_plan_for(*review_.sheet, n, true, std::string()).error : std::string();
+        return review_.sheet ? review_plan_for(*review_.sheet, n, true, std::string()).error : toolui::Text();
     };
     host.show = [this](const std::string& id) {
         review_show_sheet(id);

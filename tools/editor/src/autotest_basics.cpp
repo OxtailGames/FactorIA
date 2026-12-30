@@ -964,7 +964,7 @@ void Editor::at_section_J(AtScript& at) {
             if (platform == export_targets()[i].platform)
                 for (const SetupAction& a :
                      setup_actions_for_row(platform, export_.found.rows[i], setupStatus_.status()))
-                    out.push_back(a.label);
+                    out.push_back(english(a.label));
         return out;
     };
 

@@ -30,6 +30,9 @@ using toolui::operator""_k;
 
 namespace {
 
+// What the engine said, shown as it is; nothing for an empty answer.
+toolui::Text engine_text(const std::string& said) { return said.empty() ? toolui::Text() : toolui::literal_text(said); }
+
 constexpr int kLightmapPageSizes[] = {512, 1024, 2048, 4096};
 const char* const kLightmapSkies[] = {"auto", "environment", "gradient", "ambient", "none"};
 const char* const kLightmapDevices[] = {"cpu", "gpu", "auto"};
@@ -72,9 +75,9 @@ std::string count_text(double n) {
 bool Editor::lightmap_start(std::string* error) {
     std::string err;
     auto fail = [&](const std::string& message, const std::string& hint) {
-        lightmap_.error = message;
-        lightmap_.hint = hint;
-        lightmap_.note.clear();
+        lightmap_.error = toolui::literal_text(message);  // an engine's answer, shown as it is
+        lightmap_.hint = engine_text(hint);
+        lightmap_.note = {};
         if (error) *error = message;
         return false;
     };
@@ -118,8 +121,8 @@ void Editor::lightmap_poll() {
     if (lightmap_.state != "running") return;
     if (!engine_ || lightmap_.engine != engine_.get()) {  // the project was closed: its job is gone
         lightmap_.state = "failed";
-        lightmap_.error = "The bake stopped with the project it was started on.";
-        lightmap_.hint = "Open the project and bake again.";
+        lightmap_.error = toolui::Text("editor.lightmap_panel.say.theBakeStoppedWithTheProject"_k);
+        lightmap_.hint = toolui::Text("editor.lightmap_panel.say.openTheProjectAndBakeAgain"_k);
         return;
     }
     wake_in(0.1, "lightmap bake");
@@ -129,8 +132,8 @@ void Editor::lightmap_poll() {
         engine_->commands().call("lightmap.bake_status", Json::object({{"job", lightmap_.job}, {"apply", false}}));
     if (!r.ok) {
         lightmap_.state = "failed";
-        lightmap_.error = r.error.value("message", command_error_text(r.error));
-        lightmap_.hint = r.error.value("hint", std::string());
+        lightmap_.error = toolui::literal_text(r.error.value("message", command_error_text(r.error)));
+        lightmap_.hint = engine_text(r.error.value("hint", std::string()));
         return;
     }
     const Json& s = r.result;
@@ -141,9 +144,10 @@ void Editor::lightmap_poll() {
     lightmap_.eta = s.contains("etaSeconds") ? s.value("etaSeconds", -1.0) : -1.0;
     lightmap_.rays = s.value("rays", std::uint64_t(0));
     if (lightmap_.state == "failed" || lightmap_.state == "cancelled") {
-        lightmap_.error = lightmap_.state == "cancelled" ? "The bake was cancelled; no file was changed."
-                                                         : s.value("error", std::string());
-        lightmap_.hint = s.value("hint", std::string());
+        lightmap_.error = lightmap_.state == "cancelled"
+                              ? toolui::Text("editor.lightmap_panel.say.theBakeWasCancelledNoFile"_k)
+                              : engine_text(s.value("error", std::string()));
+        lightmap_.hint = engine_text(s.value("hint", std::string()));
         return;
     }
     if (lightmap_.state != "done") return;
@@ -153,24 +157,26 @@ void Editor::lightmap_poll() {
     const std::string manifest = s.value("manifest", std::string());
     const Json hand = s.value("handOver", Json::object());
     if (!hand.contains("settingsChanged")) {
-        lightmap_.note = hand.value(
-            "note", std::string("The scene was changed during the bake: SceneSettings.lightmaps was not set."));
+        const std::string why = hand.value("note", std::string());
+        lightmap_.note = why.empty() ? toolui::Text("editor.lightmap_panel.say.theSceneWasChangedDuringThe"_k)
+                                     : toolui::literal_text(why);
     } else if (lightmap_.scene != scenePath_) {
-        lightmap_.note =
-            "Another scene is open now: SceneSettings.lightmaps was not set. Open the baked scene and set it to '" +
-            manifest + "'.";
+        lightmap_.note = toolui::Text("editor.lightmap_panel.say.anotherSceneIsOpenNowScenesettings"_k,
+                                      Json{{"manifest", manifest}});
     } else if (play_ != PlayState::Edit) {
-        lightmap_.note =
-            "The game is running: SceneSettings.lightmaps was not set. Stop, then set it to '" + manifest + "'.";
+        lightmap_.note = toolui::Text("editor.lightmap_panel.say.theGameIsRunningScenesettingsLightmaps"_k,
+                                      Json{{"manifest", manifest}});
     } else if (world().settings().lightmaps == manifest) {
-        lightmap_.note = "The scene already uses '" + manifest + "': the renderer loaded the new pages.";
+        lightmap_.note =
+            toolui::Text("editor.lightmap_panel.say.theSceneAlreadyUsesTheRenderer"_k, Json{{"manifest", manifest}});
     } else {
         std::string err;
         if (scene_settings_edit("lightmaps", manifest, false, &err))
-            lightmap_.note =
-                "SceneSettings.lightmaps = '" + manifest + "' (Undo takes it back). Save the scene to keep it.";
+            lightmap_.note = toolui::Text("editor.lightmap_panel.say.scenesettingsLightmapsUndoTakesItBack"_k,
+                                          Json{{"manifest", manifest}});
         else
-            lightmap_.note = "Could not set SceneSettings.lightmaps: " + err;
+            lightmap_.note =
+                toolui::Text("editor.lightmap_panel.say.couldNotSetScenesettingsLightmaps"_k, Json{{"err", err}});
     }
 }
 
@@ -365,8 +371,8 @@ void Editor::declare_lightmap_section(toolui::Ui& ui, InspectorHost& host, const
     }
     if (!lightmap_.error.empty()) {
         tool_mark(ui, named, "lm:error", "error");
-        panel_note(ui, "error", literal_text(lightmap_.error), lightmap_.state != "cancelled", true, false);
-        if (!lightmap_.hint.empty()) panel_note(ui, "hint", literal_text(lightmap_.hint));
+        panel_note(ui, "error", lightmap_.error, lightmap_.state != "cancelled", true, false);
+        if (!lightmap_.hint.empty()) panel_note(ui, "hint", lightmap_.hint);
     }
     if (lightmap_.state == "done" && lightmap_.result.is_object()) {
         const Json& res = lightmap_.result;
@@ -434,7 +440,7 @@ void Editor::declare_lightmap_section(toolui::Ui& ui, InspectorHost& host, const
             [](const Json& w) { return literal_text(w.is_string() ? w.get<std::string>() : std::string()); }, false);
         if (!lightmap_.note.empty()) {
             tool_mark(ui, named, "lm:note", "note");
-            panel_note(ui, "note", literal_text(lightmap_.note), false, true, false);
+            panel_note(ui, "note", lightmap_.note, false, true, false);
         }
     }
     toolui::section_end(ui, section);

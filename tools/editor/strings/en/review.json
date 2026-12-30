@@ -1,12 +1,43 @@
 {
-  "editor": {
-    "review": {
-      "button": {
-        "openInReview": "Open in Review"
-      },
-      "say": {
-        "thePickOfDidNot": "The pick of {sheet} did not finish and was stopped; it may be half applied. Run review.info {sheet2} to see where it stands."
-      }
+    "editor": {
+        "review": {
+            "button": {
+                "openInReview": "Open in Review"
+            },
+            "say": {
+                "thePickOfDidNot": "The pick of {sheet} did not finish and was stopped; it may be half applied. Run review.info {sheet2} to see where it stands.",
+                "seedsCancelled": "The sheet of seeds was cancelled; no sheet was made.",
+                "couldNotMakeSeeds": "Could not make the sheet of seeds: {why}",
+                "madeSeeds": "Made {id}: pick the level you like in the assistant's sheets (1-9 or the arrows, then Enter); the Level generator section then shows that seed.",
+                "pictureEmpty": "the picture is empty",
+                "pictureNotUploaded": "the picture could not be uploaded to the GPU",
+                "pickRunning": "A pick is running: wait for it to finish.",
+                "superseded": "Superseded by {newest}, a newer sheet of candidates for {slot}: only the newest one can be picked, so this one is read-only. Open {newest} to choose.",
+                "pickingWaiting": "Picking #{n} of {id}... (waiting for the editor to let go of the files)",
+                "picking": "Picking #{n} of {id}...",
+                "pickBusy": "Nothing was picked: a file of this sheet is open in another program, or another program is changing the review sheets right now. Close it and try again.",
+                "pickBusyWhy": "Nothing was picked: a file of this sheet is open in another program, or another program is changing the review sheets right now. Close it and try again. ({why})",
+                "pickNoCommand": "Nothing was picked: picking from this sheet needs the command {command}, which the factoria tool next to the editor does not have. Update FactorIA, or ask the AI that made the sheet to finish the choice.",
+                "pickSuperseded": "Nothing was picked: a newer sheet of candidates for {slot} replaced this one. {why}",
+                "pickFailed": "The pick failed: {why}",
+                "movedLine": "moved {from} -> {to}",
+                "nowAsset": "{picked} It is now the asset of {slot}.",
+                "andMoved": {
+                    "one": "{before} {count} file moved to {dir}/ (moving it back undoes it).",
+                    "other": "{before} {count} files moved to {dir}/ (moving one back undoes it)."
+                },
+                "picked": "Picked #{n} \"{label}\" of {id}.",
+                "seedFrom": "Seed {seed} from {id} (#{n}).",
+                "seedOtherScene": "{before} Its sample '{entity}' is in {scene}: open that scene to generate it here.",
+                "saveSceneForSeeds": "Save the scene first: the sheet of seeds is made from the project as saved on disk, and the sample entity is in this scene.",
+                "makingSeeds": "Making a sheet of {count} seeds from seed {seed}... it opens in the assistant panel when it is done.",
+                "alreadyPicked": "{id} was already answered: number {n} was picked. A choice is final; make a new sheet to choose again.",
+                "noSuchNumber": "Number {n} is not on {id}; its numbers go from 1 to {last}.",
+                "itemFailed": "Item {n} failed to render, so it cannot be picked.",
+                "itemFailedWhy": "Item {n} failed to render ({why}), so it cannot be picked.",
+                "noSlot": "This sheet of asset candidates has no slot in its meta, so assets.pick does not know where the picked file goes.",
+                "couldNotBeDrawn": "Could not be drawn: {why}"
+            }
+        }
     }
-  }
 }

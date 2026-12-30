@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "doctest.h"
+#include "editor_strings.h"
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/core/strings.h"
@@ -250,26 +251,26 @@ std::vector<std::string> keys(const std::vector<SetupAction>& actions) {
 }  // namespace
 
 TEST_CASE("setup words: states, sizes, what is installed") {
-    CHECK(std::string(setup_state_label("installed")) == "Installed");
-    CHECK(std::string(setup_state_label("partial")) == "Partly installed");
-    CHECK(std::string(setup_state_label("missing")) == "Not installed");
-    CHECK(std::string(setup_state_label("unsupported")) == "Not needed here");
+    CHECK(english_of(setup_state_label("installed")) == "Installed");
+    CHECK(english_of(setup_state_label("partial")) == "Partly installed");
+    CHECK(english_of(setup_state_label("missing")) == "Not installed");
+    CHECK(english_of(setup_state_label("unsupported")) == "Not needed here");
 
     CHECK(setup_size_text(0).empty());
-    CHECK(setup_size_text(75) == "about 75 MB");
-    CHECK(setup_size_text(600) == "about 600 MB");
-    CHECK(setup_size_text(1100) == "about 1.1 GB");
+    CHECK(english_of(setup_size_text(75)) == "about 75 MB");
+    CHECK(english_of(setup_size_text(600)) == "about 600 MB");
+    CHECK(english_of(setup_size_text(1100)) == "about 1.1 GB");
 
-    CHECK(setup_what("android") == "Android build tools");
-    CHECK(setup_what("cmake") == "CMake");
-    CHECK(setup_what("xcode") == "Xcode");
-    CHECK(setup_what("players", {"windows"}) == "Windows player");
-    CHECK(setup_what("players", {"mobile"}) == "mobile libraries");
-    CHECK(setup_what("players", {"windows", "linux"}) == "Windows and Linux players");
-    CHECK(setup_what("players", {"web"}) == "web player");
-    CHECK(setup_what("players", {"windows", "linux", "macos", "mobile"}) ==
+    CHECK(english_of(setup_what("android")) == "Android build tools");
+    CHECK(english_of(setup_what("cmake")) == "CMake");
+    CHECK(english_of(setup_what("xcode")) == "Xcode");
+    CHECK(english_of(setup_what("players", {"windows"})) == "Windows player");
+    CHECK(english_of(setup_what("players", {"mobile"})) == "mobile libraries");
+    CHECK(english_of(setup_what("players", {"windows", "linux"})) == "Windows and Linux players");
+    CHECK(english_of(setup_what("players", {"web"})) == "web player");
+    CHECK(english_of(setup_what("players", {"windows", "linux", "macos", "mobile"})) ==
           "Windows, Linux and macOS players and mobile libraries");
-    CHECK(setup_what("players") == "players for the other platforms");
+    CHECK(english_of(setup_what("players")) == "players for the other platforms");
 }
 
 TEST_CASE("setup progress: the percentage at the end of a line") {
@@ -290,16 +291,16 @@ TEST_CASE("setup action of a component: Install, Reinstall, Open App Store") {
     SetupStatus st = bare_status();
     auto android = setup_action_for_component(comp(st, "android"), st.home);
     REQUIRE(android);
-    CHECK(android->label == "Install");
+    CHECK(english_of(android->label) == "Install");
     CHECK_FALSE(android->force);
     CHECK(android->component == "android");
-    CHECK(android->tooltip.find("license") != std::string::npos);
-    CHECK(android->tooltip.find("/home/factoria") != std::string::npos);
+    CHECK(english_of(android->tooltip).find("license") != std::string::npos);
+    CHECK(english_of(android->tooltip).find("/home/factoria") != std::string::npos);
 
     comp(st, "android").state = "installed";
     android = setup_action_for_component(comp(st, "android"), st.home);
     REQUIRE(android);
-    CHECK(android->label == "Reinstall");
+    CHECK(english_of(android->label) == "Reinstall");
     CHECK(android->force);
     CHECK(android->options().force);
     CHECK_FALSE(android->options().acceptLicenses);  // the license is only ever accepted by the dialog
@@ -307,22 +308,22 @@ TEST_CASE("setup action of a component: Install, Reinstall, Open App Store") {
 
     auto players = setup_action_for_component(comp(st, "players"), st.home);
     REQUIRE(players);
-    CHECK(players->label == "Install");
+    CHECK(english_of(players->label) == "Install");
     CHECK(players->platforms.empty());  // the default: every other desktop OS and the mobile libraries
-    CHECK(players->tooltip.find("about 60 MB") != std::string::npos);
+    CHECK(english_of(players->tooltip).find("about 60 MB") != std::string::npos);
 
     auto cmake = setup_action_for_component(comp(st, "cmake"), st.home);
     REQUIRE(cmake);
-    CHECK(cmake->label == "Install");
-    CHECK(cmake->tooltip.find("3.31.6") != std::string::npos);
+    CHECK(english_of(cmake->label) == "Install");
+    CHECK(english_of(cmake->tooltip).find("3.31.6") != std::string::npos);
 
     auto xcode = setup_action_for_component(comp(st, "xcode"), st.home);
     REQUIRE(xcode);
-    CHECK(xcode->label == "Open App Store");
+    CHECK(english_of(xcode->label) == "Open App Store");
     comp(st, "xcode").state = "partial";
     xcode = setup_action_for_component(comp(st, "xcode"), st.home);
     REQUIRE(xcode);
-    CHECK(xcode->label == "Show steps");
+    CHECK(english_of(xcode->label) == "Show steps");
     comp(st, "xcode").state = "installed";
     CHECK_FALSE(setup_action_for_component(comp(st, "xcode"), st.home));  // nothing to do
 
@@ -338,18 +339,18 @@ TEST_CASE("setup action of a component: Install, Reinstall, Open App Store") {
     ds.installSizeMb = 2;
     auto dsAction = setup_action_for_component(ds, st.home);
     REQUIRE(dsAction);
-    CHECK(dsAction->label == "Install");
+    CHECK(english_of(dsAction->label) == "Install");
     CHECK(dsAction->component == "directstorage");
-    CHECK(dsAction->tooltip.find("dstorage.dll") != std::string::npos);
-    CHECK(dsAction->tooltip.find("/home/factoria") != std::string::npos);
+    CHECK(english_of(dsAction->tooltip).find("dstorage.dll") != std::string::npos);
+    CHECK(english_of(dsAction->tooltip).find("/home/factoria") != std::string::npos);
     ds.state = "installed";
     dsAction = setup_action_for_component(ds, st.home);
     REQUIRE(dsAction);
-    CHECK(dsAction->label == "Reinstall");
+    CHECK(english_of(dsAction->label) == "Reinstall");
     CHECK(dsAction->force);
     ds.state = "unsupported";
     CHECK_FALSE(setup_action_for_component(ds, st.home));
-    CHECK(setup_what("directstorage", {}) == "the DirectStorage runtime");
+    CHECK(english_of(setup_what("directstorage", {})) == "the DirectStorage runtime");
 
     // DXC (only to edit the engine's ray tracing kernels): an Install button where it has a build (Windows, Linux x86_64),
     // none where it is "unsupported" (macOS, Linux Arm).
@@ -360,18 +361,18 @@ TEST_CASE("setup action of a component: Install, Reinstall, Open App Store") {
     dxc.installSizeMb = 90;
     auto dxcAction = setup_action_for_component(dxc, st.home);
     REQUIRE(dxcAction);
-    CHECK(dxcAction->label == "Install");
+    CHECK(english_of(dxcAction->label) == "Install");
     CHECK(dxcAction->component == "dxc");
-    CHECK(dxcAction->tooltip.find("ray tracing kernels") != std::string::npos);
+    CHECK(english_of(dxcAction->tooltip).find("ray tracing kernels") != std::string::npos);
     CHECK_FALSE(dxcAction->options(false).force);
     dxc.state = "installed";
     dxcAction = setup_action_for_component(dxc, st.home);
     REQUIRE(dxcAction);
-    CHECK(dxcAction->label == "Reinstall");
+    CHECK(english_of(dxcAction->label) == "Reinstall");
     dxc.state = "unsupported";
     dxc.canInstall = false;
     CHECK_FALSE(setup_action_for_component(dxc, st.home));
-    CHECK(setup_what("dxc", {}).find("DXC") == 0);
+    CHECK(english_of(setup_what("dxc", {})).find("DXC") == 0);
 
     // The vendor SDKs: a button on Windows (missing there) that opens the license dialog first (the install refuses without it).
     SetupComponent sl;
@@ -381,17 +382,17 @@ TEST_CASE("setup action of a component: Install, Reinstall, Open App Store") {
     sl.installSizeMb = 276;
     auto slAction = setup_action_for_component(sl, st.home);
     REQUIRE(slAction);
-    CHECK(slAction->label == "Install");
+    CHECK(english_of(slAction->label) == "Install");
     CHECK(slAction->component == "streamline");
-    CHECK(slAction->tooltip.find("license") != std::string::npos);
+    CHECK(english_of(slAction->tooltip).find("license") != std::string::npos);
     CHECK_FALSE(slAction->options(false).acceptLicenses);
     CHECK(slAction->options(true).acceptLicenses);
     sl.state = "unsupported";
     CHECK_FALSE(setup_action_for_component(sl, st.home));
-    CHECK(setup_what("streamline", {}) == "NVIDIA Streamline");
-    CHECK(setup_what("xess", {}) == "Intel XeSS");
-    CHECK(setup_license_name("android") == "Android SDK");
-    CHECK(setup_license_name("fidelityfx") == setup_what("fidelityfx", {}));
+    CHECK(english_of(setup_what("streamline", {})) == "NVIDIA Streamline");
+    CHECK(english_of(setup_what("xess", {})) == "Intel XeSS");
+    CHECK(english_of(setup_license_name("android")) == "Android SDK");
+    CHECK(english_of(setup_license_name("fidelityfx")) == english_of(setup_what("fidelityfx", {})));
 }
 
 TEST_CASE("setup action of an Export row: android needs its toolchain") {
@@ -400,7 +401,7 @@ TEST_CASE("setup action of an Export row: android needs its toolchain") {
         not_ready("export: cannot build the Android app on this computer: No JDK 17 or newer was found.");
     auto actions = setup_actions_for_row("android", row, st);
     REQUIRE(actions.size() == 1);
-    CHECK(actions[0].label == "Install Android build tools");
+    CHECK(english_of(actions[0].label) == "Install Android build tools");
     CHECK(actions[0].component == "android");
     CHECK(actions[0].key == "android");
     CHECK_FALSE(actions[0].force);
@@ -420,7 +421,7 @@ TEST_CASE("setup action of an Export row: android needs its toolchain") {
     comp(st, "android").paths = {{"jdk", "/jdk"}, {"sdk", "/sdk"}};
     actions = setup_actions_for_row("android", prebuilt, st);
     REQUIRE(actions.size() == 1);
-    CHECK(actions[0].label == "Download mobile libraries");
+    CHECK(english_of(actions[0].label) == "Download mobile libraries");
     CHECK(actions[0].component == "players");
     CHECK(actions[0].platforms == std::vector<std::string>{"mobile"});
     CHECK(actions[0].key == "players-mobile");
@@ -451,7 +452,7 @@ TEST_CASE("setup action of an Export row: another OS needs its player") {
     auto actions = setup_actions_for_row(other, row, st);
     REQUIRE(actions.size() == 1);
     const std::string os = other == "macos" ? "macOS" : (other == "windows" ? "Windows" : "Linux");
-    CHECK(actions[0].label == "Download " + os + " player");
+    CHECK(english_of(actions[0].label) == "Download " + os + " player");
     CHECK(actions[0].component == "players");
     CHECK(actions[0].platforms == std::vector<std::string>{other});
     CHECK(actions[0].key == "players-" + other);
@@ -473,7 +474,7 @@ TEST_CASE("setup action of an Export row: a web row that cannot run offers the w
     SetupStatus st = bare_status();
     auto actions = setup_actions_for_row("web", not_ready("export: no web player found"), st);
     REQUIRE(actions.size() == 1);
-    CHECK(actions[0].label == "Download web player");
+    CHECK(english_of(actions[0].label) == "Download web player");
     CHECK(actions[0].component == "players");
     CHECK(actions[0].platforms == std::vector<std::string>{"web"});
     CHECK(setup_actions_for_row("web", ready_row(), st).empty());
@@ -483,10 +484,10 @@ TEST_CASE("setup action of an Export row: iOS shows CMake and Xcode even when th
     SetupStatus st = bare_status();
     auto actions = setup_actions_for_row("ios", ready_row(), st);
     REQUIRE(actions.size() == 2);
-    CHECK(actions[0].label == "Install CMake");
+    CHECK(english_of(actions[0].label) == "Install CMake");
     CHECK(actions[0].component == "cmake");
     CHECK(actions[0].why.find("No CMake") != std::string::npos);
-    CHECK(actions[1].label == "Open App Store (Xcode)");
+    CHECK(english_of(actions[1].label) == "Open App Store (Xcode)");
     CHECK(actions[1].component == "xcode");
     CHECK(actions[1].why == "Xcode is not installed.");
 
@@ -494,7 +495,7 @@ TEST_CASE("setup action of an Export row: iOS shows CMake and Xcode even when th
     comp(st, "xcode").state = "partial";
     actions = setup_actions_for_row("ios", ready_row(), st);
     REQUIRE(actions.size() == 1);
-    CHECK(actions[0].label == "Show Xcode steps");
+    CHECK(english_of(actions[0].label) == "Show Xcode steps");
 
     comp(st, "xcode").state = "installed";
     CHECK(setup_actions_for_row("ios", ready_row(), st).empty());
@@ -551,7 +552,7 @@ TEST_CASE("setup job: an install runs on a worker with its progress, and finishe
         CHECK(outer.size() == lines.size());
     }
     CHECK(job.progress_line() == lines.back());
-    CHECK(setup_summary(*done).rfind("Installed CMake in ", 0) == 0);
+    CHECK(english_of(setup_summary(*done)).rfind("Installed CMake in ", 0) == 0);
     const std::string text = setup_report_text(*done);
     CHECK(text.find("CMake 3.31.6: installed") != std::string::npos);
     CHECK(text.find("Next steps") != std::string::npos);
@@ -563,7 +564,7 @@ TEST_CASE("setup job: an install runs on a worker with its progress, and finishe
     REQUIRE(again);
     CHECK(again->ok);
     CHECK(again->report.steps.front().outcome == "skipped");
-    CHECK(setup_summary(*again) == "CMake was already set up");
+    CHECK(english_of(setup_summary(*again)) == "CMake was already set up");
 }
 
 TEST_CASE("setup job: lines are trimmed and capped, and a trailing percentage is the progress bar") {
@@ -620,7 +621,7 @@ TEST_CASE("setup job: Cancel stops the download and nothing is installed") {
     CHECK(done->cancelled);
     CHECK(done->code == "cancelled");
     CHECK_FALSE(done->licenseRequired);
-    CHECK(setup_summary(*done) == "Set up Windows player cancelled");
+    CHECK(english_of(setup_summary(*done)) == "Set up Windows player cancelled");
     CHECK(installed_player(w.ctx(), "windows").empty());  // nothing half-installed
 
     // The next install starts with a clean slate (the cancel flag and the lines do not stay).
@@ -670,7 +671,7 @@ TEST_CASE("setup job: failures keep their code and say what to do") {
     CHECK(done->code == "no_release");
     CHECK(done->error.find("0.1.3") != std::string::npos);
     CHECK_FALSE(done->hint.empty());
-    CHECK(setup_summary(*done).rfind("Set up Windows player failed: ", 0) == 0);
+    CHECK(english_of(setup_summary(*done)).rfind("Set up Windows player failed: ", 0) == 0);
     const std::string text = setup_report_text(*done);
     CHECK(text.find("How to fix it: ") != std::string::npos);
     CHECK(text.find("Code: no_release") != std::string::npos);
@@ -693,7 +694,7 @@ TEST_CASE("setup job: the Android install refuses until the license is accepted,
     CHECK(o.licenseRequired);
     CHECK_FALSE(o.cancelled);
     CHECK(o.code == "license_required");
-    CHECK(setup_summary(o) == "Accept the Android SDK license to install Android build tools");
+    CHECK(english_of(setup_summary(o)) == "Accept the Android SDK license to install Android build tools");
     std::lock_guard<std::mutex> lock(w.mu);
     CHECK(w.requested.empty());  // nothing was downloaded
 }
@@ -756,7 +757,7 @@ TEST_CASE("setup license: an installed vendor SDK (Reinstall) asks for its licen
     REQUIRE(load.start(ctx, "streamline"));
     poll_until(load, [&] { return !load.loading(); });
     CHECK(load.state() == SetupLicenseLoad::State::Failed);
-    CHECK(load.error().find(sdk->licenseUrl) != std::string::npos);
+    CHECK(english_of(load.error()).find(sdk->licenseUrl) != std::string::npos);
     {
         std::lock_guard<std::mutex> lock(w.mu);
         CHECK(std::count(w.requested.begin(), w.requested.end(), std::string(sdk->licenseUrl)) == 1);
@@ -796,7 +797,7 @@ TEST_CASE("setup license: the text is loaded on a worker; accepted licenses need
     REQUIRE(load.start(w.ctx()));
     poll_until(load, [&] { return !load.loading(); });
     CHECK(load.state() == SetupLicenseLoad::State::Failed);
-    CHECK(load.error().find("Could not fetch the license") != std::string::npos);
+    CHECK(english_of(load.error()).find("Could not fetch the license") != std::string::npos);
     CHECK(load.licenses().empty());
 
     // The licenses are accepted already (Android Studio did it): nothing to show, the install just runs.

@@ -74,7 +74,19 @@
       "use": "Use the selected Tilemap",
       "useNone": "Select an entity with a Tilemap in the Hierarchy or the Viewport first.",
       "useTip": "The generated level is made only of the patterns of this Tilemap (and its legend of tiles).",
-      "width": "Width in cells"
+      "width": "Width in cells",
+      "say": {
+        "badKeepName": "Give the kept level an entity id made of letters, digits, _ or -.",
+        "keepFailed": "Keep failed: {why}",
+        "keptAsEntity": {
+          "one": "Kept as the entity '{name}' (seed {seed}, {count} object placed). Ctrl+Z takes it back; keeping again replaces it.",
+          "other": "Kept as the entity '{name}' (seed {seed}, {count} objects placed). Ctrl+Z takes it back; keeping again replaces it."
+        },
+        "badLevelPath": "The level file must be a project-relative .json path, like levels/generated.json.",
+        "couldNotWrite": "Could not write {path}: {why}",
+        "wroteLevel": "Wrote {path} (seed {seed}). `factoria call scene.import_ascii @{path}` builds it, scene.ascii_edit edits it.",
+        "keptExisting": "Kept the existing {path}; nothing was written."
+      }
     }
   }
 }

@@ -273,7 +273,7 @@ struct TextureEntry {
 struct ReviewTextureSlot {
     TextureEntry tex;
     std::uint64_t usedBuild = 0;  // the last build of the view that showed it
-    std::string error;            // why it cannot be shown ("" = fine, or not read yet)
+    toolui::Text error;           // why it cannot be shown (empty = fine, or not read yet)
 };
 
 // What the viewport selects, outlines and hit-tests for one entity. The geometry is the engine's own footprint of the
@@ -651,6 +651,11 @@ public:
     bool nativeMenuChecked_ = false;            // nativeMenu_ is made on the first frame
     std::string nativeMenuLanguage_;            // the language nativeMenu_ was built in
     const toolui::Strings& menu_words() const;  // the menu's: the frame's, or English before there is one
+    // menu_words().resolve(key), kept until the language changes: a string that already had it takes it without
+    // allocating.
+    const std::string& said(toolui::TextKey key);
+    std::unordered_map<std::string_view, std::string> said_;
+    std::uint64_t saidGeneration_ = 0;
     // The frame (shell.h, shell_editor.cpp): the toolbar, the dock with the panels and the status line. Made with the
     // first frame of an open project, dropped when it closes.
     std::unique_ptr<Shell> shell_;
@@ -1362,9 +1367,9 @@ public:
         std::string phase;
         double progress = 0, elapsed = 0, eta = -1;
         std::uint64_t rays = 0;
-        std::string error, hint, note;  // a refused start, a failed or cancelled job, what the hand-over did
-        Json result;                    // the finished job's result (lightmap.bake)
-        double lastPoll = -1;           // time_ of the last lightmap.bake_status
+        toolui::Text error, hint, note;  // a refused start, a failed or cancelled job, what the hand-over did
+        Json result;                     // the finished job's result (lightmap.bake)
+        double lastPoll = -1;            // time_ of the last lightmap.bake_status
     };
     void declare_lightmap_section(toolui::Ui& ui, InspectorHost& host, const InspectorDrawers& drawers);
     bool lightmap_start(std::string* error = nullptr);

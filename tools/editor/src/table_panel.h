@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "fa/core/json.h"
+#include "fa/toolui/text.h"
 #include "fa/toolui/text_editor.h"
 #include "fa/toolui/tree.h"
 #include "fa/toolui/widgets/lists.h"
@@ -104,8 +105,8 @@ public:
 
     // What the autotest and the tests look at and set.
     const toolui::Selection& selection() const { return selection_; }
-    const std::string& error() const { return error_; }
-    const std::string& note() const { return note_; }
+    const toolui::Text& error() const { return error_; }
+    const toolui::Text& note() const { return note_; }
     const Json& error_data() const { return errorData_; }
     Pop pop() const { return pop_; }
     bool details() const { return details_; }
@@ -174,7 +175,7 @@ private:
     bool ran_ = false;  // a command ran since run_later() began
 
     // Messages.
-    std::string error_, note_;
+    toolui::Text error_, note_;
     Json errorData_;
     std::string forceCommand_;
     Json forceArgs_;

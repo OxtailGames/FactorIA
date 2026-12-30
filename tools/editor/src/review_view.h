@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include "fa/toolui/text.h"
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -36,17 +37,17 @@ struct ReviewState {
     float zoom = 0;  // 0 = fit the panel, else the scale of sheet.png
     int compareA = 1, compareB = 2;
     bool compareSource = true;  // the candidates' own pictures (image items), else the thumbnails
-    std::string pickMessage;    // what the last pick did (or why it failed)
+    toolui::Text pickMessage;   // what the last pick did (or why it failed)
     bool pickBad = false;
-    bool pickBusy = false;               // a pick waits or runs: no file of a candidate is opened meanwhile
-    std::vector<std::string> pickLines;  // its moved files and warnings
+    bool pickBusy = false;                // a pick waits or runs: no file of a candidate is opened meanwhile
+    std::vector<toolui::Text> pickLines;  // its moved files and warnings
 };
 
 // A picture as far as it has arrived: no view and no error while it is read.
 struct ReviewPicture {
     std::uint32_t view = 0;
     float width = 0, height = 0;  // pixels of the texture
-    std::string error;
+    toolui::Text error;
 };
 
 struct ReviewViewHost {
@@ -55,7 +56,7 @@ struct ReviewViewHost {
     std::function<ReviewPicture(const std::string& key, const std::filesystem::path& file, int maxSide,
                                 bool projectFile, bool read)>
         picture;
-    std::function<std::string(int n)> refusal;  // why number n of the sheet shown cannot be picked, "" when it can
+    std::function<toolui::Text(int n)> refusal;  // why number n of the sheet shown cannot be picked, "" when it can
     std::function<void(const std::string& sheet)> show;
     std::function<void(int n)> pick;  // asks before it picks
     std::function<void()> refresh, back;

@@ -173,13 +173,13 @@ void Editor::level_gen_refresh_sample() {
 
 void Editor::level_gen_keep() {
     LevelGenUi& u = levelGenUi_;
-    u.message.clear();
+    u.message = {};
     u.messageBad = false;
     const LevelGenPreview& p = u.session.preview();
     if (!p.valid || !engine_) return;
     const std::string name = level_gen_safe_name(u.keepName);
     if (name.empty()) {
-        u.message = "Give the kept level an entity id made of letters, digits, _ or -.";
+        u.message = toolui::Text("editor.levelgen.say.badKeepName"_k);
         u.messageBad = true;
         return;
     }
@@ -204,28 +204,29 @@ void Editor::level_gen_keep() {
     const CommandResult r = edit_command("levelgen:keep:" + std::to_string(uiFrame_), "scene.import_ascii",
                                          level_gen_keep_arguments(p, name, fields, x, y), &error);
     if (!r.ok) {
-        u.message = "Keep failed: " + (error.empty() ? command_error_message(r) : error);
+        u.message = toolui::Text("editor.levelgen.say.keepFailed"_k,
+                                 Json{{"why", error.empty() ? command_error_message(r) : error}});
         u.messageBad = true;
         return;
     }
     const int spawned =
         r.result.contains("spawned") && r.result["spawned"].is_array() ? int(r.result["spawned"].size()) : 0;
-    u.message = "Kept as the entity '" + name + "' (seed " + std::to_string(p.seed) + ", " + std::to_string(spawned) +
-                " object(s) placed). Ctrl+Z takes it back; keeping again replaces it.";
+    u.message = toolui::Text("editor.levelgen.say.keptAsEntity"_k,
+                             Json{{"name", name}, {"seed", std::to_string(p.seed)}, {"count", spawned}});
     select_id(name);
-    notify(toolui::literal_text(u.message));
+    notify(u.message);
 }
 
 void Editor::level_gen_save() {
     LevelGenUi& u = levelGenUi_;
-    u.message.clear();
+    u.message = {};
     u.messageBad = false;
     const LevelGenPreview& p = u.session.preview();
     if (!p.valid || !engine_) return;
     const std::string path = u.savePath;
     if (path.size() < 6 || path.compare(path.size() - 5, 5, ".json") != 0 || path.find("..") != std::string::npos ||
         path.front() == '/' || path.front() == '\\' || path.find(':') != std::string::npos) {
-        u.message = "The level file must be a project-relative .json path, like levels/generated.json.";
+        u.message = toolui::Text("editor.levelgen.say.badLevelPath"_k);
         u.messageBad = true;
         return;
     }
@@ -249,13 +250,14 @@ void Editor::level_gen_write(bool overwrite) {
     }
     after_command("fs.write", args, r);  // the Project panel lists the new file
     if (!r.ok) {
-        u.message = "Could not write " + path + ": " + command_error_message(r);
+        u.message = toolui::Text("editor.levelgen.say.couldNotWrite"_k,
+                                 Json{{"path", path}, {"why", command_error_message(r)}});
         u.messageBad = true;
         return;
     }
-    u.message = "Wrote " + path + " (seed " + std::to_string(p.seed) + "). `factoria call scene.import_ascii @" + path +
-                "` builds it, scene.ascii_edit edits it.";
-    notify(toolui::literal_text(u.message));
+    u.message =
+        toolui::Text("editor.levelgen.say.wroteLevel"_k, Json{{"path", path}, {"seed", std::to_string(p.seed)}});
+    notify(u.message);
 }
 
 void Editor::level_gen_drop_picture() {
@@ -270,7 +272,7 @@ void Editor::level_gen_reset() {
     u.session.clear({});
     u.options.sampleEntity.clear();
     u.options.sampleFile.clear();
-    u.message.clear();
+    u.message = {};
     u.messageBad = false;
     u.askReplace = false;
     u.selId.clear();
@@ -589,7 +591,7 @@ void Editor::declare_level_gen_section(toolui::Ui& ui, InspectorHost& host) {
     }
     if (!u.message.empty()) {
         mark("levelgen:message", "message");
-        panel_note(ui, "message", literal_text(u.message), u.messageBad, true, false);
+        panel_note(ui, "message", u.message, u.messageBad, true, false);
     }
 
     declare_level_gen_plan(ui, host);
@@ -618,7 +620,7 @@ void Editor::declare_level_gen_section(toolui::Ui& ui, InspectorHost& host) {
             ui.invalidate();
         } else if (result.chosen == "cancel") {
             u.askReplace = false;
-            u.message = "Kept the existing " + u.saveTarget + "; nothing was written.";
+            u.message = toolui::Text("editor.levelgen.say.keptExisting"_k, Json{{"path", u.saveTarget}});
             u.messageBad = false;
             ui.invalidate();
         }
@@ -772,7 +774,8 @@ void Editor::update_level_gen_section() {
     mix(said, u.session.tries().size());
     text(u.session.notice());
     text(u.session.error());
-    text(u.message);
+    mix(said, std::hash<std::string>{}(u.message.value()));
+    mix(said, std::hash<const void*>{}(&u.message.extra()));  // the address: a dump would allocate every frame
     mix(said, static_cast<std::size_t>((u.messageBad ? 1 : 0) | (u.askReplace ? 2 : 0) | (u.selTilemap ? 4 : 0)));
     text(u.options.sampleEntity);
     text(u.options.sampleFile);

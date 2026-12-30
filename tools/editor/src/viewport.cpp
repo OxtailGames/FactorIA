@@ -15,6 +15,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 // A texture for a project image (cached; nullptr when the file cannot be loaded). Used for image thumbnails.
 const TextureEntry* Editor::texture_for(const std::string& path) {
     // The file's time is looked at twice a second: a tileset the AI or an image tool regenerates shows its new size and pixels,
@@ -398,7 +400,8 @@ void Editor::draw_viewport() {
     const Vec2 origin{room.x / dpi, room.y / dpi}, avail{room.w / dpi, room.h / dpi};
     Renderer* r = engine_->renderer();
     if (!r || !r->game_target_texture().valid() || r->target_width() <= 0) {
-        overlay_.text(origin + Vec2{8.0f, 8.0f}, Color::rgba8(150, 150, 150), "No render target (graphics disabled).");
+        overlay_.text(origin + Vec2{8.0f, 8.0f}, Color::rgba8(150, 150, 150),
+                      said("editor.viewport.say.noRenderTarget"_k).c_str());
         vpHovered_ = false;
         return;
     }
@@ -625,16 +628,14 @@ void Editor::draw_viewport() {
             }
         }
         if (toolHover && gizmoHover_)
-            sceneTipSays_ = std::string("Drag to ") + gizmo_mode_name(gizmoMode_) + " (hold Ctrl to snap, Esc cancels)";
+            sceneTipSays_ = said(gizmoMode_ == GizmoMode::Rotate  ? "editor.viewport.say.dragToRotate"_k
+                                 : gizmoMode_ == GizmoMode::Scale ? "editor.viewport.say.dragToScale"_k
+                                                                  : "editor.viewport.say.dragToMove"_k);
         else if (toolHover && extras && extras->hovering())
-            sceneTipSays_ = "Drag the handle (hold Ctrl to snap, Esc cancels)";
+            sceneTipSays_ = said("editor.viewport.say.dragHandle"_k);
         else if (toolHover && !(extras && extras->armed()) && !marquee_.active && jointHover_.empty() &&
                  !canvasHover_ && !(onHandle && scene_paint_active()))  // (never over the brush)
-            sceneTipSays_ =
-                "Click: select (point at something for the AI)\nCtrl+click: add or remove one, Shift+click: "
-                "add one\nDrag on empty space: select what the rectangle covers\nQ / W / E / R: select "
-                "only, move, rotate, scale the selection\n"
-                "Right drag: look (WASD flies), middle drag: pan, Alt+drag: orbit, wheel: zoom, F: frame";
+            sceneTipSays_ = said("editor.viewport.say.sceneHint"_k);
     } else {
         marquee_ = Marquee{};
         gizmo_end_drag(false);
@@ -661,7 +662,7 @@ void Editor::draw_viewport() {
         dl.kept(worldLayer_.picture(camera, dl.origin(), dl.scale(), drawnMin, drawnMax));
         if (worldLayer_.left_out()) {
             const Vec2 at{vpMin.x + 8.0f, vpMin.y + vpSize.y - 8.0f - dl.text_height()};
-            constexpr const char* kNote = "Colliders: too many in view to draw them all. Zoom in to see the rest.";
+            const char* kNote = said("editor.viewport.say.tooManyColliders"_k).c_str();
             dl.rect_filled(at - Vec2{4, 2}, at + dl.text_size(kNote) + Vec2{4, 2}, Color::rgba8(20, 20, 22, 220), 3.0f);
             dl.text(at, Color::rgba8(255, 200, 60), kNote);
         }

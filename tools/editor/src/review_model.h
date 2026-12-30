@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstddef>
+#include "fa/toolui/text.h"
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -119,7 +120,7 @@ struct ReviewPickPlan {
     std::string command;
     Json args = Json::object();
     std::vector<ReviewMoveLine> moves;
-    std::string error;
+    toolui::Text error;
     bool canKeepFiles = true;  // the command takes `drop` (review.pick): "Keep the other files" is offered
 };
 ReviewPickPlan review_pick_plan(const ReviewSheetView& sheet, int n, bool drop, const std::string& note);

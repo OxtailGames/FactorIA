@@ -6,6 +6,7 @@
 #include <filesystem>
 
 #include "editor_internal.h"
+#include "editor_strings.h"
 #include "fa/platform/clipboard.h"
 #include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/feedback.h"
@@ -103,7 +104,7 @@ void Editor::start_setup_install(const SetupAction& action, bool acceptLicenses)
         notify("editor.setup.say.aSetupIsAlreadyRunning"_k, 1);
         return;
     }
-    FA_INFO("editor", "setting up {}", setup_what(action.component, action.platforms));
+    FA_INFO("editor", "setting up {}", english_of(setup_what(action.component, action.platforms)));
 }
 
 void Editor::poll_setup() {
@@ -123,7 +124,7 @@ void Editor::poll_setup() {
         news = true;
         const int level =
             done->ok ? (done->report.warnings.empty() ? 0 : 1) : (done->cancelled || done->licenseRequired ? 1 : 2);
-        notify(toolui::literal_text(setup_summary(*done)), level);
+        notify(setup_summary(*done), level);
         if (done->licenseRequired &&
             (done->options.component == "android" || find_vendor_sdk(done->options.component))) {
             // The install refused: the license was not accepted (it changed, or the status was stale). Ask again.
@@ -230,10 +231,11 @@ void Editor::settings_setup_page(SettingsForm& form) {
         const std::string id = "setup." + c.id;
         const auto declare = [&] {
             line_of(ui, "title", c.title);
-            std::string state = setup_state_label(c.state);
-            const std::string size = setup_size_text(c.installSizeMb);
+            std::string state = ui.strings().resolve(setup_state_label(c.state));
+            const toolui::Text size = setup_size_text(c.installSizeMb);
             if (!size.empty() && c.state != "installed")
-                state += "  -  " + std::string(ui.strings().resolve("editor.settings.setup.download"_k)) + " " + size;
+                state += "  -  " + ui.strings().resolve(
+                                       toolui::Text("editor.setup_job.say.downloadSize"_k, Json{{"size", size}}));
             line_of(ui, "state", state, state_ink(c));
             line_of(ui, "details", c.details, ColorRole::TextDim);
             int n = 0;
@@ -243,10 +245,10 @@ void Editor::settings_setup_page(SettingsForm& form) {
                 line_of(ui, "problem" + std::to_string(n++), "- " + p, ColorRole::Danger);
             if (const std::optional<SetupAction> action = setup_action_for_component(c, status.home)) {
                 ButtonProps install;
-                install.name = literal_text(action->label);
+                install.name = action->label;
                 install.enabled = !busy;
                 install.reason = "editor.settings.platform.setupBusy"_k;
-                install.tooltip = literal_text(action->tooltip);
+                install.tooltip = action->tooltip;
                 ui.row("do", buttons);
                 if (form.button("install", "setup:install:" + c.id, install)) d.setupAsked = *action;
                 ui.close();
@@ -258,11 +260,10 @@ void Editor::settings_setup_page(SettingsForm& form) {
     // The install that runs, or the report of the last one.
     if (busy) {
         const SetupInstallOptions o = setupJob_.options();
-        const std::string what = setup_what(o.component, o.platforms);
-        const std::string doing =
-            std::string(ui.strings().resolve(setupJob_.cancelling() ? "editor.settings.setup.cancelling"_k
-                                                                    : "editor.settings.setup.settingUp"_k)) +
-            " " + what + "...";
+        const std::string doing = ui.strings().resolve(
+            toolui::Text(setupJob_.cancelling() ? toolui::TextKey("editor.setup_job.say.cancellingWhat"_k)
+                                                : toolui::TextKey("editor.setup_job.say.settingUpWhat"_k),
+                         Json{{"what", setup_what(o.component, o.platforms)}}));
         line_of(ui, "doing", doing);
         form.mark("setup:report", "doing");
         const double fraction = setupJob_.fraction();
@@ -318,7 +319,6 @@ void Editor::settings_setup_page(SettingsForm& form) {
         form.note("idle", "editor.settings.setup.idle"_k);
     } else {
         const SetupOutcome& o = *setupLast_;
-        const std::string what = setup_what(o.options.component, o.options.platforms);
         Layout words;
         words.gap = Space::X4;
         words.shrink = 0.0f;
@@ -332,7 +332,7 @@ void Editor::settings_setup_page(SettingsForm& form) {
                 put("- " + s.title + ": " + s.outcome + (s.detail.empty() ? "" : " - " + s.detail));
         };
         if (o.ok) {
-            put(setup_summary(o), ColorRole::Ok);
+            put(ui.strings().resolve(setup_summary(o)), ColorRole::Ok);
             steps();
             for (const auto& [key, value] : o.report.paths) put(path_label(key) + ": " + value, ColorRole::TextDim);
             for (const std::string& w : o.report.warnings) put(w, ColorRole::Danger);
@@ -342,14 +342,22 @@ void Editor::settings_setup_page(SettingsForm& form) {
                     put(std::to_string(i + 1) + ". " + o.report.nextSteps[i]);
             }
         } else if (o.cancelled) {
-            put("Setup of " + what + " cancelled. Nothing was installed by it.", ColorRole::Danger);
+            put(ui.strings().resolve(
+                    toolui::Text("editor.setup_job.say.cancelledNothing"_k,
+                                 Json{{"what", setup_what(o.options.component, o.options.platforms)}})),
+                ColorRole::Danger);
         } else if (o.licenseRequired) {
-            put("The " + setup_license_name(o.options.component) +
-                    " license has to be accepted before anything is downloaded. Press Install again to read it.",
+            put(ui.strings().resolve(toolui::Text("editor.setup_job.say.licenseFirst"_k,
+                                                  Json{{"license", setup_license_name(o.options.component)}})),
                 ColorRole::Danger);
         } else {
-            put("Setup of " + what + " failed: " + o.error, ColorRole::Danger);
-            if (!o.hint.empty()) put("How to fix it: " + o.hint, ColorRole::TextDim);
+            put(ui.strings().resolve(toolui::Text(
+                    "editor.setup_job.say.setupFailed"_k,
+                    Json{{"what", setup_what(o.options.component, o.options.platforms)}, {"why", o.error}})),
+                ColorRole::Danger);
+            if (!o.hint.empty())
+                put(ui.strings().resolve(toolui::Text("editor.setup_job.say.howToFix"_k, Json{{"hint", o.hint}})),
+                    ColorRole::TextDim);
             steps();
         }
         ui.close();
@@ -373,7 +381,7 @@ void Editor::declare_setup_license(std::vector<std::pair<std::string, std::strin
     using State = SetupLicenseLoad::State;
     const State state = setupLicense_.state();
     const bool ready = state == State::Ready && !setupLicense_.licenses().empty();
-    const std::string licenseName = setup_license_name(setupPending_.component);
+    const toolui::Text licenseName = setup_license_name(setupPending_.component);
     const float scale = std::max(ui.scale(), 0.01f);
 
     DialogProps props;
@@ -394,14 +402,15 @@ void Editor::declare_setup_license(std::vector<std::pair<std::string, std::strin
     line_of(ui, "about",
             setupPending_.component == "android"
                 ? std::string(ui.strings().resolve("editor.settings.setup.androidLicense"_k))
-                : "Installing " + licenseName +
-                      " downloads the vendor's SDK, which comes with a license agreement between you and the vendor; "
-                      "what it asks of your game is at the top of the text. Read it, and accept it to continue. "
-                      "FactorIA never accepts it for you, and nothing is downloaded before you do.",
+                : std::string(ui.strings().resolve(
+                      toolui::Text("editor.setup_job.say.vendorLicense"_k, Json{{"license", licenseName}}))),
             ColorRole::TextDim);
     if (ready) {
         const SetupLicense& lic = setupLicense_.licenses().front();
-        line_of(ui, "licenseTitle", lic.title.empty() ? licenseName + " license" : lic.title);
+        line_of(ui, "licenseTitle",
+                lic.title.empty() ? std::string(ui.strings().resolve(
+                                        toolui::Text("editor.setup.say.license"_k, Json{{"licenseName", licenseName}})))
+                                  : lic.title);
         // The full text in a box of its own, read-only: the view lays out only the lines in sight.
         if (d.licenseShown != lic.text) {
             d.licenseShown = lic.text;
@@ -418,7 +427,7 @@ void Editor::declare_setup_license(std::vector<std::pair<std::string, std::strin
         nodes.emplace_back("setup:license-text", ui.child_id("text"));
         text_editor(ui, "text", d.license, view);
     } else if (state == State::Failed) {
-        line_of(ui, "error", setupLicense_.error(), ColorRole::Danger);
+        line_of(ui, "error", ui.strings().resolve(setupLicense_.error()), ColorRole::Danger);
         ButtonProps retry;
         retry.name = "editor.settings.setup.tryAgain"_k;
         if (button(ui, "retry", retry).clicked) {
@@ -456,7 +465,7 @@ void Editor::declare_setup_license(std::vector<std::pair<std::string, std::strin
 void Editor::run_setup_act() {
     const int answer = std::exchange(settings_dock().setupAnswer, 0);
     if (answer == 0 || !setupLicenseOpen_) return;
-    const std::string licenseName = setup_license_name(setupPending_.component);
+    const toolui::Text licenseName = setup_license_name(setupPending_.component);
     // Checked again: what was read must still be there, and the box ticked.
     const bool ready = setupLicense_.state() == SetupLicenseLoad::State::Ready && setupLicenseTick_;
     if (answer > 0 && !ready) return;

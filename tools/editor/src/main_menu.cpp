@@ -25,6 +25,17 @@ const toolui::Strings& Editor::menu_words() const {
     return english;
 }
 
+const std::string& Editor::said(toolui::TextKey key) {
+    const toolui::Strings& words = menu_words();
+    if (saidGeneration_ != words.generation()) {
+        said_.clear();
+        saidGeneration_ = words.generation();
+    }
+    auto [it, added] = said_.try_emplace(key.key());
+    if (added) it->second = words.resolve(key);
+    return it->second;
+}
+
 menu::MainMenu Editor::build_main_menu(bool native) {
     using menu::Item;
     const bool have = engine_ != nullptr;

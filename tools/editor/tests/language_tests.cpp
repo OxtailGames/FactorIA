@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <map>
 #include <regex>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -316,7 +318,12 @@ TEST_CASE("no fixed text: what is shown as it is holds no words") {
         {"sound_panel.cpp", "100 Hz"},
         {"sound_panel.cpp", "1 kHz"},
         {"sound_panel.cpp", "10 kHz"},
-        {"files_actions.cpp", "UVs"},  // the term of 3D work, the same in every language
+        {"files_actions.cpp", "UVs"},       // the term of 3D work, the same in every language
+        {"lightmap_panel.cpp", "message"},  // a key of a command's answer
+        // Product names, the same in every language.
+        {"setup_job.cpp", "Android SDK"},
+        {"setup_job.cpp", "CMake"},
+        {"setup_job.cpp", "Xcode"},
         // Identifiers of the platforms, written into factoria.json and shown as they are.
         {"platform_settings.cpp", "APK"},
         {"platform_settings.cpp", "Pico"},
@@ -353,4 +360,395 @@ TEST_CASE("no fixed text: what is shown as it is holds no words") {
     }
     for (const auto& entry : allowed)
         CHECK_MESSAGE(used.contains(entry), entry.first << ": \"" << entry.second << "\" is no longer there");
+}
+
+// --- No English piece composed into a message ---------------------------------------------------------------------
+//
+// How it decides. The sources are cut into statements. A literal of two or more words of letters (what is between
+// {braces}, escapes and %d-like marks do not count) is a piece of a message when
+//   - it is added to something (`+`, `+=`),
+//   - it is inside std::format, append or snprintf,
+//   - it is inside a call that shows text (notify, set_status, note, panel_note, note_error, say, literal_text,
+//     Text::literal, Text::kept),
+//   - it is assigned to what a widget shows (label, tooltip, title, note, hint, error...), or
+//   - it is returned.
+// A statement that names an English reader (a command's error, the log, english(), a check of the autotest) is left
+// alone. A "..."_k is a key, never a piece.
+
+namespace {
+
+struct Token {
+    std::string_view text;
+    std::size_t at = 0;
+    bool literal() const {
+        return !text.empty() && (text[0] == '"' || text.starts_with("R\"") || text.starts_with("u8\""));
+    }
+};
+
+// The tokens of a source without comments: literals whole (with their _k), words, += and single characters.
+std::vector<Token> tokens_of(const std::string& text) {
+    std::vector<Token> out;
+    const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; };
+    bool lineStart = true;
+    for (std::size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (std::isspace(static_cast<unsigned char>(c)) != 0) {
+            lineStart = lineStart || c == '\n';
+            ++i;
+            continue;
+        }
+        if (c == '#' && lineStart) {  // a preprocessor line, with its continuations
+            for (; i < text.size() && !(text[i] == '\n' && text[i - 1] != '\\'); ++i) {
+            }
+            continue;
+        }
+        lineStart = false;
+        std::size_t end = i + 1;
+        const bool raw = text.compare(i, 2, "R\"") == 0, utf8 = text.compare(i, 3, "u8\"") == 0;
+        if (c == '"' || c == '\'' || raw || utf8) {
+            end = literal_end(text, raw ? i + 1 : utf8 ? i + 2 : i) + 1;
+            while (end < text.size() && word(text[end])) ++end;
+        } else if (word(c)) {
+            while (end < text.size() && word(text[end])) ++end;
+        } else if (text.compare(i, 2, "+=") == 0 || text.compare(i, 2, "++") == 0 || text.compare(i, 2, "==") == 0 ||
+                   text.compare(i, 2, "!=") == 0 || text.compare(i, 2, "<=") == 0 || text.compare(i, 2, ">=") == 0) {
+            end = i + 2;
+        }
+        out.push_back({std::string_view(text).substr(i, end - i), i});
+        i = end;
+    }
+    return out;
+}
+
+int words_of(std::string_view literal) {
+    const std::size_t open = literal.find('"'), close = literal.rfind('"');
+    std::string said(literal.substr(open + 1, close - open - 1));
+    said = std::regex_replace(said, std::regex(R"(\{[^{}]*\}|\\[ntr]|%[-0-9.]*[a-z]+)"), " ");
+    std::istringstream in(said);
+    int count = 0;
+    for (std::string part; in >> part;) {
+        while (!part.empty() && std::string_view(".,:;!?()'\"").find(part.front()) != std::string_view::npos)
+            part.erase(0, 1);
+        while (!part.empty() && std::string_view(".,:;!?()'\"").find(part.back()) != std::string_view::npos)
+            part.pop_back();
+        if (!part.empty() && std::all_of(part.begin(), part.end(),
+                                         [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; }))
+            ++count;
+    }
+    return count;
+}
+
+// Whether the literal at `i` of a statement is a piece of a message a person reads.
+bool composed(const std::vector<Token>& st, std::size_t i) {
+    const std::string_view prev = i > 0 ? st[i - 1].text : std::string_view();
+    const std::string_view next = i + 1 < st.size() ? st[i + 1].text : std::string_view();
+    if (prev == "+" || prev == "+=" || next == "+") return true;
+    static const std::set<std::string_view> calls{"format", "append",     "snprintf",   "notify",       "set_status",
+                                                  "note",   "panel_note", "note_error", "literal_text", "literal",
+                                                  "kept",   "text",       "say"};
+    int closed = 0;
+    for (std::size_t j = i; j-- > 0;) {
+        const std::string_view t = st[j].text;
+        if (t == ")" || t == "]" || t == "}") ++closed;
+        if (t == "(" || t == "[" || t == "{") {
+            if (closed > 0)
+                --closed;
+            else if (t == "(" && j > 0 && calls.contains(st[j - 1].text))
+                return true;
+        }
+    }
+    static const std::set<std::string_view> fields{"label",   "tooltip",   "title",  "note",   "hint",    "error",
+                                                   "status",  "why",       "reason", "tip",    "caption", "message",
+                                                   "summary", "name",      "notice", "error_", "status_", "note_",
+                                                   "warning", "openError", "notice_"};
+    for (std::size_t j = i; j-- > 1;)
+        if (st[j].text == "=" || st[j].text == "+=") {
+            if (fields.contains(st[j - 1].text)) return true;
+            break;
+        }
+    return std::any_of(st.begin(), st.end(), [](const Token& t) { return t.text == "return"; });
+}
+
+// The lines of `text` (a source without comments) that hold a piece of a composed message.
+std::vector<std::pair<int, std::string>> composed_pieces(const std::string& text) {
+    static const std::set<std::string_view> english{
+        "make_error", "Error",         "CommandError", "CommandResult", "log_info",      "log_warn", "log_error",
+        "log_debug",  "FA_DEBUG",      "FA_INFO",      "FA_WARN",       "FA_ERROR",      "at_check", "english",
+        "english_of", "fprintf",       "printf",       "cerr",          "cout",          "fatal",    "refuse",
+        "FA_ASSERT",  "static_assert", "assert",       "logic_error",   "runtime_error", "err"};
+    std::vector<std::pair<int, std::string>> out;
+    std::vector<Token> st;
+    const auto flush = [&] {
+        if (std::none_of(st.begin(), st.end(), [](const Token& t) { return english.contains(t.text); }))
+            for (std::size_t i = 0; i < st.size(); ++i)
+                if (st[i].literal() && !st[i].text.ends_with("_k") && words_of(st[i].text) >= 2 && composed(st, i))
+                    out.emplace_back(
+                        1 + static_cast<int>(std::count(text.begin(), text.begin() + std::ptrdiff_t(st[i].at), '\n')),
+                        std::string(st[i].text.substr(0, 60)));
+        st.clear();
+    };
+    const std::vector<Token> all = tokens_of(text);
+    std::vector<bool> blocks;  // of the open braces: a block's ends a statement, an initializer's does not
+    int parens = 0;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const std::string_view t = all[i].text;
+        if (t == "(") ++parens;
+        if (t == ")") --parens;
+        if (t == "{") {
+            static const std::set<std::string_view> before{")", "else",  "do",      "try",      "{",        "}",
+                                                           ";", "const", "mutable", "override", "noexcept", ":"};
+            static const std::set<std::string_view> heads{"namespace", "struct", "class",  "enum",
+                                                          "if",        "for",    "switch", "while"};
+            const bool block = (i > 0 && before.contains(all[i - 1].text)) ||
+                               (!st.empty() && parens == 0 && heads.contains(st.front().text));
+            blocks.push_back(block);
+            if (block) {
+                flush();
+                continue;
+            }
+        } else if (t == "}") {
+            const bool block = blocks.empty() || blocks.back();
+            if (!blocks.empty()) blocks.pop_back();
+            if (block) {
+                flush();
+                continue;
+            }
+        } else if (t == ";" && (blocks.empty() || blocks.back())) {
+            flush();
+            continue;
+        }
+        st.push_back(all[i]);
+    }
+    flush();
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("no composed text: the scan finds a planted piece of each kind") {
+    const auto found = [](const std::string& source) { return composed_pieces(source).size(); };
+    CHECK(found(R"(void f() { notify("Could not save " + path); })") == 1);
+    CHECK(found(R"(void f() { notify(toolui::literal_text("Could not save"), 2); })") == 1);
+    CHECK(found(R"(void f() { x = toolui::Text::kept("Saved the scene"); })") == 1);
+    CHECK(found(R"(void f() { s = std::format("Saved {} of {}", a, b); })") == 1);
+    CHECK(found(R"(void f() { s += " files were moved"; })") == 1);
+    CHECK(found(R"(void f() { std::snprintf(buf, n, "%d rows were set", rows); })") == 1);
+    CHECK(found(R"(void f() { item.tooltip = "Remove the entity"; })") == 1);
+    CHECK(found(R"(void f() { if (x) { job.error = x ? "The file is gone" : ""; } })") == 1);
+    CHECK(found(R"(const char* f() { return "Nothing to save"; })") == 1);
+    CHECK(found(R"(Item i = {make("x"), [] { panel_note(ui, "n", "No sheet yet"); }};)") == 1);
+    // Keys, names, what an assistant or the log reads.
+    CHECK(found(R"(void f() { notify("editor.a.say.couldNotSave"_k, 2); })") == 0);
+    CHECK(found(R"(void f() { item.atName = "tree:ctx:" + name; })") == 0);
+    CHECK(found(R"(CommandResult f() { return CommandResult::fail("No project is open."); })") == 0);
+    CHECK(found(R"(void f() { FA_WARN("editor", "could not save " + path); })") == 0);
+    CHECK(found(R"(void f() { at_check(ok, "the panel says " + why); })") == 0);
+}
+
+TEST_CASE("no composed text: no file gains an English piece") {
+    // Pieces still in the sources, by file: a ratchet. A file not listed holds none. Converting one lowers its number
+    // here; a new piece anywhere fails. Among them are words that stay English (what editor.ui.* answers an assistant,
+    // what is written into files, names of entities), which the scan cannot tell from the rest.
+    const std::map<std::string, std::size_t> left{
+        {"agent_ui.cpp", 32},
+        {"agent_ui_person.cpp", 1},
+        {"ai_asset_approval.cpp", 6},
+        {"ai_changes_editor.cpp", 6},
+        {"ai_chat.cpp", 14},
+        {"ai_editor.cpp", 3},
+        {"ai_panel.cpp", 10},
+        {"ai_project_edit.cpp", 3},
+        {"ai_project_ui.cpp", 5},
+        {"ai_revert.cpp", 5},
+        {"ai_review.cpp", 6},
+        {"ai_runs.cpp", 13},
+        {"ai_settings.cpp", 6},
+        {"anim3d_editor.cpp", 5},
+        {"anim3d_model.cpp", 13},
+        {"anim_clips_panel.cpp", 3},
+        {"anim_edit.cpp", 6},
+        {"anim_generate.cpp", 5},
+        {"anim_graph_model.cpp", 11},
+        {"anim_graph_panel.cpp", 9},
+        {"anim_model.cpp", 3},
+        {"art_check_model.cpp", 5},
+        {"auto_play_job.cpp", 12},
+        {"bone_autorig.cpp", 5},
+        {"bone_tools.cpp", 10},
+        {"canvas.cpp", 3},
+        {"cells_panel.cpp", 3},
+        {"child_command_job.cpp", 10},
+        {"curves.cpp", 4},
+        {"data.cpp", 69},
+        {"device_call.cpp", 1},
+        {"devices_model.cpp", 10},
+        {"dialogue_editor.cpp", 1},
+        {"dialogue_panel.cpp", 1},
+        {"dialogue_preview.cpp", 7},
+        {"dock.cpp", 9},
+        {"dock_layout.cpp", 2},
+        {"dressup_edit.cpp", 12},
+        {"dressup_model.cpp", 15},
+        {"dressup_section.cpp", 1},
+        {"editor_app.cpp", 17},
+        {"editor_camera_model.cpp", 11},
+        {"editor_camera_ui.cpp", 1},
+        {"entity_clipboard.cpp", 2},
+        {"export_job.cpp", 9},
+        {"export_model.cpp", 1},
+        {"export_panel.cpp", 1},
+        {"feedback_panel.cpp", 8},
+        {"feedback_share_model.cpp", 28},
+        {"feedback_share_ui.cpp", 18},
+        {"file_kinds.cpp", 9},
+        {"files_move.cpp", 1},
+        {"files_panel.cpp", 1},
+        {"folder_picker.cpp", 26},
+        {"foliage_tool.cpp", 1},
+        {"graph_model.cpp", 3},
+        {"graph_preview.cpp", 25},
+        {"help_docs.cpp", 8},
+        {"hierarchy_panel.cpp", 1},
+        {"image_feed.cpp", 1},
+        {"image_light.cpp", 3},
+        {"image_model.cpp", 37},
+        {"image_model.h", 3},
+        {"image_model_tools.cpp", 9},
+        {"image_panel.cpp", 1},
+        {"image_panel_side.cpp", 1},
+        {"image_provider.cpp", 11},
+        {"input_keys.cpp", 3},
+        {"input_probe.cpp", 2},
+        {"inspector_complex.cpp", 4},
+        {"inspector_model.cpp", 4},
+        {"inspector_panel.cpp", 10},
+        {"interface_settings.cpp", 3},
+        {"layout.cpp", 2},
+        {"layout_store.cpp", 12},
+        {"level_editor.cpp", 1},
+        {"level_gen_model.cpp", 16},
+        {"level_gen_panel.cpp", 1},
+        {"level_guides.cpp", 10},
+        {"level_guides_tool.cpp", 3},
+        {"level_model.cpp", 51},
+        {"level_panel.cpp", 1},
+        {"lightmap_panel.cpp", 7},
+        {"lists.cpp", 6},
+        {"lists_table.cpp", 1},
+        {"lists_tree.cpp", 2},
+        {"log_panel.cpp", 1},
+        {"material_graph_canvas.cpp", 1},
+        {"material_graph_editor.cpp", 5},
+        {"material_graph_thumbs.cpp", 1},
+        {"menus.cpp", 2},
+        {"model_paint_tool.cpp", 8},
+        {"modeler_before_after.cpp", 2},
+        {"modeler_editor.cpp", 17},
+        {"modeler_jobs.cpp", 1},
+        {"modeler_model.cpp", 18},
+        {"modeler_panel_more.cpp", 1},
+        {"modeler_panel_side.cpp", 2},
+        {"modeler_panel_view.cpp", 1},
+        {"motion_debug_model.cpp", 1},
+        {"music_editor.cpp", 1},
+        {"music_mixer_panel.cpp", 14},
+        {"music_model.cpp", 21},
+        {"music_model.h", 2},
+        {"music_preview.cpp", 2},
+        {"music_roll_panel.cpp", 5},
+        {"network_model.cpp", 2},
+        {"node_graph.cpp", 9},
+        {"outline_draw.cpp", 12},
+        {"particle_editor.cpp", 1},
+        {"particle_model.cpp", 13},
+        {"particle_panel.cpp", 6},
+        {"phone_model.cpp", 6},
+        {"platform_settings.cpp", 2},
+        {"play_session.cpp", 2},
+        {"play_sessions_model.cpp", 15},
+        {"postfx_custom.cpp", 2},
+        {"postfx_panel.cpp", 1},
+        {"project_extensions.cpp", 12},
+        {"project_file_editors.cpp", 11},
+        {"project_list.cpp", 1},
+        {"project_scene.cpp", 14},
+        {"project_wall.cpp", 3},
+        {"project_windows.cpp", 6},
+        {"registry.cpp", 44},
+        {"reports_editor.cpp", 1},
+        {"review_loader.cpp", 5},
+        {"review_model.cpp", 9},
+        {"review_panel.cpp", 7},
+        {"review_view.cpp", 3},
+        {"scene_paint_tool.cpp", 4},
+        {"scene_settings_model.cpp", 6},
+        {"scene_settings_panel.cpp", 4},
+        {"scene_shapes.cpp", 10},
+        {"settings_ai_drafts.cpp", 3},
+        {"settings_ai_editor.cpp", 2},
+        {"settings_ai_pages.cpp", 1},
+        {"settings_assets_editor.cpp", 5},
+        {"settings_extensions_editor.cpp", 7},
+        {"settings_graphics_page.cpp", 14},
+        {"settings_platform_editor.cpp", 2},
+        {"settings_platform_page.cpp", 7},
+        {"settings_savers_editor.cpp", 6},
+        {"settings_share_editor.cpp", 1},
+        {"settings_tools_page.cpp", 3},
+        {"setup_job.cpp", 7},
+        {"setup_panel.cpp", 6},
+        {"shell_editor.cpp", 2},
+        {"sound_editor.cpp", 1},
+        {"sound_model.cpp", 23},
+        {"sound_model.h", 1},
+        {"sound_panel.cpp", 1},
+        {"spline_tool_model.cpp", 5},
+        {"table_editor.cpp", 6},
+        {"table_model.cpp", 3},
+        {"table_panel.cpp", 2},
+        {"terrain_tool.cpp", 2},
+        {"text_search.cpp", 12},
+        {"theme.cpp", 4},
+        {"tilemap_palette_view.cpp", 6},
+        {"tilemap_section.cpp", 2},
+        {"tilemap_tool.cpp", 17},
+        {"time_of_day_preview.cpp", 1},
+        {"timebar_model.cpp", 8},
+        {"timeline.cpp", 3},
+        {"timeline_editor.cpp", 3},
+        {"timeline_model.cpp", 1},
+        {"timeline_panel.cpp", 3},
+        {"timeline_preview.cpp", 3},
+        {"tool_form_model.cpp", 2},
+        {"tool_forms.cpp", 5},
+        {"tool_sections.cpp", 7},
+        {"tree.cpp", 17},
+        {"tree.h", 1},
+        {"trust_prompt_state.cpp", 2},
+        {"unsaved.cpp", 15},
+        {"update.cpp", 38},
+        {"vector_editor.cpp", 1},
+        {"vehicle_section.cpp", 1},
+        {"viewport_canvas.cpp", 1},
+        {"viewport_view.cpp", 8},
+        {"voxel_editor.cpp", 3},
+        {"voxel_tool.cpp", 3},
+        {"world_map_job.cpp", 2},
+        {"world_map_panel.cpp", 11},
+        {"world_map_section.cpp", 7},
+    };
+    std::map<std::string, std::size_t> found;
+    for (const auto& [file, text] : sources()) {
+        if (file.starts_with("autotest")) continue;
+        const std::vector<std::pair<int, std::string>> pieces = composed_pieces(text);
+        if (pieces.empty()) continue;
+        found[file] += pieces.size();
+        const auto listed = left.find(file);
+        if (listed != left.end() && pieces.size() <= listed->second) continue;
+        std::string lines;
+        for (const auto& [line, said] : pieces) lines += "\n  line " + std::to_string(line) + ": " + said;
+        CHECK_MESSAGE(false, "{\"" << file << "\", " << pieces.size() << "}, needs a key:" << lines);
+    }
+    for (const auto& [file, count] : left)
+        CHECK_MESSAGE(found[file] == count, file << ": " << found[file] << " left, lower its number from " << count);
 }
