@@ -238,7 +238,7 @@ void Editor::at_section_P5(AtScript& at) {
     wait_until(answered, 4);
     step(3, [this, w, has_line] {
         if (!w->exe) return;
-        at_check(has_line("2 colours"), "Preview of the trace says how many colours it found");
+        at_check(has_line("Colours: 2."), "Preview of the trace says how many colours it found");
         at_check(!stdfs::exists(stdfs::path(projectDir_) / "assets/at_p5_flat.svg"), "...and writes no file");
     });
     click_widget("proj:act:run");
