@@ -194,6 +194,7 @@ hidden behind others (1,192 drawn in that forest, under dense tree crowns), whic
 | runtime meshes (`mesh:`, voxel, procedural, geometry caches), billboards, canvases | new each frame, or made on the CPU |
 | a skinned mesh with no `Animator` | drawn at rest, with no palette of its own |
 | skinned or morphed with the wind channel | the row has no place for both |
+| skinned or morphed while rays walk the scene: hardware ray tracing, `globalIllumination` `gather` in software, or `softwareRays` not off with `globalIllumination` `none` | rays need the posed triangles, which only the CPU path's draws give |
 | skinned or morphed with a custom material that has its own skinned shadow program, or on a GPU that cannot sample float images, or with morph deltas no image holds | the records' programs or images cannot give it |
 | custom materials with `vertex()` or `alphaMode: "clip"`, full programs, buffers, per-instance values, the second UV set or the second colour | the box does not bound the vertices, or the row carries other values |
 | `materials` (per slot), `instances`, impostors, `inGroundTexture`, `groundBlend` | more than one row or program each |
