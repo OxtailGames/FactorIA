@@ -137,9 +137,8 @@ Result<MeshData> mesh_data_of(const World& w, const MeshRenderer& mr) {
         // By name; a material without one goes by the order, which both readers take from the first use.
         const std::vector<MeshSubmesh>& from = flat.value().submeshes;
         const std::string name = gltf_name(part.name.c_str());
-        const auto named = std::find_if(from.begin(), from.end(), [&](const MeshSubmesh& f) {
-            return f.material.name == name;
-        });
+        const auto named =
+            std::find_if(from.begin(), from.end(), [&](const MeshSubmesh& f) { return f.material.name == name; });
         MeshSubmesh sm = named != from.end() ? *named : from[std::min(k, from.size() - 1)];
         sm.start = part.firstIndex;
         sm.count = part.indexCount;
@@ -306,9 +305,8 @@ void merge_walk(World& world, std::vector<Entity> stack, const Mat4& toLocal, Me
         const Color tinted = tinted_color(*mr, world.settings().colorSpace == ColorSpace::Linear);
         const auto displaced = displacement::settings_of(*mr);
         const std::string key = (displaced ? displacement::name_of(*displaced) + "\n" : std::string()) + mr->mesh +
-                                "\n" + mr->texture + "\n" + std::to_string(tinted.r) + "," +
-                                std::to_string(tinted.g) + "," + std::to_string(tinted.b) + "," +
-                                std::to_string(tinted.a);
+                                "\n" + mr->texture + "\n" + std::to_string(tinted.r) + "," + std::to_string(tinted.g) +
+                                "," + std::to_string(tinted.b) + "," + std::to_string(tinted.a);
         auto cached = run.cache.find(key);
         if (cached == run.cache.end()) {
             auto data = mesh_data_of(world, *mr);

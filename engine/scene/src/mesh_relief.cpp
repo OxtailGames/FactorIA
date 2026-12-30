@@ -37,7 +37,7 @@ struct Relief {
 };
 
 struct Kept {
-    std::unordered_map<std::string, Relief> reliefs;              // by name_of
+    std::unordered_map<std::string, Relief> reliefs;                    // by name_of
     std::unordered_map<std::string, std::pair<Stamp, bool>> materials;  // whether its shader moves the vertices
     std::uint64_t clock = 0;
 };
@@ -47,12 +47,16 @@ Kept& kept() {
     return k;
 }
 
-Result<clusters::Source> cut_of_file(const std::string& file, float maxError) { return decode_cut_file(file, maxError); }
+Result<clusters::Source> cut_of_file(const std::string& file, float maxError) {
+    return decode_cut_file(file, maxError);
+}
 
 bool file_has(const std::string& file, const clusters::Key& key) {
     const std::int64_t size = fs::file_size(file);
     if (size < 0) return false;
-    const clusters::Reader read = [&](std::uint64_t offset, std::uint64_t n) { return fs::read_range(file, offset, n); };
+    const clusters::Reader read = [&](std::uint64_t offset, std::uint64_t n) {
+        return fs::read_range(file, offset, n);
+    };
     const auto info = clusters::read_cluster_info(read, std::uint64_t(size), file);
     return info && info->key == key;
 }

@@ -207,8 +207,8 @@ SoftRays::Field& SoftRays::field_of(World& world, const MeshAsset& mesh, std::ui
     std::string error;
     // A displaced mesh has no file to read: its job made the triangles (and nothing is kept on disk for them, since a
     // value that is changed makes another pair).
-    auto geometry = source.rayGeometry ? source.rayGeometry
-                                       : mesh_geometry_for(world.meshes(), key, &error, world.import_limits());
+    auto geometry =
+        source.rayGeometry ? source.rayGeometry : mesh_geometry_for(world.meshes(), key, &error, world.import_limits());
     if (!geometry) {
         f.failed = true;
         f.field.reset();
