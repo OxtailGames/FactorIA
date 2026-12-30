@@ -16,6 +16,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/physics/physics.h"
+#include "fa/physics/snapshot.h"
 #include "fa/scene/mesh_cluster_model.h"
 
 using namespace fa;
@@ -269,6 +270,8 @@ TEST_CASE("physics displacement: the shapes of a scale that changed are freed") 
         physics.step(world, 1.0f / 60.0f);
     }
     const std::size_t after = physics.cached_shapes3d();
+    PhysicsImage held;  // a rollback's snapshot does not keep them
+    PhysicsSnapshotAccess::capture(physics, held);
     for (int i = 0; i < 700; ++i) physics.step(world, 1.0f / 60.0f);
     CHECK(physics.cached_shapes3d() == 1);  // the one the body has
     CHECK(after >= 1);

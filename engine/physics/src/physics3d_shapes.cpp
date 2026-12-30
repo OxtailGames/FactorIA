@@ -5,6 +5,7 @@
 #include <optional>
 #include <cmath>
 #include <string_view>
+#include <unordered_set>
 
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
@@ -489,6 +490,16 @@ void Physics3D::forget_reliefs(const std::string& path) {
 }
 
 void Physics3D::prune_procedural_shapes(const World& world) {
+    // By the bodies, not by use_count(): a snapshot holds the shapes too. Gathered only if there is a relief to ask about.
+    std::optional<std::unordered_set<const ShapeData*>> worn;
+    const auto is_worn = [&](const ShapeData* shape) {
+        if (!worn) {
+            worn.emplace();
+            for (const Body& b : bodies_)
+                if (b.data) worn->insert(b.data.get());
+        }
+        return worn->contains(shape);
+    };
     for (auto it = shapes_.begin(); it != shapes_.end();) {
         const std::string& key = it->first;  // "M:mesh:3@7"
         const std::size_t at = key.find('@');
@@ -500,7 +511,7 @@ void Physics3D::prune_procedural_shapes(const World& world) {
         // A relief nobody has collided with for ten seconds (a displacementScale that changed) goes too.
         constexpr std::uint32_t kIdleSyncs = 600;
         if (key.compare(2, 10, "displaced:") == 0 && !flatReliefs_.contains(key)) {
-            if (it->second.use_count() > 1) {
+            if (is_worn(it->second.get())) {
                 idleReliefs_.erase(key);
             } else if (++idleReliefs_[key] >= kIdleSyncs) {
                 keep = false;
