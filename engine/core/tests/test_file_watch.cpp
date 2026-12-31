@@ -37,10 +37,12 @@ struct Tree {
     }
 };
 
-// Takes batches until every path of `want` was seen with its expected presence (10 s: far above what a system takes).
+// Takes batches until every path of `want` was seen with its expected presence. The limit is only reached by a failure: the
+// poll waits 200 times what its last look took (watch::poll_interval), two minutes at most, so one look that a loaded
+// machine stops for 60 ms puts the next one 12 s away.
 std::map<std::string, bool> seen_until(FileWatcher& w, const std::map<std::string, bool>& want) {
     std::map<std::string, bool> seen;  // path -> exists
-    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(130);
     for (;;) {
         for (const FileChange& c : w.take()) seen[c.path] = c.time >= 0;
         bool all = true;
