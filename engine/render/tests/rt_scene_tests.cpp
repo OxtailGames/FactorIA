@@ -100,6 +100,7 @@ public:
     int pollsNeeded = 2;
     int busyRequests = 0;  // the next requests answer with an invalid ticket
     bool failRequests = false;
+    int loseReads = 0;  // the first requests are never answered, not even to a wait (a copy the GPU failed)
     int requests = 0, polls = 0, releases = 0;
     bool async_read_supported() const override { return true; }
     Result<gpu::ReadTicket> request_buffer_read(gpu::Buffer buffer, std::size_t offset, std::size_t bytes) override {
@@ -118,6 +119,7 @@ public:
     }
     bool poll_buffer_read(gpu::ReadTicket ticket, std::vector<std::uint8_t>& out, bool wait) override {
         ++polls;
+        if (ticket.slot < loseReads) return false;
         Pending& p = pending_.at(std::size_t(ticket.slot));
         if (++p.polls < pollsNeeded && !wait) return false;
         return read_buffer(p.buffer, p.offset, p.bytes, out).ok();
@@ -1031,6 +1033,40 @@ TEST_CASE("rt scene: the compacted sizes read in the background (the path the re
         CHECK(rig.scene.instance_count() == 1);  // still traced
         CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyAccelStructure) == 0);
         CHECK(log.count("could not be read back") == 1);
+        CHECK(rig.dev->errors().empty());
+    }
+    SUBCASE("a read that never answers is asked for once more, then compaction goes on") {
+        Rig rig(true, true);
+        rig.async->loseReads = 1;
+        REQUIRE(rig.scene.configure(rig.dev, true, 100));
+        render::MeshAsset* a = rig.mesh("a");
+        const std::vector<render::MeshItem> items{rig.item(a, {0, 0, 0}, 1)};
+        for (int f = 0; f < 300; ++f) rig.frame(items);
+        const std::uint32_t id = rig.scene.blas_ids_of(a)[0];
+        CHECK(rig.scene.blas_state(id) == "reading");
+        CHECK(rig.async->requests == 1);
+        for (int f = 0; f < 320; ++f) rig.frame(items);
+        CHECK(rig.async->requests == 2);
+        CHECK(rig.async->releases == 1);
+        CHECK(rig.scene.blas_state(id) == "compacted");
+        CHECK(log.count("could not be read back") == 0);
+        CHECK(rig.dev->errors().empty());
+    }
+    SUBCASE("two reads lost in a row: the BLAS stays as built, one warning, and a later mesh is compacted") {
+        Rig rig(true, true);
+        rig.async->loseReads = 2;
+        REQUIRE(rig.scene.configure(rig.dev, true, 100));
+        render::MeshAsset* a = rig.mesh("a");
+        std::vector<render::MeshItem> items{rig.item(a, {0, 0, 0}, 1)};
+        for (int f = 0; f < 1210; ++f) rig.frame(items);
+        CHECK(rig.async->requests == 2);
+        CHECK(rig.async->releases == 2);
+        CHECK(rig.scene.blas_state(rig.scene.blas_ids_of(a)[0]) == "built");
+        CHECK(log.count("could not be read back") == 1);
+        render::MeshAsset* b = rig.mesh("b");
+        items.push_back(rig.item(b, {2, 0, 0}, 2));
+        for (int f = 0; f < 8; ++f) rig.frame(items);
+        CHECK(rig.scene.blas_state(rig.scene.blas_ids_of(b)[0]) == "compacted");
         CHECK(rig.dev->errors().empty());
     }
     SUBCASE("a BLAS freed while its size is being read: the answer is dropped, the others go on") {

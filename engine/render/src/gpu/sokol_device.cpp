@@ -1704,6 +1704,7 @@ NativeDevice SokolDevice::native() const {
 #if defined(SOKOL_METAL)
 // engine/platform/src/sokol_impl_apple.m: sokol's command buffer for the passes recorded from now on (it makes one when there is none yet).
 extern "C" const void* fa_sg_mtl_command_buffer(void);
+extern "C" const void* fa_sg_mtl_open_command_buffer(void);
 #endif
 
 // The Metal command-buffer access of a SokolDevice on Metal (gpu/device.h, MetalNative).
@@ -1714,6 +1715,14 @@ public:
         device_.check_thread("MetalNative::current_command_buffer");
 #if defined(SOKOL_METAL)
         return fa_sg_mtl_command_buffer();
+#else
+        return nullptr;
+#endif
+    }
+    const void* open_command_buffer() override {
+        device_.check_thread("MetalNative::open_command_buffer");
+#if defined(SOKOL_METAL)
+        return fa_sg_mtl_open_command_buffer();
 #else
         return nullptr;
 #endif

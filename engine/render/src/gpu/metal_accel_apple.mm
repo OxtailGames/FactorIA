@@ -275,18 +275,26 @@ struct MetalAccel::Impl {
     // Lets go of an acceleration structure (and the BLASes a TLAS named) only once the GPU has finished the work recorded so
     // far. sokol acquires its command buffer WITHOUT retained references (commandBufferWithUnretainedReferences), so neither
     // the acceleration structure encoder nor useResource: keeps anything alive: a structure released here while frame N still
-    // traces it would be freed under the GPU. The current command buffer completes after every earlier one on the queue, so
-    // its completion handler (which owns the references until it has run) is a safe place. command_buffer() asks for one,
-    // and outside a frame that can block on sokol's semaphore of frames in flight (see there); it
-    // is nil only when the device lost its queue, and then nothing can complete and the references go at once.
+    // traces it would be freed under the GPU. A command buffer completes after every earlier one on the queue, so its
+    // completion handler (which owns the references until it has run) is a safe place. Inside a frame that is sokol's open
+    // buffer. With none open (between frames) it is an empty one of our own, committed at once: asking sokol for a buffer
+    // there would leave it enqueued and uncommitted, and a readback committed behind it would wait for ever. One of our own
+    // inside a frame would be wrong too: it could not complete before the frame's, and a queue holds 64 unfinished buffers.
+    // `queue` is nil while this device has encoded no structure, so nothing on the GPU can use one: they go at once.
     void retire(id<MTLAccelerationStructure> as, NSArray<id<MTLAccelerationStructure>>* array) {
         if (!as && !array) return;
-        id<MTLCommandBuffer> cb = command_buffer();
+        if (!queue) return;
+        MetalNative* native = device.native_metal();
+        id<MTLCommandBuffer> open = native ? (__bridge id<MTLCommandBuffer>)native->open_command_buffer() : nil;
+        id<MTLCommandBuffer> cb = open ? open : [queue commandBuffer];
         if (!cb) return;
         [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
             (void)as;
             (void)array;
         }];
+        if (open) return;
+        cb.label = @"factoria: acceleration structures retired";
+        [cb commit];
     }
 
     const char* flag_name(bool update) const { return update ? "updateScratch" : "buildScratch"; }

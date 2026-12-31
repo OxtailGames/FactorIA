@@ -393,10 +393,36 @@ void RtScene::poll_compaction(bool headless, const std::function<void()>& commit
     };
     std::vector<std::uint8_t> bytes;
     if (readTicket_.valid()) {
-        if (!device_->poll_buffer_read(readTicket_, bytes, headless))
-            return;  // not there yet: the next frame asks again
-        readTicket_ = {};
-        apply(bytes);
+        if (device_->poll_buffer_read(readTicket_, bytes, headless)) {
+            readTicket_ = {};
+            readPolls_ = 0;
+            readLost_ = false;
+            apply(bytes);
+        } else {
+            // A copy that failed on the GPU answers false like one that is still on its way. A wait that brings nothing, or
+            // this many frames without an answer, is a lost read: the sizes are still in the buffer, so they are asked for
+            // once more, and a second loss in a row leaves these structures at their built size.
+            if (!headless && ++readPolls_ < kReadPollsLost) return;  // not there yet: the next frame asks again
+            device_->release_buffer_read(readTicket_);
+            readTicket_ = {};
+            readPolls_ = 0;
+            if (readLost_) {
+                readLost_ = false;
+                give_up("The GPU never finished the copy of the sizes, twice in a row.");
+            } else {
+                readLost_ = true;
+                for (const Reading& r : reading_) {
+                    auto it = blas_.find(r.id);
+                    if (it == blas_.end() || it->second.state != State::Reading) {
+                        freeSlots_.push_back(r.slot);
+                        continue;
+                    }
+                    it->second.state = State::Queried;
+                    queried_.push_back(r.id);
+                }
+                reading_.clear();
+            }
+        }
     }
     if (queried_.empty()) return;
     if (commit) commit();  // the queries are recorded in a frame that must reach the GPU before they are read

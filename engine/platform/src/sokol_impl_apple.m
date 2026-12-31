@@ -462,6 +462,8 @@ const void* fa_sg_mtl_command_buffer(void) {
     _sg_mtl_acquire_cmd_buffer();
     return (__bridge const void*)_sg.mtl.cmd_buffer;
 }
+// The same buffer only when there is one already (null otherwise): asking makes none, so nothing is left enqueued without a commit.
+const void* fa_sg_mtl_open_command_buffer(void) { return (__bridge const void*)_sg.mtl.cmd_buffer; }
 #endif
 
 #if !TARGET_OS_VISION

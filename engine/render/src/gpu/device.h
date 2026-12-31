@@ -278,6 +278,10 @@ public:
     // none yet. Encoding events or waits on it is allowed (outside a pass); committing it is not: split_commit() does.
     // Null when the device lost its queue.
     virtual const void* current_command_buffer() = 0;
+    // The buffer current_command_buffer() would return when it exists already, null when the next pass would make one. A
+    // buffer made outside a frame is enqueued and not committed until the next commit(), and everything committed behind it
+    // on the queue (a readback) waits for it: code that only needs "after the work so far" asks here first.
+    virtual const void* open_command_buffer() = 0;
     // Submits everything recorded so far to the GPU as one command buffer and goes on with the frame: the next pass
     // goes into a new buffer, queued behind it. It is a commit() that does not end the frame (the commit listeners
     // run, as in sokol's frame split; the command list stays open). Outside a pass.

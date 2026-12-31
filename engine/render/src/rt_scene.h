@@ -489,6 +489,9 @@ private:
     std::vector<std::int32_t> freeSlots_;
     std::int32_t slotHigh_ = 0;  // slots 0 .. slotHigh_ - 1 have been handed out
     gpu::ReadTicket readTicket_{};
+    static constexpr int kReadPollsLost = 600;  // frames without an answer after which a background read counts as lost
+    int readPolls_ = 0;
+    bool readLost_ = false;  // the last read was lost: the next loss gives up
     struct Reading {
         std::uint32_t id = 0;
         std::int32_t slot = 0;
