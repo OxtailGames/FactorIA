@@ -1,0 +1,9 @@
+{
+  "editor": {
+    "dialogs": {
+      "say": {
+        "deletedProject": "Proyecto {dlgDelete} borrado"
+      }
+    }
+  }
+}

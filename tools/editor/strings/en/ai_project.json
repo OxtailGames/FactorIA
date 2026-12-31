@@ -1,0 +1,9 @@
+{
+  "editor": {
+    "ai_project": {
+      "say": {
+        "theAiSettingsChangedOn": "The AI settings changed on disk (an AI agent, an MCP client or another program). Settings shows the new values and keeps what you had changed: Save writes it. Where both changed the same value, it asks first (Save anyway)."
+      }
+    }
+  }
+}

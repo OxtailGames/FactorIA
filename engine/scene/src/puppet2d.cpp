@@ -474,7 +474,8 @@ void register_puppet2d_components(TypeRegistry& r) {
                "end key holds. The offsets are added to the bone's animated local position and rotation and the "
                "scales multiplied; several entries on one bone combine the same way. An entry that names an unknown "
                "parameter or a missing bone, or a bone of an IK2D or SpringBones2D chain or of another Puppet2D, is "
-               "left out and logs one warning that says why.");
+               "left out and logs one warning that says why.")
+        .elements("object");
 }
 
 }  // namespace fa

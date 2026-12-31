@@ -7,6 +7,12 @@
 
 namespace fa {
 
+class Input;
+
+// The Input the backend composes into (nullptr: none), for a tool's client; app.cpp attaches the game's by the platform's
+// own function. Called with a sink only while the window exists.
+void ime_backend_attach(Input* input);
+
 void ime_backend_set_enabled(bool enabled);
 void ime_backend_set_caret_rect(Rect framebufferPixels);
 void ime_backend_cancel();

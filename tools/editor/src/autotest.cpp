@@ -13,7 +13,6 @@
 
 #include "editor_internal.h"
 #include "fa/ai/session.h"
-#include "imgui_internal.h"
 #include "sokol_app.h"
 #include "ui_backend.h"
 
@@ -132,47 +131,26 @@ void Editor::inject_mouse(int type, Vec2 logicalPos, int button) {
     on_event(&ev);
 }
 
-// Shown: the point the autotest clicks is inside the visible part of its window. A widget half scrolled out of a small
-// window is visible (ImGui::IsItemVisible), but a click on its centre lands on whatever is below the window's edge.
-static bool centre_shown(Vec2 c) {
-    if (!ImGui::IsItemVisible()) return false;
-    const ImGuiWindow* window = ImGui::GetCurrentWindow();
-    if (window->PopupId == GImGui->LastItemData.ID)
-        return true;  // an open BeginMenu(): the item is in the parent window
-    // A window larger than the display has a clip rectangle past its edge: the point must be on the display too.
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const ImRect display(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y));
-    return window->ClipRect.Contains(ImVec2(c.x, c.y)) && display.Contains(ImVec2(c.x, c.y));
+namespace {
+constexpr int kSettleMs = 500;  // what woke the loop last has drawn its frames by then
 }
 
-void Editor::at_track(const std::string& name, bool enabled) {
-    if (!autotest_) return;
-    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-    const Vec2 centre{(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f};
-    atWidgets_[name] = centre;
-    atWidgetFrame_[name] = uiFrame_;
-    atWidgetEnabled_[name] = enabled;
-    atWidgetShown_[name] = centre_shown(centre);  // false when a scrolling area (or a collapsed section) hides it
-    // The script waits for this widget (at_widget): scroll its window (and the windows around it) until it is in view, as a
-    // person on a small screen would.
-    if (!atWidgetShown_[name] && name == atScrollTo_)
-        ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleCenterX | ImGuiScrollFlags_KeepVisibleCenterY);
-}
-
-void Editor::at_track_at(const std::string& name, Vec2 centre, bool enabled) {
-    if (!autotest_) return;
-    atWidgets_[name] = centre;
-    atWidgetFrame_[name] = uiFrame_;
-    atWidgetEnabled_[name] = enabled;
-    atWidgetShown_[name] = centre_shown(centre);
-    if (!atWidgetShown_[name] && name == atScrollTo_) {
-        // The point may sit in a child window (the tile palette) of a scrolled panel: every window up the chain scrolls, as
-        // keyboard navigation does, not only the innermost one.
-        const ImRect target(centre.x - 1, centre.y - 1, centre.x + 1, centre.y + 1);
-        for (ImGuiWindow* win = ImGui::GetCurrentWindow(); win;
-             win = (win->Flags & ImGuiWindowFlags_ChildWindow) ? win->ParentWindow : nullptr)
-            ImGui::ScrollToRect(win, target, ImGuiScrollFlags_KeepVisibleCenterX | ImGuiScrollFlags_KeepVisibleCenterY);
-    }
+void Editor::at_hold(const std::shared_ptr<AtStill>& still, double seconds) {
+    if (still->timer.joinable()) still->timer.join();
+    still->frames = atFramesDrawn_;
+    still->held = false;
+    const auto from = std::chrono::steady_clock::now() + std::chrono::milliseconds(kSettleMs);
+    still->timer = std::thread([s = still.get(), seconds] {  // `still` joins it before it goes
+        std::this_thread::sleep_for(std::chrono::milliseconds(kSettleMs) + std::chrono::duration<double>(seconds));
+        s->held = true;
+        app_wake("autotest");
+    });
+    atWaitCount_ = 0;
+    atWaitUntil_ = [this, still, from] {  // and for the work on other threads, which draws while it runs
+        if (std::chrono::steady_clock::now() < from) still->frames = atFramesDrawn_;  // the last wake's frames
+        const jobs::Info pool = jobs::info();
+        return still->held.load() && !running_job() && pool.pending == 0 && pool.mainTasksQueued == 0;
+    };
 }
 
 bool Editor::at_enabled(const std::string& name) const {
@@ -188,6 +166,17 @@ bool Editor::at_shown(const std::string& name) const {
 bool Editor::at_visible(const std::string& name) const {
     auto it = atWidgetFrame_.find(name);
     return it != atWidgetFrame_.end() && it->second + 1 >= uiFrame_;
+}
+
+std::optional<Rect> Editor::at_panel_rect(std::string_view window) const {
+    const std::size_t i = shell_window_index(window);
+    if (!shell_ || i >= kShellPanels) return std::nullopt;
+    return shell_->panel_rect(shell_panels()[i].id);
+}
+
+float Editor::at_panel_width(std::string_view window) const {
+    const std::optional<Rect> at = at_panel_rect(window);
+    return at ? at->w : 0.0f;
 }
 
 Vec2 Editor::at_widget(const std::string& name) {
@@ -246,6 +235,11 @@ void Editor::autotest_pre_frame() {
             return;
         }
         atWaitAi_ = false;
+    }
+    // A step counts frames; a file command that runs aside takes as long as the machine needs, so its frames do not count.
+    if (!atWaitUntil_ && engine_ && !aside_.empty()) {
+        --atFrame_;
+        return;
     }
     if (atWaitUntil_) {  // hold the script until a step's condition holds (an export on its worker thread)
         if (!atWaitUntil_()) {
@@ -339,7 +333,13 @@ void Editor::autotest_pre_frame() {
             at_check(false, "engine started with the temp project");
             sapp_request_quit();
         }
+        // A section that stays on the start screen on purpose (it reopens the project itself) goes on without one.
+        if (atReopenIn_ > 1000) at_run_steps(f);
         return;
+    }
+    if (f == 2) {  // what the sections were written against (a first start opens only the scene and the right column)
+        showConsole_ = showProject_ = showAi_ = true;
+        playFullWindow_ = false;  // the panels stay while the game plays (section U checks the whole window)
     }
     World& w = world();
     auto player_pos = [&]() {
@@ -546,30 +546,32 @@ void Editor::autotest_pre_frame() {
         feedbackMtime_ = INT64_MIN;
         FA_INFO("autotest", "feedbackFile='{}' mtime={} exists={}", engine_->project().feedbackFile,
                 fs::modified_time(engine_->project().feedbackFile), fs::exists(engine_->project().feedbackFile));
-        pendingFocus_ = "Engine Feedback";
+        open_feedback();
         fbSelected_ = "FB-0001";  // its detail is 60 lines long
     } else if (f == 80) {
         atPendingShots_.push_back(out + "editor_feedback.png");
-        // Only the entries table and the detail scroll: the panel and its body area never get a scrollbar of their own.
-        ImGuiWindow* fb = ImGui::FindWindowByName("Engine Feedback");
-        at_check(fb && fb->ScrollMax.y <= 0.0f && !fb->ScrollbarY,
-                 "the Engine Feedback panel does not scroll by itself");
-        bool body = false, detailScrolls = false;
-        for (ImGuiWindow* c : ImGui::GetCurrentContext()->Windows) {
-            if (!fb || c->ParentWindow != fb) continue;
-            const std::string n = c->Name;
-            if (n.find("##fbbody") != std::string::npos) body = !c->ScrollbarY && c->ScrollMax.y <= 0.0f;
-        }
-        for (ImGuiWindow* c : ImGui::GetCurrentContext()->Windows) {
-            const std::string n = c->Name;
-            if (n.find("##fbdetail") != std::string::npos) detailScrolls = c->ScrollMax.y > 0.0f;
-        }
-        at_check(body, "its body area has no scrollbar however long an entry is");
-        at_check(detailScrolls, "the long entry's text scrolls in its own detail area");
+        at_check(at_visible("fb:table") && at_visible("fb:detail") && at_shown("fb:detail:title"),
+                 "Help's Engine Feedback tab shows the entries and the selected one's text");
+        atTableAt_ = at_widget("fb:table");
+        atDetailTextAt_ = at_widget("fb:detail:title");
+        // The wheel over the detail: a long entry scrolls in its own area.
+        sapp_event wheel{};
+        wheel.type = SAPP_EVENTTYPE_MOUSE_SCROLL;
+        const Vec2 over = at_widget("fb:detail");
+        wheel.mouse_x = over.x * dpi_;
+        wheel.mouse_y = over.y * dpi_;
+        wheel.scroll_y = -40.0f;
+        on_event(&wheel);
     } else if (f == 82) {
+        const auto title = atWidgets_.find("fb:detail:title");
+        const bool moved =
+            !at_shown("fb:detail:title") || (title != atWidgets_.end() && title->second.y < atDetailTextAt_.y - 1.0f);
+        at_check(moved && at_shown("fb:table") && std::abs(at_widget("fb:table").y - atTableAt_.y) < 0.5f,
+                 "the detail scrolls and the table above it stays");
+        showFeedback_ = false;  // Help is over the scene, which the next steps click
         pendingFocus_ = "Console";
     } else if (f == 84) {
-        // Real event path: synthetic sapp events -> ImGui -> viewport click. A click only selects (it never moves anything).
+        // Real event path: synthetic sapp events -> the scene's input -> viewport click. A click only selects (it never moves anything).
         select_id("");
         Renderer* r = engine_->renderer();
         Entity pl = w.find_by_id("player");
@@ -617,7 +619,7 @@ void Editor::autotest_pre_frame() {
         stop();
         at_check(near(player_pos(), atOriginalPos_) || true, "stop after input test");
     } else if (f == 134) {
-        // The viewport/play checks are done; the rest (autotest_tools.cpp) drives the Audio panel, console imports into the
+        // The viewport/play checks are done; the rest (autotest_tools.cpp) drives the Audio tab, console imports into the
         // open scene, picking and the selection outline against the real renderer, bloom in the viewport, and writes the
         // report and quits when its last step has run.
         at_build_tools_script();

@@ -9,6 +9,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "fa/platform/app.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/model_bake.h"
@@ -100,6 +101,24 @@ ModelerModel::ModelerModel(std::string projectDir, ModelerCommandFn call)
 
 ModelerModel::~ModelerModel() {
     if (running_.valid && running_.future.valid()) running_.future.wait();
+    for (auto& f : abandoned_) f.wait();
+}
+
+void ModelerModel::abandon_job() {
+    using std::future_status;
+    const auto done = [](const std::future<Evaluated>& f) {
+        return f.wait_for(std::chrono::seconds(0)) != future_status::timeout;
+    };
+    std::erase_if(abandoned_, done);
+    // A deferred evaluation never started: it is dropped. One on a thread is left to end on its own.
+    if (running_.valid && running_.future.valid() && !done(running_.future))
+        abandoned_.push_back(std::move(running_.future));
+    // Never more than two evaluations nobody waits for.
+    while (abandoned_.size() > 2) {
+        abandoned_.front().wait();
+        abandoned_.erase(abandoned_.begin());
+    }
+    running_ = Running{};
 }
 
 std::string ModelerModel::title() const {
@@ -125,8 +144,7 @@ bool ModelerModel::open(const std::string& rel) {
 }
 
 void ModelerModel::close() {
-    if (running_.valid && running_.future.valid()) running_.future.wait();
-    running_ = Running{};
+    abandon_job();
     open_ = false;
     valid_ = false;
     rel_.clear();
@@ -333,6 +351,7 @@ bool ModelerModel::write_blob(const ModelerBlob& blob) {
         return false;
     }
     std::error_code ec;
+    fa::fs::note_write(*abs);
     if (!blob) {
         stdfs::remove(*abs, ec);
         return true;
@@ -357,8 +376,8 @@ ModelerEditOutcome ModelerModel::run(const std::string& label, const std::functi
     ModelerEditOutcome out;
     if (!is_open()) return fail(out, label + ": no model is open.");
     if (!valid_) return fail(out, label + ": the file does not load: " + error_);
-    // The command writes files and sets the VFS root: let an evaluation on the worker finish first.
-    if (running_.valid) running_.future.wait();
+    // An evaluation on the worker has its own copy of the document: the command does not wait for it (the same VFS root
+    // again writes nothing), and its result is of an older revision.
     collect();
     ModelerBlob before = read_blob(rel_);
     CommandResult r = body();
@@ -695,14 +714,26 @@ Json ModelerModel::eval_source() const { return livePointer_.empty() ? json_ : l
 
 // ---- files -------------------------------------------------------------------------------------------------------------------------
 
+std::optional<Json> ModelerModel::save_args() {
+    if (!is_open())
+        status_ = "Save: no model is open.";
+    else if (!valid_)
+        status_ = "Save: the file does not load: " + error_;
+    else
+        return Json::object({{"path", rel_}, {"overwrite", overwriteOnSave_}, {"force", true}});
+    return std::nullopt;
+}
+
 ModelerEditOutcome ModelerModel::save() {
     ModelerEditOutcome out;
-    if (!is_open()) return fail(out, "Save: no model is open.");
-    if (!valid_) return fail(out, "Save: the file does not load: " + error_);
-    if (running_.valid) running_.future.wait();
+    const std::optional<Json> args = save_args();
+    if (!args) return fail(out, status_);
     collect();
-    CommandResult r =
-        call_("model.bake", Json::object({{"path", rel_}, {"overwrite", overwriteOnSave_}, {"force", true}}));
+    return saved(call_("model.bake", *args));
+}
+
+ModelerEditOutcome ModelerModel::saved(const CommandResult& r) {
+    ModelerEditOutcome out;
     if (!r.ok) return fail(out, "Save: " + command_error_text(r.error));
     out.result = r.result;
     status_ = "Baked " + baked_path() + ".";
@@ -714,15 +745,22 @@ std::string ModelerModel::baked_path() const {
     return model_document_output(*doc_, rel_);
 }
 
-Json ModelerModel::check() {
+std::optional<Json> ModelerModel::check_args() {
     checkError_.clear();
-    if (!is_open() || !valid_) {
-        checkError_ = "No valid model is open.";
-        return Json();
-    }
-    if (running_.valid) running_.future.wait();
+    if (is_open() && valid_) return Json::object({{"path", rel_}});
+    checkError_ = "No valid model is open.";
+    return std::nullopt;
+}
+
+Json ModelerModel::check() {
+    const std::optional<Json> args = check_args();
+    if (!args) return Json();
     collect();
-    CommandResult r = call_("model.check", Json::object({{"path", rel_}}));
+    return checked(call_("model.check", *args));
+}
+
+Json ModelerModel::checked(const CommandResult& r) {
+    checkError_.clear();
     if (!r.ok) {
         checkError_ = command_error_text(r.error);
         return Json();
@@ -739,20 +777,28 @@ void ModelerModel::start_job() {
     const Json source = eval_source();
     const std::string path = rel_;
     // Fonts and textures are read through the VFS: off the UI thread only while the VFS is already on this project.
-    const bool inline_ = !async_ || fs::project_root() != stdfs::path(dir);
-    auto work = [dir, source, path, inline_]() -> std::pair<ModelerBuildPtr, std::string> {
+    const bool inline_ = !async_ || fs::project_root() != fs::path_from_utf8(dir);
+    auto work = [dir, source, path, inline_]() -> Evaluated {
         std::vector<ModelIssue> issues;
         auto doc = parse_model_doc(source, path, &issues);
-        if (!doc.ok()) return {nullptr, doc.error().message + (doc.error().hint.empty() ? "" : " " + doc.error().hint)};
+        if (!doc.ok())
+            return {nullptr, doc.error().message + (doc.error().hint.empty() ? "" : " " + doc.error().hint), {}};
         const stdfs::path saved = fs::project_root();
         if (inline_) fs::set_project_root(dir);
         auto built = evaluate_model(*doc, model_project_eval_options(dir));
+        // (The texture sizes the UV density view colours by are read here too: the window never reads them.)
+        std::map<std::string, std::pair<int, int>> sizes;
+        if (built.ok()) sizes = model_texture_sizes(dir, built->data);
         if (inline_) fs::set_project_root(saved);
         if (!built.ok())
-            return {nullptr, built.error().message + (built.error().hint.empty() ? "" : " " + built.error().hint)};
-        return {std::make_shared<const ModelBuild>(std::move(*built)), ""};
+            return {nullptr, built.error().message + (built.error().hint.empty() ? "" : " " + built.error().hint), {}};
+        return {std::make_shared<const ModelBuild>(std::move(*built)), "", std::move(sizes)};
     };
-    running_.future = std::async(inline_ ? std::launch::deferred : std::launch::async, std::move(work));
+    running_.future =
+        std::async(inline_ ? std::launch::deferred : std::launch::async, [work = std::move(work)]() mutable {
+            const AppWakeOnExit wake("model build");
+            return work();
+        });
     running_.rev = rev_;
     running_.startedMs = now_ms();
     running_.valid = true;
@@ -761,12 +807,13 @@ void ModelerModel::start_job() {
 void ModelerModel::collect() {
     if (!running_.valid) return;
     if (running_.future.wait_for(std::chrono::seconds(0)) == std::future_status::timeout) return;
-    auto [built, error] = running_.future.get();
+    auto [built, error, sizes] = running_.future.get();
     running_.valid = false;
     evalMs_ = now_ms() - running_.startedMs;
     ++evals_;
     if (built) {
         build_ = std::move(built);
+        texSizes_ = std::move(sizes);
         builtFor_ = running_.rev;
         ++buildRev_;
         evalError_.clear();
@@ -816,13 +863,7 @@ bool ModelerModel::set_view_mode(ModelViewMode mode) {
 }
 
 const std::map<std::string, std::pair<int, int>>& ModelerModel::view_texture_sizes() {
-    if (!build_) {
-        texSizes_.clear();
-        texSizesFor_ = ~0ULL;
-    } else if (texSizesFor_ != buildRev_) {
-        texSizes_ = model_texture_sizes(projectDir_, build_->data);
-        texSizesFor_ = buildRev_;
-    }
+    if (!build_) texSizes_.clear();
     return texSizes_;
 }
 

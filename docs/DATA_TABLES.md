@@ -169,7 +169,7 @@ column, and the game log has the same lines.
 ### Hot reload
 
 While the game runs with hot reload on (`factoria run`, the editor's Play), a `*.table.json` that changes on disk, appears
-or goes away is read again within a quarter of a second, and the game event `data.reloaded` `{table, path}` goes to the
+or goes away is read again as soon as the save has settled (a fraction of a second), and the game event `data.reloaded` `{table, path}` goes to the
 scripts (`world.on("data.reloaded", (e) => ...)`), so a shop can redraw its list. A version with an error keeps the old
 rows, logs the problems (file, pointer, row, column) and sends no event; the fixed file is read as soon as it is saved.
 Without hot reload a command also reads the file again when its time or size changed. It looks at a table file when the
@@ -245,7 +245,7 @@ checked:
 - `factoria validate` (`project.validate`) runs the same check on every table, with the file and JSON pointer of each problem.
 - An export (`factoria export`, `project.export`) stops with the first of those errors and says how many there are, so a game never
   ships a table with a row that points at nothing. A dry run (`project.export {dryRun: true}`) runs it too, so it
-  reports what the export would; the editor's export window does not (it repeats every few seconds).
+  reports what the export would; the editor's Export panel does not (it repeats every few seconds).
 - `project.graph` shows a table as kind `table`: the assets and prefabs its cells name are what it uses, and so are the tables its
   `row` columns point at.
 
@@ -297,9 +297,14 @@ data.set {"table":"items","row":"sword","column":"price","value":150}
 data.rename_row {"table":"items","row":"sword","to":"iron_sword"}
 ```
 
-The editor shows a table as a grid with a column per field, errors at the cell, sort, filters and the files that use it: View > Table,
+The editor shows a table as a grid with a column per field, errors at the cell, sort, filters and the files that use it: Panels > Table,
 or a double click on a `*.table.json` in the Project panel ([Table panel](editor/EDITOR_PANELS.md#table-panel)). Every edit it makes is
 one of the commands above, so it has the same checks and one Undo step.
+
+In a project whose tables are over 32 KB together, a cell (or a paste of cells) typed in the panel is checked and written on a thread, one
+edit after another, so the window never waits: a refused value is told a moment later and the file is left as it was, and whatever must
+see the file (Undo, Play, Save, a command from the Console or an AI, closing) waits for the write first. Adding, removing and renaming
+rows and columns still write in the press.
 
 ## 10. Limits
 

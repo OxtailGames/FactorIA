@@ -5,7 +5,7 @@
 // builder in the table gives no plan and keeps the snapshot path, so adding an undoable command is adding one row to
 // the table in undo_inverse.cpp (the structural ones, spawn, destroy, paste, reparent, are there too).
 //
-// Plain functions of (World, command name, args): no ImGui, no Editor, tested in undo_inverse_tests.cpp.
+// Plain functions of (World, command name, args): no Editor, tested in undo_inverse_tests.cpp.
 #pragma once
 
 #include <cstdint>
@@ -35,6 +35,9 @@ struct UndoPlan {
 // do not describe an edit the builder understands (an unknown entity or component, a field that is not there): the caller
 // then takes a snapshot, and the command itself reports what is wrong.
 std::optional<UndoPlan> plan_undo(const World& world, const std::string& name, const Json& args);
+// The forward call of plan_undo for scene.set_components alone, without reading what Undo would give back: a later write
+// of the same drag needs no more.
+std::optional<UndoCommand> set_components_forward(const World& world, const Json& args);
 
 // True when plan_undo gives a plan for the call, without building it: a destroy only checks what makes a plan impossible
 // (Hierarchy delete asks it for every selected entity before the commands run).

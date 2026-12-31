@@ -158,6 +158,37 @@ Menus and settings screens are components (`Panel`, `Button`, `Toggle`, `Slider`
   list. A ScrollList's descendants (widgets and every other screen-space item) carry a clip rectangle that `draw_group` applies as a scissor;
   batches only merge with an equal clip.
 
+## Text for tools (`fa/render/text_layout.h`, `glyph_atlas.h`)
+
+A client of `UiPainter` draws and measures text without a `World`, with the shaper the games use (there is no second
+one). A game does not need any of this: it has the `Text` component and `FontSet`.
+- **Fonts.** `UiFont` is a face with a fallback chain: the embedded font (also the default, and always at the end of the
+  chain), an engine font, a file or bytes. `UiFont::system(role)` is the interface or monospaced face of the system,
+  read from the system's own files at run time, never copied or shipped. The paths are `system_font_candidates`
+  (`fa/platform/system_fonts.h`): macOS `SFNS.ttf` and Menlo, Windows Segoe UI Variable or Segoe UI and Consolas, Linux
+  the first of a short list of well-known families in the standard font folders (no fontconfig). A file that is
+  missing, unreadable or refused by the parser leaves the embedded font, with one log line. Tests use the embedded
+  font only. Variable fonts draw their default instance (the rasterizer applies no variations): no weight axis, so bold
+  is a bold file when there is one and a smeared regular otherwise (`SFNS.ttf`).
+- **Layout.** `layout_text(utf8, style, box)` gives positioned glyphs, lines, graphemes and caret stops: one line or
+  wrapped, elided with "…" at the end or in the middle (paths keep the file name), bidirectional, `tnum` figures (or
+  padded to the widest figure), letter spacing. Carets, `x_of`, `byte_at` and selections work on UTF-8 byte offsets and
+  never fall inside a grapheme (CR LF is one line break); a ligature's letters share its width. The spaces a wrap
+  swallows keep caret places past the line's end, and a kept indent is never trimmed off its line. With `maxLines`,
+  when only line breaks are cut off, the "…" goes at the end. Sizes are in the units of the output: a client
+  lays out at its size times the framebuffer's scale and divides the positions by it.
+- **Colour spans** (code highlighting) are byte ranges given to the atlas, not to the layout, so colour never changes
+  shaping: ligatures stay, and a quad whose letters have different colours is cut between them.
+- **`UiTextCache`** keeps layouts by text, style and box, so a list of 100,000 rows shapes the visible ones only.
+- **`UiGlyphAtlas`** rasterizes each glyph once per size and third of a pixel (baselines on whole pixels) into pages of
+  updatable `UiPainter` textures and returns quads. It adds pages as needed and drops glyphs only in `begin_frame`: a
+  glyph with no room is missing from that frame, and the next ones drop the rows out of use, or every glyph when that
+  is not enough. It empties itself at most once in 60 frames when the frame after still lacks room, so a frame that
+  needs more than all the pages hold stays short of glyphs. It makes its textures again after `device_lost`. Colour emoji are not supported, as in the engine.
+
+The pure editing model of a text field (caret, selection, words, grapheme clusters) is `fa/core/text_edit.h`, shared by
+the `TextField` of games and by tools.
+
 ## Platform services
 Achievements, stats, leaderboards, cloud saves, purchases, the store overlay, rich presence, integrity tokens and ads are
 ONE request interface, `fa_services` (`fa/services/platform.h`), so a game is written once and a backend decides what answers. A
@@ -194,6 +225,70 @@ request is `(method, args)` and gets one answer, a result or `{code, message, hi
   returns without waiting (it runs on the game thread), so a callback that comes late finds the queue ended. A scene change closes
   every connection without events; reconnects with backoff run in `factoria.js` on the engine clock.
 Docs: [PLATFORM.md](../PLATFORM.md), [NETWORKING.md](../NETWORKING.md), [ANALYTICS.md](../ANALYTICS.md).
+
+## Draw on demand (tools)
+A game runs a frame on every refresh of the display. A tool (the editor) sets `AppDesc::needs_frame` and runs one only
+when something asks: the answer (`FrameRequest`: always, work waiting, something moving, a deadline) goes with the
+events and wakes into `FramePacer` (`fa/platform/frame_pacer.h`, pure, tested with a fake clock). After an event frames
+go on for 4 frames and 0.75 s; a hidden window gets at most one frame each 0.25 s unless work waits
+or the tool names another rate (`hiddenSeconds`: the editor's Play mode keeps the game's speed). `app_wake()` (any
+thread) signals `LoopWaker` once until the loop takes it, so a thousand wakes are one frame. With `needs_frame` empty
+nothing of this runs: `frame_loop::begin_turn` returns at once and a game's loop is as before.
+
+**A still editor draws nothing.** There is no heartbeat: whatever is pending says when it wants its frame, and every
+frame has a named cause (`app_frame_cause()`, "<cause>:<who>"; `app_wake_counts()` for who woke a sleeping loop; the
+editor's command `editor.frames` returns both). The rules of the editor (`tools/editor/src/frame_policy.h`):
+
+- Work on another thread ends in a wake: its body starts with `AppWakeOnExit wake("<who>")`, so it wakes the loop
+  however it ends. While it runs the screen follows its progress 10 times a second.
+- Something due at a time asks for that time (`Editor::wake_in`): a toast when it goes away, a debounce when it ends.
+  The time is kept by owner (`WakeList`), whoever draws meanwhile, until it comes or the owner cancels or replaces it.
+  A caret asks for its own (`toolui::Ui::next_frame`): while a field of the focused window has the keyboard it blinks
+  every 0.53 s, and after 10 s without input it stays on, so a window left alone draws nothing.
+- The editor's timers take all the time that passed (`frame_step`), so after the computer slept what is due runs once;
+  only the scene tools' step (`SceneInput::next`) stops at 2 s.
+- A cache is made again after a change or a time, never after a number of frames: a still editor counts none.
+- A panel that shows files looks at them when `Editor::files_revision()` changed (the engine's `FileWatcher`), at most
+  five times a second (`Editor::files_due`). Without a watcher it asks for a frame at its old interval.
+- A preview asks for frames only while the window has the focus (`Editor::keep_previewing`, `preview_in`); what plays
+  with sound, the game and a held button keep drawing.
+- A log line from another thread and a command queued from one wake the loop; focus, a new appearance and a pointer
+  that only crosses the window give 2 frames (`FramePacer::glance`).
+
+**A new poll, job or timer in a tool has to name its wake**: a missed one looks like a frozen window.
+
+The editor's audio device is opened by the first sound, preview or Play and closed after 5 s of silence outside Play
+(`EngineConfig::audioIdleCloseSeconds`, `Audio::set_on_demand`): the open happens off the main thread, and a sound asked
+for while it opens starts from its beginning. A game keeps its device open as before.
+
+What skipping a frame means per backend (`frame_loop.cpp`, hooks in `sokol_impl*`):
+
+| Window | What a turn without a frame does | What stays on screen | Cost while idle |
+|---|---|---|---|
+| macOS, Metal | pauses sokol_app's display link (the 60 Hz timer of a covered window); an event, a wake or a timer resumes it, a wake runs a frame at once | the last drawable of the `CAMetalLayer` (none is acquired) | no callback at all |
+| Windows, D3D11 | sleeps inside the frame callback (`MsgWaitForMultipleObjectsEx`); not inside the modal move/size loop | the flip-model swapchain's last buffer (no `Present`) | one wake per deadline |
+| Linux, GLX | holds back sokol_app's `glXSwapBuffers` and sleeps in `poll` on the X connection and the wake pipe; `Expose` is taken as an event | the front buffer | one wake per deadline |
+| Windows D3D12, Vulkan (a GPU device that claimed the window) | as the platform above: the device presents from the frame, which does not run | its last presented image | as above |
+| Linux EGL, macOS OpenGL, Android, iOS, web | not supported: a frame every time (`app_draws_on_demand()` is false) | | as before |
+
+The dt of the frame after a sleep is the real time since the last frame, clamped to 0.25 like every dt: a tool that
+keeps a clock of its own reads one. Numbers of the editor before and after: [TOOLUI_BASELINE.md](TOOLUI_BASELINE.md).
+
+**What else a tool's window needs** (all off for a game):
+
+- **IME.** `fa/platform/ime.h` has two clients. `ime_tool_attach(sink)` gives the platform's input method to a tool,
+  which composes into an `Input` of its own and hears of it through an `InputObserver`; meanwhile the game's `ime_set_*`
+  calls are recorded and reach nothing. The editor's text input bridge (`tools/editor/src/text_input_bridge.cpp`) is one
+  such client: it turns the method on while a text field has the keyboard (not a password field), places the candidate
+  window at the caret, and hands what is composed and committed to the toolkit, whose field draws the pre-edit and keeps
+  it when the keyboard goes elsewhere.
+- **Appearance and scale.** `AppDesc::watch_appearance` sends `AppEvent::Type::AppearanceChanged` when the window's
+  scale factor or the system's light/dark appearance (`app_system_dark_mode()`, `fa/platform/appearance.h`) changes.
+  macOS hears of a new scale of the same screen from the window's backing properties; Windows windows are per-monitor
+  aware (sokol_app asks for it at run time and takes `WM_DPICHANGED`: no manifest); Linux reads `Xft.dpi` again, once a
+  second while frames run. "Reduce motion" is `system_accessibility().reduceMotion`.
+- **Cursors.** `app_set_cursor(AppCursor)`: sokol_app's shapes (column and row resize among them), none, and the open and
+  closed hand, which the engine draws.
 
 ## Secret store
 `fa/platform/secret_store.h` keeps per-app keys and monotonic counters in the operating system's store, for what a game must

@@ -21,6 +21,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
+#include "fa/platform/app.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/net.h"
 #include "util.h"
@@ -922,10 +923,13 @@ struct WebServer::Impl {
     }
 
     void do_export() {
+        // The state this leaves is not always told by a log line: a window that shows it (the editor) is woken for it.
+        const AppWakeOnExit wake("phone");
         int target;
         {
             std::unique_lock<std::mutex> lock(m);
             state = "exporting";
+            app_wake("phone");
             target = active == 0 ? 1 : 0;
             cv.notify_all();
             if (!wait_no_readers(lock, target)) {
@@ -1353,7 +1357,8 @@ void register_serve_web_commands(CommandRegistry& registry, const std::string& p
         "open page reloads itself (a banner on the page says when it is rebuilding or when the export "
         "failed); what the page logs (console.log/warn/error and uncaught errors) comes back to the log with "
         "category \"phone\" (read it with game.logs or in the editor console). With lan, open the URL on a "
-        "phone on the same Wi-Fi; the editor's File > Play on Phone... window shows it as a QR code." FA_COMMAND_DETAILS
+        "phone on the same Wi-Fi; the editor's File > Play on Phone... (in its Devices panel) shows it as a QR "
+        "code." FA_COMMAND_DETAILS
         "Opening the address answers a redirect to / and a session cookie (HttpOnly, SameSite=Lax) that carries "
         "the token from then on, so it is not in the browser's address bar; a request with neither the token nor the "
         "cookie is a 404, and without lan a Host that is not 127.0.0.1, localhost or [::1] on this port is a 403. "

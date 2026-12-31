@@ -410,7 +410,7 @@ Json image_pixel(const std::string& projectDir, const Json& a) {
                   "Example: "
                   "{\"layer\":\"sprite\",\"create\":true,\"pixels\":[[3,4,\"skin\"],[4,4,2]],\"runs\":[[2,6,5,"
                   "\"outline\"]]}.");
-    const std::optional<Image> before = render_document_json(projectDir, d.json);
+    const std::optional<Image> before = picture_before(projectDir, d.json, arg_bool(a, "bake", true));
     assets_detail::require_usable_manifest(projectDir);
     Target t = open_target(projectDir, d, a, cmd);
     Painter painter{t};
@@ -510,7 +510,7 @@ Json image_draw(const std::string& projectDir, const Json& a) {
             "[{\"type\":\"ellipse\",\"x\":2,\"y\":2,\"width\":12,\"height\":12,\"fill\":\"skin\",\"color\":\"outline\"}"
             ",{\"type\":\"line\",\"points\":[[2,14],[8,10],[14,14]],\"color\":\"outline\",\"perfect\":true}]. Types: " +
                 join(kShapeTypes, ", ") + ".");
-    const std::optional<Image> before = render_document_json(projectDir, d.json);
+    const std::optional<Image> before = picture_before(projectDir, d.json, arg_bool(a, "bake", true));
     assets_detail::require_usable_manifest(projectDir);
     Target t = open_target(projectDir, d, a, cmd);
     Painter painter{t};
@@ -665,7 +665,7 @@ Json image_palette(const std::string& projectDir, const Json& a) {
     check_arg_keys(cmd, a, "", {"path", "palette", "ramps", "bake"});
     DocFile d = open_doc(projectDir, arg_string(a, "path", true), cmd);
     const bool write = a.contains("palette") || a.contains("ramps");
-    const std::optional<Image> before = render_document_json(projectDir, d.json);
+    const std::optional<Image> before = picture_before(projectDir, d.json, arg_bool(a, "bake", true));
     std::vector<std::string> warnings;
     if (write) {
         assets_detail::require_usable_manifest(projectDir);
@@ -817,7 +817,7 @@ Json image_palette_edit(const std::string& projectDir, const Json& a, bool remov
         order.insert(order.begin() + to, from);
         extra["moved"] = Json::object({{"from", from}, {"to", to}, {"color", pal.hex(from)}});
     }
-    const std::optional<Image> before = render_document_json(projectDir, d.json);
+    const std::optional<Image> before = picture_before(projectDir, d.json, arg_bool(a, "bake", true));
     apply_palette_order(d.json, pal, order);
     const PixelPalette after = load_doc_palette(projectDir, d.rel, d.json, true, cmd);
     extra["palette"] = palette_report(d.json, after, false);
@@ -881,7 +881,7 @@ Json image_layer_convert(const std::string& projectDir, const Json& a) {
             "Convert the layer before animating it, or draw the frames on a layer of the kind you want (image.pixel / "
             "image.draw with `frame`).");
     const int W = d.json.value("width", 0), H = d.json.value("height", 0);
-    const std::optional<Image> before = render_document_json(projectDir, d.json);
+    const std::optional<Image> before = picture_before(projectDir, d.json, arg_bool(a, "bake", true));
     assets_detail::require_usable_manifest(projectDir);
     std::vector<std::string> warnings;
     Json extra = Json::object();

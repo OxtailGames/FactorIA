@@ -1,0 +1,41 @@
+{
+  "editor": {
+    "tool_forms": {
+      "say": {
+        "aboutThisTool": "Sobre esta herramienta",
+        "add": "Añadir",
+        "copyTheResult": "Copiar el resultado",
+        "done": "Hecho",
+        "error": "Error",
+        "failed": "Falló",
+        "fillTheFormWithIt": "Rellenar el formulario con ella",
+        "form": "Formulario",
+        "isNotThereThePanel": "No está {file}. El panel vuelve con la herramienta.",
+        "itIsAboutToRun": "Está a punto de ejecutarse.",
+        "itIsTheFirstOne": "Es la primera.",
+        "itIsTheLastOne": "Es la última.",
+        "lastRuns": "Últimas ejecuciones",
+        "moreValuesCopyHasThem": "{more} valores más: Copiar los tiene.",
+        "moveDown": "Bajar",
+        "moveUp": "Subir",
+        "pickAFile": "Elegir un archivo",
+        "readingTheResult": "Leyendo el resultado...",
+        "remove": "Quitar",
+        "reportedWhileItRan": "Avisos mientras corría:",
+        "reviewAndTrust": "Revisar y confiar...",
+        "run": "Ejecutar",
+        "running": "Ejecutando...",
+        "selectTheEntity": "Seleccionar la entidad",
+        "showTheFile": "Ver el archivo",
+        "stop": "Parar",
+        "theCodeOf": "El código de {at}",
+        "theListIsFull": "La lista está llena.",
+        "theListNeedsAsMany": "La lista necesita estas filas.",
+        "theResultIsLargerThan": "El resultado pasa de 5 MB: la copia se corta ahí.",
+        "theToolIsAboutTo": "La herramienta está a punto de ejecutarse.",
+        "thisIsNotJsonYet": "Esto todavía no es JSON.",
+        "toolsWindowsJsIsThe": "tools/windows/{name}.js es la ventana de esta herramienta: abre esa."
+      }
+    }
+  }
+}

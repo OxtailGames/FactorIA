@@ -303,6 +303,8 @@ void sapp_run(const sapp_desc*) {}
 void sapp_lock_mouse(bool) {}
 bool sapp_mouse_locked(void) { return false; }
 void sapp_show_mouse(bool) {}
+void sapp_set_mouse_cursor(sapp_mouse_cursor) {}
+sapp_mouse_cursor sapp_bind_mouse_cursor_image(sapp_mouse_cursor cursor, const sapp_image_desc*) { return cursor; }
 void sapp_set_window_title(const char*) {}
 void sapp_show_keyboard(bool) {}
 void sapp_toggle_fullscreen(void) {}
@@ -358,5 +360,17 @@ void fa_sapp_window_returned(void) {}
 int fa_sapp_set_swapchain_kind(int, bool) { return 0; }
 int fa_sapp_swapchain_kind(void) { return 0; }
 bool fa_sapp_edr(fa_sapp_edr_screen*) { return false; }
+// The compositor asks for every frame, so the loop never sleeps, and there is no window to follow.
+bool fa_sapp_loop_can_sleep(void) { return false; }
+bool fa_sapp_window_hidden(void) { return false; }
+int fa_sapp_display_fd(void) { return -1; }
+bool fa_sapp_input_pending(void) { return false; }
+bool fa_sapp_take_expose(void) { return false; }
+void fa_sapp_loop_hold_present(bool) {}
+void fa_sapp_loop_pause(double) {}
+void fa_sapp_loop_resume(void) {}
+void fa_sapp_loop_kick(bool (*)(void)) {}
+void fa_sapp_watch_appearance(void (*)(void)) {}
+void fa_sapp_x11_set_dpi(float) {}
 
 }  // extern "C"

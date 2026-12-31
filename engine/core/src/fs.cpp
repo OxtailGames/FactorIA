@@ -21,6 +21,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
+#include <utility>
 
 #ifdef _WIN32
 #include <process.h>
@@ -668,10 +669,16 @@ std::string overlay_name(const stdfs::path& onDisk) {
 }
 
 std::uintmax_t remove_tree_on_disk(const stdfs::path& dir, std::error_code& ec);
+thread_local const WriteWatch::Before* t_writeWatch = nullptr;
+void about_to_change(const stdfs::path& file) {
+    if (t_writeWatch && *t_writeWatch) (*t_writeWatch)(file);
+}
 }  // namespace
 
 std::uintmax_t remove_tree(const stdfs::path& dir, std::error_code& ec) {
+    about_to_change(dir);
     const std::uintmax_t removed = remove_tree_on_disk(dir, ec);
+    if (removed) note_write(dir);
     if (const std::string name = ec ? std::string() : overlay_name(dir); !name.empty())
         if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire)) o->removed_below(name);
     return removed;
@@ -873,6 +880,19 @@ void ReadStream::unregister() {
     registered_.clear();
 }
 
+namespace {
+thread_local std::vector<stdfs::path>* t_writeLog = nullptr;
+}  // namespace
+
+WriteWatch::WriteWatch(Before before) : before_(std::move(before)), previous_(std::exchange(t_writeWatch, &before_)) {}
+WriteWatch::~WriteWatch() { t_writeWatch = previous_; }
+
+WriteLog::WriteLog(std::vector<stdfs::path>& into) : previous_(std::exchange(t_writeLog, &into)) {}
+WriteLog::~WriteLog() { t_writeLog = previous_; }
+void note_write(const stdfs::path& file) {
+    if (t_writeLog) t_writeLog->push_back(file);
+}
+
 void replace_file(const stdfs::path& from, const stdfs::path& to, std::error_code& ec) {
     auto attempt = [&] {
         ec = open_conflict(from, Change::Replace);
@@ -881,6 +901,8 @@ void replace_file(const stdfs::path& from, const stdfs::path& to, std::error_cod
     };
     std::error_code ignored;
     const bool toIsDir = stdfs::is_directory(to, ignored);  // renaming onto a folder never works: do not wait for it
+    about_to_change(from);                                  // it goes from where it is (a rename of a project file)
+    about_to_change(to);
     attempt();
     // Windows refuses to replace a file that is open somewhere else (a reader without FILE_SHARE_DELETE, as every
     // std::ifstream is: another thread polling the file, an antivirus scan). Such readers let go within milliseconds:
@@ -889,6 +911,7 @@ void replace_file(const stdfs::path& from, const stdfs::path& to, std::error_cod
         retry_pause(i);
         attempt();
     }
+    if (!ec) note_write(to);
 }
 
 bool remove_file(const stdfs::path& file, std::error_code& ec) {
@@ -898,6 +921,7 @@ bool remove_file(const stdfs::path& file, std::error_code& ec) {
         removed = ec ? false : stdfs::remove(file, ec);
         if (removed) forget_deleted(file);
     };
+    about_to_change(file);
     attempt();
     for (int i = 0; ec && is_sharing_violation(ec) && i < 100; ++i) {
         retry_pause(i);
@@ -907,6 +931,7 @@ bool remove_file(const stdfs::path& file, std::error_code& ec) {
     if (const std::string name = ec ? std::string() : overlay_name(file); !name.empty())
         if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire); o && o->removed(name))
             removed = true;
+    if (removed) note_write(file);
     return removed;
 }
 
@@ -945,6 +970,8 @@ bool is_ai_config_path(std::string_view relativePath) {
 bool same_name_ignoring_case(std::string_view a, std::string_view b) {
     return name_key(std::string(a)) == name_key(std::string(b));
 }
+
+std::u32string ignore_case_key(std::string_view utf8) { return name_key(std::string(utf8)); }
 
 bool is_managed_path(std::string_view relativePath) {
     if (is_scratch_path(relativePath)) return false;

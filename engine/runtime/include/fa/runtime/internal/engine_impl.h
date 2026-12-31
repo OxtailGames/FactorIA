@@ -22,6 +22,7 @@
 #include "fa/runtime/internal/rewind.h"
 #include "fa/runtime/internal/world_streamer.h"
 #include "fa/audio/visemes.h"
+#include "fa/core/file_watch.h"
 #include "fa/core/i18n.h"
 #include "fa/core/jobs.h"
 #include "fa/platform/net/hub.h"
@@ -374,6 +375,8 @@ struct Engine::Impl {
         refreshDisplayH = 0;                // the display the estimate measures (a move to another one starts it again)
     void track_display_refresh(double dt);  // once per frame, before dynamic_resolution_tick
     bool renderStale = false;               // OnDemand: simulated since the last draw
+    bool keepPicture = false;               // Engine::keep_picture
+    bool skipDraw = false;                  // this paused frame keeps the picture (render())
     double lastRenderDt = 0.0;
     std::uint64_t renderedFrame = 0;  // frame index at the last draw
     std::uint64_t frame = 0;
@@ -498,7 +501,9 @@ struct Engine::Impl {
     std::map<std::string, std::int64_t> watched;
     bool watchSeeded = false;
     double watchTimer = 0.0;
-    std::int64_t projectMtime = -1;  // factoria.json mtime when I.project was last read
+    std::unique_ptr<FileWatcher> watcher;  // EngineConfig::fileWatcher; null: poll_hot_reload looks itself
+    std::uint64_t filesRevision = 0;       // Engine::files_revision
+    std::int64_t projectMtime = -1;        // factoria.json mtime when I.project was last read
 
     // Lifecycle helpers
     void run_frame(double dt, int fixedSteps);
@@ -596,7 +601,11 @@ struct Engine::Impl {
     Vec2 design_size() const;  // the renderer's target size (UI anchors are fractions of it); without one the project's
     VisualMeasure
     measure() const;  // text sizes from the renderer, else from the CPU measurer (same fonts, same numbers)
-    void poll_hot_reload(bool force = false);
+    void poll_hot_reload();
+    void start_file_watcher();     // after the first poll_hot_reload, whose snapshot it goes on from
+    void apply_watched_changes();  // what the watcher found since the last call
+    // Reloads what changed: `changed` sorted, `removedTables` the *.table.json files that went away.
+    void apply_hot_reload(const std::vector<std::string>& changed, std::vector<std::string> removedTables);
     // The caches that hold the asset at `path` read it again: visemes, moods, the mesh surfaces rays are cast against,
     // songs, the renderer's textures, models, materials, shaders and fonts, and the audio's clips. False when `path` is
     // none of those (a script, a scene, a table...). The file watcher and the live link call it.

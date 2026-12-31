@@ -1,7 +1,6 @@
-// UiPainter (M77-P5c): the 2D painter of a client that draws its own interface into the window, such as the editor's Dear
-// ImGui. It draws triangle lists (pos, uv, colour per vertex, 16-bit indices) with one texture and one scissor rectangle per
-// command, and makes the pictures such a client shows. It knows nothing of ImGui: the editor turns an ImDrawData into
-// UiDrawLists (tools/editor/src/imgui_backend.cpp) and any other 2D client can do the same.
+// UiPainter (M77-P5c): the 2D painter of a client that draws its own interface into the window, such as the editor. It
+// draws triangle lists (pos, uv, colour per vertex, 16-bit indices) with one texture and one scissor rectangle per
+// command, and makes the pictures such a client shows. It knows nothing of who makes the lists.
 //
 // It is implemented on the renderer's private GPU interface (src/gpu/, docs/design/ARCHITECTURE_RENDERING_GPU.md), so the
 // client never sees a sokol or a Metal/D3D handle: pictures are UiTexture ids, the window is a GfxSwapchain, and the few

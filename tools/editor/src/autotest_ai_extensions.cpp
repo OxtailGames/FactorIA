@@ -1,4 +1,4 @@
-// Autotest sections E3 to F2: the AI settings window, Extensions tab (plugins, hooks, token savers, skills, TokenEconomizer).
+// Autotest sections E3 to F2: the AI pages of Settings about extensions (plugins, hooks, token savers, skills, TokenEconomizer).
 // Split from autotest_tools.cpp: each section is an Editor::at_section_<id>(AtScript&) that adds its steps to the script,
 // called by at_build_tools_script in the order of the full run (autotest_sections.h).
 #include <algorithm>
@@ -21,8 +21,8 @@
 #include "fa/tooling/feedback_share.h"
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
+#include "settings_dock.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 
 namespace fa::editor {
 
@@ -34,18 +34,20 @@ namespace stdfs = std::filesystem;
 
 }  // namespace
 
+bool Editor::at_extensions_looked() const {
+    if (!settings_) return false;
+    const AiExtensionsLook& seen = settings_->extSeen;
+    return settings_->extHave && seen.project == projectDir_ && aiSettings_.ext.statusAt >= 0 &&
+           !settings_->extLook.running() && !settings_->extLook.ready();
+}
+
 void Editor::at_section_E3(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // The Extensions tab of the AI settings window (docs/ai-providers/AI_PROVIDERS_AGENT.md, "The AI settings window"): a plugin folder added with the form, hooks pasted,
-    // a role switched off, Save writing only "extensions" (the other keys of ai.json stay, owner-only); then the project's own
-    // file: a skill and hooks kept "only for this project", the hooks not running until Trust this project, and the trust dropped
-    // when the file changes.
+    // The Extensions page of Settings (docs/ai-providers/AI_PROVIDERS_AGENT.md, "The AI pages of Settings"): a plugin
+    // folder added with the form, hooks pasted, a role switched off, Save writing only "extensions" (the other keys of
+    // ai.json stay, owner-only); then the project's own file: a skill and hooks kept "only for this project", the hooks
+    // not running until Trust this project, and the trust dropped when the file changes.
     {
-        // The Skills table above the Add row pushes the form below the fold of the window: scroll to a widget of the body, then click it.
-        const auto scroll_click = [&](const std::string& name, float dy = -6) {
-            scroll_to(name, "AI settings###AiSettings", dy);
-            click(name);
-        };
         struct EState {
             std::string path, previousEnv, plugin, skill, projectFileText, claudeFile, claudeBackup;
             bool hadEnv = false, hadClaudeFile = false;
@@ -102,11 +104,10 @@ void Editor::at_section_E3(AtScript& at) {
         click("menu:ai");
         click("menu:ai-settings");
         step(4, [this, x] {
-            at_check(showAiSettings_ && aiSettings_.loaded && aiSettings_.path == x->path,
-                     "AI > AI Settings... opens the window on the scratch file");
-            aiSettingsTab_ = 4;  // Extensions
+            at_check(showSettings_ && aiSettings_.loaded && aiSettings_.path == x->path,
+                     "AI > AI Settings... opens Settings on the scratch file");
+            open_settings("extensions");
         });
-        scroll_to("aiset:ext:hooks", "AI settings###AiSettings");
         step(3, [this] {
             at_check(aiSettings_.ext.user.empty() && aiSettings_.ext.project.empty(), "no extension yet");
             at_check(at_visible("aiset:ext:add") && at_visible("aiset:ext:hooks"),
@@ -114,7 +115,7 @@ void Editor::at_section_E3(AtScript& at) {
         });
         // A plugin folder.
         step(3, [this, x] { aiSettings_.ext.addPath = x->plugin; });
-        scroll_click("aiset:ext:add");
+        click("aiset:ext:add");
         step(3, [this, x] {
             const auto& u = aiSettings_.ext.user;
             at_check(u.size() == 1 && u[0].kind == ai::ExtensionKind::Plugin && u[0].name == "ext_plugin" &&
@@ -132,7 +133,7 @@ void Editor::at_section_E3(AtScript& at) {
             aiSettings_.ext.addPath = "plugins/relative";
             aiSettings_.ext.addName = "rel";
         });
-        scroll_click("aiset:ext:add");
+        click("aiset:ext:add");
         step(3, [this] {
             at_check(aiSettings_.ext.user.size() == 1 && aiSettings_.ext.addError.find("~/") != std::string::npos,
                      "a relative path is refused with the way to write it (" + aiSettings_.ext.addError + ")");
@@ -141,14 +142,13 @@ void Editor::at_section_E3(AtScript& at) {
             aiSettings_.ext.addError.clear();
         });
         // Pasted hooks.
-        scroll_click("aiset:ext:hooks");
-        scroll_to("aiset:ext:hooks-import", "AI settings###AiSettings");
+        click("aiset:ext:hooks");
         step(3, [this] {
             at_check(aiSettings_.ext.showHooks && at_visible("aiset:ext:hooks-import"),
                      "Paste hooks JSON opens the paste box");
             aiSettings_.ext.hooksText = R"({"hooks":{"PostToolUsee":[]}})";
         });
-        scroll_click("aiset:ext:hooks-import");
+        click("aiset:ext:hooks-import");
         step(3, [this] {
             at_check(aiSettings_.ext.user.size() == 1 &&
                          aiSettings_.ext.hooksMessage.find("PostToolUse") != std::string::npos,
@@ -158,7 +158,7 @@ void Editor::at_section_E3(AtScript& at) {
                 R"({"hooks":{"PostToolUse":[{"matcher":"Edit|Write","hooks":[{"type":"command","command":"echo edited"}]}]}})";
             aiSettings_.ext.hooksName = "log";
         });
-        scroll_click("aiset:ext:hooks-import");
+        click("aiset:ext:hooks-import");
         step(3, [this] {
             const auto& u = aiSettings_.ext.user;
             at_check(u.size() == 2 && u[1].kind == ai::ExtensionKind::Hooks && u[1].name == "log" &&
@@ -166,14 +166,14 @@ void Editor::at_section_E3(AtScript& at) {
                      "Import hooks adds them (" + aiSettings_.ext.hooksMessage + ")");
         });
         // A role off.
-        scroll_click("aiset:ext:role:plugin:ext_plugin:fast");
+        click("aiset:ext:role:plugin:ext_plugin:fast");
         step(3, [this] {
             const auto& r = aiSettings_.ext.user[0].roles;
             at_check(r.size() == 4 && std::ranges::find(r, std::string("fast")) == r.end() &&
                          std::ranges::find(r, std::string("worker")) != r.end(),
                      "switching fast off lists the other four default roles");
         });
-        scroll_click("aiset:ext:inherit", -2);  // small steps: the page is long and one big step jumps over it
+        click("aiset:ext:inherit");
         step(3, [this] { at_check(!aiSettings_.ext.inherit, "the inherit box switches off"); });
         snap("editor_ai_extensions.png");
         click("aiset:ext:save");
@@ -217,7 +217,7 @@ void Editor::at_section_E3(AtScript& at) {
             aiSettings_.ext.addToProject = true;
             aiSettings_.ext.addPath = x->skill;
         });
-        scroll_click("aiset:ext:add");
+        click("aiset:ext:add");
         step(3, [this] {
             const auto& p = aiSettings_.ext.project;
             at_check(p.size() == 1 && p[0].kind == ai::ExtensionKind::Skill && p[0].path == "skills/autotest_gdd" &&
@@ -228,7 +228,7 @@ void Editor::at_section_E3(AtScript& at) {
             aiSettings_.ext.hooksText = R"({"Stop":[{"hooks":[{"type":"command","command":"echo project-hook"}]}]})";
             aiSettings_.ext.hooksName = "stop-log";
         });
-        scroll_click("aiset:ext:hooks-import");
+        click("aiset:ext:hooks-import");
         step(3, [this] {
             const auto& p = aiSettings_.ext.project;
             at_check(p.size() == 2 && p[1].kind == ai::ExtensionKind::Hooks && p[1].source == "project",
@@ -242,15 +242,19 @@ void Editor::at_section_E3(AtScript& at) {
             at_check(!aiSettings_.ext.projectTrusted, "a project's hooks are not trusted just because they were saved");
             aiSettings_.ext.statusAt = -10;
         });
-        step(3, [this] {
-            const auto it = aiSettings_.ext.status.find("hooks:project:stop-log");
-            at_check(it != aiSettings_.ext.status.end() && it->second.find("not trusted") != std::string::npos,
-                     "the hooks of the project show as not trusted");
-            const auto skill = aiSettings_.ext.status.find("skill:project:autotest_gdd");
-            at_check(skill != aiSettings_.ext.status.end() && skill->second.empty(),
-                     "...while the skill (text) is ready");
+        step(1, [this] {
+            atWaitCount_ = 0;
+            atWaitUntil_ = [this] { return at_extensions_looked(); };
         });
-        scroll_click("aiset:ext:review");
+        step(3, [this] {
+            const auto& status = settings_dock().extSeen.status;
+            const auto it = status.find("hooks:project:stop-log");
+            at_check(it != status.end() && it->second.find("not trusted") != std::string::npos,
+                     "the hooks of the project show as not trusted");
+            const auto skill = status.find("skill:project:autotest_gdd");
+            at_check(skill != status.end() && skill->second.empty(), "...while the skill (text) is ready");
+        });
+        click("aiset:ext:review");
         step(3, [this] {
             at_check(aiSettings_.ext.showTrust && at_visible("aiset:ext:trust"),
                      "Review what would run opens the list and the Trust button");
@@ -268,8 +272,9 @@ void Editor::at_section_E3(AtScript& at) {
             at_check(plan.projectSettingsOff,
                      "until then a Claude Code run starts without the project's .claude settings");
         });
-        scroll_to("aiset:ext:trust",
-                  "AI settings###AiSettings");  // the list of what would run grew: the button is below the fold
+        step(1, [this] {
+            at_widget("aiset:ext:trust");
+        });  // the list of what would run grew: the button is below the fold
         snap("editor_ai_extensions_trust.png");
         click("aiset:ext:trust");
         step(4, [this, x] {
@@ -319,15 +324,25 @@ void Editor::at_section_E3(AtScript& at) {
             aiSettings_.ext.projectError.clear();
         });
         click("aiset:ext:save");
+        step(6, [this] {
+            at_check(at_visible("aiset:ext:save-over") &&
+                         read_file(projectDir_ + "/.factoria/extensions.json").find("something-else") !=
+                             std::string::npos,
+                     "Save does not write over a project file that changed outside: it offers to save anyway");
+        });
+        click("aiset:ext:save-over");
         step(6, [this, x] {
             Json j = Json::parse(read_file(x->path), nullptr, false);
             at_check(j.is_object() && !j.contains("extensions") && j["roles"]["worker"]["model"] == "sonnet",
                      "Saving an empty list takes \"extensions\" out of the file and the other keys stay");
             at_check(!ai::load_project_extensions(projectDir_).exists, "...and removes the project's file");
         });
-        click("aiset:ext:close");
+        step(2, [this] {
+            showSettings_ = false;
+            wake_in(0.0, "panels");
+        });
         step(4, [this] {
-            at_check(!showAiSettings_ && !aiSettings_.loaded, "Close closes the window and drops the draft");
+            at_check(!aiCloseAsk_ && !aiSettings_.loaded, "closing Settings with everything saved drops the draft");
         });
         step(1, [this] {
             atWaitCount_ = 0;
@@ -427,14 +442,18 @@ void Editor::at_section_H2(AtScript& at) {
         click("menu:ai");
         click("menu:ai-settings");
         step(4, [this, x] {
-            at_check(showAiSettings_ && aiSettings_.loaded && aiSettings_.path == x->path,
-                     "AI > AI Settings... opens the window on the scratch file");
-            aiSettingsTab_ = 4;  // Extensions
-            aiSettings_.ext.hooksAt = -10;
+            at_check(showSettings_ && aiSettings_.loaded && aiSettings_.path == x->path,
+                     "AI > AI Settings... opens Settings on the scratch file");
+            open_settings("extensions");
+            aiSettings_.ext.statusAt = -10;
+        });
+        step(1, [this] {
+            atWaitCount_ = 0;
+            atWaitUntil_ = [this] { return at_extensions_looked(); };
         });
         // Nothing has run: the saved hooks are listed, the list of runs is empty.
         step(4, [this] {
-            const Json& r = aiSettings_.ext.hooksReport;
+            const Json& r = settings_dock().extSeen.hooks;
             at_check(r.is_object() && r.value("entries", Json::array()).size() == 2,
                      "the saved report lists the two hooks entries");
             at_check(r.value("recentRuns", Json::array()).empty(), "no hook has run yet");
@@ -463,10 +482,14 @@ void Editor::at_section_H2(AtScript& at) {
             at_check(gate && (*gate)["outcome"]["blocked"].get<bool>(),
                      "the JavaScript module blocked scene_delete (" +
                          (gate ? (*gate)["outcome"].dump() : gate.error().to_string()) + ")");
-            aiSettings_.ext.hooksAt = -10;
+            aiSettings_.ext.statusAt = -10;
+        });
+        step(1, [this] {
+            atWaitCount_ = 0;
+            atWaitUntil_ = [this] { return at_extensions_looked(); };
         });
         step(4, [this] {
-            const Json& r = aiSettings_.ext.hooksReport;
+            const Json& r = settings_dock().extSeen.hooks;
             const Json runs = r.value("recentRuns", Json::array());
             at_check(runs.size() == 3, "the tab reads the three runs (" + std::to_string(runs.size()) + ")");
             int failed = 0, blocked = 0;
@@ -483,9 +506,8 @@ void Editor::at_section_H2(AtScript& at) {
                             httpOnlyClaude = h.value("type", std::string()) == "http" && !h.value("runsHere", true);
             at_check(httpOnlyClaude, "an http handler is listed as one FactorIA does not run");
         });
-        // The Hooks section is the last of a long page: scroll until the newest run (the row under Clear) is in view, so
-        // Clear above it is too; stopping at Clear left the table below the fold of the macOS runner's 1024x642 window.
-        scroll_to("aiset:ext:hookrun:first", "AI settings###AiSettings");
+        // The newest run is the row under Clear: bringing it into view brings Clear along.
+        step(1, [this] { at_widget("aiset:ext:hookrun:first"); });
         step(3, [this] {
             at_check(at_shown("aiset:ext:hooks-clear") && at_enabled("aiset:ext:hooks-clear"),
                      "Clear is shown and enabled once there are runs");
@@ -493,14 +515,21 @@ void Editor::at_section_H2(AtScript& at) {
         });
         snap("editor_ai_hooks.png");
         click("aiset:ext:hooks-clear");
+        step(1, [this] {
+            atWaitCount_ = 0;
+            atWaitUntil_ = [this] { return at_extensions_looked(); };
+        });
         step(4, [this] {
             at_check(ai::recent_hook_runs().empty(), "Clear forgot the runs");
-            at_check(aiSettings_.ext.hooksReport.value("recentRuns", Json::array()).empty(),
+            at_check(settings_dock().extSeen.hooks.value("recentRuns", Json::array()).empty(),
                      "...and the tab shows none");
         });
-        click("aiset:ext:close");
+        step(2, [this] {
+            showSettings_ = false;
+            wake_in(0.0, "panels");
+        });
         step(4, [this] {
-            at_check(!showAiSettings_ && !aiSettings_.loaded, "Close closes the window and drops the draft");
+            at_check(!aiCloseAsk_ && !aiSettings_.loaded, "closing Settings with everything saved drops the draft");
         });
         step(1, [this] {
             atWaitCount_ = 0;
@@ -596,9 +625,9 @@ void Editor::at_section_S2(AtScript& at) {
         click("menu:ai");
         click("menu:ai-settings");
         step(4, [this, x] {
-            at_check(showAiSettings_ && aiSettings_.loaded && aiSettings_.path == x->path,
-                     "AI > AI Settings... opens the window on the scratch file");
-            aiSettingsTab_ = 4;  // Extensions
+            at_check(showSettings_ && aiSettings_.loaded && aiSettings_.path == x->path,
+                     "AI > AI Settings... opens Settings on the scratch file");
+            open_settings("savers");
             aiSettings_.ext.saversAt = -10;
         });
         step(3, [this, factId] {
@@ -607,15 +636,14 @@ void Editor::at_section_S2(AtScript& at) {
                      "the savers start on, without a judge");
             at_check(!s.retrospective && s.retrospectiveSteps == 150 && s.retrospectiveCostUsd == 3.0,
                      "...and the retrospective starts off, after 150 steps or $3");
-            const Json& props = aiSettings_.ext.saversReport.value("proposals", Json::object());
+            const Json& read = aiSettings_.ext.saversReport;  // null until the page has read it: the checks fail
+            const Json props = read.is_object() ? read.value("proposals", Json::object()) : Json::object();
             at_check(props.value("toolGroups", Json::array()).size() == 2,
                      "the report lists the two tool group proposals");
             const Json facts = props.value("facts", Json::array());
             at_check(facts.size() == 1 && facts[0].value("id", std::string()) == factId, "...and the one fact");
         });
-        // One notch at a time: the Extensions tab's scroll area is about 270 px high on a 1024x642 display and a default 6-notch
-        // wheel event moves it further than that, so the switch would skip over the visible part and end above it.
-        scroll_to("aiset:saver:loopguard", "AI settings###AiSettings", -1);
+        step(1, [this] { at_widget("aiset:saver:loopguard"); });
         step(3, [this] {
             // (on a small display the window shows the first of them; the clicks below scroll to the others)
             at_check(at_shown("aiset:saver:loopguard") && at_visible("aiset:saver:groups") &&
@@ -631,7 +659,6 @@ void Editor::at_section_S2(AtScript& at) {
         click("aiset:saver:judge:worker");
         click("aiset:saver:groups");
         click("aiset:saver:facts");
-        scroll_to("aiset:saver:retrospective", "AI settings###AiSettings");
         click("aiset:saver:retrospective");
         step(3, [this] {
             const ai::Savers& s = aiSettings_.ext.savers;
@@ -640,7 +667,6 @@ void Editor::at_section_S2(AtScript& at) {
                      "the judge is worker, learned groups and facts are off, the retrospective is on, the loop guard "
                      "is on again");
         });
-        scroll_to("aiset:ext:save", "AI settings###AiSettings");
         click("aiset:ext:save");
         step(4, [this, x] {
             const std::string text = read_file(x->path);
@@ -656,14 +682,13 @@ void Editor::at_section_S2(AtScript& at) {
             aiSettings_.ext.saversAt = -10;
         });
         // Back on, then the answers.
-        scroll_to("aiset:saver:groups", "AI settings###AiSettings");
         click("aiset:saver:groups");
         click("aiset:saver:facts");
         step(3, [this] {
             at_check(aiSettings_.ext.savers.learnedToolGroups && aiSettings_.ext.savers.projectFacts,
                      "learned groups and facts turned back on");
         });
-        scroll_to("aiset:saver:group-accept:worker:scene", "AI settings###AiSettings");
+        step(1, [this] { at_widget("aiset:saver:group-accept:worker:scene"); });
         step(3, [this, x] {
             at_check(at_shown("aiset:saver:group-accept:worker:scene") &&
                          at_visible("aiset:saver:fact-accept:scene.spawn:not_found"),
@@ -682,7 +707,6 @@ void Editor::at_section_S2(AtScript& at) {
                      "...and left the other group undecided");
             aiSettings_.ext.saversAt = -10;
         });
-        scroll_to("aiset:saver:group-decline:worker:assets", "AI settings###AiSettings");
         click("aiset:saver:group-decline:worker:assets");
         step(4, [this, x] {
             const Json store = Json::parse(read_file(x->store), nullptr, false);
@@ -692,7 +716,6 @@ void Editor::at_section_S2(AtScript& at) {
             at_check(read_file(x->agents) == "# Autotest project\n\nSome notes.\n", "AGENTS.md is still untouched");
             aiSettings_.ext.saversAt = -10;
         });
-        scroll_to("aiset:saver:fact-accept:scene.spawn:not_found", "AI settings###AiSettings");
         click("aiset:saver:fact-accept:scene.spawn:not_found");
         step(4, [this, x] {
             const std::string agents = read_file(x->agents);
@@ -700,14 +723,19 @@ void Editor::at_section_S2(AtScript& at) {
                          agents.find("`scene.spawn` fails with `not_found`") != std::string::npos,
                      "Add to AGENTS.md wrote the line under the heading");
             at_check(agents.find("Some notes.") != std::string::npos, "...and kept what was there");
-            const Json report = aiSettings_.ext.saversReport;
+            const Json report =
+                aiSettings_.ext.saversReport.is_object() ? aiSettings_.ext.saversReport : Json::object();
             at_check(report.value("proposals", Json::object()).value("toolGroups", Json::array()).empty() &&
                          report.value("proposals", Json::object()).value("facts", Json::array()).empty(),
                      "nothing is proposed any more");
         });
-        click("aiset:ext:close");
+        click("aiset:ext:save");  // the switches turned back on: closing would ask about them
+        step(2, [this] {
+            showSettings_ = false;
+            wake_in(0.0, "panels");
+        });
         step(4, [this] {
-            at_check(!showAiSettings_ && !aiSettings_.loaded, "Close closes the window and drops the draft");
+            at_check(!aiCloseAsk_ && !aiSettings_.loaded, "closing Settings with everything saved drops the draft");
         });
         step(1, [this] {
             atWaitCount_ = 0;
@@ -737,7 +765,7 @@ void Editor::at_section_S2(AtScript& at) {
 
 void Editor::at_section_K2(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // The Skills list of the AI settings' Extensions tab (docs/SKILLS.md): FactorIA's own skills, one of the project's, on/off per
+    // The Skills list of the Extensions page of Settings (docs/SKILLS.md): FactorIA's own skills, one of the project's, on/off per
     // role kept as skill entries (the engine skill by its "engine:<name>" path), Save writing them to ai.json and to the project's
     // .factoria/extensions.json, and a role then being offered exactly the skills left on for it.
     {
@@ -754,7 +782,6 @@ void Editor::at_section_K2(AtScript& at) {
             setenv(name, value.c_str(), 1);
 #endif
         };
-        const std::string win = "AI settings###AiSettings";
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] { return aiDetected_.load() && !aiDetecting_.load(); };
@@ -786,13 +813,17 @@ void Editor::at_section_K2(AtScript& at) {
         click("menu:ai");
         click("menu:ai-settings");
         step(4, [this, x] {
-            at_check(showAiSettings_ && aiSettings_.loaded && aiSettings_.path == x->path,
-                     "AI > AI Settings... opens the window on the scratch file");
-            aiSettingsTab_ = 4;  // Extensions
+            at_check(showSettings_ && aiSettings_.loaded && aiSettings_.path == x->path,
+                     "AI > AI Settings... opens Settings on the scratch file");
+            open_settings("extensions");
+        });
+        step(1, [this] {
+            atWaitCount_ = 0;
+            atWaitUntil_ = [this] { return at_extensions_looked(); };
         });
         step(4, [this] {
             const auto find = [&](const char* name) -> const ai::SkillInfo* {
-                for (const ai::SkillInfo& s : aiSettings_.ext.skills)
+                for (const ai::SkillInfo& s : settings_dock().extSeen.skills)
                     if (s.name == name && s.shadowedBy.empty()) return &s;
                 return nullptr;
             };
@@ -809,7 +840,7 @@ void Editor::at_section_K2(AtScript& at) {
                      "the Skills table shows an On box per skill");
         });
         // make-art also for the audio role: an entry "engine:make-art" with the roles listed.
-        scroll_to("aiset:ext:skill:role:make-art:audio", win.c_str());
+        click("aiset:ext:skill:open:make-art");  // its roles stand under "More"
         click("aiset:ext:skill:role:make-art:audio");
         step(3, [this] {
             const auto& u = aiSettings_.ext.user;
@@ -823,7 +854,6 @@ void Editor::at_section_K2(AtScript& at) {
                      "orchestrator and audio");
         });
         // tile-levels off.
-        scroll_to("aiset:ext:skill:enabled:tile-levels", win.c_str());
         click("aiset:ext:skill:enabled:tile-levels");
         step(3, [this] {
             const auto& u = aiSettings_.ext.user;
@@ -833,7 +863,7 @@ void Editor::at_section_K2(AtScript& at) {
                      "the On box of tile-levels switches it off in an engine:tile-levels entry");
         });
         // The project's skill: not for the worker. It is kept in the project's file, relative to the project.
-        scroll_to("aiset:ext:skill:role:autotest-notes:worker", win.c_str());
+        click("aiset:ext:skill:open:autotest-notes");  // its roles stand under "More"
         click("aiset:ext:skill:role:autotest-notes:worker");
         step(3, [this] {
             const auto& p = aiSettings_.ext.project;
@@ -844,9 +874,13 @@ void Editor::at_section_K2(AtScript& at) {
                      "path relative to the project");
         });
         step(2, [this] { aiSettings_.ext.statusAt = -10; });  // rescan now
+        step(1, [this] {
+            atWaitCount_ = 0;
+            atWaitUntil_ = [this] { return at_extensions_looked(); };
+        });
         step(3, [this] {
             bool seenOff = false, seenNoWorker = false;
-            for (const ai::SkillInfo& s : aiSettings_.ext.skills) {
+            for (const ai::SkillInfo& s : settings_dock().extSeen.skills) {
                 if (s.name == "tile-levels" && s.shadowedBy.empty()) seenOff = !s.enabled && !s.offered_to("worker");
                 if (s.name == "autotest-notes" && s.shadowedBy.empty())
                     seenNoWorker = !s.offered_to("worker") && s.offered_to("orchestrator");
@@ -892,9 +926,12 @@ void Editor::at_section_K2(AtScript& at) {
             at_check(!offered("worker", "autotest-notes") && offered("orchestrator", "autotest-notes"),
                      "...and autotest-notes by the orchestrator, not the worker");
         });
-        click("aiset:ext:close");
+        step(2, [this] {
+            showSettings_ = false;
+            wake_in(0.0, "panels");
+        });
         step(4, [this] {
-            at_check(!showAiSettings_ && !aiSettings_.loaded, "Close closes the window and drops the draft");
+            at_check(!aiCloseAsk_ && !aiSettings_.loaded, "closing Settings with everything saved drops the draft");
         });
         step(1, [this] {
             atWaitCount_ = 0;
@@ -936,10 +973,6 @@ void Editor::at_section_F2(AtScript& at) {
 #else
             setenv(name, value.c_str(), 1);
 #endif
-        };
-        const auto scroll_click = [&](const std::string& name) {
-            scroll_to(name, "AI settings###AiSettings");
-            click(name);
         };
         const auto probed = [this] {
             std::lock_guard<std::mutex> lock(aiPluginJob_->mu);
@@ -1019,15 +1052,15 @@ void Editor::at_section_F2(AtScript& at) {
         click("menu:ai");
         click("menu:ai-settings");
         step(4, [this, x] {
-            at_check(showAiSettings_ && aiSettings_.loaded && aiSettings_.path == x->path,
-                     "AI > AI Settings... opens the window on the scratch file");
-            aiSettingsTab_ = 4;  // Extensions
+            at_check(showSettings_ && aiSettings_.loaded && aiSettings_.path == x->path,
+                     "AI > AI Settings... opens Settings on the scratch file");
+            open_settings("savers");
         });
         step(1, [this, probed] {
             atWaitCount_ = 0;
-            atWaitUntil_ = probed;
+            atWaitUntil_ = [this, probed] { return probed() && at_visible("aiset:eco:add"); };
         });
-        scroll_to("aiset:eco:add", "AI settings###AiSettings");
+        step(1, [this] { at_widget("aiset:eco:add"); });
         step(3, [this, x] {
             at_check(at_shown("aiset:eco:add") && !at_visible("aiset:eco:installed"),
                      "the TokenEconomizer section offers Add TokenEconomizer...");
@@ -1036,7 +1069,7 @@ void Editor::at_section_F2(AtScript& at) {
         });
         // The confirmation: what will be installed, and nothing has run.
         click("aiset:eco:add");
-        scroll_to("aiset:eco:confirm", "AI settings###AiSettings");
+        step(1, [this] { at_widget("aiset:eco:confirm"); });
         step(3, [this, x] {
             at_check(aiEconomizerConfirm_ && at_shown("aiset:eco:confirm") && at_enabled("aiset:eco:confirm"),
                      "the confirmation shows an Install button (Python 3.12.1 is enough)");
@@ -1051,8 +1084,8 @@ void Editor::at_section_F2(AtScript& at) {
         snap("editor_ai_economizer.png");
         click("aiset:eco:cancel");
         step(3, [this] { at_check(!aiEconomizerConfirm_, "Cancel closes the confirmation"); });
-        scroll_click("aiset:eco:add");
-        scroll_click("aiset:eco:confirm");
+        click("aiset:eco:add");
+        click("aiset:eco:confirm");
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] {
@@ -1068,9 +1101,8 @@ void Editor::at_section_F2(AtScript& at) {
                      "Install ran the marketplace add, then the plugin install");
             at_check(aiEconomizerOk_, "the result is a success: " + aiEconomizerMessage_);
             const Json j = Json::parse(read_file(x->path), nullptr, false);
-            at_check(j.is_object() && j.contains("extensions") &&
-                         j["extensions"]["plugins"]["tokeneconomizer"].value("plugin", std::string()) ==
-                             "tokeneconomizer@tokeneconomizer",
+            at_check(j.is_object() && j.value("/extensions/plugins/tokeneconomizer/plugin"_json_pointer,
+                                              std::string()) == "tokeneconomizer@tokeneconomizer",
                      "ai.json has the plugin entry");
             at_check(j.is_object() && j.contains("limits") && j.contains("roles") && j.contains("providers"),
                      "...and kept its other keys");
@@ -1081,34 +1113,37 @@ void Editor::at_section_F2(AtScript& at) {
         });
         step(1, [this, probed] {
             atWaitCount_ = 0;
-            atWaitUntil_ = probed;
+            atWaitUntil_ = [this, probed] { return probed() && at_visible("aiset:eco:installed"); };
         });
-        scroll_to("aiset:eco:installed", "AI settings###AiSettings");
+        step(1, [this] { at_widget("aiset:eco:installed"); });
         step(3, [this] {
             at_check(at_shown("aiset:eco:installed") && !at_visible("aiset:eco:add"),
                      "the section now reads installed");
         });
         // Save keeps the entry and every other key.
-        scroll_click("aiset:ext:save");
+        click("aiset:ext:save");
         step(4, [this, x] {
             const Json j = Json::parse(read_file(x->path), nullptr, false);
+            const Json plugins =
+                j.is_object() ? j.value("/extensions/plugins"_json_pointer, Json::object()) : Json::object();
             at_check(j.is_object() && j.contains("limits") && j.contains("roles") && j.contains("providers") &&
-                         j["extensions"]["plugins"].size() == 1 &&
-                         j["extensions"]["plugins"].contains("tokeneconomizer"),
+                         plugins.size() == 1 && plugins.contains("tokeneconomizer"),
                      "Save kept the entry (once) and the other keys of ai.json");
         });
         // The entry removed, the plugin still installed: only the entry is offered.
-        scroll_click("aiset:ext:remove:plugin:tokeneconomizer");
-        scroll_click("aiset:ext:save");
+        step(2, [this] { open_settings("extensions"); });  // the list of what is installed stands on this page
+        click("aiset:ext:remove:plugin:tokeneconomizer");
+        click("aiset:ext:save");
+        step(2, [this] { open_settings("savers"); });
         step(1, [this, probed] {
             atWaitCount_ = 0;
-            atWaitUntil_ = probed;
+            atWaitUntil_ = [this, probed] { return probed() && at_visible("aiset:eco:entry"); };
         });
         step(3, [this, x] {
             const Json j = Json::parse(read_file(x->path), nullptr, false);
             at_check(j.is_object() && !j.contains("extensions"), "Remove and Save took the entry out of ai.json");
         });
-        scroll_to("aiset:eco:entry", "AI settings###AiSettings");
+        step(1, [this] { at_widget("aiset:eco:entry"); });
         step(3, [this] {
             at_check(at_shown("aiset:eco:entry") && !at_visible("aiset:eco:add"),
                      "the section offers only the entry, since the plugin is installed");
@@ -1127,13 +1162,15 @@ void Editor::at_section_F2(AtScript& at) {
             at_check(first != std::string::npos && log.find("plugin install ", first + 1) == std::string::npos,
                      "adding only the entry did not install the plugin again");
             const Json j = Json::parse(read_file(x->path), nullptr, false);
-            at_check(j.is_object() && j.contains("extensions") &&
-                         j["extensions"]["plugins"].contains("tokeneconomizer"),
+            at_check(j.is_object() && j.contains("/extensions/plugins/tokeneconomizer"_json_pointer),
                      "ai.json has the entry again");
         });
-        click("aiset:ext:close");
+        step(2, [this] {
+            showSettings_ = false;
+            wake_in(0.0, "panels");
+        });
         step(4, [this] {
-            at_check(!showAiSettings_ && !aiSettings_.loaded, "Close closes the window and drops the draft");
+            at_check(!aiCloseAsk_ && !aiSettings_.loaded, "closing Settings with everything saved drops the draft");
         });
         step(1, [this] {
             atWaitCount_ = 0;

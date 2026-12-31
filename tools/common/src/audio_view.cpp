@@ -22,6 +22,21 @@ AudioSpectrogram audio_spectrogram(const DecodedAudio& audio, int columns, int r
     return out;
 }
 
+AudioSpectrogram audio_spectrogram_range(const float* samples, std::size_t frames, int channels, int rate, double first,
+                                         double last, int columns, int rows) {
+    AudioSpectrogram out;
+    if (frames == 0 || !samples || columns < 1 || rows < 1) return out;
+    audio_mix::Spectrogram s =
+        audio_mix::spectrogram_range(samples, frames, channels, rate, first, last, columns, rows);
+    out.columns = s.columns;
+    out.rows = s.rows;
+    out.minHz = s.minHz;
+    out.maxHz = s.maxHz;
+    out.db = std::move(s.db);
+    out.maxDb = s.maxDb;
+    return out;
+}
+
 AudioViewMetrics audio_view_metrics(const DecodedAudio& audio) {
     AudioViewMetrics out;
     if (audio.frames() == 0) return out;

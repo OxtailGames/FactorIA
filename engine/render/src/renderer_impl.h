@@ -760,6 +760,10 @@ struct Renderer::Impl {
 
     DebugDraw debug;
     RenderStats stats;
+    // What the last frame left to do (Renderer::still_work): filled while it is planned. The two counts beside it are the
+    // denoiser's and the custom history's passes when it started, so still_work() sees whether it declared any.
+    render::StillWork stillWork;
+    std::uint64_t stillDenoiserPasses = 0, stillCustomPasses = 0;
     // The custom materials already counted in stats.materials this frame (a material drawn by two cameras or two passes
     // counts once).
     std::vector<const MaterialAsset*> materialsCounted;

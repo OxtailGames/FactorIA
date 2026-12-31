@@ -788,6 +788,22 @@ Example: assets.list {"folder":"assets","extension":".png"}
 | `folder` | string | no | Project-relative folder. Default "assets". |
 | `extension` | string | no | Only files with this extension, e.g. .png |
 
+## `assets.move` (modifies state)
+
+Since 0.84.0.
+
+Rename or move files and folders, rewriting every reference to them
+
+Capabilities: read, writeProject
+
+Moves files or folders with their sidecar files and rewrites what names them: scenes, prefabs, data documents, factoria.json, path literals and imports in scripts, models, dialogues. All or nothing. `dryRun: true` answers the same and writes nothing. `notRewritten` lists the mentions it could not rewrite (a path built in code, a comment) with file and line: check them. Never use fs.write/fs.delete to rename.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `from` | any | yes | What moves: a project file or folder, or a list of them. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `to` | any | yes | The new path; or a folder that exists, to move into it ("" is the project root). A list gives one new path for each entry of `from`. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `dryRun` | boolean | no | Only answer what would happen. Default false. |
+
 ## `assets.optimize_report`
 
 Since 0.54.0.
@@ -860,7 +876,7 @@ Keep the candidate the person chose: it becomes the slot, the others are dropped
 
 Capabilities: read, writeProject
 
-Answers the review sheet that assets.generate_image {count} made for `slot` (its newest one: a newer sheet for the same slot replaces the older ones, which are refused as superseded) with the number the PERSON chose: never pick for them; show the sheet and ask. Candidate `n` is moved to `slot` and the slot's entry in assets.json gets its provenance (prompt, provider, model, seed, plus `candidates`: the sheet, the number picked, how many there were and the estimated cost of the batch); the candidates' own entries are removed. The other candidates move to .factoria/assets/candidates/<sheet id>/, where review.cleanup deletes them after 7 days. An existing slot file needs overwrite (here or in the generate call) and is kept in the same folder. All or nothing: when a file cannot be moved (open in another program: code busy) nothing changes. Refused: a slot whose newest sheet was already answered (already_picked), and a candidate file that is no longer the picture on the sheet (superseded). The editor's Review window calls it with {sheet, n, slot}. Example: {"slot":"assets/items/potion.png","n":2}
+Answers the review sheet that assets.generate_image {count} made for `slot` (its newest one: a newer sheet for the same slot replaces the older ones, which are refused as superseded) with the number the PERSON chose: never pick for them; show the sheet and ask. Candidate `n` is moved to `slot` and the slot's entry in assets.json gets its provenance (prompt, provider, model, seed, plus `candidates`: the sheet, the number picked, how many there were and the estimated cost of the batch); the candidates' own entries are removed. The other candidates move to .factoria/assets/candidates/<sheet id>/, where review.cleanup deletes them after 7 days. An existing slot file needs overwrite (here or in the generate call) and is kept in the same folder. All or nothing: when a file cannot be moved (open in another program: code busy) nothing changes. Refused: a slot whose newest sheet was already answered (already_picked), and a candidate file that is no longer the picture on the sheet (superseded). The review sheet in the editor's assistant calls it with {sheet, n, slot}. Example: {"slot":"assets/items/potion.png","n":2}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5801,7 +5817,7 @@ Write a new effect document (*.vfx.json) with one burst emitter, as a starting p
 
 Capabilities: read, writeProject
 
-Writes `path` (under assets/, ending in .vfx.json; format factoria.vfx/1, docs/PARTICLES.md "Effect documents") with one emitter part that bursts 16 soft dots, so there is something to see and edit. An existing file is an error unless `overwrite` is true. Change it with vfx.edit, play it with vfx.play, list its problems with vfx.check. The editor's Particle panel (View > Particles) edits the same file. Example: {"path":"assets/vfx/hit.vfx.json","doc":"A hit: sparks."}
+Writes `path` (under assets/, ending in .vfx.json; format factoria.vfx/1, docs/PARTICLES.md "Effect documents") with one emitter part that bursts 16 soft dots, so there is something to see and edit. An existing file is an error unless `overwrite` is true. Change it with vfx.edit, play it with vfx.play, list its problems with vfx.check. The editor's Particle panel (Panels > Particles) edits the same file. Example: {"path":"assets/vfx/hit.vfx.json","doc":"A hit: sparks."}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

@@ -1,0 +1,9 @@
+{
+  "editor": {
+    "settings_tools": {
+      "say": {
+        "toolServersNotSaved": "Tool servers not saved. {why}"
+      }
+    }
+  }
+}

@@ -1,0 +1,212 @@
+{
+  "editor": {
+    "settings": {
+      "doc": {
+        "agents": {
+          "mode": "How much a command-line agent may do without asking you: the permissionMode of its provider in your ai.json."
+        },
+        "android": {
+          "alias": "factoria.json: export.android.signing.alias. The alias of the signing key inside the keystore (the -alias given to keytool), e.g. upload.",
+          "background": "factoria.json: export.android.adaptiveIcon.background. The layer behind the foreground: a colour, or an image (432x432 recommended) that fills it. Default: white.",
+          "foreground": "factoria.json: export.android.adaptiveIcon.foreground. The 108dp foreground layer of the adaptive icon (Android 8+): a square PNG of the whole layer (432x432 recommended) on a transparent background; only its inner 66dp circle is sure to stay visible. Empty: the icon scaled into that safe zone.",
+          "format": "factoria.json: export.android.format. What the export produces: an APK, an AAB (Google Play bundle) or only the Gradle project. The Export window's format menu changes this same setting.",
+          "found": "What an Android export would use now, with this computer's settings (searching folders only: nothing is started).",
+          "headset": "factoria.json: export.android.headset. The headset the app is made for: its manifest, processors, SDK levels and the checks of its shop (docs/EXPORTING.md, Android headsets). For the game to start in the headset, factoria.json needs \"xr\": {\"start\": \"auto\"}.",
+          "icon": "factoria.json: export.android.icon. The launcher icons (48 to 192 px, round and square) are generated from it unless the adaptive icon says otherwise. Empty: the game icon.",
+          "jdk": "~/.factoria/export.json: android.jdk. The folder of a JDK 17 or newer (it holds bin/java). Empty: FactorIA looks at JAVA_HOME, Android Studio's bundled JDK and Unity Hub's.",
+          "keyPassword": "~/.factoria/export.json: android.keyPassword (optional). The FACTORIA_ANDROID_KEY_PASSWORD environment variable wins over it. Without one the keystore password is used.",
+          "keystore": "factoria.json: export.android.signing.keystore. The keystore file (.keystore or .jks) that signs release builds: project-relative, or absolute (keystores are better kept outside the repository).",
+          "minSdk": "factoria.json: export.android.minSdk. The lowest Android API level the app installs on. 26 (Android 8.0) is the lowest; it must not be above the target.",
+          "monochrome": "factoria.json: export.android.adaptiveIcon.monochrome. Optional single-colour PNG with transparency (432x432 recommended) that Android 13+ tints for themed icons. Empty: the icon is not themed.",
+          "passwords": "Never stored in the project. They come from the FACTORIA_ANDROID_KEYSTORE_PASSWORD and FACTORIA_ANDROID_KEY_PASSWORD environment variables, or from this computer's settings.",
+          "permissions": "factoria.json: export.android.permissions. Extra <uses-permission> entries for what the game's scripts or features need (the engine itself needs none).",
+          "remember": "Keeps the signing passwords on this computer, in plain text, readable only by you. Untick it to remove them from the file (the environment variables still work). Never put them in the project.",
+          "sdk": "~/.factoria/export.json: android.sdk. The folder of the Android SDK. Empty: FactorIA looks at ANDROID_HOME, the usual Android Studio folder and Unity Hub's.",
+          "storePassword": "~/.factoria/export.json: android.keystorePassword. The FACTORIA_ANDROID_KEYSTORE_PASSWORD environment variable wins over it.",
+          "targetSdk": "factoria.json: export.android.targetSdk (also the compileSdk). The Android API level the app is built and tested against. Default 36; Google Play asks for a recent one for new apps and updates.",
+          "versionCode": "factoria.json: export.android.versionCode. A whole number that must grow with every upload to Google Play. 0: derived from the game's version (1.2.3 becomes 10203)."
+        },
+        "assets": {
+          "askAbove": "A paid call whose estimate is above this waits for your yes in the AI chat. 0 asks before every paid call.",
+          "image": "Which service makes the images the AI asks for, and with which model.",
+          "keys": "The keys of the providers in use: from an environment variable or pasted here.",
+          "model3d": "Which service makes the 3D models the AI asks for, and with which model.",
+          "music": "Which service makes the music the AI asks for, and with which model.",
+          "onlyListed": "On: the AI searches and fetches only the listed sites, never the open internet. Off: it looks there first.",
+          "perDay": "The same for all of today's paid calls of this project, in every editor and terminal. 0: no limit.",
+          "perRun": "A paid call that would take one AI run past this is refused before the provider is called. 0: no limit.",
+          "program": "A command of yours that makes an asset: its program and arguments.",
+          "sites": "Websites the AI looks at for images, models, sounds and fonts.",
+          "sound": "Which service makes the sound effects the AI asks for, and with which model.",
+          "voice": "Which service makes the speech the AI asks for, with which model and voice."
+        },
+        "extensions": {
+          "add": "A plugin folder or .zip, a skill folder or an installed Claude Code plugin.",
+          "hooks": "Programs that run when something happens: paste them, and see what ran.",
+          "inherit": "On: what you installed in Claude Code keeps working in FactorIA's runs. Off: runs get only the list here.",
+          "list": "The plugin folders, skill folders and hooks the AI agents load.",
+          "skills": "Topic guides the AI reads when the work needs them, on or off per role.",
+          "trust": "A project's plugins, hooks and Claude Code settings load only after you trust it."
+        },
+        "feedback": {
+          "github": "Optional sign-in: reports then carry your GitHub login.",
+          "id": "A random number that lets the developers count reports once. Reset it here.",
+          "mode": "Whether what the engine lacked is sent to its developers: always, ask each time, or never.",
+          "outbox": "What waits to be sent, what failed and why, and Send now.",
+          "project": "This project's own choice, kept in your settings file and not in the project."
+        },
+        "general": {
+          "icon": "A square PNG or JPG (1024x1024 recommended, at least 512x512) that becomes the icon of every platform. A platform's own page can use another picture.",
+          "id": "factoria.json: id. The reverse-DNS identifier (com.example.mygame): Android's applicationId and iOS's bundle id.",
+          "name": "factoria.json: name. The name of the app on every platform.",
+          "orientation": "factoria.json: display.orientation. landscape, portrait or any (phones).",
+          "resolution": "factoria.json: display.width and display.height.",
+          "setup": "Exporting needs a few things that are not part of the game: the Android build tools, the players of the other platforms, CMake and Xcode. FactorIA can install them for you.",
+          "version": "factoria.json: version. Android's versionName and, unless you set one, the numbers behind its versionCode."
+        },
+        "graphics": {
+          "compArtefacts": "render.screen.composite.artefacts, 0 to 1. Chroma bleed, dot crawl and colour fringing.",
+          "compStandard": "render.screen.composite.standard. ntsc: the colour carrier's phase moves every frame (dot crawl); pal: it flips on every line, which cancels most of the crawl and averages the colour of two lines.",
+          "crtBloom": "render.screen.crt.bloom, 0 to 1. The glow of bright pixels.",
+          "crtCurvature": "render.screen.crt.curvature, 0 to 1. How much the tube bulges (black outside it).",
+          "crtMask": "render.screen.crt.mask. The phosphor mask: aperture (vertical RGB stripes), slot (stripes broken into slots) or shadow (RGB dots); none draws no mask.",
+          "crtMaskStrength": "render.screen.crt.maskStrength, 0 to 1. How much the mask tints the pixels.",
+          "crtPersistence": "render.screen.crt.persistence, 0 to 1. How much of the last frame's light is still there (phosphor afterglow).",
+          "crtScanlines": "render.screen.crt.scanlines, 0 to 1. How dark the gap between two scanlines is.",
+          "crtVignette": "render.screen.crt.vignette, 0 to 1. Darkening of the corners.",
+          "dynEnabled": "render.dynamicResolution.enabled. The render scale follows the frame time so the game holds the target: it multiplies into the render scale and the upscaler's quality, between the two scales below, in steps and at most twice a second. Off (the default) draws at the fixed render scale. It runs in the player, not in the editor's own viewport.",
+          "dynMax": "render.dynamicResolution.maxScale, 0.25 to 1. The largest share, and where the controller starts.",
+          "dynMin": "render.dynamicResolution.minScale, 0.25 to 1. The smallest share of the render size's width and height the controller may use; 0.5 is a quarter of the pixels.",
+          "dynTarget": "render.dynamicResolution.targetMs. The frame time to hold: 33.3 is 30 fps, 16.7 is 60 fps, 8.3 is 120 fps (4 to 100). 0, the default, follows one refresh of the display (the OS's rate, else an estimate from the frame times, else 60 Hz).",
+          "fgMinFps": "render.frameGeneration.minBaseFps (0 to 1000). The frame rate the game renders at, generated frames not counted, below which generation switches off: a generated frame between two slow ones adds delay and shows artefacts. It comes back at 10% above. 0 never switches off.",
+          "fgMode": "render.frameGeneration.mode. off (the default) loads no SDK. auto takes the SDK of the GPU's maker when it can run (NVIDIA DLSS, AMD FSR 3, Intel XeSS). dlss, fsr and xess name one SDK; a mode this machine cannot run is greyed out with the reason, and a run shows the rendered frames only. A generated frame sits between two rendered ones, so the display shows more frames than the game renders. It runs only in a game window on Direct3D 12 or Vulkan with the temporal upscaler (a render scale below 1), and a provider takes part in making the window, so it is chosen when the game starts. The editor's own viewport never generates.",
+          "latBoost": "render.latency.boost. Keeps the GPU clocks up while the game waits, for less latency at more power (Reflex and XeLL). Anti-Lag 2, the engine's own pacing and off have no such switch.",
+          "latMode": "render.latency.mode. off (the default) paces nothing. auto takes the SDK of the GPU's maker when it can run (AMD Anti-Lag 2, Intel XeLL, NVIDIA Reflex), else the engine's own pacing. reflex, antilag2 and xell name one SDK; a mode this machine cannot run is greyed out with the reason, and a run falls back to the engine's own pacing. Only a run of the game paces: the editor's own viewport never does.",
+          "lcdGhosting": "render.screen.lcd.ghosting, 0 to 1. How much of the last frame's picture is still there (a slow pixel response).",
+          "lcdGrid": "render.screen.lcd.gridStrength, 0 to 1. How dark the gaps between the pixels are.",
+          "lcdTint": "render.screen.lcd.tint, [r, g, b] each 0 to 1. The colour of the backlight (a green-grey for a handheld).",
+          "lrEnabled": "render.lowRes.enabled. Draws the game at the fixed size below (a console-like 320x240, say) whatever the window is, then scales it to the window. Off (the default) draws at the window's size.",
+          "lrFilter": "render.lowRes.filter. How a pixel is sampled when scaled up: nearest (hard edges), sharpBilinear (hard with a smooth one-pixel edge, no shimmer at a fractional scale) or linear (soft).",
+          "lrHeight": "render.lowRes.height, 8 to 4096. The picture's height in pixels.",
+          "lrHud": "render.lowRes.hud. low draws the HUD and the UI into the low picture (as pixelated as the game); native draws them at the design size over it (sharp text).",
+          "lrPixelAspect": "render.lowRes.pixelAspect, 0 or 0.25 to 4. The shape of one pixel on the screen, width over height: 0 is square; 1.1428 shows 256x224 as the nearly 4:3 picture a TV made of it.",
+          "lrScaling": "render.lowRes.scaling. integer scales by whole multiples (every pixel the same size, the rest black), fit as large as fits with the right aspect (uneven pixels), stretch fills the window.",
+          "lrWidth": "render.lowRes.width, 8 to 4096. The picture's width in pixels.",
+          "preset": "render.graphicsPreset. low, medium, high and ultra lower what the scenes ask for (shadows, ambient occlusion, reflections, level-of-detail distances...), never raise it; custom, the default, is no layer: the game looks as its author made it.",
+          "ptEnabled": "render.pathTracer.enabled. A reference picture, not a game mode.",
+          "ptMax": "render.pathTracer.maxSamples. 0: it never stops.",
+          "ptSamples": "render.pathTracer.samplesPerFrame.",
+          "rtAo": "render.rayTracing.ao. Ambient occlusion by tracing.",
+          "rtEnabled": "render.rayTracing.enabled. Traced shadows, ambient occlusion, reflections and global illumination, where the machine can trace rays.",
+          "rtGi": "render.rayTracing.gi. Bounced light by tracing.",
+          "rtRays": "render.rayTracing.raysPerPixel. More rays, less noise and more cost.",
+          "rtReflections": "render.rayTracing.reflections. Reflections by tracing.",
+          "rtShadows": "render.rayTracing.shadows. Which lights cast traced shadows.",
+          "rtTranslucency": "render.rayTracing.translucency. Glass and water by tracing.",
+          "scMode": "render.screen.mode. The way the finished picture is shown: none (no pass, the default), crt (scanlines, phosphor mask, curvature, glow), lcd (pixel grid, ghosting, tint), composite (NTSC or PAL colour bleed) or vhs (tracking, noise, chroma shift). It covers the HUD and the UI too. With render.lowRes on, a scanline is one row of the low picture.",
+          "sharpness": "render.upscaler.sharpness, 0 to 1. The contrast-adaptive sharpen of the spatial and temporal modes; the plain stretch has none.",
+          "upscalerMode": "render.upscaler.mode. stretch is the plain blit (the default); spatial is our edge-adaptive upscale plus sharpen; temporal accumulates jittered frames; metalfx is Apple's MetalFX (Metal only); dlss, xess and fsr are NVIDIA DLSS, Intel XeSS and AMD FSR 3.1 (Windows, each needs its SDK: `factoria setup streamline`, `xess` or `fidelityfx`); auto takes the GPU maker's own SDK when it is installed, else the best this GPU draws. A mode the GPU cannot draw draws as the next best one; read window.upscaler.effectiveMode in a script for what draws.",
+          "upscalerQuality": "render.upscaler.quality. How much smaller than the window the frame is drawn: native 1, quality 1/1.5, balanced 1/1.7, performance 1/2, ultraPerformance 1/3 of its width and height.",
+          "vhsChroma": "render.screen.vhs.chromaShift, 0 to 1. How far the colour is shifted off the picture.",
+          "vhsNoise": "render.screen.vhs.noise, 0 to 1. Tape noise.",
+          "vhsTracking": "render.screen.vhs.tracking, 0 to 1. The tracking bands that roll up the picture.",
+          "vhsWobble": "render.screen.vhs.wobble, 0 to 1. The horizontal jitter of the lines."
+        },
+        "interface": {
+          "language": "The language of the editor's menus, panels and messages: the system's, or one the editor has.",
+          "logLines": "How many lines of the log are kept in memory, 1000 to 2000000.",
+          "logMemory": "The most memory the log history takes, 4 to 1024 MB.",
+          "motion": "Nothing slides or fades in the interface. The system's own setting counts too.",
+          "names": "Off: Select, Move, Turn, Size, Export, Panels and the tabs behind show only an icon.",
+          "onDemand": "The editor draws a frame when something changes: your input, a command of the AI, a running game, an animation. The rest of the time it sleeps, which saves battery. Off: a frame on every refresh of the display.",
+          "playFull": "Play shows the game alone, with Pause and Stop over it.",
+          "scale": "How big the editor's interface is drawn.",
+          "theme": "The colours of the toolbar, the tabs, the menus and the fields of the frame: the system's, dark or light.",
+          "trackpad": "The viewport camera is moved as a trackpad does it: two fingers pan and pinch zooms, instead of the wheel."
+        },
+        "ios": {
+          "buildNumber": "factoria.json: export.ios.buildNumber (CFBundleVersion). Up to three whole numbers separated by dots, e.g. 42 or 1.2.3; it must grow with every App Store upload of the same version. Empty: the game's version.",
+          "icon": "factoria.json: export.ios.icon. The App Store icon (1024x1024, no transparency) is made from it. Empty: the game icon.",
+          "iconBackground": "factoria.json: export.ios.iconBackground. The App Store rejects icons with transparency, so transparent pixels of the icon take this colour. Default: white.",
+          "teamId": "factoria.json: export.ios.teamId. Your Apple developer Team ID (10 capital letters and digits, at developer.apple.com/account under Membership details), used to sign device builds. Default: the FA_IOS_DEVELOPMENT_TEAM environment variable, which wins when it is set."
+        },
+        "linux": {
+          "categories": "factoria.json: export.linux.categories. The menu categories of the .desktop file (its Categories= line; the entries are joined with ';'). Default: Game.",
+          "icon": "factoria.json: export.linux.icon. The PNG of the build (256 px) and the window icon. Empty: the game icon."
+        },
+        "macos": {
+          "buildNumber": "factoria.json: export.macos.buildNumber (CFBundleVersion). Up to three whole numbers separated by dots, e.g. 42 or 1.2.3; the Mac App Store needs it to grow with every upload of the same version. Empty: the game's version. The sandbox capabilities (export.macos.entitlements) are edited in factoria.json.",
+          "category": "factoria.json: export.macos.category (LSApplicationCategoryType in Info.plist). The Mac App Store category of the app; pick one of Apple's game categories or type another one.",
+          "copyright": "factoria.json: export.macos.copyright. The notice shown in the app's About information. Empty: none.",
+          "icon": "factoria.json: export.macos.icon. The icon of the .app (an .icns with 16 to 1024 px and the @2x sizes). Empty: the game icon.",
+          "minimumSystemVersion": "factoria.json: export.macos.minimumSystemVersion. The oldest macOS the app runs on, as major.minor. 11.0 is the lowest: the player needs macOS 11."
+        },
+        "memory": {
+          "add": "A fact, a decision or a preference the assistant keeps about this project.",
+          "entries": "The entries of .factoria/ai/memory.json by kind, and what was removed: edit, delete, restore.",
+          "tidy": "Merge duplicates and drop stale entries: a preview first, then Apply."
+        },
+        "roles": {
+          "artCritic": "Looks at the game and judges its art. Read only, and only when you ask.",
+          "artist": "Makes the game's art: images, textures, sprites, models, UI skins, the look.",
+          "audio": "Makes the game's audio: sound effects, music, voice, mixing.",
+          "fast": "Small mechanical edits, quickly.",
+          "orchestrator": "Plans, reviews and delegates to the other roles.",
+          "reviewer": "Plays the game, reviews it and scores it. Read only, and only when you ask.",
+          "worker": "Implements features and fixes."
+        },
+        "savers": {
+          "economizer": "Microsoft's plugin for Claude Code that cuts the tokens a coding agent spends.",
+          "facts": "Proposes a line for the project's AGENTS.md when runs keep failing the same way. Written when you accept.",
+          "groups": "Proposes loading up front the tools a project's runs keep asking the catalog for. Nothing applies alone.",
+          "judge": "A role whose model reads the stuck run and writes the redirect: one short model call each time.",
+          "loopGuard": "The same command failing the same way three times in a run gets one short redirect to another way.",
+          "proposals": "Proposals that wait for your answer.",
+          "retroCost": "A run that cost this many US dollars is looked at.",
+          "retroSteps": "A run of this many model calls is looked at.",
+          "retrospective": "After a long run, one short call of the fast role looks for waste and notes it in ENGINE_FEEDBACK.json."
+        },
+        "setup": {
+          "android": "The JDK and the Android SDK, to build APK and AAB files.",
+          "appimage": "Packs a Linux export into one file.",
+          "cmake": "Builds native code of plugins.",
+          "directstorage": "Faster loading on Windows.",
+          "dxc": "Compiles shaders for Direct3D.",
+          "ffmpeg": "Reads and writes video.",
+          "fidelityfx": "AMD's upscaler and frame generation.",
+          "folder": "The folder of this computer where FactorIA installs the tools it needs to export.",
+          "launcher": "The factoria command and shortcuts of this computer.",
+          "players": "What exports for the other desktops are built from.",
+          "shaders": "Compiles the shaders of a project.",
+          "streamline": "DLSS and Reflex.",
+          "vscode": "The editor extension for scripts and debugging.",
+          "webplayer": "What a web export is built from.",
+          "xcode": "Apple's tools, to build for macOS and iOS.",
+          "xess": "Intel's upscaler and low latency."
+        },
+        "tools": {
+          "paste": "Add what a service's documentation gives for Claude Code or another AI tool.",
+          "servers": "The MCP servers the AI may use: address or program, headers, environment variables, API key, note, the roles that get each one, timeout. Add, edit, test, switch off, remove."
+        },
+        "trust": {
+          "state": "Whether this computer lets the project run the code it carries (scripts, tools, plugins and extensions), and what that code is."
+        },
+        "windows": {
+          "backgroundColor": "factoria.json: export.windows.msix.backgroundColor. #RRGGBB or transparent.",
+          "description": "factoria.json: export.windows.msix.description. The short description Windows shows. Empty: the display name.",
+          "displayName": "factoria.json: export.windows.msix.displayName. The name of the app in the Start menu. Empty: the game's name.",
+          "format": "factoria.json: export.windows.format. folder: only the folder. msix: also <name>-windows.msix next to it. The Export window's format menu changes this same setting.",
+          "icon": "factoria.json: export.windows.icon. The icon of the .exe and of the game window. Empty: the game icon.",
+          "identityName": "factoria.json: export.windows.msix.identityName. Package/Identity/Name of Partner Center (Product identity), e.g. 12345MyStudio.MyGame.",
+          "minVersion": "factoria.json: export.windows.msix.minVersion. The oldest Windows 10 build (10.0.17763.0 = version 1809).",
+          "publisher": "factoria.json: export.windows.msix.publisher. Package/Identity/Publisher of Partner Center, copied exactly (CN=...).",
+          "publisherDisplayName": "factoria.json: export.windows.msix.publisherDisplayName. The publisher name players see (Package/Properties/PublisherDisplayName).",
+          "version": "factoria.json: export.windows.msix.version. Four numbers (1.2.3.0); the Store needs the fourth to be 0. Empty: the game's version with .0 added."
+        },
+        "editorfiles": {
+          "list": "The windows, Inspector controls, actions, scene drawings and file editors the project adds to the editor (tools/): how each one is, and which of two is used."
+        }
+      }
+    }
+  }
+}

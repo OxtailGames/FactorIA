@@ -116,12 +116,14 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
           "timelineHost dialogueHost dataFilesChanged dataProbe lipSyncHooks faceHooks removalObservers vfxHost "
           "designToWindow sceneChangeAllow sceneChangeDone"},
          {"left: watching the files on disk, whose time does not go back",
-          "dataGeneration endedFrames watched watchSeeded watchTimer projectMtime"},
+          "dataGeneration endedFrames watched watchSeeded watchTimer projectMtime watcher filesRevision"},
          {"left: outside the game (a purchase or a sent message happened) or the player's choice",
           "platform websocketClient validatorTime i18n"},
          {"left: the machines at the other end do not go back, so play.restore is refused while a session runs",
           "netHub netSession netLobby netRoster testPlay"},
          {"left: of the scene that was loaded, and a restore stays in its scene", "sceneFromJson"},
+         {"left: the host's switch to keep the last picture through a paused frame, and what that frame made of it",
+          "keepPicture skipDraw"},
          {"left: the headset, a device; what the game knows of it is in Input",
           "xrPlay xrStartPending xrOffPending xrReturnButton"},
          {"left: the session's say on who may take a thing (Engine::set_xr_ownership), not state", "xrOwnership"},
@@ -274,9 +276,10 @@ TEST_CASE("snapshot members: the UI's interaction state and the audio") {
           "redo step stepMarked stepShots"},
          {"left: the mixer, the device and the queue of commands to it",
           "VoiceTap mixer apiMu depth batchSeq curBatch cmdSeq staged stagedDroppable stagedLossy stagedPlays "
-          "stagedKeys "
+          "stagedKeys demand held "
           "pendingEnds commandsDropped settingsDropped voicesStolen voicesRejected commandsCoalesced dropWarned "
-          "keepWarned resyncVoices resyncBuses resyncMusic rejectWarned inited device autoAdvance manual web "
+          "keepWarned resyncVoices resyncBuses resyncMusic rejectWarned inited device autoAdvance openFailed failedAt "
+          "manual web "
           "streamLogged streamService deviceRate deviceChannels carry lastPeak stamp tapUse paused svc"},
          {"left: caches and loads of files", "clips untraced jobsInFlight musicCache musicCacheBudget musicDeparted "
                                              "musicDevice musicEnts musicEpoch musicErrors musicLoads musicOrphans "

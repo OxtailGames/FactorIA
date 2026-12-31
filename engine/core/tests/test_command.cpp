@@ -247,8 +247,11 @@ TEST_CASE("CommandRegistry interceptor: refuse, change the arguments, add to the
         if (r.ok) r.result["seen"] = true;
     };
     CHECK_FALSE(reg.has_interceptor());
+    CHECK_FALSE(reg.intercepts("t.echo"));
     reg.set_interceptor(icp);
     CHECK(reg.has_interceptor());
+    CHECK(reg.intercepts("t.echo"));  // what the interceptor wants, and only that
+    CHECK_FALSE(reg.intercepts("t.skipped"));
 
     auto refused = reg.call("t.refused");
     REQUIRE_FALSE(refused.ok);
@@ -1179,4 +1182,40 @@ TEST_CASE("command: a command the profile leaves out answers the teaching error,
     reg.add(late, [](const Json&) { return Json::object(); });
     CHECK_FALSE(reg.find_unavailable("late.cmd"));
     CHECK(reg.call("late.cmd").ok);
+}
+
+TEST_CASE("command: a watch sees the outermost calls of its thread, and may refuse one") {
+    CommandRegistry reg = make_registry();
+    CommandInfo outer;
+    outer.name = "test.outer";
+    outer.readOnly = false;
+    outer.category = "test";
+    reg.add(outer, [&reg](const Json&) { return reg.call("math.add", {{"a", 1}}).result; });
+
+    std::vector<std::string> seen;
+    bool refuse = false;
+    CommandWatch watch;
+    watch.before = [&](std::string_view name, const Json&) -> std::optional<CommandResult> {
+        if (!refuse) return std::nullopt;
+        CommandResult r;
+        r.error = Json::object({{"code", "folder_locked"}, {"message", std::string(name)}});
+        return r;
+    };
+    watch.after = [&](std::string_view name, const Json&, const CommandResult& r) {
+        seen.push_back(std::string(name) + (r.ok ? "" : " failed"));
+    };
+    {
+        const CommandWatchScope watched(watch);
+        CHECK(reg.call("test.outer").ok);  // the call its handler makes is part of it
+        CHECK_FALSE(reg.call("test.fail").ok);
+        refuse = true;
+        const CommandResult r = reg.call("math.add", {{"a", 1}});
+        CHECK_FALSE(r.ok);
+        CHECK(r.error.value("code", "") == "folder_locked");
+        std::thread([&reg] {
+            CHECK(reg.call("math.add", {{"a", 1}}).ok);
+        }).join();  // another thread's calls are its own
+    }
+    CHECK(reg.call("math.add", {{"a", 1}}).ok);
+    CHECK(seen == std::vector<std::string>{"test.outer", "test.fail failed"});
 }

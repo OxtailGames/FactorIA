@@ -331,6 +331,13 @@ TEST_CASE("realtime probe: the atlas tile holds the same capture as the synchron
     Renderer::ProbePage page;
     REQUIRE(o.r.probe_capture(w, probe, page, &error));
     for (int c = 0; c < 3; ++c) CHECK(std::fabs(shRow[std::size_t(c)] - page.sh[0][c]) < 0.05f);
+    // One probe of six faces, twice over: with 12 faces a frame and with 2.
+    CHECK(o.r.still_work().probes == 3);
+    CHECK(o.r.still_work().gi == 0);
+    o.r.probe_set_budget(2);
+    o.frame(w);
+    CHECK(o.r.still_work().probes == 7);
+
     // What the synchronous capture drew did not disturb the atlas.
     std::vector<float> after;
     REQUIRE(renderer_read_probe_atlas(o.r, tile.x + kProbeBorder, tile.y + kProbeBorder, 128, 128, after, &error));

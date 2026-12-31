@@ -1,4 +1,4 @@
-// A QR code encoder (ISO/IEC 18004, model 2), byte mode only, written for the editor's "Play on phone" window: the LAN
+// A QR code encoder (ISO/IEC 18004, model 2), byte mode only, written for the editor's "Play on phone" (the Devices panel): the LAN
 // URL of the web build is drawn as a code the phone's camera reads. No library.
 //
 // qr_encode() picks the smallest version (1 to 40) that holds the bytes at the chosen error correction level and the

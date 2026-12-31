@@ -74,7 +74,7 @@ covers `color_space.glsl` and `sky_common.glsl`; the sky defines no preprocessor
   `RenderStats.materialFallbacks`. The sky is also baked into the cubes that light the meshes (`renderer_env.cpp`,
   "The sky material lights the meshes" below); without a sky material `fa_env_sky` and `fa_env_horizon` (the gradient) light them as before. The reflection
   probes keep following `skyColor` and `horizonColor`.
-- **Editor.** View > Scene settings (`scene_settings_model.*`, `scene_settings_panel.cpp`) edits the settings through
+- **Editor.** The level's Scene settings in the Inspector (`scene_settings_model.*`, `scene_settings_panel.cpp`) edits the settings through
   `scene.set_component` on `SceneSettings` with no `id` (`patch_settings` in `fa::scene` applies the fields all or nothing,
   `skyMaterialParams` merges); the editor's undo plan for it (`plan_set_settings`) puts back exactly the fields of the call.
 
@@ -172,7 +172,7 @@ a call and either in another kind. Which image is bound, and when it is valid, i
   one warning per `path|reason` (`warnedCustomPass`, cleared on a scene change). A hot reload swaps the material's programs as for
   the other kinds.
 - **Reported.** `render.supports` has the Engine feature `postMaterials`; `postprocess.get {resolved: true}` has `customPasses`
-  and `customPassProblems`; the editor's Post-processing panel edits the list (`postfx_custom.h` makes each edit one whole-array
+  and `customPassProblems`; the editor's Post-processing section edits the list (`postfx_custom.h` makes each edit one whole-array
   `postprocess.set`, one undo step).
 
 ## Meshes drawn from a compute buffer (M72.4, P18a)

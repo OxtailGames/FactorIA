@@ -90,7 +90,10 @@ struct EngineConfig {
     // The graphics context was opened before init by Renderer::open_context (run_windowed does, so the window shows a first
     // frame before the game's files are read): the renderer uses it instead of opening one. Ignored without a window.
     bool adoptGraphicsContext = false;
-    bool audioDevice = true;    // false = null audio device (always false when headless)
+    bool audioDevice = true;  // false = null audio device (always false when headless)
+    // Above 0, for a tool that is mostly silent: the device is opened by the first sound and closed after this many
+    // seconds without one (Audio::set_on_demand). 0: opened at start and kept, as a game does.
+    double audioIdleCloseSeconds = 0.0;
     int width = 0, height = 0;  // override design resolution (0 = project)
     std::uint64_t seed = 1;     // world RNG seed
     // Worker threads of the job system (fa/core/jobs.h): "auto", "inline" or a number 0..32; "" = the FA_JOB_THREADS
@@ -170,6 +173,11 @@ struct EngineConfig {
     // and songs: a song reloads in the MusicPlayers that play it) and leave scripts, scenes and locales alone. For
     // hosts that manage those themselves (the editor). Ignored when hotReload is on, which already watches everything.
     bool hotReloadAssets = false;
+    // How hot reload learns of changes: a FileWatcher on a thread (FSEvents, inotify, ReadDirectoryChangesW; the files
+    // are looked at only when it says so) or a look at all of them every 0.25 s inside a frame. Unset: the watcher for a
+    // windowed engine on a desktop, the look for a headless one (a test or a command steps frames and expects the reload
+    // in them). A game without hot reload opens none.
+    std::optional<bool> fileWatcher;
     bool editorMode = false;  // editor drives the loop; game starts paused
     RenderMode renderMode = RenderMode::Always;
     // Isolate script storage (the `storage` module) in memory: nothing is read from or written to disk. Headless
@@ -351,11 +359,24 @@ public:
     void set_host_rewind(std::optional<ProjectSettings::RewindSettings> settings);
     // What play.snapshots answers, without going through the command registry.
     Json rewind_status() const;
+    // Grows each time files of the project changed on disk (every file while a FileWatcher runs, the folders of hot
+    // reload otherwise). A panel that shows a file looks at it again when this differs from what it saw.
+    std::uint64_t files_revision() const;
+    // What tells the engine of changes: "fsevents", "inotify", "windows", "poll", or "" without a FileWatcher (the engine
+    // looks itself, every 0.25 s of its frames).
+    const char* file_watcher() const;
     // Reads again project files that a tool has just written (project-relative paths) without waiting for the hot reload
     // poll, and also when two writes fell in one step of the file system's clock (the poll compares file times): pictures,
     // models and materials of the renderer, and the CPU mesh surfaces of .glb/.gltf files. For editor tools; a running
     // game is not told anything else.
     void reload_assets(const std::vector<std::string>& paths);
+    // The host renamed files of the project (assets.move). `movedTo` answers where a project-relative path went, "" when
+    // it stayed; `rewritten` holds the files (by their new paths) whose content changed. The watch of the files follows,
+    // so hot reload sees no file gone and no new one; the current scene keeps its world and takes its new path; the
+    // rewritten assets and factoria.json are read again. The host rewrites the world's own references itself, before the next
+    // frame or over several.
+    void files_moved(const std::function<std::string(const std::string&)>& movedTo,
+                     const std::vector<std::string>& rewritten);
     std::uint64_t frame_index() const;
     std::uint64_t fixed_step_index() const;  // fixed simulation steps run so far (frame(dt) runs 0..5 of them)
     bool quit_requested() const;
@@ -380,8 +401,15 @@ public:
     // picture has none of its lines, and lines queued since the last draw are gone. For measuring (the GPU timers answer a few
     // frames late, render.frame_graph's profileFrames).
     void redraw(int frames = 1);
-    // True when frames were simulated since the last draw (always false in RenderMode::Always).
+    // True when the world was not drawn since a frame could have changed it (RenderMode::OnDemand, or keep_picture).
     bool render_pending() const;
+    // For an editor that shows the game's target as a picture (EngineConfig::editorMode): while on, frame() of a paused
+    // engine does not draw, so the target keeps the last picture and render_pending() is true; render_now() and a
+    // screenshot draw the current state. It draws all the same with an XR session, before the first picture, and while a
+    // LevelGeometry still has columns to build. No effect on a running game.
+    void keep_picture(bool keep);
+    // Times the world was drawn: by frame(), render_now(), redraw() and captures.
+    std::uint64_t draw_count() const;
 
     // Screenshot of the game target (PNG). Works headless and windowed.
     bool screenshot(std::string_view path, std::string* error) override { return screenshot_scaled(path, 1.0, error); }
@@ -601,7 +629,7 @@ public:
     // nothing was generated (the setting is off, a headless run, no provider).
     Json profile_frame_generation();
     // What one frame has with a headset on, in ms (its display's period: xr.info timing); 0 without one or before the
-    // first frame it showed. The editor's Profiler panel draws its frame graph's budget line there.
+    // first frame it showed. The editor's Performance panel draws its frame graph's budget line there.
     double profile_headset_budget_ms() const;
 
     // Loading trace (EngineConfig::traceLoads, fa/core/load_trace.h). begin_load_trace starts a new one (a play session of the

@@ -29,13 +29,15 @@ field being typed in (Space + left drag does not start then: the space is text).
 
 A perspective free view has the game camera's `fov`, as it changes, and reaches at least as far as its `farPlane`.
 
-**Trackpad.** The editor cannot tell a trackpad from a wheel, so **View > Two-finger scroll pans (trackpad)** says which
+**Trackpad.** The editor cannot tell a trackpad from a wheel, so **View button > Two-finger scroll pans (trackpad)** says which
 you have: with it on, two fingers pan and Ctrl (or Cmd) + scroll zooms. A pinch gesture does nothing. This setting is
 yours, not the project's.
 
-## The View menu
+## The View button
 
-In a 3D scene: **Perspective**, **Front**, **Side** and **Top** (the last three are orthographic). A scene is 3D when its
+The **View** button over the picture, next to the camera button, holds the switches of what the Viewport draws (colliders,
+joints, light probes, navmesh, selection overlay, effects in the edit view, viewport view, draw only when needed) and the
+camera's own entries. In a 3D scene: **Perspective**, **Front**, **Side** and **Top** (the last three are orthographic). A scene is 3D when its
 game camera is a perspective one (with no camera: when it has meshes). Also **Frame selection**, **Frame scene**, the
 trackpad switch and **Game HUD over the free camera**: the HUD drawn flat over the free view (the default) or left out. A
 HUD left out cannot be clicked.
@@ -53,7 +55,7 @@ billboard, then what draws nothing. In a 3D scene an empty, a light or a camera 
 in the Hierarchy.
 
 **Play, paused too, always shows the game's camera.** Stop gives the free camera back where it was. Screenshots
-(the toolbar's button, `game.screenshot`, thumbnails, play marks) use the game's camera too; one taken while the free
+(File > Save Screenshot, `game.screenshot`, thumbnails, play marks) use the game's camera too; one taken while the free
 camera is on, or with `view`, starts over in the next frame what is kept from frame to frame (automatic exposure,
 temporal antialiasing, LOD fades). With a headset the free camera does not apply.
 
@@ -75,7 +77,7 @@ is not kept: a project opens on the game's camera, and the button brings the kep
 
 ## Streamed worlds
 
-Looking around loads nothing by itself. In the [Cells panel](EDITOR_PANELS_WORLD.md#cells-panel), **Follow the view** (off by
+Looking around loads nothing by itself. In the [Cells section](EDITOR_PANELS_WORLD.md#cells-section), **Follow the view** (off by
 default) loads the cells around the middle of the view each time a movement ends, like **Load around the view**; they
 stay loaded until you unload them. Nothing is simulated, and Save writes what it would write otherwise.
 

@@ -1,7 +1,8 @@
-// Autotest section SB: soft bodies in the editor (soft_body_tool.cpp, View > Soft body tool, and the Hierarchy's "Create soft
-// body"). The mouse is injected over the viewport at the screen points of the outline. A drag of a point is ONE undo step that
+// Autotest section SB: soft bodies in the editor (soft_body_tool.cpp, the Inspector's section that Panels > Soft body tool
+// goes to, and the Hierarchy's "Create soft body"). The mouse is injected over the viewport at the screen points of the outline. A drag of a point is ONE undo step that
 // leaves the other points where they are on screen, Undo / Redo restore exactly, Esc puts the start back with no step,
-// Ctrl+click on an edge adds a point, Delete removes it, a ready circle becomes a polygon with its first edit, the panel
+// Ctrl+click on an edge adds a point, Delete removes it, another selection gives the tool up, a ready circle becomes a
+// polygon with its first edit, the section
 // traces the outline of a sprite, a click inside an outline selects its entity, and a ready jelly is made from the menu.
 #include <algorithm>
 #include <cmath>
@@ -10,8 +11,6 @@
 #include "autotest_common.h"
 #include "editor_internal.h"
 #include "fa/core/image.h"
-#include "imgui.h"
-#include "imgui_internal.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -80,7 +79,7 @@ void Editor::at_section_SB(AtScript& at) {
     auto hold_ctrl = [this, &step](bool down) {
         step(2, [this, down] {
 #if defined(__APPLE__)
-            atMods_ = down ? SAPP_MODIFIER_SUPER : 0;  // Dear ImGui swaps Cmd and Ctrl on macOS: io.KeyCtrl is Cmd
+            atMods_ = down ? SAPP_MODIFIER_SUPER : 0;  // Cmd is Ctrl to the scene's tools on macOS
             inject_key(down ? SAPP_EVENTTYPE_KEY_DOWN : SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_SUPER);
 #else
             atMods_ = down ? SAPP_MODIFIER_CTRL : 0;
@@ -140,34 +139,22 @@ void Editor::at_section_SB(AtScript& at) {
         reload_scene_from_disk();
         select_id("sb_blob");
         softTool_ = SoftBodyUi{};
-        showSoftTool_ = true;
         showOverlay_ = true;
         showColliders_ = true;
-        pendingFocus_ = "Soft body tool";
         dirty_ = false;
     });
-    step(4, [this] { pendingFocus_ = "Soft body tool"; });
-    // A panel that is floating over the viewport image moves to the left column.
+    step(3, [this] { open_panel("softTool"); });  // what the menu entry, the command palette and the quick open call
+    wait_until([this] { return at_visible("sb:section") && at_visible("sb:point:3"); },
+               "the soft body section to show and the viewport the points");
     step(3, [this] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Soft body tool");
-        at_check(w != nullptr, "the Soft body tool window exists");
-        if (!w || w->DockId != 0 || w->DockNode != nullptr) return;
-        const bool over = w->Pos.x < vpImageMin_.x + vpImageSize_.x && w->Pos.x + w->Size.x > vpImageMin_.x &&
-                          w->Pos.y < vpImageMin_.y + vpImageSize_.y && w->Pos.y + w->Size.y > vpImageMin_.y;
-        if (!over) return;
-        ImGui::SetWindowPos(w, ImVec2(8, 28));
-        ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(340.0f, vpImageMin_.x - 16.0f)), 420));
-    });
-    step(3, [this] {
-        at_check(soft_tool_active(), "the tool is on: the panel is open and a SoftBody2D is selected");
-        at_check(at_visible("softbody:edit") && at_visible("softbody:delete"), "the panel has its toggle and button");
-        at_check(at_visible("softbody:point:0") && at_visible("softbody:point:3"),
-                 "the viewport shows the four points");
+        at_check(soft_tool_active(), "the tool is on: it was opened on a SoftBody2D");
+        at_check(at_visible("sb:edit") && at_visible("sb:delete"), "the section has its toggle and button");
+        at_check(at_visible("sb:point:0") && at_visible("sb:point:3"), "the viewport shows the four points");
     });
 
     // ---- drag a point: ONE undo step, the other points stay where they are
     step(2, [remember] { remember("sb_blob"); });
-    drag_by("softbody:point:2", 24, -16);
+    drag_by("sb:point:2", 24, -16);
     release();
     snap("editor_softbody_tool");
     step(3, [this, m, points_of, position_of, outline_of] {
@@ -203,7 +190,7 @@ void Editor::at_section_SB(AtScript& at) {
         remember("sb_blob");
         dirty_ = false;
     });
-    drag_by("softbody:point:0", -20, 12);
+    drag_by("sb:point:0", -20, 12);
     press(SAPP_KEYCODE_ESCAPE);
     step(2, [this, m] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, m->cur); });
     step(3, [this, m, points_of, position_of] {
@@ -216,7 +203,7 @@ void Editor::at_section_SB(AtScript& at) {
     // ---- Ctrl+click on an edge adds a point, Delete removes it
     step(2, [remember] { remember("sb_blob"); });
     hold_ctrl(true);
-    click_at([this] { return at_widget("softbody:edge:0"); }, 0);
+    click_at([this] { return at_widget("sb:edge:0"); }, 0);
     hold_ctrl(false);
     step(3, [this, m, points_of, outline_of] {
         at_check(points_of("sb_blob").size() == 10, "Ctrl+click on an edge adds a point");
@@ -246,11 +233,15 @@ void Editor::at_section_SB(AtScript& at) {
         0);
     step(3, [this, remember] {
         at_check(world().id_of(selected()) == "sb_ball", "a click inside an outline selects the soft body");
+        at_check(!soft_tool_active(), "...and another selection gives the tool up");
         remember("sb_ball");
     });
+    wait_until([this] { return at_visible("sb:edit"); }, "the section of the ball");
+    click("sb:edit");
+    wait_until([this] { return soft_tool_active() && at_visible("sb:point:0"); }, "the tool to be on for the ball");
 
     // ---- a ready circle becomes a polygon with its first edit
-    drag_by("softbody:point:0", 14, 0);
+    drag_by("sb:point:0", 14, 0);
     release();
     step(3, [this, m, body_of, points_of] {
         const SoftBody2D* b = body_of("sb_ball");
@@ -266,17 +257,17 @@ void Editor::at_section_SB(AtScript& at) {
                  "Undo gives back the circle");
     });
 
-    // ---- the outline of a sprite, from the panel
+    // ---- the outline of a sprite, from the section
     step(3, [this, remember] {
         select_id("sb_leaf");
         remember("sb_leaf");
     });
-    step(3, [] {});
-    click("softbody:alpha");
+    wait_until([this] { return at_visible("sb:alpha"); }, "the section of the leaf");
+    click("sb:alpha");
     step(3, [this, m, body_of, points_of] {
         const SoftBody2D* b = body_of("sb_leaf");
         at_check(b && b->shape == SoftBody2DShape::Polygon && points_of("sb_leaf").size() == 48,
-                 "the panel traced 24 points around the sprite");
+                 "the section traced 24 points around the sprite");
         at_check(undo_depth() == m->undo0 + 1, "...in one step");
         undo();
     });
@@ -296,7 +287,8 @@ void Editor::at_section_SB(AtScript& at) {
         at_check(at_visible("tree:ctx:softbody"), "the menu of the empty tree offers Create soft body");
         inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("tree:ctx:softbody"));
     });
-    step(8, [this] { at_check(at_visible("tree:ctx:softbody:jelly"), "its submenu lists the ready bodies"); });
+    // The toolkit opens a submenu when the pointer has rested on its item, so the number of frames is not fixed.
+    wait_until([this] { return at_visible("tree:ctx:softbody:jelly"); }, "the submenu to list the ready bodies");
     click("tree:ctx:softbody:jelly");
     step(3, [this, m] {
         const Entity e = selected();
@@ -307,7 +299,6 @@ void Editor::at_section_SB(AtScript& at) {
         undo();
     });
     step(3, [this] {
-        showSoftTool_ = false;
         showColliders_ = false;
         softTool_ = SoftBodyUi{};
     });

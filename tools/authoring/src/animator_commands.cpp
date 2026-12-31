@@ -385,8 +385,9 @@ std::string clause(const std::string& message) {
 }
 
 // Judges `after` against what was there, writes it unless `dryRun` and answers. `extra`: what the command adds.
-Json commit(Engine::Impl& I, Target& t, const Json& after, const Json& args, Json extra) {
-    const std::vector<Found> news = added(judge(t, t.doc), judge(t, after));
+// `layoutOnly`: `after` differs under `editor` alone, which nothing is judged by, so there is nothing to find.
+Json commit(Engine::Impl& I, Target& t, const Json& after, const Json& args, Json extra, bool layoutOnly = false) {
+    const std::vector<Found> news = layoutOnly ? std::vector<Found>() : added(judge(t, t.doc), judge(t, after));
     std::vector<Found> errors, warnings;
     for (const Found& f : news) (f.warning ? warnings : errors).push_back(f);
     if (!errors.empty()) {
@@ -399,7 +400,7 @@ Json commit(Engine::Impl& I, Target& t, const Json& after, const Json& args, Jso
     }
     const bool dryRun = flag_arg(args, "dryRun");
     const bool changed = after.dump() != t.doc.dump();  // `!=` would miss a new key order
-    if (changed && !t.inlined()) judge_users(I.world, t, after, news, warnings);
+    if (changed && !t.inlined() && !layoutOnly) judge_users(I.world, t, after, news, warnings);
     Json out = t.inlined() ? Json::object({{"entity", t.entity}}) : Json::object({{"graph", t.graph}});
     if (const std::string layer = str_arg(args, "layer"); !layer.empty()) out["layer"] = layer;
     for (auto it = extra.begin(); it != extra.end(); ++it) out[it.key()] = it.value();
@@ -1140,7 +1141,7 @@ Json set_layout(Engine::Impl& I, const Json& args) {
     else
         doc["editor"]["layout"] = std::move(all);
     if (doc["editor"].empty()) doc.erase("editor");
-    return commit(I, t, doc, args, Json::object());
+    return commit(I, t, doc, args, Json::object(), true);
 }
 
 Json get(Engine::Impl& I, const Json& args) {

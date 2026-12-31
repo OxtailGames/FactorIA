@@ -1,4 +1,4 @@
-// The Review window's model (review_model.h), its reader thread (review_loader.h) and the child command job of the Level generator's
+// The review sheets' model (review_model.h), its reader thread (review_loader.h) and the child command job of the Level generator's
 // sheet of seeds (child_command_job.h). GPU-free: the window itself is the autotest's section R4.
 #include <chrono>
 #include <cstdlib>
@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "child_command_job.h"
+#include "editor_rig.h"
 #include "doctest.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
@@ -16,6 +17,7 @@
 
 using namespace fa;
 using namespace fa::editor;
+using fa::editor::testing::en;
 namespace stdfs = std::filesystem;
 
 namespace {
@@ -218,10 +220,10 @@ TEST_CASE("review_pick_plan: the command, its arguments and the files it moves")
     // What cannot be asked.
     CHECK_FALSE(review_pick_plan(s, 9, true, "").error.empty());
     m["items"][1]["ok"] = false;
-    CHECK(review_pick_plan(review_sheet_view(m), 2, true, "").error.find("failed") != std::string::npos);
+    CHECK(en(review_pick_plan(review_sheet_view(m), 2, true, "").error).find("failed") != std::string::npos);
     m["picked"] = Json::object({{"n", 1}});
     const ReviewPickPlan answered = review_pick_plan(review_sheet_view(m), 2, true, "");
-    CHECK(answered.error.find("already answered") != std::string::npos);
+    CHECK(en(answered.error).find("already answered") != std::string::npos);
 
     // A long note is cut to what review.pick takes.
     CHECK(review_pick_plan(review_sheet_view(manifest(2, 2)), 1, true, std::string(900, 'x'))
@@ -243,7 +245,7 @@ TEST_CASE("review_pick_plan: a sheet of asset candidates is answered by assets.p
     CHECK(p.args["note"] == "warm colours");
     CHECK_FALSE(p.args.contains("drop"));
     s.slot.clear();
-    CHECK(review_pick_plan(s, 2, true, "").error.find("slot") != std::string::npos);
+    CHECK(en(review_pick_plan(s, 2, true, "").error).find("slot") != std::string::npos);
 }
 
 TEST_CASE("review_superseded: only the newest sheet of candidates of a slot can be picked") {
@@ -553,7 +555,12 @@ TEST_CASE("child_command_outcome and ChildCommandJob: a result, a command error,
                               "review.sheet");  // a wrong type is not an exception
     CHECK_FALSE(o.ok);
     CHECK(o.error == "review.sheet failed.");
+    // A report with an "ok" of its own is a result, whatever it says.
+    o = child_command_outcome(run, R"({"ok":false,"errors":[{"file":"a.js","message":"bad"}]})", "project.validate");
+    CHECK(o.ok);
+    CHECK(o.value["errors"].size() == 1);
     run.exitCode = 3;
+    CHECK_FALSE(child_command_outcome(run, R"({"ok":false})", "review.sheet").ok);
     run.stderrText = "boom";
     o = child_command_outcome(run, "garbage", "review.sheet");
     CHECK_FALSE(o.ok);

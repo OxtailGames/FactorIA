@@ -1,51 +1,46 @@
-// The Set Up This Computer window (File > Set Up This Computer..., the "Set up" buttons of the Export and Platform settings
-// windows): what an export needs that is not part of FactorIA (the Android JDK + SDK, the players of other platforms, CMake,
-// Xcode), with one button per component that installs it, and the Android SDK license dialog that comes first.
-// The logic is setup_job.h (fa::setup_status, fa::setup_install on a worker thread); this file only draws it.
+// The page "Set up this computer" of the Settings window (File > Set Up This Computer..., the "Set up" buttons of the
+// Export window and of the platform pages): what an export needs that is not part of FactorIA (the Android JDK + SDK, the
+// players of other platforms, CMake, Xcode), with one button per component that installs it, and the license dialog that
+// comes first. The logic is setup_job.h (fa::setup_status, fa::setup_install on a worker thread); this file declares it.
 #include <algorithm>
-#include <cmath>
-#include <cstdio>
 #include <filesystem>
 
 #include "editor_internal.h"
+#include "editor_strings.h"
+#include "fa/platform/clipboard.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/feedback.h"
+#include "fa/toolui/widgets/layout.h"
+#include "fa/toolui/widgets/menus.h"
+#include "fa/toolui/widgets/text.h"
+#include "panel_parts.h"
+#include "settings_dock.h"
+#include "shell.h"
 
 namespace fa::editor {
 
 namespace {
 
-const ImVec4& kReady = kStatusReady;
-const ImVec4& kFailed = kStatusFailed;
-const ImVec4& kWarn = kStatusWarn;
-
-// A tooltip that wraps (the default one grows as wide as its text).
-void tip(const std::string& text) {
-    if (text.empty()) return;
-    if (ImGui::BeginItemTooltip()) {
-        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
-        ImGui::TextUnformatted(text.c_str());
-        ImGui::PopTextWrapPos();
-        ImGui::EndTooltip();
-    }
-}
-
-void wrapped(const ImVec4& color, const std::string& text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, color);
-    ImGui::TextWrapped("%s", text.c_str());
-    ImGui::PopStyleColor();
-}
-
-void note(const std::string& text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped("%s", text.c_str());
-    ImGui::PopStyleColor();
-}
-
-const ImVec4& state_color(const SetupComponent& c) {
-    if (c.state == "installed") return kReady;
-    if (c.state == "partial") return kWarn;
+toolui::ColorRole state_ink(const SetupComponent& c) {
+    using toolui::ColorRole;
+    if (c.state == "installed") return ColorRole::Ok;
+    if (c.state == "partial") return ColorRole::Text;
     // DXC is for contributors to the engine only: almost every user lacks it, and that is not a problem to paint red.
-    if (c.state == "missing") return c.id == "dxc" ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) : kFailed;
-    return ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+    if (c.state == "missing") return c.id == "dxc" ? ColorRole::TextDim : ColorRole::Danger;
+    return ColorRole::TextDim;
+}
+
+// A wrapped line of data (a path, a problem, a step of a report).
+void line_of(toolui::Ui& ui, std::string_view key, const std::string& text,
+             toolui::ColorRole ink = toolui::ColorRole::Text) {
+    toolui::NodeDesc desc;
+    desc.kind = "label";
+    desc.role = toolui::Role::Text;
+    desc.text = toolui::literal_text(text);
+    desc.look.wrap = true;
+    desc.decor.ink = ink;
+    desc.layout.shrink = 0.0f;
+    ui.leaf(key, desc);
 }
 
 // "jdk" -> "JDK": the key of a component's path, as a label.
@@ -73,16 +68,14 @@ SetupContext Editor::make_setup_context() {
 }
 
 void Editor::open_setup_window() {
-    showSetup_ = true;
-    setupFocus_ = true;
+    open_settings("setup");
     if (!setupJob_.running() && !setupStatus_.refreshing()) setupStatus_.refresh(make_setup_context(), time_);
 }
 
 void Editor::request_setup(const SetupAction& action) {
     if (setupJob_.running()) {
-        showSetup_ = true;
-        setupFocus_ = true;
-        notify("A setup is running: wait for it, or cancel it in Set Up This Computer.", 1);
+        open_settings("setup");
+        notify("editor.setup.say.aSetupIsRunningWait"_k, 1);
         return;
     }
     setupPending_ = action;
@@ -90,12 +83,13 @@ void Editor::request_setup(const SetupAction& action) {
         // The Android SDK license is Google's agreement with the user, a vendor SDK's NVIDIA's, Intel's or AMD's: it is
         // shown, in full, before anything is downloaded.
         setupLicenseOpen_ = true;
-        setupLicenseRequest_ = true;
         setupLicenseTick_ = false;
         if (setupLicense_.state() != SetupLicenseLoad::State::Ready || setupLicense_.component() != action.component) {
             setupLicense_.reset();
             setupLicense_.start(make_setup_context(), action.component);
         }
+        if (shell_) shell_->ui().invalidate();
+        wake_in(0.0, "panels");
         return;
     }
     start_setup_install(action, false);
@@ -104,27 +98,30 @@ void Editor::request_setup(const SetupAction& action) {
 void Editor::start_setup_install(const SetupAction& action, bool acceptLicenses) {
     setupPending_ = action;
     setupLast_.reset();
-    setupScroll_ = 3;
-    showSetup_ = true;  // the progress and the report are shown there
-    setupFocus_ = true;
+    setupScrollToReport_ = true;
+    open_settings("setup");  // the progress and the report are shown there
     if (!setupJob_.start(action.options(acceptLicenses), make_setup_context())) {
-        notify("A setup is already running.", 1);
+        notify("editor.setup.say.aSetupIsAlreadyRunning"_k, 1);
         return;
     }
-    FA_INFO("editor", "setting up {}", setup_what(action.component, action.platforms));
+    FA_INFO("editor", "setting up {}", english_of(setup_what(action.component, action.platforms)));
 }
 
 void Editor::poll_setup() {
-    setupStatus_.poll();
+    bool news = setupStatus_.poll();
 
     // The license text arrived (or failed). Licenses that are accepted already need no dialog: the install just starts.
-    if (setupLicense_.poll() && setupLicenseOpen_ && setupLicense_.state() == SetupLicenseLoad::State::NotNeeded) {
-        setupLicenseOpen_ = false;
-        setupLicense_.reset();
-        start_setup_install(setupPending_, false);
+    if (setupLicense_.poll()) {
+        news = true;
+        if (setupLicenseOpen_ && setupLicense_.state() == SetupLicenseLoad::State::NotNeeded) {
+            setupLicenseOpen_ = false;
+            setupLicense_.reset();
+            start_setup_install(setupPending_, false);
+        }
     }
 
     if (auto done = setupJob_.take_result()) {
+        news = true;
         const int level =
             done->ok ? (done->report.warnings.empty() ? 0 : 1) : (done->cancelled || done->licenseRequired ? 1 : 2);
         notify(setup_summary(*done), level);
@@ -132,25 +129,36 @@ void Editor::poll_setup() {
             (done->options.component == "android" || find_vendor_sdk(done->options.component))) {
             // The install refused: the license was not accepted (it changed, or the status was stale). Ask again.
             setupLicenseOpen_ = true;
-            setupLicenseRequest_ = true;
             setupLicenseTick_ = false;
             setupLicense_.reset();
             setupLicense_.start(make_setup_context(), done->options.component);
         }
         const bool changed = done->ok && !done->report.steps.empty();
         setupLast_ = std::move(done);
-        setupScroll_ = 3;
-        showSetup_ = true;
+        setupScrollToReport_ = true;
+        if (!shell_ || !shell_->shown("settings")) open_settings("setup");
         setupRefreshAgain_ = true;  // look at the computer again, as soon as no other look is in flight
-        exportChecked_ = -100;      // the Export rows may be ready now
+        export_.invalidate();       // the Export rows may be ready now
+        if (settings_) {
+            settings_->setupHome.clear();  // the folder may have been created by it
+            settings_->rowsStale = true;   // what each platform lacks is looked at again
+        }
         if (changed && platformSettings_.loaded() && !platformSettings_.machine_dirty()) {
             platformSettings_.reload_machine();  // setup wrote the JDK and SDK it installed into export.json
-            (void)platformSettings_.toolchain(true);
+            if (settings_) {
+                settings_->toolchain.reset();
+                settings_->platformRead.cancel();  // it may have read the file as it was
+            }
         }
+    }
+    if (news) {
+        if (shell_) shell_->ui().invalidate();
+        wake_in(0.0, "panels");
     }
 
     // What the windows that show the status need: fresh while one of them is open, never while an install changes the folders.
-    const bool wanted = showSetup_ || showExport_ || showPlatformSettings_;
+    const bool page = shell_ && settings_ && shell_->shown("settings") && settings_->window.page() == "setup";
+    const bool wanted = page || (showExport_ && shell_ && shell_->shown("export")) || platform_settings_shown();
     if (!setupJob_.running() && !setupStatus_.refreshing() &&
         (setupRefreshAgain_ || (wanted && setupStatus_.stale(time_, 20.0)))) {
         setupRefreshAgain_ = false;
@@ -158,304 +166,318 @@ void Editor::poll_setup() {
     }
 }
 
-void Editor::draw_setup_buttons(const std::string& platform, const char* idPrefix, bool explain) {
-    if (!setupStatus_.has()) return;
-    const ExportStatus* row = nullptr;
-    const auto& targets = export_targets();
-    for (size_t i = 0; i < targets.size() && i < exportStatus_.size(); ++i)
-        if (platform == targets[i].platform) row = &exportStatus_[i];
-    if (!row) return;
-    const bool busy = setupJob_.running();
-    const std::vector<SetupAction> actions = setup_actions_for_row(platform, *row, setupStatus_.status());
-    if (explain && !row->ready && !actions.empty()) wrapped(kWarn, export_error_text(row->error));
-    for (const SetupAction& a : actions) {
-        ImGui::PushID(a.key.c_str());
-        if (!a.why.empty()) note(a.why);
-        ImGui::BeginDisabled(busy);
-        if (ImGui::Button(a.label.c_str())) request_setup(a);
-        ImGui::EndDisabled();
-        at_track(std::string("setup:") + idPrefix + ":" + platform + ":" + a.key, !busy);
-        tip(busy ? std::string("A setup is already running (Set Up This Computer shows it).") : a.tooltip);
-        ImGui::PopID();
-    }
-}
+// ---- the page -------------------------------------------------------------------------------------------------------
 
-// ---- the window -----------------------------------------------------------------------------------------------------
-
-void Editor::draw_setup_window() {
-    draw_setup_license_dialog();
-    if (!showSetup_) return;
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowSize(fit_work_area(ImVec2(800, 700)), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
-                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (setupFocus_) {
-        ImGui::SetNextWindowFocus();
-        setupFocus_ = false;
-    }
-    if (!ImGui::Begin("Set up this computer###Setup", &showSetup_, ImGuiWindowFlags_NoDocking)) {
-        ImGui::End();
-        return;
-    }
+void Editor::settings_setup_page(SettingsForm& form) {
+    using namespace toolui;
+    Ui& ui = form.ui;
+    SettingsDock& d = settings_dock();
     const bool busy = setupJob_.running();
-    ImGui::PushTextWrapPos(0);
+    const bool refreshing = setupStatus_.refreshing();
     const SetupStatus& status = setupStatus_.status();
 
-    note("An export needs a few things that are not part of FactorIA: the Android build tools, the players of the "
-         "other platforms, CMake and "
-         "Xcode. Each button installs one of them. Everything goes into one folder of yours (no administrator "
-         "password, no PATH, no "
-         "registry), each download is checked against its publisher's checksum, and nothing is downloaded until you "
-         "press a button.");
-    if (setupStatus_.has()) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("Installed into");
-        ImGui::SameLine();
-        ImGui::TextUnformatted(status.home.c_str());
-        std::error_code ec;
-        const bool homeExists = std::filesystem::is_directory(utf8_path(status.home), ec);
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!homeExists);
-        if (ImGui::SmallButton((std::string("Show in ") + file_manager_name()).c_str()))
-            if (std::string why = open_in_file_manager(status.home); !why.empty()) notify(why, 1);
-        ImGui::EndDisabled();
-        at_track("setup:show-folder", homeExists);
-        tip(homeExists ? "Opens the folder in the file manager."
-                       : "Nothing is installed yet: the first install creates it.");
+    form.note("intro", "editor.settings.setup.intro"_k);
+    form.row("setup.folder", [&] {
+        Layout words;
+        words.gap = Space::X4;
+        words.grow = 1.0f;
+        ui.column("words", words);
+        if (!setupStatus_.has()) {
+            ui.text("checking", "editor.settings.setup.checking"_k);
+        } else {
+            if (d.setupHome != status.home) {  // one look at the disk, kept until an install finishes
+                d.setupHome = status.home;
+                std::error_code ec;
+                d.setupHomeExists = std::filesystem::is_directory(utf8_path(status.home), ec);
+            }
+            line_of(ui, "home", status.home);
+            ButtonProps show;
+            show.name = toolui::Text("editor.setup.say.showIn"_k, Json{{"fileManagerName", file_manager_name()}});
+            show.enabled = d.setupHomeExists;
+            show.reason = "editor.settings.setup.nothingInstalled"_k;
+            show.tooltip = "editor.settings.setup.showTip"_k;
+            Layout own;
+            own.direction = Direction::Row;
+            ui.row("do", own);
+            if (form.button("show", "setup:show-folder", show))
+                if (std::string why = open_in_file_manager(status.home); !why.empty())
+                    notify(toolui::literal_text(why), 1);
+            ui.close();
+        }
+        ui.close();
+    });
+    Layout bar;
+    bar.direction = Direction::Row;
+    bar.gap = Space::X8;
+    bar.shrink = 0.0f;
+    ui.row("again", bar);
+    ButtonProps again;
+    again.name = "editor.settings.setup.checkAgain"_k;
+    again.enabled = !busy && !refreshing;
+    again.reason = busy ? "editor.settings.platform.setupBusy"_k : "editor.settings.setup.checking"_k;
+    again.tooltip = "editor.settings.setup.checkAgainTip"_k;
+    if (form.button("refresh", "setup:refresh", again)) {
+        setupStatus_.refresh(make_setup_context(), time_);
+        ui.invalidate();
     }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(busy || setupStatus_.refreshing());
-    if (ImGui::SmallButton("Check again")) setupStatus_.refresh(make_setup_context(), time_);
-    ImGui::EndDisabled();
-    at_track("setup:refresh", !busy && !setupStatus_.refreshing());
-    tip("Looks at this computer again (nothing is downloaded or changed).");
-    if (setupStatus_.refreshing()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("Checking...");
-    }
+    if (refreshing && setupStatus_.has()) ui.text("looking", "editor.settings.setup.checking"_k);
+    ui.close();
 
-    // ---- one section per component
-    if (!setupStatus_.has()) {
-        ImGui::Spacing();
-        ImGui::TextDisabled("Checking this computer...");
-    }
+    // One block per component.
+    Layout buttons;  // its own line, so that a button is as wide as its words
+    buttons.direction = Direction::Row;
+    buttons.shrink = 0.0f;
     for (const SetupComponent& c : status.components) {
-        ImGui::PushID(c.id.c_str());
-        ImGui::SeparatorText(c.title.c_str());
-        ImGui::TextColored(state_color(c), "%s", setup_state_label(c.state));
-        const std::string size = setup_size_text(c.installSizeMb);
-        if (!size.empty() && c.state != "installed") {
-            ImGui::SameLine();
-            ImGui::TextDisabled("  Download: %s", size.c_str());
-        }
-        ImGui::TextWrapped("%s", c.details.c_str());
-        for (const auto& [key, value] : c.paths) {
-            ImGui::TextDisabled("%s:", path_label(key).c_str());
-            ImGui::SameLine();
-            ImGui::TextUnformatted(value.c_str());
-        }
-        for (const std::string& p : c.problems) wrapped(kWarn, "- " + p);
-        if (const std::optional<SetupAction> action = setup_action_for_component(c, status.home)) {
-            ImGui::BeginDisabled(busy);
-            if (ImGui::Button(action->label.c_str())) request_setup(*action);
-            ImGui::EndDisabled();
-            at_track("setup:install:" + c.id, !busy);
-            tip(busy ? std::string("A setup is already running.") : action->tooltip);
-        }
-        ImGui::PopID();
+        const std::string id = "setup." + c.id;
+        const auto declare = [&] {
+            line_of(ui, "title", c.title);
+            std::string state = ui.strings().resolve(setup_state_label(c.state));
+            const toolui::Text size = setup_size_text(c.installSizeMb);
+            if (!size.empty() && c.state != "installed")
+                state += "  -  " + ui.strings().resolve(
+                                       toolui::Text("editor.setup_job.say.downloadSize"_k, Json{{"size", size}}));
+            line_of(ui, "state", state, state_ink(c));
+            line_of(ui, "details", c.details, ColorRole::TextDim);
+            int n = 0;
+            for (const auto& [key, value] : c.paths)
+                line_of(ui, "path" + std::to_string(n++), path_label(key) + ": " + value, ColorRole::TextDim);
+            for (const std::string& p : c.problems)
+                line_of(ui, "problem" + std::to_string(n++), "- " + p, ColorRole::Danger);
+            if (const std::optional<SetupAction> action = setup_action_for_component(c, status.home)) {
+                ButtonProps install;
+                install.name = action->label;
+                install.enabled = !busy;
+                install.reason = "editor.settings.platform.setupBusy"_k;
+                install.tooltip = action->tooltip;
+                ui.row("do", buttons);
+                if (form.button("install", "setup:install:" + c.id, install)) d.setupAsked = *action;
+                ui.close();
+            }
+        };
+        form.block(id, declare);
     }
-    ImGui::Spacing();
-    ImGui::Separator();
 
-    // ---- the install that runs, or the report of the last one
-    if (setupScroll_ > 0) {
-        // The report starts at the top of the window's view. Asked for a few frames: the window clamps the scroll to the
-        // content height of the frame before, which does not hold the report yet.
-        ImGui::SetScrollHereY(0.0f);
-        --setupScroll_;
-    }
+    // The install that runs, or the report of the last one.
     if (busy) {
         const SetupInstallOptions o = setupJob_.options();
-        const int dots = int(std::fmod(time_ * 3.0, 4.0));
-        const std::string what = setup_what(o.component, o.platforms);
-        if (setupJob_.cancelling())
-            ImGui::Text("Cancelling the setup of %s%.*s", what.c_str(), dots, "...");
-        else
-            ImGui::Text("Setting up %s%.*s", what.c_str(), dots, "...");
+        const std::string doing = ui.strings().resolve(
+            toolui::Text(setupJob_.cancelling() ? toolui::TextKey("editor.setup_job.say.cancellingWhat"_k)
+                                                : toolui::TextKey("editor.setup_job.say.settingUpWhat"_k),
+                         Json{{"what", setup_what(o.component, o.platforms)}}));
+        line_of(ui, "doing", doing);
+        form.mark("setup:report", "doing");
         const double fraction = setupJob_.fraction();
-        char overlay[16] = {};
-        if (fraction >= 0.0) std::snprintf(overlay, sizeof overlay, "%d%%", int(fraction * 100.0 + 0.5));
-        // A known percentage fills the bar; between downloads (unpacking, looking something up) it keeps moving.
-        ImGui::ProgressBar(fraction >= 0.0 ? float(fraction) : float(-1.0 * ImGui::GetTime()), ImVec2(-FLT_MIN, 0),
-                           fraction >= 0.0 ? overlay : "working...");
-        at_track("setup:progress");
-        const std::string line = setupJob_.progress_line();
-        if (!line.empty()) ImGui::TextWrapped("%s", line.c_str());
-        ImGui::BeginDisabled(setupJob_.cancelling());
-        if (ImGui::Button("Cancel")) setupJob_.cancel();
-        ImGui::EndDisabled();
-        at_track("setup:cancel", !setupJob_.cancelling());
-        tip("Stops the download and leaves nothing half-installed: a setup that does not finish installs nothing.");
-        const std::vector<std::string> lines = setupJob_.recent_lines();
-        if (!lines.empty() && ImGui::TreeNodeEx("Log", ImGuiTreeNodeFlags_None)) {
-            const float h = ImGui::GetTextLineHeightWithSpacing() * 10.0f;
-            if (ImGui::BeginChild("##setuplog", ImVec2(0, h), ImGuiChildFlags_Borders)) {
-                const bool atBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4.0f;
-                for (const std::string& l : lines) ImGui::TextUnformatted(l.c_str());
-                if (atBottom) ImGui::SetScrollHereY(1.0f);
-            }
-            ImGui::EndChild();
-            ImGui::TreePop();
+        ProgressProps bar_;
+        bar_.name = literal_text(doing);
+        bar_.value = fraction >= 0.0 ? static_cast<float>(fraction) : 0.0f;
+        bar_.showPercent = fraction >= 0.0;
+        progress(ui, "progress", bar_);
+        form.mark("setup:progress", "progress");
+        const std::string latest = setupJob_.progress_line();
+        line_of(ui, "latest",
+                latest.empty() ? std::string(ui.strings().resolve("editor.settings.setup.working"_k)) : latest,
+                ColorRole::TextDim);
+        wake_in(0.1, "set up");  // the lines and the bar move while the page is on screen
+        ButtonProps cancel;
+        cancel.name = "editor.settings.setup.cancel"_k;
+        cancel.enabled = !setupJob_.cancelling();
+        cancel.reason = "editor.settings.setup.cancelling"_k;
+        cancel.tooltip = "editor.settings.setup.cancelTip"_k;
+        if (form.button("cancel", "setup:cancel", cancel)) {
+            setupJob_.cancel();
+            ui.invalidate();
         }
-        at_track("setup:log");
+        const std::vector<std::string> lines = setupJob_.recent_lines();
+        if (!lines.empty()) {
+            SectionProps log;
+            log.name = "editor.settings.setup.log"_k;
+            log.defaultOpen = false;
+            section(ui, "log", log, [&] {
+                ScrollAreaProps area;
+                area.name = "editor.settings.setup.log"_k;
+                area.focusable = true;
+                area.layout.height = 180.0f;
+                area.layout.shrink = 0.0f;
+                const std::string areaId = ui.child_id("lines");
+                const Rect outer = ui.last_rect(areaId), content = ui.last_rect(areaId + "/content");
+                const bool atBottom =
+                    ui.scroll_offset(areaId).y * ui.scale() >= content.h - outer.h - 4.0f * ui.scale();
+                scroll_area_begin(ui, "lines", area);
+                ui.column("content", Layout{});
+                for (std::size_t i = 0; i < lines.size(); ++i) line_of(ui, "l" + std::to_string(i), lines[i]);
+                ui.close();
+                scroll_area_end(ui);
+                const std::uint64_t added = setupJob_.line_count();  // the list itself stops growing
+                if (atBottom && d.setupLogSeen != added) {           // follow the newest line unless it was scrolled up
+                    d.setupLogSeen = added;
+                    ui.set_scroll(areaId, {0.0f, 1e6f});
+                }
+            });
+            form.mark("setup:log", "log");
+        }
     } else if (!setupLast_) {
-        ImGui::TextDisabled(
-            "Press a button above to install it. Its report (what was installed, warnings, next steps) shows here.");
+        form.note("idle", "editor.settings.setup.idle"_k);
     } else {
         const SetupOutcome& o = *setupLast_;
-        const std::string what = setup_what(o.options.component, o.options.platforms);
+        Layout words;
+        words.gap = Space::X4;
+        words.shrink = 0.0f;
+        ui.column("report", words);
+        int n = 0;
+        const auto put = [&](const std::string& text, ColorRole ink = ColorRole::Text) {
+            line_of(ui, "r" + std::to_string(n++), text, ink);
+        };
+        const auto steps = [&] {
+            for (const SetupStep& s : o.report.steps)
+                put("- " + s.title + ": " + s.outcome + (s.detail.empty() ? "" : " - " + s.detail));
+        };
         if (o.ok) {
-            ImGui::TextColored(kReady, "%s", setup_summary(o).c_str());
-            for (const SetupStep& s : o.report.steps) {
-                ImGui::BulletText("%s: %s%s%s", s.title.c_str(), s.outcome.c_str(), s.detail.empty() ? "" : " - ",
-                                  s.detail.c_str());
-            }
-            for (const auto& [key, value] : o.report.paths)
-                ImGui::TextDisabled("%s: %s", path_label(key).c_str(), value.c_str());
-            for (const std::string& w : o.report.warnings) wrapped(kWarn, w);
+            put(ui.strings().resolve(setup_summary(o)), ColorRole::Ok);
+            steps();
+            for (const auto& [key, value] : o.report.paths) put(path_label(key) + ": " + value, ColorRole::TextDim);
+            for (const std::string& w : o.report.warnings) put(w, ColorRole::Danger);
             if (!o.report.nextSteps.empty()) {
-                ImGui::Spacing();
-                ImGui::TextUnformatted("Next steps");
-                for (size_t i = 0; i < o.report.nextSteps.size(); ++i)
-                    ImGui::TextWrapped("%zu. %s", i + 1, o.report.nextSteps[i].c_str());
+                put(std::string(ui.strings().resolve("editor.settings.setup.nextSteps"_k)));
+                for (std::size_t i = 0; i < o.report.nextSteps.size(); ++i)
+                    put(std::to_string(i + 1) + ". " + o.report.nextSteps[i]);
             }
         } else if (o.cancelled) {
-            wrapped(kWarn, "Setup of " + what + " cancelled. Nothing was installed by it.");
+            put(ui.strings().resolve(
+                    toolui::Text("editor.setup_job.say.cancelledNothing"_k,
+                                 Json{{"what", setup_what(o.options.component, o.options.platforms)}})),
+                ColorRole::Danger);
         } else if (o.licenseRequired) {
-            wrapped(kWarn,
-                    "The " + setup_license_name(o.options.component) +
-                        " license has to be accepted before anything is downloaded. Press Install again to read it.");
+            put(ui.strings().resolve(toolui::Text("editor.setup_job.say.licenseFirst"_k,
+                                                  Json{{"license", setup_license_name(o.options.component)}})),
+                ColorRole::Danger);
         } else {
-            wrapped(kFailed, "Setup of " + what + " failed: " + o.error);
-            if (!o.hint.empty()) note("How to fix it: " + o.hint);
-            for (const SetupStep& s : o.report.steps)
-                ImGui::BulletText("%s: %s%s%s", s.title.c_str(), s.outcome.c_str(), s.detail.empty() ? "" : " - ",
-                                  s.detail.c_str());
+            put(ui.strings().resolve(toolui::Text(
+                    "editor.setup_job.say.setupFailed"_k,
+                    Json{{"what", setup_what(o.options.component, o.options.platforms)}, {"why", o.error}})),
+                ColorRole::Danger);
+            if (!o.hint.empty())
+                put(ui.strings().resolve(toolui::Text("editor.setup_job.say.howToFix"_k, Json{{"hint", o.hint}})),
+                    ColorRole::TextDim);
+            steps();
         }
-        ImGui::Spacing();
-        if (ImGui::SmallButton("Copy report")) {
-            ImGui::SetClipboardText(setup_report_text(o).c_str());
-            notify("Setup report copied", 0);
+        ui.close();
+        form.mark("setup:report", "report");
+        ButtonProps copy;
+        copy.name = "editor.settings.setup.copy"_k;
+        if (form.button("copy", "setup:copy-report", copy)) {
+            ui.clipboard().set(setup_report_text(o));
+            notify("editor.setup.say.setupReportCopied"_k, 0);
         }
-        at_track("setup:copy-report");
     }
-    ImGui::PopTextWrapPos();
-    ImGui::End();
 }
 
 // ---- the license of the Android SDK or a vendor SDK -----------------------------------------------------------------
 
-void Editor::draw_setup_license_dialog() {
-    const std::string licenseName = setup_license_name(setupPending_.component);
-    const std::string popupTitle = licenseName + " license###SetupLicense";  // the id is what follows ###
-    const char* kPopup = popupTitle.c_str();
-    if (setupLicenseRequest_) {
-        ImGui::OpenPopup(kPopup);
-        setupLicenseRequest_ = false;
-    }
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowSize(fit_work_area(ImVec2(780, 600)), ImGuiCond_Appearing);
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
-                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal(kPopup, nullptr, ImGuiWindowFlags_NoSavedSettings)) return;
-    if (!setupLicenseOpen_) {  // the license turned out not to be needed, or the install started
-        ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-        return;
-    }
+void Editor::declare_setup_license(std::vector<std::pair<std::string, std::string>>& nodes) {
+    using namespace toolui;
+    Ui& ui = shell_->ui();
+    SettingsDock& d = settings_dock();
+    if (!setupLicenseOpen_) return;
     using State = SetupLicenseLoad::State;
     const State state = setupLicense_.state();
-    ImGui::PushTextWrapPos(0);
-    if (setupPending_.component == "android")
-        note("Installing the Android build tools downloads Google's Android SDK, which comes with a license agreement "
-             "between you and Google. "
-             "Read it, and accept it to continue. FactorIA never accepts it for you, and nothing is downloaded before "
-             "you "
-             "do.");
-    else
-        note("Installing " + licenseName +
-             " downloads the vendor's SDK, which comes with a license agreement between you and "
-             "the vendor; what it asks of your game is at the top of the text. Read it, and accept it to continue. "
-             "FactorIA "
-             "never accepts it for you, and nothing is downloaded before you do.");
-    ImGui::Spacing();
+    const bool ready = state == State::Ready && !setupLicense_.licenses().empty();
+    const toolui::Text licenseName = setup_license_name(setupPending_.component);
+    const float scale = std::max(ui.scale(), 0.01f);
 
-    const float footerH = ImGui::GetFrameHeightWithSpacing() * 2 + ImGui::GetStyle().ItemSpacing.y * 3;
-    if (state == State::Ready && !setupLicense_.licenses().empty()) {
+    DialogProps props;
+    props.title = toolui::Text("editor.setup.say.license"_k, Json{{"licenseName", licenseName}});
+    props.layout.width = std::clamp(ui.frame_size().width / scale - 40.0f, 200.0f, 780.0f);
+    DialogButton accept;
+    accept.key = "accept";
+    accept.name = "editor.settings.setup.accept"_k;
+    accept.enabled = ready && setupLicenseTick_;
+    accept.reason = "editor.settings.setup.tickFirst"_k;
+    DialogButton decline;
+    decline.key = "decline";
+    decline.name = "editor.settings.setup.decline"_k;
+    decline.cancel = true;
+    props.buttons = {accept, decline};
+
+    DialogResult result = dialog_begin(ui, "setupLicense", props);
+    line_of(ui, "about",
+            setupPending_.component == "android"
+                ? std::string(ui.strings().resolve("editor.settings.setup.androidLicense"_k))
+                : std::string(ui.strings().resolve(
+                      toolui::Text("editor.setup_job.say.vendorLicense"_k, Json{{"license", licenseName}}))),
+            ColorRole::TextDim);
+    if (ready) {
         const SetupLicense& lic = setupLicense_.licenses().front();
-        ImGui::TextUnformatted(lic.title.empty() ? (licenseName + " license").c_str() : lic.title.c_str());
-        // The full text in a box of its own, read-only, scrolling.
-        if (ImGui::BeginChild("##licensetext", ImVec2(0, -footerH), ImGuiChildFlags_Borders)) {
-            ImGui::PushTextWrapPos(0);
-            size_t pos = 0;
-            while (pos <= lic.text.size()) {
-                size_t end = lic.text.find('\n', pos);
-                if (end == std::string::npos) end = lic.text.size();
-                std::string paragraph = lic.text.substr(pos, end - pos);
-                while (!paragraph.empty() && paragraph.back() == '\r') paragraph.pop_back();
-                if (paragraph.empty())
-                    ImGui::Spacing();
-                else
-                    ImGui::TextWrapped("%s", paragraph.c_str());
-                if (end == lic.text.size()) break;
-                pos = end + 1;
-            }
-            ImGui::PopTextWrapPos();
+        line_of(ui, "licenseTitle",
+                lic.title.empty() ? std::string(ui.strings().resolve(
+                                        toolui::Text("editor.setup.say.license"_k, Json{{"licenseName", licenseName}})))
+                                  : lic.title);
+        // The full text in a box of its own, read-only: the view lays out only the lines in sight.
+        if (d.licenseShown != lic.text) {
+            d.licenseShown = lic.text;
+            std::string plain = lic.text;
+            std::erase(plain, '\r');
+            d.license.set_text(plain);
         }
-        ImGui::EndChild();
-        at_track("setup:license-text");
+        TextEditorProps view;
+        view.name = toolui::Text("editor.setup.say.license"_k, Json{{"licenseName", licenseName}});
+        view.readOnly = view.wrap = true;
+        view.lineNumbers = view.currentLine = view.monospace = view.find = view.tabIndents = false;
+        view.layout.height = std::clamp(ui.frame_size().height / scale - 300.0f, 100.0f, 360.0f);
+        view.layout.shrink = 0.0f;
+        nodes.emplace_back("setup:license-text", ui.child_id("text"));
+        text_editor(ui, "text", d.license, view);
     } else if (state == State::Failed) {
-        wrapped(kFailed, setupLicense_.error());
-        if (ImGui::Button("Try again")) {
+        line_of(ui, "error", ui.strings().resolve(setupLicense_.error()), ColorRole::Danger);
+        ButtonProps retry;
+        retry.name = "editor.settings.setup.tryAgain"_k;
+        if (button(ui, "retry", retry).clicked) {
             setupLicense_.reset();
             setupLicense_.start(make_setup_context(), setupPending_.component);
+            ui.invalidate();
         }
-        at_track("setup:license-retry");
-        ImGui::Dummy(ImVec2(0, std::max(0.0f, ImGui::GetContentRegionAvail().y - footerH)));
+        nodes.emplace_back("setup:license-retry", ui.child_id("retry"));
     } else {
-        const int dots = int(std::fmod(time_ * 3.0, 4.0));
-        ImGui::Text("Loading license%.*s", dots + 1, "...");
-        at_track("setup:license-loading");
-        ImGui::Dummy(ImVec2(0, std::max(0.0f, ImGui::GetContentRegionAvail().y - footerH)));
+        ui.text("loading", "editor.settings.setup.loading"_k);
+        nodes.emplace_back("setup:license-loading", ui.child_id("loading"));
     }
+    CheckboxProps tick;
+    tick.name = "editor.settings.setup.haveRead"_k;
+    tick.value = ready && setupLicenseTick_ ? CheckState::On : CheckState::Off;
+    tick.enabled = ready;
+    tick.reason = "editor.settings.setup.loading"_k;
+    if (const CheckResult r = checkbox(ui, "tick", tick); r.changed) {
+        setupLicenseTick_ = r.checked;
+        ui.invalidate();
+    }
+    nodes.emplace_back("setup:license-check", ui.child_id("tick"));
+    line_of(ui, "nothing", std::string(ui.strings().resolve("editor.settings.setup.nothingIfDecline"_k)),
+            ColorRole::TextDim);
+    dialog_end(ui, props, result);
+    const std::string dialog = ui.child_id("setupLicense");
+    nodes.emplace_back("setup:license", dialog);
+    nodes.emplace_back("setup:license-accept", dialog + "/buttons/accept");
+    nodes.emplace_back("setup:license-decline", dialog + "/buttons/decline");
+    if (result.chosen == "accept") d.setupAnswer = 1;
+    if (result.chosen == "decline") d.setupAnswer = -1;
+}
 
-    const bool ready = state == State::Ready && !setupLicense_.licenses().empty();
-    ImGui::BeginDisabled(!ready);
-    ImGui::Checkbox("I have read the license above and I accept it", &setupLicenseTick_);
-    ImGui::EndDisabled();
-    at_track("setup:license-check", ready);
-    ImGui::BeginDisabled(!(ready && setupLicenseTick_));
-    if (ImGui::Button("I accept", ImVec2(120, 0))) {
-        setupLicenseOpen_ = false;
-        setupLicense_.reset();
-        setupLicenseTick_ = false;
+// After the build: the answer to the license (it opens the page, which cannot be done while the frame is declared).
+void Editor::run_setup_act() {
+    const int answer = std::exchange(settings_dock().setupAnswer, 0);
+    if (answer == 0 || !setupLicenseOpen_) return;
+    const toolui::Text licenseName = setup_license_name(setupPending_.component);
+    // Checked again: what was read must still be there, and the box ticked.
+    const bool ready = setupLicense_.state() == SetupLicenseLoad::State::Ready && setupLicenseTick_;
+    if (answer > 0 && !ready) return;
+    setupLicenseOpen_ = false;
+    setupLicense_.reset();
+    setupLicenseTick_ = false;
+    if (answer > 0)
         start_setup_install(setupPending_, true);  // the user agreed: the only place acceptLicenses is true
-    }
-    ImGui::EndDisabled();
-    at_track("setup:license-accept", ready && setupLicenseTick_);
-    ImGui::SameLine();
-    if (ImGui::Button("Decline", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-        setupLicenseOpen_ = false;
-        setupLicense_.reset();
-        setupLicenseTick_ = false;
-        ImGui::CloseCurrentPopup();
-        notify("Nothing was installed: the " + licenseName + " license was declined.", 1);
-    }
-    at_track("setup:license-decline");
-    ImGui::SameLine();
-    ImGui::TextDisabled("Nothing is installed if you decline.");
-    ImGui::PopTextWrapPos();
-    ImGui::EndPopup();
+    else
+        notify(toolui::Text("editor.setup.say.nothingWasInstalledTheLicense"_k, Json{{"licenseName", licenseName}}), 1);
+    if (shell_) shell_->ui().invalidate();
+    wake_in(0.0, "panels");
 }
 
 }  // namespace fa::editor

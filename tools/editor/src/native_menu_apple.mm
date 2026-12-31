@@ -7,8 +7,9 @@
 // (Recent Projects, Open Scene) is filled by the delegate when it opens, never otherwise: also not when a key is looked up.
 //
 // What a click does is not run inside the Cocoa event: the action is queued and drain() runs it at the start of the next
-// editor frame, on the main thread, where it can touch the editor and ImGui like any other frame code.
+// editor frame, on the main thread, where it can touch the editor like any other frame code.
 #include "native_menu.h"
+#include "fa/platform/app.h"
 
 #import <AppKit/AppKit.h>
 
@@ -19,6 +20,7 @@
 #include <utility>
 
 namespace fa::editor {
+
 class NativeMenuImpl;
 namespace {
 
@@ -55,6 +57,8 @@ void shape_of(const menu::Item& it, std::string& out) {
     out += '\x1f';
     out += it.tooltipFn ? '1' : '0';
     out += it.tooltip;
+    out += '\x1f';
+    out += it.reason;
     out += '\x1f';
     out += it.lazyChildren ? 'L' : 'N';
     out += '(';
@@ -147,7 +151,7 @@ public:
 
     void update(const menu::MainMenu& menu, bool textInputActive) override {
         textInput_ = textInputActive;
-        // A click item on the top level (the ImGui bar's "Export Game") becomes a menu of its own here: a system menu bar has no such thing.
+        // A click item on the top level (the in-window bar's "Export Game") becomes a menu of its own here: a system menu bar has no such thing.
         const std::vector<menu::Item>* tops = &menu.items;
         std::vector<menu::Item> wrapped;
         for (const menu::Item& t : menu.items)
@@ -194,6 +198,7 @@ public:
 
     // ---- called by the Cocoa side ----
     void enqueue(const std::shared_ptr<Node>& node) {
+        app_note_event("menu");  // a click in the system's menu bar is no window event: the next frame runs it
         std::lock_guard<std::mutex> lock(mu_);
         queue_.push_back(node);
     }
@@ -284,7 +289,7 @@ private:
             if (!it.lazyChildren)
                 for (const auto& k : n.kids) [sub addItem:make_ns_item(k)];
         }
-        const std::string tip = it.tooltip_text();
+        const std::string tip = it.hint();
         if (!tip.empty()) mi.toolTip = ns_string(tip);
         return mi;
     }
@@ -305,8 +310,8 @@ private:
             }
             const NSControlStateValue st = n.item.checked ? NSControlStateValueOn : NSControlStateValueOff;
             if (mi.state != st) mi.state = st;
-            if (n.item.tooltipFn) {
-                NSString* tip = ns_string(n.item.tooltipFn());
+            if (n.item.tooltipFn || !n.item.reason.empty()) {
+                NSString* tip = ns_string(n.item.hint());  // why it is off, while it is
                 if (![mi.toolTip isEqualToString:tip]) mi.toolTip = tip;
             }
         }
@@ -326,15 +331,15 @@ private:
         for (const menu::Item& t : tops) {
             tops_.push_back(make_node(t));
             NSMenuItem* mi = make_ns_item(tops_.back());
-            if (t.label == "Help") { helpAt = root_.numberOfItems; helpMenu = mi.submenu; }
+            if ((t.key.empty() ? t.label : t.key) == "Help") { helpAt = root_.numberOfItems; helpMenu = mi.submenu; }
             [root_ addItem:mi];
         }
-        NSMenuItem* windowItem = [[NSMenuItem alloc] initWithTitle:@"Window" action:nil keyEquivalent:@""];
-        NSMenu* windowMenu = [[NSMenu alloc] initWithTitle:@"Window"];  // standard items: the responder chain validates them
-        [windowMenu addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
-        [windowMenu addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
+        NSMenuItem* windowItem = [[NSMenuItem alloc] initWithTitle:ns_string(spec_.words.window) action:nil keyEquivalent:@""];
+        NSMenu* windowMenu = [[NSMenu alloc] initWithTitle:ns_string(spec_.words.window)];  // standard items: the responder chain validates them
+        [windowMenu addItemWithTitle:ns_string(spec_.words.minimize) action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+        [windowMenu addItemWithTitle:ns_string(spec_.words.zoom) action:@selector(performZoom:) keyEquivalent:@""];
         [windowMenu addItem:[NSMenuItem separatorItem]];
-        [windowMenu addItemWithTitle:@"Bring All to Front" action:@selector(arrangeInFront:) keyEquivalent:@""];
+        [windowMenu addItemWithTitle:ns_string(spec_.words.bringAllToFront) action:@selector(arrangeInFront:) keyEquivalent:@""];
         windowItem.submenu = windowMenu;
         [root_ insertItem:windowItem atIndex:helpAt >= 0 ? helpAt : root_.numberOfItems];
         if (spec_.install) {
@@ -347,32 +352,32 @@ private:
         NSString* name = ns_string(spec_.appName);
         NSMenuItem* appItem = [[NSMenuItem alloc] initWithTitle:name action:nil keyEquivalent:@""];
         NSMenu* app = [[NSMenu alloc] initWithTitle:name];
-        NSMenuItem* about = [app addItemWithTitle:[@"About " stringByAppendingString:name] action:@selector(showAbout:) keyEquivalent:@""];
+        NSMenuItem* about = [app addItemWithTitle:ns_string(spec_.words.about) action:@selector(showAbout:) keyEquivalent:@""];
         about.target = target_;
         [app addItem:[NSMenuItem separatorItem]];
 
         settingsNode_ = std::make_shared<Node>();
-        settingsNode_->item = menu::action("Settings...", spec_.openSettings);
-        NSMenuItem* settings = [app addItemWithTitle:@"Settings..." action:@selector(fire:) keyEquivalent:@","];
+        settingsNode_->item = menu::action(spec_.words.settings, spec_.openSettings);
+        NSMenuItem* settings = [app addItemWithTitle:ns_string(spec_.words.settings) action:@selector(fire:) keyEquivalent:@","];
         settings.target = target_;
         attach(settings, settingsNode_);
         [app addItem:[NSMenuItem separatorItem]];
 
-        NSMenu* services = [[NSMenu alloc] initWithTitle:@"Services"];
-        NSMenuItem* servicesItem = [app addItemWithTitle:@"Services" action:nil keyEquivalent:@""];
+        NSMenu* services = [[NSMenu alloc] initWithTitle:ns_string(spec_.words.services)];
+        NSMenuItem* servicesItem = [app addItemWithTitle:ns_string(spec_.words.services) action:nil keyEquivalent:@""];
         servicesItem.submenu = services;
         if (spec_.install) NSApp.servicesMenu = services;
         [app addItem:[NSMenuItem separatorItem]];
 
-        [app addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
-        NSMenuItem* others = [app addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:) keyEquivalent:@"h"];
+        [app addItemWithTitle:ns_string(spec_.words.hide) action:@selector(hide:) keyEquivalent:@"h"];
+        NSMenuItem* others = [app addItemWithTitle:ns_string(spec_.words.hideOthers) action:@selector(hideOtherApplications:) keyEquivalent:@"h"];
         others.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
-        [app addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
+        [app addItemWithTitle:ns_string(spec_.words.showAll) action:@selector(unhideAllApplications:) keyEquivalent:@""];
         [app addItem:[NSMenuItem separatorItem]];
 
         quitNode_ = std::make_shared<Node>();
-        quitNode_->item = menu::action("Quit", spec_.quit);
-        NSMenuItem* quit = [app addItemWithTitle:[@"Quit " stringByAppendingString:name] action:@selector(fire:) keyEquivalent:@"q"];
+        quitNode_->item = menu::action(spec_.words.quit, spec_.quit);
+        NSMenuItem* quit = [app addItemWithTitle:ns_string(spec_.words.quit) action:@selector(fire:) keyEquivalent:@"q"];
         quit.target = target_;
         attach(quit, quitNode_);
 

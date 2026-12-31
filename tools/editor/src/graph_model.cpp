@@ -2,6 +2,8 @@
 // their undo steps.
 #include "graph_model.h"
 
+#include "editor_strings.h"
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -12,9 +14,11 @@
 #include "fa/core/strings.h"
 #include "fa/tooling/project_fs.h"
 #include "inspector_model.h"
+#include "fa/toolui/text.h"
 
 namespace fa::editor {
 
+using toolui::operator""_k;
 namespace stdfs = std::filesystem;
 
 namespace {
@@ -140,9 +144,13 @@ int entry_index(const Json& result) {
 bool GraphModel::same_graph(const Json& a, const Json& b) {
     if (!a.is_object() || !b.is_object()) return a == b;
     Json x = a, y = b;
-    for (const char* k : {"version", "editor"}) {
-        x.erase(k);
-        y.erase(k);
+    for (Json* g : {&x, &y}) {
+        g->erase("version");
+        // Where the canvas was looked at is not the graph; comments and groups are.
+        auto editor = g->find("editor");
+        if (editor == g->end() || !editor->is_object()) continue;
+        editor->erase("view");
+        if (editor->empty()) g->erase("editor");
     }
     return x == y;
 }
@@ -213,24 +221,24 @@ GraphModel::Stamp GraphModel::stamp() const {
 bool GraphModel::load_from_disk(bool startGraph) {
     auto abs = resolve_project_path(projectDir_, rel_);
     if (!abs.ok()) {
-        error_ = abs.error().message;
+        error_ = toolui::literal_text(abs.error().message);
         return false;
     }
     auto text = fs::read_text(fs::path_to_utf8(*abs));
     if (!text.ok()) {
-        error_ = "Cannot read " + rel_ + ": " + text.error().message;
+        error_ =
+            toolui::Text("editor.graph_model.say.cannotRead"_k, Json{{"rel", rel_}, {"why", text.error().message}});
         return false;
     }
     Json parsed;
     try {
         parsed = Json::parse(*text);
     } catch (const std::exception& e) {
-        error_ =
-            rel_ + " is not valid JSON: " + e.what() + " Fix the file (or `factoria validate`), then open it again.";
+        error_ = toolui::Text("editor.graph_model.say.isNotValidJsonFixThe"_k, Json{{"rel", rel_}, {"e", e.what()}});
         return false;
     }
     if (!parsed.is_object()) {
-        error_ = rel_ + " is not a material (a JSON object).";
+        error_ = toolui::Text("editor.graph_model.say.isNotAMaterialAJson"_k, Json{{"rel", rel_}});
         return false;
     }
     // Everything is checked on locals first: a file that cannot be shown leaves the document that is open untouched.
@@ -242,19 +250,14 @@ bool GraphModel::load_from_disk(bool startGraph) {
         newSaved = *g;
         auto n = newGraph.find("nodes");
         if (n == newGraph.end() || !n->is_array()) {
-            error_ = rel_ + " has a \"graph\" with no \"nodes\" list (/graph/nodes): a graph is {\"nodes\": [...], "
-                            "\"links\": [...]}. "
-                            "Run `material.graph.validate` on it, add the list, or delete \"graph\" to keep the shader "
-                            "as hand-written code.";
+            error_ = toolui::Text("editor.graph_model.say.hasAGraphWithNoNodes"_k, Json{{"rel", rel_}});
             return false;
         }
     } else if (startGraph) {
         newGraph = starter_graph(doc_kind(parsed));
         parsed["graph"] = newGraph;
     } else {
-        error_ = rel_ +
-                 " has no \"graph\": its shader is hand-written. Open it with \"Start a graph\" to make nodes, or edit "
-                 "the snippet by hand.";
+        error_ = toolui::Text("editor.graph_model.say.hasNoGraphItsShaderIs"_k, Json{{"rel", rel_}});
         return false;
     }
     doc_ = std::move(parsed);
@@ -280,29 +283,30 @@ bool GraphModel::load_from_disk(bool startGraph) {
 
 bool GraphModel::open(const std::string& rel, bool startGraph) {
     if (!ends_with(to_lower(rel), ".material.json")) {
-        error_ = "'" + rel + "' is not a material (*.material.json).";
+        error_ = toolui::Text("editor.graph_model.say.isNotAMaterialMaterialJson"_k, Json{{"rel", rel}});
         return false;
     }
     auto abs = resolve_project_path(projectDir_, rel);
     std::error_code ec;
     if (!abs.ok() || !stdfs::is_regular_file(*abs, ec)) {
-        error_ = "'" + rel + "' does not exist in the project.";
+        error_ = toolui::Text("editor.graph_model.say.doesNotExistInTheProject"_k, Json{{"rel", rel}});
         return false;
     }
     if (is_open() && rel == rel_)
         return true;  // already the open document: its edits stay (reload() reads the file again)
     const std::string before = rel_;
     rel_ = rel;
-    error_.clear();
+    error_ = {};
     if (!load_from_disk(startGraph)) {
         rel_ = before;  // load_from_disk changed nothing else: the document that was open (and its edits) stays
         return false;
     }
-    status_.clear();
+    status_ = {};
     selected_.clear();
     gesture_ = false;
     snippetState_ = "unchecked";
     ++revision_;
+    ++contentRevision_;
     refresh_snippet_state();
     return true;
 }
@@ -311,15 +315,16 @@ GraphEditOutcome GraphModel::create(const std::string& rel, const std::string& k
     GraphEditOutcome out;
     const std::vector<std::string>& kinds = graph_supported_kinds();
     if (std::find(kinds.begin(), kinds.end(), kind) == kinds.end())
-        return fail("Node graphs are made for materials of kind " + join(kinds, ", ") + "; \"" + kind +
-                    "\" is not one of them.");
-    if (!ends_with(to_lower(rel), ".material.json")) return fail("'" + rel + "' must end in .material.json.");
+        return fail(toolui::Text("editor.graph_model.say.nodeGraphsAreMadeForMaterials"_k,
+                                 Json{{"kinds", join(kinds, ", ")}, {"kind", kind}}));
+    if (!ends_with(to_lower(rel), ".material.json"))
+        return fail(toolui::Text("editor.graph_model.say.mustEndInMaterialJson"_k, Json{{"rel", rel}}));
     auto abs = resolve_project_path(projectDir_, rel);
-    if (!abs.ok()) return fail(abs.error().message);
-    if (!call_) return fail("The Graph panel has no command line to write through.");
+    if (!abs.ok()) return fail(toolui::literal_text(abs.error().message));
+    if (!call_) return fail(toolui::Text("editor.graph_model.say.theGraphPanelHasNoCommand"_k));
     const stdfs::path file = *abs;
-    const std::string already =
-        "'" + rel + "' already exists: open it instead, or pick another name (nothing is overwritten).";
+    const toolui::Text already =
+        toolui::Text("editor.graph_model.say.alreadyExistsOpenItInsteadOr"_k, Json{{"rel", rel}});
     std::error_code ec;
     if (stdfs::exists(file, ec)) return fail(already);
     std::string stem = fs::path_to_utf8(file.filename());
@@ -331,7 +336,7 @@ GraphEditOutcome GraphModel::create(const std::string& rel, const std::string& k
     }
     Json doc = Json::object();
     doc["format"] = kMaterialFormat;
-    doc["doc"] = "A material made of nodes: edit it in the Graph panel (View > Graph).";
+    doc["doc"] = "A material made of nodes: edit it in the Graph panel (Panels > Graph).";
     if (kind != "mesh") doc["kind"] = kind;
     doc["shader"] = snippet_path_for(stem, kind);
     Json graph = starter_graph(kind);
@@ -345,9 +350,8 @@ GraphEditOutcome GraphModel::create(const std::string& rel, const std::string& k
         snippetFile = *sn;
         snippetExisted = stdfs::exists(snippetFile, ec);
         if (snippetExisted && !stdfs::is_directory(snippetFile, ec))
-            return fail("'" + doc["shader"].get<std::string>() +
-                        "' already exists (a shader snippet written by hand?) and the new material would "
-                        "use that name. Pick another name for the material; nothing was written.");
+            return fail(toolui::Text("editor.graph_model.say.alreadyExistsAShaderSnippetWritten"_k,
+                                     Json{{"doc", doc["shader"].get<std::string>()}}));
     }
     // Published whole and never over a file: the text goes to a sibling first, then a hard link gives it its name,
     // which fails when the name is taken (even by a file another process made since the check above). A volume without
@@ -355,7 +359,8 @@ GraphEditOutcome GraphModel::create(const std::string& rel, const std::string& k
     stdfs::path tmp = file;
     tmp += ".new.tmp";
     if (auto w = fs::write_text(fs::path_to_utf8(tmp), doc.dump(2) + "\n"); !w.ok())
-        return fail("Cannot write " + rel + ": " + w.error().message + " " + w.error().hint);
+        return fail(toolui::Text("editor.graph_model.say.cannotWrite"_k,
+                                 Json{{"rel", rel}, {"why", w.error().message}, {"hint", w.error().hint}}));
     std::error_code link;
     stdfs::create_hard_link(tmp, file, link);
     if (link && link != std::errc::file_exists) {
@@ -367,17 +372,21 @@ GraphEditOutcome GraphModel::create(const std::string& rel, const std::string& k
     }
     std::error_code rm;
     stdfs::remove(tmp, rm);
-    std::string strayNote;  // said on every way out from here: the file stays until it is removed by hand
+    if (!link) fs::note_write(file);
+    toolui::Text strayNote;  // said on every way out from here: the file stays until it is removed by hand
     if (rm && stdfs::exists(tmp, ec)) {
         // a file open elsewhere (a virus scanner on Windows): the retry is real at the next create(), which removes
         // what is in strayTmp_ first; this one only says so
         strayTmp_.push_back(fs::path_to_utf8(tmp));
-        strayNote = " The temporary file " + fs::path_to_utf8(tmp) + " could not be removed (" + rm.message() +
-                    "): delete it by hand.";
+        strayNote = toolui::Text("editor.graph_model.say.theTemporaryFileCouldNotBe"_k,
+                                 Json{{"tmp", fs::path_to_utf8(tmp)}, {"why", rm.message()}});
     }
     if (link)
-        return fail((link == std::errc::file_exists ? already : "Cannot write " + rel + ": " + link.message()) +
-                    strayNote);
+        return fail(two_sentences(
+            link == std::errc::file_exists
+                ? already
+                : toolui::Text("editor.graph_model.say.cannotWrite2"_k, Json{{"rel", rel}, {"why", link.message()}}),
+            strayNote));
     auto undo_files = [&] {
         std::error_code e;
         stdfs::remove(file, e);
@@ -386,22 +395,24 @@ GraphEditOutcome GraphModel::create(const std::string& rel, const std::string& k
     const CommandResult made = call_("material.graph.generate", Json::object({{"material", rel}, {"graph", graph}}));
     if (!made.ok) {
         undo_files();
-        return fail("Cannot write the shader snippet of " + rel + ": " + command_error_text(made.error) + strayNote);
+        return fail(two_sentences(toolui::Text("editor.graph_model.say.cannotWriteTheShaderSnippetOf"_k,
+                                               Json{{"rel", rel}, {"error", command_error_text(made.error)}}),
+                                  strayNote));
     }
     if (!open(rel)) {  // (the document that was open stays: open changes nothing when it fails)
-        const std::string why = error_;
+        const toolui::Text why = error_;
         undo_files();
-        return fail(why + strayNote);
+        return fail(two_sentences(why, strayNote));
     }
-    status_ = "Made " + rel + " and its snippet.";
+    status_ = toolui::Text("editor.graph_model.say.madeAndItsSnippet"_k, Json{{"rel", rel}});
     for (auto it = strayTmp_.begin(); it != strayTmp_.end();) {
         std::error_code gone;
         stdfs::remove(fs::path_from_utf8(*it), gone);
         if (!gone) {
             it = strayTmp_.erase(it);
         } else {
-            status_ +=
-                " The temporary file " + *it + " could not be removed (" + gone.message() + "): delete it by hand.";
+            status_ = two_sentences(status_, toolui::Text("editor.graph_model.say.theTemporaryFileCouldNotBe2"_k,
+                                                          Json{{"it", *it}, {"why", gone.message()}}));
             ++it;
         }
     }
@@ -430,12 +441,13 @@ void GraphModel::close() {
     graph_ = Json();
     savedGraph_ = Json();
     ++savedRevision_;
-    error_.clear();
+    error_ = {};
     selected_.clear();
     gesture_ = false;
     conflict_ = false;
     snippetState_ = "unchecked";
     ++revision_;
+    ++contentRevision_;
 }
 
 bool GraphModel::dirty() const { return is_open() && (savedGraph_.is_null() || !same_graph(graph_, savedGraph_)); }
@@ -462,29 +474,31 @@ Json GraphModel::current_param_default(const std::string& name) const {
     return Json();
 }
 
-std::string GraphModel::write_param_default(const std::string& name, const Json& value, Json* previous, bool* written) {
-    if (!call_) return "The Graph panel has no command line to write through.";
+toolui::Text GraphModel::write_param_default(const std::string& name, const Json& value, Json* previous,
+                                             bool* written) {
+    if (!call_) return toolui::Text("editor.graph_model.say.theGraphPanelHasNoCommand"_k);
     const bool externalPending =
         external_pending();  // an outside change the poll has not seen yet must stay visible to it
     const CommandResult r =
         call_("material.param.set_default", Json::object({{"material", rel_}, {"param", name}, {"value", value}}));
-    if (!r.ok) return command_error_text(r.error);
+    if (!r.ok) return toolui::literal_text(command_error_text(r.error));
     if (written) *written = r.result.is_object() && r.result.value("written", false);
     if (previous) *previous = r.result.is_object() ? r.result.value("previous", Json()) : Json();
     if (previous && previous->is_null()) *previous = current_param_default(name);
-    if (!doc_["params"].is_object() || !doc_["params"][name].is_object()) return "";
+    if (!doc_["params"].is_object() || !doc_["params"][name].is_object()) return {};
     doc_["params"][name]["default"] = value;
     if (!externalPending) stamp_ = stamp();  // the file changed by our own hand: not an external edit
     ++revision_;
+    ++contentRevision_;
     ++savedRevision_;
-    return "";
+    return {};
 }
 
 GraphEditOutcome GraphModel::set_param_default(const std::string& name, const Json& value) {
-    if (!is_open()) return fail("No material is open in the Graph panel.");
+    if (!is_open()) return fail(toolui::Text("editor.graph_model.say.noMaterialIsOpenInThe"_k));
     Json previous;
     bool written = false;
-    const std::string err = write_param_default(name, value, &previous, &written);
+    const toolui::Text err = write_param_default(name, value, &previous, &written);
     if (!err.empty()) return fail(err);
     GraphEditOutcome out;
     if (!written) return out;  // already the default: nothing was written
@@ -492,14 +506,14 @@ GraphEditOutcome GraphModel::set_param_default(const std::string& name, const Js
         GraphStep s;
         s.id = nextStep_++;
         s.rel = rel_;
-        s.label = "Set default of " + name;
+        s.label = toolui::Text("editor.graph_model.say.setDefaultOf"_k, Json{{"name", name}});
         s.param = name;
         s.beforeValue = previous;
         s.afterValue = value;
         out.step = s.id;
         steps_[s.id] = std::move(s);
     }
-    status_.clear();
+    status_ = {};
     return out;
 }
 
@@ -548,10 +562,10 @@ void GraphModel::take_entries_from_file(const Json* newGraph, bool externalPendi
     refresh_snippet_state();
 }
 
-std::string GraphModel::run_entry_command(const std::string& op, bool texture, const Json& args, Json* result,
-                                          std::vector<std::string>* readers) {
-    if (!call_) return "The Graph panel has no command line to write through.";
-    lastNote_.clear();
+toolui::Text GraphModel::run_entry_command(const std::string& op, bool texture, const Json& args, Json* result,
+                                           std::vector<std::string>* readers) {
+    if (!call_) return toolui::Text("editor.graph_model.say.theGraphPanelHasNoCommand"_k);
+    lastNote_ = {};
     const bool externalPending = external_pending();
     Json a = args;
     a["material"] = rel_;
@@ -562,7 +576,7 @@ std::string GraphModel::run_entry_command(const std::string& op, bool texture, c
             r.error["data"].contains("nodes") && r.error["data"]["nodes"].is_array())
             for (const Json& id : r.error["data"]["nodes"])
                 if (id.is_string()) readers->push_back(id.get<std::string>());
-        return command_error_text(r.error);
+        return toolui::literal_text(command_error_text(r.error));
     }
     if (result) *result = r.result;
     const Json* newGraph = r.result.is_object() && r.result.contains("graph") && r.result["graph"].is_object()
@@ -572,16 +586,14 @@ std::string GraphModel::run_entry_command(const std::string& op, bool texture, c
     // What the command says besides "done": the snippet it had to write again and could not, and the snippets that
     // still use the old name.
     if (r.result.is_object()) {
-        std::string note;
-        auto add = [&](const std::string& text) {
-            if (text.empty()) return;
-            if (!note.empty()) note += " ";
-            note += text;
-        };
+        toolui::Text note;
+        auto add = [&](const toolui::Text& text) { note = two_sentences(note, text); };
         auto sn = r.result.find("snippet");
         if (sn != r.result.end() && sn->is_object()) {
             const std::string err = sn->value("error", std::string());
-            if (!err.empty()) add("The shader snippet was not written again: " + std::string(trim(err)));
+            if (!err.empty())
+                add(toolui::Text("editor.graph_model.say.theShaderSnippetWasNotWritten"_k,
+                                 Json{{"err", std::string(trim(err))}}));
         }
         auto w = r.result.find("warnings");
         if (w != r.result.end() && w->is_array())
@@ -590,25 +602,26 @@ std::string GraphModel::run_entry_command(const std::string& op, bool texture, c
                     std::string text = item.value("message", std::string());
                     const std::string hintText = item.value("hint", std::string());
                     if (!hintText.empty()) text += (text.empty() || text.back() == '.' ? " " : ". ") + hintText;
-                    add(text);
+                    add(toolui::literal_text(text));
                 }
         lastNote_ = note;
     }
-    return "";
+    return {};
 }
 
 GraphEditOutcome GraphModel::add_entry(bool texture, const std::string& name, const Json& spec) {
-    if (!is_open()) return fail("No material is open in the Graph panel.");
-    if (gesture_) return fail("Finish the drag first.");
+    if (!is_open()) return fail(toolui::Text("editor.graph_model.say.noMaterialIsOpenInThe"_k));
+    if (gesture_) return fail(toolui::Text("editor.graph_model.say.finishTheDragFirst"_k));
     Json args = spec.is_object() ? spec : Json::object();
     args["name"] = name;
     Json result;
-    const std::string err = run_entry_command("create", texture, args, &result, nullptr);
+    const toolui::Text err = run_entry_command("create", texture, args, &result, nullptr);
     if (!err.empty()) return fail(err);
     GraphStep s;
     s.id = nextStep_++;
     s.rel = rel_;
-    s.label = std::string("Add ") + (texture ? "texture " : "param ") + name;
+    s.label = texture ? toolui::Text("editor.graph_model.say.addTexture"_k, Json{{"name", name}})
+                      : toolui::Text("editor.graph_model.say.addParam"_k, Json{{"name", name}});
     s.op = "create";
     s.texture = texture;
     s.name = name;
@@ -623,16 +636,17 @@ GraphEditOutcome GraphModel::add_entry(bool texture, const std::string& name, co
 }
 
 GraphEditOutcome GraphModel::rename_entry(bool texture, const std::string& name, const std::string& newName) {
-    if (!is_open()) return fail("No material is open in the Graph panel.");
-    if (gesture_) return fail("Finish the drag first.");
+    if (!is_open()) return fail(toolui::Text("editor.graph_model.say.noMaterialIsOpenInThe"_k));
+    if (gesture_) return fail(toolui::Text("editor.graph_model.say.finishTheDragFirst"_k));
     if (name == newName) return GraphEditOutcome{};
-    const std::string err =
+    const toolui::Text err =
         run_entry_command("rename", texture, Json::object({{"name", name}, {"newName", newName}}), nullptr, nullptr);
     if (!err.empty()) return fail(err);
     GraphStep s;
     s.id = nextStep_++;
     s.rel = rel_;
-    s.label = std::string("Rename ") + (texture ? "texture " : "param ") + name + " to " + newName;
+    s.label = texture ? toolui::Text("editor.graph_model.say.renameTexture"_k, Json{{"name", name}, {"to", newName}})
+                      : toolui::Text("editor.graph_model.say.renameParam"_k, Json{{"name", name}, {"to", newName}});
     s.op = "rename";
     s.texture = texture;
     s.name = name;
@@ -646,11 +660,11 @@ GraphEditOutcome GraphModel::rename_entry(bool texture, const std::string& name,
 }
 
 GraphEditOutcome GraphModel::delete_entry(bool texture, const std::string& name) {
-    if (!is_open()) return fail("No material is open in the Graph panel.");
-    if (gesture_) return fail("Finish the drag first.");
+    if (!is_open()) return fail(toolui::Text("editor.graph_model.say.noMaterialIsOpenInThe"_k));
+    if (gesture_) return fail(toolui::Text("editor.graph_model.say.finishTheDragFirst"_k));
     Json result;
     std::vector<std::string> readers;
-    const std::string err = run_entry_command("delete", texture, Json::object({{"name", name}}), &result, &readers);
+    const toolui::Text err = run_entry_command("delete", texture, Json::object({{"name", name}}), &result, &readers);
     if (!err.empty()) {
         GraphEditOutcome out = fail(err);
         out.nodes = readers;
@@ -659,7 +673,8 @@ GraphEditOutcome GraphModel::delete_entry(bool texture, const std::string& name)
     GraphStep s;
     s.id = nextStep_++;
     s.rel = rel_;
-    s.label = std::string("Delete ") + (texture ? "texture " : "param ") + name;
+    s.label = texture ? toolui::Text("editor.graph_model.say.deleteTexture"_k, Json{{"name", name}})
+                      : toolui::Text("editor.graph_model.say.deleteParam"_k, Json{{"name", name}});
     s.op = "delete";
     s.texture = texture;
     s.name = name;
@@ -673,8 +688,9 @@ GraphEditOutcome GraphModel::delete_entry(bool texture, const std::string& name)
     return out;
 }
 
-std::string GraphModel::apply_entry_step(const GraphStep& s, bool forward) {
-    const std::string what = std::string(s.texture ? "texture " : "param ") + s.name;
+toolui::Text GraphModel::apply_entry_step(const GraphStep& s, bool forward) {
+    const toolui::Text what = s.texture ? toolui::Text("editor.graph_model.say.textureNamed"_k, Json{{"name", s.name}})
+                                        : toolui::Text("editor.graph_model.say.paramNamed"_k, Json{{"name", s.name}});
     // a create is a delete backwards, a delete a create backwards, a rename swaps its names
     std::string op = s.op;
     if (!forward) op = s.op == "create" ? "delete" : s.op == "delete" ? "create" : "rename";
@@ -689,15 +705,16 @@ std::string GraphModel::apply_entry_step(const GraphStep& s, bool forward) {
         args["name"] = forward ? s.name : s.newName;
         args["newName"] = forward ? s.newName : s.name;
     }
-    const std::string err = run_entry_command(op, s.texture, args, nullptr, nullptr);
+    const toolui::Text err = run_entry_command(op, s.texture, args, nullptr, nullptr);
     if (!err.empty())
-        return "The edit of " + what + " cannot be applied now (the file or the graph changed since): " + err;
-    return "";
+        return toolui::Text("editor.graph_model.say.theEditOfCannotBeApplied"_k, Json{{"what", what}, {"err", err}});
+    return {};
 }
 
 void GraphModel::touch() {
     doc_["graph"] = graph_;
     ++revision_;
+    ++contentRevision_;
     for (auto it = selected_.begin(); it != selected_.end();)
         it = find_node(graph_["nodes"], *it) ? std::next(it) : selected_.erase(it);
 }
@@ -734,6 +751,8 @@ const GraphNodeType* GraphModel::node_type(const std::string& id) const {
     const int i = node_index(id);
     return i < 0 ? nullptr : node_type_of(doc_kind(doc_), nodes()[i].value("type", std::string()));
 }
+
+Vec2 GraphModel::position_of(const Json& node) { return node.is_object() ? pos_of(node) : Vec2{0, 0}; }
 
 Vec2 GraphModel::node_pos(const std::string& id) const {
     const int i = node_index(id);
@@ -829,20 +848,21 @@ void GraphModel::select_all() {
 }
 
 // -------------------------------------------------------------------------------------------------------- edits --
-GraphEditOutcome GraphModel::fail(const std::string& message) const {
+GraphEditOutcome GraphModel::fail(const toolui::Text& message) const {
     GraphEditOutcome out;
     out.ok = false;
     out.error = message;
     return out;
 }
 
-GraphEditOutcome GraphModel::commit(Json next, const std::string& label, bool strict) {
-    if (!is_open()) return fail("No material is open in the Graph panel.");
+GraphEditOutcome GraphModel::commit(Json next, const toolui::Text& label, bool strict) {
+    if (!is_open()) return fail(toolui::Text("editor.graph_model.say.noMaterialIsOpenInThe"_k));
     if (next == graph_) return GraphEditOutcome{};
+    MaterialGraphReport after;
     if (strict) {
         Json doc = doc_;
         doc["graph"] = next;
-        const MaterialGraphReport after = check_material_document(doc, projectDir_, rel_);
+        after = check_material_document(doc, projectDir_, rel_);
         std::multiset<std::string> had;
         for (const MaterialIssue& e : report().errors) had.insert(e.message);
         for (const MaterialIssue& e : after.errors) {
@@ -851,7 +871,7 @@ GraphEditOutcome GraphModel::commit(Json next, const std::string& label, bool st
                 had.erase(it);
                 continue;
             }
-            return fail(e.message + (e.hint.empty() ? std::string() : " " + e.hint));
+            return fail(toolui::literal_text(e.message + (e.hint.empty() ? std::string() : " " + e.hint)));
         }
     }
     GraphEditOutcome out;
@@ -859,6 +879,12 @@ GraphEditOutcome GraphModel::commit(Json next, const std::string& label, bool st
     graph_ = std::move(next);
     touch();
     if (!gesture_) {
+        // The graph just checked is the graph now: it is not checked a second time.
+        if (strict) {
+            report_ = std::move(after);
+            reportRevision_ = revision_;
+            ++reportRuns_;
+        }
         GraphStep s;
         s.id = nextStep_++;
         s.rel = rel_;
@@ -868,7 +894,7 @@ GraphEditOutcome GraphModel::commit(Json next, const std::string& label, bool st
         out.step = s.id;
         steps_[s.id] = std::move(s);
     }
-    status_.clear();
+    status_ = {};
     return out;
 }
 
@@ -888,18 +914,18 @@ GraphEditOutcome GraphModel::add_node(const std::string& type, Vec2 pos, const s
     if (!t) {
         if (const GraphNodeType* other =
                 find_graph_node_type(type)) {  // a node of another kind (a 3D node in a sprite graph...)
-            std::string why = "The node \"" + type + "\" does not work in a material of kind \"" + kind + "\".";
+            toolui::Text why =
+                toolui::Text("editor.graph_model.say.theNodeDoesNotWorkIn"_k, Json{{"type", type}, {"kind", kind}});
             for (const auto& [k, text] : other->instead)
-                if (k == kind) why += " " + text;
+                if (k == kind) why = two_sentences(why, toolui::literal_text(text));
             return fail(why);
         }
-        return fail("There is no node type \"" + type +
-                    "\": pick one from the palette (material.graph.nodes lists them).");
+        return fail(toolui::Text("editor.graph_model.say.thereIsNoNodeTypePick"_k, Json{{"type", type}}));
     }
     if (type == kGraphOutputNode) {
         for (const Json& n : nodes())
             if (n.is_object() && n.value("type", std::string()) == kGraphOutputNode)
-                return fail("The graph has an output node already: a graph has exactly one.");
+                return fail(toolui::Text("editor.graph_model.say.theGraphHasAnOutputNode"_k));
     }
     Json next = graph_;
     if (!next["nodes"].is_array()) next["nodes"] = Json::array();
@@ -925,7 +951,8 @@ GraphEditOutcome GraphModel::add_node(const std::string& type, Vec2 pos, const s
     }
     const std::string id = node["id"];
     next["nodes"].push_back(node);
-    GraphEditOutcome out = commit(std::move(next), "Add node " + type, false);
+    GraphEditOutcome out =
+        commit(std::move(next), toolui::Text("editor.graph_model.say.addNode"_k, Json{{"type", type}}), false);
     if (out.ok) {
         out.id = id;
         select(id);
@@ -933,8 +960,8 @@ GraphEditOutcome GraphModel::add_node(const std::string& type, Vec2 pos, const s
     return out;
 }
 
-GraphEditOutcome GraphModel::remove_nodes(const std::set<std::string>& ids) {
-    if (ids.empty()) return fail("Nothing is selected.");
+GraphEditOutcome GraphModel::remove_nodes(const std::set<std::string>& ids, const std::set<std::string>& groupIds) {
+    if (ids.empty() && groupIds.empty()) return fail(toolui::Text("editor.graph_model.say.nothingIsSelected"_k));
     Json next = graph_;
     Json keptNodes = Json::array();
     bool outputKept = false;
@@ -950,8 +977,23 @@ GraphEditOutcome GraphModel::remove_nodes(const std::set<std::string>& ids) {
             keptNodes.push_back(n);
         }
     }
-    if (removed == 0)
-        return fail(outputKept ? "The output node stays: every graph has exactly one." : "Nothing to remove.");
+    int removedGroups = 0;
+    if (!groupIds.empty() && !groups().empty()) {
+        Json& list = groups_of(next);
+        for (auto it = list.begin(); it != list.end();) {
+            const bool gone = it->is_object() && it->contains("id") && (*it)["id"].is_string() &&
+                              groupIds.count((*it)["id"].get<std::string>()) > 0;
+            if (gone) {
+                it = list.erase(it);
+                ++removedGroups;
+            } else {
+                ++it;
+            }
+        }
+    }
+    if (removed == 0 && removedGroups == 0)
+        return fail(outputKept ? toolui::Text("editor.graph_model.say.theOutputNodeStaysEveryGraph"_k)
+                               : toolui::Text("editor.graph_model.say.nothingToRemove"_k));
     next["nodes"] = keptNodes;
     Json keptLinks = Json::array();
     if (next.contains("links") && next["links"].is_array())
@@ -965,7 +1007,10 @@ GraphEditOutcome GraphModel::remove_nodes(const std::set<std::string>& ids) {
             keptLinks.push_back(l);
         }
     next["links"] = keptLinks;
-    return commit(std::move(next), removed == 1 ? "Delete node" : "Delete nodes", false);
+    return commit(std::move(next),
+                  removed == 1 ? toolui::Text("editor.graph_model.say.deleteNode"_k)
+                               : toolui::Text("editor.graph_model.say.deleteNodes"_k),
+                  false);
 }
 
 GraphEditOutcome GraphModel::move_nodes(const std::set<std::string>& ids, float dx, float dy) {
@@ -976,26 +1021,33 @@ GraphEditOutcome GraphModel::move_nodes(const std::set<std::string>& ids, float 
         const Vec2 p = pos_of(n);
         n["pos"] = pos_json(double(p.x) + dx, double(p.y) + dy);
     }
-    return commit(std::move(next), ids.size() == 1 ? "Move node" : "Move nodes", false);
+    return commit(std::move(next),
+                  ids.size() == 1 ? toolui::Text("editor.graph_model.say.moveNode"_k)
+                                  : toolui::Text("editor.graph_model.say.moveNodes"_k),
+                  false);
 }
 
 GraphEditOutcome GraphModel::connect(const std::string& from, const std::string& to) {
     std::string fn, fp, tn, tp;
     if (!split_end(from, fn, fp) || !split_end(to, tn, tp))
-        return fail("A link joins \"node.output\" to \"node.input\" (got \"" + from + "\" and \"" + to + "\").");
+        return fail(toolui::Text("editor.graph_model.say.aLinkJoinsNodeOutputTo"_k, Json{{"from", from}, {"to", to}}));
     const GraphNodeType* ft = node_type(fn);
     const GraphNodeType* tt = node_type(tn);
-    if (!ft) return fail("There is no node \"" + fn + "\" in the graph.");
-    if (!tt) return fail("There is no node \"" + tn + "\" in the graph.");
-    if (fn == tn) return fail("A node cannot be linked to itself: that would be a loop.");
+    if (!ft) return fail(toolui::Text("editor.graph_model.say.thereIsNoNodeInThe"_k, Json{{"fn", fn}}));
+    if (!tt) return fail(toolui::Text("editor.graph_model.say.thereIsNoNodeInThe2"_k, Json{{"tn", tn}}));
+    if (fn == tn) return fail(toolui::Text("editor.graph_model.say.aNodeCannotBeLinkedTo"_k));
     const GraphPort* out = nullptr;
     const GraphPort* in = nullptr;
     for (const GraphPort& p : ft->outputs)
         if (p.name == fp) out = &p;
     for (const GraphPort& p : tt->inputs)
         if (p.name == tp) in = &p;
-    if (!out) return fail("Node \"" + fn + "\" (" + ft->type + ") has no output \"" + fp + "\".");
-    if (!in) return fail("Node \"" + tn + "\" (" + tt->type + ") has no input \"" + tp + "\".");
+    if (!out)
+        return fail(
+            toolui::Text("editor.graph_model.say.nodeHasNoOutput"_k, Json{{"fn", fn}, {"type", ft->type}, {"fp", fp}}));
+    if (!in)
+        return fail(
+            toolui::Text("editor.graph_model.say.nodeHasNoInput"_k, Json{{"tn", tn}, {"type", tt->type}, {"tp", tp}}));
     // The same link again (a drag that ends on the input it came from) changes nothing: no undo step.
     if (const int li = link_index_into(tn, tp); li >= 0 && graph_["links"][li].value("from", std::string()) == from)
         return GraphEditOutcome{};
@@ -1006,32 +1058,36 @@ GraphEditOutcome GraphModel::connect(const std::string& from, const std::string&
             if (l.value("to", std::string()) != to) links.push_back(l);
     links.push_back(Json::object({{"from", from}, {"to", to}}));
     next["links"] = links;
-    return commit(std::move(next), "Link " + from + " to " + to, true);
+    return commit(std::move(next), toolui::Text("editor.graph_model.say.linkTo"_k, Json{{"from", from}, {"to", to}}),
+                  true);
 }
 
 GraphEditOutcome GraphModel::disconnect(const std::string& to) {
     std::string n, p;
-    if (!split_end(to, n, p)) return fail("Name the input as \"node.input\".");
+    if (!split_end(to, n, p)) return fail(toolui::Text("editor.graph_model.say.nameTheInputAsNodeInput"_k));
     const int li = link_index_into(n, p);
-    if (li < 0) return fail("Nothing is linked into " + to + ".");
+    if (li < 0) return fail(toolui::Text("editor.graph_model.say.nothingIsLinkedInto"_k, Json{{"to", to}}));
     return remove_link(li);
 }
 
 GraphEditOutcome GraphModel::remove_link(int index) {
-    if (index < 0 || index >= link_count()) return fail("There is no link " + std::to_string(index) + ".");
+    if (index < 0 || index >= link_count())
+        return fail(toolui::Text("editor.graph_model.say.thereIsNoLink"_k, Json{{"index", index}}));
     Json next = graph_;
     next["links"].erase(next["links"].begin() + index);
-    return commit(std::move(next), "Cut link", false);
+    return commit(std::move(next), toolui::Text("editor.graph_model.say.cutLink"_k), false);
 }
 
 GraphEditOutcome GraphModel::set_input(const std::string& id, const std::string& port, const Json& value) {
     const int i = node_index(id);
-    if (i < 0) return fail("There is no node \"" + id + "\" in the graph.");
+    if (i < 0) return fail(toolui::Text("editor.graph_model.say.thereIsNoNodeInThe3"_k, Json{{"id", id}}));
     const GraphNodeType* t = node_type(id);
-    if (!t) return fail("Node \"" + id + "\" has an unknown type.");
+    if (!t) return fail(toolui::Text("editor.graph_model.say.nodeHasAnUnknownType"_k, Json{{"id", id}}));
     bool known = false;
     for (const GraphPort& p : t->inputs) known = known || p.name == port;
-    if (!known) return fail("Node \"" + id + "\" (" + t->type + ") has no input \"" + port + "\".");
+    if (!known)
+        return fail(toolui::Text("editor.graph_model.say.nodeHasNoInput2"_k,
+                                 Json{{"id", id}, {"type", t->type}, {"port", port}}));
     Json next = graph_;
     Json& node = next["nodes"][i];
     if (value.is_null()) {
@@ -1043,17 +1099,170 @@ GraphEditOutcome GraphModel::set_input(const std::string& id, const std::string&
         if (!node.contains("inputs") || !node["inputs"].is_object()) node["inputs"] = Json::object();
         node["inputs"][port] = value;
     }
-    return commit(std::move(next), "Set " + id + "." + port, true);
+    return commit(std::move(next), toolui::Text("editor.graph_model.say.setPort"_k, Json{{"id", id}, {"port", port}}),
+                  true);
 }
 
 GraphEditOutcome GraphModel::set_ref(const std::string& id, const std::string& name) {
     const int i = node_index(id);
     const GraphNodeType* t = node_type(id);
-    if (i < 0 || !t) return fail("There is no node \"" + id + "\" in the graph.");
-    if (t->ref.empty()) return fail("Node \"" + id + "\" (" + t->type + ") does not name a param or a texture.");
+    if (i < 0 || !t) return fail(toolui::Text("editor.graph_model.say.thereIsNoNodeInThe3"_k, Json{{"id", id}}));
+    if (t->ref.empty())
+        return fail(
+            toolui::Text("editor.graph_model.say.nodeDoesNotNameAParam"_k, Json{{"id", id}, {"type", t->type}}));
     Json next = graph_;
     next["nodes"][i][t->ref] = name;
-    return commit(std::move(next), "Set " + id + " " + t->ref, true);
+    return commit(std::move(next), toolui::Text("editor.graph_model.say.setRef"_k, Json{{"id", id}, {"ref", t->ref}}),
+                  true);
+}
+
+GraphEditOutcome GraphModel::set_input_live(const std::string& id, const std::string& port, const Json& value) {
+    if (!gesture_) return fail(toolui::Text("editor.graph_model.say.noValueIsBeingChanged"_k));
+    const int i = node_index(id);
+    if (i < 0) return fail(toolui::Text("editor.graph_model.say.thereIsNoNodeInThe3"_k, Json{{"id", id}}));
+    const Json before = input_value(id, port);
+    if (before == value) return GraphEditOutcome{};
+    Json& node = graph_["nodes"][i];
+    if (value.is_null()) {
+        if (node.contains("inputs") && node["inputs"].is_object()) {
+            node["inputs"].erase(port);
+            if (node["inputs"].empty()) node.erase("inputs");
+        }
+    } else {
+        if (!node.contains("inputs") || !node["inputs"].is_object()) node["inputs"] = Json::object();
+        node["inputs"][port] = value;
+    }
+    touch();
+    return GraphEditOutcome{};
+}
+
+std::vector<GraphModel::Group> GraphModel::groups() const {
+    std::vector<Group> out;
+    if (!graph_.is_object()) return out;
+    const auto editor = graph_.find("editor");
+    if (editor == graph_.end() || !editor->is_object()) return out;
+    const auto list = editor->find("groups");
+    if (list == editor->end() || !list->is_array()) return out;
+    std::set<std::string> seen;
+    for (const Json& g : *list) {
+        if (out.size() >= kGraphMaxGroups) break;
+        if (!g.is_object()) continue;
+        const auto id = g.find("id"), title = g.find("title"), rect = g.find("rect");
+        if (id == g.end() || !id->is_string() || rect == g.end() || !rect->is_array() || rect->size() != 4) continue;
+        double r[4] = {0, 0, 0, 0};
+        bool numbers = true;
+        for (std::size_t k = 0; k < 4; ++k) {
+            numbers = numbers && (*rect)[k].is_number();
+            if (numbers) r[k] = std::clamp((*rect)[k].get<double>(), -1e6, 1e6);
+        }
+        Group group;
+        group.id = id->get<std::string>();
+        if (!numbers || group.id.empty() || !seen.insert(group.id).second) continue;
+        if (title != g.end() && title->is_string()) group.title = title->get<std::string>();
+        group.x = r[0];
+        group.y = r[1];
+        group.w = std::max(40.0, r[2]);
+        group.h = std::max(40.0, r[3]);
+        out.push_back(std::move(group));
+    }
+    return out;
+}
+
+Json& GraphModel::groups_of(Json& graph) {
+    Json& editor = graph["editor"];
+    if (!editor.is_object()) editor = Json::object();
+    Json& list = editor["groups"];
+    if (!list.is_array()) list = Json::array();
+    return list;
+}
+
+std::string GraphModel::node_comment(const std::string& id) const {
+    const int i = node_index(id);
+    if (i < 0) return {};
+    const auto e = nodes()[i].find("editor");
+    if (e == nodes()[i].end() || !e->is_object()) return {};
+    const auto t = e->find("comment");
+    return t == e->end() || !t->is_string() ? std::string() : t->get<std::string>();
+}
+
+GraphEditOutcome GraphModel::set_comment(const std::string& id, const std::string& text) {
+    const int i = node_index(id);
+    if (i < 0) return fail(toolui::Text("editor.graph_model.say.thereIsNoNodeInThe3"_k, Json{{"id", id}}));
+    if (node_comment(id) == text) return GraphEditOutcome{};
+    Json next = graph_;
+    Json& node = next["nodes"][i];
+    if (!node.contains("editor") || !node["editor"].is_object()) node["editor"] = Json::object();
+    if (text.empty())
+        node["editor"].erase("comment");
+    else
+        node["editor"]["comment"] = text;
+    if (node["editor"].empty()) node.erase("editor");
+    return commit(std::move(next), toolui::Text("editor.graph_model.say.commentOn"_k, Json{{"id", id}}), false);
+}
+
+GraphEditOutcome GraphModel::add_group(const std::string& title, const std::array<double, 4>& rect) {
+    if (!is_open()) return fail(toolui::Text("editor.graph_model.say.noMaterialIsOpenInThe"_k));
+    const std::vector<Group> have = groups();
+    if (have.size() >= kGraphMaxGroups)
+        return fail(toolui::Text("editor.graph_model.say.theGraphHasGroupsAlreadyRemove"_k,
+                                 Json{{"kGraphMaxGroups", kGraphMaxGroups}}));
+    std::string id;
+    for (int n = 1; id.empty(); ++n) {
+        const std::string candidate = "group" + std::to_string(n);
+        if (std::none_of(have.begin(), have.end(), [&](const Group& g) { return g.id == candidate; })) id = candidate;
+    }
+    Json next = graph_;
+    Json entry = Json::object();
+    entry["id"] = id;
+    entry["title"] = title;
+    entry["rect"] = Json::array({std::round(rect[0]), std::round(rect[1]), std::round(rect[2]), std::round(rect[3])});
+    groups_of(next).push_back(std::move(entry));
+    GraphEditOutcome out = commit(std::move(next), toolui::Text("editor.graph_model.say.addGroup"_k), false);
+    if (out.ok) out.id = id;
+    return out;
+}
+
+GraphEditOutcome GraphModel::rename_group(const std::string& id, const std::string& title) {
+    Json next = graph_;
+    if (!groups().empty())
+        for (Json& g : groups_of(next))
+            if (g.is_object() && g.contains("id") && g["id"] == id) {
+                g["title"] = title;
+                return commit(std::move(next), toolui::Text("editor.graph_model.say.renameGroup"_k), false);
+            }
+    return fail(toolui::Text("editor.graph_model.say.thereIsNoGroupInThe"_k, Json{{"id", id}}));
+}
+
+GraphEditOutcome GraphModel::set_layout(const std::map<std::string, Vec2>& positions,
+                                        const std::map<std::string, std::array<double, 4>>& groupRects,
+                                        const toolui::Text& label) {
+    if (!is_open()) return fail(toolui::Text("editor.graph_model.say.noMaterialIsOpenInThe"_k));
+    Json next = graph_;
+    if (!positions.empty() && next.contains("nodes") && next["nodes"].is_array())
+        for (Json& n : next["nodes"]) {
+            if (!n.is_object()) continue;
+            const auto at = positions.find(n.value("id", std::string()));
+            if (at == positions.end()) continue;
+            const Vec2 was = pos_of(n);
+            const Json to = pos_json(std::round(double(at->second.x)), std::round(double(at->second.y)));
+            if (to[0].get<float>() != was.x || to[1].get<float>() != was.y) n["pos"] = to;
+        }
+    if (!groupRects.empty() && !groups().empty())
+        for (Json& g : groups_of(next)) {
+            if (!g.is_object() || !g.contains("id") || !g["id"].is_string()) continue;
+            const auto at = groupRects.find(g["id"].get<std::string>());
+            if (at == groupRects.end()) continue;
+            const std::array<double, 4>& r = at->second;
+            g["rect"] = Json::array({std::round(r[0]), std::round(r[1]), std::round(r[2]), std::round(r[3])});
+        }
+    const bool checked = !gesture_ && reportRevision_ == revision_;
+    const std::uint64_t content = contentRevision_;
+    const GraphEditOutcome out = commit(std::move(next), label, false);
+    if (out.step != 0) {
+        contentRevision_ = content;
+        if (checked) reportRevision_ = revision_;
+    }
+    return out;
 }
 
 std::string GraphModel::copy(const std::set<std::string>& ids) const {
@@ -1083,7 +1292,7 @@ std::string GraphModel::copy(const std::set<std::string>& ids) const {
 
 GraphEditOutcome GraphModel::cut(const std::set<std::string>& ids, std::string* clip) {
     const std::string text = copy(ids);
-    if (text.empty()) return fail("Select nodes other than the output node to cut.");
+    if (text.empty()) return fail(toolui::Text("editor.graph_model.say.selectNodesOtherThanTheOutput"_k));
     if (clip) *clip = text;
     std::set<std::string> without;
     for (const std::string& id : ids)
@@ -1096,11 +1305,11 @@ GraphEditOutcome GraphModel::paste(const std::string& clipText, Vec2 at) {
     try {
         clip = Json::parse(clipText);
     } catch (...) {
-        return fail("The clipboard does not hold nodes copied from a graph.");
+        return fail(toolui::Text("editor.graph_model.say.theClipboardDoesNotHoldNodes"_k));
     }
     if (!clip.is_object() || !clip.contains(kClipKey) || !clip.contains("nodes") || !clip["nodes"].is_array() ||
         clip["nodes"].empty())
-        return fail("The clipboard does not hold nodes copied from a graph.");
+        return fail(toolui::Text("editor.graph_model.say.theClipboardDoesNotHoldNodes"_k));
     Json next = graph_;
     if (!next["nodes"].is_array()) next["nodes"] = Json::array();
     float minX = 1e30f, minY = 1e30f;
@@ -1110,7 +1319,7 @@ GraphEditOutcome GraphModel::paste(const std::string& clipText, Vec2 at) {
         minX = std::min(minX, p.x);
         minY = std::min(minY, p.y);
     }
-    if (clip["nodes"].size() > 500) return fail("The clipboard holds more than 500 nodes: paste fewer at a time.");
+    if (clip["nodes"].size() > 500) return fail(toolui::Text("editor.graph_model.say.theClipboardHoldsMoreThan500"_k));
     std::map<std::string, std::string> renamed;
     std::set<std::string> madeIds;
     std::string first;
@@ -1123,13 +1332,18 @@ GraphEditOutcome GraphModel::paste(const std::string& clipText, Vec2 at) {
         piece["id"] = kept;
         const Vec2 p = pos_of(n);
         piece["pos"] = pos_json(double(at.x) + (p.x - minX), double(at.y) + (p.y - minY));
+        // Its comment goes with it; nothing else of "editor" does.
+        std::string comment;
+        if (auto e = n.find("editor"); e != n.end() && e->is_object())
+            if (auto t = e->find("comment"); t != e->end() && t->is_string()) comment = t->get<std::string>();
         piece.erase("editor");
+        if (!comment.empty()) piece["editor"] = Json::object({{"comment", comment}});
         renamed[old] = kept;
         madeIds.insert(kept);
         if (first.empty()) first = kept;
         next["nodes"].push_back(piece);
     }
-    if (madeIds.empty()) return fail("The clipboard holds only the output node, and a graph has exactly one.");
+    if (madeIds.empty()) return fail(toolui::Text("editor.graph_model.say.theClipboardHoldsOnlyTheOutput"_k));
     if (!next.contains("links") || !next["links"].is_array()) next["links"] = Json::array();
     if (clip.contains("links") && clip["links"].is_array())
         for (const Json& l : clip["links"]) {
@@ -1140,7 +1354,10 @@ GraphEditOutcome GraphModel::paste(const std::string& clipText, Vec2 at) {
             next["links"].push_back(
                 Json::object({{"from", link_end(renamed[n1], p1)}, {"to", link_end(renamed[n2], p2)}}));
         }
-    GraphEditOutcome out = commit(std::move(next), madeIds.size() == 1 ? "Paste node" : "Paste nodes", false);
+    GraphEditOutcome out = commit(std::move(next),
+                                  madeIds.size() == 1 ? toolui::Text("editor.graph_model.say.pasteNode"_k)
+                                                      : toolui::Text("editor.graph_model.say.pasteNodes"_k),
+                                  false);
     if (out.ok) {
         out.id = first;
         select_only(madeIds);
@@ -1150,7 +1367,7 @@ GraphEditOutcome GraphModel::paste(const std::string& clipText, Vec2 at) {
 
 GraphEditOutcome GraphModel::duplicate(const std::set<std::string>& ids) {
     const std::string clip = copy(ids);
-    if (clip.empty()) return fail("Select nodes other than the output node to duplicate.");
+    if (clip.empty()) return fail(toolui::Text("editor.graph_model.say.selectNodesOtherThanTheOutput2"_k));
     float minX = 1e30f, minY = 1e30f;
     for (const std::string& id : ids) {
         if (node_index(id) < 0) continue;
@@ -1168,7 +1385,7 @@ void GraphModel::begin_gesture() {
     gestureBefore_ = graph_;
 }
 
-GraphEditOutcome GraphModel::end_gesture(const std::string& label) {
+GraphEditOutcome GraphModel::end_gesture(const toolui::Text& label) {
     GraphEditOutcome out;
     if (!gesture_) return out;
     gesture_ = false;
@@ -1225,17 +1442,17 @@ Json GraphModel::graph_for_save() const {
 GraphSaveOutcome GraphModel::save(bool force, bool overwriteExternal) {
     GraphSaveOutcome out;
     if (!is_open()) {
-        out.error = "No material is open in the Graph panel.";
+        out.error = toolui::Text("editor.graph_model.say.noMaterialIsOpenInThe"_k);
         return out;
     }
     if (!call_) {
-        out.error = "The Graph panel has no command line to save through.";
+        out.error = toolui::Text("editor.graph_model.say.theGraphPanelHasNoCommand2"_k);
         return out;
     }
     if (!report().errors.empty()) {
         const MaterialIssue& e = report().errors.front();
-        out.error = "The graph has errors (" + e.pointer + ": " + e.message +
-                    "). Fix them first: nothing is written while the graph does not check.";
+        out.error = toolui::Text("editor.graph_model.say.theGraphHasErrorsFixThem"_k,
+                                 Json{{"pointer", e.pointer}, {"why", e.message}});
         return out;
     }
     if (!overwriteExternal) {
@@ -1245,9 +1462,7 @@ GraphSaveOutcome GraphModel::save(bool force, bool overwriteExternal) {
             conflict_ = true;
             stamp_ = now;
             out.externalChange = true;
-            out.error = rel_ + " changed on disk (or was deleted) since the editor read it. Nothing was written: "
-                               "choose Overwrite to replace the "
-                               "file with this graph, or Reload to take the file as it is.";
+            out.error = toolui::Text("editor.graph_model.say.changedOnDiskOrWasDeleted"_k, Json{{"rel", rel_}});
             return out;
         }
     }
@@ -1261,7 +1476,8 @@ GraphSaveOutcome GraphModel::save(bool force, bool overwriteExternal) {
             Json again = doc_;
             again["graph"] = graph_for_save();
             if (auto w = fs::write_text(fs::path_to_utf8(*abs), again.dump(2) + "\n"); !w.ok()) {
-                out.error = "Cannot write " + rel_ + " again: " + w.error().message + " " + w.error().hint;
+                out.error = toolui::Text("editor.graph_model.say.cannotWriteAgain"_k,
+                                         Json{{"rel", rel_}, {"why", w.error().message}, {"hint", w.error().hint}});
                 return out;
             }
             // our own write: without this poll_external reads it as an external change and asks again
@@ -1279,7 +1495,7 @@ GraphSaveOutcome GraphModel::save(bool force, bool overwriteExternal) {
             refresh_snippet_state();
             out.state = snippetState_;
         }
-        out.error = command_error_text(r.error);
+        out.error = toolui::literal_text(command_error_text(r.error));
         return out;
     }
     out.ok = true;
@@ -1290,7 +1506,9 @@ GraphSaveOutcome GraphModel::save(bool force, bool overwriteExternal) {
     load_from_disk(true);
     snippetState_ = "in_sync";
     ++revision_;
-    status_ = out.written ? "Saved " + rel_ + " and its snippet." : "Saved " + rel_ + " (nothing changed on disk).";
+    ++contentRevision_;
+    status_ = out.written ? toolui::Text("editor.graph_model.say.savedAndItsSnippet"_k, Json{{"rel", rel_}})
+                          : toolui::Text("editor.graph_model.say.savedNothingChangedOnDisk"_k, Json{{"rel", rel_}});
     return out;
 }
 
@@ -1316,8 +1534,8 @@ bool GraphModel::poll_external() {
         // file as it is, so the next polls find nothing new. The graph held here stays and counts as never saved, so
         // Save writes it back into the file.
         stamp_ = s;
-        status_ = error_ + " The graph shown here is the editor's copy: Save writes it back to the file.";
-        error_.clear();
+        status_ = toolui::Text("editor.graph_model.say.theGraphShownHereIsThe"_k, Json{{"error", error_}});
+        error_ = {};
         savedGraph_ = Json();
         ++savedRevision_;
         snippetState_ = "draft";
@@ -1330,7 +1548,7 @@ bool GraphModel::poll_external() {
         ++revision_;
     }
     refresh_snippet_state();
-    status_ = "The file changed on disk and was read again.";
+    status_ = toolui::Text("editor.graph_model.say.theFileChangedOnDiskAnd"_k);
     return true;
 }
 
@@ -1360,16 +1578,16 @@ std::string GraphModel::step_document(int id) const {
 bool GraphModel::apply_step(int id, bool forward) {
     const GraphStep* s = step(id);
     if (!s) {
-        status_ = "That graph edit is no longer remembered.";
+        status_ = toolui::Text("editor.graph_model.say.thatGraphEditIsNoLonger"_k);
         return false;
     }
     if (s->rel != rel_) {
-        status_ = "That edit belongs to " + s->rel + ", which is not the open graph.";
+        status_ = toolui::Text("editor.graph_model.say.thatEditBelongsToWhichIs"_k, Json{{"rel", s->rel}});
         return false;
     }
     if (gesture_) cancel_gesture();
     if (!s->op.empty()) {  // a param or a texture of the file, made, renamed or deleted
-        const std::string err = apply_entry_step(*s, forward);
+        const toolui::Text err = apply_entry_step(*s, forward);
         if (!err.empty()) {
             status_ = err;
             return false;
@@ -1381,28 +1599,25 @@ bool GraphModel::apply_step(int id, bool forward) {
         const Json& expectsValue = forward ? s->beforeValue : s->afterValue;
         const Json& target = forward ? s->afterValue : s->beforeValue;
         if (current_param_default(s->param) != expectsValue) {
-            status_ = "The default of " + s->param +
-                      " is not what that edit expects (it changed outside the editor): "
-                      "the step is dropped.";
+            status_ = toolui::Text("editor.graph_model.say.theDefaultOfIsNotWhat"_k, Json{{"param", s->param}});
             return false;
         }
-        const std::string err = write_param_default(s->param, target, nullptr, nullptr);
+        const toolui::Text err = write_param_default(s->param, target, nullptr, nullptr);
         if (!err.empty()) {
             status_ = err;
             return false;
         }
-        status_.clear();
+        status_ = {};
         return true;
     }
     const Json& expects = forward ? s->before : s->after;
     if (!same_graph(graph_, expects)) {
-        status_ = "The graph is not what that edit expects (it changed outside the editor or by a reload): the step is "
-                  "dropped.";
+        status_ = toolui::Text("editor.graph_model.say.theGraphIsNotWhatThat"_k);
         return false;
     }
     graph_ = forward ? s->after : s->before;
     touch();
-    status_.clear();
+    status_ = {};
     return true;
 }
 

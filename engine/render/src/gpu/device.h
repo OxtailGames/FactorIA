@@ -362,7 +362,7 @@ public:
     // The default formats of the context (what Default means in a swapchain pass and a pipeline).
     virtual EnvironmentDefaults environment_defaults() const = 0;
 
-    // ---- native objects (readbacks, timers, MetalFX, Dear ImGui) ---------------------------------------------------
+    // ---- native objects (readbacks, timers, MetalFX) ---------------------------------------------------
     virtual NativeDevice native() const = 0;
     virtual NativeImage native_image(Image image) const = 0;
     virtual NativeBuffer native_buffer(Buffer buffer) const = 0;
@@ -422,7 +422,7 @@ public:
     // it cannot be added (the listener table is full, or it is there already).
     virtual bool add_commit_listener(void (*func)(void* user), void* user) = 0;
     virtual bool remove_commit_listener(void (*func)(void* user), void* user) = 0;
-    // GL: forget the cached API state after code that called GL directly (Dear ImGui, interop). No-op elsewhere.
+    // GL: forget the cached API state after code that called GL directly (interop). No-op elsewhere.
     virtual void reset_state_cache() = 0;
 
     // ---- queues, threads and bindless (M77.5: async compute, parallel recording, the bindless table) ------------------

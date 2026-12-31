@@ -43,9 +43,9 @@ Change one line in `factoria.json`, `render.screen`:
 "screen": { "mode": "crt" }
 ```
 
-`"screen": { "mode": "none" }` is the line this project starts with. The editor's Graphics window (View > Graphics) and
+`"screen": { "mode": "none" }` is the line this project starts with. The editor's Graphics page (Settings > Graphics) and
 `project.graphics` write only the keys that differ from the default, so after a Save with the screen on `none` that line is
-gone: add it back by choosing the mode in the Graphics window's Display screen group (`render.screen`), or with
+gone: add it back by choosing the mode in that page's Display screen group (`render.screen`), or with
 `factoria call project.graphics '{"screen":{"mode":"crt"}}'`, or by typing the line again.
 
 The other screens are `lcd`, `composite` and `vhs`; `crt` also takes `scanlines`, `curvature` and more (`factoria docs read

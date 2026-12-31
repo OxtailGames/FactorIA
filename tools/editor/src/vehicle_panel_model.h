@@ -1,5 +1,5 @@
-// What the Vehicle panel computes (vehicle_panel.cpp draws it, docs/editor/EDITOR_PANELS_WORLD.md, "Vehicle window"): the series of its graphs,
-// the view of the wheels from above, the fields it tunes and the changes made while the game runs. No ImGui here.
+// What the Vehicle section computes (vehicle_section.cpp declares it, docs/editor/EDITOR_PANELS_WORLD.md, "Vehicle section"): the series of its graphs,
+// the view of the wheels from above, the fields it tunes and the changes made while the game runs. No window here.
 #pragma once
 
 #include <cstddef>
@@ -39,7 +39,7 @@ float tyre_peak(const TyreCurve& curve, float grip);
 // The share of its grip a wheel is using: x to the right, y forwards, length 1 = all of it. Zero without load.
 Vec2 grip_used(float longitudinal, float lateral, float load, float peak);
 
-// A field the Tune tab edits, on the Vehicle or on every Wheel of an axle.
+// A field the Tune fold edits, on the Vehicle or on every Wheel of an axle.
 struct VehicleTuneField {
     const char* component;  // "Vehicle" or "Wheel"
     const char* field;
@@ -62,12 +62,14 @@ public:
     // The arguments of the scene.set_component calls that write them: one per entity and component, in the order first set.
     std::vector<Json> calls() const;
     void clear() { fields_.clear(); }
-
-private:
     struct Field {
         std::string id, component, field;
         Json value;
     };
+    // In the order first set.
+    const std::vector<Field>& fields() const { return fields_; }
+
+private:
     std::vector<Field> fields_;
 };
 

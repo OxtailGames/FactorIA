@@ -1,10 +1,11 @@
-// The Review window's reader thread (review_loader.h).
+// The review sheets' reader thread (review_loader.h).
 #include "review_loader.h"
 
 #include <algorithm>
 #include <system_error>
 
 #include "fa/core/fs.h"
+#include "fa/platform/app.h"
 #include "fa/tooling/asset_import.h"
 #include "fa/tooling/review.h"
 
@@ -39,12 +40,12 @@ Result<Image> review_read_picture(const stdfs::path& file, int maxSide, const Im
             if (std::int64_t(png->first) * std::int64_t(png->second) > kReviewDecodeMaxPixels ||
                 bytes > kReviewMaxPngBytes)
                 return Error{fs::path_to_utf8(file) + " is " + std::to_string(png->first) + " x " +
-                                 std::to_string(png->second) + " pixels, more than the Review window shows.",
+                                 std::to_string(png->second) + " pixels, more than the editor shows.",
                              "A review sheet is at most 8192 pixels a side; open a picture this big in the Image panel "
                              "instead."};
         } else if (bytes > kReviewMaxOtherBytes) {
             return Error{fs::path_to_utf8(file) + " is " + std::to_string(bytes / (1024 * 1024)) +
-                             " MB, more than the Review window reads.",
+                             " MB, more than the editor reads.",
                          "The Compare view shows the thumbnail instead."};
         }
         data.resize(std::size_t(bytes));
@@ -61,7 +62,7 @@ Result<Image> review_read_picture(const stdfs::path& file, int maxSide, const Im
         if (const auto size = image_size(data.data(), data.size());
             size.ok() && std::int64_t(size->width) * std::int64_t(size->height) > kReviewDecodeMaxPixels)
             return Error{fs::path_to_utf8(file) + " is " + std::to_string(size->width) + " x " +
-                             std::to_string(size->height) + " pixels, more than the Review window shows.",
+                             std::to_string(size->height) + " pixels, more than the editor shows.",
                          "The Compare view shows the thumbnail instead; open a picture this big in the Image panel."};
     }
     Result<Image> img = decode_image(data.data(), data.size(), limits, fs::path_to_utf8(file.filename()));
@@ -109,6 +110,17 @@ void ReviewLoader::request_sheet(const std::string& projectDir, const std::strin
     j.gen = gen;
     j.projectDir = projectDir;
     j.sheet = sheet;
+    push(std::move(j));
+}
+
+void ReviewLoader::request_block(const std::string& projectDir, const std::string& sheet, const std::string& chat,
+                                 std::uint64_t gen) {
+    Job j;
+    j.kind = ReviewLoaded::Kind::Block;
+    j.gen = gen;
+    j.projectDir = projectDir;
+    j.sheet = sheet;
+    j.key = chat;
     push(std::move(j));
 }
 
@@ -189,6 +201,7 @@ void ReviewLoader::run() {
         working_ = false;
         if (stopping_) return;
         done_.push_back(std::move(result));
+        app_wake("review");
     }
 }
 
@@ -255,8 +268,10 @@ ReviewLoaded ReviewLoader::work(const Job& job) {
             review_sort_history(out.history);
             break;
         }
-        case ReviewLoaded::Kind::Sheet: {
+        case ReviewLoaded::Kind::Sheet:
+        case ReviewLoaded::Kind::Block: {
             out.sheet = job.sheet;
+            out.key = job.key;
             const ReviewOutcome m = review_load(job.projectDir, job.sheet);
             if (!m.ok)
                 out.error = m.message + (m.hint.empty() ? std::string() : " " + m.hint);

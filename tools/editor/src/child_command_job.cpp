@@ -4,6 +4,7 @@
 #include <format>
 
 #include "fa/core/fs.h"
+#include "fa/platform/app.h"
 #include "fa/tooling/play_auto.h"  // factoria_executable
 
 namespace fa::editor {
@@ -33,7 +34,10 @@ ChildCommandOutcome child_command_outcome(const ProcessResult& run, const std::s
         return out;
     }
     const Json& j = parsed.value();
-    if (const auto okIt = j.find("ok"); okIt != j.end() && *okIt == false) {
+    // A failed call says {"ok": false, "error": {...}}. A result may have an "ok" of its own: project.validate's report
+    // of a project with errors is a result.
+    const auto okIt = j.find("ok");
+    if (okIt != j.end() && *okIt == false && (j.contains("error") || run.exitCode != 0)) {
         // Read without trusting the shape: a key of the wrong type is a missing one, never an exception.
         const auto text = [](const Json& o, const char* key) {
             const auto it = o.is_object() ? o.find(key) : o.end();
@@ -92,6 +96,7 @@ bool ChildCommandJob::start(const std::filesystem::path& projectDir, const std::
     po.timeoutSeconds = timeoutSeconds;
     running_ = true;
     thread_ = std::thread([this, po = std::move(po), command]() mutable {
+        const AppWakeOnExit wake("child command");
         ChildCommandOutcome out;
         auto run = run_process(po);
         if (!run.ok()) {

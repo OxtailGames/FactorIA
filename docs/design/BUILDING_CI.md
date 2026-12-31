@@ -199,8 +199,8 @@ in the script, one per preset, taken from a green CI run named in its comment; a
 so a new test runs in exactly one shard (the script checks that before it runs anything, and `python scripts/ctest_shard.py
 --self-test`, run by the `lint` job, checks the split on a made-up list). Only shard 1 saves the ccache and prints the
 physics replay hash. `python scripts/ctest_shard.py --preset <preset> --shard 1 --of 3` runs one third on your machine too.
-The `linux-asan` job is split the same way into two (`--preset linux-asan --of 2`, each shard with `ctest --parallel 4`, only
-shard 1 trims, saves and prunes the ccache, the failure artifacts are `linux-asan-test-output-1` and `-2`); its table holds the
+The `linux-asan` job is split the same way into two (`--preset linux-asan --of 2`, each shard with `ctest --parallel 4`, both
+save the ccache and only shard 1 prunes the older ones, the shader compiler is fetched before the build, the failure artifacts are `linux-asan-test-output-1` and `-2`); its table holds the
 times of a green run of the two shards (`tooling` is eight entries, `tooling_1` ... `tooling_8`, which `ctest -L tooling` runs;
 `tools/common/CMakeLists.txt`, docs/design/ARCHITECTURE.md "Testing"). Two tests are much heavier than the rest under ASan +
 UBSan: `render` (about 20 minutes on llvmpipe) and `runtime` (about 13 in one process, now the four entries `runtime_1` ...
@@ -251,6 +251,8 @@ leaves the next run a warm cache. Four rules keep that cache from shrinking, pil
   cancelled job saves but deletes nothing (`if: !cancelled() && ...`): the newer round that cancelled it may be
   downloading the very cache it would delete; that round deletes them all once it has saved its own. `CI result` still
   deletes the older ccaches of the ref at the end of a round, as a net under that.
+- Only `main` saves the ccaches of the jobs `Fuzz` and `Coverage`, the two largest (1.4 to 1.7 GB each): a pull request restores
+  `main`'s and saves none. With both copies the caches passed GitHub's limit and `main`'s other jobs built cold (0.82.0).
 - The same script then keeps the repository's caches under a budget (`FA_CI_CACHE_BUDGET_BYTES`, 8.5e9 bytes by
   default, about what one round's jobs save at once below GitHub's 10 GB). GitHub evicts the least recently used caches
   past its limit, and those are `main`'s: a pull request restores them when its round starts and saves its own, newer

@@ -357,9 +357,11 @@ TEST_CASE("screen: persistence keeps the last frame and two runs of the same fra
     const Image b = two_frames(crt);
     CHECK(a.rgba == b.rgba);        // the same frames, the same picture
     CHECK(lum(a, 160, 90) > 0.3f);  // the light of the first frame is still there
+    CHECK(own.r.still_work().history == render::still_frames(0.5) + 1);
     crt.crt.persistence = 0.0f;
     const Image none = two_frames(crt);
     CHECK(lum(none, 160, 90) < 0.02f);  // without persistence the second frame is black
+    CHECK(own.r.still_work().frames() == 0);
     // An LCD ghosts too.
     render::ScreenSettings lcd;
     lcd.mode = render::ScreenMode::Lcd;

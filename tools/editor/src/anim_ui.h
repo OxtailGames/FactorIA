@@ -11,13 +11,12 @@
 #include "anim_model.h"
 #include "fa/core/json.h"
 #include "fa/core/types.h"
-
-struct ImDrawList;
+#include "undo_stack.h"
 
 namespace fa::editor {
 
 // The horizontal time axis of a dopesheet: the screen x of its left and right edge, pixels per second and the second at the left
-// edge. The Animation and Timeline panels both draw their ruler and zoom their view through it (time_ruler.cpp).
+// edge. The Animation and Timeline panels both zoom their view through it (time_ruler.cpp).
 struct TimeAxis {
     float x0 = 0, x1 = 0;
     float pps = 240.0f;
@@ -25,10 +24,6 @@ struct TimeAxis {
     double to_time(float x) const { return start + double(x - x0) / double(pps); }
     float to_x(double t) const { return x0 + float((t - start) * double(pps)); }
 };
-// The ruler between yTop and yBottom: frame ticks (when they are at least 5 px apart), labelled seconds, and the end of the
-// document (`length` seconds) shaded. Draw its background first; `yTicks` is the line the ticks stand on.
-void draw_time_ruler(ImDrawList* dl, const TimeAxis& ax, float yTop, float yTicks, float yBottom, int fps,
-                     double length);
 // Ctrl + wheel zooms about the mouse, Shift + wheel pans. True when the axis changed.
 bool time_axis_wheel(TimeAxis& ax, float mouseX, float wheel, bool ctrl, bool shift);
 
@@ -65,27 +60,13 @@ struct AnimUi {
     bool snap = true;
     // ---- view
     bool curves = false;              // the curve view instead of the dopesheet
-    float pps = 240.0f;               // pixels per second
-    double viewStart = 0;             // seconds at the left edge of the time area
-    bool fitNext = true;              // fit the clip to the width on the next frame
+    bool fitNext = true;              // zoom the time axis to the whole clip at the next build
     std::set<std::string> collapsed;  // parts (track paths) whose rows are folded
     std::set<int> curveTracks;        // tracks whose curves the curve view draws
     // ---- selection
     KeySet selection;
     int selectedEvent = -1;
     KeyClipboard clipboard;
-    // ---- a drag in the time area
-    enum class Drag { None, Scrub, Keys, Scale, Box, Event, Tangent, Value, Pan } drag = Drag::None;
-    double dragPressT = 0, dragOffset = 0, dragScale = 1;
-    float dragStartX = 0, dragStartY = 0;
-    bool dragMoved = false, dragAdd = false;
-    int dragTrack = -1, dragChannel = 0;
-    double dragKeyT = 0;
-    bool dragOutgoing = true;
-    float dragSlope = 0, dragValue = 0;
-    int dragEvent = -1;
-    double dragEventTo = 0;
-    KeySet dragBase;  // the selection when a drag began
     // ---- popups
     std::string newClipName = "idle";
     float newClipDuration = 1.0f;
@@ -121,9 +102,6 @@ struct AnimUi {
     // ---- onion cache
     std::vector<OnionPose> ghosts;
     std::string ghostKey;
-    // ---- layout of the last frame (the autotest clicks by these)
-    float timeX0 = 0, timeX1 = 0;  // screen x of the time area's left and right edge
-    float rulerY = 0, rowsY0 = 0;
     // ---- counters the autotest reads
     int recordedKeys = 0;  // keys record mode wrote
     int onionDrawn = 0;    // ghost quads the viewport drew in the last frame
@@ -133,11 +111,15 @@ struct AnimUi {
         eventError;  // the event popup's own problem (a bad feel JSON, a refused command): the panel's `error` is not its to write or show
 };
 
-// What the bone tools window asks of the viewport.
+// What the bone tools section (bone_section.h) asks of the viewport.
 enum class BoneTool { Off, Chain, Weights, Ik };
 
 struct BoneUi {
     BoneTool tool = BoneTool::Off;
+    std::string openedFor;     // the entity the menu entry opened the section on: offered there whatever it has
+    std::string boneFollowed;  // the selected bone the weights last went to: a pick in the list stays until another
+    // A stroke of the weight brush or a drag of an IK target: one undo step, which Escape and losing the window take back
+    EditGesture gesture;
     // ---- chain
     std::vector<Vec2> chain;  // clicked points, in the parent's local space
     std::string chainPrefix = "bone";
@@ -157,7 +139,6 @@ struct BoneUi {
     Vec2 lastDab{};   // where the brush last painted in this stroke (sprite-local), so a still mouse does not pile up
     bool hasDab = false;
     // ---- ik
-    int ikDragging = -1;
     std::string ikTarget;  // id of the target being dragged
     std::string ikKey;
     // ---- counters the autotest reads
@@ -176,5 +157,8 @@ struct BoneUi {
     int rigsMade = 0;      // prefabs the section made (the autotest reads it)
     std::string error;
 };
+
+// The file's name without folder or extensions: "prefabs/hero.prefab.json" -> "hero" (anim_generate.cpp).
+std::string anim_stem_of(const std::string& path);
 
 }  // namespace fa::editor

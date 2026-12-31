@@ -1,4 +1,4 @@
-// The Dress-up window's model (dressup_model.h). Every rule comes from fa/scene/character_kit.h; this file turns it into rows and
+// The Dress-up section's model (dressup_model.h). Every rule comes from fa/scene/character_kit.h; this file turns it into rows and
 // into the arguments of scene.set_component and kit.compose.
 #include "dressup_model.h"
 

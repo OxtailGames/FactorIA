@@ -56,6 +56,46 @@ struct ImageBrush {
     bool erase = false;  // lower the alpha instead of painting
     double spacing = 0;  // arc length between stamps; 0 = a fifth of the size, at least 1
 };
+// A rectangle of pixels of an Image (x, y the top-left one). Empty when w or h is 0.
+struct ImagePixelRect {
+    int x = 0, y = 0, w = 0, h = 0;
+    bool empty() const { return w <= 0 || h <= 0; }
+    void unite(const ImagePixelRect& o);
+    // the part of it inside [0, width) x [0, height)
+    ImagePixelRect clipped(int width, int height) const;
+};
+
+// A stroke painted while it is drawn: after any number of add() calls the pixels are the ones paint_image_stroke gives for all the
+// points so far over `base`, and each call paints only the rectangle it changed. `base`, `selection` and `tiles` outlive the raster;
+// `work` (the same size as base, a copy of it at first; it may be `base` itself when the whole stroke is given in one call) takes the
+// result.
+class ImageStrokeRaster {
+public:
+    ImageStrokeRaster(const Image& base, int originX, int originY, const ImageBrush& brush,
+                      const ImageSelection* selection, const TileGrid* tiles = nullptr);
+    // The next `count` points of the polyline (canvas pixels). Returns the pixels of `work` that changed (buffer pixels).
+    ImagePixelRect add(const std::pair<double, double>* points, std::size_t count, Image& work);
+    std::size_t stamps() const { return regular_ + (ended_ ? 1u : 0u); }
+
+private:
+    void stamp(double cx, double cy, bool end);
+    void stamp_one(double cx, double cy, int clipX0, int clipY0, int clipX1, int clipY1, bool end);
+    const Image& base_;
+    int originX_ = 0, originY_ = 0;
+    ImageBrush brush_;
+    const ImageSelection* selection_ = nullptr;
+    const TileGrid* tiles_ = nullptr;
+    std::vector<float> cov_;  // the largest coverage a stamp gave each pixel
+    // the stamp at the last point is taken back when the polyline goes on: what it wrote over
+    std::vector<std::pair<std::size_t, float>> endUndo_;
+    ImagePixelRect endRect_, dirty_;
+    std::pair<double, double> first_{0, 0}, last_{0, 0};
+    double spacing_ = 1, carry_ = 0;
+    std::size_t count_ = 0, regular_ = 0;
+    int cellX_ = 0, cellY_ = 0;
+    bool ended_ = false;
+};
+
 // Paints one stroke along the polyline `points` (canvas pixels; one point is a dab): a stamp at the first point, one every `spacing`
 // of arc length, one at the last point. A pixel keeps the largest coverage any stamp gave it. `selection` (when given) limits where it
 // paints. Returns how many stamps were made. This is image.paint's algorithm. With `tiles` (a tile grid that is on) the stroke wraps
@@ -103,5 +143,17 @@ struct ImageEditBuffer {
 // what to do.
 Result<ImageEditBuffer> open_image_edit_buffer(const std::string& projectDir, const std::string& rel,
                                                const Json& document, const std::string& layerPath, int frame);
+
+// While one lives, the image commands this thread runs with `bake: false` do not draw the whole document before and after the edit
+// to tell which box of the picture changed: their result has no `region` and `changed` is always true. For a caller that draws the
+// document itself and reads neither (the Image panel): with many large layers those two pictures cost seconds.
+class ImageComparisonOff {
+public:
+    ImageComparisonOff();
+    ~ImageComparisonOff();
+    ImageComparisonOff(const ImageComparisonOff&) = delete;
+    ImageComparisonOff& operator=(const ImageComparisonOff&) = delete;
+    static bool active();
+};
 
 }  // namespace fa

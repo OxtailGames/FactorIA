@@ -1,4 +1,4 @@
-// Autotest sections X, Q2 and D2: the AI settings window (asset providers, per-project files, External tools).
+// Autotest sections X, Q2 and D2: the AI pages of Settings (asset providers, per-project files, tool servers).
 // Split from autotest_tools.cpp: each section is an Editor::at_section_<id>(AtScript&) that adds its steps to the script,
 // called by at_build_tools_script in the order of the full run (autotest_sections.h).
 #include <algorithm>
@@ -13,6 +13,7 @@
 #include "auto_play_job.h"
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "settings_dock.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
 #include "fa/ai/savers.h"
@@ -21,7 +22,6 @@
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 
 namespace fa::editor {
 
@@ -35,13 +35,14 @@ namespace stdfs = std::filesystem;
 
 void Editor::at_section_X(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // ------------------------------------------------------------------------------------------------ X. AI settings window
-    // AI > AI Settings... opens the window on the user's ai.json (here a scratch file: FACTORIA_AI_CONFIG
-    // is set for the section and put back after). What a person types in the fields is set on the draft; Save and Close are
-    // real clicks. A site that is not a web address stops Save with a message and leaves the file as it was; a good Save
-    // rewrites only assets / assetSources / the provider fields the routes need (roles and limits stay), stores a typed key in
-    // a file only the user can read and forgets it, and a stored key can be removed again. The fixture is an open project, so the
-    // test presses Save as my defaults (what Save does without a project; section Q2 covers the project's own Save).
+    // ------------------------------------------------------------------------------------------- X. Settings, AI > Assets
+    // AI > AI Settings... opens Settings on the AI pages, which read the user's ai.json (here a scratch file:
+    // FACTORIA_AI_CONFIG is set for the section and put back after). What a person types in the fields is set on the draft;
+    // the saves are real clicks. A site that is not a web address stops Save with a message and leaves the file as it was; a
+    // good Save rewrites only assets / assetSources / the provider fields the routes need (roles and limits stay), stores a
+    // typed key in a file only the user can read and forgets it, and a stored key can be removed again. The fixture is an open
+    // project, so the test presses Save as my defaults (what Save does without a project; section Q2 covers the project's own
+    // Save).
     {
         struct XState {
             std::string path, previousEnv;
@@ -88,8 +89,11 @@ void Editor::at_section_X(AtScript& at) {
         click("menu:ai");
         click("menu:ai-settings");
         step(4, [this, x] {
-            at_check(showAiSettings_, "AI > AI Settings... opens the window");
-            aiSettingsTab_ = 2;  // the Assets tab: the rest of this section works there
+            at_check(showSettings_ && settings_dock().window.page() == "roles",
+                     "AI > AI Settings... opens Settings at the AI pages");
+            open_settings("assets");  // the rest of this section works there
+        });
+        step(4, [this, x] {
             at_check(aiSettings_.loaded && aiSettings_.path == x->path,
                      "it works on the AI config file (" + aiSettings_.path + ")");
             at_check(aiSettings_.routes["image"].provider == "fake" && aiSettings_.routes["sound"].provider.empty(),
@@ -122,8 +126,7 @@ void Editor::at_section_X(AtScript& at) {
             at_check(aiSettings_.saveError.find("not a web address") != std::string::npos,
                      "a site that is not a web address stops Save and says so (" + aiSettings_.saveError + ")");
             at_check(read_file(x->path) == x->before, "...and the file is left as it was");
-            at_check(showAiSettings_ && !aiSettings_.keys.empty(),
-                     "...with the window and the typed values still there");
+            at_check(showSettings_ && !aiSettings_.keys.empty(), "...with the page and the typed values still there");
             aiSettings_.sources.fonts.clear();
         });
         click("aiset:save-defaults");  // a project is open: Save would write the project's file, this one ai.json
@@ -192,10 +195,13 @@ void Editor::at_section_X(AtScript& at) {
                      "a kind set to None leaves the file");
             at_check(j.is_object() && j["roles"]["worker"]["model"] == "sonnet", "the roles stayed again");
         });
-        click("aiset:close");
+        step(2, [this] {
+            showSettings_ = false;
+            wake_in(0.0, "panels");
+        });
         step(4, [this] {
-            at_check(!showAiSettings_, "Close closes the window");
-            at_check(aiSettings_.keys.empty() && !aiSettings_.loaded, "...and drops what was typed in it");
+            at_check(!aiCloseAsk_, "with everything saved, closing Settings asks nothing");
+            at_check(aiSettings_.keys.empty() && !aiSettings_.loaded, "...and drops what the pages held");
         });
         step(1, [this] {
             atWaitCount_ = 0;
@@ -218,7 +224,7 @@ void Editor::at_section_X(AtScript& at) {
 void Editor::at_section_Q2(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     // ------------------------------------------------------------------------------------------ Q2. AI settings per project
-    // The AI settings window edits the open project's <project>/.factoria/ai/settings.json (docs/ai-providers/AI_PROVIDERS_AGENT.md, "The AI settings window"). Two
+    // The AI pages edit the open project's <project>/.factoria/ai/settings.json (docs/ai-providers/AI_PROVIDERS_AGENT.md, "The AI pages of Settings"). Two
     // projects with different worker models: a file that came with a project waits for Accept (Ignore leaves it off, Save is locked
     // until then), then applies; switching project shows the other project's roles and the AI runs use them; Reset puts one row back
     // on the user's value; Save as my defaults writes ai.json and leaves the project's file with what still differs; an invalid
@@ -253,11 +259,11 @@ void Editor::at_section_Q2(AtScript& at) {
                        projectName_ == name && uiFrame_ >= u0 + 8;
             };
         };
-        // The window shows the draft of the open project, with its resolution read.
+        // The AI pages hold the draft of the open project, with its resolution read.
         auto window_ready = [this](const std::string& name) {
             atWaitCount_ = 0;
             atWaitUntil_ = [this, name] {
-                return showAiSettings_ && aiSettings_.loaded && aiSettings_.project == projectDir_ &&
+                return showSettings_ && aiSettings_.loaded && aiSettings_.project == projectDir_ &&
                        projectName_ == name && aiProj_.have && aiProj_.dir == projectDir_ && !aiRolesOpen_ &&
                        aiDetected_.load() && !aiDetecting_.load();
             };
@@ -312,11 +318,12 @@ void Editor::at_section_Q2(AtScript& at) {
             open_project(st->dirA);
             reopen(st->nameA);
         });
-        step(2, [this] { open_ai_settings(true); });  // the Roles tab
+        step(2, [this] { open_settings("roles"); });
         step(1, [window_ready, st] { window_ready(st->nameA); });
         step(4, [this, st, run_model] {
-            at_check(aiSettings_.title == "AI settings - This project: " + st->nameA,
-                     "the title says which project this is (" + aiSettings_.title + ")");
+            at_check(aiSettings_.project == projectDir_ &&
+                         aiProj_.resolved.projectFile.find("project-a") != std::string::npos,
+                     "the pages are of this project (" + aiProj_.resolved.projectFile + ")");
             at_check(aiProj_.resolved.fileExists && aiProj_.resolved.pendingTrust && !aiProj_.resolved.invalidError,
                      "a file that came with the project waits for Accept");
             at_check(std::ranges::any_of(aiProj_.resolved.pending,
@@ -325,7 +332,7 @@ void Editor::at_section_Q2(AtScript& at) {
             at_check(at_visible("aiset:project:accept") && at_visible("aiset:project:ignore"),
                      "...with Accept and Ignore");
             at_check(run_model("worker") == "sonnet" && aiRolesEdit_["worker"].model == "sonnet",
-                     "until it is accepted the project runs, and the window shows, the user's worker model (" +
+                     "until it is accepted the project runs, and the page shows, the user's worker model (" +
                          run_model("worker") + ")");
             at_check(at_visible("ai:roles:save") && !at_enabled("ai:roles:save"),
                      "Save is locked while the file waits");
@@ -351,22 +358,25 @@ void Editor::at_section_Q2(AtScript& at) {
                      "Accept applies the file: the worker row comes from this project");
             at_check(run_model("worker") == "a-worker-model",
                      "...and the next AI run uses the project's worker model (" + run_model("worker") + ")");
-            at_check(aiRolesEdit_["worker"].model == "a-worker-model", "...and the Roles tab shows it");
+            at_check(aiRolesEdit_["worker"].model == "a-worker-model", "...and the Roles page shows it");
             at_check(at_visible("ai:roles:reset:worker") && !at_visible("ai:roles:reset:orchestrator"),
                      "only the row the project sets has Reset");
             at_check(stdfs::exists(st->root + "/ai-trust.json"),
                      "the acceptance is in ai-trust.json next to the scratch ai.json");
         });
         snap("editor_ai_project_applied.png");
-        // Switching project: B's roles, then A's again, without closing the window.
+        // Switching project: B's roles, then A's again, without restarting anything.
         step(2, [this, st, reopen] {
             open_project(st->dirB);
             reopen(st->nameB);
         });
+        step(2, [this] { open_settings("roles"); });  // each project keeps its own windows
         step(1, [window_ready, st] { window_ready(st->nameB); });
         step(4, [this, st, run_model] {
-            at_check(showAiSettings_ && aiSettings_.title == "AI settings - This project: " + st->nameB,
-                     "switching project retitles the open window (" + aiSettings_.title + ")");
+            at_check(showSettings_ && aiSettings_.project == projectDir_ &&
+                         aiProj_.resolved.projectFile.find("project-b") != std::string::npos,
+                     "after a switch of project the page is of the other project (" + aiProj_.resolved.projectFile +
+                         ")");
             at_check(aiRolesEdit_["worker"].model == "b-worker-model",
                      "...and shows the other project's worker model (" + aiRolesEdit_["worker"].model + ")");
             at_check(run_model("worker") == "b-worker-model",
@@ -377,6 +387,7 @@ void Editor::at_section_Q2(AtScript& at) {
             open_project(st->dirA);
             reopen(st->nameA);
         });
+        step(2, [this] { open_settings("roles"); });  // each project keeps its own windows
         step(1, [window_ready, st] { window_ready(st->nameA); });
         step(4, [this, run_model] {
             at_check(aiRolesEdit_["worker"].model == "a-worker-model" && run_model("worker") == "a-worker-model",
@@ -393,12 +404,14 @@ void Editor::at_section_Q2(AtScript& at) {
             const Json file = Json::parse(read_file(st->dirA + "/.factoria/ai/settings.json"), nullptr, false);
             at_check(json_at(file, "/roles/worker").is_null(),
                      "...and the project's file no longer says anything about the worker");
+            at_check(!ai_roles_pending(), "...and nothing counts as unsaved, so another project opens without asking");
         });
         // Save as my defaults (in B, which sets the worker): ai.json gets the values, B's file keeps nothing that equals them.
         step(2, [this, st, reopen] {
             open_project(st->dirB);
             reopen(st->nameB);
         });
+        step(2, [this] { open_settings("roles"); });  // each project keeps its own windows
         step(1, [window_ready, st] { window_ready(st->nameB); });
         step(2, [this] { aiRolesEdit_["orchestrator"].model = "defaults-orchestrator"; });
         click("ai:roles:save-defaults");
@@ -427,6 +440,7 @@ void Editor::at_section_Q2(AtScript& at) {
             open_project(st->dirA);
             reopen(st->nameA);
         });
+        step(2, [this] { open_settings("roles"); });  // each project keeps its own windows
         step(1, [window_ready, st] { window_ready(st->nameA); });
         step(4, [this, run_model] {
             at_check(run_model("worker") == "b-worker-model" && aiRolesEdit_["worker"].model == "b-worker-model",
@@ -452,7 +466,7 @@ void Editor::at_section_Q2(AtScript& at) {
         });
         // The Assets tab: a route and a site saved in the project's file only, each row with its own Reset.
         step(2, [this] {
-            aiSettingsTab_ = 2;
+            open_settings("assets");
             atWaitCount_ = 0;
         });
         step(1, [this] {
@@ -463,7 +477,7 @@ void Editor::at_section_Q2(AtScript& at) {
             aiSettings_.routes["image"] = {"openai", "", ""};
             aiSettings_.sources.images.push_back({"opengameart.org", "CC0"});
             at_check(at_visible("aiset:save") && at_enabled("aiset:save") && at_visible("aiset:save-defaults"),
-                     "the Assets tab has Save and Save as my defaults");
+                     "the Assets page has Save and Save as my defaults");
         });
         click("aiset:save");
         step(1, [this] {
@@ -476,7 +490,7 @@ void Editor::at_section_Q2(AtScript& at) {
             const Json file = Json::parse(read_file(st->dirA + "/.factoria/ai/settings.json"), nullptr, false);
             at_check(json_at(file, "/assets/image/provider") == "openai" &&
                          json_at(file, "/assetSources/images").size() == 1,
-                     "Save in the Assets tab writes the route and the site into the project's file");
+                     "Save on the Assets page writes the route and the site into the project's file");
             const Json user = Json::parse(read_file(st->userPath), nullptr, false);
             at_check(user.is_object() && !user.contains("assets") && !user.contains("assetSources"),
                      "...and not into ai.json");
@@ -490,17 +504,18 @@ void Editor::at_section_Q2(AtScript& at) {
         step(4, [this, st] {
             at_check(aiSettings_.routes["image"].provider.empty() && !aiSettings_.sources.images.empty(),
                      "Reset on the image row clears only that row (the site stays in the draft)");
+            at_check(!ai_assets_pending(), "...and leaves nothing unsaved");
             const Json file = Json::parse(read_file(st->dirA + "/.factoria/ai/settings.json"), nullptr, false);
             at_check(file.is_object() && json_at(file, "/assets/image").is_null() && file.contains("assetSources"),
                      "...and the project's file keeps the sites");
         });
-        scroll_to("aiset:reset:images", "AI settings###AiSettings");
         click("aiset:reset:images");
         step(4, [this, st] {
             at_check(aiSettings_.sources.images.empty(), "Reset on a list of sites puts it back to the user's (empty)");
             auto run = ai_project_config(true);
             at_check(run && run->assetSources.images.empty() && !run->assets.count("image"),
                      "...and the next AI run has neither the route nor the site");
+            at_check(!ai_assets_pending(), "...and nothing is left unsaved");
         });
         // A file that cannot be accepted: its error, no Accept.
         step(2, [this, st] {
@@ -527,7 +542,7 @@ void Editor::at_section_Q2(AtScript& at) {
             const Json trust = Json::parse(read_file(st->root + "/ai-trust.json"), nullptr, false);
             at_check(json_at(trust, "/aiSettings").contains(ai::ai_settings_trust_key(st->dirA)),
                      "(before Delete) the project's file was accepted here once: ai-trust.json has its record");
-            aiSettingsTab_ = 1;  // the Roles tab again: the Save of the next flow lives there
+            open_settings("roles");  // the Save of the next flow lives there
         });
         click("aiset:project:delete");
         step(4, [this, st] {
@@ -655,15 +670,15 @@ void Editor::at_section_Q2(AtScript& at) {
                          "the editor reloaded ai.json after the command wrote it");
             }
             at_check(run_model("orchestrator") == "by-user" && aiRolesEdit_["orchestrator"].model == "by-user",
-                     "...the next run and the Roles tab have the new value (" + run_model("orchestrator") + ")");
+                     "...the next run and the Roles page have the new value (" + run_model("orchestrator") + ")");
             at_check(aiProj_.resolved.pendingTrust,
                      "...and a project-scope change shows up as a file that waits for Accept (the cache was dropped)");
         });
         // Put everything back.
         step(2, [this, st, set_env] {
             st->run.reset();
-            showAiSettings_ = false;
             ai_settings_discard();
+            showSettings_ = false;
             set_env("FACTORIA_AI_CONFIG", st->hadEnv ? st->previousEnv : std::string());
             open_project(st->fixtureDir);
         });
@@ -697,7 +712,7 @@ void Editor::at_section_Q2(AtScript& at) {
 
 void Editor::at_section_D2(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // The External tools tab of the AI settings window (docs/ai-providers/AI_PROVIDERS_AGENT.md, "The AI settings window"): a server added with the form (a name that
+    // Settings > Tool servers (docs/ai-providers/AI_PROVIDERS_AGENT.md, "The AI pages of Settings"): a server added with the form (a name that
     // cannot be used stops Apply), Test against a fake MCP server (the key goes out in the header), a Claude Code style JSON pasted,
     // Save writes only "mcpServers" (the other keys of the file stay, owner-only, the key never in the log), Remove, Save again.
     {
@@ -780,41 +795,39 @@ void Editor::at_section_D2(AtScript& at) {
         click("menu:ai");
         click("menu:ai-settings");
         step(4, [this, x] {
-            at_check(showAiSettings_ && aiSettings_.loaded && aiSettings_.path == x->path,
-                     "AI > AI Settings... opens the window on the scratch file");
-            aiSettingsTab_ = 3;  // External tools
+            at_check(showSettings_ && aiSettings_.loaded && aiSettings_.path == x->path,
+                     "AI > AI Settings... opens Settings on the scratch file");
+            open_settings("tools");
         });
-        step(3, [this] {
-            at_check(aiSettings_.tools.servers.empty(), "no tool server yet");
+        step(4, [this] {
+            at_check(settings_dock().tools.servers.empty(), "no tool server yet");
             at_check(at_visible("aiset:tools:add") && at_visible("aiset:tools:paste"),
-                     "the External tools tab shows Add server and Paste JSON");
+                     "the page shows Add server and Paste JSON");
         });
         click("aiset:tools:add");
         step(3, [this] {
-            at_check(aiSettings_.tools.editing >= 0 && aiSettings_.tools.adding && at_visible("aiset:tools:apply"),
-                     "Add server opens the form");
-            auto& e = aiSettings_.tools.edit;
+            ToolsState& t = settings_dock().tools;
+            at_check(t.editing >= 0 && t.adding, "Add server opens the form");
+            auto& e = t.edit;
             e.name = "factoria";  // reserved
             e.type = "http";
             e.url = "https://mcp.example.test/mcp";
             e.apiKey = "autotest-tool-key-987";
             e.note = "Makes pixel-art sprites; costs credits per image.";
             e.roles = {"worker", "artist"};
-            aiSettings_.tools.editHeaders = "Authorization: Basic {key}";
+            t.headers = {{"Authorization", "Basic {key}", ++t.pairs}};
         });
-        scroll_to("aiset:tools:apply", "AI settings###AiSettings");
         click("aiset:tools:apply");
         step(3, [this] {
-            at_check(aiSettings_.tools.servers.empty() && aiSettings_.tools.editing >= 0 &&
-                         aiSettings_.tools.editError.find("factoria") != std::string::npos,
-                     "a reserved name stops Apply and says why (" + aiSettings_.tools.editError + ")");
-            aiSettings_.tools.edit.name = "scenario";
+            ToolsState& t = settings_dock().tools;
+            at_check(t.servers.empty() && t.editing >= 0 && t.editError.find("factoria") != std::string::npos,
+                     "a reserved name stops Apply and says why (" + t.editError + ")");
+            t.edit.name = "scenario";
         });
-        scroll_to("aiset:tools:apply", "AI settings###AiSettings");
         click("aiset:tools:apply");
         step(3, [this] {
-            const auto& s = aiSettings_.tools.servers;
-            at_check(s.size() == 1 && s[0].name == "scenario" && aiSettings_.tools.editing < 0,
+            const auto& s = settings_dock().tools.servers;
+            at_check(s.size() == 1 && s[0].name == "scenario" && settings_dock().tools.editing < 0,
                      "Apply adds the server and closes the form");
             at_check(s.size() == 1 && s[0].headers.size() == 1 && s[0].headers[0].first == "Authorization" &&
                          s[0].headers[0].second == "Basic {key}" && s[0].roles.size() == 2,
@@ -822,7 +835,6 @@ void Editor::at_section_D2(AtScript& at) {
             at_check(s.size() == 1 && s[0].inheritEnvGlobal == std::vector<std::string>{"FA_AUTOTEST_*"},
                      "...and ai.json's global inheritEnv, so its Test inherits it like a saved server");
         });
-        scroll_to("aiset:tools:test:scenario", "AI settings###AiSettings");
         click("aiset:tools:test:scenario");
         step(1, [this] {
             atWaitCount_ = 0;
@@ -831,8 +843,8 @@ void Editor::at_section_D2(AtScript& at) {
         step(3, [this, x] {
             std::string text;
             {
-                std::lock_guard<std::mutex> lock(aiSettings_.tools.tests->mu);
-                text = aiSettings_.tools.tests->text["scenario"];
+                std::lock_guard<std::mutex> lock(settings_dock().tools.tests->mu);
+                text = settings_dock().tools.tests->text["scenario"];
             }
             at_check(text.find("Connected to FakeArt") != std::string::npos &&
                          text.find("2 tools") != std::string::npos && text.find("generate_image") != std::string::npos,
@@ -842,17 +854,18 @@ void Editor::at_section_D2(AtScript& at) {
         // A Claude Code style JSON.
         click("aiset:tools:paste");
         step(3, [this] {
-            at_check(aiSettings_.tools.showPaste && at_visible("aiset:tools:import"), "Paste JSON opens the paste box");
-            aiSettings_.tools.pasteText =
+            at_check(settings_dock().tools.showPaste, "Paste JSON opens the paste box");
+            settings_dock().tools.paste =
                 R"({"mcpServers":{"fs":{"command":"npx","args":["-y","some-mcp","--root","/tmp/my dir"],"env":{"MODE":"fast"},"disabled":true}}})";
         });
         click("aiset:tools:import");
         step(3, [this] {
-            const auto& s = aiSettings_.tools.servers;
+            const ToolsState& t = settings_dock().tools;
+            const auto& s = t.servers;
             at_check(s.size() == 2 && s[1].name == "fs" && s[1].is_stdio() && s[1].command == "npx" &&
                          s[1].args.size() == 4 && s[1].args[3] == "/tmp/my dir" && s[1].env.count("MODE"),
-                     "Import adds the pasted stdio server (" + aiSettings_.tools.pasteMessage + ")");
-            at_check(aiSettings_.tools.pasteMessage.find("disabled") != std::string::npos,
+                     "Import adds the pasted stdio server (" + t.pasteMessage + ")");
+            at_check(t.pasteMessage.find("disabled") != std::string::npos,
                      "...and says which keys FactorIA does not use");
             at_check(s.size() == 2 && s[1].inheritEnvGlobal == std::vector<std::string>{"FA_AUTOTEST_*"},
                      "...with ai.json's global inheritEnv too");
@@ -861,8 +874,8 @@ void Editor::at_section_D2(AtScript& at) {
         click("aiset:tools:save");
         step(6, [this, x] {
             Json j = Json::parse(read_file(x->path), nullptr, false);
-            at_check(j.is_object() && aiSettings_.tools.saveError.empty(),
-                     "Save wrote a JSON object (" + aiSettings_.tools.saveError + ")");
+            at_check(j.is_object() && settings_dock().tools.saveError.empty(),
+                     "Save wrote a JSON object (" + settings_dock().tools.saveError + ")");
             if (!j.is_object()) return;
             at_check(j["limits"]["maxConcurrentRuns"] == 3 && j["roles"]["worker"]["model"] == "sonnet",
                      "the other keys of the file stayed");
@@ -901,22 +914,42 @@ void Editor::at_section_D2(AtScript& at) {
                      "Remove and Save take the server out of the file");
             at_check(j.is_object() && j["roles"]["worker"]["model"] == "sonnet", "the other keys stayed again");
         });
-        // The Agents tab: the permission mode of Claude Code and Codex (docs/AI_PROVIDERS.md, "Permission mode").
+        // Closing Settings with a key typed and not applied asks; Discard wipes it.
+        click("aiset:tools:edit:scenario");
+        step(3, [this] {
+            settings_dock().tools.newKey = "autotest-unsaved-key-654";
+            showSettings_ = false;
+            wake_in(0.0, "panels");
+        });
+        step(6, [this] {
+            at_check(aiCloseAsk_ && at_visible("tools:close-save") && at_visible("tools:close-discard") &&
+                         at_visible("tools:close-keep"),
+                     "closing Settings with a typed key asks what to do with it");
+        });
+        click("tools:close-discard");
+        step(3, [this, x] {
+            at_check(!aiCloseAsk_ && settings_dock().tools.newKey.empty() && settings_dock().tools.editing < 0,
+                     "Discard wipes the typed key");
+            at_check(read_file(x->path).find("autotest-unsaved-key-654") == std::string::npos,
+                     "...and it is not in ai.json");
+            open_settings("tools");
+        });
+        // The Agent permissions page of Settings: the permission mode of Claude Code and Codex (docs/AI_PROVIDERS.md, "Permission mode").
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] { return !aiDetecting_.load(); };
         });
-        step(2, [this] { aiSettingsTab_ = 5; });
-        step(3, [this] {
+        step(2, [this] { open_settings("agents"); });
+        step(4, [this] {
             at_check(at_visible("aiset:agents:combo:claude-code") && at_visible("aiset:agents:combo:codex"),
-                     "the Agents tab has a permission mode combo for Claude Code and for Codex");
+                     "the page has a permission mode combo for Claude Code and for Codex");
             at_check(!at_enabled("aiset:agents:save:claude-code"), "Save waits for a change");
-            aiSettings_.agents.mode["claude-code"] = "bypassPermissions";
+            settings_dock().agents.picked["claude-code"] = "bypassPermissions";
         });
         step(2, [this] { at_check(at_enabled("aiset:agents:save:claude-code"), "picking another mode enables Save"); });
         click("aiset:agents:save:claude-code");
         step(3, [this, x] {
-            at_check(aiSettings_.agents.confirm == "claude-code" && at_visible("aiset:agents:confirm") &&
+            at_check(settings_dock().agents.confirm == "claude-code" && at_visible("aiset:agents:confirm") &&
                          at_visible("aiset:agents:cancel"),
                      "a dangerous mode asks before it is saved");
             Json j = Json::parse(read_file(x->path), nullptr, false);
@@ -924,7 +957,7 @@ void Editor::at_section_D2(AtScript& at) {
         });
         click("aiset:agents:cancel");
         step(2, [this] {
-            at_check(aiSettings_.agents.confirm.empty() && !at_visible("aiset:agents:confirm"),
+            at_check(settings_dock().agents.confirm.empty() && !at_visible("aiset:agents:confirm"),
                      "Cancel closes the question");
         });
         click("aiset:agents:save:claude-code");
@@ -934,7 +967,7 @@ void Editor::at_section_D2(AtScript& at) {
             Json j = Json::parse(read_file(x->path), nullptr, false);
             at_check(j.is_object() && j.contains("providers") &&
                          j["providers"]["claude-code"].value("permissionMode", std::string()) == "bypassPermissions",
-                     "confirming writes permissionMode into the provider (" + aiSettings_.agents.message + ")");
+                     "confirming writes permissionMode into the provider (" + settings_dock().agents.message + ")");
             at_check(j.is_object() && j["roles"]["worker"]["model"] == "sonnet" &&
                          j["mcpServers"].contains("scenario") && j["inheritEnv"].size() == 1,
                      "the other keys of the file stayed");
@@ -944,14 +977,15 @@ void Editor::at_section_D2(AtScript& at) {
                 at_check(it != aiConfig_.providers.end() && it->second.permissionMode == "bypassPermissions",
                          "the editor's config was reloaded with the mode");
             }
-            at_check(aiSettings_.agents.mode.empty() && aiSettings_.tools.servers.size() == 1,
-                     "the draft shows the saved mode and kept the other tab");
+            std::lock_guard<std::mutex> lock(aiMu_);
+            at_check(settings_dock().agents.picked.empty() && aiConfig_.toolServers.size() == 1,
+                     "the page shows the saved mode and the tool server stayed");
         });
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] { return !aiDetecting_.load(); };
         });
-        step(2, [this] { aiSettings_.agents.mode["codex"] = "read-only"; });
+        step(2, [this] { settings_dock().agents.picked["codex"] = "read-only"; });
         click("aiset:agents:save:codex");  // not dangerous: saved at once
         step(6, [this, x] {
             Json j = Json::parse(read_file(x->path), nullptr, false);
@@ -978,17 +1012,20 @@ void Editor::at_section_D2(AtScript& at) {
             const auto it = aiConfig_.providers.find("claude-code");
             at_check(it != aiConfig_.providers.end() && it->second.permissionMode.empty(),
                      "...and the editor's config follows (Use the default reloads it like a save)");
-            at_check(aiSettings_.tools.inheritEnvGlobal == aiConfig_.inheritEnv,
-                     "...and the tools draft has ai.json's global inheritEnv again");
+        });
+        step(2, [this] { open_settings("tools"); });
+        step(4, [this] {
+            std::lock_guard<std::mutex> lock(aiMu_);
+            at_check(settings_dock().tools.inheritEnvGlobal == aiConfig_.inheritEnv,
+                     "the tool servers page has ai.json's global inheritEnv");
         });
         step(1, [this] {
             atWaitCount_ = 0;
             atWaitUntil_ = [this] { return !aiDetecting_.load(); };
         });
-        click("aiset:agents:close");
         step(4, [this] {
-            at_check(!showAiSettings_ && !aiSettings_.loaded && aiSettings_.tools.servers.empty(),
-                     "Close closes the window and drops the draft");
+            open_panel("inspector");
+            ai_settings_discard();
         });
         step(1, [this] {
             atWaitCount_ = 0;

@@ -488,7 +488,7 @@ Result<WebPlayer> find_web_player(const ExportOptions& o, const std::string& sou
                    "<folder>, or export a playable ad with --platform playable");
     return err("export: no web player found: factoria_player.js and factoria_player.wasm are not in " +
                    join(searched, ", "),
-               "run `factoria setup players --platforms web` (the editor: Set up in the Export window) to install the "
+               "run `factoria setup players --platforms web` (the editor: Set up in the Export panel) to install the "
                "web player of this FactorIA "
                "version, or build it with Emscripten (docs/design/BUILDING.md, preset " +
                    std::string(wantPlayable ? "web-playable" : "web-release") +

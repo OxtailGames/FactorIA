@@ -1,8 +1,8 @@
-// The "Play on Phone" window's logic (File > Play on Phone...): the web server of project.serve_web started and stopped on a helper
+// The logic of "Play on phone" (File > Play on Phone..., a part of the Devices panel): the web server of project.serve_web started and stopped on a helper
 // thread (starting reads the web player to check it, stopping waits for a running export: neither belongs on the UI thread), the one
 // line that says what the server is doing, and the checklist for a phone that cannot open the address.
 //
-// No ImGui and no Editor here: phone_panel.cpp draws it, the autotest and tests call it.
+// No interface and no Editor here: the Devices panel (devices_panel.cpp) draws it, the autotest and tests call it.
 #pragma once
 
 #include <atomic>

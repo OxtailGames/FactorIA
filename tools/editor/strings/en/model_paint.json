@@ -1,0 +1,11 @@
+{
+  "editor": {
+    "model_paint": {
+      "say": {
+        "couldNotThePaintEdit": "Could not {forward} the paint edit: {error}",
+        "stopTheGameBeforeUndoing": "Stop the game before undoing a paint edit.",
+        "thatPaintEditIsNo": "That paint edit is no longer remembered."
+      }
+    }
+  }
+}

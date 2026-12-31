@@ -105,6 +105,12 @@ public:
         std::size_t pendingCells() const { return pending.size(); }
     };
 
+    // Some level still has columns to build: the next call may change what is drawn.
+    bool building() const {
+        for (const State& s : states_)
+            if (!s.pending.empty()) return true;
+        return false;
+    }
     const State* find(Entity owner) const;
     // Column (x, z) of the level `owner` has; null while it is not built.
     const Cell* find_cell(Entity owner, std::int32_t x, std::int32_t z) const;

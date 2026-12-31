@@ -4,11 +4,10 @@
 #include <string>
 
 #include "fa/platform/accessibility.h"
+#include "gsettings_linux.h"
 
 namespace fa {
 
-namespace {
-// `gsettings get schema key`, or "" when the program or the key does not exist.
 std::string gsettings_get(const char* schema, const char* key) {
     const std::string command = std::string("gsettings get ") + schema + " " + key + " 2>/dev/null";
     FILE* pipe = popen(command.c_str(), "r");
@@ -19,7 +18,6 @@ std::string gsettings_get(const char* schema, const char* key) {
     pclose(pipe);
     return out;
 }
-}  // namespace
 
 AccessibilitySettings read_system_accessibility() {
     AccessibilitySettings s;

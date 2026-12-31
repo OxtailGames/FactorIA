@@ -338,6 +338,24 @@ TEST_CASE("particle preview: after begin_frame, seek + catch_up + advance of one
     CHECK(pv.time() - t1 <= double(kPreviewStepBudget) * kPreviewStep + 1e-9);  // the next frame: one more share
 }
 
+TEST_CASE("particle preview: the particles are gathered once when asked for, however many steps ran since") {
+    FxProject p;
+    p.open();
+    ParticlePreview pv;
+    pv.set_document(p.model->doc());
+    pv.seek(0.0);
+    pv.advance(0.05);
+    pv.advance(0.05);
+    CHECK(pv.gathered() == 0);
+    CHECK_FALSE(pv.dots().empty());
+    CHECK(pv.live_particles() == int(pv.dots().size()));
+    CHECK(pv.live_emitters() > 0);
+    CHECK(pv.gathered() == 1);
+    pv.advance(0.05);
+    CHECK(pv.live_particles() > 0);
+    CHECK(pv.gathered() == 2);
+}
+
 TEST_CASE("particle preview: the same seed and the same time show the same particles; a seek rebuilds from the start") {
     FxProject p;
     p.open();

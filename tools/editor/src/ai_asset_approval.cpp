@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
+#include "fa/platform/app.h"
 
 namespace fa::editor {
 
@@ -24,6 +25,7 @@ ai::AssetDecision AssetApprovals::ask(const ai::AssetApprovalRequest& req) {
     const u64 id = slot.card.id;
     slots_.push_back(std::move(slot));
     ++generation_;
+    app_wake("ai approval");  // the card has to be drawn
     auto find = [&] {
         for (auto it = slots_.begin(); it != slots_.end(); ++it)
             if (it->card.id == id) return it;
@@ -44,6 +46,7 @@ ai::AssetDecision AssetApprovals::ask(const ai::AssetApprovalRequest& req) {
     }
     if (auto it = find(); it != slots_.end()) slots_.erase(it);
     ++generation_;
+    app_wake("ai approval");
     return result;
 }
 

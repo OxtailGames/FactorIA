@@ -1,0 +1,9 @@
+{
+  "editor": {
+    "modeler_panel": {
+      "say": {
+        "trianglesVerticesPartsXX": "{triangles} triangles, {vertices} vertices, {partNames} parts, {x} x {y} x {z} m{closed}"
+      }
+    }
+  }
+}

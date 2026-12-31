@@ -1,11 +1,10 @@
-// Autotest section V2: View > Viewport view (viewport_view.h, docs/EDITOR.md). Overdraw is picked with real
+// Autotest section V2: View button > Viewport view (viewport_view.h, docs/EDITOR.md). Overdraw is picked with real
 // clicks on the menu: the viewport's picture is not the lit one any more, the renderer itself keeps no debug view between frames (the view
 // holds for the editor's own frame only), a screenshot taken through the engine (what the toolbar's button and game.screenshot take) is the
 // lit picture, the choice is written to the layout file, Play shows the game as it is and Stop gives the view back, and Lit puts the lit
 // picture back. Pictures are compared over the viewport's rectangle, as a mean difference per channel (0..255).
 #include <algorithm>
 #include <cstdlib>
-#include <cstring>
 #include <memory>
 
 #include "autotest_common.h"
@@ -67,7 +66,7 @@ void Editor::at_section_V2(AtScript& at) {
     };
     // The menu path: View, then Viewport view, then the item (the submenu opens on hover).
     auto pick_view = [this, &step, &click, wait_until](const std::string& name) {
-        click("menu:view");
+        click("viewport:camera-menu");
         step(3, [] {});
         click("menu:viewport-view");
         wait_until([this, name] { return at_visible("menu:viewport-view:" + name); }, "the Viewport view submenu");
@@ -103,12 +102,13 @@ void Editor::at_section_V2(AtScript& at) {
     // ---- Overdraw from the menu
     pick_view("overdraw");
     step(3, [this] {
-        at_check(viewportView_ == DebugView::Overdraw, "View > Viewport view > Overdraw chooses the overdraw view");
+        at_check(viewportView_ == DebugView::Overdraw,
+                 "View button > Viewport view > Overdraw chooses the overdraw view");
         at_check(viewport_view_shown() == DebugView::Overdraw, "...and the viewport shows it while editing");
         at_check(engine_->renderer() && engine_->renderer()->debug_view() == DebugView::None,
                  "...but the renderer keeps no debug view between frames: only the editor's own frame draws it");
-        const char* ini = ImGui::SaveIniSettingsToMemory();
-        at_check(ini && std::strstr(ini, "ViewportView=overdraw"), "...and the layout file records the choice");
+        at_check(shell_->store().settings().value("viewportView", std::string()) == "overdraw",
+                 "...and the layout file records the choice");
     });
     capture_into(&Vs::over, vs, "captured the window with the overdraw view");
     snap("editor_viewport_view.png");

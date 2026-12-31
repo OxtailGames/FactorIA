@@ -144,6 +144,42 @@ TEST_CASE("checkpoint: restore with `only` touches just those files") {
     CHECK(stdfs::exists(p.dir.path / "scripts/a_new.js"));
 }
 
+TEST_CASE("checkpoint: a restore can be read first and put in place later") {
+    Project p;
+    auto cp = p.make();
+    REQUIRE(cp.ok());
+    write_all(p.dir.path / "scripts/player.js", "let a = 2;\n");
+    write_all(p.dir.path / "scripts/new/added.js", "x\n");
+    const std::vector<std::string> only{"scripts/player.js", "scripts/new/added.js"};
+    {
+        auto dropped = checkpoint_stage_restore(p.dir.str(), cp.value().info.id, only, true);
+        REQUIRE(dropped.ok());
+        CHECK(read_all(p.dir.path / "scripts/player.js") == "let a = 2;\n");  // nothing changed yet
+    }
+    const stdfs::path staging = p.dir.path / ".factoria/checkpoints/staging";
+    CHECK(stdfs::is_empty(staging));  // what was not put in place is gone
+
+    {
+        auto late = checkpoint_stage_restore(p.dir.str(), cp.value().info.id, only, true);
+        REQUIRE(late.ok());
+        write_all(p.dir.path / "scripts/player.js", "let a = 33;\n");
+        CHECK_FALSE(checkpoint_commit_restore(late.value()).ok());  // changed since: nothing is written
+        CHECK(read_all(p.dir.path / "scripts/player.js") == "let a = 33;\n");
+        CHECK(stdfs::exists(p.dir.path / "scripts/new/added.js"));
+    }
+
+    auto staged = checkpoint_stage_restore(p.dir.str(), cp.value().info.id, only, true);
+    REQUIRE(staged.ok());
+    auto done = checkpoint_commit_restore(staged.value());
+    REQUIRE(done.ok());
+    CHECK(read_all(p.dir.path / "scripts/player.js") == "let a = 1;\n");
+    CHECK_FALSE(stdfs::exists(p.dir.path / "scripts/new"));
+    CHECK(stdfs::is_empty(staging));
+    CHECK(checkpoint_diff(p.dir.str(), cp.value().info.id).value().empty());
+    REQUIRE(checkpoint_restore(p.dir.str(), done.value().safetyId, only, true).ok());
+    CHECK(read_all(p.dir.path / "scripts/player.js") == "let a = 33;\n");
+}
+
 TEST_CASE("checkpoint: unchanged content is stored once") {
     Project p;
     auto a = p.make();
@@ -449,4 +485,59 @@ TEST_CASE(
     REQUIRE(all.ok());
     CHECK(all->kept.empty());
     CHECK(read_all(p.dir.path / ".mcp.json") == "{\"old\":1}\n");
+}
+
+TEST_CASE("checkpoint: restoring a few files at a time keeps a partial copy that neither lists nor crowds out others") {
+    Project p;
+    CommandRegistry reg;
+    register_tooling_commands(reg, p.dir.str());
+    const std::string id = reg.call("checkpoint.create").result["id"];
+    write_all(p.dir.path / "scripts/player.js", "changed\n");
+    write_all(p.dir.path / "scenes/main.scene.json", "{\"x\":1}\n");
+
+    std::string safety;
+    for (int i = 0; i < kCheckpointLimit + 5; ++i) {
+        auto there = checkpoint_stage_restore(p.dir.str(), id, {"scripts/player.js"});
+        REQUIRE(there.ok());
+        REQUIRE(checkpoint_commit_restore(*there).ok());
+        auto back = checkpoint_stage_restore(p.dir.str(), there->restored.safetyId, {"scripts/player.js"});
+        REQUIRE(back.ok());
+        REQUIRE(checkpoint_commit_restore(*back).ok());
+        safety = there->restored.safetyId;
+    }
+    CHECK(read_all(p.dir.path / "scripts/player.js") == "changed\n");
+    CHECK(reg.call("checkpoint.list").result["checkpoints"].size() == 1);
+
+    // Out of the folder older versions read: they would take one for a whole checkpoint and delete what it does not list.
+    const stdfs::path store = p.dir.path / ".factoria/checkpoints";
+    std::vector<std::string> whole;
+    for (const auto& f : stdfs::directory_iterator(store))
+        if (f.path().extension() == ".json" && f.path().filename() != "stat-cache.json")
+            whole.push_back(f.path().filename().string());
+    CHECK(whole == std::vector<std::string>{id + ".json"});
+    CHECK(stdfs::exists(store / "partial" / (safety + ".json")));
+
+    // A partial copy says nothing about the other files: restoring it whole leaves them alone.
+    write_all(p.dir.path / "scripts/player.js", "later\n");
+    REQUIRE(reg.call("checkpoint.restore", Json::object({{"id", safety}})).ok);
+    CHECK(read_all(p.dir.path / "scripts/player.js") == "changed\n");
+    CHECK(read_all(p.dir.path / "scenes/main.scene.json") == "{\"x\":1}\n");
+}
+
+TEST_CASE("checkpoint: a file that cannot be put in place fails the restore and says which others were") {
+    Project p;
+    CommandRegistry reg;
+    register_tooling_commands(reg, p.dir.str());
+    const std::string id = reg.call("checkpoint.create").result["id"];
+    write_all(p.dir.path / "scripts/player.js", "changed\n");
+    stdfs::remove(p.dir.path / "scenes/main.scene.json");
+    stdfs::create_directory(p.dir.path / "scenes/main.scene.json");  // a folder where the file has to go
+
+    auto staged = checkpoint_stage_restore(p.dir.str(), id, {"scripts/player.js", "scenes/main.scene.json"});
+    REQUIRE(staged.ok());
+    const auto done = checkpoint_commit_restore(*staged);
+    REQUIRE_FALSE(done.ok());
+    CHECK(done.error().message.find("scenes/main.scene.json") != std::string::npos);
+    for (const CheckpointStaged::File& f : staged->files) CHECK(f.done == (f.path == "scripts/player.js"));
+    CHECK(read_all(p.dir.path / "scripts/player.js") == "let a = 1;\n");
 }

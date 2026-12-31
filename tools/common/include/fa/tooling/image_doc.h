@@ -20,11 +20,13 @@
 //     same build: the PNG carries its recipe and source, which name the path, but not the date.
 #pragma once
 
+#include <atomic>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <cstdint>
 #include <vector>
 
 #include "fa/core/image.h"
@@ -292,6 +294,11 @@ struct ImageRenderOptions {
     // instead of the PNG on disk, and the file need not exist. The editor's Image panel shows a stroke being painted this way (the pixels
     // are not on disk yet). The bake never sets it. Pictures read this way are not listed in `inputs`.
     const std::map<std::string, Image>* pictures = nullptr;
+    // The caller already made projectDir the VFS project root and keeps it so (the Image panel composing on a worker thread): the
+    // compositor leaves the root alone, which from a worker would race with the other threads' reads.
+    bool keepProjectRoot = false;
+    // Set from another thread to give up: the composite fails between two layers.
+    const std::atomic<bool>* cancel = nullptr;
 };
 struct ImageRender {
     Image image;                        // width x height, straight-alpha RGBA8
@@ -301,6 +308,17 @@ struct ImageRender {
 // Draws the document (one frame: `options.frame`). Fails (with the layer's pointer and a fix) when a file cannot be read or an SVG
 // cannot be drawn, or when the frame does not exist.
 Result<ImageRender> composite_image_document(const ImageDocument& doc, const ImageRenderOptions& options);
+// The same picture kept at 16 bits a channel (straight alpha), for one that is blended again (the Image panel's layers
+// under and over a stroke): blending it loses nothing an 8-bit copy of it would.
+struct ImageDeep {
+    int width = 0, height = 0;
+    std::vector<std::uint16_t> rgba;
+    bool empty() const { return rgba.empty(); }
+};
+Result<ImageDeep> composite_image_document_deep(const ImageDocument& doc, const ImageRenderOptions& options);
+// The compositor's one step: the straight-alpha pixel `s` (its alpha already times the layer's opacity) blended over `b`,
+// written to `out` (which may be `b`). Four floats in 0..1 each.
+void composite_image_pixel(ImageBlend mode, const float* b, const float* s, float* out);
 
 // ---- the sprite sheet of an animated document -------------------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-// Autotest section TM: the Tilemap tool (View > Tilemap tool, tilemap_tool.cpp) and its palette (tilemap_palette.cpp). A 2D scene with a
+// Autotest section TM: the Tilemap tool (Panels > Tilemap tool, tilemap_tool.cpp) and its palette (tilemap_palette.cpp). A 2D scene with a
 // map of three layers under one parent (a ground layer with a tileset picture, a logic layer whose rules dress its own tiles, an
 // isometric layer); the mouse is injected over the viewport at the screen points of cells, so the tool finds the cell the way a user's
 // mouse does. A brush stroke, a line, a rectangle, a flood fill, a stamp copied from the map and turned, the eraser and the picker each
@@ -17,9 +17,9 @@
 #include "editor_internal.h"
 #include "fa/core/image.h"
 #include "fa/scene/tilemap.h"
-#include "imgui.h"
-#include "imgui_internal.h"
+#include "shell.h"
 #include "sokol_app.h"
+#include "tool_sections.h"
 
 namespace fa::editor {
 
@@ -64,7 +64,7 @@ std::string tm_scene() {
 struct TmState {
     std::vector<int> before, after;  // the tiles (or logic values) of the layer under test around one stroke
     std::size_t undo0 = 0;
-    int strokes0 = 0, picks0 = 0;
+    int strokes0 = 0, picks0 = 0, size0 = 0;
 };
 
 }  // namespace
@@ -91,7 +91,7 @@ void Editor::at_section_TM(AtScript& at) {
         const Entity e = world().find_by_id(id);
         const Tilemap* tm = world().get<Tilemap>(e);
         const Vec2 c = tilemap_cell_center(*tm, col, row);
-        const ImVec2 p = ViewMap{engine_->renderer(), vpImageMin_, vpImageSize_}.to_screen(
+        const Vec2 p = ViewMap{engine_->renderer(), vpImageMin_, vpImageSize_}.to_screen(
             world().world_matrix(e).transform_point(Vec3{c.x, c.y, 0.0f}));
         // Layers that reach past the viewport image make a click land on the toolbar or the panel: say so instead of failing later.
         at_check(p.x >= vpImageMin_.x && p.y >= vpImageMin_.y && p.x <= vpImageMin_.x + vpImageSize_.x &&
@@ -165,6 +165,42 @@ void Editor::at_section_TM(AtScript& at) {
         });
     };
 
+    // Where the middle of tile `index` of the palette is in the window: the picture of the section is 4 x 2 tiles.
+    auto tile_pt = [this](int index) {
+        const Tilemap* tm = world().get<Tilemap>(world().find_by_id("tm_ground"));
+        ToolTileset set;
+        set.width = 64;
+        set.height = 32;
+        TilemapHost host;
+        host.state = &tilemap_;
+        host.map = tm;
+        host.tileset = &set;
+        const TilemapPaletteView& view = toolSections_->tilemap.palette();
+        const std::optional<Vec2> at = tm ? view.tile_middle(host, index) : std::nullopt;
+        const toolui::Node* node = shell_->ui().find(view.canvas_id());
+        at_check(at && node, "tile " + std::to_string(index) + " is in the palette's picture");
+        if (!at || !node) return Vec2{-100, -100};
+        const float scale = shell_->ui().scale();
+        const Vec2 p{node->rect.x + at->x * scale, node->rect.y + at->y * scale};
+        const bool shown = node->shown && p.y >= node->clip.y && p.y < node->clip.y + node->clip.h;
+        // What a pick shows above the palette pushes it down: scrolled back, then the step runs again (as at_widget).
+        if (!shown && atInStep_ && atScrollTo_ != "tm:palette") {
+            atScrollTo_ = "tm:palette";
+            atStepRetry_ = true;
+            toolui::NodeIndex clipped = toolui::kNoNode;
+            if (shell_->ui().scroll_into_view(view.canvas_id(), &clipped) && clipped == toolui::kNoNode)
+                shell_->ui().invalidate();
+            return Vec2{-100, -100};
+        }
+        at_check(shown, "tile " + std::to_string(index) + " of the palette is on screen");
+        return Vec2{p.x / dpi_, p.y / dpi_};
+    };
+    auto click_tile = [this, &step, tile_pt](int index) {
+        step(2, [this, tile_pt, index] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, tile_pt(index)); });
+        step(2, [this, tile_pt, index] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, tile_pt(index)); });
+        step(2, [this, tile_pt, index] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, tile_pt(index)); });
+    };
+
     // ---- the scene: three layers under one parent, a tileset picture of 4 x 2 tiles of 16 pixels
     step(2, [this, project_file] {
         stop();
@@ -187,78 +223,105 @@ void Editor::at_section_TM(AtScript& at) {
         reload_scene_from_disk();
         select_id("tm_ground");
         tilemap_ = TilemapUi{};
-        showTilemapTool_ = true;
-        pendingFocus_ = "Tilemap tool";
+        open_panel("inspector");                               // the tool is a section of it
+        shell_->store().set_setting("tilePaletteHeight", 80);  // the whole picture stays in a low window
         dirty_ = false;
     });
-    step(4, [this] { pendingFocus_ = "Tilemap tool"; });
-    // A panel that floats over the viewport image moves over the left column (as the Foliage tool's section does).
+    step(4, [] {});
+    step(3, [this] { at_check(at_visible("tm:section"), "the Inspector shows the Tilemap tool section"); });
+    snap("editor_tilemap_section.png");
     step(3, [this] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Tilemap tool");
-        at_check(w != nullptr, "the Tilemap tool window exists");
-        if (!w || w->DockId != 0 || w->DockNode != nullptr) return;
-        const bool over = w->Pos.x < vpImageMin_.x + vpImageSize_.x && w->Pos.x + w->Size.x > vpImageMin_.x &&
-                          w->Pos.y < vpImageMin_.y + vpImageSize_.y && w->Pos.y + w->Size.y > vpImageMin_.y;
-        if (!over) return;
-        ImGui::SetWindowPos(w, ImVec2(8, 28));
-        ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(340.0f, vpImageMin_.x - 16.0f)), 460));
-    });
-    step(3, [this] {
-        at_check(at_visible("tilemap:mode:brush") && at_visible("tilemap:mode:line") &&
-                     at_visible("tilemap:mode:fill") && at_visible("tilemap:layer:0") &&
-                     at_visible("tilemap:layer:2") && at_visible("tilemap:lock:0") && at_visible("tilemap:eye:0"),
-                 "the panel lists the modes and the three layers with their eyes and locks");
+        at_check(at_visible("tm:mode:brush") && at_visible("tm:mode:line") && at_visible("tm:mode:fill") &&
+                     at_visible("tm:layer:0") && at_visible("tm:layer:2") && at_visible("tm:lock:0") &&
+                     at_visible("tm:eye:0"),
+                 "the section lists the modes and the three layers with their eyes and locks");
         at_check(!tilemap_tool_active() && tilemap_.mode == TilemapMode::Off,
                  "no mode is on yet: the viewport keeps the gizmo");
         const TilemapPaletteMarks& marks = tilemap_.paletteMarks;
         at_check(marks.animations.size() == 1 && marks.solid.count(2) == 1 && marks.shapes.count(4) == 1,
                  "the palette read the animated, solid and shaped tiles");
     });
-    // The panel is shorter than its content: the palette is scrolled into view first (at_widget scrolls the window to what it names).
-    step(2, [this] { (void)at_widget("tilemap:palette"); });
-    step(4, [this] {
-        at_check(at_shown("tilemap:palette") && at_visible("tilemap:palette:5"),
-                 "the palette shows the tileset picture, cut in tiles");
+    // The section is longer than the Inspector: the palette is scrolled into view first (at_widget scrolls to what it names).
+    step(2, [this] { (void)at_widget("tm:palette"); });
+    step(4, [this] { at_check(at_shown("tm:palette"), "the palette shows the tileset picture"); });
+    // its animated tile plays only in a window that has the focus
+    step(2, [this] {
+        for (const sapp_event_type type : {SAPP_EVENTTYPE_FOCUSED, SAPP_EVENTTYPE_UNFOCUSED, SAPP_EVENTTYPE_FOCUSED}) {
+            sapp_event ev{};
+            ev.type = type;
+            on_event(&ev);
+            cancel_wake("preview");
+            update_tool_sections();
+            const bool focused = type == SAPP_EVENTTYPE_FOCUSED;
+            at_check(wakes_.asked("preview") == focused,
+                     focused ? "the palette's animation asks for its next frame" : "...and not without the focus");
+        }
     });
 
     // ---- the palette: a click picks a tile, a drag picks a block, the flips are set next to it
     step(2, [this, m] { m->picks0 = tilemap_.palettePicks; });
-    click("tilemap:palette:5");
+    click_tile(5);
     step(4, [this, m] {
         at_check(tilemap_.tile == 5 && tilemap_.palettePicks == m->picks0 + 1,
                  "a click on tile 5 of the palette picks it (tile " + std::to_string(tilemap_.tile) + ")");
         at_check(tilemap_.mode == TilemapMode::Brush && tilemap_tool_active(), "...and a mode that paints is on");
     });
-    step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("tilemap:palette:6")); });
+    step(2, [this, tile_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, tile_pt(6)); });
     step(4, [this] {
         at_check(tilemap_.paletteHover == 6,
                  "the palette reports the tile under the mouse (" + std::to_string(tilemap_.paletteHover) + ")");
     });
-    step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("tilemap:palette:1")); });
-    step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget("tilemap:palette:1")); });
-    step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("tilemap:palette:6")); });
-    step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("tilemap:palette:6")); });
-    step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget("tilemap:palette:6")); });
+    step(2, [this, tile_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, tile_pt(1)); });
+    step(2, [this, tile_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, tile_pt(1)); });
+    step(3, [this, tile_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, tile_pt(6)); });
+    step(3, [this, tile_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, tile_pt(6)); });
+    step(2, [this, tile_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, tile_pt(6)); });
     step(4, [this] {
         at_check(tilemap_.stamp.w == 2 && tilemap_.stamp.h == 2 &&
                      tilemap_.stamp.tiles == std::vector<int>({1, 2, 5, 6}),
                  "a drag from tile 1 to tile 6 picks a block of 2 x 2 tiles as the stamp");
         at_check(tilemap_.mode == TilemapMode::Stamp, "...and the Stamp mode is on");
     });
-    click("tilemap:palette:5");
+    click_tile(5);
     step(4, [this] {
         at_check(tilemap_.mode == TilemapMode::Brush && tilemap_.tile == 5,
                  "a click on a tile after a block goes back to the brush");
+        at_check(!vpHovered_ && !vpFocused_, "the keyboard is on the section, not on the viewport");
     });
-    click("tilemap:turn");
+    key(SAPP_KEYCODE_X);
+    step(2, [this] {
+        at_check(tilemap_.tile != 5 && tile_index(tilemap_.tile) == 5,
+                 "X after a press on the palette mirrors the tile");
+    });
+    key(SAPP_KEYCODE_X);
+    step(2, [this] { at_check(tilemap_.tile == 5, "...and X again mirrors it back"); });
+    key(SAPP_KEYCODE_RIGHT);
+    key(SAPP_KEYCODE_ENTER);
+    step(3, [this] {
+        at_check(tilemap_.tile == 6, "an arrow and Enter after a press on the palette pick the next tile (tile " +
+                                         std::to_string(tilemap_.tile) + ")");
+    });
+    key(SAPP_KEYCODE_LEFT);
+    key(SAPP_KEYCODE_ENTER);
+    step(3, [this] { at_check(tilemap_.tile == 5, "...and back again"); });
+    click("tm:turn");
     step(4, [this] {
         at_check(tile_index(tilemap_.tile) == 5 && tile_flags(tilemap_.tile) != 0,
                  "Turn turns the current tile (its flip bits change)");
     });
-    click("tilemap:turn");
-    click("tilemap:turn");
-    click("tilemap:turn");
-    step(4, [this] { at_check(tilemap_.tile == 5, "four quarter turns give the tile back as it was"); });
+    click("tm:turn");
+    click("tm:turn");
+    click("tm:turn");
+    step(4, [this, m] {
+        at_check(tilemap_.tile == 5, "four quarter turns give the tile back as it was");
+        m->size0 = tilemap_.brushSize;
+    });
+    key(SAPP_KEYCODE_RIGHT_BRACKET);
+    step(2, [this, m] {
+        at_check(tilemap_.brushSize == m->size0 + 1, "] after a press on a section button grows the brush");
+    });
+    key(SAPP_KEYCODE_LEFT_BRACKET);
+    step(2, [this, m] { at_check(tilemap_.brushSize == m->size0, "...and [ shrinks it"); });
 
     // ---- a brush stroke
     step(2, [begin_stroke_check] { begin_stroke_check("tm_ground"); });
@@ -280,7 +343,7 @@ void Editor::at_section_TM(AtScript& at) {
     step(2, [this] { redo(); });
 
     // ---- a line, a rectangle and a flood fill
-    click("tilemap:mode:line");
+    click("tm:mode:line");
     step(2, [begin_stroke_check] { begin_stroke_check("tm_ground"); });
     drag("tm_ground", 0, 3, 7, 3);
     undo_redo("tm_ground", "line");
@@ -289,7 +352,7 @@ void Editor::at_section_TM(AtScript& at) {
         for (int c = 0; c < 8; ++c) ok = ok && at_cell(m->after, c, 3) == 5;
         at_check(ok, "the line covers the whole bottom row");
     });
-    click("tilemap:mode:rect");
+    click("tm:mode:rect");
     step(2, [begin_stroke_check] { begin_stroke_check("tm_ground"); });
     drag("tm_ground", 5, 0, 7, 2);
     undo_redo("tm_ground", "rectangle");
@@ -299,7 +362,7 @@ void Editor::at_section_TM(AtScript& at) {
             for (int c = 5; c <= 7; ++c) ok = ok && at_cell(m->after, c, r) == 5;
         at_check(ok, "the filled rectangle covers its 3 x 3 cells");
     });
-    click("tilemap:mode:fill");
+    click("tm:mode:fill");
     step(2, [begin_stroke_check] { begin_stroke_check("tm_ground"); });
     drag("tm_ground", 0, 0, 0, 0);
     undo_redo("tm_ground", "flood fill");
@@ -311,7 +374,7 @@ void Editor::at_section_TM(AtScript& at) {
     });
 
     // ---- the eraser
-    click("tilemap:mode:eraser");
+    click("tm:mode:eraser");
     step(2, [begin_stroke_check] { begin_stroke_check("tm_ground"); });
     drag("tm_ground", 1, 1, 2, 1);
     undo_redo("tm_ground", "eraser");
@@ -322,7 +385,7 @@ void Editor::at_section_TM(AtScript& at) {
     });
 
     // ---- the picker
-    click("tilemap:mode:picker");
+    click("tm:mode:picker");
     step(2, [this] { tilemap_.tile = 0; });
     drag("tm_ground", 0, 3, 0, 3, false);
     step(3, [this] {
@@ -331,7 +394,7 @@ void Editor::at_section_TM(AtScript& at) {
     });
 
     // ---- a block copied from the map and stamped turned a quarter turn
-    click("tilemap:mode:brush");
+    click("tm:mode:brush");
     step(2, [this] { tilemap_.tile = 1; });
     drag("tm_ground", 0, 0, 2,
          0);  // row 0 of the block is tile 1; the cells (1,1) and (2,1) are empty (the eraser above), (0,1) is 5
@@ -342,7 +405,7 @@ void Editor::at_section_TM(AtScript& at) {
                      tilemap_.stamp.tiles == std::vector<int>({1, 1, 1, 5, -1, -1}),
                  "Select copied a 3 x 2 block and switched to Stamp");
     });
-    click("tilemap:stamp:rotate");
+    click("tm:stamp:rotate");
     step(3, [this, m, grid] {
         at_check(tilemap_.stampTurns == 1, "the Rotate button turned the stamp a quarter turn");
         m->before = grid("tm_ground");
@@ -374,8 +437,8 @@ void Editor::at_section_TM(AtScript& at) {
     step(3, [this, m, grid] { at_check(grid("tm_ground") == m->after, "Redo of the stamp gives the same cells"); });
 
     // ---- a locked layer is not painted, but can be copied; Esc drops a stroke, also with Ctrl held
-    click("tilemap:lock:0");
-    click("tilemap:mode:brush");
+    click("tm:lock:0");
+    click("tm:mode:brush");
     step(2, [this, begin_stroke_check] {
         begin_stroke_check("tm_ground");
         tilemap_.error.clear();
@@ -385,7 +448,7 @@ void Editor::at_section_TM(AtScript& at) {
         at_check(tilemap_.strokes == m->strokes0 && undo_depth() == m->undo0 && grid("tm_ground") == m->before,
                  "a locked layer is not painted");
         at_check(tilemap_.error.find("locked") != std::string::npos,
-                 "...and the panel says why (" + tilemap_.error + ")");
+                 "...and the section says why (" + tilemap_.error + ")");
         tilemap_.mode = TilemapMode::Select;
         tilemap_.stamp = TileBlock{};
     });
@@ -394,14 +457,14 @@ void Editor::at_section_TM(AtScript& at) {
         at_check(tilemap_.stamp.w == 2 && tilemap_.stamp.h == 2,
                  "a locked layer can still be copied (Select only reads)");
     });
-    click("tilemap:lock:0");
+    click("tm:lock:0");
     step(3, [this] {
         at_check(tilemap_.locked.empty(), "the lock check box unlocks the layer");
         tilemap_.mode = TilemapMode::Brush;
     });
 
     // ---- the eye check box hides a layer in the viewport only: nothing saved, nothing for a capture, picking still finds it
-    click("tilemap:eye:0");
+    click("tm:eye:0");
     step(3, [this] {
         const Entity ground = world().find_by_id("tm_ground");
         const auto bits = tilemap_hidden_bits(world(), tilemap_.hidden, true);
@@ -417,7 +480,7 @@ void Editor::at_section_TM(AtScript& at) {
         (void)tilemap_hidden_bits(world(), tilemap_.hidden, true);
         at_check(tilemap_.hidden.count("no_such_layer") == 0, "an id whose entity is gone is dropped");
     });
-    click("tilemap:eye:0");
+    click("tm:eye:0");
     step(3, [this] {
         at_check(tilemap_.hidden.empty(), "the eye check box shows the layer again");
         tilemap_.mode = TilemapMode::Brush;
@@ -442,19 +505,61 @@ void Editor::at_section_TM(AtScript& at) {
         });
     }
 
+    // ---- in the middle of a stroke: the window losing the focus gives the stroke up, Play ends it and drops the tool
+    for (int with_play = 0; with_play < 2; ++with_play) {
+        step(2, [this, begin_stroke_check, cell_pt] {
+            begin_stroke_check("tm_ground");
+            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, cell_pt("tm_ground", 3, 2));
+        });
+        step(2, [this, cell_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, cell_pt("tm_ground", 3, 2)); });
+        step(3, [this, cell_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, cell_pt("tm_ground", 4, 2)); });
+        step(3, [this, with_play] {
+            at_check(tilemap_.stroke.active, "a stroke is live");
+            if (with_play) {
+                play();
+            } else {
+                sapp_event lost{};
+                lost.type = SAPP_EVENTTYPE_UNFOCUSED;
+                on_event(&lost);
+            }
+        });
+        step(6, [this, m, grid, with_play] {
+            at_check(!tilemap_.stroke.active, with_play ? "Play ends the stroke" : "losing the focus ends the stroke");
+            if (with_play) {
+                at_check(!tilemap_tool_active() && tilemap_.mode == TilemapMode::Off, "...and gives the tool up");
+                stop();
+                return;
+            }
+            at_check(grid("tm_ground") == m->before && undo_depth() == m->undo0 && tilemap_tool_active(),
+                     "...and nothing was painted; the tool stays on");
+            sapp_event back{};
+            back.type = SAPP_EVENTTYPE_FOCUSED;
+            on_event(&back);
+        });
+        step(2, [this, cell_pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, cell_pt("tm_ground", 4, 2)); });
+        step(6, [] {});
+    }
+    step(2, [this] {
+        reload_scene_from_disk();  // what Play left of the stroke goes
+        select_id("tm_ground");
+        set_tilemap_mode(TilemapMode::Brush);
+        dirty_ = false;
+    });
+    step(4, [] {});
+
     // ---- the layer list switches the selection
-    click("tilemap:layer:1");
+    click("tm:layer:1");
     step(4, [this] { at_check(selected_id() == "tm_logic", "a click on a layer of the list selects its entity"); });
 
     // ---- the logic layer: the palette lists the named values; a stroke is dressed by the rules in the same frame
-    click("tilemap:edit:logic");
-    step(2, [this] { (void)at_widget("tilemap:logicnumber"); });  // below the list: scrolls the whole list into view
+    click("tm:edit:logic");
+    step(2, [this] { (void)at_widget("tm:logicnumber"); });  // below the list: scrolls the whole list into view
     step(4, [this] {
         at_check(tilemap_.editLogic, "the Logic switch edits the logic layer");
-        at_check(at_visible("tilemap:logic:0") && at_visible("tilemap:logic:1") && at_visible("tilemap:logic:2"),
+        at_check(at_visible("tm:logic:0") && at_visible("tm:logic:1") && at_visible("tm:logic:2"),
                  "the palette lists the values of rules.values (and 0, empty)");
     });
-    click("tilemap:logic:2");
+    click("tm:logic:2");
     step(4, [this] { at_check(tilemap_.logicValue == 2, "a click on 'wall' in the palette picks the logic value 2"); });
     step(2, [this, m, grid] {
         tilemap_.mode = TilemapMode::Brush;
@@ -490,7 +595,7 @@ void Editor::at_section_TM(AtScript& at) {
         at_check(grid("tm_logic", true) == m->after && std::count(tiles.begin(), tiles.end(), 5) == 3,
                  "Redo gives the logic values and the dressed tiles back");
     });
-    click("tilemap:edit:tiles");
+    click("tm:edit:tiles");
 
     // ---- the rules check: no line while the rules are fine, a line with the first problem after a bad tile, none again after the fix
     step(3, [this] {
@@ -507,8 +612,7 @@ void Editor::at_section_TM(AtScript& at) {
     step(3, [this] {
         at_check(tilemap_.rulesWarning.starts_with("Rules: 1 error") &&
                      tilemap_.rulesWarning.find("/rules/rules/0") != std::string::npos,
-                 "the panel shows the error of the rule: " + tilemap_.rulesWarning);
-        at_track("tilemap:rules_warning");
+                 "the section shows the error of the rule: " + tilemap_.rulesWarning);
         const CommandResult r = engine_->commands().call(
             "scene.set_component",
             Json::parse(
@@ -519,7 +623,7 @@ void Editor::at_section_TM(AtScript& at) {
     step(3, [this] { at_check(tilemap_.rulesWarning.empty(), "...and the warning line is gone"); });
 
     // ---- an isometric map: the stroke lands on the cells under the mouse
-    click("tilemap:layer:2");
+    click("tm:layer:2");
     step(4, [this, m, grid] {
         at_check(selected_id() == "tm_iso", "the third layer is the isometric map");
         tilemap_.tile = 2;  // the isometric map's tiles are 32 x 16: its picture holds 2 x 2 tiles
@@ -549,7 +653,6 @@ void Editor::at_section_TM(AtScript& at) {
         std::filesystem::remove(project_file("assets/tm_tiles.png"),
                                 ec);  // later sections list the assets: the tileset is not left in them
         tilemap_ = TilemapUi{};
-        showTilemapTool_ = false;
         write_file(project_file(scenePath_), kFixtureScene);
         reload_scene_from_disk();
         select_id("");

@@ -152,7 +152,7 @@ struct ExportOptions {
         0;  // plan_export only: reuse, for this many milliseconds, the last result of the check that the scripts call only
     // commands the player has (the playable row walks the shipped files and stats them, and reads the scenes and
     // scripts only when the key changes), up to this age, unless factoria.json or the
-    // output folder changed or forget_script_check() was called (the editor's Export window plans every platform
+    // output folder changed or forget_script_check() was called (the editor's Export panel plans every platform
     // every two seconds). 0 = read the scripts now; export_project always does
     std::function<void(const std::string& line)> progress;  // optional: called from the exporting thread with each line
     // the Gradle build of an Android export prints (the same lines go to <out>/build.log);

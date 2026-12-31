@@ -1,4 +1,4 @@
-// Painting on a model in the scene viewport (View > Model paint; docs/editor/EDITOR_MODELING.md, "Painting in the scene").
+// Painting on a model in the scene viewport (Panels > Model paint; docs/editor/EDITOR_MODELING.md, "Painting in the scene").
 // The brush, the stroke, the command and the undo steps are the Model panel's (model_paint_tool.h); what is here is the
 // entity: its transform against the model's space, and what is in front of it. scene_paint_tool.cpp.
 #pragma once
@@ -36,13 +36,13 @@ struct ScenePaintHit {
 std::optional<ScenePaintHit> raycast_painted(const PaintCanvas& canvas, const MeshData& mesh,
                                              const PaintPlacement& placement, Vec3 origin, Vec3 direction);
 
-// What the window says about the radius (metres of the model) on an entity with this world matrix; "" when the entity is
+// What the section says about the radius (metres of the model) on an entity with this world matrix; "" when the entity is
 // not scaled.
 std::string paint_radius_note(const Mat4& world, float radius);
 
 struct ScenePaintUi {
-    bool wasOpen = false, modelerWasPainting = false;
-    bool tabShown = false;  // the window is in front of the tabs it shares a place with: behind them the brush is off
+    bool armed = false;                                 // "Paint in the viewport" of the selected entity's section
+    bool wasArmed = false, modelerWasPainting = false;  // wasArmed: given up, a stroke may still be written
     // the target: the selected entity when it has a MeshRenderer ("" = none)
     std::string target, mesh, scene;
     std::string doc;  // the model document `mesh` was baked from ("" = `why` says why the brush is off)
@@ -52,7 +52,7 @@ struct ScenePaintUi {
     std::set<std::string> warmed;  // meshes whose triangles are read already
     bool ready = false;            // every mesh of the scene is
     SurfaceScene occluders;
-    std::uint64_t collectedFrame = 0;
+    double collectedAt = -1.0;    // on the editor's clock; < 0: collect again
     std::uint64_t frameSeen = 0;  // the last frame the viewport gave the brush the mouse
     std::string behind;           // the name of the entity in front of the model under the mouse
     std::optional<PaintPlacement> place;

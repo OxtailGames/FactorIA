@@ -1,0 +1,21 @@
+{
+  "editor": {
+    "inspector_complex": {
+      "say": {
+        "cannotReadTheMaterialS": "Cannot read the material's params: {error}",
+        "differsSelectOneEntityTo": "{kDash} (differs: select one entity to edit)",
+        "element": {
+          "one": "{count} element",
+          "other": "{count} elements"
+        },
+        "elementsTooLongToEdit": "{n} elements: too long to edit as one text",
+        "linear": "linear",
+        "notApplied": "Not applied: {error}",
+        "notEditableHere": "{type} (not editable here)",
+        "overridesThisMaterialDoesNot": "Overrides this material does not declare: {unknown}",
+        "smooth": "smooth",
+        "step": "step"
+      }
+    }
+  }
+}

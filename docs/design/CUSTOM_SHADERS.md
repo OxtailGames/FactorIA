@@ -529,7 +529,7 @@ pointer `/kind` (`parse_material`, `schemas/material.schema.json`).
 The template, the tooling and the draw of the `"sprite"` and `"sky"` kinds are on the page
 [custom shaders: the sprite, sky and post kinds](CUSTOM_SHADERS_KINDS.md): the template files and the generated top file, the slots of
 textures and params, what the tooling refuses, the `Sprite` draw (`MaterialUse`, the error material) and the sky draw
-(`Renderer::Impl::sky_material`, the editor's Scene settings panel).
+(`Renderer::Impl::sky_material`, the editor's Scene settings section).
 
 ### Post materials (M72.2)
 

@@ -565,7 +565,216 @@ struct Audio::Impl {
         pendingEnds.reserve(kMaxVoices * 4);
         ended.reserve(kMaxEnded);
     }
+    // ---------------------------------------------------------------------------------------------------- on demand
+    // Audio::set_on_demand(): the output device is opened by the first sound and closed after a silence, both by a thread
+    // of its own (opening takes tens of ms, and on Windows the thread that opens has to be the one that closes). From the
+    // moment a sound asks for it `device` is true, so commands are staged exactly as with an open device, and the mixer
+    // is not armed until the device runs: nothing advances, and the first sound starts at its first sample.
+    struct OnDemand {
+        double idleSeconds = 0.0;   // 0: off
+        double retrySeconds = 5.0;  // after a failed open, the least time before a new sound tries again
+        std::mutex mu;              // guards request and stop
+        std::condition_variable cv;
+        bool request = false, stop = false;
+        bool asked = false;  // under apiMu: a try after a failure is on its way
+        std::thread thread;
+        std::function<bool(int&, int&)> open;  // tests only; empty: sokol_audio
+        std::function<void()> close;
+    } demand;
+    bool held = false;        // hold_device()
+    bool openFailed = false;  // on demand: the last open failed (the null device runs until one opens)
+    std::chrono::steady_clock::time_point failedAt{};  // when it did
+
+    bool wants_sound() const {
+        if (recording) return true;
+        if (paused) return false;
+        return std::any_of(voices.begin(), voices.end(), [](const auto& v) {
+            // (a voice the game feeds is silent once it has played what it was given; the mixer keeps one frame)
+            return !v.second.stopped && (!v.second.pcm || v.second.pcm->queued() > 2.5);
+        });
+    }
+
+    // Under apiMu: what the null device has recorded stays at its rate.
+    bool null_recording() {
+        if (!autoAdvance || !recording) return false;
+        drain_recorder();
+        return !rec.empty();
+    }
+
+    // Under apiMu: from here on the commands are staged for a device, which mixes once it is armed.
+    void leave_null_device() {
+        autoAdvance = false;
+        mixer.armed.store(false, std::memory_order_release);
+        mixer.set_sync_fill(false);
+        device = true;
+        streamLogged = false;
+    }
+
+    // Under apiMu. Asks the thread for the device; returns at once. After an open that failed only a new sound asks again,
+    // some seconds later at the soonest, and the null device goes on playing meanwhile: a machine without an output keeps
+    // its voices and its music moving.
+    void want_device(bool newSound = false) {
+        if (demand.idleSeconds <= 0.0 || !inited || device || manual || web || (autoAdvance && !openFailed)) return;
+        if (openFailed) {
+            const std::chrono::duration<double> since = std::chrono::steady_clock::now() - failedAt;
+            if (!newSound || demand.asked || since.count() < demand.retrySeconds || null_recording()) return;
+            demand.asked = true;
+        } else {
+            leave_null_device();
+        }
+        {
+            std::lock_guard<std::mutex> lk(demand.mu);
+            demand.request = true;
+        }
+        demand.cv.notify_all();
+        if (!demand.thread.joinable()) demand.thread = std::thread([this] { device_thread(); });
+    }
+
+    void device_thread() {
+        std::unique_lock<std::mutex> lk(demand.mu);
+        for (;;) {
+            demand.cv.wait(lk, [this] { return demand.request || demand.stop; });
+            if (demand.stop) return;
+            demand.request = false;
+            lk.unlock();
+            run_device();
+            lk.lock();
+        }
+    }
+
+    bool device_stop_asked(std::chrono::duration<double> wait) {
+        std::unique_lock<std::mutex> lk(demand.mu);
+        return demand.cv.wait_for(lk, wait, [this] { return demand.stop; });
+    }
+
+    // One open device, from opening it to closing it (the device thread).
+    void run_device() {
+        const auto before = std::chrono::steady_clock::now();
+        int rate = 0, channels = 0;
+        const bool opened = demand.open ? demand.open(rate, channels) : open_sokol(rate, channels);
+        bool refused = false;
+        {
+            Call call(*this);
+            demand.asked = false;
+            if (!opened) {
+                if (!openFailed)
+                    FA_WARN("audio", "no audio output device available; running with a silent null device until one "
+                                     "opens (it is tried again at the next sound)");
+                failedAt = std::chrono::steady_clock::now();
+                if (openFailed) return;  // a new try: the null device never stopped
+                openFailed = true;
+                autoAdvance = true;
+                device = false;
+                mixer.set_sync_fill(true);
+                settle();
+                return;
+            }
+            refused = openFailed && null_recording();  // it began while the device was opening
+            if (refused) failedAt = std::chrono::steady_clock::now();
+        }
+        if (refused) {
+            if (demand.close)
+                demand.close();
+            else
+                close_sokol();
+            return;
+        }
+        {
+            Call call(*this);
+            if (openFailed) leave_null_device();
+            openFailed = false;
+            const int before_rate = deviceRate;
+            deviceRate = std::max(rate, 8000);
+            deviceChannels = std::max(channels, 1);
+            mixer.set_device_rate(deviceRate);
+            // What was made for the rate the device was expected to have: a recording asked for before it opened, and
+            // the reverbs.
+            if (recording) recRate = deviceRate;
+            if (deviceRate != before_rate) remake_reverbs();
+            mixer.armed.store(true, std::memory_order_release);
+            const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - before;
+            FA_INFO("audio", "output device open: {} Hz, {} channels (opened in {:.0f} ms)", deviceRate, deviceChannels,
+                    took.count());
+        }
+        start_music_service();
+        const std::chrono::duration<double> tick(std::min(demand.idleSeconds / 4.0, 0.5));
+        auto soundAt = std::chrono::steady_clock::now();
+        while (!device_stop_asked(tick)) {
+            Call call(*this);
+            pump();
+            const auto now = std::chrono::steady_clock::now();
+            if (held || wants_sound()) soundAt = now;
+            if (std::chrono::duration<double>(now - soundAt).count() < demand.idleSeconds) continue;
+            mixer.armed.store(false, std::memory_order_release);
+            break;
+        }
+        stop_music_service(false);
+        if (demand.close)
+            demand.close();
+        else
+            close_sokol();
+        bool stopping = false;
+        {
+            std::lock_guard<std::mutex> lk(demand.mu);
+            stopping = demand.stop;
+        }
+        Call call(*this);
+        device = false;
+        mixer.armed.store(false, std::memory_order_release);
+        mixer.set_sync_fill(true);
+        settle();
+        if (!stopping && (held || wants_sound())) want_device();  // a sound came while it was closing
+    }
+
+    bool open_sokol(int& rate, int& channels) {
+#if defined(__EMSCRIPTEN__)
+        (void)rate, (void)channels;
+        return false;
+#else
+        saudio_desc desc{};
+        desc.sample_rate = kRate;
+        desc.num_channels = 2;
+        desc.stream_userdata_cb = &Impl::stream_cb;
+        desc.user_data = this;
+        saudio_setup(&desc);
+        if (!saudio_isvalid()) {
+            saudio_shutdown();
+            return false;
+        }
+        rate = saudio_sample_rate();
+        channels = saudio_channels();
+        return true;
+#endif
+    }
+    static void close_sokol() {
+#if !defined(__EMSCRIPTEN__)
+        saudio_shutdown();
+#endif
+    }
+
+    // Not under apiMu (the thread takes it). The device is closed when this returns.
+    void stop_device_thread() {
+        if (!demand.thread.joinable()) return;
+        {
+            std::lock_guard<std::mutex> lk(demand.mu);
+            demand.stop = true;
+        }
+        demand.cv.notify_all();
+        demand.thread.join();
+        {
+            std::lock_guard<std::mutex> lk(demand.mu);
+            demand.stop = false;
+            demand.request = false;
+        }
+        Call call(*this);
+        if (!device) return;  // (still true when it was asked for and never opened)
+        device = false;
+        mixer.set_sync_fill(true);
+        settle();
+    }
+
     ~Impl() {
+        stop_device_thread();
         stop_music_service();
         // shutdown() settled the mixer; whatever is left was never sent to it or has come back.
         for (Cmd* c : staged) delete c;
@@ -883,6 +1092,18 @@ struct Audio::Impl {
         c->reverb = std::make_unique<audio_detail::Reverb>(float(deviceRate));
         send(c);
     }
+    // The reverbs again, for the device's rate (their delay lines are sized by it).
+    void remake_reverbs() {
+        for (int b = 0; b < int(bus.size()); ++b) {
+            if (!bus[std::size_t(b)].rvMade) continue;
+            Cmd* c = make(CmdKind::Keep, [b](Mixer& m, Cmd& cmd) {
+                if (std::size_t(b) >= m.table->bus.size()) return;
+                m.table->bus[std::size_t(b)].rt.rv.swap(cmd.reverb);  // the old one goes back with the command
+            });
+            c->reverb = std::make_unique<audio_detail::Reverb>(float(deviceRate));
+            send(c);
+        }
+    }
     void send_lowpass(int b, float hz, float fade) {
         GameBus& g = bus[std::size_t(b)];
         g.lpHz = hz <= 0.0f ? 0.0f : clamp(hz, 20.0f, lowpass_top());
@@ -993,6 +1214,7 @@ struct Audio::Impl {
     // Takes a new voice into the mirror and fills the mixer's copy of it; 0 when the pool refuses it (`*rejected` set). The
     // caller sends the play.
     VoiceId new_voice(GameVoice gv, const PlayParams& p, MixVoice& mv, bool* rejected) {
+        want_device(true);
         int b = bus_index(p.bus);
         if (b < 0) {
             FA_ERROR("audio", "Unknown audio bus '{}'. {} (using 'sfx')", p.bus,
@@ -1297,7 +1519,7 @@ struct Audio::Impl {
         for (const MusicStem& s : src.stems) {
             if (!s.stream) continue;
             s.stream->set_tally(musicTally);
-            if (!device || web) continue;
+            if (!(device || demand.idleSeconds > 0.0) || web) continue;  // on demand: a device may come
             const std::weak_ptr<audio_detail::MusicStemStream> w = s.stream;
             const bool known = std::any_of(svc.streams.begin(), svc.streams.end(),
                                            [&](const auto& o) { return !o.owner_before(w) && !w.owner_before(o); });
@@ -1371,8 +1593,8 @@ struct Audio::Impl {
 #endif
     }
 
-    // Waits for the thread to end (a pass that is decoding finishes its chunk first).
-    void stop_music_service() {
+    // Waits for the thread to end (a pass that is decoding finishes its chunk first). `forget`: the streams too.
+    void stop_music_service(bool forget = true) {
         if (!svc.thread.joinable()) return;
         {
             std::lock_guard<std::mutex> lk(svc.mu);
@@ -1381,7 +1603,7 @@ struct Audio::Impl {
         svc.cv.notify_all();
         svc.thread.join();
         std::lock_guard<std::mutex> lk(svc.mu);
-        svc.streams.clear();
+        if (forget) svc.streams.clear();
     }
 
     void prune_jobs() {
@@ -1727,7 +1949,15 @@ bool Audio::init(bool device, std::string* error) {
     im.manual = false;
     im.web = false;
     im.streamLogged = false;
-    if (device) {
+    im.held = false;
+    im.openFailed = false;
+    im.demand.asked = false;
+#if defined(__EMSCRIPTEN__)
+    im.demand.idleSeconds = 0.0;  // the web's device is opened at once (the browser keeps it quiet)
+#endif
+    if (device && im.demand.idleSeconds > 0.0) {
+        // Nothing to open yet: want_device() does it at the first sound.
+    } else if (device) {
 #if defined(__EMSCRIPTEN__)
         // The web has its own device (audio_web.cpp): an AudioWorkletNode, a ScriptProcessorNode as the fallback.
         const int webRate = audio_web_open(kRate, 2, &Impl::stream_cb, &im);
@@ -1773,8 +2003,24 @@ bool Audio::init(bool device, std::string* error) {
     return true;
 }
 
+void Audio::set_on_demand(double idleSeconds) {
+    Impl::Call call(*impl_);
+    impl_->demand.idleSeconds = std::isfinite(idleSeconds) ? std::max(idleSeconds, 0.0) : 0.0;
+}
+
+void Audio::hold_device(bool hold) {
+    Impl::Call call(*impl_);
+    impl_->held = hold;
+    if (hold) impl_->want_device();
+}
+
 void Audio::close_device() {
     Impl& im = *impl_;
+    if (im.demand.idleSeconds > 0.0) {
+        im.stop_device_thread();
+        im.demand.idleSeconds = 0.0;  // closed for good
+        return;
+    }
     Impl::Call call(im);
     if (!im.inited || !im.device || im.manual) return;
 #if defined(__EMSCRIPTEN__)
@@ -1792,6 +2038,7 @@ void Audio::close_device() {
 
 void Audio::shutdown() {
     Impl& im = *impl_;
+    im.stop_device_thread();  // before the lock: the thread takes it
     Impl::Call call(im);
     if (!im.inited) return;
     if (im.device && !im.manual) {
@@ -2879,6 +3126,7 @@ void Audio::stop_music(float fadeSeconds) {
 void Audio::set_paused(bool paused) {
     Impl::Call call(*impl_);
     impl_->paused = paused;
+    if (!paused && impl_->wants_sound()) impl_->want_device();
     Cmd* c = Impl::make(CmdKind::Keep, [paused](Mixer& m, Cmd&) { m.paused = paused; });
     c->coalesceKey = audio_detail::coalesce_key(audio_detail::CoalesceKind::Paused);
     impl_->send(c);
@@ -2950,6 +3198,7 @@ void Audio::start_recording() {
     Impl& im = *impl_;
     im.rec.clear();
     im.recording = true;
+    im.want_device(true);
     im.recWarned = false;
     im.recLostWarned = false;
     im.recRate = im.deviceRate;
@@ -4864,6 +5113,18 @@ void AudioTestAccess::use_manual_device(Audio& audio, int rate) {
     im.mixer.set_sync_fill(false);
     // Release: as in init(), the rate and the fill mode are visible to the render() that sees `armed`.
     im.mixer.armed.store(true, std::memory_order_release);
+}
+
+void AudioTestAccess::use_device_backend(Audio& audio, std::function<bool(int&, int&)> open,
+                                         std::function<void()> close) {
+    Audio::Impl::Call call(*audio.impl_);
+    audio.impl_->demand.open = std::move(open);
+    audio.impl_->demand.close = std::move(close);
+}
+
+void AudioTestAccess::set_device_retry(Audio& audio, double seconds) {
+    Audio::Impl::Call call(*audio.impl_);
+    audio.impl_->demand.retrySeconds = seconds;
 }
 
 void AudioTestAccess::render(Audio& audio, float* out, int frames, int channels) {

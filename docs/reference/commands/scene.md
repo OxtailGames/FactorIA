@@ -1589,6 +1589,45 @@ Capabilities: read, state
 | `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision (the hint has the current component). Omitted: no check. Not for SceneSettings. |
 | `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
+## `scene.set_components` (modifies state)
+
+Since 0.84.0.
+
+Set fields of one component on several entities at once, all of them or none.
+
+Capabilities: read, state
+
+What scene.set_component does to one entity, done to each of `entities` in one call: each has its own `fields` (a partial object, as there) and, when you read it before, its `expectedRevision`. The component is added where it is missing. Everything is checked as scene.set_component checks it; one entity that is not there, is listed twice, changed since you read it or refuses a value fails the call with its place in the list (/entities/3) and nothing is written. In the editor the call is one undo step. Not for SceneSettings. Example: scene.set_components {"component":"Transform","entities":[{"id":"a","fields":{"position":[1,0,0]}},{"id":"b","fields":{"position":[2,0,0]}}]}. The result has `count` and the new `revisions`, in the order of the list.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `diff` | boolean | no | true = the result also carries `diff`: what this call changed, in the shape of scene.diff. Default: no diff. |
+| `component` | string | yes | Component name, e.g. Transform, Sprite. |
+| `entities` | array | yes | The entities to write, each once. |
+| `merge` | boolean | no | true = read every `fields` as an RFC 7386 JSON merge-patch, as scene.set_component does. Default false. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+
+## `scene.set_element` (modifies state)
+
+Since 0.84.0.
+
+Set one element of an array field of a component.
+
+Capabilities: read, state
+
+For a long array (Tilemap tiles, MorphWeights weights, a list of points) this writes the one element where it is, where scene.set_component takes the whole array again. The value is checked as scene.set_component checks it, the array keeps its size (an index past the end is refused) and a bad value changes nothing. Example: scene.set_element {"id":"level","component":"Tilemap","field":"tiles","index":12,"value":3}. The result has the `value` now there, the `previous` one and the new `revision`.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `diff` | boolean | no | true = the result also carries `diff`: what this call changed, in the shape of scene.diff. Default: no diff. |
+| `id` | string | yes | Entity id (or name). |
+| `component` | string | yes | Component name, e.g. Tilemap. |
+| `field` | string | yes | An array field of it, or a field that holds a JSON list. |
+| `index` | integer | yes | The element, from 0. |
+| `value` | any | yes | Its new value: a number for a number array, any JSON for a JSON list. |
+| `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision. Omitted: no check. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+
 ## `scene.set_parent` (modifies state)
 
 Since 0.2.0.
@@ -2851,7 +2890,7 @@ Write a new world map file (*.worldmap.json) and, without `elevation`, a blank e
 
 Capabilities: read, writeProject
 
-Creates the document that terrain.from_map reads (docs/BIG_WORLDS_WORLDMAP.md, "The *.worldmap.json document"): the painted elevation picture (and optionally a rainfall picture), the seed, the size in metres, the height of a white pixel and the biome set. When `elevation` is not given it writes a gentle island as a 16-bit grayscale PNG of `resolution` x `resolution` pixels (default 129) next to the document (same name, .png) and names it, so the World Map panel has something to paint on; an existing picture is only replaced with `overwrite`. A given `elevation`, `rainfall` or `biomes` path is written as is (project.validate checks it; it need not exist yet). The document is checked with the game's own parser before anything is written; with `dryRun` nothing is written and the result says what would be. Result: {path, elevation, elevationWritten, resolution (only for a blank picture), written, dryRun}. Example: worldmap.create {"path":"assets/maps/island.worldmap.json","size":4096,"seed":7}
+Creates the document that terrain.from_map reads (docs/BIG_WORLDS_WORLDMAP.md, "The *.worldmap.json document"): the painted elevation picture (and optionally a rainfall picture), the seed, the size in metres, the height of a white pixel and the biome set. When `elevation` is not given it writes a gentle island as a 16-bit grayscale PNG of `resolution` x `resolution` pixels (default 129) next to the document (same name, .png) and names it, so the World Map section has something to paint on; an existing picture is only replaced with `overwrite`. A given `elevation`, `rainfall` or `biomes` path is written as is (project.validate checks it; it need not exist yet). The document is checked with the game's own parser before anything is written; with `dryRun` nothing is written and the result says what would be. Result: {path, elevation, elevationWritten, resolution (only for a blank picture), written, dryRun}. Example: worldmap.create {"path":"assets/maps/island.worldmap.json","size":4096,"seed":7}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

@@ -7,9 +7,10 @@
 #include <filesystem>
 
 #include "editor_internal.h"
-#include "imgui_internal.h"
 
 namespace fa::editor {
+
+using toolui::operator""_k;
 
 namespace {
 
@@ -26,17 +27,6 @@ int file_count(const ChatItem& c) {
     return static_cast<int>(c.modified.size() + c.added.size() + c.deleted.size()) + c.omitted;
 }
 
-void list_files(const CheckpointDiff& d, std::size_t perList) {
-    auto block = [&](const std::vector<std::string>& names, const char* tag) {
-        for (std::size_t i = 0; i < names.size() && i < perList; ++i)
-            ImGui::BulletText("%s  %s", tag, names[i].c_str());
-        if (names.size() > perList) ImGui::TextDisabled("   ... and %d more", static_cast<int>(names.size() - perList));
-    };
-    block(d.modified, "modified");
-    block(d.added, "added   ");
-    block(d.deleted, "deleted ");
-}
-
 }  // namespace
 
 void Editor::ai_remember_scene(const std::string& checkpointId, bool dirty) {
@@ -44,8 +34,9 @@ void Editor::ai_remember_scene(const std::string& checkpointId, bool dirty) {
     SceneAtCheckpoint s;
     s.id = checkpointId;
     s.scenePath = scenePath_;
-    s.scene = snapshot_state();
+    s.scene = std::make_shared<const Json>(snapshot_state());
     s.dirty = dirty;
+    s.othersEdits = sceneEdits_ - aiSceneEdits_;
     aiScenes_.push_back(std::move(s));
     if (aiScenes_.size() > kKeepScenes) aiScenes_.erase(aiScenes_.begin());
 }
@@ -56,11 +47,13 @@ void Editor::ai_run_checkpoint_begin(AiRun& run, const std::string& task) {
     const std::string label = chat_title_from(task, 60);
     auto cp = checkpoint_create(projectDir_, label.empty() ? "AI run" : label);
     if (!cp.ok()) {
-        notify("The AI run starts without a checkpoint, so it cannot be reverted: " + cp.error().to_string(), 1);
+        notify(toolui::Text("editor.ai_revert.say.theAiRunStartsWithout"_k, Json{{"error", cp.error().to_string()}}),
+               1);
         return;
     }
     run.checkpointId = cp.value().info.id;
     ai_remember_scene(run.checkpointId, dirty_);
+    ai_compare_take(run.checkpointId);
 }
 
 void Editor::ai_run_checkpoint_finish(AiRun& run, AiChat& chat) {
@@ -95,11 +88,15 @@ void Editor::ai_run_checkpoint_finish(AiRun& run, AiChat& chat) {
             std::erase_if(*list, [&](const std::string& f) { return !keep.contains(f); });
     }
     const std::string sceneRel = project_relative(scenePath_, projectDir_);
-    bool sceneChanged = false;
+    bool sceneChanged = false, othersEdited = false;
+    std::shared_ptr<const Json> now;
     auto remembered =
         std::find_if(aiScenes_.begin(), aiScenes_.end(), [&](const SceneAtCheckpoint& s) { return s.id == id; });
-    if (remembered != aiScenes_.end())
-        sceneChanged = remembered->scenePath != scenePath_ || remembered->scene != snapshot_state();
+    if (remembered != aiScenes_.end()) {
+        now = std::make_shared<const Json>(snapshot_state());
+        othersEdited = remembered->othersEdits != sceneEdits_ - aiSceneEdits_;
+        sceneChanged = remembered->scenePath != scenePath_ || *remembered->scene != *now;
+    }
     // The world is one for every chat: it differs from the start of this run also when another chat edited it. Only a run that
     // sent a scene command of its own (or no one else could have) gets the scene.
     if (overlapped && !own.contains(sceneRel)) sceneChanged = false;
@@ -108,6 +105,14 @@ void Editor::ai_run_checkpoint_finish(AiRun& run, AiChat& chat) {
         close_tracker({});
         return;
     }
+    // The scene of before and after, for the entries of the change: the same one twice when this run left it alone,
+    // neither when the one of before is not held or was another scene.
+    std::shared_ptr<const Json> before, after;
+    if (remembered != aiScenes_.end() && remembered->scenePath == scenePath_) {
+        before = remembered->scene;
+        after = sceneChanged ? now : before;
+    }
+    ai_build_changes(id, std::move(before), std::move(after), changes);
     ChatItem it;
     it.kind = ChatItem::Kind::Run;
     it.checkpointId = id;
@@ -122,6 +127,7 @@ void Editor::ai_run_checkpoint_finish(AiRun& run, AiChat& chat) {
     cap_list(it.added, it.omitted);
     cap_list(it.deleted, it.omitted);
     it.sceneChanged = sceneChanged;
+    it.sceneOthers = sceneChanged && othersEdited;
     it.startedAt = run.startedAt;
     it.endedAt = static_cast<i64>(std::time(nullptr));
     if (sceneChanged) it.scenePath = sceneRel;
@@ -289,11 +295,39 @@ int Editor::ai_last_revertable_run() const {
     return -1;
 }
 
+std::vector<RunRecord> Editor::ai_other_runs(const std::string& chatId, i64 startedAt) {
+    std::vector<RunRecord> others;
+    if (startedAt > 0) {
+        for (AiChat& t : chat_.tabs) {
+            if (t.id == chatId) continue;
+            RunRecord rec;
+            rec.chat = t.title.empty() ? "New chat" : t.title;
+            bool any = false;
+            for (const ChatItem& r : t.items) {
+                if (r.kind != ChatItem::Kind::Run || !r.revertedBy.empty() || r.endedAt < startedAt) continue;
+                for (const auto* list : {&r.modified, &r.added, &r.deleted})
+                    rec.files.insert(list->begin(), list->end());
+                if (r.sceneChanged && !r.scenePath.empty()) rec.files.insert(r.scenePath);
+                any = true;
+            }
+            if (const AiRun* running = ai_run_of(t.id); running && running->active()) {
+                const std::set<std::string> touched = aiTouch_.touched(t.id);
+                rec.files.insert(touched.begin(), touched.end());
+                rec.running = true;
+                any = true;
+            }
+            if (any) others.push_back(std::move(rec));
+        }
+    }
+    return others;
+}
+
 void Editor::ai_revert_request(const std::string& chatId, int item) {
     AiChat* chat = chat_.find(chatId);
     if (!chat || item < 0 || static_cast<std::size_t>(item) >= chat->items.size() || !engine_) return;
     if (ai_chat_busy(chatId) || play_ != PlayState::Edit)
         return;  // the other chats may be running: the dialog says what that means
+    if (ai_change_pending()) return notify("editor.ai_revert.say.anUndoIsStillBeing"_k, 1);
     const ChatItem& c = chat->items[static_cast<std::size_t>(item)];
     AiRevertRequest req;
     req.chatId = chatId;
@@ -313,30 +347,7 @@ void Editor::ai_revert_request(const std::string& chatId, int item) {
         if (!req.scene.empty()) req.own.insert(req.scene);
         // Other chats' runs that were going while this one was, or came after it: whatever they changed is in the checkpoint's
         // diff too. (A run saved before chats could run side by side has no start time: it is treated as alone.)
-        std::vector<RunRecord> others;
-        if (c.startedAt > 0) {
-            for (AiChat& t : chat_.tabs) {
-                if (t.id == chatId) continue;
-                RunRecord rec;
-                rec.chat = t.title.empty() ? "New chat" : t.title;
-                bool any = false;
-                for (const ChatItem& r : t.items) {
-                    if (r.kind != ChatItem::Kind::Run || !r.revertedBy.empty() || r.endedAt < c.startedAt) continue;
-                    for (const auto* list : {&r.modified, &r.added, &r.deleted})
-                        rec.files.insert(list->begin(), list->end());
-                    if (r.sceneChanged && !r.scenePath.empty()) rec.files.insert(r.scenePath);
-                    any = true;
-                }
-                if (const AiRun* running = ai_run_of(t.id); running && running->active()) {
-                    const std::set<std::string> touched = aiTouch_.touched(t.id);
-                    rec.files.insert(touched.begin(), touched.end());
-                    rec.running = true;
-                    any = true;
-                }
-                if (any) others.push_back(std::move(rec));
-            }
-        }
-        req.plan = plan_revert(req.own, req.scene, truncated, others);
+        req.plan = plan_revert(req.own, req.scene, truncated, ai_other_runs(chatId, c.startedAt));
     } else if (c.kind == ChatItem::Kind::Revert && !c.isUndo && !c.undone) {
         req.undo = true;
         req.target = c.safetyId;
@@ -352,8 +363,8 @@ void Editor::ai_revert_request(const std::string& chatId, int item) {
     }
     auto diff = checkpoint_diff(projectDir_, req.target);
     if (!diff.ok()) {
-        notify("Cannot revert: " + diff.error().message + " The editor keeps the newest " +
-                   std::to_string(kCheckpointLimit) + " checkpoints (Help > Docs: Editor, \"Revert an AI run\").",
+        notify(toolui::Text("editor.ai_revert.say.cannotRevertTheEditorKeeps"_k,
+                            Json{{"error", diff.error().message}, {"kCheckpointLimit", kCheckpointLimit}}),
                2);
         return;
     }
@@ -365,110 +376,33 @@ void Editor::ai_revert_request(const std::string& chatId, int item) {
     }
     req.open = true;
     aiRevert_ = std::move(req);
+    wake_in(0.0, "ai revert");
 }
 
-void Editor::draw_ai_revert_dialog() {
-    if (aiRevert_.open && !aiRevert_.shown) {
-        ImGui::OpenPopup("Revert AI run##revert");
-        aiRevert_.shown = true;
-    }
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal("Revert AI run##revert", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        if (aiRevert_.shown && !ImGui::IsPopupOpen("Revert AI run##revert")) aiRevert_ = {};
+// In the shell's build, after the panels: the question while it is open. Its answer is done after the build.
+void Editor::declare_ai_revert_dialog() {
+    aiRevertNodes_.clear();
+    if (!aiRevert_.open || !shell_) return;
+    const AiRevertView view{aiRevert_.undo, &aiRevert_.diff, &aiRevert_.plan, aiRevert_.laterRuns};
+    const AiRevertChoice choice = declare_ai_revert(shell_->ui(), view, at_recording() ? &aiRevertNodes_ : nullptr);
+    if (choice == AiRevertChoice::None) return;
+    aiRevertChoice_ = choice;
+    aiRevert_.open = false;
+    shell_->ui().invalidate();
+}
+
+void Editor::answer_ai_revert() {
+    for (const auto& [name, node] : aiRevertNodes_) at_track_node(name, node);
+    const AiRevertChoice choice = std::exchange(aiRevertChoice_, AiRevertChoice::None);
+    if (choice == AiRevertChoice::None) return;
+    if (choice == AiRevertChoice::Cancel) {
+        aiRevert_ = {};
         return;
     }
-    const CheckpointDiff& d = aiRevert_.diff;
-    const bool undo = aiRevert_.undo;
-    const RevertPlan& plan = aiRevert_.plan;
-    const ImVec4 amber(1, 0.85f, 0.4f, 1);
-    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 36.0f);
-    ImGui::TextUnformatted(undo ? "Undo the revert: the project goes back to how it was just before you reverted."
-                                : "Put the project back as it was before this AI run.");
-    ImGui::Spacing();
-    if (d.empty()) {
-        ImGui::TextDisabled("No file differs from that moment; only the open scene goes back.");
-    } else {
-        ImGui::Text("%d file(s) written back to their earlier content, %d file(s) created again, %d file(s) deleted.",
-                    static_cast<int>(d.modified.size()), static_cast<int>(d.deleted.size()),
-                    static_cast<int>(d.added.size()));
-        ImGui::BeginChild(
-            "##revertfiles",
-            ImVec2(ImGui::GetFontSize() * 36.0f,
-                   ImGui::GetTextLineHeightWithSpacing() *
-                       static_cast<float>(
-                           std::min<std::size_t>(9, d.modified.size() + d.added.size() + d.deleted.size()) + 1)),
-            ImGuiChildFlags_Borders);
-        list_files(d, 60);
-        ImGui::EndChild();
-    }
-    if (aiRevert_.laterRuns > 0)
-        ImGui::TextColored(amber, "This is not the newest run: the %d later run(s) are taken back too.",
-                           aiRevert_.laterRuns);
-    // Other chats' runs changed files too (they ran at the same time, or after this one): never silently clobbered.
-    const bool contested = !plan.shared.empty() || plan.sceneShared;
-    if (!plan.whole && !undo) {
-        ImGui::TextColored(
-            amber, "Other chats worked in this project at the same time, so only the files this run changed go back; "
-                   "the rest stay as they are.");
-    } else if (plan.whole && !undo && !plan.shared.empty()) {
-        ImGui::TextColored(
-            amber,
-            "This run's file list is too long to tell its files from those of other chats: everything goes back, "
-            "including files other chats changed (listed below).");
-    }
-    if (!plan.running.empty()) {
-        std::string names;
-        for (const std::string& n : plan.running) names += (names.empty() ? "" : ", ") + std::string("\"") + n + "\"";
-        ImGui::TextColored(
-            amber,
-            "Still running: %s. Their edits to the files and the scene below are not undone unless you choose so.",
-            names.c_str());
-    }
-    if (contested) {
-        ImGui::TextColored(amber, "Another chat's run also changed:");
-        const std::size_t shown = std::min<std::size_t>(plan.shared.size(), 8);
-        for (std::size_t i = 0; i < shown; ++i) {
-            std::string who;
-            for (const std::string& c : plan.shared[i].chats)
-                who += (who.empty() ? "" : ", ") + std::string("\"") + c + "\"";
-            ImGui::BulletText("%s  (%s)", plan.shared[i].file.c_str(), who.c_str());
-        }
-        if (plan.shared.size() > shown)
-            ImGui::TextDisabled("   ... and %d more", static_cast<int>(plan.shared.size() - shown));
-        if (plan.sceneShared) ImGui::TextColored(amber, "The open scene was edited by another chat as well.");
-    } else {
-        ImGui::TextColored(amber, "Anything you edited by hand in these files since then is lost.");
-    }
-    ImGui::TextDisabled("The scene goes back as one Undo step (Ctrl+Z). A safety checkpoint is saved first, so you can "
-                        "take this back.");
-    ImGui::PopTextWrapPos();
-    ImGui::Spacing();
-    const bool keepable =
-        contested && !plan.whole && !undo;  // two ways to revert: keep their changes, or take those files back too
-    if (ImGui::Button(undo ? "Undo revert" : keepable ? "Revert, keep their changes" : "Revert")) {
-        ImGui::CloseCurrentPopup();
-        ai_revert_apply(!keepable);
-    }
-    at_track("ai:revert:confirm");
-    if (keepable) {
-        ImGui::SetItemTooltip("Puts back the files only this run changed. The files listed above, and the open scene "
-                              "if another chat edited it, stay as they are now.");
-        ImGui::SameLine();
-        if (ImGui::Button("Revert including those files")) {
-            ImGui::CloseCurrentPopup();
-            ai_revert_apply(true);
-        }
-        at_track("ai:revert:confirm-all");
-        ImGui::SetItemTooltip("Also puts back the listed files to how they were before this run: the other chat's "
-                              "changes to them are lost.");
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel")) {
-        ImGui::CloseCurrentPopup();
-        aiRevert_ = {};
-    }
-    at_track("ai:revert:cancel");
-    ImGui::EndPopup();
+    const AiRevertView view{aiRevert_.undo, &aiRevert_.diff, &aiRevert_.plan, aiRevert_.laterRuns};
+    // With one button there is nothing of another chat to keep.
+    ai_revert_apply(!view.keepable() || choice == AiRevertChoice::RevertAll);
+    wake_in(0.0, "ai revert");
 }
 
 void Editor::ai_revert_apply(bool includeShared) {
@@ -505,7 +439,7 @@ void Editor::ai_revert_apply(bool includeShared) {
     // The user pressed the button: a run by an agent with its own file tools may have changed .mcp.json or .claude/ too.
     auto restored = checkpoint_restore(projectDir_, req.target, only, /*includeAiConfig=*/true);
     if (!restored.ok()) {
-        notify("Revert failed: " + restored.error().to_string(), 2);
+        notify(toolui::Text("editor.ai_revert.say.revertFailed"_k, Json{{"error", restored.error().to_string()}}), 2);
         return;
     }
     const std::string safety = restored.value().safetyId;
@@ -518,7 +452,7 @@ void Editor::ai_revert_apply(bool includeShared) {
     if (restoreScene && remembered != aiScenes_.end() && remembered->scenePath == scenePath_) {
         undo_.push_back(UndoEntry::snapshot(worldBefore));
         redo_.clear();
-        restore_scene(remembered->scene);
+        restore_scene(*remembered->scene);
         dirty_ = remembered->dirty;
         lastEditKey_.clear();
     } else if (restoreScene) {
@@ -529,7 +463,7 @@ void Editor::ai_revert_apply(bool includeShared) {
     SceneAtCheckpoint before;
     before.id = safety;
     before.scenePath = pathBefore;
-    before.scene = worldBefore;
+    before.scene = std::make_shared<const Json>(worldBefore);
     before.dirty = dirtyBefore;
     aiScenes_.push_back(std::move(before));
     if (aiScenes_.size() > kKeepScenes) aiScenes_.erase(aiScenes_.begin());
@@ -552,7 +486,7 @@ void Editor::ai_revert_apply(bool includeShared) {
         source.undone = true;
         for (ChatItem& run : chat->items)
             if (run.kind == ChatItem::Kind::Run && run.revertedBy == source.safetyId) run.revertedBy.clear();
-        it.text = "Undid the revert: " + std::to_string(file_count(it)) + " file(s) are as the run left them.";
+        it.text = "Undid the revert. Files as the run left them: " + std::to_string(file_count(it)) + ".";
     } else {
         it.safetyId = safety;
         it.sceneChanged = restoreScene && source.sceneChanged;
@@ -560,7 +494,7 @@ void Editor::ai_revert_apply(bool includeShared) {
         for (std::size_t i = static_cast<std::size_t>(req.item); i < chat->items.size(); ++i)
             if (chat->items[i].kind == ChatItem::Kind::Run && chat->items[i].revertedBy.empty())
                 chat->items[i].revertedBy = safety;
-        it.text = "Reverted: " + std::to_string(file_count(it)) + " file(s) went back to how they were before the run" +
+        it.text = "Reverted. Files that went back to how they were before the run: " + std::to_string(file_count(it)) +
                   (it.sceneChanged ? ", and the open scene with them." : ".");
         if (!kept.empty() || (!restoreScene && req.plan.sceneShared && !req.scene.empty())) {
             it.text += " Kept as they are now, because another chat also changed them:";
@@ -576,52 +510,8 @@ void Editor::ai_revert_apply(bool includeShared) {
     chat->updated = static_cast<i64>(std::time(nullptr));
     chat_.save(*chat);
     chat_.save_open_list();
-    notify(req.undo ? "Revert undone" : "Run reverted (Ctrl+Z undoes the scene part)");
-}
-
-void Editor::draw_ai_run_item(ChatItem& c, AiChat& chat, int index) {
-    const bool disabled = ai_chat_busy(chat.id) || play_ != PlayState::Edit;
-    auto files = [&] {
-        CheckpointDiff d{c.modified, c.added, c.deleted};
-        const int n = file_count(c);
-        if (n == 0) return;
-        if (n <= 5) {
-            list_files(d, 5);
-        } else if (ImGui::TreeNodeEx("##files", ImGuiTreeNodeFlags_SpanAvailWidth, "files (%d)", n)) {
-            list_files(d, kMaxListedFiles);
-            if (c.omitted) ImGui::TextDisabled("   ... and %d more", c.omitted);
-            ImGui::TreePop();
-        }
-    };
-    if (c.kind == ChatItem::Kind::Run) {
-        const bool reverted = !c.revertedBy.empty();
-        const int n = file_count(c);
-        const ImVec4 col = reverted ? ImVec4(0.6f, 0.6f, 0.6f, 1) : ImVec4(0.95f, 0.8f, 0.45f, 1);
-        std::string what = n ? std::to_string(n) + (n == 1 ? " file" : " files") : std::string();
-        if (c.sceneChanged) what += n ? " and the open scene" : "the open scene";
-        ImGui::TextColored(col, "This run changed %s%s", what.c_str(), reverted ? " (reverted)" : "");
-        files();
-        if (!reverted) {
-            ImGui::BeginDisabled(disabled);
-            if (ImGui::SmallButton("Revert")) ai_revert_request(chat.id, index);
-            ImGui::EndDisabled();
-            at_track("ai:revert", !disabled);
-            ImGui::SetItemTooltip("Put the project's files and the open scene back as they were before this run.\nAsks "
-                                  "first; the scene part is one Ctrl+Z step.");
-        }
-    } else {
-        ImGui::TextColored(ImVec4(0.6f, 0.75f, 0.95f, 1), "%s", c.text.c_str());
-        files();
-        if (!c.isUndo && !c.undone) {
-            ImGui::BeginDisabled(disabled);
-            if (ImGui::SmallButton("Undo revert")) ai_revert_request(chat.id, index);
-            ImGui::EndDisabled();
-            at_track("ai:undo-revert", !disabled);
-            ImGui::SetItemTooltip("Take the revert back: the project returns to how it was just before you reverted.");
-        } else if (c.undone) {
-            ImGui::TextDisabled("(undone)");
-        }
-    }
+    notify(toolui::Text(req.undo ? toolui::TextKey("editor.ai.say.revertUndone"_k)
+                                 : toolui::TextKey("editor.ai.say.runReverted"_k)));
 }
 
 }  // namespace fa::editor

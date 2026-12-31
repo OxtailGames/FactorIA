@@ -21,8 +21,8 @@
 #include "fa/tooling/feedback_share.h"
 #include "fa/tooling/net.h"
 #include "fa/tooling/qr.h"
+#include "fa/toolui/registry.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -66,8 +66,8 @@ void Editor::at_section_N3(AtScript& at) {
         // The document is open, evaluated, and the viewport drew that mesh.
         auto settled = [this] {
             const ModelerModel* m = modeler_.model.get();
-            return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.picture.view != 0 &&
-                   !m->has_live();
+            return m && m->is_open() && m->valid() && !m->busy() && m->build_is_fresh() && modeler_.hasPicture &&
+                   !modeler_drawing() && !m->has_live();
         };
         auto height_of = [this]() -> double {
             const ModelerBuildPtr b = modeler_.model ? modeler_.model->build() : nullptr;
@@ -96,7 +96,7 @@ void Editor::at_section_N3(AtScript& at) {
             at_check(m.valid() && m.rows().size() == 4,
                      "the panel opened the document with its four nodes in the tree");
             at_check(m.build() && m.build()->stats.triangles > 0, "...evaluated it to a mesh");
-            at_check(modeler_.renderCount > 0 && modeler_.picture.w > 0, "...and the viewport drew it");
+            at_check(modeler_.renderCount > 0 && modeler_.pictureWidth > 0, "...and the viewport drew it");
             at_check(at_visible("mod:check") && at_visible("mod:figure") && at_visible("mod:part:base") &&
                          at_visible("mod:part:top"),
                      "...with Check, the figure toggle and its two parts listed");
@@ -243,11 +243,21 @@ void Editor::at_section_P3(AtScript& at) {
             size_t undo = 0;
             std::string original, afterGradient;
             double len = 0, t1 = 0;
+            double doubleClickSeconds = 0;
             int count = 0;
             float x0 = 0, y0 = 0;
             Vec2 start{};
         };
         auto ps = std::make_shared<Ps>();
+        // two clicks a few frames apart are a double click, however slow the frames
+        auto slow_double_clicks = [this, &step, ps](bool on) {
+            step(1, [this, ps, on] {
+                toolui::InputSettings settings = shell_->ui().input_settings();
+                if (on) ps->doubleClickSeconds = settings.doubleClickSeconds;
+                settings.doubleClickSeconds = on ? 5.0 : ps->doubleClickSeconds;
+                shell_->ui().set_input_settings(settings);
+            });
+        };
         const std::string rel = "assets/vfx/effect.vfx.json";
         auto wait_until = [this, &step](std::function<bool()> cond) {
             step(1, [this, cond] {
@@ -265,6 +275,27 @@ void Editor::at_section_P3(AtScript& at) {
             step(2, [this, name, from, ps] {
                 const Vec2 c = at_widget(name);
                 ps->start = Vec2{c.x + from.x, c.y + from.y};
+                inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, ps->start);
+            });
+            step(2, [this, ps] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, ps->start); });
+            for (int i = 1; i <= 3; ++i)
+                step(2, [this, ps, by, i] {
+                    inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE,
+                                 Vec2{ps->start.x + by.x * float(i) / 3.0f, ps->start.y + by.y * float(i) / 3.0f});
+                });
+            step(4, [this, ps, by] {
+                inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, Vec2{ps->start.x + by.x, ps->start.y + by.y});
+            });
+        };
+        // A key of a curve is dragged from where it is: a view nobody has touched is fitted again to the first key.
+        auto drag_key = [this, &step, ps](const std::string& name, const std::string& key, Vec2 by) {
+            step(2, [this, name, key, ps] {
+                for (const auto& [named, nodeId] : particle_.panel->nodes()) {
+                    if (named != name) continue;
+                    const auto point = toolui::registry_point(shell_->ui(), nodeId + "/" + key);
+                    at_check(point.ok(), "the curve '" + name + "' has the key " + key);
+                    ps->start = point.ok() ? Vec2{point.value().x / dpi_, point.value().y / dpi_} : Vec2{-100, -100};
+                }
                 inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, ps->start);
             });
             step(2, [this, ps] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, ps->start); });
@@ -299,7 +330,9 @@ void Editor::at_section_P3(AtScript& at) {
         auto ready = [this] {
             return particle_.model && particle_.model->is_open() && particle_.model->valid() &&
                    particle_.model->doc() && particle_.preview && at_visible("pt:timeline") &&
-                   at_visible("pt:canvas") && at_visible("pt:part:0") && particle_.canvasW > 100 && particle_.tlW > 100;
+                   at_visible("pt:canvas") && at_visible("pt:part:0") &&
+                   shell_->ui().last_rect(particle_.panel->canvas_id()).w > 100 &&
+                   shell_->ui().last_rect(particle_.panel->timeline_id()).w > 100;
         };
         step(2, [this, ps, rel] {
             std::error_code ec;
@@ -307,8 +340,10 @@ void Editor::at_section_P3(AtScript& at) {
             project_files_changed();
             ps->undo = undo_depth();
             showParticle_ = true;
-            focus_window("Particles");
+            open_panel("particle");
         });
+        // On a small display (the macOS CI window is 1024x642) the docked panel is too low: maximize it.
+        step(2, [this] { shell_->layout().maximize("particle"); });
         wait_until([this] { return at_visible("pt:new") && at_visible("pt:open"); });
         step(3, [this] {
             at_check(!particle_.model || !particle_.model->is_open(),
@@ -330,7 +365,7 @@ void Editor::at_section_P3(AtScript& at) {
         });
         wait_until([this] { return particle_.preview->live_particles() > 0; });
         step(3, [this] {
-            at_check(particle_.preview->live_particles() > 0 && particle_.playing,
+            at_check(particle_.preview->live_particles() > 0 && particle_.play.playing,
                      "the preview plays the burst: particles are alive");
         });
         snap("editor_particle_panel.png");
@@ -338,7 +373,7 @@ void Editor::at_section_P3(AtScript& at) {
         // ---- the time scrubber: Pause, drag the playhead, the same moment shows the same particles
         click_widget("pt:play");
         step(3, [this, ps] {
-            at_check(!particle_.playing, "Pause stopped the preview");
+            at_check(!particle_.play.playing, "Pause stopped the preview");
             ps->len = particle_.preview->timeline_length();
             inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, particle_time_pos(ps->len * 0.25, 0.12));
         });
@@ -349,7 +384,8 @@ void Editor::at_section_P3(AtScript& at) {
         });  // the preview rebuilds a share of its steps per frame
         step(3, [this, ps] {
             const ParticlePreview& pv = *particle_.preview;
-            at_check(particle_.scrubbing && !particle_.playing, "pressing on the timeline picks up the playhead");
+            at_check(particle_.play.scrubbing && !particle_.play.playing,
+                     "pressing on the timeline picks up the playhead");
             at_check(std::fabs(pv.time() - ps->len * 0.25) < 0.04,
                      "...and puts it at the mouse: " + std::to_string(pv.time()) + " s of " + std::to_string(ps->len));
             ps->t1 = pv.time();
@@ -376,7 +412,7 @@ void Editor::at_section_P3(AtScript& at) {
                      "...and the same particles in the same places (a seeded, repeatable preview)");
             inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, particle_time_pos(ps->len * 0.25, 0.12));
         });
-        step(3, [this] { at_check(!particle_.scrubbing, "letting go dropped the playhead"); });
+        step(3, [this] { at_check(!particle_.play.scrubbing, "letting go dropped the playhead"); });
         snap("editor_particle_scrub.png");
 
         // ---- a gradient key dragged: one vfx.edit, one undo step
@@ -392,21 +428,35 @@ void Editor::at_section_P3(AtScript& at) {
             ps->afterGradient = emitter_of().dump();
         });
 
-        // ---- curve keys: one added by dragging out of a click, a second one by a click
-        drag("pt:curve:sizeCurve", Vec2{0, 0}, Vec2{50, -12});
+        // ---- curve keys: one added by a double click, dragged, and a second one by another double click
+        slow_double_clicks(true);
+        click_widget("pt:curve:sizeCurve");
+        click_widget("pt:curve:sizeCurve");
+        slow_double_clicks(false);
         step(3, [this, ps, emitter_of] {
             const Json c = emitter_of().contains("sizeCurve") ? emitter_of()["sizeCurve"] : Json::array();
-            at_check(c.is_array() && c.size() == 1, "a click on the size curve added one key to the document");
-            at_check(c.is_array() && !c.empty() && c[0].is_array() && c[0][0].get<double>() > 0.55,
-                     "...which the drag moved to the right: " + c.dump());
+            at_check(c.is_array() && c.size() == 1, "a double click on the size curve added one key: " + c.dump());
             at_check(undo_depth() == ps->undo + 2, "...as ONE more undo step");
+            ps->t1 = c.is_array() && !c.empty() && c[0].is_array() && !c[0].empty() ? c[0][0].get<double>() : 0.0;
         });
+        step(40, [] {});  // long enough that the next press is not part of the double click
+        drag_key("pt:curve:sizeCurve", "v:1", Vec2{50, -12});
+        step(3, [this, ps, emitter_of] {
+            const Json c = emitter_of().contains("sizeCurve") ? emitter_of()["sizeCurve"] : Json::array();
+            at_check(c.is_array() && c.size() == 1 && c[0][0].get<double>() > ps->t1,
+                     "a drag moved the key to the right: " + c.dump());
+            at_check(undo_depth() == ps->undo + 3, "...as one undo step");
+        });
+        step(40, [] {});
+        slow_double_clicks(true);
         drag("pt:curve:sizeCurve", Vec2{-80, 0}, Vec2{0, 0});
+        drag("pt:curve:sizeCurve", Vec2{-80, 0}, Vec2{0, 0});
+        slow_double_clicks(false);
         step(3, [this, ps, emitter_of] {
             const Json c = emitter_of().contains("sizeCurve") ? emitter_of()["sizeCurve"] : Json::array();
             at_check(c.is_array() && c.size() == 2 && c[0][0].get<double>() < c[1][0].get<double>(),
-                     "a second click added a second key, in order");
-            at_check(undo_depth() == ps->undo + 3, "...as one undo step");
+                     "a second double click added a second key, in order: " + c.dump());
+            at_check(undo_depth() == ps->undo + 4, "...as one undo step");
         });
 
         // ---- a part added and removed
@@ -415,7 +465,7 @@ void Editor::at_section_P3(AtScript& at) {
         step(3, [this, ps, parts_in_file] {
             at_check(parts_in_file() == 2 && particle_.model->parts()[1].type == "light",
                      "+ Light wrote a light part to the document");
-            at_check(undo_depth() == ps->undo + 4 && particle_.selectedPart == 1,
+            at_check(undo_depth() == ps->undo + 5 && particle_.play.selectedPart == 1,
                      "...as one undo step, and selected it");
             at_check(at_visible("pt:add_light_settings") || at_visible("insp:pt:/parts/1/at"),
                      "...with its fields in the inspector");
@@ -423,29 +473,29 @@ void Editor::at_section_P3(AtScript& at) {
         click_widget("pt:part_remove");
         wait_until([this] { return particle_.model->parts().size() == 1; });
         step(3, [this, ps, parts_in_file] {
-            at_check(parts_in_file() == 1 && undo_depth() == ps->undo + 5,
+            at_check(parts_in_file() == 1 && undo_depth() == ps->undo + 6,
                      "Remove took the part out of the document as one undo step");
         });
 
         // ---- Undo and Redo through the editor's stack
-        for (int i = 0; i < 5; ++i) step(3, [this] { undo(); });
+        for (int i = 0; i < 6; ++i) step(3, [this] { undo(); });
         step(3, [this, ps, rel, read_text, emitter_of] {
-            at_check(undo_depth() == ps->undo, "five Undos used up the panel's steps");
+            at_check(undo_depth() == ps->undo, "six Undos used up the panel's steps");
             at_check(read_text(rel) == ps->original, "...and the document is byte for byte what New wrote");
             at_check(emitter_of().contains("colorGradient") && emitter_of()["colorGradient"].size() == 2 &&
                          !emitter_of().contains("sizeCurve"),
                      "...with the two gradient keys and no size curve");
         });
-        for (int i = 0; i < 4; ++i) step(3, [this] { redo(); });
+        for (int i = 0; i < 5; ++i) step(3, [this] { redo(); });
         step(3, [this, ps, emitter_of] {
-            at_check(undo_depth() == ps->undo + 4, "four Redos put the steps back");
+            at_check(undo_depth() == ps->undo + 5, "five Redos put the steps back");
             at_check(emitter_of().dump() != ps->afterGradient && emitter_of().contains("sizeCurve") &&
                          emitter_of()["sizeCurve"].size() == 2,
                      "...with both curve keys");
         });
-        for (int i = 0; i < 4; ++i) step(3, [this] { undo(); });
+        for (int i = 0; i < 5; ++i) step(3, [this] { undo(); });
         step(3, [this, ps, rel, read_text] {
-            at_check(read_text(rel) == ps->original, "four more Undos: the file is as New wrote it again");
+            at_check(read_text(rel) == ps->original, "five more Undos: the file is as New wrote it again");
         });
 
         // ---- the file is changed by another program: Redo refuses to overwrite it, keeps the step, and Reload takes the file as it is
@@ -471,6 +521,7 @@ void Editor::at_section_P3(AtScript& at) {
         });
 
         step(2, [this, rel] {
+            shell_->layout().restore();
             showParticle_ = false;
             particle_close_document();
             std::error_code ec;
@@ -557,7 +608,7 @@ void Editor::at_section_O3(AtScript& at) {
         // small window, where the sheet skips the rows it does not show, so no single bone's key is waited for here.
         wait_until([this, settled] {
             return settled() && at_shown("a3:view") && at_shown("a3:bone:spine_1") && anim3d_.keysDrawn > 8 &&
-                   at_visible("a3:ruler");
+                   at_visible("a3:ruler") && anim3d_.renderCount > 0 && anim3d_.picture.w > 100;
         });
         step(3, [this, os, clipRel, clip_text] {
             const Anim3DModel& m = *anim3d_.model;
@@ -600,7 +651,7 @@ void Editor::at_section_O3(AtScript& at) {
             return Vec2{float(c.x + dx * std::cos(a) - dy * std::sin(a)),
                         float(c.y + dx * std::sin(a) + dy * std::cos(a))};
         });
-        wait_until(settled);
+        wait_until([this, os, settled] { return settled() && anim3d_.renderCount > os->renders; });
         step(3, [this, os, clip_text, bone_head_now] {
             const Anim3DModel& m = *anim3d_.model;
             at_check(undo_depth() == os->undo + 1, "the gizmo drag is one undo step");
@@ -729,8 +780,11 @@ void Editor::at_section_O3(AtScript& at) {
         });
         click("a3:event:add");
         step(3, [this, os] {
-            at_check(undo_depth() == os->undo && anim3d_.newEventError.find("JSON") != std::string::npos,
-                     "feel actions that are not JSON were refused, naming JSON");
+            at_check(
+                undo_depth() == os->undo &&
+                    english(anim3d_.newEventError) == menu_words().resolve_english("editor.anim3d.eventFeelError"_k) &&
+                    menu_words().resolve_english("editor.anim3d.eventFeelError"_k).find("JSON") != std::string::npos,
+                "feel actions that are not JSON were refused, naming JSON");
         });
         click(
             "a3:event:newfeel");  // the click on Add took the focus away: back in the box; a click puts the cursor where it lands, so End first
@@ -872,7 +926,10 @@ void Editor::at_section_O3(AtScript& at) {
                          anim3d_.selection.begin()->channel == kChannelWeights && anim3d_.selection.begin()->ms > 500,
                      "...and the selection followed it, still a weights key");
         });
-        wait_until([this] { return at_shown("a3:keyvalue"); });
+        wait_until([this] {
+            atScrollTo_ = "a3:keyvalue";  // a small window hides it under the fold of the inspector
+            return at_shown("a3:keyvalue");
+        });
         // The slider of the picked key: a drag from its middle to the left sets a lower weight, one write on release.
         step(2, [this, os] {
             os->undo = undo_depth();
@@ -946,7 +1003,10 @@ void Editor::at_section_O3(AtScript& at) {
             anim3d_.generateOutEdited = false;
         });
         click("a3:section:generate");
-        wait_until([this] { return at_shown("a3:generate") && at_enabled("a3:generate"); });
+        wait_until([this] {
+            atScrollTo_ = "a3:generate";  // under the fold of the inspector once its section is open
+            return at_shown("a3:generate") && at_enabled("a3:generate");
+        });
         click("a3:generate");
         wait_until([this, settled] {
             return anim3d_.model->is_open() && anim3d_.model->path() == "anim/hero_idle.anim.json" && settled();

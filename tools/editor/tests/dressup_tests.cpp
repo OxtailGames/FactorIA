@@ -1,4 +1,4 @@
-// The Dress-up window's model (dressup_model.h): the rows of a kit, what changing an item or a ramp writes, the hides rule, the Random
+// The Dress-up section's model (dressup_model.h): the rows of a kit, what changing an item or a ramp writes, the hides rule, the Random
 // seeds, a required slot that cannot be emptied, a kit that does not load, and Bake's arguments and result. No Engine, no files: the
 // kit is parsed from text and the command is a fake. GPU-free.
 #include <memory>

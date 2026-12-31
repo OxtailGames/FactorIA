@@ -1,3 +1,4 @@
+#include "fa/tooling/assets_move.h"
 #include "fa/tooling/tooling.h"
 
 #include <filesystem>
@@ -34,6 +35,7 @@
 #include "fa/tooling/validator.h"
 #include "fa/tooling/ui_lint.h"
 #include "fa/tooling/video_check.h"
+#include "fa/tooling/window_test.h"
 #include "live_internal.h"
 #include "toon_material.h"
 #include "usd_export.h"
@@ -47,6 +49,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_agent_cost_commands(registry);
     register_fs_commands(registry, projectDir);
     register_asset_commands(registry, projectDir);
+    register_asset_move_command(registry, projectDir);
     register_validate_commands(registry, projectDir);
     register_net_check_commands(registry, projectDir);
     register_project_graph_commands(registry, projectDir);
@@ -66,6 +69,8 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_ios_sim_commands(registry, projectDir);
     register_audio_commands(registry, projectDir);
     register_plugin_commands(registry, projectDir);
+    register_window_test_commands(registry, projectDir);
+    register_scaffold_commands(registry, projectDir);
     register_project_trust_commands(registry, projectDir);
     register_sign_commands(registry, projectDir);
     register_crypto_commands(registry, scratchProject ? std::string() : projectDir);  // no project: the current folder
@@ -143,6 +148,14 @@ void register_project_commands(Engine& engine, const std::string& projectDir, bo
     CommandRegistry& registry = engine.commands();
     if (!projectDir.empty()) {
         register_tooling_commands(registry, projectDir, scratchProject);
+        // assets.move bound to this engine: the open scene and the watch of the files follow the move.
+        {
+            Engine* e = &engine;
+            register_asset_move_command(registry, projectDir,
+                                        {.check = [e](const AssetMove&) { check_engine_for_move(*e); },
+                                         .applied = [e](const AssetMove& move) { apply_asset_move(*e, move); },
+                                         .fault = {}});
+        }
         // project.validate bound to this engine: script syntax and Script.props go through its script system.
         if (const CommandInfo* ci = registry.info("project.validate")) {
             CommandInfo info = *ci;

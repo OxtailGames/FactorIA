@@ -5,6 +5,7 @@
 #
 #   tools/shaders/compile_shaders.sh            # all shaders
 #   tools/shaders/compile_shaders.sh mesh quad  # only these
+#   tools/shaders/compile_shaders.sh --fetch    # only download sokol-shdc, if it is missing
 #
 # A top file that needs defines names them in a `// shdc-defines: A:B` comment (sokol-shdc --defines), and one that only some
 # backends run names its dialects in `// shdc-slang: glsl430:metal_macos:...` (the default is the SLANG list below).
@@ -82,6 +83,10 @@ if [ -z "$SHDC" ]; then
         chmod +x "$SHDC.part"
         mv "$SHDC.part" "$SHDC"
     fi
+fi
+if [ "${1:-}" = "--fetch" ]; then
+    echo "sokol-shdc: $SHDC"
+    exit 0
 fi
 
 # The packer: its own small cmake project (it compiles the codec files of engine/core and nothing else), built under .cache.

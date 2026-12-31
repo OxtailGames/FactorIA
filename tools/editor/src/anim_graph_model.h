@@ -1,4 +1,4 @@
-// The logic of the Animation panel's "Graph" tab with no ImGui and no window (docs/editor/EDITOR_ANIMATION_GRAPH.md): the
+// The logic of the Animation panel's "Graph" tab with no window (docs/editor/EDITOR_ANIMATION_GRAPH.md): the
 // animation graph being viewed (a *.animgraph.json file, or the inline fields of one Animator), the level of it on screen
 // (a layer, and a machine inside it), where each node sits, what a click hits, and the animator.* calls every edit makes.
 // anim_graph_panel.cpp draws it; anim_graph_tests.cpp and the autotest drive it.
@@ -188,8 +188,10 @@ private:
     std::string unique_state_name(const std::string& base, const std::vector<std::string>& taken) const;
     const Json* level() const;  // the object that holds `states` of the level on screen
     void touched();
+    std::size_t file_seen_now() const;  // a hash of the graph file's text as it is on disk; 0 for inline fields
 
     std::string projectDir_;
+    std::size_t fileSeen_ = 0;  // file_seen_now() when the file was last read or written by this
     AnimGraphCall call_;
     std::string graph_, entity_, layer_, machine_, error_;
     Json doc_;

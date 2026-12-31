@@ -1,0 +1,67 @@
+{
+    "editor": {
+        "project_browser_model": {
+            "say": {
+                "makeSpriteSheet": "Make sprite sheet...",
+                "fixSheet": "Fix sheet...",
+                "traceToVector": "Trace to vector...",
+                "outIsNotAModelJson": "/out: '{out}' is not a .model.json file under assets/. Example: assets/models/hero_low.model.json.",
+                "outIsNotAPngFile": "/out: '{out}' is not a .png file. Example: assets/video/walk_sheet.png.",
+                "backgroundIsNotAColourLike": "/background: '{c}' is not a colour like #00ff00. Pick Auto to measure it from the video's borders.",
+                "columnsAndRowsGoTogetherFill": "/columns and /rows go together: fill in both for a picture with no sheet entry, or leave both at 0.",
+                "outIsNotAPngFile2": "/out: '{out}' is not a .png file. Example: {path}_fixed.png.",
+                "outIsThePictureItselfSo": "/out: '{out}' is the picture itself, so applying would replace it. Tick \"Replace the original\" to do that, or leave Save as empty to write {path}_fixed.png and keep the original.",
+                "outIsNotAnSvgFile": "/out: '{out}' is not an .svg file. Example: assets/art/hero.svg.",
+                "wouldWriteAndItsSheetEntry": "Would write {text} and its sheet entry.",
+                "sampledAtFpsFramesKeptRepeated": "Sampled at {fps} fps: {kept} frames kept, {dup} repeated ones dropped.",
+                "loopFoundFramesToSTo": "Loop found: {frames} frames ({start} to {end}, {t0} s to {t1} s), seam error {seam} (0 is perfect).",
+                "noLoopSearchEveryFrameIs": "No loop search: every frame is kept ({frames} frames).",
+                "eachFrameIsXPxThe": "Each frame is {w} x {h} px; the sheet is {iw} x {ih} px.",
+                "backgroundKeyedOut": "Background keyed out: {text}.",
+                "thePictureNeedsNoChangePivot": "The picture needs no change (pivot {pivot}): it is not rewritten, and the new speed is saved in the sheet entry of {text}.",
+                "theSheetNeedsNoChangePivot": "The sheet needs no change (pivot {pivot}): nothing would be written.",
+                "wouldWritePivot": "Would write {text} (pivot {pivot}).",
+                "noFrameIsMirrored": "No frame is mirrored.",
+                "mirroredFrames": "Mirrored frames: {list}.",
+                "frameOffsetsFrameDxDy": "Frame offsets (frame: dx,dy): {offsets}.",
+                "distanceToTheOriginalOnAverage": "Distance to the original: {mean} on average, {largest} at most.",
+                "mapsBaked": "Maps baked: {list}.",
+                "colourMatchOfThePixels": "Colour match {match}% of the pixels.",
+                "wouldWrite": "Would write {text}.",
+                "done": "Done.",
+                "nothingWasWritten": "Nothing was written.",
+                "thePictureNeededNoChangeSo": "The picture needed no change, so no new file was written (a new speed alone is saved in the sheet entry).",
+                "retopologise": "Retopologise...",
+                "thePictureNeedsNoChangeSheet": "The picture needs no change (pivot {pivot}): it is not rewritten, and the new speed is saved in its sheet entry.",
+                "newCell": "New cell {w} x {h} px.",
+                "newCellWas": "New cell {w} x {h} px (was {sw} x {sh}).",
+                "wrote": "Wrote {path}.",
+                "uvCharts": {
+                    "one": "UVs: {count} chart.",
+                    "other": "UVs: {count} charts."
+                },
+                "uvChartsSeam": {
+                    "one": "UVs: {count} chart, {share}% of the seam length in sight.",
+                    "other": "UVs: {count} charts, {share}% of the seam length in sight."
+                },
+                "warning": "Warning: {why}",
+                "pictureSize": "Picture {w} x {h} px.",
+                "coloursPathsNodes": "Colours: {colours}. Paths: {paths}. Nodes: {nodes}.",
+                "next": "Next: {next}",
+                "wroteSheet": {
+                    "one": "Wrote {path} ({count} frame).",
+                    "other": "Wrote {path} ({count} frames)."
+                },
+                "wroteSheetSized": {
+                    "one": "Wrote {path} ({count} frame, {w} x {h} px each).",
+                    "other": "Wrote {path} ({count} frames, {w} x {h} px each)."
+                },
+                "wroteMirrored": {
+                    "one": "Wrote {path} ({count} frame mirrored).",
+                    "other": "Wrote {path} ({count} frames mirrored)."
+                },
+                "wroteTrace": "Wrote {path}. Paths: {paths}. Nodes: {nodes}."
+            }
+        }
+    }
+}

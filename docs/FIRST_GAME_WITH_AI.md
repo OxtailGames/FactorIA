@@ -18,8 +18,8 @@ factoria editor my-platformer
 
 The first command makes the folder (what is inside is in GETTING_STARTED), the second opens the editor on it. You should
 see a window with the game on the left (the **Viewport**: a sky blue level with grass, a red player and yellow
-coins) and the **AI Assistant** panel at the right. Under the viewport there are the tabs **Console**, **Engine Feedback**
-and **Audio**. Along the top: the buttons Play, Pause, Step, Stop, Save, Reload, Validate, Screenshot, Export, Undo and
+coins) and the **AI Assistant** panel at the right. Under the viewport there is the **Console**, whose other tabs are the
+audio plays and the validation report. Along the top: the buttons Play, Pause, Step, Stop, Save, Reload, Validate, Screenshot, Export, Undo and
 Redo.
 
 Press **Play**. The game runs in the viewport: A and D (or the arrows) move, Space or W jump, and touching a coin counts it
@@ -171,8 +171,8 @@ git clean -n               # lists new files the AI created; -f deletes them
 ## 9. Read what the engine was missing
 
 While it builds, the AI notes in the game's **ENGINE_FEEDBACK.json** what it could not do with the engine or had to work
-around (see [ENGINE_FEEDBACK.md](ENGINE_FEEDBACK.md) and "ENGINE_FEEDBACK.json in plain words" in GETTING_STARTED). Open the
-**Engine Feedback** tab under the viewport, or open the file itself in the game folder: each entry has a `title`, what was
+around (see [ENGINE_FEEDBACK.md](ENGINE_FEEDBACK.md) and "ENGINE_FEEDBACK.json in plain words" in GETTING_STARTED). Open
+**Help > Engine Feedback**, or open the file itself in the game folder: each entry has a `title`, what was
 `missing`, the `workaround` it used and a `suggestion`. If the list is empty, the AI found nothing missing, which is a good
 sign; if the game did something odd, an entry often explains why ("no way to do X: faked with Y"). Entries are for the
 engine's makers: nothing is sent anywhere unless you send it.

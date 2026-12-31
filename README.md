@@ -28,7 +28,7 @@ It builds for Windows, macOS, Linux, iOS and Android from a single codebase.
 
 ## Status
 
-Version 0.83 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
+Version 0.84 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
 hub and the editor work, and the 13 example games in `examples/` (counted on 2026-12-25) were built by AI agents through
 the public interface; their tests run with the test suite on a Release build (`ctest -L example`). Six are reference
 games: Lantern Keep (a 2D platformer with menus, save slots, store services, accessibility options and four languages),
@@ -186,6 +186,8 @@ Topics, one page each:
 ### Using the editor
 
 - [docs/EDITOR.md](docs/EDITOR.md): the AI-first visual editor: viewport, AI chat, picking, audio log.
+- [docs/PROJECT_WINDOWS.md](docs/PROJECT_WINDOWS.md): windows of the editor that a project makes in JavaScript (`tools/windows/<id>.js`).
+- [docs/EXTENDING_EDITOR.md](docs/EXTENDING_EDITOR.md): a project's own controls in the Inspector, actions in the menus, drawings and brushes in the scene, and editors of its own kinds of file.
 - [docs/AI_PROVIDERS.md](docs/AI_PROVIDERS.md): AI providers (Claude Code, Codex, API keys) and roles.
 - [docs/AI_COSTS.md](docs/AI_COSTS.md): what making a game with AI costs (measured on a real game), what drives it, how to cap and check it.
 - The tutorials above ([docs/FIRST_GAME_WITH_AI.md](docs/FIRST_GAME_WITH_AI.md)), [docs/HOOKS.md](docs/HOOKS.md) and [docs/SKILLS.md](docs/SKILLS.md) are for editor users too.
@@ -206,6 +208,11 @@ Read [CLAUDE.md](CLAUDE.md) and [docs/design/ARCHITECTURE.md](docs/design/ARCHIT
 - [docs/design/NETWORK_MATCH.md](docs/design/NETWORK_MATCH.md): design of rollback and lockstep matches, spectators and the sync test (using them: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
 - [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): wire format and rules of the real-time transport over UDP (using it: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
 - [docs/design/XR.md](docs/design/XR.md): how the engine talks to an OpenXR runtime: discovery, the session, frames and graphics bindings (using it: [docs/XR.md](docs/XR.md)).
+- [docs/design/TOOLUI.md](docs/design/TOOLUI.md): how to write a panel of the developer tools' own interface: the node tree, layout, texts and the registry.
+- [docs/design/TOOLUI_WIDGETS.md](docs/design/TOOLUI_WIDGETS.md): the widgets of that interface: what they all do the same way and the properties of each one.
+- [docs/design/TOOLUI_PICKERS.md](docs/design/TOOLUI_PICKERS.md): its colour picker, gradient editor and plots.
+- [docs/design/TOOLUI_DRAWING.md](docs/design/TOOLUI_DRAWING.md): the base of the developer tools' own interface: drawing helpers, theme as data and icons.
+- [docs/design/TOOLUI_BASELINE.md](docs/design/TOOLUI_BASELINE.md): what the editor's window costs (processor, memory, start-up) and how to measure it.
 - [CHANGELOG.md](CHANGELOG.md): what shipped in each version (the roadmap is kept outside this repository).
 
 ## License

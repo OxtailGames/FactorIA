@@ -14,7 +14,7 @@
 #include "editor_internal.h"
 #include "fa/tooling/scaffold.h"
 #include "graph_model.h"
-#include "imgui_internal.h"
+#include "sokol_app.h"
 
 namespace fa::editor {
 
@@ -31,8 +31,6 @@ struct UxWorld {
     std::string scene, sceneJson, factoriaJson;
 };
 
-constexpr const char* kSwitchModal = "Unsaved changes##project";
-constexpr const char* kQuitModal = "Unsaved changes##quit";
 constexpr const char* kMaterial = "assets/at-ux/plain.material.json";
 constexpr const char* kDialogue = "dialogue/at-ux.dialogue";
 constexpr const char* kWorldMap = "assets/maps/at-ux.worldmap.json";
@@ -54,14 +52,6 @@ constexpr const char* kMaterialJson = R"({
   }
 })";
 
-ImGuiWindow* open_modal(const char* name) {
-    ImGuiWindow* w = ImGui::FindWindowByName(name);
-    if (!w) return nullptr;
-    for (const ImGuiPopupData& p : GImGui->OpenPopupStack)
-        if (p.Window == w) return (w->Active || w->WasActive) ? w : nullptr;
-    return nullptr;
-}
-
 }  // namespace
 
 void Editor::at_section_UX(AtScript& at) {
@@ -73,10 +63,13 @@ void Editor::at_section_UX(AtScript& at) {
         return engine_ && stdfs::equivalent(projectDir_, dir, ec);
     };
     auto has_entity = [this](const char* name) { return engine_ && bool(world().find(name)); };
-    auto press = [this](const char* popup, const char* label) {
-        ImGuiWindow* win = open_modal(popup);
-        at_check(win != nullptr, std::string("the popup ") + popup + " is open to press \"" + label + "\"");
-        if (win) ImGui::ActivateItemByID(win->GetID(label));
+    // The dialogs in sight.
+    auto dialogs = [this] {
+        std::vector<const toolui::Node*> out;
+        if (shell_)
+            for (const toolui::Node& node : shell_->ui().nodes())
+                if (node.shown && node.role == toolui::Role::Dialog) out.push_back(&node);
+        return out;
     };
     auto mark = [this, has_entity] {
         run_console_line(std::string(R"(scene.spawn {"name":")") + kMark +
@@ -95,7 +88,6 @@ void Editor::at_section_UX(AtScript& at) {
     };
     auto back_to_first = [this, &step, w, in_project, wait_for_project] {
         step(3, [this, w, in_project] {
-            if (GImGui->OpenPopupStack.Size > 0) ImGui::ClosePopupToLevel(0, false);
             showQuitDialog_ = showReloadConfirm_ = showProjectDialog_ = false;
             pendingScene_.clear();
             pendingOpen_.clear();
@@ -153,10 +145,10 @@ void Editor::at_section_UX(AtScript& at) {
     });
     step(4, [this, w] {
         dialogue_.model.set_text("== greeting\nelder: Hello again, traveller. #id:a1a1a1\n-> end\n");
-        graph_edited(graph_.model->set_input("out", "roughness", Json(0.2)));
+        graph_edited(graph_->set_input("out", "roughness", Json(0.2)));
         platformSettings_.load(w->a);
         platformSettings_.project.android.versionCode = 12;
-        at_check(worldmap_open(kWorldMap), "the world map opens: " + worldMap_.error);
+        at_check(worldmap_open(kWorldMap), "the world map opens: " + english(worldMap_.error));
         if (!worldMap_.model) return;
         WorldMapDoc doc = worldMap_.model->doc();
         doc.heightScale = 410.0f;
@@ -172,28 +164,26 @@ void Editor::at_section_UX(AtScript& at) {
             at_check(all.find(name) != std::string::npos, std::string("the list names ") + name + ":\n" + all);
         open_project(w->b);
     });
-    step(4, [this, press] {
-        ImGuiWindow* win = open_modal(kSwitchModal);
-        at_check(win != nullptr && GImGui->OpenPopupStack.Size == 1, "five unsaved things are one question");
-        const ImVec2 display = ImGui::GetIO().DisplaySize;
-        at_check(win && win->Pos.x >= 0 && win->Pos.y >= 0 && win->Pos.x + win->Size.x <= display.x &&
-                     win->Pos.y + win->Size.y <= display.y,
-                 "the question with five things fits the window");
-        press(kSwitchModal, "Cancel");
+    step(4, [this, dialogs] {
+        const std::vector<const toolui::Node*> open = dialogs();
+        at_check(open.size() == 1 && at_visible("switch:discard"), "five unsaved things are one question");
+        const float width = float(sapp_width()), height = float(sapp_height());
+        const bool fits = open.size() == 1 && open[0]->rect.x >= 0 && open[0]->rect.y >= 0 &&
+                          open[0]->rect.x + open[0]->rect.w <= width && open[0]->rect.y + open[0]->rect.h <= height;
+        at_check(fits, "the question with five things fits the window");
     });
+    click("switch:cancel");
     step(3, [this] {
         at_check(unsaved_things().size() == 5, "Cancel keeps all five");
         showQuitDialog_ = true;
     });
-    step(4, [this, press] {
-        at_check(open_modal(kQuitModal) != nullptr, "the quit dialog is shown");
-        press(kQuitModal, "Cancel");  // never "Save and quit" or "Discard and quit": they end the run
-    });
+    step(4, [this] { at_check(at_visible("quit:cancel"), "the quit dialog is shown"); });
+    click("quit:cancel");  // never "Save and quit" or "Discard and quit": they end the run
     step(3, [this, w] {
         at_check(!showQuitDialog_ && unsaved_things().size() == 5, "Cancel of the quit dialog keeps all five");
         open_project(w->b);
     });
-    step(4, [press] { press(kSwitchModal, "Save and open"); });
+    click("switch:save");
     step(8, [this, w, in_project] {
         at_check(in_project(w->b) && !has_unsaved_work(), "one Save and open saves five things and opens the project");
         at_check(read_file(w->a + "/" + w->scene).find(kMark) != std::string::npos, "...the scene is written");
@@ -259,7 +249,7 @@ void Editor::at_section_UX(AtScript& at) {
         at_check(play_ != PlayState::Edit, "the game runs");
         open_project(w->b);
     });
-    step(4, [press] { press(kSwitchModal, "Save and open"); });
+    click("switch:save");
     step(8, [this, w, in_project] {
         at_check(in_project(w->b), "Save and open works while the game runs");
         at_check(read_file(w->a + "/" + w->scene).find(kMark) != std::string::npos, "...with the edited scene saved");
@@ -274,20 +264,19 @@ void Editor::at_section_UX(AtScript& at) {
     click("project:tab-projects");  // the first tab is My games
     step(3, [this, w] { dlgOpenPath_ = w->b; });
     click("project:open");
-    step(4, [this, w, in_project, press] {
-        at_check(open_modal(kSwitchModal) != nullptr && in_project(w->a), "Open in the start window asks first");
-        press(kSwitchModal, "Cancel");
+    step(4, [this, w, in_project] {
+        at_check(at_visible("switch:discard") && in_project(w->a), "Open in the start window asks first");
     });
+    click("switch:cancel");
     step(3, [this] {
         dlgNewName_ = "Ux New";
         dlgNewParent_ = atOutDir_;
     });
     click("project:create");
-    step(4, [this, w, in_project, press] {
-        at_check(open_modal(kSwitchModal) != nullptr && in_project(w->a),
-                 "Create project asks before it opens the new one");
-        press(kSwitchModal, "Cancel");
+    step(4, [this, w, in_project] {
+        at_check(at_visible("switch:discard") && in_project(w->a), "Create project asks before it opens the new one");
     });
+    click("switch:cancel");
     step(3, [this, w, in_project, has_entity] {
         at_check(in_project(w->a) && pendingOpen_.empty() && has_entity(kMark), "...and Cancel keeps the work");
         showProjectDialog_ = false;
@@ -462,7 +451,7 @@ void Editor::at_section_UX(AtScript& at) {
                  "edited graphics settings are unsaved work");
         open_project(w->b);
     });
-    step(4, [press] { press(kSwitchModal, "Save and open"); });
+    click("switch:save");
     step(8, [this, w, in_project] {
         at_check(in_project(w->b), "Save and open saves the graphics settings and opens the project");
         const Json project = Json::parse(read_file(w->a + "/factoria.json"), nullptr, false);
@@ -474,14 +463,14 @@ void Editor::at_section_UX(AtScript& at) {
         graphicsWork_.preset = "no-such-preset";  // the check of a save refuses it
         open_project(w->b);
     });
-    step(4, [press] { press(kSwitchModal, "Save and open"); });
-    step(4, [this, w, in_project, press] {
-        at_check(in_project(w->a) && open_modal(kSwitchModal) != nullptr &&
+    click("switch:save");
+    step(4, [this, w, in_project] {
+        at_check(in_project(w->a) && at_visible("switch:discard") &&
                      switchSaveFailed_.find("Graphics") != std::string::npos,
                  "settings that cannot be saved keep the project open: " + switchSaveFailed_);
         at_check(!graphicsMessage_.empty(), "...with the reason");
-        press(kSwitchModal, "Cancel");
     });
+    click("switch:cancel");
     step(3, [this, w] {
         forget_all_unsaved();
         at_check(!has_unsaved_work() && graphicsWork_.preset == "custom", "Discard reads factoria.json again");

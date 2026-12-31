@@ -1,3 +1,4 @@
+#include "fa/core/pack.h"
 #include "fa/core/engine_version.h"
 #include <doctest.h>
 
@@ -224,6 +225,26 @@ TEST_CASE("export: desktop layout (linux, windows, macos)") {
     CHECK(stdfs::exists(stdfs::path(proj) / "ENGINE_FEEDBACK.json"));
 }
 
+TEST_CASE("export: an export cancelled before it starts to write replaces nothing") {
+    testing::TempDir tmp;
+    ExportOptions o;
+    o.projectDir = make_project(tmp);
+    o.platform = "linux";
+    o.outDir = tmp.sub("out");
+    o.playerBinary = make_fake_player(tmp);
+    auto first = export_project(o);
+    REQUIRE_MESSAGE(first.ok(), (first.ok() ? "" : first.error().to_string()));
+    const stdfs::path root = stdfs::path(tmp.sub("out")) / "space-dodge-linux";
+    testing::write_all(root / "kept.txt", "of the previous export");
+
+    CancelFlag cancel{true};
+    o.cancel = &cancel;
+    auto again = export_project(o);
+    REQUIRE_FALSE(again.ok());
+    CHECK(again.error().message.find("cancel") != std::string::npos);
+    CHECK(testing::read_all(root / "kept.txt") == "of the previous export");
+}
+
 TEST_CASE("export: Alembic sources and the leftovers of a killed write never ship") {
     testing::TempDir tmp;
     const std::string proj = make_project(tmp);
@@ -255,6 +276,129 @@ TEST_CASE("export: Alembic sources and the leftovers of a killed write never shi
         CHECK(to_lower(w).find("wave.abc") == std::string::npos);
         CHECK(to_lower(w).find("big.abc") == std::string::npos);
         CHECK(w.find(".fa-tmp") == std::string::npos);
+    }
+}
+
+TEST_CASE("export: a window of the project's editor never ships, on no target") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    for (const char* file : {"tools/windows/maker.js", "tools/windows/lib/words.js", "tools/count.js",
+                             "tools/editors/quest.js", "tools/scene/reach.js"})
+        testing::write_all(stdfs::path(proj) / file, "export default { view() { return { kind: \"column\" }; } };\n");
+    // A document of the project's own editor is a file of the game like any other.
+    testing::write_all(stdfs::path(proj) / "quests/a.quest.json", "{\"title\": \"Wolves\"}\n");
+    turn_off_protection(proj);  // ios
+
+    // What of the game went out under `game`, loose or listed: none of it is the project's tools.
+    const auto no_tools = [](const stdfs::path& game) {
+        CHECK(stdfs::exists(game / "factoria.json"));
+        CHECK_FALSE(stdfs::exists(game / "tools"));
+        for (const auto& entry : stdfs::recursive_directory_iterator(game)) {
+            const std::string file = stdfs::relative(entry.path(), game).generic_string();
+            CHECK_MESSAGE(!file.starts_with("tools"), file);
+            CHECK_MESSAGE(!file.ends_with("maker.js"), file);
+        }
+    };
+    const auto exported = [](ExportOptions o) {
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        for (const std::string& file : r->files) CHECK_MESSAGE(file.find("tools/") == std::string::npos, file);
+        return stdfs::path(r->outputDir);
+    };
+    ExportOptions o;
+    o.projectDir = proj;
+    o.playerBinary = make_fake_player(tmp);
+    for (const std::string platform : {"linux", "windows", "macos"}) {
+        CAPTURE(platform);
+        o.platform = platform;
+        const std::string data = platform == "macos" ? "Space Dodge.app/Contents/Resources" : "";
+        o.outDir = tmp.sub("loose");
+        o.release = false;
+        const stdfs::path loose = exported(o) / data / "game";
+        no_tools(loose);
+        CHECK(stdfs::exists(loose / "quests/a.quest.json"));
+        o.outDir = tmp.sub("release");
+        o.release = true;
+        const auto pack = PackReader::open(exported(o) / data / "game.pak");
+        REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().to_string()));
+        CHECK(pack.value()->contains("factoria.json"));
+        CHECK(pack.value()->contains("quests/a.quest.json"));
+        CHECK(pack.value()->list("tools", true).empty());
+    }
+    ExportOptions source;
+    source.projectDir = proj;
+    source.engineRoot = FA_REPO_ROOT;
+    source.platform = "android";
+    source.format = "gradle";
+    source.outDir = tmp.sub("android");
+    const stdfs::path apk = exported(source) / "app/src/main/assets";
+    no_tools(apk);
+    CHECK(testing::read_all(apk / "assets_index.txt").find("tools/") == std::string::npos);
+    source.platform = "ios";
+    source.format.clear();
+    source.outDir = tmp.sub("ios");
+    no_tools(exported(source) / "game");
+}
+
+TEST_CASE("export: gem-roller with all its editor extensions ships none of them, on no target") {
+    testing::TempDir tmp;
+    const stdfs::path example = stdfs::path(FA_REPO_ROOT) / "examples" / "gem-roller";
+    const stdfs::path proj = stdfs::path(tmp.sub("gem-roller"));
+    stdfs::copy(example, proj, stdfs::copy_options::recursive);
+    stdfs::remove_all(proj / ".factoria");  // what running the example here left
+    // The extensions this is about are there, or the test would pass on an example that lost them.
+    for (const char* file : {"tools/windows/course.js", "tools/inspector/mover.js", "tools/actions/make_mover.js",
+                             "tools/scene/mover_path.js", "tools/scene/gem_brush.js", "tools/editors/course.js"})
+        REQUIRE_MESSAGE(stdfs::exists(proj / file), file);
+    turn_off_protection(proj.generic_string());
+
+    // What went out under `game`: the course the game reads, and nothing of the project's tools.
+    const auto game_only = [](const stdfs::path& game) {
+        CHECK(stdfs::exists(game / "data/main.course.json"));
+        CHECK(stdfs::exists(game / "scripts/game.js"));
+        for (const auto& entry : stdfs::recursive_directory_iterator(game)) {
+            const std::string file = stdfs::relative(entry.path(), game).generic_string();
+            CHECK_MESSAGE(!file.starts_with("tools"), file);
+        }
+    };
+    const auto exported = [](const ExportOptions& o) {
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        for (const std::string& file : r->files) CHECK_MESSAGE(file.find("tools/") == std::string::npos, file);
+        return stdfs::path(r->outputDir);
+    };
+    ExportOptions o;
+    o.projectDir = proj.generic_string();
+    o.playerBinary = make_fake_player(tmp);
+    for (const std::string platform : {"linux", "windows", "macos"}) {
+        CAPTURE(platform);
+        o.platform = platform;
+        const std::string data = platform == "macos" ? "Gem Roller.app/Contents/Resources" : "";
+        o.outDir = tmp.sub("loose");
+        o.release = false;
+        game_only(exported(o) / data / "game");
+        o.outDir = tmp.sub("release");
+        o.release = true;
+        const auto pack = PackReader::open(exported(o) / data / "game.pak");
+        REQUIRE_MESSAGE(pack.ok(), (pack.ok() ? "" : pack.error().to_string()));
+        CHECK(pack.value()->contains("data/main.course.json"));
+        CHECK(pack.value()->list("tools", true).empty());
+    }
+    ExportOptions source;
+    source.projectDir = proj.generic_string();
+    source.engineRoot = FA_REPO_ROOT;
+    source.platform = "android";
+    source.format = "gradle";
+    source.outDir = tmp.sub("android");
+    const stdfs::path apk = exported(source) / "app/src/main/assets";
+    game_only(apk);
+    CHECK(testing::read_all(apk / "assets_index.txt").find("tools/") == std::string::npos);
+    source.format.clear();
+    for (const std::string platform : {"ios", "visionos"}) {
+        CAPTURE(platform);
+        source.platform = platform;
+        source.outDir = tmp.sub(platform);
+        game_only(exported(source) / "game");
     }
 }
 

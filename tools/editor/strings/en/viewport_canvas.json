@@ -1,0 +1,9 @@
+{
+  "editor": {
+    "viewport_canvas": {
+      "say": {
+        "couldNotResizeTheCanvas": "Could not resize the canvas: {err}"
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "editor": {
+    "settings_ai_drafts": {
+      "say": {
+        "extensionsAndTokenSavers": "Extensions and token savers: {why}",
+        "theAssetSettingsWereNot": "The asset settings were not saved. {why}"
+      }
+    }
+  }
+}

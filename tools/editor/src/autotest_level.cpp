@@ -1,6 +1,6 @@
 // Autotest sections L1, L2 and L5. L2 and L5 follow L1 in this file.
 //
-// Autotest section L1: the Level panel (View > Level, level_panel.cpp) and its undo. A document made by level.create is opened in the
+// Autotest section L1: the Blockout panel (Panels > Blockout, level_panel.cpp) and its undo. A document made by level.create is opened in the
 // panel, a LevelGeometry entity shows it, and a box is added the way the panel's Add brush button adds one (Editor::level_run with
 // level_brush_args). The box must be listed by the panel, written to the file and built in the live LevelGeometry; it is ONE undo
 // step: Undo takes it away from all three, Redo puts it back. Every wait is on state (the panel's document, the file, the live
@@ -14,10 +14,10 @@
 #include "autotest_common.h"
 #include "editor_internal.h"
 #include "fa/runtime/internal/engine_impl.h"
-#include "imgui.h"
-#include "imgui_internal.h"
 #include "level_guides.h"
 #include "level_model.h"
+#include "level_panel.h"
+#include "sokol_app.h"
 #include "surface_pick.h"
 
 namespace fa::editor {
@@ -51,6 +51,7 @@ struct L5State {
     std::size_t undo0 = 0;
     int finding = -1;          // the leak the section focuses
     std::uint64_t fixed0 = 0;  // the fixed step the game was at when Play from here started
+    int reads = 0, pictures = 0;
 };
 
 bool near_f(float a, float b, float tol = 0.01f) { return std::fabs(a - b) <= tol; }
@@ -94,7 +95,7 @@ void Editor::at_section_L1(AtScript& at) {
     // ---- the document, the entity and the panel
     step(2, [this, m] {
         stop();
-        level_ = LevelUi{};
+        level_forget_panel();
         const CommandResult c =
             engine_->commands().call("level.create", Json::object({{"path", kLevelPath}, {"overwrite", true}}));
         at_check(c.ok, "level.create makes the document of the section: " + c.error.dump());
@@ -111,10 +112,7 @@ void Editor::at_section_L1(AtScript& at) {
         dirty_ = false;
         m->undo0 = undo_depth();
     });
-    wait_until([this, live_brushes] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Level");
-        return w && w->Active && level_.doc && live_brushes() == 0;
-    });
+    wait_until([this, live_brushes] { return at_panel_rect("Level") && level_.doc && live_brushes() == 0; });
     step(1, [this, panel_brushes, file_brushes] {
         at_check(panel_brushes() == 0, "the panel holds the empty document");
         at_check(file_brushes() == 0, "the file holds no brush");
@@ -153,8 +151,7 @@ void Editor::at_section_L1(AtScript& at) {
     step(1, [this, m, panel_brushes, file_brushes] {
         at_check(panel_brushes() == 1 && file_brushes() == 1, "Redo puts the box back in the panel and the file");
         at_check(undo_depth() == m->undo0 + 1 && redo_depth() == 0, "...as one undo step again");
-        ImGuiWindow* w = ImGui::FindWindowByName("Level");
-        at_check(w != nullptr && w->Active, "the Level window is still drawn");
+        at_check(at_panel_rect("Level").has_value(), "the Blockout panel is still drawn");
     });
 
     // ---- the panel's other edits are ONE step each; a command that fails is no step; kit_fit is an edit of the scene only with apply "scene"
@@ -199,7 +196,7 @@ void Editor::at_section_L1(AtScript& at) {
     });
 
     step(2, [this] {
-        level_ = LevelUi{};
+        level_forget_panel();
         showLevel_ = false;
         engine_->commands().call("scene.destroy", Json::object({{"id", kLevelEntity}}));
         undo_.clear();
@@ -244,7 +241,7 @@ void Editor::at_section_L2(AtScript& at) {
     // ---- the document, the entity and the panel, the tool on in Draw box mode
     step(2, [this, m] {
         stop();
-        level_ = LevelUi{};
+        level_forget_panel();
         const CommandResult c =
             engine_->commands().call("level.create", Json::object({{"path", kLevelPath2}, {"overwrite", true}}));
         at_check(c.ok, "level.create makes the document of the section: " + c.error.dump());
@@ -264,10 +261,8 @@ void Editor::at_section_L2(AtScript& at) {
         redo_.clear();
         m->undo0 = undo_depth();
     });
-    wait_until([this, live_synced] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Level");
-        return w && w->Active && level_.doc && live_synced() && level_tool_active();
-    });
+    wait_until(
+        [this, live_synced] { return at_panel_rect("Level") && level_.doc && live_synced() && level_tool_active(); });
 
     // ---- Esc takes a gesture back: nothing is written
     step(1, [this, down, file_doc] {
@@ -293,7 +288,7 @@ void Editor::at_section_L2(AtScript& at) {
         at_check(level_.gesture.brush.has_value(), "the preview is a box: " + level_.gesture.error);
         at_check(undo_depth() == m->undo0, "nothing is written before the click");
         at_check(level_tool_press(Vec3{10.0f, 2.0f, 2.5f}, Vec3{-1, 0, 0}),
-                 "the click commits the box: " + level_.toolStatus);
+                 "the click commits the box: " + english(level_.toolStatus));
         at_check(!level_.gesture.active, "the gesture ended");
         at_check(undo_depth() == m->undo0 + 1,
                  "the drawn box is ONE undo step: " + std::to_string(undo_depth() - m->undo0));
@@ -317,7 +312,8 @@ void Editor::at_section_L2(AtScript& at) {
     // ---- drag the +x face from x = 3 to x = 5: ONE level.set_brush, the file and the live level change
     step(1, [this] {
         const Ray a{Vec3{10.0f, 1.0f, 2.5f}, Vec3{-1, 0, 0}};
-        at_check(level_tool_press(a.o, a.d), "a press on the +x face starts a face drag: " + level_.toolStatus);
+        at_check(level_tool_press(a.o, a.d),
+                 "a press on the +x face starts a face drag: " + english(level_.toolStatus));
         at_check(level_.gesture.active && level_.gesture.pick.face == "+x", "the pick is the +x face");
         // from z = 10 looking along -z: the ray comes closest to the face's normal line 2 m further along +x
         level_tool_move(Vec3{5.0f, 1.0f, 10.0f}, Vec3{0, 0, -1});
@@ -368,8 +364,8 @@ void Editor::at_section_L2(AtScript& at) {
         const std::size_t undo1 = undo_depth();
         level_.camForward = Vec3{0, -1, 0};  // the viewport sets it every frame; the press reads it in this same step
         const Ray a = down(2.0f, 0.0f), b = down(2.0f, 8.0f);
-        at_check(level_tool_press(a.o, a.d), "the first click of the clip: " + level_.toolStatus);
-        at_check(level_tool_press(b.o, b.d), "the second click of the clip: " + level_.toolStatus);
+        at_check(level_tool_press(a.o, a.d), "the first click of the clip: " + english(level_.toolStatus));
+        at_check(level_tool_press(b.o, b.d), "the second click of the clip: " + english(level_.toolStatus));
         at_check(level_.gesture.active && level_.gesture.stage == 2, "the plane is set");
         at_check(level_.gesture.preview != nullptr, "the preview shows what stays: " + level_.gesture.error);
         level_tool_flip();
@@ -378,7 +374,7 @@ void Editor::at_section_L2(AtScript& at) {
         level_tool_flip();
         at_check(level_.gesture.keep == LevelClipKeep::Below, "Tab again keeps the first side");
         at_check(undo_depth() == undo1, "nothing was written yet");
-        at_check(level_tool_confirm(), "Enter cuts: " + level_.toolStatus);
+        at_check(level_tool_confirm(), "Enter cuts: " + english(level_.toolStatus));
         at_check(undo_depth() == undo1 + 1, "the cut is ONE undo step");
         at_check(level_.doc && !(*level_.doc == *m->before), "the document changed");
     });
@@ -398,7 +394,7 @@ void Editor::at_section_L2(AtScript& at) {
 
     // ---- hollow: the selected box becomes a room
     step(1, [this, m] {
-        at_check(level_tool_confirm(), "Enter hollows the selected box: " + level_.toolStatus);
+        at_check(level_tool_confirm(), "Enter hollows the selected box: " + english(level_.toolStatus));
         at_check(undo_depth() == m->undo0 + 1, "the hollow is ONE undo step");
         at_check(level_.doc && level_.doc->brushes.size() > 1, "the room has more brushes than the box");
     });
@@ -439,13 +435,15 @@ void Editor::at_section_L2(AtScript& at) {
             0.0f;  // no camera numbers: the grab distance is 0.08 m, not pixels of the test's view
         level_.gesture = LevelGesture{};
         level_.toolMode = LevelToolMode::Edge;
-        at_check(!level_tool_press(mid.o, mid.d) && level_.toolStatus.find("Aim at an edge") != std::string::npos,
-                 "Edge mode on the middle of a face says to aim at an edge: " + level_.toolStatus);
+        at_check(!level_tool_press(mid.o, mid.d) &&
+                     english(level_.toolStatus).find("Aim at an edge") != std::string::npos,
+                 "Edge mode on the middle of a face says to aim at an edge: " + english(level_.toolStatus));
         level_.toolMode = LevelToolMode::Vertex;
-        at_check(!level_tool_press(mid.o, mid.d) && level_.toolStatus.find("Aim at a corner") != std::string::npos,
-                 "Vertex mode on the middle of a face says to aim at a corner: " + level_.toolStatus);
-        at_check(!level_tool_press(away.o, away.d) && level_.toolStatus.find("no brush") != std::string::npos,
-                 "...and a ray that meets nothing says there is no brush: " + level_.toolStatus);
+        at_check(!level_tool_press(mid.o, mid.d) &&
+                     english(level_.toolStatus).find("Aim at a corner") != std::string::npos,
+                 "Vertex mode on the middle of a face says to aim at a corner: " + english(level_.toolStatus));
+        at_check(!level_tool_press(away.o, away.d) && english(level_.toolStatus).find("no brush") != std::string::npos,
+                 "...and a ray that meets nothing says there is no brush: " + english(level_.toolStatus));
     });
 
     // ---- Move: the selected brush follows the mouse on the plane of the grabbed point, as ONE step
@@ -455,10 +453,10 @@ void Editor::at_section_L2(AtScript& at) {
         level_.toolMode = LevelToolMode::Move;
         level_.selected.clear();
         const Ray a = down(2.0f, 2.5f), b = down(4.0f, 2.5f);  // the top of the box, then 2 m along +x
-        at_check(level_tool_press(a.o, a.d), "a press on the box starts a move: " + level_.toolStatus);
+        at_check(level_tool_press(a.o, a.d), "a press on the box starts a move: " + english(level_.toolStatus));
         level_tool_move(b.o, b.d);
         at_check(level_.gesture.preview != nullptr, "the move has a preview: " + level_.gesture.error);
-        at_check(level_tool_release(), "the release writes the move: " + level_.toolStatus);
+        at_check(level_tool_release(), "the release writes the move: " + english(level_.toolStatus));
         at_check(undo_depth() == m->undo0 + 1, "the move is ONE undo step");
     });
     wait_until([live_synced, this] {
@@ -485,7 +483,7 @@ void Editor::at_section_L2(AtScript& at) {
         m->undo0 = undo_depth();
         level_.toolMode = LevelToolMode::Move;
         const Ray a = down(4.0f, 2.5f), b = down(2.0f, 2.5f);
-        at_check(level_tool_press(a.o, a.d), "a press on the moved box: " + level_.toolStatus);
+        at_check(level_tool_press(a.o, a.d), "a press on the moved box: " + english(level_.toolStatus));
         level_tool_move(b.o, b.d);
         // somebody else (the Console, an AI, another program) edits the file while the mouse button is down
         LevelBrush other = before->brushes[0];
@@ -519,10 +517,10 @@ void Editor::at_section_L2(AtScript& at) {
         level_.modAxis = -1;
         level_.selected.clear();
         const Ray a = down(cx + 1.0f, cz), b = down(cx, cz + 1.0f);
-        at_check(level_tool_press(a.o, a.d), "a press on the brush starts a rotation: " + level_.toolStatus);
+        at_check(level_tool_press(a.o, a.d), "a press on the brush starts a rotation: " + english(level_.toolStatus));
         level_tool_move(b.o, b.d);
         at_check(level_.gesture.preview != nullptr, "the rotation has a preview: " + level_.gesture.error);
-        at_check(level_tool_release(), "the release writes the rotation: " + level_.toolStatus);
+        at_check(level_tool_release(), "the release writes the rotation: " + english(level_.toolStatus));
         at_check(undo_depth() == m->undo0 + 1, "the rotation is ONE undo step");
         m->before = std::make_shared<LevelDoc>(*before);
         m->turnW = w0;
@@ -550,7 +548,7 @@ void Editor::at_section_L2(AtScript& at) {
     });
 
     step(2, [this] {
-        level_ = LevelUi{};
+        level_forget_panel();
         showLevel_ = false;
         engine_->commands().call("scene.destroy", Json::object({{"id", kLevelEntity2}}));
         undo_.clear();
@@ -609,7 +607,7 @@ void Editor::at_section_L5(AtScript& at) {
     // ---- the document, the level entity, the guide entity and the panel
     step(2, [this, m] {
         stop();
-        level_ = LevelUi{};
+        level_forget_panel();
         const CommandResult c =
             engine_->commands().call("level.create", Json::object({{"path", kLevelPath5}, {"overwrite", true}}));
         at_check(c.ok, "level.create makes the document of the section: " + c.error.dump());
@@ -657,13 +655,20 @@ void Editor::at_section_L5(AtScript& at) {
         world().get<LevelGeometry>(lg)->guideEntity = hero;
         showLevel_ = true;
         pendingFocus_ = "Level";
-        level_.forceGuidesOpen = true;
         dirty_ = false;
         m->undo0 = undo_depth();
     });
-    wait_until([this, built] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Level");
-        return w && w->Active && level_.doc && built();
+    wait_until([this, built] { return at_panel_rect("Level") && level_.doc && built(); });
+    // the section starts closed and its header opens it: only then does the panel read the body for what it draws
+    wait_until([this] { return at_visible("lev:guides"); });
+    for (const auto type : {SAPP_EVENTTYPE_MOUSE_MOVE, SAPP_EVENTTYPE_MOUSE_DOWN, SAPP_EVENTTYPE_MOUSE_UP})
+        step(3, [this, type] {
+            const LevelPanel* panel = level_panel();
+            if (panel != nullptr && !panel->guides_shown()) inject_mouse(type, at_widget("lev:guides"));
+        });
+    step(1, [this] {
+        const LevelPanel* panel = level_panel();
+        at_check(panel != nullptr && panel->guides_shown(), "a press on the header opens the guides");
     });
 
     // ---- the body: the guide entity gives it, the capsule fits under the 3 m ceiling
@@ -753,6 +758,60 @@ void Editor::at_section_L5(AtScript& at) {
     wait_until([this] { return level_.doc && level_.doc->guides && level_.doc->guides->reach > 4.5f; });
     step(1, [this] { at_check(level_check_stale(), "a changed document marks the result out of date"); });
 
+    // ---- The menu of the right button and the hint over the scene are the toolkit's
+    step(2, [this] {
+        atMouse_ = Vec2{vpImageMin_.x + vpImageSize_.x * 0.5f, vpImageMin_.y + vpImageSize_.y * 0.5f};
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, atMouse_);
+    });
+    // Shown, and in the toolkit's tree (the frame after).
+    wait_until([this] { return sceneTip_.shown && !shell_->ui().find(toolui::Role::Tooltip, "").empty(); });
+    step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, atMouse_, 1); });
+    step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, atMouse_, 1); });
+    wait_until([this] { return at_visible("menu:play-from-here"); });
+    step(1, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ESCAPE); });
+    step(1, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE); });
+    wait_until([this] { return !playHere_.open; });
+    // A still scene keeps the outlines it has: nothing is read from the world or worked out again.
+    step(3, [this, m] {
+        at_check(showColliders_, "the outlines of the colliders are on");
+        m->reads = worldLayer_.reads();
+        m->pictures = worldLayer_.pictures();
+    });
+    step(20, [this, m] {
+        at_check(
+            worldLayer_.reads() == m->reads && worldLayer_.pictures() == m->pictures,
+            "a still scene is neither read nor worked out again: " + std::to_string(worldLayer_.reads() - m->reads) +
+                " reads, " + std::to_string(worldLayer_.pictures() - m->pictures) + " pictures in 20 frames");
+    });
+    // An orbit around a selection moves the camera only: the outlines are put on the screen again, never read again.
+    step(2, [this] {
+        select_ids({kHeroEntity5}, kHeroEntity5);
+        atMods_ = SAPP_MODIFIER_ALT;
+        atMouse_ = Vec2{vpImageMin_.x + vpImageSize_.x * 0.3f, vpImageMin_.y + vpImageSize_.y * 0.3f};
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_LEFT_ALT);
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, atMouse_);
+    });
+    step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, atMouse_); });
+    step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, atMouse_ + Vec2{30, 6}); });
+    step(3, [this, m] {
+        m->reads = worldLayer_.reads();
+        m->pictures = worldLayer_.pictures();
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, atMouse_ + Vec2{60, 12});
+    });
+    step(3, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, atMouse_ + Vec2{90, 18}); });
+    step(3, [this, m] {
+        at_check(worldLayer_.pictures() > m->pictures && worldLayer_.reads() == m->reads,
+                 "an orbit reads nothing again: " + std::to_string(worldLayer_.reads() - m->reads) + " reads, " +
+                     std::to_string(worldLayer_.pictures() - m->pictures) + " pictures");
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, atMouse_ + Vec2{90, 18});
+    });
+    step(3, [this] {
+        atMods_ = 0;
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_ALT);
+        view_camera_set_free(false);
+        select_ids({}, "");
+    });
+
     // ---- Play from here: the character is set down where asked, Stop gives the edit scene back
     step(1, [this, m] {
         undo_.clear();
@@ -799,13 +858,13 @@ void Editor::at_section_L5(AtScript& at) {
         at_check(play_character().is_null(), "no character is left");
         at_check(!play_from(Vec3{0, -1.5f, 0}, 0.0f), "Play from here without a player does nothing");
         at_check(play_ == PlayState::Edit, "...and the game did not start");
-        at_check(!toasts_.empty() && toasts_.back().text.find("player") != std::string::npos,
+        at_check(!toasts_.empty() && english(toasts_.back().text).find("player") != std::string::npos,
                  "...and says what to add");
     });
 
     step(2, [this] {
         stop();
-        level_ = LevelUi{};
+        level_forget_panel();
         showLevel_ = false;
         engine_->commands().call("scene.destroy", Json::object({{"id", kLevelEntity5}}));
         engine_->commands().call("scene.destroy", Json::object({{"id", kPivotEntity5}}));

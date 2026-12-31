@@ -21,7 +21,7 @@ void require_living_process(const std::string& command) {
                        command + " needs a process that stays alive: `factoria call` ends as soon as the command "
                                  "returns, and the server with it.",
                        "Run `factoria session --project <game>` and send {\"command\":\"" + command +
-                           "\"}, or call it from `factoria mcp` or the editor (View > Devices).");
+                           "\"}, or call it from `factoria mcp` or the editor (Panels > Devices).");
 }
 
 void set_live_one_shot(bool oneShot) { g_oneShot = oneShot; }

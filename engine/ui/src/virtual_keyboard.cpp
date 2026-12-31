@@ -18,7 +18,7 @@
 #include "fa/scene/virtual_keyboard.h"
 #include "fa/scene/world_canvas.h"
 #include "fa/ui/ui.h"
-#include "text_edit.h"
+#include "fa/core/text_edit.h"
 #include "ui_internal.h"
 
 namespace fa {

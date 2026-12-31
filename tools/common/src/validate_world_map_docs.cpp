@@ -149,9 +149,10 @@ void check_world_map_documents(const std::string& projectDir, std::vector<Valida
         check_picture(projectDir, rel, "/rainfall", doc->rainfall, "rainfall picture", true,
                       "Paint it and save it there, fix the path, or remove \"rainfall\" for a uniform moisture.", false,
                       errors, warnings);
-        check_picture(projectDir, rel, "/sculpt", doc->sculpt, "sculpt picture", false,
-                      "Nothing to fix if you have not sculpted yet: the World Map panel writes it on the first stroke.",
-                      true, errors, warnings);
+        check_picture(
+            projectDir, rel, "/sculpt", doc->sculpt, "sculpt picture", false,
+            "Nothing to fix if you have not sculpted yet: the World Map section writes it on the first stroke.", true,
+            errors, warnings);
         check_picture(projectDir, rel, "/biomes", doc->biomes, "biomes document", false,
                       "Create it with biomes.create, fix the path, or remove \"biomes\" for the built-in default set.",
                       false, errors, warnings);

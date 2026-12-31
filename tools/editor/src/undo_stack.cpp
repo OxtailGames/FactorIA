@@ -13,12 +13,15 @@ constexpr size_t kStringSlack = 32;  // header and allocator slack of a string t
 
 size_t add_sat(size_t a, size_t b) { return a > SIZE_MAX - b ? SIZE_MAX : a + b; }
 
-size_t commands_bytes(const std::vector<UndoCommand>& v) {
+size_t command_bytes(const UndoCommand& c) {
+    const size_t own = add_sat(add_sat(sizeof(UndoCommand), c.cmd.size()), c.target.size());
+    return add_sat(own, estimate_json_bytes(c.args));
+}
+
+template <class Commands>
+size_t commands_bytes(const Commands& v) {
     size_t n = 0;
-    for (const UndoCommand& c : v) {
-        const size_t own = add_sat(add_sat(sizeof(UndoCommand), c.cmd.size()), c.target.size());
-        n = add_sat(n, add_sat(own, estimate_json_bytes(c.args)));
-    }
+    for (const UndoCommand& c : v) n = add_sat(n, command_bytes(c));
     return n;
 }
 
@@ -88,6 +91,8 @@ size_t estimate_json_bytes(const Json& j) {
     size_t n = kNodeBytes;
     if (j.is_string()) {
         n = add_sat(n, add_sat(j.get_ref<const std::string&>().size(), kStringSlack));
+    } else if (j.is_binary()) {
+        n = add_sat(n, add_sat(j.get_binary().size(), kStringSlack));
     } else if (j.is_array()) {
         for (const Json& c : j) n = add_sat(n, estimate_json_bytes(c));
     } else if (j.is_object()) {
@@ -127,8 +132,8 @@ UndoEntry UndoEntry::special(Json obj) {
 UndoEntry UndoEntry::command(std::vector<UndoCommand> fwd, std::vector<UndoCommand> inv) {
     UndoEntry e;
     e.kind = Kind::Command;
-    e.forward = std::move(fwd);
-    e.inverse = std::move(inv);
+    e.forward.edit().assign(std::make_move_iterator(fwd.begin()), std::make_move_iterator(fwd.end()));
+    e.inverse.edit().assign(std::make_move_iterator(inv.begin()), std::make_move_iterator(inv.end()));
     e.bytes = add_sat(sizeof(UndoEntry), add_sat(commands_bytes(e.forward), commands_bytes(e.inverse)));
     return e;
 }
@@ -168,6 +173,23 @@ void UndoStack::push_back(UndoEntry e) {
     trim();
 }
 
+bool UndoStack::newest_is_only(const std::string& target) const {
+    if (target.empty() || v_.empty() || v_.back().kind != UndoEntry::Kind::Command) return false;
+    const UndoEntry& last = v_.back();
+    return last.forward.size() == 1 && last.inverse.size() == 1 && last.forward.front().target == target;
+}
+
+void UndoStack::replace_newest(UndoCommand forward) {
+    UndoEntry& last = v_.back();
+    UndoCommands::List& list = last.forward.merging();
+    const std::size_t removed = command_bytes(list.front()), added = command_bytes(forward);
+    last.forward.move_to_back(list.begin(), std::move(forward));
+    bytes_ -= last.bytes;
+    last.bytes = add_sat(last.bytes - std::min(removed, last.bytes), added);
+    bytes_ = add_sat(bytes_, last.bytes);
+    trim();
+}
+
 bool UndoStack::push_command(std::vector<UndoCommand> forward, std::vector<UndoCommand> inverse, bool coalesce,
                              CoalesceMode mode) {
     if (coalesce && !v_.empty() && v_.back().kind == UndoEntry::Kind::Command) {
@@ -178,33 +200,53 @@ bool UndoStack::push_command(std::vector<UndoCommand> forward, std::vector<UndoC
                                              last.forward.size() == last.inverse.size()))
             mode = CoalesceMode::Chain;
         if (mode == CoalesceMode::Replace) {
-            last.forward = std::move(forward);
+            last.forward.edit().assign(std::make_move_iterator(forward.begin()),
+                                       std::make_move_iterator(forward.end()));
         } else if (mode == CoalesceMode::Merge) {
+            // What is added and taken away is counted, never the whole entry again: a drag over a big selection merges
+            // one command per entity into an entry that has one per entity.
+            std::size_t added = 0, removed = 0;
+            UndoCommands::List& list = last.forward.merging();
             auto same = [&](const UndoCommand& c) { return c.target == forward[0].target; };
-            auto at = std::find_if(last.forward.rbegin(), last.forward.rend(), same);
+            const bool isMergeCall = merge_patch_of(forward[0]) != nullptr;
+            // A drag over a selection comes back to the targets in the order it first wrote them, so its command is the
+            // first of the list. (A merge patch that did not compose leaves two of one target and the newest is the one
+            // wanted: looked for from the end.) Its first write brings a new target each time: those are not searched
+            // for, or a selection would cost the square of its size.
+            auto at = list.end();
+            if (!isMergeCall && !list.empty() && same(list.front())) {
+                at = list.begin();
+            } else if (last.forward.holds_target(forward[0].target)) {
+                if (auto r = std::find_if(list.rbegin(), list.rend(), same); r != list.rend()) at = std::prev(r.base());
+            }
             // Two merge patches of one target are one patch (a drag of one colour of skyMaterialParams, then of
             // another): the newest alone would leave the first out of redo. Patches that do not compose are both kept,
             // in order.
-            const bool isMergeCall = merge_patch_of(forward[0]) != nullptr;
-            if (at != last.forward.rend() && isMergeCall && !compose_merge_calls(*at, forward[0])) {
-                last.forward.push_back(std::move(forward[0]));
-                last.inverse.insert(last.inverse.begin(), std::move(inverse[0]));
-            } else if (at != last.forward.rend()) {
+            if (at != list.end() && isMergeCall && !compose_merge_calls(*at, forward[0])) {
+                added = add_sat(commands_bytes(forward), commands_bytes(inverse));
+                last.forward.append(std::move(forward[0]));
+                last.inverse.edit().push_front(std::move(inverse[0]));
+            } else if (at != list.end()) {
                 // The newest call goes last: an older command of another target may set the same field too (position, then
                 // position and scale, then position again), and redo must end with the newest value. The inverse list stays
                 // as it is: its oldest-first-seen values are what undo has to give back.
-                last.forward.erase(std::next(at).base());
-                last.forward.push_back(std::move(forward[0]));
+                removed = command_bytes(*at);
+                added = command_bytes(forward[0]);
+                last.forward.move_to_back(at, std::move(forward[0]));
             } else {
-                last.forward.push_back(std::move(forward[0]));
-                last.inverse.insert(last.inverse.begin(), std::move(inverse[0]));
+                added = add_sat(commands_bytes(forward), commands_bytes(inverse));
+                last.forward.append(std::move(forward[0]));
+                last.inverse.edit().push_front(std::move(inverse[0]));
             }
+            last.bytes = add_sat(last.bytes - std::min(removed, last.bytes), added);
         } else {
-            for (UndoCommand& c : forward) last.forward.push_back(std::move(c));
-            for (UndoCommand& c : last.inverse) inverse.push_back(std::move(c));
-            last.inverse = std::move(inverse);
+            last.bytes = add_sat(last.bytes, add_sat(commands_bytes(forward), commands_bytes(inverse)));
+            UndoCommands::List& redo = last.forward.edit();
+            for (UndoCommand& c : forward) redo.push_back(std::move(c));
+            UndoCommands::List& undo = last.inverse.edit();
+            undo.insert(undo.begin(), std::make_move_iterator(inverse.begin()), std::make_move_iterator(inverse.end()));
         }
-        last.bytes = add_sat(sizeof(UndoEntry), add_sat(commands_bytes(last.forward), commands_bytes(last.inverse)));
+        if (mode == CoalesceMode::Replace) last.refresh_bytes();
         bytes_ = add_sat(bytes_, last.bytes);
         trim();
         return false;

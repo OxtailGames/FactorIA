@@ -20,7 +20,7 @@ Result<TextOutline> outline_text(std::string_view utf8, const std::string& font,
     };
     // Shape at a large integer size so the positions keep their precision; everything is scaled to `size` after.
     constexpr int kPx = 2048;
-    const render::ShapedText shaped = render::shape_text(utf8, kPx, 0.0f, 2, chain);
+    const render::ShapedText shaped = render::shape_text(utf8, float(kPx), 0.0f, 2, chain);
     const float toUnit = size / float(kPx);
 
     TextOutline out;

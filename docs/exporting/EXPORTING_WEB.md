@@ -262,7 +262,7 @@ The playable ad (platform `playable`) has no XR.
 ### One HTML file: `singleFile`
 
 `factoria export --platform web --single-file` (the `project.export` argument `singleFile: true`, the **One HTML file**
-checkbox of the Export window's Web row) writes ONE page instead of the folder and the zip:
+checkbox of the Export panel's Web row) writes ONE page instead of the folder and the zip:
 
 ```
 build/export/
@@ -367,7 +367,8 @@ It returns `{running, state, url, lanUrl, urls, port, version, warnings}`.
   `AudioWorklet` is missing). Whether a feature works on the phone is for the phone's browser to say; the log line in the
   Console tells.
 
-The editor's File > Play on Phone... window is the front for this command ([EDITOR.md](../editor/EDITOR_SETUP.md#play-on-phone)).
+The **Play on phone** part of the editor's Devices panel (File > Play on Phone...) is the front for this command
+([EDITOR.md](../editor/EDITOR_SETUP.md#play-on-phone)).
 
 ### Playable ads: platform `playable`
 

@@ -9,6 +9,7 @@
 #include <map>
 #include <set>
 #include <utility>
+#include "fa/platform/app.h"
 
 namespace fa::editor {
 
@@ -36,7 +37,12 @@ bool agent_process_gone(long long pid, bool treeEmpty, double idleSeconds, bool 
 void AiRun::note_event(const ai::AgentEvent& ev, long long nowMs) {
     using T = ai::AgentEvent::Type;
     const std::string what = ai::describe_agent_event(ev);
-    std::lock_guard<std::mutex> lock(mu);
+    // What streams (a delta at a time) wakes the loop ten times a second at most: the editor reads it on that clock while
+    // it streams (streaming()). Anything else wakes it at once.
+    const bool stream = ev.type == T::TextDelta || ev.type == T::ThinkingDelta || ev.type == T::Usage;
+    std::unique_lock<std::mutex> lock(mu);
+    const bool wake = !stream || nowMs - streamWokeMs >= kStreamMs;
+    if (stream && wake) streamWokeMs = nowMs;
     pending.push_back(ev);
     lastActivityMs = nowMs;
     if (!what.empty())
@@ -51,9 +57,14 @@ void AiRun::note_event(const ai::AgentEvent& ev, long long nowMs) {
             }
         }
     }
+    lock.unlock();
+    if (wake) app_wake("ai");  // after the lock is released: the frame reads what this leaves
 }
 
+bool AiRun::streaming(long long nowMs) const { return nowMs - lastActivityMs.load() < 3 * kStreamMs; }
+
 void AiRun::delegate_started(const ai::AiRunInfo& info, long long nowMs) {
+    const AppWakeOnExit wake("ai");
     std::lock_guard<std::mutex> lock(mu);
     AiDelegate d;
     d.info = info;
@@ -76,6 +87,7 @@ void AiRun::delegate_process(const ai::AiRunInfo& info, long long pid) {
 
 void AiRun::delegate_ended(const ai::AiRunInfo& info, bool ok, const std::string& report, const std::string& error,
                            long long nowMs) {
+    const AppWakeOnExit wake("ai");
     std::lock_guard<std::mutex> lock(mu);
     for (AiDelegate& d : delegates) {
         if (d.info.id != info.id) continue;
@@ -95,6 +107,7 @@ void AiRun::process_started(long long pid, const std::string& procRole) {
 }
 
 void AiRun::turn_ended(ai::SessionResult r) {
+    const AppWakeOnExit wake("ai");
     {
         std::lock_guard<std::mutex> lock(mu);
         result = std::move(r);
@@ -211,6 +224,8 @@ std::string project_relative(const std::string& path, const std::string& project
 std::vector<std::string> command_touched_files(const std::string& name, const Json& args, const Json& result,
                                                bool readOnly, bool editsScene, const std::string& openScene,
                                                const std::string& projectDir, const Json* inputSchema) {
+    // A dry run names the files and writes none of them.
+    if (name == "assets.move" && args.is_object() && args.contains("dryRun") && args["dryRun"] == true) return {};
     if (readOnly) return {};
     // With `device` the command ran on a linked game: of this project it wrote at most the picture it was asked for, and
     // what else its answer names is the device's word, never a file the run changed (and may be asked to revert).
@@ -234,6 +249,12 @@ std::vector<std::string> command_touched_files(const std::string& name, const Js
             if (args.contains(k) && !reads(k)) add_path(out, args[k], projectDir);
         for (const char* k : {"paths", "files"})
             if (args.contains(k) && !reads(k)) add_path(out, args[k], projectDir);
+        // And every argument the schema says is written, whatever its name (kit.compose's "out").
+        if (inputSchema && inputSchema->is_object() && inputSchema->contains("properties") &&
+            (*inputSchema)["properties"].is_object())
+            for (const auto& [key, p] : (*inputSchema)["properties"].items())
+                if (p.is_object() && p.contains("x-fa-path") && p["x-fa-path"] == "write" && args.contains(key))
+                    add_path(out, args[key], projectDir);
         // scene.save with no path writes the open scene's file.
         if (name == "scene.save" && !args.contains("path")) add_path(out, Json(openScene), projectDir);
     } else if (name == "scene.save") {
@@ -443,6 +464,12 @@ std::vector<std::string> FolderLocks::held(const std::string& run) const {
 std::string FolderLocks::holder(const std::string& folder) const {
     const auto it = held_.find(key(folder));
     return it == held_.end() ? std::string() : it->second.run;
+}
+
+std::optional<FolderLockHit> FolderLocks::held_by_other(const std::string& run) const {
+    for (const auto& [folderKey, hold] : held_)
+        if (hold.run != run) return FolderLockHit{hold.folder, hold.run};
+    return std::nullopt;
 }
 
 std::string folder_lock_message(const std::string& holderTitle, const std::string& folder, const std::string& command) {

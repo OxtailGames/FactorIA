@@ -4,8 +4,13 @@
 #include <filesystem>
 
 #include "editor_internal.h"
+#include "fa/toolui/widgets/fields.h"
+#include "fa/toolui/widgets/layout.h"
+#include "reports_panel.h"
 
 namespace fa::editor {
+
+using toolui::operator""_k;
 
 void Editor::session_begin() {
     if (!engine_) return;
@@ -19,7 +24,7 @@ void Editor::session_begin() {
     s.name = play_session_name(std::time(nullptr));
     s.scene = scenePath_;
     s.fixedHz = engine_->fixed_dt() > 0 ? 1.0 / engine_->fixed_dt() : 60.0;
-    playNotice_.clear();
+    playNotice_ = {};
     profView_.reset();
     Profiler::get().set_enabled(
         true);  // the session records where the time goes; profile_tick() keeps it on until Stop
@@ -81,14 +86,15 @@ void Editor::session_end() {
     s.dialogueSeen = engine_->dialogue_seen(true);
     auto w = write_play_session(std::string(kPlaySessionsDir) + "/" + s.name, s);
     if (!w.ok()) {
-        notify("Could not save the play session: " + w.error().to_string(), 2);
+        notify(toolui::Text("editor.play_session.say.couldNotSaveThePlay"_k, Json{{"error", w.error().to_string()}}),
+               2);
         return;
     }
     if (!s.marks.empty() || !s.logs.empty()) {
-        playNotice_ = "Last play: " + std::to_string(s.marks.size()) + " mark(s), " + std::to_string(s.logs.size()) +
-                      " warning(s)/error(s).";
+        playNotice_ = toolui::Text("editor.play_session.say.lastPlay"_k,
+                                   Json{{"marks", s.marks.size()}, {"logs", s.logs.size()}});
     }
-    playSessionsDirty_ = true;  // the Play sessions window lists it
+    if (reports_) reports_->sessions_changed();  // the Reports panel lists it
     FA_INFO("editor", "play session saved: {}/{}", kPlaySessionsDir, s.name);
 }
 
@@ -103,12 +109,12 @@ void Editor::mark_problem() {
     m.screenshot = "mark-" + std::to_string(run_.session.marks.size() + 1) + ".png";
     std::string err;
     if (!engine_->screenshot(std::string(kPlaySessionsDir) + "/" + run_.session.name + "/" + m.screenshot, &err)) {
-        notify("Mark without picture: " + err, 1);
+        notify(toolui::Text("editor.play_session.say.markWithoutPicture"_k, Json{{"err", err}}), 1);
         m.screenshot.clear();
     }
     markPending_ = m;
     markNote_.clear();
-    markOpen_ = markFocus_ = true;
+    markOpen_ = true;
 }
 
 void Editor::mark_finish(bool save) {
@@ -119,8 +125,9 @@ void Editor::mark_finish(bool save) {
         run_.session.marks.push_back(markPending_);
         const bool lost =
             run_.session.inputEnds >= 0 && markPending_.frame > static_cast<std::uint64_t>(run_.session.inputEnds);
-        notify("Marked frame " + std::to_string(markPending_.frame) + ": " + markPending_.note +
-               (lost ? " (not replayable: the input recording had stopped, as going back in time does)" : ""));
+        notify(toolui::Text(lost ? toolui::TextKey("editor.playSession.say.markedLost"_k)
+                                 : toolui::TextKey("editor.playSession.say.marked"_k),
+                            Json{{"frame", markPending_.frame}, {"note", markPending_.note}}));
     } else if (!markPending_.screenshot.empty()) {
         std::error_code ec;
         std::filesystem::remove(
@@ -133,29 +140,30 @@ void Editor::mark_finish(bool save) {
     }
 }
 
-void Editor::draw_mark_popup() {
-    if (markOpen_) ImGui::OpenPopup("Mark a problem##mark");
-    if (!ImGui::BeginPopupModal("Mark a problem##mark", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    if (!markOpen_) ImGui::CloseCurrentPopup();  // closed from elsewhere (Stop)
-    ImGui::Text("Frame %llu. What is wrong? (one line; the AI sees it with the screenshot)",
-                static_cast<unsigned long long>(markPending_.frame));
-    if (markFocus_) {
-        ImGui::SetKeyboardFocusHere();
-        markFocus_ = false;
-    }
-    ImGui::SetNextItemWidth(480);
-    const bool enter = ImGui::InputText("##marknote", &markNote_, ImGuiInputTextFlags_EnterReturnsTrue);
-    if (enter || ImGui::Button("Save mark")) {
-        mark_finish(true);
-        ImGui::CloseCurrentPopup();
-    } else {
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-            mark_finish(false);
-            ImGui::CloseCurrentPopup();
-        }
-    }
-    ImGui::EndPopup();
+// Closed from elsewhere (Stop): the dialog is not declared and goes.
+bool Editor::declare_mark_ask() {
+    if (!markOpen_) return false;
+    toolui::Ui& ui = shell_->ui();
+    toolui::DialogProps ask;
+    ask.title = "editor.app.mark.title"_k;
+    ask.message = toolui::Text("editor.app.mark.ask"_k, Json::object({{"frame", std::to_string(markPending_.frame)}}));
+    ask.buttons = {{.key = "cancel", .name = "editor.app.cancel"_k, .cancel = true},
+                   {.key = "save", .name = "editor.app.mark.save"_k, .primary = true}};
+    ask.layout.width = 520.0f;
+    toolui::DialogResult answer = toolui::dialog_begin(ui, "editor/mark", ask);
+    toolui::TextFieldProps note;
+    note.name = "editor.app.mark.note"_k;
+    note.value = markNote_;
+    const toolui::TextFieldResult typed = toolui::text_field(ui, "note", note);
+    name_node("mark:note", typed.node);
+    if (typed.changed || typed.committed || typed.submitted) markNote_ = typed.value;
+    if (typed.submitted) answer.submit = true;
+    toolui::dialog_end(ui, ask, answer);
+    name_buttons(answer, {{"mark:save", "save"}, {"mark:cancel", "cancel"}});
+    if (answer.chosen.empty()) return true;
+    mark_finish(answer.chosen == "save");
+    ui.invalidate();
+    return true;
 }
 
 }  // namespace fa::editor

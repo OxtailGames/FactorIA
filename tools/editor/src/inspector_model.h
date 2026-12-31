@@ -1,4 +1,4 @@
-// The logic behind the Hierarchy and Inspector panels, with no ImGui and no window: which widget a reflected field gets, the
+// The logic behind the Hierarchy and Inspector panels, with no window: which widget a reflected field gets, the
 // arguments of the command an edit calls, the typing of a material's params, asset file lists, the entity tree's filter and
 // the copy a Duplicate spawns. GPU-free, so fa_test_editor covers it (inspector_tests.cpp); the panels (hierarchy_panel.cpp,
 // inspector_panel.cpp) only draw and call these.
@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -13,6 +14,11 @@
 
 #include "fa/core/json.h"
 #include "fa/core/reflect.h"
+#include "fa/core/types.h"
+
+namespace fa {
+class World;
+}
 
 namespace fa::editor {
 
@@ -187,5 +193,128 @@ int prefab_component_override_count(const Json& overrides, std::string_view enti
 int prefab_override_count(const Json& overrides);
 // The arguments of prefab.revert / prefab.apply; `component` and `field` ("name" or "/name") may be empty.
 Json prefab_edit_args(const std::string& entityId, const std::string& component, const std::string& field);
+
+// ---------------------------------------------------------------------------------------------- the rows
+// What the Inspector shows, with no UI: the selection, one block per component it shares, one row per field. The structure is
+// made again when the selection or a set of components changes; after that a row is read again only when something was edited
+// (or ten times a second while the game runs), and only when it is asked for: the panel asks for the rows on screen.
+struct InspectorRow {
+    const FieldInfo* field = nullptr;
+    std::string path;          // "Shape2D.thickness": the key of its widget, of its error and of its autotest name
+    std::string tip;           // the doc and the range
+    std::string readOnly;      // why it cannot be edited here, "": it can
+    Json fallback;             // the value of a new component; null for entity references and arrays
+    Json value;                // the primary's; a long array is {"$elements": n}, a big object {"$keys": n}
+    FieldMix mix;              // across the selected entities
+    bool overridden = false;   // differs from the prefab
+    std::string prefabValue;   // what the prefab has, as JSON
+    std::uint64_t readAt = 0;  // InspectorModel::epoch() when `value` was read
+    // `mix` against the other selected entities: the mix epoch it was worked out in (0: never), and the comparison under
+    // way, which takes several builds for a long selection (`comparing`: the round it belongs to).
+    std::uint64_t mixAt = 0, comparing = 0;
+    std::size_t compared = 0;
+    FieldMix found;
+};
+
+struct InspectorBlock {
+    const TypeInfo* type = nullptr;
+    bool removable = true;
+    bool added = false;  // the prefab of the instance does not have it
+    int overrides = 0;   // of its fields, or 1 when added
+    std::vector<InspectorRow> rows;
+};
+
+// What the header of the Inspector shows of the selection.
+struct InspectorHeader {
+    std::string id, name, parent;  // of the primary
+    std::vector<std::string> tags;
+    bool active = true;
+    bool mixedName = false, mixedActive = false, mixedTags = false;
+    std::uint64_t readAt = 0, mixAt = 0;
+};
+
+// How many entities one build compares to find where a selection differs: the rest of a long one waits for the next.
+inline constexpr std::size_t kInspectorMixSlice = 10000;
+
+// JSON values with more entries than this are summarised in InspectorRow::value: their editors read the component.
+inline constexpr std::size_t kInspectorValueElements = 64;
+
+// The value of one field as the Inspector reads it (InspectorRow::value).
+Json inspector_field_value(const World& world, Entity e, const TypeInfo& type, const FieldInfo& f);
+
+class InspectorModel {
+public:
+    // The selected entities by id, the primary first; `generation` moves when the world is another one (another scene).
+    // True when the blocks were made again. Costs nothing while the world's counters stand still.
+    bool sync(const World& world, std::span<const std::string> ids, std::uint64_t generation);
+    // While the game runs (`live`) the values are read again every tenth of a second.
+    void tick(double now, bool live);
+    void stale() {
+        ++epoch_;
+        changed();
+    }
+    void clear();
+    // The `overrides` of prefab.overrides, or null outside an instance: marks the rows and the blocks.
+    void set_overrides(Json overrides);
+
+    const std::vector<std::string>& ids() const { return ids_; }
+    const std::vector<Entity>& entities() const { return entities_; }
+    // What the values shown are of (the scene's generation and the entities): the panel gives it to the toolkit
+    // (Ui::edit_target), so that what is under way in a widget never reaches another object. "": nothing is shown.
+    const std::string& target() const { return target_; }
+    std::vector<InspectorBlock>& blocks() { return blocks_; }
+    // Components only some of the selected entities have, with how many of them.
+    const std::vector<std::pair<const TypeInfo*, int>>& partial() const { return partial_; }
+    const InspectorHeader& header(const World& world);
+    // The row, read now if it is out of date. Where the selected entities differ is worked out once per change, up to
+    // kInspectorMixSlice entities a build: until the first answer the row counts as differing. The comparisons go in
+    // rounds: the one in hand ends before the changes made during it start the next one, so changes that come faster than
+    // a round takes (a game that runs) do not keep the last rows from ever being compared.
+    const InspectorRow& read(const World& world, const InspectorBlock& block, InspectorRow& row);
+    bool fresh(const InspectorRow& row) const {
+        return row.readAt == epoch_ && (entities_.size() < 2 || row.mixAt == mixEpoch_);
+    }
+    void begin_build() {
+        slice_ = kInspectorMixSlice;
+        if (!unfinished_) round_ = mixEpoch_;
+        unfinished_ = pending_ = false;
+    }
+    bool pending() const { return pending_; }  // a row asked for is still being compared
+    // While a gesture of the panel writes, what it changes does not make the comparisons start again: they do once, when
+    // it lets go.
+    void hold_mixes(bool hold);
+    // The gesture wrote `parts` (0: all) of a field to every selected entity: they no longer differ there.
+    void written(std::string_view component, std::string_view field, std::uint32_t parts);
+
+    std::uint64_t epoch() const { return epoch_; }
+    std::uint64_t rebuilds() const { return rebuilds_; }
+    std::uint64_t reads() const { return reads_; }  // of values from the world, one per field and entity
+
+private:
+    void rebuild(const World& world);
+    void compare(const World& world, const TypeInfo& type, InspectorRow& row);
+    void changed() {
+        if (held_)
+            changedWhileHeld_ = true;
+        else
+            ++mixEpoch_;
+    }
+    void mark(InspectorBlock& block) const;
+
+    std::vector<std::string> ids_, asked_;
+    std::string target_;
+    std::vector<Entity> entities_;
+    std::vector<std::vector<const TypeInfo*>> types_;  // of each entity
+    std::vector<InspectorBlock> blocks_;
+    std::vector<std::pair<const TypeInfo*, int>> partial_;
+    InspectorHeader header_;
+    Json overrides_;
+    std::uint64_t generation_ = 0, revision_ = 0, list_ = 0, seen_ = 0;
+    std::uint64_t epoch_ = 1, rebuilds_ = 0, reads_ = 0;
+    double tickedAt_ = 0.0;
+    std::uint64_t mixEpoch_ = 1, round_ = 1;  // round_: the mix epoch the comparisons under way are for
+    std::size_t slice_ = kInspectorMixSlice;
+    bool held_ = false, changedWhileHeld_ = false, pending_ = false, unfinished_ = false;
+};
 
 }  // namespace fa::editor

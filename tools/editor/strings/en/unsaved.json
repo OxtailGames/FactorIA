@@ -1,0 +1,15 @@
+{
+    "editor": {
+        "unsaved": {
+            "say": {
+                "cannotSaveTheGraphCancel": "Cannot save the graph {path}: {why}. Cancel, then save it in the Graph panel.",
+                "cannotSaveTheGraphicsSettings": "Cannot save the graphics settings: {why}",
+                "nothingWasSavedOnlyYou": "Nothing was saved: only you can save this, an agent cannot. {t}",
+                "openToApplyTheVehicle": "Open {scene} to apply the vehicle values changed during Play.",
+                "saved": "Saved {path}",
+                "theFileChangedOnDisk": "the file changed on disk",
+                "itsShaderSnippetWasEditedBy": "its shader snippet was edited by hand"
+            }
+        }
+    }
+}

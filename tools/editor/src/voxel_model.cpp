@@ -9,6 +9,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 std::optional<VoxelSliceHit> voxel_slice_hit(const VoxelSliceGeom& g, float mx, float my) {
     if (!(g.cellPx > 0.0f)) return std::nullopt;
     const float fx = (mx - g.originX) / g.cellPx, fz = (my - g.originY) / g.cellPx;
@@ -213,10 +215,11 @@ std::string voxel_undo_command(const Json& entry) {
     return entry["$voxel"]["command"].get<std::string>();
 }
 
-std::string voxel_no_undo_note(const Json& commandResult) {
-    if (!commandResult.is_object() || !commandResult.contains("restoreSkipped")) return std::string();
+toolui::Text voxel_no_undo_note(const Json& commandResult) {
+    if (!commandResult.is_object() || !commandResult.contains("restoreSkipped")) return {};
     const Json& s = commandResult["restoreSkipped"];
-    return "This edit cannot be undone" + (s.is_string() ? ": " + s.get<std::string>() : std::string("."));
+    if (!s.is_string()) return toolui::Text("editor.common.cannotUndo"_k);
+    return toolui::Text("editor.common.cannotUndoWhy"_k, Json{{"why", s.get<std::string>()}});
 }
 
 // ======================================================================================================== the viewport tool ==
@@ -229,6 +232,18 @@ VoxelToolMode voxel_tool_mode_for_key(int n) {
         case 5: return VoxelToolMode::Extrude;
         default: return VoxelToolMode::Off;
     }
+}
+
+toolui::Text voxel_tool_mode_label(VoxelToolMode m) {
+    switch (m) {
+        case VoxelToolMode::Off: return toolui::Text("editor.voxel.off"_k);
+        case VoxelToolMode::Add: return toolui::Text("editor.voxel.add"_k);
+        case VoxelToolMode::Remove: return toolui::Text("editor.voxel.erase"_k);
+        case VoxelToolMode::Paint: return toolui::Text("editor.voxel.paint"_k);
+        case VoxelToolMode::Box: return toolui::Text("editor.voxel.box"_k);
+        case VoxelToolMode::Extrude: return toolui::Text("editor.voxel.extrude"_k);
+    }
+    return {};
 }
 
 int voxel_tool_step_color(int color, int delta, int last) { return std::clamp(color + delta, 1, std::max(1, last)); }

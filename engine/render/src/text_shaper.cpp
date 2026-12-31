@@ -158,18 +158,49 @@ struct Chain {
     }
 };
 
+// Scripts whose letters join: space between two of them would cut the word in pieces.
+bool is_joined_script(hb_script_t s) {
+    return s == HB_SCRIPT_ARABIC || s == HB_SCRIPT_SYRIAC || s == HB_SCRIPT_NKO || s == HB_SCRIPT_MONGOLIAN ||
+           s == HB_SCRIPT_MANDAIC || s == HB_SCRIPT_PHAGS_PA || s == HB_SCRIPT_ADLAM ||
+           s == HB_SCRIPT_HANIFI_ROHINGYA || s == HB_SCRIPT_PSALTER_PAHLAVI;
+}
+
+// ShapeExtras::digitAdvance and ::letterSpacing on the clusters a run added.
+void space_clusters(std::u32string_view p, FontFace* f, hb_script_t script, const ShapeExtras& extras,
+                    std::size_t first, std::vector<Glyph>& pool, std::vector<Cluster>& clusters) {
+    const float digit = extras.digitAdvance ? extras.digitAdvance(f) : 0.0f;
+    const float spacing = is_joined_script(script) ? 0.0f : extras.letterSpacing;
+    for (std::size_t k = first; k < clusters.size(); ++k) {
+        Cluster& c = clusters[k];
+        if (c.g1 == c.g0) continue;
+        if (digit > c.adv && c.end - c.first == 1 && p[c.first] >= U'0' && p[c.first] <= U'9') {
+            const float more = digit - c.adv;
+            pool[c.g0].xOff += more * 0.5f;  // the digit stands in the middle of its cell
+            pool[c.g1 - 1].adv += more;
+            c.adv = digit;
+        }
+        if (spacing != 0.0f && c.adv > 0.0f) {
+            pool[c.g1 - 1].adv += spacing;
+            c.adv += spacing;
+        }
+    }
+}
+
 void shape_run(hb_buffer_t* buf, std::u32string_view p, std::size_t a, std::size_t b, FontFace* f, hb_script_t script,
-               bool rtl, int px, bool synth, float synthExtra, std::vector<Glyph>& pool,
+               bool rtl, float px, bool synth, float synthExtra, const ShapeExtras* extras, std::vector<Glyph>& pool,
                std::vector<Cluster>& clusters) {
     hb_buffer_clear_contents(buf);
     hb_buffer_add_utf32(buf, reinterpret_cast<const std::uint32_t*>(p.data()), int(p.size()), unsigned(a), int(b - a));
     hb_buffer_set_direction(buf, rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
     hb_buffer_set_script(buf, script);
-    hb_shape(f->hbFont, buf, nullptr, 0);
+    if (extras)
+        hb_shape(f->hbFont, buf, extras->features.data(), unsigned(extras->features.size()));
+    else
+        hb_shape(f->hbFont, buf, nullptr, 0);
     unsigned n = 0;
     const hb_glyph_info_t* info = hb_buffer_get_glyph_infos(buf, &n);
     const hb_glyph_position_t* pos = hb_buffer_get_glyph_positions(buf, &n);
-    const float scale = float(px) / float(f->unitsPerEm);
+    const float scale = px / float(f->unitsPerEm);
     const std::size_t first = clusters.size();
     for (unsigned i = 0; i < n; ++i) {
         if (i == 0 || info[i].cluster != info[i - 1].cluster) {
@@ -192,13 +223,18 @@ void shape_run(hb_buffer_t* buf, std::u32string_view p, std::size_t a, std::size
     clusters[first].first = std::uint32_t(a);  // the run's clusters cover [a, b) without gaps
     for (std::size_t k = first; k < clusters.size(); ++k)
         clusters[k].end = k + 1 < clusters.size() ? clusters[k + 1].first : std::uint32_t(b);
+    if (extras) space_clusters(p, f, script, *extras, first, pool, clusters);
 }
 
-void shape_paragraph(std::u32string_view p, std::uint32_t base, int px, float maxW, WordBreak wordBreak,
-                     TextDirection direction, Chain& chain, HbBuffer& buf, const RichShaping* rich, ShapedText& out) {
+void shape_paragraph(std::u32string_view p, std::uint32_t base, float px, float maxW, WordBreak wordBreak,
+                     TextDirection direction, Chain& chain, HbBuffer& buf, const RichShaping* rich,
+                     const ShapeExtras* extras, ShapedText& out) {
     const std::size_t n = p.size();
     if (n == 0) {
-        out.lines.emplace_back();
+        ShapedLine empty;
+        empty.first = empty.end = base;
+        empty.rtl = direction == TextDirection::Rtl;
+        out.lines.push_back(std::move(empty));
         return;
     }
     FontFace* const primary = chain.at(0);
@@ -285,8 +321,7 @@ void shape_paragraph(std::u32string_view p, std::uint32_t base, int px, float ma
             c.end = std::uint32_t(i + 1);
             c.g0 = std::uint32_t(pool.size());
             const int icon = attr_of(i).icon;
-            const float adv =
-                std::size_t(icon) < rich->iconAdvance.size() ? rich->iconAdvance[std::size_t(icon)] : float(px);
+            const float adv = std::size_t(icon) < rich->iconAdvance.size() ? rich->iconAdvance[std::size_t(icon)] : px;
             pool.push_back({nullptr, 0, adv, 0, 0, icon, false});
             c.g1 = std::uint32_t(pool.size());
             c.adv = adv;
@@ -298,7 +333,7 @@ void shape_paragraph(std::u32string_view p, std::uint32_t base, int px, float ma
                level_of(j) == level_of(i))
             ++j;
         shape_run(buf.b, p, i, j, faceOf[i], script[i], (level_of(i) & 1) != 0, px, synth[i] != 0,
-                  rich ? rich->syntheticExtra : 0.0f, pool, clusters);
+                  rich ? rich->syntheticExtra : 0.0f, extras, pool, clusters);
         i = j;
     }
     std::vector<std::uint32_t> clusterOf(n + 1, 0);  // code point -> index of its cluster
@@ -309,13 +344,18 @@ void shape_paragraph(std::u32string_view p, std::uint32_t base, int px, float ma
     struct Span {
         std::size_t c0 = 0, c1 = 0;
         float width = 0;
+        std::size_t wrap = 0;  // past the spaces a wrap trimmed: clusters [c1, wrap) are on no line
     };
     std::vector<Span> spans;
     Span cur;
     bool curEmpty = true;
+    const bool keepIndent = extras && extras->keepIndent;
+    const bool breakWords = extras && extras->breakWords && maxW > 0;
     auto close_line = [&](bool trim) {
-        if (trim)
+        if (trim) {
+            cur.wrap = cur.c1;
             while (cur.c1 > cur.c0 && clusters[cur.c1 - 1].space) cur.width -= clusters[--cur.c1].adv;
+        }
         spans.push_back(cur);
         cur = Span{};
         curEmpty = true;
@@ -323,22 +363,43 @@ void shape_paragraph(std::u32string_view p, std::uint32_t base, int px, float ma
     auto can_break_before = [&](std::size_t k) {
         return can_break_between(p[clusters[k - 1].first], p[clusters[k].first], wordBreak);
     };
+    std::size_t indentEnd = 0;  // the line that holds nothing but the paragraph's indent ends before this cluster
     for (std::size_t k = 0; k < clusters.size();) {
         std::size_t j = k + 1;
         while (j < clusters.size() && !can_break_before(j)) ++j;
         float wordW = 0, trailW = 0;  // a unit is a word and the spaces after it
         for (std::size_t c = k; c < j; ++c) (clusters[c].space ? trailW : wordW) += clusters[c].adv;
-        if (maxW > 0 && curEmpty && wordW == 0) {
+        if (maxW > 0 && curEmpty && wordW == 0 && !(keepIndent && k == 0)) {
             k = j;
             continue;
         }  // no leading spaces on a wrapped line
-        if (maxW > 0 && !curEmpty && cur.width + wordW > maxW) close_line(true);
+        if (maxW > 0 && !curEmpty && cur.width + wordW > maxW) {
+            // A kept indent is never trimmed away: it has its own line, or a word no line can hold starts after it.
+            if (k != indentEnd)
+                close_line(true);
+            else if (!(breakWords && wordW > maxW))
+                close_line(false);
+        }
+        if (keepIndent && k == 0 && wordW == 0) indentEnd = j;
         if (curEmpty) {
             cur.c0 = k;
             curEmpty = false;
         }
-        cur.c1 = j;
-        cur.width += wordW + trailW;
+        if (breakWords && wordW > maxW) {  // a word no line can hold: between its clusters
+            for (std::size_t c = k; c < j; ++c) {
+                if (!clusters[c].space && c > cur.c0 && cur.width + clusters[c].adv > maxW) {
+                    cur.c1 = c;
+                    close_line(false);
+                    cur.c0 = c;
+                    curEmpty = false;
+                }
+                cur.width += clusters[c].adv;
+            }
+            cur.c1 = j;
+        } else {
+            cur.c1 = j;
+            cur.width += wordW + trailW;
+        }
         k = j;
     }
     if (!curEmpty || spans.empty()) close_line(false);
@@ -346,8 +407,11 @@ void shape_paragraph(std::u32string_view p, std::uint32_t base, int px, float ma
     // ---- one line at a time: visual order, then glyph positions ----
     for (const Span& s : spans) {
         ShapedLine line;
+        line.first = line.end = base + std::uint32_t(s.c0 < clusters.size() ? clusters[s.c0].first : n);
+        line.rtl = bidi ? (SBParagraphGetBaseLevel(bidi->para) & 1) != 0 : false;
         if (s.c1 > s.c0) {
             const std::size_t lo = clusters[s.c0].first, hi = clusters[s.c1 - 1].end;
+            line.end = base + std::uint32_t(hi);
             line.text = std::u32string(p.substr(lo, hi - lo));
             std::vector<std::size_t> order;  // cluster indices, left to right
             SBLineRef sbLine = bidi ? SBParagraphCreateLine(bidi->para, lo, hi - lo) : nullptr;
@@ -365,15 +429,25 @@ void shape_paragraph(std::u32string_view p, std::uint32_t base, int px, float ma
                 for (std::size_t c = s.c0; c < s.c1; ++c) order.push_back(c);
             }
             float pen = 0;
-            for (std::size_t c : order)
+            for (std::size_t c : order) {
+                const float x = pen;
+                const std::uint32_t from = std::uint32_t(line.glyphs.size());
                 for (std::uint32_t g = clusters[c].g0; g < clusters[c].g1; ++g) {
                     const Glyph& gl = pool[g];
                     line.glyphs.push_back(
                         {gl.face, gl.gid, base + clusters[c].first, pen + gl.xOff, gl.yOff, gl.adv, gl.icon, gl.synth});
                     pen += gl.adv;
                 }
+                if (extras && extras->clusters)
+                    line.clusters.push_back({base + clusters[c].first, base + clusters[c].end, from,
+                                             std::uint32_t(line.glyphs.size()) - from, x, pen - x,
+                                             std::uint8_t(level_of(clusters[c].first))});
+            }
             line.width = pen;
         }
+        if (extras && extras->clusters)
+            for (std::size_t c = s.c1; c < s.wrap; ++c)
+                line.swallowed.emplace_back(base + clusters[c].end, clusters[c].adv);
         out.lines.push_back(std::move(line));
     }
 }
@@ -400,15 +474,15 @@ std::vector<std::uint32_t> grapheme_index(std::u32string_view text) {
     return out;
 }
 
-ShapedText shape_text(std::string_view utf8, int px, float maxWidth, std::size_t chainSize,
+ShapedText shape_text(std::string_view utf8, float px, float maxWidth, std::size_t chainSize,
                       const std::function<FontFace*(std::size_t)>& chainFn, WordBreak wordBreak,
                       TextDirection direction) {
     return shape_text(decode_text(utf8), px, maxWidth, chainSize, chainFn, nullptr, wordBreak, direction);
 }
 
-ShapedText shape_text(std::u32string_view text, int px, float maxWidth, std::size_t chainSize,
+ShapedText shape_text(std::u32string_view text, float px, float maxWidth, std::size_t chainSize,
                       const std::function<FontFace*(std::size_t)>& chainFn, const RichShaping* rich,
-                      WordBreak wordBreak, TextDirection direction) {
+                      WordBreak wordBreak, TextDirection direction, const ShapeExtras* extras) {
     ShapedText out;
     Chain chain(std::max<std::size_t>(chainSize, 1), chainFn);
     if (!chain.at(0)) {
@@ -420,7 +494,7 @@ ShapedText shape_text(std::u32string_view text, int px, float maxWidth, std::siz
         const std::size_t nl = text.find(U'\n', start);
         const std::size_t end = nl == std::u32string::npos ? text.size() : nl;
         shape_paragraph(text.substr(start, end - start), std::uint32_t(start), px, maxWidth, wordBreak, direction,
-                        chain, buf, rich, out);
+                        chain, buf, rich, extras, out);
         if (nl == std::u32string::npos) break;
         start = nl + 1;
     }

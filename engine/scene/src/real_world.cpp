@@ -41,6 +41,7 @@ void register_real_world_components(TypeRegistry& r) {
             "plant, art, mesh; \"*\" is every label not named. A label with no prefab gets the engine's entity "
             "(colliders, occluders below). The prefab's root takes the piece's position and rotation; it can read the "
             "size in its RealPiece.")
+        .elements("string")
         .field("colliders", &RealRoom::colliders, "The engine's entities have a static Collider3D.")
         .field(
             "occluders", &RealRoom::occluders,
@@ -63,6 +64,7 @@ void register_real_world_components(TypeRegistry& r) {
         .read_only()
         .field("polygon", &RealPiece::polygon,
                "The outline of the surface, [[x, z], ...] in the entity's local space; empty for a scanned mesh.")
+        .elements("vec2")
         .read_only()
         .field("version", &RealPiece::version, "Grows each time the device changes the piece.")
         .read_only()

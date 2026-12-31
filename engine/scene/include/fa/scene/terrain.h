@@ -374,6 +374,8 @@ public:
     std::size_t size() const;
     // The entities that have an entry (loaded or not), sorted by entity.
     std::vector<Entity> entities() const;
+    // Some entry has samples, holes or weights not written yet. Asks the heap for nothing.
+    bool any_unsaved() const;
     // Makes `heights` the heights of `e` for Terrain.heightmap == `key`, so setting that field does not load the file (a
     // command that fills a terrain that had no heightmap and has not written the file yet).
     void adopt(Entity e, const std::string& key, std::shared_ptr<TerrainHeights> heights);

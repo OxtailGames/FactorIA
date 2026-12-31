@@ -14,6 +14,8 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
@@ -57,7 +59,7 @@ Result<void> check_editable(const LevelDoc& doc, std::size_t index) {
     const LevelBrush& b = doc.brushes[index];
     if (brush_locked(doc, b))
         return teach(brush_label(b) + " is locked",
-                     "Unlock it (the lock box of the brush or of its group in the Level panel), then edit it.");
+                     "Unlock it (the lock box of the brush or of its group in the Blockout panel), then edit it.");
     return {};
 }
 
@@ -154,59 +156,38 @@ bool level_command_edits_scene(const CommandInfo* info) {
 }
 
 // ------------------------------------------------------------------------------------------------------------ the tool --
-const char* level_tool_mode_name(LevelToolMode mode) {
+toolui::Text level_tool_mode_name(LevelToolMode mode) {
     switch (mode) {
-        case LevelToolMode::Off: return "Off";
-        case LevelToolMode::Select: return "Select";
-        case LevelToolMode::Box: return "Draw box";
-        case LevelToolMode::Polygon: return "Draw polygon";
-        case LevelToolMode::Face: return "Face";
-        case LevelToolMode::Edge: return "Edge";
-        case LevelToolMode::Vertex: return "Vertex";
-        case LevelToolMode::Move: return "Move";
-        case LevelToolMode::Rotate: return "Rotate";
-        case LevelToolMode::Clip: return "Clip";
-        case LevelToolMode::Hollow: return "Hollow";
+        case LevelToolMode::Off: return toolui::Text("editor.level_model.say.modeOff"_k);
+        case LevelToolMode::Select: return toolui::Text("editor.level_model.say.modeSelect"_k);
+        case LevelToolMode::Box: return toolui::Text("editor.level_model.say.modeBox"_k);
+        case LevelToolMode::Polygon: return toolui::Text("editor.level_model.say.modePolygon"_k);
+        case LevelToolMode::Face: return toolui::Text("editor.level_model.say.modeFace"_k);
+        case LevelToolMode::Edge: return toolui::Text("editor.level_model.say.modeEdge"_k);
+        case LevelToolMode::Vertex: return toolui::Text("editor.level_model.say.modeVertex"_k);
+        case LevelToolMode::Move: return toolui::Text("editor.level_model.say.modeMove"_k);
+        case LevelToolMode::Rotate: return toolui::Text("editor.level_model.say.modeRotate"_k);
+        case LevelToolMode::Clip: return toolui::Text("editor.level_model.say.modeClip"_k);
+        case LevelToolMode::Hollow: return toolui::Text("editor.level_model.say.modeHollow"_k);
     }
-    return "Off";
+    return toolui::Text("editor.level_model.say.modeOff"_k);
 }
 
-const char* level_tool_mode_hint(LevelToolMode mode) {
+toolui::Text level_tool_mode_hint(LevelToolMode mode) {
     switch (mode) {
-        case LevelToolMode::Off: return "The viewport selects entities. Pick a mode to work on the level's brushes.";
-        case LevelToolMode::Select:
-            return "Click a brush (its group comes with it); Shift adds it to the selection or, when it is all "
-                   "selected, takes it out; "
-                   "Alt picks one brush out of its group.";
-        case LevelToolMode::Box:
-            return "Drag a rectangle on the ground or on the face under the mouse, then move up or down and click for "
-                   "the "
-                   "height. Esc cancels.";
-        case LevelToolMode::Polygon:
-            return "Click the corners on the ground or on a floor, Enter closes the outline, move for the height and "
-                   "click. "
-                   "Backspace takes the last corner back, Esc cancels.";
-        case LevelToolMode::Face:
-            return "Drag a face of the selected brush along its normal (click a brush first to select it). Esc "
-                   "cancels.";
-        case LevelToolMode::Edge:
-            return "Drag an edge of the selected brush; X, Y or Z held keeps it on that axis. Esc cancels.";
-        case LevelToolMode::Vertex:
-            return "Drag a corner of the selected brush; X, Y or Z held keeps it on that axis. Esc cancels.";
-        case LevelToolMode::Move:
-            return "Drag the selected brushes on the horizontal plane; X, Y or Z held moves along that axis. Esc "
-                   "cancels.";
-        case LevelToolMode::Rotate:
-            return "Drag round the centre of the selected brushes to turn them about Y (hold X or Z for that axis), "
-                   "snapped to 15 degrees. Esc cancels.";
-        case LevelToolMode::Clip:
-            return "Click two points: the plane goes through them and along the view. Tab changes the side that stays, "
-                   "Enter "
-                   "cuts, Esc cancels.";
-        case LevelToolMode::Hollow:
-            return "Click a brush to select it, then Enter makes it a room with the wall thickness below.";
+        case LevelToolMode::Off: return toolui::Text("editor.level_model.say.hintOff"_k);
+        case LevelToolMode::Select: return toolui::Text("editor.level_model.say.hintSelect"_k);
+        case LevelToolMode::Box: return toolui::Text("editor.level_model.say.hintBox"_k);
+        case LevelToolMode::Polygon: return toolui::Text("editor.level_model.say.hintPolygon"_k);
+        case LevelToolMode::Face: return toolui::Text("editor.level_model.say.hintFace"_k);
+        case LevelToolMode::Edge: return toolui::Text("editor.level_model.say.hintEdge"_k);
+        case LevelToolMode::Vertex: return toolui::Text("editor.level_model.say.hintVertex"_k);
+        case LevelToolMode::Move: return toolui::Text("editor.level_model.say.hintMove"_k);
+        case LevelToolMode::Rotate: return toolui::Text("editor.level_model.say.hintRotate"_k);
+        case LevelToolMode::Clip: return toolui::Text("editor.level_model.say.hintClip"_k);
+        case LevelToolMode::Hollow: return toolui::Text("editor.level_model.say.hintHollow"_k);
     }
-    return "";
+    return {};
 }
 
 LevelToolMode level_tool_mode_for_key(int number) {
@@ -825,7 +806,7 @@ namespace {
 
 Result<void> check_selection(const LevelDoc& doc, std::span<const std::size_t> indices) {
     if (indices.empty())
-        return teach("no brush is selected", "Click a brush in the view or in the Level panel's list first.");
+        return teach("no brush is selected", "Click a brush in the view or in the Blockout panel's list first.");
     for (std::size_t i : indices)
         if (auto ok = check_editable(doc, i); !ok.ok()) return ok;
     return {};
@@ -1076,10 +1057,11 @@ std::string level_undo_command(const Json& entry) {
     return entry["$level"]["command"].get<std::string>();
 }
 
-std::string level_no_undo_note(const Json& commandResult) {
-    if (!commandResult.is_object() || !commandResult.contains("restoreSkipped")) return std::string();
+toolui::Text level_no_undo_note(const Json& commandResult) {
+    if (!commandResult.is_object() || !commandResult.contains("restoreSkipped")) return {};
     const Json& s = commandResult["restoreSkipped"];
-    return "This edit cannot be undone" + (s.is_string() ? ": " + s.get<std::string>() : std::string("."));
+    if (!s.is_string()) return toolui::Text("editor.common.cannotUndo"_k);
+    return toolui::Text("editor.common.cannotUndoWhy"_k, Json{{"why", s.get<std::string>()}});
 }
 
 }  // namespace fa::editor

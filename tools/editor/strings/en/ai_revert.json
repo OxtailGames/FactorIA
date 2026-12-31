@@ -1,0 +1,12 @@
+{
+  "editor": {
+    "ai_revert": {
+      "say": {
+        "anUndoIsStillBeing": "An undo is still being prepared: try again in a moment.",
+        "cannotRevertTheEditorKeeps": "Cannot revert: {error} The editor keeps the newest {kCheckpointLimit} checkpoints (Help > Docs: Editor, \"Revert an AI run\").",
+        "revertFailed": "Revert failed: {error}",
+        "theAiRunStartsWithout": "The AI run starts without a checkpoint, so it cannot be reverted: {error}"
+      }
+    }
+  }
+}

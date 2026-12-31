@@ -1,7 +1,7 @@
 // The macOS system menu bar (NSMenu / NSApp.mainMenu) showing the editor's menu tree (menu_model.h).
 //
-// On every other platform make_native_menu() returns null and the editor draws the tree in its window with ImGui
-// (menu_imgui.cpp). The native menu lives in native_menu_apple.mm.
+// On every other platform make_native_menu() returns null and the editor draws the tree in its window
+// (menu_bar.cpp). The native menu lives in native_menu_apple.mm.
 #pragma once
 
 #include <cstdint>
@@ -14,8 +14,24 @@
 
 namespace fa::editor {
 
+// The words of the items the system menu bar has of its own, in the language in use. The defaults are the English ones.
+struct NativeAppWords {
+    std::string about = "About FactorIA";
+    std::string settings = "Settings...";
+    std::string services = "Services";
+    std::string hide = "Hide FactorIA";
+    std::string hideOthers = "Hide Others";
+    std::string showAll = "Show All";
+    std::string quit = "Quit FactorIA";
+    std::string window = "Window";
+    std::string minimize = "Minimize";
+    std::string zoom = "Zoom";
+    std::string bringAllToFront = "Bring All to Front";
+};
+
 // What the app menu ("FactorIA": About, Settings..., Services, Hide..., Quit) needs from the editor.
 struct NativeAppMenuSpec {
+    NativeAppWords words;
     std::string appName = "FactorIA";
     std::string version;                 // About: FA_ENGINE_VERSION
     std::string build;                   // About: the build fingerprint
@@ -43,7 +59,7 @@ public:
     // `textInputActive`: a text box has the keyboard, so the items marked yieldsToText are disabled and their keys reach it.
     virtual void update(const menu::MainMenu& menu, bool textInputActive) = 0;
     // Runs the actions of the items the user picked since the last call (menu actions arrive from the Cocoa event loop,
-    // outside the ImGui frame, so they wait here until the frame starts). An item that is no longer enabled is dropped.
+    // outside the editor's frame, so they wait here until the frame starts). An item that is no longer enabled is dropped.
     // Returns how many ran. Main thread.
     virtual int drain() = 0;
     virtual int pending() const = 0;
@@ -60,7 +76,7 @@ public:
 // The native menu bar, or null when this platform has none. Installs it as the application's main menu unless spec.install is false.
 std::unique_ptr<NativeMenu> make_native_menu(const NativeAppMenuSpec& spec);
 
-// Whether the editor should use the native menu: macOS, and FA_EDITOR_NATIVE_MENU is not "0". (The autotest draws the ImGui
+// Whether the editor should use the native menu: macOS, and FA_EDITOR_NATIVE_MENU is not "0". (The autotest draws the in-window
 // bar regardless: it clicks it.)
 bool native_menu_wanted();
 

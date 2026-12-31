@@ -2122,6 +2122,36 @@ TEST_CASE("rt pathtrace: maxSamples holds the image, and a camera move, a moved 
     CHECK(r.renderer.path_tracer_status().samples == 1);
 }
 
+TEST_CASE("still work: the path tracer asks for the samples it lacks, and a ray traced shadow for its history") {
+    Rig r;
+    path_rays(r, true, 4, 2, 8);
+    World w;
+    make_scene(w);
+    r.frame(w);
+    CHECK(r.renderer.still_work().pathTracer == 3);  // 6 samples to go, 2 a frame
+    for (int i = 0; i < 3; ++i) r.frame(w);
+    CHECK(r.renderer.still_work().pathTracer == 0);
+    CHECK(r.renderer.still_work().frames() == 0);
+    // No end set: the picture is asked for up to kStillPathSamples.
+    path_rays(r, true, 4, 2, 0);
+    r.frame(w);
+    const int samples = int(r.renderer.path_tracer_status().samples);
+    CHECK(r.renderer.still_work().pathTracer == (render::kStillPathSamples - samples + 1) / 2);
+    // An end the project set is reached, however far.
+    path_rays(r, true, 4, 2, 100000);
+    r.frame(w);
+    CHECK(r.renderer.still_work().pathTracer == (100000 - int(r.renderer.path_tracer_status().samples) + 1) / 2);
+
+    Rig traced;
+    traced.rays(render::RtShadows::Soft);
+    World shadowed;
+    make_scene(shadowed);
+    traced.frame(shadowed);
+    traced.frame(shadowed);
+    CHECK(traced.renderer.still_work().rayTracing == render::still_frames(31.0 / 32.0));
+    CHECK(traced.renderer.still_work().rayTracing == 153);
+}
+
 TEST_CASE("rt pathtrace: path_trace_step starts, holds and resets for the reason that changed, in this order") {
     using fa::render::path_trace_step;
     using fa::render::PathTraceJobState;

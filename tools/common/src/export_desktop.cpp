@@ -40,8 +40,8 @@ Result<stdfs::path> find_player(const ExportOptions& o, const std::string& platf
         if (const std::string installed = installed_player(platform); !installed.empty()) return stdfs::path(installed);
         return err("export: cannot export for " + platform + " from a " + host_platform() +
                        " machine without a player binary built for " + platform,
-                   "run `factoria setup players` (the editor: Set up in the Export window) to download the " +
-                       platform + " player of this FactorIA version, or build factoria_player on " + platform +
+                   "run `factoria setup players` (the editor: Set up in the Export panel) to download the " + platform +
+                       " player of this FactorIA version, or build factoria_player on " + platform +
                        " (see docs/design/BUILDING.md) and pass it with --player <path>");
     }
     stdfs::path dir = executable_dir();

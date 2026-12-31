@@ -4897,6 +4897,11 @@ declare module "factoria" {
      */
     call(name: string, args?: Json): any;
     commands(): CommandInfoJS[];
+    /**
+     * Says how far a long tool is, in a short sentence ("120 of 400 scenes"). `factoria call` prints it to stderr, MCP sends it to a client that asked for progress, and the editor lists the last ones with the tool's result. With nobody listening it does nothing.
+     * @since 0.84.0
+     */
+    progress(message: string): void;
   }
 
   /**
@@ -16511,13 +16516,13 @@ declare module "factoria" {
     get colorGradingLift(): Color;
     set colorGradingLift(value: ColorLike);
     /**
-     * Only used when colorGradingEnabled. Midtones per channel (rgb, 0.1..10; alpha ignored). [1, 1, 1] = unchanged; above 1 lightens that channel's midtones (black and white stay).
+     * Only used when colorGradingEnabled. Midtones per channel (rgb, 0.1..10; alpha ignored). [1, 1, 1] = unchanged; above 1 lightens that channel's midtones (black and white stay). Read as written, never as 0..255.
      * @since 0.31.0
      */
     get colorGradingGamma(): Color;
     set colorGradingGamma(value: ColorLike);
     /**
-     * Only used when colorGradingEnabled. Multiplies the highlights per channel (rgb, 0..8; alpha ignored). [1, 1, 1] = unchanged.
+     * Only used when colorGradingEnabled. Multiplies the highlights per channel (rgb, 0..8; alpha ignored). [1, 1, 1] = unchanged. Read as written, never as 0..255: [1.05, 1, 0.94] warms the light parts.
      * @since 0.31.0
      */
     get colorGradingGain(): Color;
@@ -17030,7 +17035,7 @@ declare module "factoria" {
      */
     radialBlurSamples: number;
     /**
-     * Your own full-screen passes, drawn by kind "post" materials (docs/shaders/SHADERS_POST.md). An array (at most 8) of {material, materialParams, enabled, position, name}: `material` is the project path of a post *.material.json; `materialParams` overrides its params by name (`material.info` lists them); `enabled` (default true) false keeps the entry in the list but draws nothing; `position` (default "before:tonemap") puts the pass before or after a built-in effect. Scene-linear colour, before the tonemap: "after:ssao", "after:fog", "before:ssr", "after:ssr", "before:sunShafts", "after:sunShafts", "before:depthOfField", "after:motionBlur", "before:bloom", "after:bloom" or "before:" exposure, radialBlur, lensDistortion, chromaticAberration, tonemap (the last ones are the same place). Display-referred (the picture the tonemap made, sRGB-encoded, 0..1; HDR output above 1): "after:tonemap", "before:colorGrading", "after:colorGrading", "before:vignette", "after:vignette", "before:sharpen", "after:sharpen", "before:outline", "after:outline", "before:posterize", "after:posterize", "before:filmGrain", "after:filmGrain" or "before:colorFilter". Entries at the same position run in array order, and each reads the picture the one before wrote. A pass whose material is missing, broken or not a post material is skipped (the log says why once, and `render.stats.materialFallbacks` counts it). A volume adds its entries to the camera's when its weight times its influence is at least 0.5 (at most 32 entries together; the rest are dropped and the log says so once). Edit it with postprocess.set (the whole array) or the editor's Post-processing panel. Returns a plain-object COPY; assign a new value to write.
+     * Your own full-screen passes, drawn by kind "post" materials (docs/shaders/SHADERS_POST.md). An array (at most 8) of {material, materialParams, enabled, position, name}: `material` is the project path of a post *.material.json; `materialParams` overrides its params by name (`material.info` lists them); `enabled` (default true) false keeps the entry in the list but draws nothing; `position` (default "before:tonemap") puts the pass before or after a built-in effect. Scene-linear colour, before the tonemap: "after:ssao", "after:fog", "before:ssr", "after:ssr", "before:sunShafts", "after:sunShafts", "before:depthOfField", "after:motionBlur", "before:bloom", "after:bloom" or "before:" exposure, radialBlur, lensDistortion, chromaticAberration, tonemap (the last ones are the same place). Display-referred (the picture the tonemap made, sRGB-encoded, 0..1; HDR output above 1): "after:tonemap", "before:colorGrading", "after:colorGrading", "before:vignette", "after:vignette", "before:sharpen", "after:sharpen", "before:outline", "after:outline", "before:posterize", "after:posterize", "before:filmGrain", "after:filmGrain" or "before:colorFilter". Entries at the same position run in array order, and each reads the picture the one before wrote. A pass whose material is missing, broken or not a post material is skipped (the log says why once, and `render.stats.materialFallbacks` counts it). A volume adds its entries to the camera's when its weight times its influence is at least 0.5 (at most 32 entries together; the rest are dropped and the log says so once). Edit it with postprocess.set (the whole array) or the editor's Post-processing section. Returns a plain-object COPY; assign a new value to write.
      * @since 0.32.0
      */
     customPasses: any;
@@ -21120,7 +21125,7 @@ declare module "factoria" {
      */
     skyMaterial: string;
     /**
-     * Values for the params and textures of skyMaterial, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"horizonGlow": [1, 0.4, 0.1, 1], "stars": "textures/stars.png"}. Unnamed params keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings panel shows one control per param of the material. Returns a plain-object COPY; assign a new value to write.
+     * Values for the params and textures of skyMaterial, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"horizonGlow": [1, 0.4, 0.1, 1], "stars": "textures/stars.png"}. Unnamed params keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings show one control per param of the material. Returns a plain-object COPY; assign a new value to write.
      * @since 0.32.0
      */
     skyMaterialParams: any;
@@ -22534,4 +22539,1060 @@ declare module "factoria:test" {
 declare module "*.json" {
   const data: any;
   export default data;
+}
+
+// --- Windows of the project: tools/windows/<id>.js (factoria docs project-windows) ---
+// Written from the toolkit's own table of kinds and properties. Use it in a window's file with
+//   /** @type {import("factoria:window").Window} */
+//   const panel = { view: (ctx) => ({ kind: "column", id: "root", children: [] }) };
+//   export default panel;
+declare module "factoria:window" {
+  /** A text: one for everybody, or one by language ("en" is needed). */
+  export type Text = string | { en: string; es?: string; [language: string]: string | undefined };
+  /** A step of the spacing, in points. */
+  export type Space = 0 | 2 | 4 | 6 | 8 | 12 | 16 | 24;
+  /** A colour: "#RGB", "#RGBA", "#RRGGBB", "#RRGGBBAA", or what an event of a colour field gave. */
+  export type Color = string | number[] | { [key: string]: any };
+  export interface Choice { id: string; name?: Text; icon?: IconName; tooltip?: Text; enabled?: boolean; reason?: Text }
+  export interface Option extends Choice { group?: Text }
+  export interface ListRow { id: string; name?: Text; icon?: IconName }
+  export interface Tab { id: string; name?: Text; icon?: IconName; tooltip?: Text; closable?: boolean; unsaved?: boolean }
+  export type MenuItem =
+    | "-"
+    | { id: string; label: Text; shortcut?: string; icon?: IconName; enabled?: boolean; reason?: Text; checked?: boolean; tooltip?: Text; items?: MenuItem[] };
+  export interface Series { name?: Text; values: number[] }
+  /** What happened to a node. */
+  export interface Event {
+    /** The id of the node. */
+    id: string;
+    /** The ids from the root: "root/form/apply". */
+    path: string;
+    event: "press" | "doubleClick" | "middle" | "context" | "dismiss" | "set" | "submit" | "choose" | "begin" | "change" | "commit" | "cancel" | "post";
+    /** What was typed or chosen; of a list given its "count", the row's number. */
+    value: any;
+  }
+  export interface Ctx<S = any> {
+    /** What the window keeps while it is open: a copy of `state`. */
+    state: S;
+    /** What the person typed or chose, by the widget's path and by its id. */
+    values: { [widget: string]: any };
+    /** Runs a command and returns its result; a refusal throws an Error with a `hint`. */
+    call(command: string, args?: { [key: string]: any }): any;
+    /**
+     * Sends the window an event once the tree of this one is shown: `on[id]` runs with `event.value`. For a job done in
+     * parts that shows how far it got. For open(ctx) and handlers; view(ctx) and rows may not.
+     */
+    post(id: string, value?: any): void;
+  }
+  export type Handler<S = any> = (event: Event, ctx: Ctx<S>) => void | Promise<void>;
+  /** A row of a list given its "count". */
+  export type Row = Text | number | { name?: Text; id?: string | number; icon?: IconName };
+  export type Capability = "read" | "state" | "writeProject" | "writeAnywhere" | "network" | "process" | "spend" | "publish";
+  export type IconName = "play" | "pause" | "stop" | "step" | "save" | "folder" | "folder-open" | "file" | "file-new" | "undo" | "redo" | "search" | "add" | "remove" | "close" | "delete" | "copy" | "duplicate" | "paste" | "cut" | "settings" | "refresh" | "check" | "warning" | "error" | "info" | "help" | "eye" | "eye-off" | "lock" | "unlock" | "chevron-right" | "chevron-down" | "chevron-up" | "chevron-left" | "image" | "sound" | "model" | "script" | "scene" | "camera" | "light" | "entity" | "move" | "rotate" | "scale" | "select" | "grid" | "screenshot" | "export" | "import" | "link" | "pin" | "more" | "menu" | "filter" | "console" | "assistant";
+  export interface CommonProps {
+    /** Width in logical units; the content's when not given. */
+    width?: number;
+    /** Height in logical units; the content's when not given. */
+    height?: number;
+    /** The smallest width; as small as the content allows. */
+    minWidth?: number;
+    /** The smallest height; as small as the content allows. */
+    minHeight?: number;
+    /** The largest width. */
+    maxWidth?: number;
+    /** The largest height. */
+    maxHeight?: number;
+    /** Its share of the free space along the row or column. Default 0. */
+    grow?: number;
+    /** Its share of the missing space, weighted by its size. Default 1. */
+    shrink?: number;
+    /** Where it stands across the row or column; auto is the parent's align. Default "auto". */
+    alignSelf?: "auto" | "start" | "center" | "end" | "stretch";
+    /** false shows it off and what is inside it. Default true. */
+    enabled?: boolean;
+    /** Why it is off: what its tooltip says. */
+    reason?: Text;
+    /** What its tooltip says. */
+    tooltip?: Text;
+    /** false leaves it out of the layout. Default true. */
+    shown?: boolean;
+    /** Marked as the chosen one. Default false. */
+    selected?: boolean;
+    /** What it and its children edit (an entity, a file): another one cancels what was being done. */
+    target?: string;
+  }
+  export interface RowProps extends CommonProps {
+    /** Space between the children. Default 0. */
+    gap?: Space;
+    /** Space inside the edges. Default 0. */
+    padding?: Space;
+    /** Space inside the left and right edges. Default 0. */
+    paddingX?: Space;
+    /** Space inside the top and bottom edges. Default 0. */
+    paddingY?: Space;
+    /** Where the children stand across. Default "stretch". */
+    align?: "start" | "center" | "end" | "stretch";
+    /** Where the children stand along, when none grows. Default "start". */
+    justify?: "start" | "center" | "end" | "spaceBetween";
+    /** Children that do not fit go to another line. Default false. */
+    wrap?: boolean;
+  }
+  /** Children side by side. */
+  export interface RowNode {
+    kind: "row";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: RowProps;
+    children?: Node[];
+  }
+  export interface ColumnProps extends CommonProps {
+    /** Space between the children. Default 0. */
+    gap?: Space;
+    /** Space inside the edges. Default 0. */
+    padding?: Space;
+    /** Space inside the left and right edges. Default 0. */
+    paddingX?: Space;
+    /** Space inside the top and bottom edges. Default 0. */
+    paddingY?: Space;
+    /** Where the children stand across. Default "stretch". */
+    align?: "start" | "center" | "end" | "stretch";
+    /** Where the children stand along, when none grows. Default "start". */
+    justify?: "start" | "center" | "end" | "spaceBetween";
+    /** Children that do not fit go to another line. Default false. */
+    wrap?: boolean;
+  }
+  /** Children one under the other. */
+  export interface ColumnNode {
+    kind: "column";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ColumnProps;
+    children?: Node[];
+  }
+  export interface ScrollProps extends CommonProps {
+    /** Space between the children. Default 0. */
+    gap?: Space;
+    /** Space inside the edges. Default 0. */
+    padding?: Space;
+    /** Space inside the left and right edges. Default 0. */
+    paddingX?: Space;
+    /** Space inside the top and bottom edges. Default 0. */
+    paddingY?: Space;
+    /** Where the children stand across. Default "stretch". */
+    align?: "start" | "center" | "end" | "stretch";
+    /** Where the children stand along, when none grows. Default "start". */
+    justify?: "start" | "center" | "end" | "spaceBetween";
+    /** Children that do not fit go to another line. Default false. */
+    wrap?: boolean;
+    /** The direction the content may be longer than the area. Default "y". */
+    axis?: "y" | "x" | "both";
+    /** How the children follow one another. Default "column". */
+    direction?: "column" | "row";
+  }
+  /** A column (or row) that scrolls when its content is longer than itself. */
+  export interface ScrollNode {
+    kind: "scroll";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ScrollProps;
+    children?: Node[];
+  }
+  export interface OverlayProps extends CommonProps {
+    /** Space between the children. Default 0. */
+    gap?: Space;
+    /** Space inside the edges. Default 0. */
+    padding?: Space;
+    /** Space inside the left and right edges. Default 0. */
+    paddingX?: Space;
+    /** Space inside the top and bottom edges. Default 0. */
+    paddingY?: Space;
+    /** Where the children stand across. Default "stretch". */
+    align?: "start" | "center" | "end" | "stretch";
+    /** Where the children stand along, when none grows. Default "start". */
+    justify?: "start" | "center" | "end" | "spaceBetween";
+    /** Children that do not fit go to another line. Default false. */
+    wrap?: boolean;
+    /** How the children follow one another. Default "column". */
+    direction?: "column" | "row";
+    /** The id of the node it stands next to, with or without the window's name; the parent when not given. */
+    anchor?: string;
+    /** Where it stands; it flips to the other side when there is more room there. Default "below". */
+    side?: "below" | "above" | "right" | "left" | "center";
+    /** Where it stands along that side. Default "start". */
+    anchorAlign?: "start" | "center" | "end";
+    /** The distance to the anchor. Default 0. */
+    offset?: Space;
+    /** At least as wide as the anchor. Default false. */
+    matchWidth?: boolean;
+  }
+  /** Drawn above everything, next to a node; it flips and slides to stay in the window. */
+  export interface OverlayNode {
+    kind: "overlay";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: OverlayProps;
+    children?: Node[];
+  }
+  export interface TextProps extends CommonProps {
+    /** What it says. */
+    text?: Text;
+    /** A step of the theme's font sizes. Default "body". */
+    font?: "small" | "body" | "strong" | "title" | "display";
+    /** Bold. Default false. */
+    bold?: boolean;
+    /** Figures of equal width. Default false. */
+    tabular?: boolean;
+    /** Several lines; else one line, cut with an ellipsis. Default false. */
+    wrap?: boolean;
+    /** What the ellipsis replaces when it does not fit. Default "end". */
+    elide?: "none" | "end" | "middle";
+    /** With wrap, the most lines; 0 is every line. Default 0. */
+    maxLines?: number;
+    /** Where the lines stand. Default "start". */
+    textAlign?: "start" | "center" | "end";
+  }
+  /** A text. */
+  export interface TextNode {
+    kind: "text";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: TextProps;
+  }
+  export interface SpacerProps extends Omit<CommonProps, "grow"> {
+    /** Its share of the free space. Default 1. */
+    grow?: number;
+  }
+  /** Takes free space. */
+  export interface SpacerNode {
+    kind: "spacer";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: SpacerProps;
+  }
+  export interface LabelProps extends CommonProps {
+    /** What it says. */
+    text?: Text;
+    /** A part of it can be selected and copied. Default false. */
+    selectable?: boolean;
+    /** Underlined, and it can be pressed. Default false. */
+    link?: boolean;
+    /** Several lines; else one, cut with an ellipsis. Default false. */
+    wrap?: boolean;
+    /** Secondary text. Default false. */
+    dim?: boolean;
+    /** A step of the theme's font sizes. Default "body". */
+    font?: "small" | "body" | "strong" | "title" | "display";
+    /** Bold. Default false. */
+    bold?: boolean;
+  }
+  /** A text; a long one is whole in its tooltip. */
+  export interface LabelNode {
+    kind: "label";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: LabelProps;
+  }
+  export interface HeadingProps extends CommonProps {
+    /** What it says. */
+    text?: Text;
+  }
+  /** The title of a part. */
+  export interface HeadingNode {
+    kind: "heading";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: HeadingProps;
+  }
+  export interface SeparatorProps extends CommonProps {
+    /** Between the items of a row. Default false. */
+    vertical?: boolean;
+  }
+  /** A thin line. */
+  export interface SeparatorNode {
+    kind: "separator";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: SeparatorProps;
+  }
+  export interface ButtonProps extends CommonProps {
+    /** The name of an icon before its name. */
+    icon?: IconName;
+    /** primary is for Play alone; toggle stays on; danger destroys something. Default "plain". */
+    style?: "plain" | "primary" | "toggle" | "danger";
+    /** Of a toggle. Default false. */
+    on?: boolean;
+    /** Only its icon when the user hides the names of buttons. Default false. */
+    compactable?: boolean;
+    /** Keys that press it, such as Mod+S. */
+    shortcut?: string;
+  }
+  /** A button, called by its "name". */
+  export interface ButtonNode {
+    kind: "button";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ButtonProps;
+  }
+  export interface CheckboxProps extends CommonProps {
+    /** mixed: some of what it stands for are on. Default "off". */
+    value?: "off" | "on" | "mixed";
+    /** Its name is not drawn. Default false. */
+    hideName?: boolean;
+  }
+  /** A box that is on or off, called by its "name". */
+  export interface CheckboxNode {
+    kind: "checkbox";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: CheckboxProps;
+  }
+  export interface SwitchProps extends CommonProps {
+    /** On. Default false. */
+    value?: boolean;
+    /** Its name is not drawn. Default false. */
+    hideName?: boolean;
+  }
+  /** A switch, called by its "name". */
+  export interface SwitchNode {
+    kind: "switch";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: SwitchProps;
+  }
+  export interface RadioGroupProps extends CommonProps {
+    /** The options: an id each, or {"id", "name", "icon", "tooltip", "enabled", "reason"}. */
+    choices?: Array<string | Choice>;
+    /** The id of the chosen option. */
+    value?: string;
+  }
+  /** One of several, one under the other. */
+  export interface RadioGroupNode {
+    kind: "radioGroup";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: RadioGroupProps;
+  }
+  export interface SegmentedProps extends CommonProps {
+    /** The options: an id each, or {"id", "name", "icon", "tooltip", "enabled", "reason"}. */
+    choices?: Array<string | Choice>;
+    /** The id of the chosen option. */
+    value?: string;
+  }
+  /** One of several, side by side. */
+  export interface SegmentedNode {
+    kind: "segmented";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: SegmentedProps;
+  }
+  export interface TextFieldProps extends CommonProps {
+    /** What it holds. */
+    value?: string;
+    /** Shown while it is empty. */
+    placeholder?: Text;
+    /** Why the value is refused: shown under the field. */
+    error?: Text;
+    /** A magnifier and a button that clears it. Default false. */
+    search?: boolean;
+    /** Dots; neither copied nor listed or written out. Default false. */
+    password?: boolean;
+    /** The most characters; 0 is 4096. Default 0. */
+    maxLength?: number;
+  }
+  /** A field of one line, called by its "name". */
+  export interface TextFieldNode {
+    kind: "textField";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: TextFieldProps;
+  }
+  export interface NumberFieldProps extends CommonProps {
+    /** What it holds. Default 0. */
+    value?: number;
+    /** A dash: the selected objects differ. Default false. */
+    mixed?: boolean;
+    /** The least it takes. */
+    min?: number;
+    /** The most it takes. */
+    max?: number;
+    /** The grid of a drag and what an arrow moves by. Default 0. */
+    step?: number;
+    /** Digits after the point; -1: 3, or more for a finer step or range. Default -1. */
+    decimals?: number;
+    /** Written after the number: "px", "s". */
+    unit?: string;
+  }
+  /** A number that is dragged or typed, called by its "name". */
+  export interface NumberFieldNode {
+    kind: "numberField";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: NumberFieldProps;
+  }
+  export interface SliderProps extends CommonProps {
+    /** What it holds; the least when not given. */
+    value?: number;
+    /** A dash: the selected objects differ. Default false. */
+    mixed?: boolean;
+    /** The left end of the track. Default 0. */
+    min?: number;
+    /** The right end of the track. Default 1. */
+    max?: number;
+    /** The grid of a drag and what an arrow moves by. Default 0. */
+    step?: number;
+    /** Digits after the point; -1: 3, or more for a finer step or range. Default -1. */
+    decimals?: number;
+    /** Written after the number: "px", "s". */
+    unit?: string;
+    /** What a double click on the track brings back. */
+    reset?: number;
+  }
+  /** A number between two ends, on a track with the number beside it. */
+  export interface SliderNode {
+    kind: "slider";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: SliderProps;
+  }
+  export interface VectorFieldProps extends CommonProps {
+    /** Two to four numbers; null is a mixed one. Default [0,0,0]. */
+    value?: Array<number | null>;
+    /** The least it takes. */
+    min?: number;
+    /** The most it takes. */
+    max?: number;
+    /** The grid of a drag and what an arrow moves by. Default 0. */
+    step?: number;
+    /** Digits after the point; -1: 3, or more for a finer step or range. Default -1. */
+    decimals?: number;
+    /** Written after the number: "px", "s". */
+    unit?: string;
+    /** A button that keeps the proportion between them. Default false. */
+    linkable?: boolean;
+    /** That button is on. Default false. */
+    linked?: boolean;
+  }
+  /** Two to four numbers in a row. */
+  export interface VectorFieldNode {
+    kind: "vectorField";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: VectorFieldProps;
+  }
+  export interface FormRowProps extends CommonProps {
+    /** The value is not the one it had: a mark. Default false. */
+    changed?: boolean;
+    /** It has a value to go back to: a Reset button. Default false. */
+    resettable?: boolean;
+  }
+  /** The "name" of a form row and its control (the children). */
+  export interface FormRowNode {
+    kind: "formRow";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: FormRowProps;
+    children?: Node[];
+  }
+  export interface SectionProps extends CommonProps {
+    /** Open until the user closes it. Default true. */
+    open?: boolean;
+  }
+  /** A part that folds under its "name". */
+  export interface SectionNode {
+    kind: "section";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: SectionProps;
+    children?: Node[];
+  }
+  export interface ScrollAreaProps extends CommonProps {
+    /** The keyboard can be on it and scroll it. Default false. */
+    focusable?: boolean;
+    /** The direction the content may be longer in. Default "y". */
+    axis?: "y" | "x" | "both";
+  }
+  /** Content that may be longer than its room. */
+  export interface ScrollAreaNode {
+    kind: "scrollArea";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ScrollAreaProps;
+    children?: Node[];
+  }
+  export interface SplitterProps extends CommonProps {
+    /** row: the two panes side by side. Default "row". */
+    direction?: "row" | "column";
+    /** Of the first pane, until the user drags. Default 240. */
+    size?: number;
+    /** The smallest first pane. Default 80. */
+    min?: number;
+    /** The smallest second pane. Default 80. */
+    minOther?: number;
+    /** The largest first pane. */
+    max?: number;
+  }
+  /** Two panes (the first child, the others) with a handle that resizes them. */
+  export interface SplitterNode {
+    kind: "splitter";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: SplitterProps;
+    children?: Node[];
+  }
+  export interface ListProps extends CommonProps {
+    /** The rows, 5,000 at most: ids, or {"id", "name", "icon"}. */
+    items?: Array<string | ListRow>;
+    /** The id of the selected row. */
+    value?: string;
+    /** How many rows there are when "items" holds only some: a row's id is then its number, from 0, and the event "range" asks for the rows that are needed. */
+    count?: number;
+    /** With "count": the number of the first row of items. Default 0. */
+    first?: number;
+    /** Shift and Cmd/Ctrl select more than one. Default false. */
+    multiple?: boolean;
+    /** Shown while there are no rows. */
+    placeholder?: Text;
+  }
+  /** A list of rows of text, called by its "name". */
+  export interface ListNode {
+    kind: "list";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ListProps;
+  }
+  export interface MenuButtonProps extends CommonProps {
+    /** What the menu holds: items with an id and a label, "-" for a line, "items" for a submenu. */
+    items?: MenuItem[];
+    /** An icon before the name. */
+    icon?: IconName;
+  }
+  /** A button that opens a menu; choosing tells "choose" with the ids from the top one, "file/export". */
+  export interface MenuButtonNode {
+    kind: "menuButton";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: MenuButtonProps;
+  }
+  export interface DropDownProps extends CommonProps {
+    /** The options, 5,000 at most: an id, or an id with a name, a group, an icon, a tooltip or a reason it is off. */
+    choices?: Array<string | Option>;
+    /** The id of the chosen one. Default "". */
+    value?: string;
+    /** The things edited have different values. Default false. */
+    mixed?: boolean;
+    /** "None" is one of the choices. Default false. */
+    allowNone?: boolean;
+  }
+  /** A box with the chosen option that opens the list of them; from 10 options on the list is searched in. */
+  export interface DropDownNode {
+    kind: "dropDown";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: DropDownProps;
+  }
+  export interface TabsProps extends CommonProps {
+    /** The tabs: an id each, or {"id", "name", "icon", "tooltip", "closable", "unsaved"}. */
+    tabs?: Array<string | Tab>;
+    /** The id of the chosen one; the first when not given. */
+    value?: string;
+    /** A drag or Shift and the arrows move them. Default false. */
+    reorderable?: boolean;
+    /** A tab dragged out of the row is told with "dragOut". Default false. */
+    detachable?: boolean;
+    /** A right click, Shift+F10 or the menu key on a tab is told with "menu". Default false. */
+    menu?: boolean;
+  }
+  /** A row of tabs; choosing tells "choose" with the id, closing with {"close": id}, moving with {"move": id, "to": index}, a double press with {"doubleClick": id}, a menu or a drag out with {"menu" or "dragOut": id, "source": the tab's node}. */
+  export interface TabsNode {
+    kind: "tabs";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: TabsProps;
+  }
+  export interface ProgressProps extends CommonProps {
+    /** The part done, 0 to 1. Default 0. */
+    value?: number;
+    /** The percentage after the bar. Default true. */
+    showPercent?: boolean;
+  }
+  /** How far along something is. */
+  export interface ProgressNode {
+    kind: "progress";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ProgressProps;
+  }
+  export interface BusyProps extends CommonProps {
+    /** Its name beside it. Default false. */
+    showName?: boolean;
+  }
+  /** Under way with no end in sight: an arc that turns while it can be seen. */
+  export interface BusyNode {
+    kind: "busy";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: BusyProps;
+  }
+  export interface BadgeProps extends CommonProps {
+    /** A few words or a count; the name if not given. */
+    text?: Text;
+    /** What it is about: each but neutral has its icon. Default "neutral". */
+    tone?: "neutral" | "success" | "warning" | "error";
+    /** In place of the tone's. */
+    icon?: IconName;
+  }
+  /** A short word or a count in a pill. */
+  export interface BadgeNode {
+    kind: "badge";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: BadgeProps;
+  }
+  export interface EmptyStateProps extends CommonProps {
+    /** What to do about it. */
+    hint?: Text;
+    /** Above its name. */
+    icon?: IconName;
+    /** The button; none when not given. */
+    action?: Text;
+    /** Of the button. */
+    actionIcon?: IconName;
+  }
+  /** Where there is nothing to show yet; the button tells "choose" with "action". */
+  export interface EmptyStateNode {
+    kind: "emptyState";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: EmptyStateProps;
+  }
+  export interface ToastProps extends CommonProps {
+    /** What happened; the name if not given. */
+    text?: Text;
+    /** What it is about: each but neutral has its icon. Default "neutral". */
+    tone?: "neutral" | "success" | "warning" | "error";
+    /** A button such as Undo. */
+    action?: Text;
+    /** How long it stays; 0: until it is closed. Default 6. */
+    seconds?: number;
+    /** How many times in a row it was said; over 1 shows it. Default 1. */
+    count?: number;
+  }
+  /** A message that leaves by itself; it tells "choose" with "action" or "dismiss". In a toasts. */
+  export interface ToastNode {
+    kind: "toast";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ToastProps;
+  }
+  export interface ToastsProps extends CommonProps {
+  }
+  /** The stack of toasts at the bottom right of the window, the newest first: three show and the rest fold into one line that tells "choose" with "more". */
+  export interface ToastsNode {
+    kind: "toasts";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ToastsProps;
+    children?: Node[];
+  }
+  export interface PictureProps extends CommonProps {
+  }
+  /** The place of a picture; a tree from data has no texture to give it. */
+  export interface PictureNode {
+    kind: "picture";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: PictureProps;
+  }
+  export interface TextAreaProps extends CommonProps {
+    /** What it holds. */
+    value?: string;
+    /** Shown while it is empty. */
+    placeholder?: Text;
+    /** It can be selected and copied, not changed. Default false. */
+    readOnly?: boolean;
+    /** Enter submits, Shift+Enter is a new line and Escape with nothing to undo leaves the field; off, Mod+Enter submits. Default false. */
+    submitOnEnter?: boolean;
+    /** The most characters; 0 is 65536. Default 0. */
+    maxLength?: number;
+    /** The least height, in rows. Default 3. */
+    rows?: number;
+    /** It grows up to so many rows; 0 takes its layout's height. Default 8. */
+    maxRows?: number;
+  }
+  /** A field of several lines, called by its "name". */
+  export interface TextAreaNode {
+    kind: "textArea";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: TextAreaProps;
+  }
+  export interface ColorFieldProps extends CommonProps {
+    /** The colour, in hex or as an edit reports it. Default "#FFFFFF". */
+    value?: Color;
+    /** false: it has no transparency. Default true. */
+    alpha?: boolean;
+    /** Brighter than white, in stops. Default false. */
+    hdr?: boolean;
+  }
+  /** A colour, with a picker that opens under it. */
+  export interface ColorFieldNode {
+    kind: "colorField";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: ColorFieldProps;
+  }
+  export interface GradientEditorProps extends CommonProps {
+    /** The keys, [[t, colour], ...], t from 0 to 1. Default <discarded>. */
+    value?: Array<[number, Color]> | { [key: string]: any };
+    /** Stops brighter than white. Default false. */
+    hdr?: boolean;
+  }
+  /** The stops of colour and of alpha of a gradient. */
+  export interface GradientEditorNode {
+    kind: "gradientEditor";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: GradientEditorProps;
+  }
+  export interface PlotProps extends CommonProps {
+    /** What it draws: a list of {"name", "values": [numbers]}. */
+    series?: Series[];
+    /** Lines, stacked bars or stacked areas. Default "line". */
+    style?: "line" | "bars" | "stacked";
+    /** Written after the values. */
+    unit?: string;
+    /** The bottom of the axis; 0 or the smallest value. */
+    min?: number;
+    /** The top of the axis; the largest value. */
+    max?: number;
+    /** A line across at this value. */
+    budget?: number;
+  }
+  /** A plot of samples, with the value under the cursor and a selected range. */
+  export interface PlotNode {
+    kind: "plot";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: PlotProps;
+  }
+  export interface FieldProps extends CommonProps {
+  }
+  /** In an Inspector control only: the Inspector's own editor of one field (or script property), "id" is its name. */
+  export interface FieldNode {
+    kind: "field";
+    /** Unique among its siblings: with its parents', what events and agents call it by. */
+    id: string;
+    name?: Text;
+    props?: FieldProps;
+  }
+  export type Node =
+    | RowNode
+    | ColumnNode
+    | ScrollNode
+    | OverlayNode
+    | TextNode
+    | SpacerNode
+    | LabelNode
+    | HeadingNode
+    | SeparatorNode
+    | ButtonNode
+    | CheckboxNode
+    | SwitchNode
+    | RadioGroupNode
+    | SegmentedNode
+    | TextFieldNode
+    | NumberFieldNode
+    | SliderNode
+    | VectorFieldNode
+    | FormRowNode
+    | SectionNode
+    | ScrollAreaNode
+    | SplitterNode
+    | ListNode
+    | MenuButtonNode
+    | DropDownNode
+    | TabsNode
+    | ProgressNode
+    | BusyNode
+    | BadgeNode
+    | EmptyStateNode
+    | ToastNode
+    | ToastsNode
+    | PictureNode
+    | TextAreaNode
+    | ColorFieldNode
+    | GradientEditorNode
+    | PlotNode
+    | FieldNode;
+
+  export interface Window<S = any> {
+    /** Written as a literal, so the Panels menu knows it without running the file. */
+    title?: Text;
+    minSize?: [number, number];
+    /** The most the window's commands may do; none: read, state and writeProject. */
+    capabilities?: Capability[];
+    state?: S;
+    open?(ctx: Ctx<S>): void | Promise<void>;
+    view(ctx: Ctx<S>): Node;
+    /** The rows of each list given its "count", by the list's path or id. */
+    rows?: { [list: string]: (first: number, count: number, ctx: Ctx<S>) => Row[] | Promise<Row[]> };
+    /** By path, else by id, else "*"; or one function for every event. */
+    on?: Handler<S> | { [node: string]: Handler<S> };
+  }
+
+  /** What an Inspector control (tools/inspector/<name>.js) has beside a window's ctx. */
+  export interface ControlCtx<S = any> extends Ctx<S> {
+    /** The component drawn. */
+    component: string;
+    /** The fields (for a script, its properties) of the primary selected entity. */
+    values: { [field: string]: any };
+    /** The names of the fields that differ across the selection. */
+    mixed: string[];
+    /** The ids of the selected entities. */
+    ids: string[];
+    /** The JSON Schema of the component. */
+    schema: { [key: string]: any };
+    /** Writes the field of every selected entity, as the Inspector does. Only `on` writes. */
+    set(field: string, value: any): void;
+    /** The same while a drag goes on; the whole drag, ended by set, is one step of Undo. */
+    preview(field: string, value: any): void;
+  }
+  export interface Control<S = any> {
+    /** A component ("Health"), a field ("Health.max"), a script ("scripts/enemy.js") or a property of one. */
+    for: string | string[];
+    /** What the control stands for; the Inspector draws the other fields under it. None: all of them. */
+    fields?: string[];
+    /** The most the control's commands may do; none: read, state and writeProject. */
+    capabilities?: Capability[];
+    state?: S;
+    open?(ctx: ControlCtx<S>): void | Promise<void>;
+    view(ctx: ControlCtx<S>): Node;
+    rows?: { [list: string]: (first: number, count: number, ctx: ControlCtx<S>) => Row[] | Promise<Row[]> };
+    on?: ((event: Event, ctx: ControlCtx<S>) => void | Promise<void>)
+      | { [node: string]: (event: Event, ctx: ControlCtx<S>) => void | Promise<void> };
+  }
+  /** When an action is offered: every part given must hold. */
+  export interface ActionWhen {
+    /** Every selected entity has all of these components. */
+    all?: string[];
+    /** Every selected entity has one at least of these. */
+    any?: string[];
+    /** Every selected entity runs this script ("scripts/enemy.js"). */
+    script?: string;
+    /** Every selected file is one of these kinds ("texture", "mesh", "table", "scene", ...). */
+    fileKinds?: string[];
+    /** Every selected file matches this glob. */
+    path?: string;
+    /** This many are selected. */
+    count?: number | { min?: number; max?: number };
+    /** The game is running, or is not. */
+    playing?: boolean;
+  }
+  /** What run(ctx) of an action gets: it draws nothing. */
+  export interface ActionCtx<S = any> {
+    state: S;
+    /** The selected entities' ids and the selected files' paths. */
+    selection: { ids: string[]; paths: string[] };
+    call(command: string, args?: { [key: string]: any }): any;
+    /** Runs `on[id]` with `event.value` after this function ends: a job done in parts. */
+    post(id: string, value?: any): void;
+  }
+  export interface Action<S = any> {
+    /** What the menus say; none: the file's name. */
+    title?: Text;
+    where?: Array<"hierarchy" | "files" | "scene" | "search">;
+    when?: ActionWhen;
+    /** The most the action's commands may do; none: read, state and writeProject. */
+    capabilities?: Capability[];
+    state?: S;
+    open?(ctx: ActionCtx<S>): void | Promise<void>;
+    run(ctx: ActionCtx<S>): void | Promise<void>;
+    on?: ((event: Event, ctx: ActionCtx<S>) => void | Promise<void>)
+      | { [id: string]: (event: Event, ctx: ActionCtx<S>) => void | Promise<void> };
+  }
+
+  /** [x, y] or [x, y, z]. */
+  export type Point = number[];
+  export interface ShapeBase {
+    /** The entity whose space the numbers are in; without it, the primary one. */
+    of?: string;
+    /** "world" reads them as world coordinates. */
+    space?: "local" | "world";
+    /** A colour of the theme ("text", "ok", "danger"), "#rrggbb", "#rrggbbaa" or [r, g, b, a] from 0 to 1. */
+    color?: string | number[];
+    /** 1 to 8. */
+    width?: number;
+  }
+  /** What draw(ctx) of a scene file returns a list of. Angles are in degrees. */
+  export type Shape = ShapeBase &
+    (
+      | { kind: "line"; from: Point; to: Point }
+      | { kind: "polyline"; points: Point[]; closed?: boolean }
+      | { kind: "circle" | "disc"; at: Point; radius: number; normal?: Point }
+      | { kind: "arc"; at: Point; radius: number; from: number; to: number; normal?: Point }
+      | { kind: "rect"; at: Point; size: number[]; normal?: Point; fill?: string | number[] }
+      | { kind: "box"; at: Point; size: Point }
+      | { kind: "sphere"; at: Point; radius: number }
+      | { kind: "cone"; at: Point; direction: Point; angle: number; length: number }
+      | { kind: "text"; at: Point; text: string }
+      | { kind: "icon"; at: Point; icon: IconName; size?: number }
+      | {
+          kind: "handle"; id: string; at: Point;
+          axis?: "x" | "y" | "z" | Point; plane?: "xy" | "xz" | "yz" | Point; screen?: boolean;
+          shape?: "dot" | "square" | "diamond" | "arrow";
+          /** The handler of `on` that gets its drags; "move" without it. */
+          on?: string;
+          /** The point lands on the meshes under the pointer, in a 3D view. */
+          surface?: boolean;
+        }
+    );
+  export interface SceneEntity {
+    id: string;
+    name: string;
+    selected: boolean;
+    component: string;
+    position: number[];
+    values: { [field: string]: any };
+  }
+  /** What a handler of a handle gets. */
+  export interface Drag {
+    on: string;
+    id: string;
+    of: string | null;
+    point: number[];
+    local: number[];
+    delta: number[];
+    start: number[];
+    done: boolean;
+  }
+  /** One dab of a brush's stroke. */
+  export interface Dab {
+    point: number[];
+    normal: number[];
+    entity: string | null;
+    pressure: number;
+    buttons: string[];
+    modifiers: { shift: boolean; ctrl: boolean; alt: boolean };
+    /** On "tiles": [column, row]. */
+    cell?: [number, number];
+  }
+  export interface BrushSettings { radius: number; strength: number; falloff: number; spacing: number }
+  /** What a scene file (tools/scene/<name>.js) has beside a window's ctx. */
+  export interface SceneCtx<S = any> extends Ctx<S> {
+    /** Up to 200 entities the file is for, the primary one first. */
+    entities: SceneEntity[];
+    component: string;
+    values: { [field: string]: any };
+    mixed: string[];
+    ids: string[];
+    schema: { [key: string]: any };
+    /** The view is 2D. */
+    flat: boolean;
+    /** The game is running or paused. */
+    playing: boolean;
+    /** The brush as it is now; null for a file without one. */
+    brush: BrushSettings | null;
+    /** In on.stroke only. */
+    stroke?: { id: number; first: boolean; last: boolean };
+    /** Writes the field of every selected entity the file is for, or of the one `of` names. Only `on` writes. */
+    set(field: string, value: any, of?: { id?: string; component?: string }): void;
+  }
+  export interface SceneFile<S = any> {
+    /** What the menu and the brush's button say; none: the file's name. */
+    title?: Text;
+    /** A component, a script or a list of them: the file is at work while something it is for is selected. */
+    for?: string | string[];
+    /** It also draws for the entities that are not selected. */
+    always?: boolean;
+    brush?: {
+      radius?: number; strength?: number; falloff?: number; spacing?: number;
+      on?: "surface" | "plane" | "tiles" | Array<"surface" | "plane" | "tiles">;
+    };
+    capabilities?: Capability[];
+    state?: S;
+    open?(ctx: SceneCtx<S>): void | Promise<void>;
+    draw?(ctx: SceneCtx<S>): Shape[];
+    on?: {
+      stroke?(ctx: SceneCtx<S>, dabs: Dab[]): void | Promise<void>;
+      [handle: string]: ((drag: any, ctx: any) => void | Promise<void>) | undefined;
+    };
+  }
+
+  export interface FileKind {
+    /** One to four, such as ".recipe.json". */
+    endings: string[];
+    /** What one of its files is called. */
+    name: string;
+    /** Four letters at most. */
+    badge?: string;
+    icon?: IconName;
+  }
+  export interface EditOp { op: "add" | "replace" | "remove"; path: string; value?: any }
+  /** What a file editor (tools/editors/<name>.js) has beside a window's ctx. */
+  export interface EditorCtx<S = any, D = any> extends Ctx<S> {
+    /** The file as parsed (the whole text with format "text"), read only. */
+    readonly doc: D;
+    file: { path: string; name: string; readOnly: boolean };
+    /** The places that do not fit the schema. */
+    errors: Array<{ pointer: string; message: string; hint: string }>;
+    /** Sets what is at a JSON Pointer ("-" is the end of a list); without a value, removes it. Only `on` changes it. */
+    edit(path: string, value?: any, options?: { gesture?: string }): void;
+    edit(ops: EditOp[], options?: { gesture?: string }): void;
+    replace(value: D, options?: { gesture?: string }): void;
+  }
+  export interface FileEditor<S = any, D = any> {
+    title?: Text;
+    kind: FileKind;
+    /** What a new file holds; none: no New. */
+    new?: D;
+    format?: "json" | "text";
+    /** A JSON Schema of the project, from its folder. */
+    schema?: string;
+    /** None: read and state. Saving the file needs none. */
+    capabilities?: Capability[];
+    state?: S;
+    open?(ctx: EditorCtx<S, D>): void | Promise<void>;
+    /** Without it, the document is a tree of fields. */
+    view?(ctx: EditorCtx<S, D>): Node;
+    rows?: { [list: string]: (first: number, count: number, ctx: EditorCtx<S, D>) => Row[] | Promise<Row[]> };
+    on?: ((event: Event, ctx: EditorCtx<S, D>) => void | Promise<void>)
+      | { [node: string]: (event: Event, ctx: EditorCtx<S, D>) => void | Promise<void> };
+  }
 }

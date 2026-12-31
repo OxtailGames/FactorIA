@@ -1,10 +1,10 @@
-<!-- follows README.md sha256:fbced5cf24ffb43a -->
+<!-- follows README.md sha256:5cf7c5ce30c703bc -->
 # FactorIA
 
 [English](README.md) | **Español**
 
 > La versión en inglés es la referencia: si esta traducción difiere de ella, prevalece la versión en inglés. Traducción
-> del [README en inglés](README.md), al día en la versión 0.83.
+> del [README en inglés](README.md), al día en la versión 0.84.
 
 Motor de juegos 2D/3D en C++20, hecho para que las IAs puedan crear juegos.
 
@@ -32,7 +32,7 @@ Se compila para Windows, macOS, Linux, iOS y Android desde un único código fue
 
 ## Estado
 
-Versión 0.83 (CHANGELOG.md dice qué añadió cada versión). Los módulos del motor, la CLI `factoria`, el servidor MCP, el
+Versión 0.84 (CHANGELOG.md dice qué añadió cada versión). Los módulos del motor, la CLI `factoria`, el servidor MCP, el
 centro de IA y el editor funcionan, y los 13 juegos de ejemplo de `examples/` (contados el 2026-12-25) los crearon agentes
 de IA a través de la interfaz pública; sus tests se ejecutan con la batería de tests en una compilación Release
 (`ctest -L example`). Seis son juegos de referencia: Lantern Keep (un plataformas 2D con menús, ranuras de guardado,
@@ -194,6 +194,8 @@ Temas, una página cada uno:
 ### Usar el editor
 
 - [docs/EDITOR.md](docs/EDITOR.md): el editor visual pensado para la IA: viewport, chat con la IA, selección, registro de audio.
+- [docs/PROJECT_WINDOWS.md](docs/PROJECT_WINDOWS.md): ventanas del editor que un proyecto hace en JavaScript (`tools/windows/<id>.js`).
+- [docs/EXTENDING_EDITOR.md](docs/EXTENDING_EDITOR.md): controles propios de un proyecto en el Inspector, acciones en los menús, dibujos y pinceles en la escena, y editores de sus propios tipos de archivo.
 - [docs/AI_PROVIDERS.md](docs/AI_PROVIDERS.md): proveedores de IA (Claude Code, Codex, claves de API) y roles.
 - [docs/AI_COSTS.md](docs/AI_COSTS.md): cuánto cuesta hacer un juego con IA (medido en un juego real), de qué depende, cómo ponerle tope y comprobarlo.
 - Los tutoriales de arriba ([docs/FIRST_GAME_WITH_AI.md](docs/FIRST_GAME_WITH_AI.md)), [docs/HOOKS.md](docs/HOOKS.md) y [docs/SKILLS.md](docs/SKILLS.md) también sirven para quien usa el editor.
@@ -214,6 +216,11 @@ Lee primero [CLAUDE.md](CLAUDE.md) y [docs/design/ARCHITECTURE.md](docs/design/A
 - [docs/design/NETWORK_MATCH.md](docs/design/NETWORK_MATCH.md): diseño de las partidas con rollback y lockstep, los espectadores y la prueba de sincronía (cómo usarlas: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
 - [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): formato en el cable y reglas del transporte en tiempo real sobre UDP (cómo usarlo: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
 - [docs/design/XR.md](docs/design/XR.md): cómo habla el motor con un runtime de OpenXR: detección, la sesión, los fotogramas y los enlaces gráficos (cómo usarlo: [docs/XR.md](docs/XR.md)).
+- [docs/design/TOOLUI.md](docs/design/TOOLUI.md): cómo escribir un panel de la interfaz propia de las herramientas: el árbol de nodos, la disposición, los textos y el registro.
+- [docs/design/TOOLUI_WIDGETS.md](docs/design/TOOLUI_WIDGETS.md): los widgets de esa interfaz: lo que todos hacen igual y las propiedades de cada uno.
+- [docs/design/TOOLUI_PICKERS.md](docs/design/TOOLUI_PICKERS.md): su selector de color, su editor de degradados y sus gráficas.
+- [docs/design/TOOLUI_DRAWING.md](docs/design/TOOLUI_DRAWING.md): la base de la interfaz propia de las herramientas: funciones de dibujo, el tema como datos y los iconos.
+- [docs/design/TOOLUI_BASELINE.md](docs/design/TOOLUI_BASELINE.md): lo que cuesta la ventana del editor (procesador, memoria, arranque) y cómo medirlo.
 - [CHANGELOG.md](CHANGELOG.md): lo que se publicó en cada versión (la hoja de ruta se guarda fuera de este repositorio).
 
 ## Licencia

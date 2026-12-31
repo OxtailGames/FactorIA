@@ -1,0 +1,14 @@
+{
+  "editor": {
+    "project_controls": {
+      "say": {
+        "doesNotRunThisProject": "{path} does not run: this project is not trusted.",
+        "startAgain": "Start again",
+        "stop": "Stop",
+        "theControlHasNotAnswered": "The control has not answered yet: the plain fields meanwhile.",
+        "theControlIsStillWorking": "The control is still working...",
+        "twoControlsForTheFirst": "Two controls for {target} ({names}): the first by name is used."
+      }
+    }
+  }
+}

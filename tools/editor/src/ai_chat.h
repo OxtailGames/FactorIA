@@ -50,7 +50,8 @@ struct ChatItem {
     bool isError = false;
     int depth = 0;
     std::string role;
-    std::vector<std::string> images;  // User: project-relative paths of the pictures sent with the message
+    std::vector<std::string> images;  // User: the pictures sent with the message. Info with `sheet`: its thumbnails
+    std::string sheet;                // Info: the review sheet a run of this chat made, offered as a block
 
     // Run and Revert (docs/EDITOR.md, "Revert an AI run"). Saved with the chat, so the button works after a restart.
     std::string checkpointId;  // Run: the checkpoint taken before the run. Revert: the one the project went back to
@@ -62,11 +63,12 @@ struct ChatItem {
     // that was open at its end. Revert uses them to tell which other chats' runs could have changed the same files.
     i64 startedAt = 0, endedAt = 0;
     std::string scenePath;
-    std::string revertedBy;  // Run: the safety checkpoint of the Revert that took it back ("" = not reverted)
-    std::string safetyId;    // Revert: the automatic "Before restoring ..." checkpoint (what Undo revert restores)
-    bool undone = false;     // Revert: it was taken back with Undo revert
-    bool isUndo = false;     // Revert: this item IS an Undo revert
-    bool scoped = false;     // Revert: only some files went back (other chats' runs had changed files too)
+    bool sceneOthers = false;  // Run: somebody who is no chat edited the open scene while the run was going
+    std::string revertedBy;    // Run: the safety checkpoint of the Revert that took it back ("" = not reverted)
+    std::string safetyId;      // Revert: the automatic "Before restoring ..." checkpoint (what Undo revert restores)
+    bool undone = false;       // Revert: it was taken back with Undo revert
+    bool isUndo = false;       // Revert: this item IS an Undo revert
+    bool scoped = false;       // Revert: only some files went back (other chats' runs had changed files too)
 
     Json to_json() const;
     static ChatItem from_json(const Json& j);

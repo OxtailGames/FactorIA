@@ -9,10 +9,10 @@
 
 namespace fa::editor {
 
+using toolui::operator""_k;
+
 void Editor::select_ids(const std::vector<std::string>& ids, const std::string& primary) {
     selection_.set(ids, primary);
-    hierAnchor_ = selection_.primary();  // the next Shift click selects from here, and the tree scrolls to it
-    hierLastSelected_ = selection_.primary();
 }
 
 namespace {
@@ -30,7 +30,7 @@ std::string count_text(std::size_t n) { return std::to_string(n) + (n == 1 ? " e
 }  // namespace
 
 bool Editor::entity_clipboard_keys_active() const {
-    if (!engine_ || play_ != PlayState::Edit || ImGui::GetIO().WantTextInput) return false;
+    if (!engine_ || play_ != PlayState::Edit || typing()) return false;
     return vpFocused_ || (hierFocusFrame_ != 0 && hierFocusFrame_ + 1 >= uiFrame_);
 }
 
@@ -44,18 +44,17 @@ bool Editor::entity_copy() {
     if (!selection_.primary().empty()) args["primary"] = selection_.primary();
     const CommandResult r = engine_->commands().call("scene.copy_entities", args);
     if (!r.ok) {
-        notify("Could not copy: " + command_error_text(r.error), 2);
+        notify(toolui::Text("editor.entity_clipboard.say.couldNotCopy"_k, Json{{"error", command_error_text(r.error)}}),
+               2);
         return false;
     }
     const std::string text = r.result.value("text", std::string());
     if (text.size() + 1 >=
         kClipboardBytes) {  // sokol_app would cut the text, and a Cut would delete what no paste can bring back
-        notify("Could not copy: the copy of " + count_text(r.result.value("count", std::size_t(0))) + " is " +
-                   std::to_string(text.size() / 1024) + " KB of text and the clipboard holds " +
-                   std::to_string(kClipboardBytes / 1024 - 1) +
-                   " KB at most. Copy fewer entities, or use scene.copy_entities from a script or the MCP tools. "
-                   "Nothing was "
-                   "cut.",
+        notify(toolui::Text("editor.entity_clipboard.say.couldNotCopyTheCopy"_k,
+                            Json{{"sizeT", count_text(r.result.value("count", std::size_t(0)))},
+                                 {"text", text.size() / 1024},
+                                 {"kClipboardBytes", kClipboardBytes / 1024 - 1}}),
                2);
         return false;
     }
@@ -67,7 +66,7 @@ void Editor::entity_cut() {
     if (selection_roots().empty() || !entity_copy()) return;
     const std::string what = count_text(selection_roots().size());
     hierarchy_destroy_selection();  // one undo step; Undo brings them back
-    notify("Cut " + what + ". Paste puts them back.");
+    notify(toolui::Text("editor.entity_clipboard.say.cutPastePutsThemBack"_k, Json{{"what", what}}));
 }
 
 void Editor::entity_paste() {
@@ -75,11 +74,11 @@ void Editor::entity_paste() {
     const char* clip = clipboard_has_text() ? clipboard_get_text() : nullptr;
     const std::string text = clip ? clip : "";
     if (text.empty()) {
-        notify("Nothing to paste: copy some entities first (Ctrl+C in the Hierarchy or the Viewport).", 1);
+        notify("editor.entity_clipboard.say.nothingToPasteCopySome"_k, 1);
         return;
     }
     if (text.find("factoria.entities/") == std::string::npos) {  // ordinary text: say so, ask the command nothing
-        notify("The clipboard holds no copied entities: select some in the Hierarchy and copy them (Ctrl+C) first.", 1);
+        notify("editor.entity_clipboard.say.theClipboardHoldsNoCopied"_k, 1);
         return;
     }
     // Under the parent of the primary (next to it), or at the top level.
@@ -92,14 +91,16 @@ void Editor::entity_paste() {
     const CommandResult r = edit_command("hier:paste:" + std::to_string(uiFrame_), "scene.paste_entities",
                                          Json::object({{"text", text}, {"parent", parent}}), &err);
     if (!r.ok) {
-        notify("Could not paste: " + err, 2);
+        notify(toolui::Text("editor.entity_clipboard.say.couldNotPaste"_k, Json{{"err", err}}), 2);
         return;
     }
     std::vector<std::string> ids;
     for (const Json& id : r.result["ids"])
         if (id.is_string()) ids.push_back(id.get<std::string>());
     select_ids(ids, r.result.value("primary", std::string()));
-    notify("Pasted " + count_text(r.result.value("count", std::size_t(0))) + "." + cleared_note(r.result["cleared"]));
+    notify(toolui::Text("editor.entity_clipboard.say.pasted"_k,
+                        Json{{"sizeT", count_text(r.result.value("count", std::size_t(0)))},
+                             {"result", cleared_note(r.result["cleared"])}}));
 }
 
 void Editor::hierarchy_duplicate_selection() {
@@ -111,7 +112,9 @@ void Editor::hierarchy_duplicate_selection() {
     if (!selection_.primary().empty()) copyArgs["primary"] = selection_.primary();
     const CommandResult copied = engine_->commands().call("scene.copy_entities", copyArgs);
     if (!copied.ok) {
-        notify("Could not duplicate the entity: " + command_error_text(copied.error), 2);
+        notify(toolui::Text("editor.entity_clipboard.say.couldNotDuplicateTheEntity"_k,
+                            Json{{"error", command_error_text(copied.error)}}),
+               2);
         return;
     }
     // Each copy goes next to its original, named "<name> copy"; an Entity field inside the set names the copy.
@@ -122,7 +125,7 @@ void Editor::hierarchy_duplicate_selection() {
             {{"text", copied.result.value("text", std::string())}, {"keepParents", true}, {"nameSuffix", " copy"}}),
         &err);
     if (!r.ok) {
-        notify("Could not duplicate the entity: " + err, 2);
+        notify(toolui::Text("editor.entity_clipboard.say.couldNotDuplicateTheEntity2"_k, Json{{"err", err}}), 2);
         return;
     }
     std::vector<std::string> copies;

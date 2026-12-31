@@ -1,4 +1,4 @@
-// The state of the Level panel (level_panel.cpp; View > Level): the open *.level.json, what is selected in it and the values of the
+// The state of the Blockout panel (level_panel.cpp; Panels > Blockout): the open *.level.json, what is selected in it and the values of the
 // tool widgets. Lives inside the Editor; closing the project replaces it with a new one. The viewport tool (package 2b) reads `doc`,
 // `path` and `selected` from here and sends its edits through Editor::level_run, which gives them the undo entry and the reload.
 #pragma once
@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include "fa/toolui/text.h"
 #include <string>
 #include <thread>
 #include <vector>
@@ -55,7 +56,7 @@ struct LevelGesture {
     std::string error;                // why there is no preview (the model's teaching error)
 };
 
-// One run of the Check button (level_guides_ui.cpp): fa::level_check on a COPY of the document, on its own thread so the editor
+// One run of the Check button (level_guides_tool.cpp): fa::level_check on a COPY of the document, on its own thread so the editor
 // never waits for it. The thread writes `ok`, `error` and `report` and then sets `done` (release); the UI reads them only after it
 // sees `done` (acquire). The destructor joins, so a job that is dropped while it runs waits for the check to end (the check cannot
 // be cancelled: fa::level_check takes no stop flag, so closing the editor or opening another level in the middle of a check of a very
@@ -83,14 +84,13 @@ struct LevelUi {
     std::string path;      // the project path typed in the Open field
     std::string openPath;  // the document that is open ("" = none)
     std::shared_ptr<const LevelDoc>
-        doc;                 // what the file holds now (read again after every command and when its file changes)
-    std::string error;       // why the document did not open or load
-    std::string status;      // the last thing that happened
-    std::string noUndoNote;  // set when the last edit said `restoreSkipped`: it cannot be undone
-    Json lastResult;         // the result of the last command level_run ran
-    bool focused = false;
-    std::uint64_t drawnFrame = ~std::uint64_t{0};  // Editor::uiFrame_ of the last frame the panel window was visible
-    double lastPollAt = -100.0;                    // Editor::time_ of the last look at the file (about every 0.3 s)
+        doc;                     // what the file holds now (read again after every command and when its file changes)
+    std::string error;           // why the document did not open or load
+    std::string status;          // the last thing that happened
+    toolui::Text noUndoNote;     // set when the last edit said `restoreSkipped`: it cannot be undone
+    Json lastResult;             // the result of the last command level_run ran
+    double lastPollAt = -100.0;  // Editor::time_ of the last look at the file (about every 0.3 s)
+    std::uint64_t seen = 0;
     std::int64_t stampTime = -1,
                  stampSize = -1;   // the file's time and size when it was last read: a different pair means a new read
     std::uint64_t docVersion = 0;  // counts the documents loaded
@@ -104,8 +104,12 @@ struct LevelUi {
     LevelToolMode toolMode = LevelToolMode::Off;
     bool snap = true;  // snap to the document's grid size; Ctrl held turns it the other way
     bool modShift = false, modAlt = false, modCtrl = false;
-    int modAxis = -1;        // 0, 1, 2: the axis key X, Y or Z held (-1 none)
-    std::string toolStatus;  // the last thing the tool said (a teaching error, or what to do next)
+    int modAxis = -1;         // 0, 1, 2: the axis key X, Y or Z held (-1 none)
+    toolui::Text toolStatus;  // the last thing the tool said (a teaching error, or what to do next)
+    // The overlay of the tool as last drawn: made again when what it says or the language changes.
+    std::string head, said;
+    toolui::Text saidError;
+    std::uint64_t headKey = 0, saidLanguage = 0;
     LevelGesture gesture;
     std::optional<LevelPick> hover;  // what the mouse points at (the frame sets it every frame)
     LevelPlane
@@ -117,7 +121,7 @@ struct LevelUi {
     Vec3 camForward{0, 0, 0};  // the camera's direction in level space (a clip plane contains it); 0 = use the ray
     std::shared_ptr<const LevelDoc> hollowPreview;  // Hollow mode: the room the selected brush would become
     std::string hollowKey;                          // what hollowPreview was made from
-    std::string hollowError;                        // why there is no hollowPreview for hollowKey (shown every frame)
+    toolui::Text hollowError;                       // why there is no hollowPreview for hollowKey (shown every frame)
     // the face meshes the picks use (level_pick), kept for the document version they were built for
     LevelPickCache pickCache;
     std::uint64_t pickCacheVersion = ~std::uint64_t{0};
@@ -141,12 +145,12 @@ struct LevelUi {
     float clipOffset = 1.0f;
     int clipKeep = 0;  // LevelClipKeep
     std::string newGroupName, newSlotName;
-    // the character guides (level_guides_ui.cpp; docs/editor/EDITOR_MODELING.md, "Character guides"): what the viewport draws under
+    // the character guides (level_guides_tool.cpp; docs/editor/EDITOR_MODELING.md, "Character guides"): what the viewport draws under
     // the mouse. The capsule is on by default, the others are off until switched on.
     SurfaceScene guideScene;  // the built cells the guides cast at, kept while nothing about them changes
     std::uint64_t guideSceneKey = 0;
     bool guideSceneValid = false;
-    int guideSceneRetry = 0;  // the ImGui frame a scene with a mesh that failed to load may be collected again
+    std::uint64_t guideSceneRetry = 0;  // the uiFrame_ a scene with a mesh that failed to load may be collected again
     bool guideCapsule = true, guideStep = false, guideJump = false, guideReach = false, guideSlope = false;
     // the Check button: the last run (null before the first), whether its findings are drawn in the viewport, and the finding the user
     // asked to see (an index into its report, -1 none). A finding is "focused" by selecting its brushes: the viewport shows the scene's
@@ -154,8 +158,7 @@ struct LevelUi {
     std::shared_ptr<LevelCheckJob> checkJob;
     bool checkShow = true;
     int checkFocus = -1;
-    bool forceGuidesOpen = false;  // the autotest keeps the "Grid and guides" header open so the section is drawn
-    std::string checkNote;         // the last thing the Check section said about its run (a failure, or what Focus did)
+    std::string checkNote;  // the last thing the Check section said about its run (a failure, or what Focus did)
 };
 
 }  // namespace fa::editor

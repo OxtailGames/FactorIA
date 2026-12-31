@@ -150,6 +150,9 @@ struct VecScene {
 // refused with the setting that raises it. The default is for text that belongs to no project.
 Result<VecScene> vector_scene(const std::string& svg, const ImportLimits& limits = {});
 
+// Whether `p` is on this shape: inside its fill, or within `tolerance` of its stroke (of its outline when it has no
+// fill). False for a group. Whether it is hidden or locked is the caller's to ask.
+bool vector_item_hit(const VecItem& item, VecPoint p, double tolerance);
 // The topmost visible, unlocked shape whose fill covers `p` or whose stroke (or, for unfilled shapes, outline) is within `tolerance` of it.
 // -1 when none. Hidden and locked elements (and those inside hidden or locked groups) are skipped when `skipLocked`.
 int vector_hit_test(const VecScene& scene, VecPoint p, double tolerance, bool skipLocked = true);

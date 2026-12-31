@@ -1,0 +1,17 @@
+{
+    "editor": {
+        "lightmap_panel": {
+            "say": {
+                "theBakeStoppedWithTheProject": "The bake stopped with the project it was started on.",
+                "openTheProjectAndBakeAgain": "Open the project and bake again.",
+                "theBakeWasCancelledNoFile": "The bake was cancelled; no file was changed.",
+                "theSceneWasChangedDuringThe": "The scene was changed during the bake: SceneSettings.lightmaps was not set.",
+                "anotherSceneIsOpenNowScenesettings": "Another scene is open now: SceneSettings.lightmaps was not set. Open the baked scene and set it to '{manifest}'.",
+                "theGameIsRunningScenesettingsLightmaps": "The game is running: SceneSettings.lightmaps was not set. Stop, then set it to '{manifest}'.",
+                "theSceneAlreadyUsesTheRenderer": "The scene already uses '{manifest}': the renderer loaded the new pages.",
+                "scenesettingsLightmapsUndoTakesItBack": "SceneSettings.lightmaps = '{manifest}' (Undo takes it back). Save the scene to keep it.",
+                "couldNotSetScenesettingsLightmaps": "Could not set SceneSettings.lightmaps: {err}"
+            }
+        }
+    }
+}

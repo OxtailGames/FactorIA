@@ -1,10 +1,10 @@
-// The soft body tool (View > Soft body tool): edit the outline of a SoftBody2D in the viewport. While the panel is open and an
-// entity with a SoftBody2D is selected the tool owns the viewport's clicks on the outline (P hands them back to the transform
-// gizmos, W / E / R / Q too): drag a point, Ctrl+click an edge to add one, Delete removes the picked one. A ready shape
-// becomes a polygon with its first edit. Every change is a scene.set_component through Editor::edit_command with one merge key
-// per gesture, so a drag is ONE undo step. The outline is drawn centred on the mean of its points, so the tool also moves the
-// entity (and takes the Sprite's pivot and the children back) by what an edit moves the mean: nothing else moves on screen.
-// The maths is in soft_body_tool_model.h.
+// The soft body tool in the viewport: the outline of a SoftBody2D, edited where it is drawn. While it is armed (its section
+// of the Inspector, soft_body_section.h) and an entity with a SoftBody2D is selected the tool owns the viewport's clicks on
+// the outline (P hands them back to the transform gizmos, W / E / R / Q too): drag a point, Ctrl+click an edge to add one,
+// Delete removes the picked one. A ready shape becomes a polygon with its first edit. Every change is a scene.set_component
+// through Editor::edit_command with one merge key per gesture, so a drag is ONE undo step. The outline is drawn centred on
+// the mean of its points, so the tool also moves the entity (and takes the Sprite's pivot and the children back) by what an
+// edit moves the mean: nothing else moves on screen. The maths is in soft_body_tool_model.h.
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -12,22 +12,26 @@
 #include "editor_internal.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/sprite_animator.h"
-#include "imgui_internal.h"
+#include "inspector_view.h"
+#include "shell.h"
+#include "tool_sections.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
+
+using toolui::operator""_k;
 
 namespace {
 
 constexpr float kHitPx = 7.0f;   // how close to a point or an edge the mouse has to be
 constexpr float kDragPx = 3.0f;  // how far a press has to move to become a drag
 
-ImVec2 im(Vec2 p) { return ImVec2(p.x, p.y); }
+Vec2 im(Vec2 p) { return Vec2(p.x, p.y); }
 
 // The viewport's mapping between the world and the panel.
 struct SoftView {
     Renderer* r = nullptr;
-    ImVec2 imgMin{0, 0}, size{1, 1};
+    Vec2 imgMin{0, 0}, size{1, 1};
     float z = 0;
     Vec2 to_panel(Vec2 world) const {
         const Vec2 d = r->view_world_to_screen(Vec3{world.x, world.y, z});
@@ -58,7 +62,7 @@ std::vector<Vec2> tool_outline(const World& w, Entity e, const std::vector<Vec2>
 }  // namespace
 
 bool Editor::soft_tool_active() {
-    if (!showSoftTool_ || !softTool_.editing || !engine_ || play_ != PlayState::Edit) return false;
+    if (!showInspector_ || !softTool_.editing || !engine_ || play_ != PlayState::Edit) return false;
     const Entity e = selected();
     return !e.is_null() && world().has<SoftBody2D>(e);
 }
@@ -99,7 +103,9 @@ bool Editor::soft_tool_write(const SoftToolStart& start, const std::vector<Vec2>
         const CommandResult res =
             edit_command(key, "scene.set_component", field_edit_args(id, component, field, value), &err, false, false);
         if (!res.ok)
-            notify("Could not change the outline: " + (err.empty() ? std::string("the command failed") : err), 2);
+            notify(err.empty() ? toolui::Text("editor.softBody.say.couldNotChangeFailed"_k)
+                               : toolui::Text("editor.softBody.say.couldNotChange"_k, Json{{"error", err}}),
+                   2);
         return res.ok;
     };
     const bool toPolygon = body->shape != SoftBody2DShape::Polygon;
@@ -137,7 +143,7 @@ void Editor::soft_tool_delete_point(Entity e) {
     if (!body || softTool_.selected < 0) return;
     const std::vector<Vec2> points = soft_tool_points(*body);
     if (!soft_tool_step(e, soft_tool_remove(points, std::size_t(softTool_.selected)), "delete")) {
-        notify("An outline keeps at least 3 points that enclose an area.", 1);
+        notify("editor.soft_body.say.anOutlineKeepsAtLeast"_k, 1);
         return;
     }
     softTool_.selected = std::min(softTool_.selected, int(points.size()) - 2);
@@ -150,38 +156,37 @@ void Editor::soft_tool_end_drag(bool cancel) {
     if (d.wrote && !cancel) ++softTool_.drags;
     if (!cancel || !d.wrote || !engine_ || play_ != PlayState::Edit || undo_.empty()) return;
     // Esc: take the whole drag back and leave nothing behind, neither an undo step, a redo step nor a dirty scene.
-    undo();
+    step_scene(false);
     redo_ = std::move(d.redoBefore);
     dirty_ = d.dirtyBefore;
     lastEditKey_.clear();
 }
 
-// P hands the viewport back to the transform gizmos and takes it again; W / E / R / Q do the first.
+// P hands the viewport back to the transform gizmos and takes it again; W / E / R / Q do the first. The keys count over
+// the viewport and on the section's controls.
 void Editor::soft_tool_keys() {
-    if (!showSoftTool_ || !engine_ || play_ != PlayState::Edit) return;
+    if (!showInspector_ || !engine_ || play_ != PlayState::Edit) return;
     const Entity e = selected();
     if (e.is_null() || !world().has<SoftBody2D>(e)) return;
-    ImGuiIO& io = ImGui::GetIO();
-    if (!(vpHovered_ || vpFocused_) || io.WantTextInput || io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
-    if (ImGui::IsKeyPressed(ImGuiKey_P, false)) {
-        soft_tool_end_drag(true);
-        softTool_.editing = !softTool_.editing;
+    if (!(vpHovered_ || vpFocused_ || tool_section_has_keys("softbody")) || typing() || sceneInput_.ctrl ||
+        sceneInput_.alt || sceneInput_.super)
+        return;
+    if (sceneInput_.pressed(toolui::UiKey::P)) {
+        set_soft_editing(!softTool_.editing);
         return;
     }
-    if (softTool_.editing && (ImGui::IsKeyPressed(ImGuiKey_W, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ||
-                              ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false))) {
-        soft_tool_end_drag(true);
-        softTool_.editing = false;
+    if (softTool_.editing && (sceneInput_.pressed(toolui::UiKey::W) || sceneInput_.pressed(toolui::UiKey::E) ||
+                              sceneInput_.pressed(toolui::UiKey::R) || sceneInput_.pressed(toolui::UiKey::Q))) {
+        set_soft_editing(false);
     }
 }
 
-bool Editor::soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::soft_tool_frame(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     SoftBodyUi& u = softTool_;
     SoftBodyUi::Drag& d = u.drag;
     u.hover = SoftToolHit{};
     if (!engine_ || r.target_width() <= 0) return false;
     World& w = world();
-    ImGuiIO& io = ImGui::GetIO();
     const Entity e = selected();
     const SoftBody2D* body = e.is_null() ? nullptr : w.get<SoftBody2D>(e);
     if (!body) {
@@ -197,22 +202,23 @@ bool Editor::soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hover
     const std::vector<Vec2> screen = tool_outline(w, e, points, view);
     if (u.selected >= int(points.size())) u.selected = -1;
     for (std::size_t i = 0; i < screen.size(); ++i) {
-        at_track_at("softbody:point:" + std::to_string(i), screen[i], true);
-        at_track_at("softbody:edge:" + std::to_string(i), (screen[i] + screen[(i + 1) % screen.size()]) * 0.5f, true);
+        at_track_scene("sb:point:" + std::to_string(i), screen[i]);
+        at_track_scene("sb:edge:" + std::to_string(i), (screen[i] + screen[(i + 1) % screen.size()]) * 0.5f);
     }
-    const Vec2 mouse{io.MousePos.x, io.MousePos.y};
+    const Vec2 mouse{sceneInput_.mouse.x, sceneInput_.mouse.y};
     if (!d.active && hovered) u.hover = soft_tool_hit(screen, mouse, kHitPx);
 
-    const bool keys = (vpHovered_ || vpFocused_) && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper;
+    const bool keys = (vpHovered_ || vpFocused_ || tool_section_has_keys("softbody")) && !typing() &&
+                      !sceneInput_.ctrl && !sceneInput_.alt && !sceneInput_.super;
+    if (u.selected >= 0) u.pickedFrame = uiFrame_;
     if (keys && !d.active && u.selected >= 0) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) {
+        if (sceneInput_.pressed(toolui::UiKey::Delete) || sceneInput_.pressed(toolui::UiKey::Backspace)) {
             soft_tool_delete_point(e);
             return true;
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) u.selected = -1;
     }
 
-    if (!d.active && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (!d.active && hovered && sceneInput_.clicked[0]) {
         const SoftToolHit h = u.hover;
         const Mat4 inverse = visual_world_matrix(w, e).inverse();
         if (h.kind == SoftToolHitKind::Point) {
@@ -230,14 +236,14 @@ bool Editor::soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hover
             d.dirtyBefore = dirty_;
             return true;
         }
-        if (h.kind == SoftToolHitKind::Edge && io.KeyCtrl) {  // a new point where the edge was clicked
+        if (h.kind == SoftToolHitKind::Edge && sceneInput_.ctrl) {  // a new point where the edge was clicked
             const Vec2 at = view.to_world(h.at);
             const Vec3 local = inverse.transform_point({at.x, at.y, 0.0f});
             const Vec2 authored = Vec2{local.x, local.y} + soft_tool_mean(points);
             if (soft_tool_step(e, soft_tool_insert(points, std::size_t(h.index), authored), "insert"))
                 u.selected = h.index + 1;
             else
-                notify("An outline has at most 64 points.", 1);
+                notify("editor.soft_body.say.anOutlineHasAtMost"_k, 1);
             return true;
         }
         return false;
@@ -245,10 +251,10 @@ bool Editor::soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hover
 
     if (d.active) {
         if (lastEditKey_ == d.key) lastEditTime_ = time_;  // one drag, one undo step, however long the mouse rests
-        if (!io.MouseDown[0]) {
-            soft_tool_end_drag(false);
-        } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        if (sceneInput_.cancelled()) {
             soft_tool_end_drag(true);
+        } else if (!sceneInput_.down[0]) {
+            soft_tool_end_drag(false);
         } else if (d.wrote || length(mouse - d.mouseStart) >= kDragPx) {
             const Vec2 at = view.to_world(mouse + d.grab);
             const Vec3 local = d.inverse.transform_point({at.x, at.y, 0.0f});
@@ -268,8 +274,10 @@ bool Editor::soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hover
     return false;
 }
 
-void Editor::soft_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
-    if (!soft_tool_active() || r.target_width() <= 0 || !showOverlay_) return;
+void Editor::soft_tool_draw(SceneOverlay& dl, Renderer& r, Vec2 imgMin, Vec2 size) {
+    if (!soft_tool_active() || r.target_width() <= 0) return;
+    draw_tool_status(dl, imgMin, size, "Soft body tool - drag points, Ctrl+click an edge adds one (Esc leaves it)");
+    if (!showOverlay_) return;
     World& w = world();
     const Entity e = selected();
     const std::vector<Vec2> points = soft_tool_points(*w.get<SoftBody2D>(e));
@@ -279,76 +287,73 @@ void Editor::soft_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 s
     const SoftBodyUi& u = softTool_;
     for (std::size_t i = 0; i < screen.size(); ++i) {
         const bool hot = u.hover.kind == SoftToolHitKind::Edge && u.hover.index == int(i);
-        dl->AddLine(im(screen[i]), im(screen[(i + 1) % screen.size()]),
-                    hot ? IM_COL32(255, 205, 60, 255) : IM_COL32(120, 255, 170, 220), hot ? 2.5f : 1.5f);
+        dl.line(im(screen[i]), im(screen[(i + 1) % screen.size()]),
+                hot ? Color::rgba8(255, 205, 60, 255) : Color::rgba8(120, 255, 170, 220), hot ? 2.5f : 1.5f);
     }
     for (std::size_t i = 0; i < screen.size(); ++i) {
         const bool picked = u.selected == int(i);
         const bool hot = u.hover.kind == SoftToolHitKind::Point && u.hover.index == int(i);
         const float half = hot ? 5.5f : 4.0f;
-        dl->AddCircleFilled(im(screen[i]), half, picked ? IM_COL32(255, 205, 60, 255) : IM_COL32(40, 40, 40, 230));
-        dl->AddCircle(im(screen[i]), half, IM_COL32(230, 255, 240, 255), 0, 1.5f);
+        dl.circle_filled(im(screen[i]), half, picked ? Color::rgba8(255, 205, 60, 255) : Color::rgba8(40, 40, 40, 230));
+        dl.circle(im(screen[i]), half, Color::rgba8(230, 255, 240, 255), 1.5f);
     }
 }
 
-void Editor::draw_soft_tool_panel() {
-    const ImGuiWindow* insp = ImGui::FindWindowByName("Inspector");
-    if (insp && insp->DockId) ImGui::SetNextWindowDockID(insp->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(340, 320), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Soft body tool", &showSoftTool_)) {
-        ImGui::End();
+void Editor::set_soft_editing(bool on) {
+    soft_tool_end_drag(true);
+    if (!on) {
+        disarm_tool(ToolKind::SoftBody);
         return;
     }
-    const Entity e = engine_ ? selected() : Entity{};
-    const SoftBody2D* body = e.is_null() ? nullptr : world().get<SoftBody2D>(e);
-    if (!body) {
-        ImGui::TextWrapped("Select an entity with a SoftBody2D (Hierarchy > Create soft body) to edit its outline.");
-        ImGui::End();
-        return;
-    }
-    if (play_ != PlayState::Edit) {
-        ImGui::TextWrapped("Stop the game to edit the outline.");
-        ImGui::End();
-        return;
-    }
-    SoftBodyUi& u = softTool_;
-    u.select_owner(world().id_of(e));
-    const std::vector<Vec2> points = soft_tool_points(*body);
-    ImGui::Checkbox("Edit points", &u.editing);
-    at_track("softbody:edit");
-    ImGui::SetItemTooltip("The viewport's clicks on the outline move its points (P)");
-    static const char* shapes[] = {"circle", "box", "capsule", "polygon"};
-    ImGui::Text("Shape: %s, %d points", shapes[std::clamp(int(body->shape), 0, 3)], int(points.size()));
-    ImGui::TextWrapped("Drag a point to move it, Ctrl+click an edge to add one, Delete removes the picked one.");
-    if (body->shape != SoftBody2DShape::Polygon) ImGui::TextWrapped("The first edit turns this shape into a polygon.");
+    arm_tool(ToolKind::SoftBody);
+    softTool_.editing = true;
+}
 
-    const bool canDelete = u.selected >= 0 && points.size() > std::size_t(kSoftBody2DMinPoints);
-    ImGui::BeginDisabled(!canDelete);
-    if (ImGui::Button("Delete point")) soft_tool_delete_point(e);
-    at_track("softbody:delete");
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Removes the picked point (Delete)");
-
-    if (world().has<Sprite>(e)) {
-        ImGui::Separator();
-        if (ImGui::Button("Outline from sprite alpha")) {
-            std::string err;
-            const std::string id = world().id_of(e);
-            const CommandResult res = edit_command("softbody:" + id + ":alpha:" + std::to_string(++u.serial),
-                                                   "softbody.outline_from_sprite", Json{{"entity", id}}, &err);
-            if (res.ok) {
-                u.selected = -1;
-                ++u.edits;
-            } else {
-                notify(err.empty() ? std::string("The outline could not be made.") : err, 2);
-            }
-        }
-        at_track("softbody:alpha");
-        ImGui::SetItemTooltip("Replaces the outline with one traced around the opaque pixels of the Sprite "
-                              "(softbody.outline_from_sprite); "
-                              "Undo gets the old one back");
+// "Outline from sprite alpha": the whole outline replaced, one undo step.
+void Editor::soft_tool_from_sprite(const std::string& id) {
+    if (play_ != PlayState::Edit) return;
+    soft_tool_end_drag(false);
+    std::string err;
+    const CommandResult res = edit_command("softbody:" + id + ":alpha:" + std::to_string(++softTool_.serial),
+                                           "softbody.outline_from_sprite", Json{{"entity", id}}, &err);
+    if (!res.ok) {
+        notify(err.empty() ? toolui::Text("editor.softBody.say.notMade"_k) : toolui::literal_text(err), 2);
+        return;
     }
-    ImGui::End();
+    softTool_.selected = -1;
+    ++softTool_.edits;
+}
+
+void Editor::declare_soft_body_section(toolui::Ui& ui, InspectorHost& host, const std::string& id, bool playing) {
+    if (!toolSections_) return;
+    World& w = world();
+    const Entity e = w.find_by_id(id);
+    const SoftBody2D* body = e.is_null() ? nullptr : w.get<SoftBody2D>(e);
+    if (!body) return;
+    softTool_.select_owner(id);
+    SoftBodyHost h;
+    h.state = &softTool_;
+    h.playing = playing;
+    h.id = id;
+    h.shape = static_cast<int>(body->shape);
+    h.points = soft_tool_points(*body).size();
+    h.hasSprite = w.has<Sprite>(e);
+    // The lambdas run during this build, while `id` stands.
+    h.setEditing = [this](bool on) {
+        set_soft_editing(on);
+        shell_->ui().invalidate();
+    };
+    h.removePoint = [this, &id] {
+        soft_tool_end_drag(false);
+        soft_tool_delete_point(world().find_by_id(id));
+        shell_->ui().invalidate();
+    };
+    h.fromSprite = [this, &id] {
+        soft_tool_from_sprite(id);
+        shell_->ui().invalidate();
+    };
+    h.named = [&host](std::string_view name, std::string_view node) { host.named(std::string(name), node, true); };
+    toolSections_->softBody.declare(ui, h);
 }
 
 }  // namespace fa::editor

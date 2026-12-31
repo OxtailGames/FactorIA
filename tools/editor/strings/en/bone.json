@@ -1,0 +1,10 @@
+{
+  "editor": {
+    "bone": {
+      "say": {
+        "madeRig": "Made the rig {rig}. Undo deletes the file again.",
+        "madeRigOver": "Made the rig {rig}. Undo puts the previous prefab back (or deletes the file when it was new)."
+      }
+    }
+  }
+}

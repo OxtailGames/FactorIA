@@ -1,0 +1,17 @@
+{
+  "editor": {
+    "soft_body": {
+      "say": {
+        "anOutlineHasAtMost": "An outline has at most 64 points.",
+        "anOutlineKeepsAtLeast": "An outline keeps at least 3 points that enclose an area."
+      }
+    },
+    "softBody": {
+      "say": {
+        "couldNotChange": "Could not change the outline: {error}",
+        "couldNotChangeFailed": "Could not change the outline: the command failed",
+        "notMade": "The outline could not be made."
+      }
+    }
+  }
+}

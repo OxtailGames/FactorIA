@@ -1,0 +1,12 @@
+{
+  "editor": {
+    "trust": {
+      "say": {
+        "folderTrusted": "This folder is trusted.",
+        "folderTrustedReopen": "This folder is trusted. Reopening the project...",
+        "versionTrusted": "This version is trusted.",
+        "versionTrustedReopen": "This version is trusted. Reopening the project..."
+      }
+    }
+  }
+}

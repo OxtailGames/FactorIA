@@ -133,7 +133,7 @@ std::string sky_material_params_doc() {
     return "Values for the params and textures of skyMaterial, an object keyed by the name declared in the material "
            "file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for "
            "textures. Example: {\"horizonGlow\": [1, 0.4, 0.1, 1], \"stars\": \"textures/stars.png\"}. Unnamed params "
-           "keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings panel shows "
+           "keep the material's defaults. Ignored while skyMaterial is empty. The editor's Scene settings show "
            "one control per param of the material.";
 }
 
@@ -589,6 +589,7 @@ static void register_core_and_2d(TypeRegistry& r) {
                "page, showTags [\"page_left\"]. Assign a whole new array to change it from a script "
                "(cam.showTags = [\"page_right\"]); a tag added with entity.addTag(...) takes effect on the next frame "
                "drawn.")
+        .elements("string")
         .field("hideTags", &Camera::hideTags,
                "Culling mask, the block list: an array of tag names (EntityInfo \"tags\"), default [] = nothing "
                "hidden. The camera "
@@ -601,6 +602,7 @@ static void register_core_and_2d(TypeRegistry& r) {
                "render-target pages so it does not also see the pages' own content: hideTags [\"page_left\", "
                "\"page_right\"]. "
                "A tag in both showTags and hideTags is an error for `factoria validate`.")
+        .elements("string")
         .field("areaCulling", &Camera::areaCulling,
                "Whether this camera is culled by the OcclusionArea / OcclusionPortal rooms (default true): with true a "
                "mesh in a room is drawn only when a chain of open portals the camera sees leads to it from the "
@@ -1300,7 +1302,8 @@ static void register_core_and_2d(TypeRegistry& r) {
                "boundsMax.")
         .field("tags", &LevelPiece::tags,
                "An array of strings, free labels of the piece (\"start\", \"boss\", \"dead-end\"). Entries that "
-               "are not strings are ignored.");
+               "are not strings are ignored.")
+        .elements("string");
 
     r.add<Interpolation>("Interpolation",
                          "Draws this entity at the pose BETWEEN the last two fixed simulation steps, so a 60 Hz "
@@ -1427,6 +1430,7 @@ static void register_core_and_2d(TypeRegistry& r) {
                "polygon only: the outline as a flat array of numbers [x0, y0, x1, y1, ...] in the entity's local "
                "space (world units before the Transform's scale and rotation, +y up), at least 3 points (6 numbers) "
                "in order around the shape. The shape may be convex or concave. Default [] (blocks nothing).")
+        .elements("number")
         .field("size", &ShadowCaster2D::size,
                "box only: [width, height] in world units, centred on the entity, before its scale. Both must be "
                "above 0. Default [32, 32].")
@@ -1624,6 +1628,7 @@ static void register_core_and_2d(TypeRegistry& r) {
                "skips still fires, and pingpong shows its middle frames twice. Example: [{\"clip\": \"attack\", "
                "\"frame\": 9, "
                "\"feel\": [{\"action\": \"hitStop\", \"duration\": 0.06}, {\"action\": \"shake\", \"amount\": 0.3}]}].")
+        .elements("object")
         .field("ended", &SpriteAnimator::ended,
                "Runtime state: a non-looping clip reached its end (clipEnded was sent).")
         .runtime_only()
@@ -1688,6 +1693,7 @@ static void register_core_and_2d(TypeRegistry& r) {
             "looked up in the whole scene. The order is the bone index of `weights` and `bindPose`. At most 64 bones. "
             "A name that finds no Bone2D is logged once, with a \"did you mean\", and that bone is left out. [] = no "
             "skin.")
+        .elements("string")
         .field(
             "weights", &SpriteSkin::weights,
             "How the vertices follow the bones. \"auto\" (default): each vertex follows the nearest bones (at most 4), "
@@ -1942,6 +1948,7 @@ static void register_core_and_2d(TypeRegistry& r) {
             "batch, "
             "and a script may change the stops every frame. An entry that is not [number, colour] is skipped with one "
             "warning.")
+        .elements("list")
         .enum_field(
             "gradientEase", &Shape2D::gradientEase,
             {"linear",    "smoothstep", "quadIn",     "quadOut",   "quadInOut", "cubicIn",    "cubicOut", "cubicInOut",
@@ -2221,6 +2228,7 @@ static void register_core_and_2d(TypeRegistry& r) {
                "List of plain tile indices (no flip flags) that block movement; static colliders are generated for "
                "them. A "
                "flipped or rotated copy of a solid tile is still solid. Empty = nothing collides.")
+        .elements("integer")
         .field(
             "terrains", &Tilemap::terrains,
             "Autotile rules: an array of terrains that tilemap.paint_terrain (scripts: entity.tilemap.paintTerrain) "
@@ -2244,6 +2252,7 @@ static void register_core_and_2d(TypeRegistry& r) {
             "so no border is drawn there; default \"empty\"). image.tileset.build writes the terrain of a tileset it "
             "bakes; "
             "tilemap.set_terrains sets them from a rules file. Empty = no rules.")
+        .elements("object")
         .field("logic", &Tilemap::logic,
                "Logic layer: ONE flat array of width*height integers with the same size and row order as `tiles` "
                "(row-major, row 0 at the TOP), or an array of rows in a scene or prefab file (the loader flattens it; "
@@ -2290,6 +2299,7 @@ static void register_core_and_2d(TypeRegistry& r) {
             "tile animates. The renderer compares this list with the one its table was built from every frame, so "
             "list only the tiles that animate. Problems are reported when the scene loads; an entry with a problem is "
             "skipped.")
+        .elements("object")
         .field(
             "tileShapes", &Tilemap::tileShapes,
             "Collision shapes of single tiles: [{\"tile\": 7, \"shapes\": [{\"rect\": [x, y, w, h]}, "
@@ -2304,6 +2314,7 @@ static void register_core_and_2d(TypeRegistry& r) {
             "the "
             "last one every fixed step to notice a change, so a very long list costs a little per step. Problems are "
             "reported when the scene loads.")
+        .elements("object")
         .field("color", &Tilemap::color, "Tint multiplied with the tileset.")
         .field("layer", &Tilemap::layer, "Draw order. Defaults below sprites (-10).")
         .field("lit", &Tilemap::lit,
@@ -2423,22 +2434,26 @@ static void register_core_and_2d(TypeRegistry& r) {
                "[r, g, b, a]). At most 16 keys. [] (default) = startColor -> endColor. A form that does not parse is "
                "reported "
                "with the right form, and the emitter falls back to startColor -> endColor.")
+        .elements("list")
         .field("sizeCurve", &ParticleEmitter::sizeCurve,
                "Multiplies the size over life: [[0, 0.2], [0.2, 1], [1, 0]] pops in and shrinks away. Keys are "
                "[position, value]; "
                "{\"keys\": [...], \"interp\": \"smooth\"} eases between them (interp: linear, smooth, step); a plain "
                "number is a "
                "constant. It multiplies startSize -> endSize, so [] (default) leaves the size as it was.")
+        .elements("list")
         .field("speedCurve", &ParticleEmitter::speedCurve,
                "Multiplies how fast a particle flies over its life, in the same form as sizeCurve: [[0, 1], [1, 0]] "
                "slows it to a stop. "
                "The particle's velocity is not changed, only the distance it covers per second, so gravity and drag "
                "still act on "
                "the real velocity. [] (default) = 1.")
+        .elements("list")
         .field("alphaCurve", &ParticleEmitter::alphaCurve,
                "Multiplies the alpha over life, in the same form as sizeCurve: [[0, 0], [0.1, 1], [1, 0]] fades in and "
                "out whatever "
                "the colours are. [] (default) = 1.")
+        .elements("list")
         .field("sizeVariance", &ParticleEmitter::sizeVariance,
                "Random +- fraction of the size, chosen once per particle (0.3 = between 70% and 130%). Default 0.")
         .range(0, 1)
@@ -2575,12 +2590,14 @@ static void register_core_and_2d(TypeRegistry& r) {
                "Multiplies trailWidth along the ribbon, position 0 = the head, 1 = the oldest point: [[0, 1], [1, 0]] "
                "(also what [] "
                "means) tapers to a point; [[0, 1], [1, 1]] keeps it as wide.")
+        .elements("list")
         .field("trailGradient", &ParticleEmitter::trailGradient,
                "Colour along the ribbon, position 0 = the head, 1 = the oldest point, in the form of colorGradient. [] "
                "(default) = "
                "the particle's own colour fading to transparent at the tail. The particle's alphaCurve and the "
                "entity's tint "
                "multiply it.")
+        .elements("list")
         // ---- sub-emitters ----
         .field(
             "subEmitters", &ParticleEmitter::subEmitters,
@@ -2599,6 +2616,7 @@ static void register_core_and_2d(TypeRegistry& r) {
             "(90 = along the normal). Limits: 2 levels deep, 32 particles per event, 8 sub-emitters per emitter, 256 "
             "sub-emitter "
             "particles per step, and each sub-emitter's own maxParticles; what does not fit is not born. Default {}.")
+        .elements("object")
         // ---- collision ----
         .enum_field("collision", &ParticleEmitter::collision, {"none", "plane", "tilemap"},
                     "What particles bounce on. none (default). plane: the plane collisionPlane. tilemap: the "
@@ -2649,6 +2667,7 @@ static void register_core_and_2d(TypeRegistry& r) {
                "is kept. [] (default) "
                "= the project's palette (assets.json style.palette); with neither, colours are only snapped in alpha "
                "steps.")
+        .elements("color")
         .field("seed", &ParticleEmitter::seed,
                "0 (default): the random run is derived from the entity's stable id. Another number gives another run, "
                "and the same number "
@@ -2933,6 +2952,7 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "`materialParams` applies to all of them. Not lightmapped. An entry that is not a text, a \"sprite\", "
                "\"sky\", \"post\" or \"compute\" material, or a material with buffers is drawn with the engine's "
                "shader. `factoria validate` checks the names and the files. Ignored by built-in shapes.")
+        .elements("string")
         .field("lods", &MeshRenderer::lods,
                "Lower-detail meshes the renderer swaps in with distance, an array ordered from the nearest: "
                "[{\"mesh\": \"assets/models/lamp.lod1.glb\", \"distance\": 12}, {\"mesh\": "
@@ -2951,6 +2971,7 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "chooses the level, and the shadows and the probe and GI captures draw the level it chose; a "
                "split-screen camera chooses for its own view. With lodCrossFade above 0 the switch fades (see "
                "lodCrossFade).")
+        .elements("object")
         .field(
             "instances", &MeshRenderer::instances,
             "0 (default) = a normal draw of the mesh. N > 0 = ONE draw of N instances of the mesh, whose data the "
@@ -3495,9 +3516,11 @@ static void register_lighting3d(TypeRegistry& r) {
                "Culling mask, the allow list: an array of tag names, default [] = capture everything. When it is not "
                "empty the capture draws only the entities that have one of these tags or a parent that does (as "
                "Camera.showTags).")
+        .elements("string")
         .field("hideTags", &ReflectionProbe::hideTags,
                "Culling mask, the deny list: an entity with one of these tags (or a parent that has) is not in the "
                "capture (as Camera.hideTags). Default [].")
+        .elements("string")
         .enum_field("update", &ReflectionProbe::update, {"everyFrame", "timeSliced", "onDemand"},
                     "Only for mode realtime. A capture is six cube faces and the filtering, and all realtime probes "
                     "together draw at most the renderer's face budget a frame (2 by default), so a capture takes "
@@ -3549,6 +3572,7 @@ static void register_lighting3d(TypeRegistry& r) {
                "Extra single probes: an array of [x, y, z] world positions, up to 256. A manual probe lights the "
                "objects within 5 metres of it (the nearer, the stronger), next to the grid's own. Use them for a "
                "corridor or a corner the grid is too coarse for. A bad entry is an error when baking.")
+        .elements("vec3")
         .field("showGizmo", &LightProbeGroup::showGizmo,
                "The editor draws every probe of this group as a small sphere coloured by the baked light it holds "
                "(grey before the first bake, red when the bake found it inside geometry). Not drawn in the game.");
@@ -3638,9 +3662,11 @@ static void register_lighting3d(TypeRegistry& r) {
         .field("showTags", &RealtimeGI::showTags,
                "Culling mask, the allow list: an array of tag names, default [] = capture everything. When it is not "
                "empty a capture draws only the entities that have one of these tags or a parent that does.")
+        .elements("string")
         .field("hideTags", &RealtimeGI::hideTags,
                "Culling mask, the deny list: an entity with one of these tags (or a parent that has) is not in the "
-               "captures (use it for the player or for particles). Default [].");
+               "captures (use it for the player or for particles). Default [].")
+        .elements("string");
 }
 
 // No feature: the keyframed 2D clips of `clips` are 2D game functionality, so the playable profile has the Animator too. Only its
@@ -3680,6 +3706,7 @@ static void register_animator(TypeRegistry& r) {
             "Animator "
             "plays a skinned glTF (a rig.bake .glb): they pose its bones, and sit next to the model's own animations. "
             "`clip`, `states` and play() name these either way.")
+        .elements("string")
         .field("speed", &Animator::speed,
                "Playback speed multiplier: 1 = authored speed, 2 = twice as fast, 0 = frozen. A state machine writes "
                "the size of the state's `speed` here; a negative one plays the clip backwards.")
@@ -3716,6 +3743,7 @@ static void register_animator(TypeRegistry& r) {
                "(docs/animation/ANIMATION_GRAPH.md, \"Blend states\"). A state with `states`, `entry` and "
                "`transitions` instead of `clip` is a machine of its own (\"Substates\"). Example: "
                "{\"idle\": {\"clip\": \"Idle\"}, \"run\": {\"clip\": \"Run\", \"onEnter\": \"started_running\"}}.")
+        .elements("object")
         .field(
             "transitions", &Animator::transitions,
             "State machine transitions, an array checked in order every step; the first that matches fires. Each: "
@@ -3727,6 +3755,7 @@ static void register_animator(TypeRegistry& r) {
             "such as `speed > 0.1`, `!grounded && vy < -4`, `jump || (hp <= 0 && !dead)`. A trigger set with "
             "animator.trigger(name) is true for one step where its name stands alone. onFinish: true fires when the "
             "current non-looping clip ended (alone or together with `when`).")
+        .elements("object")
         .asset_field(
             "graph", &Animator::graph, "animgraph",
             "A *.animgraph.json file (format factoria.animgraph/1) with the state machine: params, states and "
@@ -3745,6 +3774,7 @@ static void register_animator(TypeRegistry& r) {
             "layer may also have blend, space (\"local\" or \"model\"), sync (\"base\" or a layer) and root "
             "(docs/animation/ANIMATION_3D_LAYERS.md). Example: [{\"name\": \"upper\", \"clip\": \"Aim\", \"mask\": "
             "{\"bones\": [\"spine*\"]}}].")
+        .elements("object")
         .field("events", &Animator::events,
                "Clip events, an array of {clip, time, name?, feel?, blend?}: when the clip's time passes `time` "
                "(seconds) the game event "
@@ -3758,6 +3788,7 @@ static void register_animator(TypeRegistry& r) {
                "\"all\" (any clip that weighs more than 0.01). Example: [{\"clip\": \"Walk\", \"time\": 0.3, \"name\": "
                "\"footstep\"}, "
                "{\"clip\": \"Attack\", \"time\": 0.2, \"feel\": {\"action\": \"hitStop\", \"duration\": 0.06}}].")
+        .elements("object")
         .field("state", &Animator::state,
                "State machine: the state the animator is in (the start state when set in the scene; empty = the first "
                "state of `states`), as a path inside machines (\"locomotion/run\"). Updated as transitions fire; "
@@ -3834,6 +3865,7 @@ static void register_geometry_cache(TypeRegistry& r) {
         .field("materials", &GeometryCache::materials,
                "Materials by slot name of the cache: {\"cloth\": \"materials/cloth.material.json\"}. assets.inspect "
                "lists the slot names of each track.")
+        .elements("string")
         .asset_field("texture", &GeometryCache::texture, "texture", "Base color texture. Empty = none.")
         .asset_field("normalMap", &GeometryCache::normalMap, "texture",
                      "Tangent-space normal map (glTF convention, +Y up). Needs a cache with UVs.")
@@ -3890,6 +3922,7 @@ static void register_morph_weights(TypeRegistry& r) {
                "weights follow the model's own order, the union of the targets of all its meshes by name, first seen "
                "first. The engine never fills it from the model, so a script reads the same with and without a "
                "renderer; a game may set it to choose its own order.")
+        .elements("string")
         .field("weights", &MorphWeights::weights,
                "One number per name, in the same order: 0 = the base shape, 1 = the full target. Values outside 0..1 "
                "are allowed (an exaggerated expression). A missing entry counts as 0 and extra entries are ignored. "
@@ -3981,6 +4014,7 @@ static void register_face_components(TypeRegistry& r) {
                "nearest one that has (docs/animation/ANIMATION_FACES.md, \"Sprite faces\"). Empty = the sheet's clips "
                "named "
                "viseme_<name> (viseme_aa, viseme_PP...).")
+        .elements("integer")
         .field("playing", &LipSync::playing,
                "True while the track runs. Set it true to start from the beginning (a track with no `source`); set it "
                "false to stop (the mouth closes). It becomes false when the track ends. With a `source` it follows the "
@@ -4104,6 +4138,7 @@ static void register_ik3d(TypeRegistry& r) {
             "[{\"type\": \"lookAt\", \"bone\": \"head\", \"target\": \"player\"}, {\"type\": \"foot\", \"side\": "
             "\"l\"}, "
             "{\"type\": \"foot\", \"side\": \"r\"}]. Problems are logged once; `ik3d.check` lists all of them.")
+        .elements("object")
         .field("pelvis", &IK3D::pelvis,
                "Foot placement: the bone moved vertically so the feet reach lower or higher ground ('root' = the hips "
                "of every "
@@ -4158,6 +4193,7 @@ static void register_bone_constraints(TypeRegistry& r) {
             "[x, y, z], in the frame the bone has at rest. `weight` 0..1 (1): how far from the bone's own rotation "
             "towards the constrained one. `sourceFrame` (roll, rotation): a quaternion [x, y, z, w] applied to the "
             "source's turn, for a source whose axes are laid out differently from the bone's.")
+        .elements("object")
         .field("status", &BoneConstraints::status,
                "Runtime state: one object per entry, {type, bone, source, used}; used:false comes with `problem`.")
         .runtime_only()
@@ -4212,6 +4248,7 @@ static void register_crowd(TypeRegistry& r) {
                "Object {\"idle\": ..., \"walk\": ..., \"run\": ...}: for each, a clip name of the model or the path of "
                "a 3D clip file (*.anim3d.json). A missing key = that clip is not used (an agent that is slower than "
                "that gait plays the next one it has).")
+        .elements("string")
         .asset_field("impostor", &Crowd::impostor, "any",
                      "Project-relative path of an animated impostor atlas (`model.bake_impostor` with a clip) that the "
                      "agents beyond the animated-impostor distance of the graphics preset show. Empty = none: far "
@@ -4231,6 +4268,7 @@ static void register_crowd(TypeRegistry& r) {
                "Optional array of world positions [x, y, z]. Each agent walks to the one it was given when it "
                "appeared (by its index), so a crowd can split over several exits. Empty = every agent walks to "
                "`goal`.")
+        .elements("vec3")
         .field("bounds", &Crowd::bounds,
                "Object {\"min\": [x, y, z], \"max\": [x, y, z]} in world metres: the area of the navigation grid the "
                "agents steer on. Static boxes, spheres and capsules inside it (no RigidBody3D, or a Static one) that "
@@ -4291,6 +4329,7 @@ static void register_motion_matcher(TypeRegistry& r) {
                "Object {\"trajectory\": w, \"feet\": w, \"hips\": w} with numbers 0 or more: how much each part of "
                "the cost counts (the future path, the feet, the hip speed). A missing key = 1; a key that is not one "
                "of the three, or a value that is not a number, is said once in the log and counts 1.")
+        .elements("number")
         .field("searchInterval", &MotionMatcher::searchInterval,
                "Seconds between two searches of the database (0.016 to 1; the matcher also searches at once when the "
                "frame playing no longer goes where the character wants, or when its clip ends). Shorter reacts faster "
@@ -4942,6 +4981,7 @@ static void register_physics3d(TypeRegistry& r) {
                "Names of the clips it gets up with, each starting as the body lies: [\"get_up_front\", "
                "\"get_up_back\"]. Empty = those two names, the ones the model or its Animator has. With none it "
                "blends to the present animation.")
+        .elements("string")
         .field("resumeState", &Ragdoll::resumeState,
                "Animator.state written when getting up ends, so the state machine goes on from there. Empty = the "
                "state is left as it is. ragdoll.create fills it with the state the Animator has.")
@@ -4976,6 +5016,7 @@ static void register_physics3d(TypeRegistry& r) {
         .field("strengths", &Ragdoll::strengths,
                "Factor of `power` per bone, for that bone and everything below it (the nearest one wins): "
                "{\"spine_2\": 1, \"arm_upper_l\": 0.3}. Bone names or rig roles; 0..4, 1 where nothing is said.")
+        .elements("number")
         .field("balance", &Ragdoll::balance,
                "0..1: how hard a physical pelvis is pulled to where the animation has it, weight included, so a "
                "powered body can stand and walk. 0 (default) = no pull, it falls.")
@@ -4985,6 +5026,7 @@ static void register_physics3d(TypeRegistry& r) {
                "everything below are physical, moved by `power`; the rest stay on their bones and the character goes "
                "on walking. [\"arm_upper_l\", \"arm_upper_r\"] = the arms, [\"spine_1\"] = above the hips, "
                "[\"root\"] (the pelvis) = all of it. Empty (default) = none.")
+        .elements("string")
         .field("fallImpulse", &Ragdoll::fallImpulse,
                "N*s: a ragdoll.hit with at least this impulse makes the whole character go limp. 0 (default) = no hit "
                "does.")
@@ -5194,6 +5236,7 @@ static void register_audio_to_ui(TypeRegistry& r) {
                "ParticleEmitter.sizeCurve: {\"keys\": [...], \"interp\": \"smooth\"} eases between keys, at most 16 "
                "keys. [] (default) or a form that does not parse (the log says why) = the linear curve. refDistance "
                "and rolloffFactor do not apply to it.")
+        .elements("list")
         .field("coneInnerAngle", &AudioSource::coneInnerAngle,
                "Spatial only: full angle in degrees of the cone around `coneAxis` where the sound is at full volume. "
                "360 (default) = no cone, the sound is the same in every direction. The cone points where the entity "
@@ -6570,6 +6613,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                    "Colour of each series: an array of colours (\"#rrggbb\", a name or [r, g, b, a]). Series beyond "
                    "the list start over "
                    "from its first colour; an empty list uses a built-in palette.")
+            .elements("color")
             .field("min", &Chart::min, "Lowest value of the axis. null (default) = automatic.")
             .field("max", &Chart::max, "Highest value of the axis. null (default) = automatic.")
             .field("baseline", &Chart::baseline,
@@ -6592,6 +6636,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                    "Sample indexes (counted from the first value of the longest series) where a thin vertical rule is "
                    "drawn, e.g. "
                    "the first day of each season: [7, 14]. null = none.")
+            .elements("integer")
             .field("baselineColor", &Chart::baselineColor, "Colour of the baseline rule.")
             .field("markColor", &Chart::markColor, "Colour of the vertical rules of `marks`.")
             .field("lineWidth", &Chart::lineWidth, "Thickness of a line chart's lines, in UI units.")
@@ -6781,6 +6826,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
             "\"clear\"}, {\"hour\": 15, \"state\": \"rain\"}]. The entry in force is the last one at or before the "
             "hour (before the first one of the day, the last one of the day before). At most 256 entries; "
             "entries that are not valid are skipped.")
+        .elements("object")
         .field(
             "seed", &Weather::seed,
             "The seed of the random streams (the seeded picks and the lightning). Same seed, same weather. Default 1.")
@@ -6788,6 +6834,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "mode seeded: JSON array of {\"state\": name or path, \"weight\": number >= 0 (default 1)}, e.g. "
                "[{\"state\": \"clear\", \"weight\": 3}, {\"state\": \"rain\", \"weight\": 1}]. At most 64 entries. "
                "A pool with no weight above 0 leaves the weather as it is, with a warning.")
+        .elements("object")
         .field("minDuration", &Weather::minDuration,
                "mode seeded: the shortest time in seconds of game time a picked state is kept. Default 120.")
         .range(0, 86400)
@@ -6838,12 +6885,14 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
             "built-in states a sound, e.g. {\"rain\": \"audio/rain.ogg\", \"storm\": {\"clip\": \"audio/storm.ogg\", "
             "\"volume\": 0.8}, \"snow\": false}. A value of false (or null, or \"\") turns the bed of that state off. "
             "The clip loops, at its volume times the strength of the rain or wind of the state. Default {}.")
+        .elements("string")
         .field(
             "thunder", &Weather::thunder,
             "List of clip paths played on a lightning flash, e.g. [\"audio/thunder1.ogg\", \"audio/thunder2.ogg\"] "
             "(at most 16). Not empty: it replaces the `thunder` list of the state's document. The clip is picked and "
             "the delay (up to 6 seconds, the farther the strike the later and quieter) is derived from the Weather's "
             "seeded lightning stream, so a seed gives the same storm every run. Default [] (the document's list).")
+        .elements("string")
         .field(
             "precipitationParticles", &Weather::precipitationParticles,
             "true (default): while the weather lets something fall (rain, snow or dust; `precipitation` above 0) the "
@@ -6862,6 +6911,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
             "where the drops are born (a box around the camera), that they live in world space, that they follow the "
             "scene's wind and that at most 4000 live. A kind with no entry, or a prefab that cannot be read (warned "
             "once), uses the built-in look. Read once per path. Default {}.")
+        .elements("string")
         .field("wetnessRise", &Weather::wetnessRise,
                "How fast wetness rises toward the state's target, per second of game time (0.1: ten seconds to go from "
                "dry to wet). Default 0.1.")

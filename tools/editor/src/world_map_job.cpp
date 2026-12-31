@@ -6,6 +6,7 @@
 #include <format>
 #include <new>
 
+#include "fa/platform/app.h"
 #include "fa/scene/terrain.h"
 #include "world_map_model.h"
 
@@ -18,6 +19,13 @@ std::vector<std::uint8_t> to_bytes(const std::vector<std::uint16_t>& v) {
     std::vector<std::uint8_t> out(v.size() * sizeof(std::uint16_t));
     if (!v.empty()) std::memcpy(out.data(), v.data(), out.size());
     return out;
+}
+
+WorldRect join(WorldRect a, WorldRect b) {
+    if (a.empty()) return b;
+    if (b.empty()) return a;
+    const int x = std::min(a.x, b.x), y = std::min(a.y, b.y);
+    return {x, y, std::max(a.x + a.w, b.x + b.w) - x, std::max(a.y + a.h, b.y + b.h) - y};
 }
 
 std::vector<std::uint16_t> crop(const TerrainHeights& h, int x0, int y0, int w, int rows) {
@@ -80,9 +88,12 @@ void WorldMapJob::cancel() {
         staleDropped_ += int(results_.size());
         results_.clear();
         plan_.reset();
+        patches_.clear();
     }
     cv_.notify_all();
     pending_.clear();
+    feed_ = {};
+    fedW_ = fedH_ = 0;  // what was dropped is not in the worker's copy: the next rebuild hands all of it over
 }
 
 int WorldMapJob::tile_of(int column, int row) const {
@@ -96,6 +107,7 @@ void WorldMapJob::set_hooks(Hooks hooks) {
 }
 
 bool WorldMapJob::busy() const {
+    if (feeding()) return true;
     std::lock_guard lock(mu_);
     return plan_ && finishedGen_ != plan_->gen;
 }
@@ -119,7 +131,8 @@ Result<void> WorldMapJob::rebuild_all(const WorldGrid& elevation) {
                                               WorldRect{0, 0, elevation.w, elevation.h});
     if (!tiles) return tiles.error();
     for (const WorldRect& t : *tiles) pending_[tile_of(t.x, t.y)] = t;
-    submit(elevation);
+    fedW_ = fedH_ = 0;
+    submit(elevation, WorldRect{0, 0, elevation.w, elevation.h});
     return {};
 }
 
@@ -130,38 +143,72 @@ Result<void> WorldMapJob::rebuild_region(const WorldGrid& elevation, WorldRect c
     auto tiles = refine_detail_affected_tiles(params_, samples_, elevation.w, elevation.h, changed);
     if (!tiles) return tiles.error();
     for (const WorldRect& t : *tiles) pending_[tile_of(t.x, t.y)] = t;
-    submit(elevation);
+    submit(elevation, changed);
     return {};
 }
 
-void WorldMapJob::submit(const WorldGrid& elevation) {
-    auto plan = std::make_shared<Plan>();
-    plan->base = std::make_shared<const WorldGrid>(elevation);
-    plan->params = params_;
-    plan->samples = samples_;
-    plan->whole = int(pending_.size()) == tileCount_;
-    if (plan->whole) {
-        // A whole map is built in bands of whole tile rows (full width), so a newer change or cancel() is noticed between two bands
-        // and not after the whole map. A map of up to kWholeBandTiles tile rows is one band: one refine_detail, as always.
-        if (tilesX_ <= kWholeBandTiles) {
-            plan->rects.push_back({0, 0, samples_, samples_});
-        } else {
-            for (int ty = 0; ty < tilesX_; ty += kWholeBandTiles) {
-                const int y0 = ty * kWorldMapTile;
-                const int y1 = ty + kWholeBandTiles >= tilesX_ ? samples_ : (ty + kWholeBandTiles) * kWorldMapTile;
-                plan->rects.push_back({0, y0, samples_, y1 - y0});
-            }
-        }
-    } else
-        for (const auto& [index, rect] : pending_) plan->rects.push_back(rect);
+void WorldMapJob::submit(const WorldGrid& elevation, WorldRect changed) {
+    if (copyLost_.exchange(false)) fedW_ = fedH_ = 0;
+    if (elevation.w != fedW_ || elevation.h != fedH_) changed = {0, 0, elevation.w, elevation.h};
+    fedW_ = elevation.w;
+    fedH_ = elevation.h;
+    const int x0 = std::clamp(changed.x, 0, elevation.w), y0 = std::clamp(changed.y, 0, elevation.h);
+    changed = {x0, y0, std::clamp(changed.x + changed.w, 0, elevation.w) - x0,
+               std::clamp(changed.y + changed.h, 0, elevation.h) - y0};
+    feed_ = join(feed_, changed);
     {
         std::lock_guard lock(mu_);
-        plan->gen = gen_.load() + 1;
-        gen_.store(plan->gen);
+        gen_.fetch_add(1);                      // what is being built is from before the change
         staleDropped_ += int(results_.size());  // results of the generation before are obsolete
         results_.clear();
-        plan_ = plan;
-        if (!thread_.joinable()) thread_ = std::thread([this] { run(); });
+        plan_.reset();
+    }
+    cv_.notify_all();
+    if (std::size_t(feed_.w) * std::size_t(feed_.h) <= copyPixels_) feed(elevation);
+}
+
+void WorldMapJob::feed(const WorldGrid& elevation) {
+    if (feed_.empty() || elevation.w != fedW_ || elevation.h != fedH_) return;
+    const int rows =
+        std::min(feed_.h, int(std::clamp<std::size_t>(copyPixels_ / std::size_t(feed_.w), 1, std::size_t(feed_.h))));
+    Patch patch{elevation.w, elevation.h, elevation.cellSize, {feed_.x, feed_.y, feed_.w, rows}, {}};
+    patch.v.reserve(std::size_t(feed_.w) * std::size_t(rows));
+    for (int y = feed_.y; y < feed_.y + rows; ++y) {
+        const float* row = elevation.v.data() + std::size_t(y) * std::size_t(elevation.w) + std::size_t(feed_.x);
+        patch.v.insert(patch.v.end(), row, row + feed_.w);
+    }
+    feed_.y += rows;
+    feed_.h -= rows;
+    std::shared_ptr<Plan> plan;
+    if (feed_.h <= 0) {  // the copy holds it all: the build can start
+        feed_ = {};
+        plan = std::make_shared<Plan>();
+        plan->params = params_;
+        plan->samples = samples_;
+        plan->whole = int(pending_.size()) == tileCount_;
+        if (plan->whole) {
+            // A whole map is built in bands of whole tile rows (full width), so a newer change or cancel() is noticed between two
+            // bands and not after the whole map. A map of up to kWholeBandTiles tile rows is one band: one refine_detail, as always.
+            if (tilesX_ <= kWholeBandTiles) {
+                plan->rects.push_back({0, 0, samples_, samples_});
+            } else {
+                for (int ty = 0; ty < tilesX_; ty += kWholeBandTiles) {
+                    const int y0 = ty * kWorldMapTile;
+                    const int y1 = ty + kWholeBandTiles >= tilesX_ ? samples_ : (ty + kWholeBandTiles) * kWorldMapTile;
+                    plan->rects.push_back({0, y0, samples_, y1 - y0});
+                }
+            }
+        } else
+            for (const auto& [index, rect] : pending_) plan->rects.push_back(rect);
+    }
+    {
+        std::lock_guard lock(mu_);
+        patches_.push_back(std::move(patch));
+        if (plan) {
+            plan->gen = gen_.load();
+            plan_ = plan;
+            if (!thread_.joinable()) thread_ = std::thread([this] { run(); });
+        }
     }
     cv_.notify_all();
 }
@@ -172,8 +219,27 @@ void WorldMapJob::run() {
         cv_.wait(lock, [&] { return stop_ || (plan_ && plan_->gen != finishedGen_); });
         if (stop_) return;
         const std::shared_ptr<const Plan> plan = plan_;
+        const std::vector<Patch> patches = std::exchange(patches_, {});
         const Hooks hooks = hooks_;
         lock.unlock();
+        progress_.store(0.0f);
+        try {
+            for (const Patch& p : patches) {
+                if (painted_.w != p.w || painted_.h != p.h) {
+                    // A new copy starts with the top rows of the whole map; any other piece belonged to one that was lost.
+                    if (p.rect.x != 0 || p.rect.y != 0 || p.rect.w != p.w) continue;
+                    painted_ = make_world_grid(p.w, p.h, p.cellSize);
+                }
+                painted_.cellSize = p.cellSize;
+                for (int y = 0; y < p.rect.h; ++y)
+                    std::copy_n(p.v.begin() + std::ptrdiff_t(y) * p.rect.w, p.rect.w,
+                                painted_.v.begin() + std::ptrdiff_t(p.rect.y + y) * p.w + p.rect.x);
+            }
+        } catch (const std::bad_alloc&) {
+            painted_ = {};  // every tile of the plan says so
+            copyLost_.store(true);
+        }
+        std::size_t done = 0;
         // A whole map in several bands is one result: the bands are joined here, and nothing is published when a newer change or
         // cancel() interrupted it between two bands.
         const bool banded = plan->whole && plan->rects.size() > 1;
@@ -194,14 +260,16 @@ void WorldMapJob::run() {
             TileResult r;
             r.gen = plan->gen;
             r.rect = rect;
-            auto g = plan->whole && !banded ? refine_detail(*plan->base, plan->params, plan->samples)
-                                            : refine_detail_tile(*plan->base, plan->params, plan->samples, rect);
+            auto g = plan->whole && !banded ? refine_detail(painted_, plan->params, plan->samples)
+                                            : refine_detail_tile(painted_, plan->params, plan->samples, rect);
             if (g)
                 r.grid = std::move(*g);
             else
                 r.error = g.error().to_string();
             if (hooks.afterTile) hooks.afterTile(plan->gen, rect);
+            progress_.store(float(++done) / float(plan->rects.size()));
             if (banded) {
+                app_wake("world map");  // the progress moved
                 if (!r.error.empty()) {
                     joined.error = std::move(r.error);
                     break;
@@ -225,6 +293,7 @@ void WorldMapJob::run() {
             else
                 ++staleDropped_;  // finished, but a newer change made it obsolete: never applied
             lock.unlock();
+            app_wake("world map");
         }
         if (banded && !interrupted) {
             lock.lock();
@@ -237,6 +306,7 @@ void WorldMapJob::run() {
         lock.lock();
         finishedGen_ = plan->gen;
         cv_.notify_all();
+        app_wake("world map");
     }
 }
 
@@ -493,6 +563,7 @@ void WorldMapOverlayJob::run() {
         }
         finishedSerial_ = mine;
         cv_.notify_all();
+        app_wake("world map");
     }
 }
 

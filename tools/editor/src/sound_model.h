@@ -1,4 +1,4 @@
-// The logic of the editor's Sound panel with no ImGui and no window: the sound being edited (a *.sfx.json patch, a *.audio.json document or a
+// The logic of the editor's Sound panel with no window: the sound being edited (a *.sfx.json patch, a *.audio.json document or a
 // plain .wav/.ogg), what it renders to, the measurements, the variants, the A/B slots and the undo steps. sound_panel.cpp draws it;
 // sound_tests.cpp and the autotest drive it.
 //
@@ -26,6 +26,7 @@
 #include "fa/core/json.h"
 #include "fa/tooling/audio_view.h"
 #include "image_model.h"
+#include "waveform_pyramid.h"
 
 namespace fa::editor {
 
@@ -62,19 +63,20 @@ struct SoundRender {
     std::optional<AudioLoop> loop;  // frames
     std::vector<AudioStepReport> steps;
     bool truncated = false;
-    int peakBlock = 64;  // frames per entry of peakMin / peakMax (the mid channel)
-    std::vector<float> peakMin, peakMax;
+    WaveformPyramid wave;  // levels of the mid channel, over `samples`
     AudioSpectrogram spectrogram;
     std::vector<std::string> inputs;  // documents: the project files the render read
     std::uint64_t id = 0;             // unique per render
     std::size_t frames() const { return channels > 0 ? samples.size() / std::size_t(channels) : 0; }
     // The mid sample of frame `i`.
     float mid(std::size_t i) const;
+    // Lowest, highest and mean energy of the mid channel in the frames [from, to).
+    WaveRange range(std::size_t from, std::size_t to) const { return wave.range(samples.data(), from, to); }
 };
 using SoundRenderPtr = std::shared_ptr<const SoundRender>;
 
-// Builds the measurements, peaks and spectrogram of rendered samples.
-SoundRenderPtr make_sound_render(const RenderedSound& sound);
+// Builds the measurements, waveform levels and whole-sound spectrogram of rendered samples, which it takes over.
+SoundRenderPtr make_sound_render(RenderedSound sound);
 
 // What an A/B slot plays.
 enum class SoundSlotKind { Current, Variant, Before, Baked };
@@ -150,8 +152,9 @@ public:
     void set_debounce_ticks(int n) { debounce_ = n; }
     // Renders what is wanted, blocking, until nothing is pending (tests, and the autotest's "wait for the render").
     void settle();
-    bool busy() const;      // a render is running or about to start
-    void request_render();  // after a change: the next tick (after the debounce) starts it
+    bool busy() const;                                 // a render is running or about to start
+    bool rendering() const { return running_.valid; }  // on its thread right now
+    void request_render();                             // after a change: the next tick (after the debounce) starts it
     SoundRenderPtr
     current() const;  // what the main view shows (the last finished render of this sound; null before the first)
     bool current_is_fresh() const;  // it was rendered from the file as it is now

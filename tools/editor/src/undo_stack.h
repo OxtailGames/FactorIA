@@ -13,7 +13,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <memory>
 #include <string>
+#include <type_traits>
+#include <unordered_set>
 #include <vector>
 
 #include "fa/core/json.h"
@@ -36,14 +40,89 @@ struct UndoCommand {
     std::uint64_t historyId = 0;
 };
 
+// An entry's commands: a deque (a drag over a selection takes the first command out and adds it at the end, once per
+// entity and write) behind a pointer. A deque's own move is not noexcept on every standard library, so a std::vector of
+// entries would copy each one, with its Json, when it grows; and an empty libstdc++ deque takes half a kilobyte.
+class UndoCommands {
+public:
+    using List = std::deque<UndoCommand>;
+    UndoCommands() = default;
+    UndoCommands(UndoCommands&&) noexcept = default;
+    UndoCommands& operator=(UndoCommands&&) noexcept = default;
+    UndoCommands(const UndoCommands& other) : impl_(other.impl_ ? std::make_unique<Impl>(*other.impl_) : nullptr) {}
+    UndoCommands& operator=(const UndoCommands& other) {
+        UndoCommands copy(other);
+        impl_ = std::move(copy.impl_);
+        return *this;
+    }
+
+    const List& list() const {
+        static const List kNone;
+        return impl_ ? impl_->list : kNone;
+    }
+    std::size_t size() const { return list().size(); }
+    bool empty() const { return list().empty(); }
+    const UndoCommand& front() const { return list().front(); }
+    const UndoCommand& operator[](std::size_t i) const { return list()[i]; }
+    List::const_iterator begin() const { return list().begin(); }
+    List::const_iterator end() const { return list().end(); }
+
+    // To change the list in any way: what holds_target() knew is forgotten.
+    List& edit() {
+        Impl& impl = made();
+        impl.indexed = false;
+        impl.targets.clear();
+        return impl.list;
+    }
+    // Whether a command has this target. The first question reads the list, the next ones do not, as long as it is
+    // changed through append() and move_to_back() only.
+    bool holds_target(const std::string& target) {
+        Impl& impl = made();
+        if (!impl.indexed) {
+            for (const UndoCommand& c : impl.list) impl.targets.insert(c.target);
+            impl.indexed = true;
+        }
+        return impl.targets.count(target) > 0;
+    }
+    void append(UndoCommand c) {
+        Impl& impl = made();
+        if (impl.indexed) impl.targets.insert(c.target);
+        impl.list.push_back(std::move(c));
+    }
+    // The list to look for a command in, and then move_to_back() it.
+    List& merging() { return made().list; }
+    // `c`, which has the target of the command at `at`, takes its place at the end.
+    void move_to_back(List::iterator at, UndoCommand c) {
+        impl_->list.erase(at);
+        impl_->list.push_back(std::move(c));
+    }
+
+private:
+    struct Impl {
+        List list;
+        std::unordered_set<std::string> targets;  // of `list`, while `indexed`
+        bool indexed = false;
+    };
+    Impl& made() {
+        if (!impl_) impl_ = std::make_unique<Impl>();
+        return *impl_;
+    }
+    std::unique_ptr<Impl> impl_;
+};
+
 struct UndoEntry {
     enum class Kind { Snapshot, Command, Special };
 
     Kind kind = Kind::Snapshot;
-    Json data;                         // Snapshot: the scene; Special: {"$key": ...}; Command: null
-    std::vector<UndoCommand> forward;  // Command only: what redo runs
-    std::vector<UndoCommand> inverse;  // Command only: what undo runs
-    size_t bytes = 0;                  // approximate memory of the entry (set by the constructors)
+    Json data;             // Snapshot: the scene; Special: {"$key": ...}; Command: null
+    UndoCommands forward;  // Command only: what redo runs
+    UndoCommands inverse;  // Command only: what undo runs
+    // Entries that lie together and share a number that is not 0 are one step: what one event of a window of the project
+    // changed (project_windows.h).
+    std::uint64_t group = 0;
+    size_t bytes = 0;  // approximate memory of the entry (set by the constructors)
+    // Snapshot: what the person marked in the assistant's changes with this step (ai_changes.h), moved with it.
+    std::shared_ptr<const struct ChangeMarkStep> aiMarks;
 
     UndoEntry() = default;
     // A raw Json is a Special entry when it is an object whose first key starts with '$', a Snapshot otherwise.
@@ -63,6 +142,8 @@ struct UndoEntry {
     // The payload of that special entry, or null.
     const Json& special_payload(const char* key) const;
 };
+// The stack is a std::vector: it moves its entries when it grows, and never copies them.
+static_assert(std::is_nothrow_move_constructible_v<UndoEntry>);
 
 // Approximate bytes a Json value takes in memory: nodes, strings, container slots. Never allocates; walks the value once.
 size_t estimate_json_bytes(const Json& j);
@@ -95,6 +176,11 @@ public:
     // (then nothing else changes). Returns true when a new entry was pushed.
     bool push_command(std::vector<UndoCommand> forward, std::vector<UndoCommand> inverse, bool coalesce,
                       CoalesceMode mode = CoalesceMode::Replace);
+
+    // True when the newest entry is one command with this (non-empty) target, undone by one command: a later write of the
+    // same drag only has to change that command (replace_newest), and Undo keeps what it had.
+    bool newest_is_only(const std::string& target) const;
+    void replace_newest(UndoCommand forward);
 
     bool empty() const { return v_.empty(); }
     size_t size() const { return v_.size(); }
@@ -131,6 +217,15 @@ private:
     size_t lost_ = 0;
     size_t maxEntries_ = kMaxEntries;
     size_t maxBytes_ = kMaxBytes;
+};
+
+// One gesture of many writes under one key (a brush stroke, a number being dragged): one undo step, which a cancel takes
+// back with everything it changed.
+struct EditGesture {
+    bool active = false, wrote = false;
+    std::string key;
+    UndoStack redoBefore;
+    bool dirtyBefore = false;
 };
 
 }  // namespace fa::editor

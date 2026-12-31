@@ -92,7 +92,7 @@ display output.
   (`engine/runtime/data/postprocess_presets.json`, `fa/runtime/postprocess_presets.h`; `postprocess_preset_fields` gives the fields a
   look writes, replace or `keep`, Entity fields never touched, and is shared with the editor's undo plan). `postprocess.get
   {resolved}` runs `resolve_post_stack` with a `PostTrace` (which layer wrote each field) through `fa::render::post_stack_report`
-  (`post_report.h`) on the CPU, for the camera `rendering_cameras()` puts first. The editor's Post-processing panel
+  (`post_report.h`) on the CPU, for the camera `rendering_cameras()` puts first. The editor's Post-processing section
   (`tools/editor/src/postfx_panel.cpp`) draws that report and writes only through `postprocess.set` / `apply_preset`; its A/B check is
   `Renderer::set_post_bypass`, which makes `build_camera` declare no stack (data untouched).
 - **The stack's passes and the final pass (`src/postprocess.{h,cpp}`, `shaders/post.glsl`, `shaders/exposure.glsl`).** `build_graph`

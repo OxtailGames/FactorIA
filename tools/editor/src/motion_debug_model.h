@@ -1,4 +1,4 @@
-// The motion matching debug view without ImGui: the text rows of the Animation panel's "Motion matching" section and the paths the
+// The motion matching debug view without widgets: the text rows of the Animation panel's "Motion matching" section and the paths the
 // viewport draws, both read from the JSON of motion_match_debug (anim3d.motion_debug), so a test needs no window. The panel and the
 // overlay are in motion_debug.cpp; motion_debug_tests.cpp covers this.
 #pragma once

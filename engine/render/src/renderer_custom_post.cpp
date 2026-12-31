@@ -390,6 +390,8 @@ int CustomPost::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gp
                                  rect.w, rect.h, fmt, e.name);
         }
     }
+    for (const std::shared_ptr<HistorySlot>& h : hist)
+        if (h) ++historyPasses_;
     // The number of the scratch image each pass writes; -1 for the pass that writes the picture or an image of its
     // history.
     std::vector<int> scratchOf(static_cast<std::size_t>(n), -1);

@@ -400,7 +400,7 @@ Json current_value(Engine::Impl& I, const Json& args, const TrackSpec& s) {
         }
         case FieldKind::Color: {
             Color x;
-            if (json_to(v, x, &err)) c = {x.r, x.g, x.b, x.a};
+            if (color_field_from_json(*f, v, x, &err)) c = {x.r, x.g, x.b, x.a};
             break;
         }
         default: break;

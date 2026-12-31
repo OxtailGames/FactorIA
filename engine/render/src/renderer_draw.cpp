@@ -7538,6 +7538,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     if (ctx.gi2d.active) {
         if (gi2d.add_passes(graph, transient_targets(), gpu, ctx.gi2d, plan.name, &stats.drawCalls) == 0)
             ctx.gi2d.active = false;
+        else
+            stillWork.gi2d = std::max(stillWork.gi2d, render::still_frames(double(ctx.gi2d.historyKeep)) + 1);
     }
     // The sky environment (plan_env): the first job that wants it declares the bake, every job that uses it reads it
     // before its main pass.
@@ -8752,6 +8754,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             fromRes = cellsRes;
         }
         if (render::screen_persistence(screen) > 0.0f && screenHist[0].color.id && screenHist[1].color.id) {
+            stillWork.history =
+                std::max(stillWork.history, render::still_frames(render::screen_persistence(screen)) + 1);
             const int now = screenHistNow;
             screenHistNow ^= 1;
             Target& hist = screenHist[now];
@@ -8881,6 +8885,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     if (framePost) taa.sweep(postSerial);
     for (DrawContext* c : postCams) {
         if (!postfx3d_on() || !c->postPlan.taa.on) continue;
+        stillWork.antialiasing =
+            std::max(stillWork.antialiasing, render::still_frames(double(c->postPlan.taa.feedback)));
         const BloomTarget taaDst =
             ctx.hudAfterBloom && ctx.msaa
                 ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gameTarget.samples}
@@ -9090,6 +9096,11 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
                     exposure = slot.exposure.get();
                     evRes = exposure->add_passes(graph, transient_targets(), gpu, cp, game, gameTarget.texView, fr.dt,
                                                  postSerial, &stats.drawCalls, c->plan.name, physW, physH);
+                    if (evRes.valid() && fr.dt > 0.0f && cp.adaptationSpeed > 0.0f) {
+                        // The frames to come are short ones, however long the pause before this one was.
+                        const double kept = std::exp(-double(cp.adaptationSpeed) * std::min(double(fr.dt), 1.0 / 60.0));
+                        stillWork.exposure = std::max(stillWork.exposure, render::still_frames(kept));
+                    }
                     if (c->plan.eye == 0) stereoExposure = {exposure, evRes};
                 }
                 declare(c, c->plan.name, "post", cp, exposure, evRes, cp.rect);

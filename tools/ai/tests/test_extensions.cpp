@@ -1363,3 +1363,59 @@ TEST_CASE("load_claude_project_settings: only keys known to be harmless are free
             R"j({"hooks":{},"env":{},"enabledPlugins":{"a@b":false},"statusLine":{},"enableAllProjectMcpServers":false,"enabledMcpjsonServers":[]})j")
             .empty());
 }
+
+TEST_CASE("save_extension_sections: one write, compared with what was read, and a section not given stays") {
+    TempDir dir;
+    const std::string path = (dir.path / "ai.json").string();
+    write_file(path, "{}");
+    const ExtensionsConfig none;
+    const Savers noSavers;
+    ExtensionsConfig mine;
+    mine.entries.push_back(make_ext(ExtensionKind::Skill, "notes", "~/skills/notes", "user"));
+    Savers quiet;
+    quiet.loopGuard = false;
+    bool changed = false;
+
+    // Another program adds an entry: neither section is written, the savers included.
+    ExtensionsConfig theirs;
+    theirs.entries.push_back(make_ext(ExtensionKind::Skill, "theirs", "~/skills/t", "user"));
+    REQUIRE(save_extensions(theirs, path));
+    const std::string before = read_file(path);
+    const UserExtensionSections read{&none, &noSavers};
+    CHECK_FALSE(save_extension_sections({&mine, &quiet}, path, &read, &changed));
+    CHECK(changed);
+    CHECK(read_file(path) == before);
+
+    // The savers alone: what the other program added stays.
+    REQUIRE(save_extension_sections({nullptr, &quiet}, path, &read, &changed));
+    CHECK_FALSE(changed);
+    auto now = load_config(path);
+    REQUIRE(now);
+    CHECK_FALSE(now->savers.loopGuard);
+    REQUIRE(now->extensions.entries.size() == 1);
+    CHECK(now->extensions.entries[0].name == "theirs");
+
+    // Savers changed outside since `noSavers` was read: a write of them is refused.
+    Savers other;
+    CHECK_FALSE(save_extension_sections({nullptr, &other}, path, &read, &changed));
+    CHECK(changed);
+}
+
+TEST_CASE("save_project_extensions: with the hash read, a file that changed outside is not written") {
+    TempDir dir;
+    const std::string proj = (dir.path / "game").string();
+    std::filesystem::create_directories(dir.path / "game");
+    const std::string none = load_project_extensions(proj).hash;
+    const std::vector<Extension> mine = {make_ext(ExtensionKind::Skill, "notes", "skills/notes", "project")};
+    const std::vector<Extension> theirs = {make_ext(ExtensionKind::Skill, "theirs", "skills/t", "project")};
+    REQUIRE(save_project_extensions(theirs, proj));
+    bool changed = false;
+    CHECK_FALSE(save_project_extensions(mine, proj, &none, &changed));
+    CHECK(changed);
+    CHECK_FALSE(save_project_extensions({}, proj, &none, &changed));  // nor removed
+    CHECK(load_project_extensions(proj).entries.size() == 1);
+    const std::string read = load_project_extensions(proj).hash;
+    REQUIRE(save_project_extensions(mine, proj, &read, &changed));
+    CHECK_FALSE(changed);
+    CHECK(load_project_extensions(proj).entries[0].name == "notes");
+}

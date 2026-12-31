@@ -1,4 +1,4 @@
-// Autotest section D4: the Dress-up window (docs/editor/EDITOR_DRESSUP.md). Editor::at_section_D4(AtScript&) adds its steps to the
+// Autotest section D4: the Inspector's Dress-up section (docs/editor/EDITOR_DRESSUP.md). Editor::at_section_D4(AtScript&) adds its steps to the
 // script, called by at_build_tools_script in the order of the full run (autotest_sections.h).
 #include <filesystem>
 #include <memory>
@@ -8,6 +8,7 @@
 #include "fa/core/image.h"
 #include "fa/runtime/internal/engine_impl.h"
 #include "sokol_app.h"
+#include "tool_sections.h"
 
 namespace fa::editor {
 
@@ -35,12 +36,13 @@ const char* const kDressNames[] = {"body", "shirt", "vest", "hair", "helmet"};
 
 void Editor::at_section_D4(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // ------------------------------------------------------------------------------------------ D4. The Dress-up window
-    // A project with a small kit and a dressed entity: the window lists the kit's slots, choosing an item is one undo step on the
-    // component (undone), a covered slot says "hidden by", Random writes a seed and a character (undone), Bake writes a sprite sheet and
-    // is one `$kit` undo step (undo deletes the file, redo writes it again), an entity without a CharacterAppearance gets one from
-    // "Dress this entity" (undone), a prefab is baked and undone (both of its files go), a kit that does not load shows its error,
-    // and the window closes. The closing step puts the project back as it was (assets.json, assets/dress, the scene).
+    // ------------------------------------------------------------------------------------------ D4. Dress-up
+    // A project with a small kit and a dressed entity: the section lists the kit's slots and the pieces of the chosen one, a click
+    // on a piece is one undo step on the component (undone), a covered slot says "hidden by", Random writes a seed and a character
+    // (undone), Bake writes a sprite sheet and is one `$kit` undo step (undo deletes the file, redo writes it again), a bake of a
+    // character that changed meanwhile is taken back, an entity without a CharacterAppearance gets one from "Dress this entity"
+    // (undone), a prefab is baked and undone (both of its files go), a kit that does not load shows its error, and the section
+    // leaves with its entity. The closing step puts the project back as it was (assets.json, assets/dress, the scene).
     struct Ds {
         std::size_t undo = 0;
         Json items;
@@ -140,37 +142,31 @@ void Editor::at_section_D4(AtScript& at) {
         project_files_changed();
         dressup_ = DressupUi{};
         select_id("dresshero");
-        showDressup_ = true;
-        focus_window("Dress-up");
+        open_tool_section("dressup");
         d->undo = undo_depth();
     });
-    wait_until([this] { return at_visible("dressup:item:top") && dressup_.viewValid && dressup_.view.ok; });
-    // On a small display (the macOS CI window is 1024x642) the docked window is too low for the table and Bake below it: float it.
-    step(2, [] {
-        if (ImGuiWindow* w = panel_window("Dress-up")) ImGui::DockContextQueueUndockWindow(GImGui, w);
-    });
-    step(4, [] {
-        ImGui::SetWindowPos("Dress-up", ImVec2(20, 30));
-        ImGui::SetWindowSize("Dress-up", ImVec2(600, 560));
-    });
-    wait_until([this] { return at_visible("dressup:bake") && panel_floating("Dress-up"); });
+    wait_until([this] { return at_visible("dress:slot:top") && dressup_.viewValid && dressup_.view.ok; });
     step(3, [this, component] {
         const DressupView& v = dressup_.view;
         at_check(v.slots.size() == 4 && v.slots[0].id == "body" && v.slots[3].id == "hat",
-                 "the window lists the kit's four slots in order (" + std::to_string(v.slots.size()) + ")");
+                 "the section lists the kit's four slots in order (" + std::to_string(v.slots.size()) + ")");
         at_check(v.slots[0].required && !v.slots[0].canBeNone, "the required body slot has no \"none\"");
         at_check(v.slots[1].item == "shirt" && v.slots[1].ramp == "red",
                  "the top row shows the shirt and its red ramp");
         at_check(v.problems.empty(), "the character has no problem");
-        at_check(at_visible("dressup:item:hair") && at_visible("dressup:ramp:top") && at_visible("dressup:random"),
-                 "the item combos, the ramp combo and Random are drawn");
+        at_check(at_visible("dress:slot:hair") && at_visible("dress:random") && at_visible("dress:bake"),
+                 "the slot rows, Random and Bake are declared");
         at_check(component().kit == "assets/dress/hero.kit.json", "the entity carries the CharacterAppearance");
     });
 
     // ---- an item: one undo step on the component, undone
-    click_widget("dressup:item:top");
-    wait_until([this] { return at_visible("dressup:item:top:vest"); });
-    click_widget("dressup:item:top:vest");
+    click_widget("dress:slot:top");
+    wait_until([this] { return at_visible("dress:item:top:vest") && at_visible("dress:ramp:top:red"); });
+    // The shirt's picture is read on a thread.
+    wait_until([this] { return toolSections_->dressup.pictures.busy() == false; });
+    step(4, [] {});  // the frames that draw them
+    snap("editor_dressup_section");
+    click_widget("dress:item:top:vest");
     step(4, [this, d, component] {
         const CharacterAppearance c = component();
         at_check(c.items.value("top", std::string()) == "vest",
@@ -188,9 +184,9 @@ void Editor::at_section_D4(AtScript& at) {
     });
 
     // ---- a helmet covers the hair: the hair row says so
-    click_widget("dressup:item:hat");
-    wait_until([this] { return at_visible("dressup:item:hat:helmet"); });
-    click_widget("dressup:item:hat:helmet");
+    click_widget("dress:slot:hat");
+    wait_until([this] { return at_visible("dress:item:hat:helmet"); });
+    click_widget("dress:item:hat:helmet");
     wait_until(
         [this] { return dressup_.viewValid && dressup_.view.slots.size() == 4 && dressup_.view.slots[2].hidden; });
     step(3, [this, d, component] {
@@ -205,7 +201,7 @@ void Editor::at_section_D4(AtScript& at) {
     });
 
     // ---- Random: a seed and a character, one undo step, undone
-    click_widget("dressup:random");
+    click_widget("dress:random");
     step(4, [this, d, component] {
         const CharacterAppearance c = component();
         at_check(dressup_.randoms == 1, "Random ran once");
@@ -225,15 +221,17 @@ void Editor::at_section_D4(AtScript& at) {
     step(2, [this] {
         dressup_.message = "left over from the entity before";
         select_id("dressnaked");
+        open_tool_section("dressup");  // it wears nothing: the section is asked for, as Panels > Dress-up does
     });
-    wait_until([this] { return at_visible("dressup:add") && at_visible("dressup:newkit"); });
+    wait_until([this] { return at_visible("dress:add") && at_visible("dress:newkit"); });
     step(3, [this] {
         at_check(dressup_.message.empty(), "selecting another entity drops the message of the one before");
-        at_check(!at_enabled("dressup:add"), "Dress this entity waits for a kit file");
+        at_check(!at_enabled("dress:add"), "Dress this entity waits for a kit file");
         dressup_.newKit = "assets/dress/hero.kit.json";
+        shell_->ui().invalidate();
     });
-    wait_until([this] { return at_enabled("dressup:add"); });
-    click_widget("dressup:add");
+    wait_until([this] { return at_enabled("dress:add"); });
+    click_widget("dress:add");
     step(4, [this, d] {
         const Entity e = world().find_by_id("dressnaked");
         const CharacterAppearance* c =
@@ -252,7 +250,7 @@ void Editor::at_section_D4(AtScript& at) {
                  "Undo takes the CharacterAppearance off again");
         select_id("dresshero");
     });
-    wait_until([this] { return at_visible("dressup:bake") && dressup_.viewValid && dressup_.view.ok; });
+    wait_until([this] { return at_visible("dress:bake") && dressup_.viewValid && dressup_.view.ok; });
 
     // ---- Bake a sheet: the file appears, one `$kit` undo step; undo deletes it, redo writes it again
     step(2, [this, baked] {
@@ -260,9 +258,11 @@ void Editor::at_section_D4(AtScript& at) {
         dressup_.bakeOut = baked;
         dressup_.bakeOutEdited = true;
         dressup_.bakeOverwrite = false;
+        shell_->ui().invalidate();
     });
-    click_widget("dressup:bake");
-    step(6, [this, d, baked, project_file] {
+    click_widget("dress:bake");
+    wait_until([this] { return dressup_.bakes == 1 && !dressup_baking(); });  // the bake runs on a thread
+    step(2, [this, d, baked, project_file] {
         at_check(dressup_.bakes == 1, "Bake ran: " + dressup_.message);
         at_check(stdfs::exists(project_file(baked)), "...the sheet was written");
         at_check(undo_depth() == d->undo + 1 && undo_.back().is_special("$kit"), "...as one $kit undo step");
@@ -283,15 +283,33 @@ void Editor::at_section_D4(AtScript& at) {
         at_check(!stdfs::exists(project_file(baked)), "the last Undo leaves the project as it was");
     });
 
+    // ---- the character changes while it is baked: what the bake wrote is taken back, and it gives no undo step
+    step(2, [this, component] {
+        dressup_.bakeAs = 0;
+        std::string err;
+        // In one step, so the change comes before the bake's answer is looked at.
+        at_check(dressup_bake_start("dresshero", &err), "a second bake started: " + err);
+        at_check(dressup_set_fields("dresshero", "seed", Json{{"seed", component().seed + 1}}, false),
+                 "the character changes meanwhile");
+    });
+    wait_until([this] { return !dressup_baking(); });
+    step(3, [this, d, baked, project_file] {
+        at_check(!stdfs::exists(project_file(baked)), "the dropped bake leaves no sheet: " + dressup_.message);
+        at_check(dressup_.bakes == 1 && undo_depth() == d->undo + 1, "...and only the change is an undo step");
+        undo();
+    });
+
     // ---- Bake a prefab: the prefab and the sheet next to it appear, one `$kit` undo step; undo deletes both
     step(2, [this, bakedPrefab] {
         dressup_.bakeAs = 1;
         dressup_.bakeOut = bakedPrefab;
         dressup_.bakeOutEdited = true;
         dressup_.bakeOverwrite = false;
+        shell_->ui().invalidate();
     });
-    click_widget("dressup:bake");
-    step(6, [this, d, bakedPrefab, bakedPrefabSheet, project_file] {
+    click_widget("dress:bake");
+    wait_until([this] { return dressup_.bakes == 2 && !dressup_baking(); });
+    step(2, [this, d, bakedPrefab, bakedPrefabSheet, project_file] {
         at_check(dressup_.bakes == 2, "Bake as a prefab ran: " + dressup_.message);
         at_check(stdfs::exists(project_file(bakedPrefab)) && stdfs::exists(project_file(bakedPrefabSheet)),
                  "...the prefab and the sheet next to it were written");
@@ -305,28 +323,29 @@ void Editor::at_section_D4(AtScript& at) {
         at_check(undo_depth() == d->undo, "...and the step is gone from the undo stack");
     });
 
-    // ---- a kit that does not load: the window says why
+    // ---- a kit that does not load: the section says why
     step(2, [this, project_file] {
         write_file(project_file("assets/dress/hero.kit.json"), "{ not json");
         dressup_.viewValid = false;
+        shell_->ui().invalidate();
     });
     wait_until([this] { return dressup_.viewValid && !dressup_.view.ok; });
     step(3, [this, project_file] {
         at_check(!dressup_.view.error.empty() && !dressup_.view.hint.empty(),
                  "a kit that does not parse shows its error and a hint: " + dressup_.view.error);
-        at_check(!at_visible("dressup:random") && !at_visible("dressup:bake"),
+        at_check(!at_visible("dress:random") && !at_visible("dress:bake"),
                  "...and no slot list or Bake button is drawn");
         write_file(project_file("assets/dress/hero.kit.json"), kDressKit);
         dressup_.viewValid = false;
+        shell_->ui().invalidate();
     });
 
-    // ---- close
+    // ---- with nothing selected there is no section
     step(3, [this] {
-        showDressup_ = false;
         dressup_ = DressupUi{};
         select_id("");
     });
-    step(3, [this] { at_check(!at_visible("dressup:random"), "closing the window removes its widgets"); });
+    step(3, [this] { at_check(!at_visible("dress:section"), "the section leaves with its entity"); });
     // ---- clean up: the pictures, the kit and the manifest of the section are gone, and so are its entities
     step(2, [this, d, project_file, baked, bakedPrefab, bakedPrefabSheet] {
         std::error_code ec;

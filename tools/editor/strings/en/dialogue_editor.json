@@ -1,0 +1,25 @@
+{
+    "editor": {
+        "dialogue_editor": {
+            "say": {
+                "cannotBeReadPickAFile": "{path} cannot be read. Pick a file of the list, or press New.",
+                "cannotBeReadItWasDeleted": "{path} cannot be read: it was deleted or moved.",
+                "reloadedFromDisk": "Reloaded from disk.",
+                "theFileChangedOnDiskReloaded": "The file changed on disk: reloaded.",
+                "theFileIsLongerThan2": "The file is longer than 2 MiB: dialogue.restore cannot write it. Split it into two dialogues.",
+                "nothingToSave": "Nothing to save.",
+                "savedAndWroteId": {
+                    "one": "Saved and wrote {count} id.",
+                    "other": "Saved and wrote {count} ids."
+                },
+                "savedIdsWereNotWrittenThe": "Saved. Ids were not written: the file has errors (dialogue.fix_ids refuses it).",
+                "saved": "Saved.",
+                "fixTheErrorsFirstDialogueFix": "Fix the errors first: dialogue.fix_ids refuses a file with errors (the Issues tab lists them).",
+                "everyTextAlreadyHasAnId": "Every text already has an id.",
+                "aDialogueNameIsLettersDigits": "A dialogue name is letters, digits, '_' and '-' (it becomes assets/dialogue/<name>.dialogue and the stem of its text keys).",
+                "couldNotSaveTheBoxPlaces": "Could not save the box places to {path}: {why}",
+                "ignoredTheSavedBoxPlaces": "Ignored the saved box places: {path}: {why}"
+            }
+        }
+    }
+}

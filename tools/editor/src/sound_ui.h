@@ -1,5 +1,5 @@
-// The state of the Sound panel (sound_panel.cpp): how the waveform is looked at, the selection, the A/B slots, what plays. The rules that need no
-// window (the renders, the measurements, the edits, the undo steps) are in sound_model.h and the playback in sound_player.h.
+// What the editor keeps for the Sound panel: the document and its player, the panel (sound_panel.cpp) and the
+// textures made for it. sound_editor.cpp ties them to the editor; the rules are in sound_model.h.
 #pragma once
 
 #include <cstdint>
@@ -8,59 +8,35 @@
 #include <vector>
 
 #include "sound_model.h"
-#include "sound_schema.h"
 #include "sound_player.h"
 
 namespace fa::editor {
 
+class SoundPanel;
+struct SoundHost;
+
 struct SoundUi {
+    SoundUi();  // sound_editor.cpp, where the panel is a complete type
+    ~SoundUi();
+    SoundUi& operator=(SoundUi&&) noexcept;
+
     std::unique_ptr<SoundModel> model;
     std::unique_ptr<SoundPlayer> player;
-    std::string openError;  // why the file the user asked for could not be opened
+    std::unique_ptr<SoundPanel> panel;
 
-    // ---- the view of the time axis (seconds)
-    double viewStart = 0.0, viewLen = 0.0;  // viewLen 0: fit the whole sound next frame
-    bool fitNext = true;
-    float waveX = 0, waveY = 0, waveW = 0, waveH = 0;  // the waveform, in screen coordinates (last frame)
-    double shownSeconds = 0.0;                         // the length the view was fitted to
+    // The sounds of the project, for the Open list: copied when the Files panel's listing is another.
+    std::vector<std::string> files;
+    std::uint64_t filesRevision = 0;  // ProjectBrowser::revision they were copied at, plus one; 0: never
 
-    // ---- selection and cursor
-    bool hasSelection = false;
-    double sel0 = 0.0, sel1 = 0.0;  // seconds, sel0 <= sel1 once released
-    double cursor = 0.0;            // where Play starts without a selection
-    enum class Drag { None, Select, Pan, LoopStart, LoopEnd } drag = Drag::None;
-    double dragAnchor = 0.0;
-    double panAnchor = 0.0;
-
-    // ---- playing
-    bool loopPlay = false;
-    bool playSelection = true;  // play the selection when there is one
-    bool levelMatch = true;     // A/B at the same loudness
-    SoundSlot slotA{SoundSlotKind::Current, 0}, slotB{SoundSlotKind::Before, 0};
-    int heard = 0;         // 0 nothing, 1 slot A, 2 slot B, 3 the sound itself
-    int heardVariant = 0;  // 1-based; the variant a list row plays (0 none)
-    std::string playingName;
-
-    // ---- the spectrogram
-    std::uint32_t specImage = 0, specView = 0;
-    std::uint64_t specRender = 0;
-    struct Dead {
-        std::uint32_t image, view;
-        std::uint64_t frame;
+    // The spectrogram's textures. A dropped one is destroyed some frames later, when no draw list holds it.
+    struct Picture {
+        std::uint32_t image = 0, view = 0;
+        std::uint64_t dropped = 0;  // the frame it was dropped at
     };
-    std::vector<Dead> graveyard;
+    std::vector<Picture> pictures, dead;
 
-    // ---- panels
-    bool showSpectrogram = true;
-    std::string presetPick;
-    bool overwriteBaked = false;
-    std::string newStepType = "gain";
-    std::string newEffectType = "filter";
-    bool focused = false;
-    std::uint64_t lastPoll = 0;
-    std::string textKey;  // the text field being typed in (its JSON pointer / step field) and what it holds
-    std::string text;
-    int openStep = -1;  // the chain step whose fields show
+    double lastPoll = -100.0;  // Editor::time_ of the last look at the file on disk
+    std::uint64_t seen = 0;
 };
 
 }  // namespace fa::editor

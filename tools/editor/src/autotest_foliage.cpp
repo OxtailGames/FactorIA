@@ -1,4 +1,4 @@
-// Autotest section F3: the foliage tool (View > Foliage tool, foliage_tool.cpp). A 3D scene with a camera, a 64 x 64 m terrain and a Foliage
+// Autotest section F3: the foliage tool (Panels > Foliage tool, foliage_tool.cpp). A 3D scene with a camera, a 64 x 64 m terrain and a Foliage
 // with a ScatterRule on it; the mouse is injected over the viewport at the screen points of ground points, so the tool finds the ground
 // under it the way a user's mouse does. An add stroke and a remove stroke each change the instances file, are ONE undo step of the editor
 // however many foliage.paint pieces they were sent in, and Ctrl+Z / Redo give back the exact instance count; Scatter all and Clear (asking
@@ -15,8 +15,6 @@
 #include "fa/core/fs.h"
 #include "fa/scene/foliage.h"
 #include "fa/scene/terrain.h"
-#include "imgui.h"
-#include "imgui_internal.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -120,36 +118,25 @@ void Editor::at_section_F3(AtScript& at) {
         select_id("f3_forest");
         foliage_ = FoliageUi{};
         foliage_.brush = BrushSettings{4.0f, 1.0f, 1.0f};
-        showFoliageTool_ = true;
-        pendingFocus_ = "Foliage tool";
+        open_panel("inspector");  // the tool is a section of it
         dirty_ = false;
     });
-    step(4, [this] { pendingFocus_ = "Foliage tool"; });
-    // The panel docks next to the Inspector on a first run, but a saved layout or a small display can put it over the strokes: a panel
-    // that is not docked and overlaps the viewport image moves over the left column.
-    step(3, [this] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Foliage tool");
-        at_check(w != nullptr, "the Foliage tool window exists");
-        if (!w || w->DockId != 0 || w->DockNode != nullptr) return;
-        const bool over = w->Pos.x < vpImageMin_.x + vpImageSize_.x && w->Pos.x + w->Size.x > vpImageMin_.x &&
-                          w->Pos.y < vpImageMin_.y + vpImageSize_.y && w->Pos.y + w->Size.y > vpImageMin_.y;
-        if (!over) return;
-        ImGui::SetWindowPos(w, ImVec2(8, 28));
-        ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(340.0f, vpImageMin_.x - 16.0f)), 460));
-    });
+    step(4, [] {});
+    step(3, [this] { at_check(at_visible("fol:section"), "the Inspector shows the Foliage tool section"); });
+    snap("editor_foliage_section.png");
     step(2, [this, count] {
-        at_check(at_visible("foliage:mode:add") && at_visible("foliage:mode:remove") && at_visible("foliage:scatter") &&
-                     at_visible("foliage:clear"),
+        at_check(at_visible("fol:mode:add") && at_visible("fol:mode:remove") && at_visible("fol:scatter") &&
+                     at_visible("fol:clear"),
                  "the panel lists Add, Remove, Scatter all and Clear");
         at_check(!foliage_tool_active(), "no mode is on yet: the viewport tool is off and the gizmo keeps the clicks");
         at_check(count() == 0, "the Foliage starts with no instances");
     });
 
     // ---- Add: one stroke
-    click("foliage:mode:add");
+    click("fol:mode:add");
     step(4, [this, m] {
         at_check(foliage_.mode == FoliageMode::Add && foliage_tool_active(), "Add turns the viewport tool on");
-        at_check(at_visible("foliage:radius") && at_visible("foliage:ruledensity") && at_visible("foliage:mesh"),
+        at_check(at_visible("fol:radius") && at_visible("fol:ruledensity") && at_visible("fol:mesh"),
                  "the panel shows the brush radius, the density source and the mesh");
         m->undo0 = undo_depth();
         m->strokes0 = foliage_.strokes;
@@ -181,7 +168,7 @@ void Editor::at_section_F3(AtScript& at) {
     });
 
     // ---- Remove: a stroke through the middle of the planted strip
-    click("foliage:mode:remove");
+    click("fol:mode:remove");
     step(4, [this, m] {
         at_check(foliage_.mode == FoliageMode::Remove, "the Remove mode is on");
         m->undo0 = undo_depth();
@@ -201,7 +188,7 @@ void Editor::at_section_F3(AtScript& at) {
     step(3, [this, m, count] { at_check(count() == m->removed, "Redo erases them again"); });
 
     // ---- Scatter all and Clear: one undo step each, and Clear asks first
-    click("foliage:scatter");
+    click("fol:scatter");
     step(4, [this, m, count] {
         m->scattered = count();
         at_check(m->scattered > 1000,
@@ -213,11 +200,11 @@ void Editor::at_section_F3(AtScript& at) {
         at_check(count() == m->removed, "Undo puts the instances of before Scatter all back");
         redo();
     });
-    click("foliage:clear");
+    click("fol:clear");
     step(4, [this, count, m] {
         at_check(foliage_.clearArmed && count() == m->scattered, "the first click on Clear asks and removes nothing");
     });
-    click("foliage:clear");
+    click("fol:clear");
     step(4, [this, count, m] {
         at_check(count() == 0, "the second click clears every instance");
         at_check(undo_depth() == m->undo0 + 3, "...as one undo step");
@@ -315,10 +302,12 @@ void Editor::at_section_F3(AtScript& at) {
         at_check(rows == m->depth, "the undo list holds exactly the steps the history keeps (" + std::to_string(rows) +
                                        " rows, " + std::to_string(m->depth) + " steps)");
         bool told = false;
-        for (const Toast& t : toasts_)
-            if (t.level == 1 && t.text.find("can no longer be undone") != std::string::npos &&
-                t.text.find(std::to_string(kFoliageHistorySteps)) != std::string::npos)
+        for (const Toast& t : toasts_) {
+            const std::string said = english(t.text);
+            if (t.level == 1 && said.find("can no longer be undone") != std::string::npos &&
+                said.find(std::to_string(kFoliageHistorySteps)) != std::string::npos)
                 told = true;
+        }
         at_check(told == (m->lost > 0), "...and a toast names the limit exactly when the history let steps go (lost " +
                                             std::to_string(m->lost) + ")");
         // Every row left works: undoing all of them raises no error.
@@ -332,7 +321,6 @@ void Editor::at_section_F3(AtScript& at) {
     // ---- leave the fixture the next sections expect
     step(2, [this, project_file] {
         foliage_ = FoliageUi{};
-        showFoliageTool_ = false;
         write_file(project_file(scenePath_), kFixtureScene);
         reload_scene_from_disk();
         select_id("");

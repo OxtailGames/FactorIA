@@ -575,6 +575,13 @@ struct ScriptPlugin {
     std::vector<Function> functions;
 };
 
+// One tool of the project as it is loaded now (ScriptSystem::loaded_tools).
+struct LoadedTool {
+    std::string command;  // project.<name>
+    std::string file;     // tools/x.js
+    std::string hash;     // SHA-256 of the file's text that runs, first 16 hex digits
+};
+
 // A project tool (tools/*.js) that is not registered because it asks for more than {read, state} and the project is not
 // trusted. Two cases: the static scan of its text saw it ask for more, and the file was never evaluated (`evaluated` false: no
 // top-level code ran); or the scan was fooled, the file was evaluated with {read, state} at most (its top level could not use more)
@@ -642,6 +649,10 @@ public:
     void set_project_trusted(std::function<bool()> trusted);
     // The tools the last reload_tools left out because the project is not trusted (empty when it is).
     const std::vector<SkippedTool>& skipped_tools() const;
+    // The tools that are loaded now (the commands project.<name> their files registered), by name.
+    std::vector<LoadedTool> loaded_tools() const;
+    // Another number each time the tools are loaded again.
+    std::uint64_t tools_revision() const;
     // The trust record changed while this process runs (the editor's "Trust this version" / "Stop trusting", a grant in this
     // process): asks the host again and loads the tools again, so skipped tools become tools and tools become stubs at once.
     void project_trust_changed();

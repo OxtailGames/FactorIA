@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "fa/core/fs.h"
+#include "fa/platform/app.h"
 #include "setup_job.h"
 
 namespace fa::editor {
@@ -56,14 +57,13 @@ std::string example_folder_name(const std::string& example, const stdfs::path& p
     return example;
 }
 
-std::string example_target_problem(const std::string& parent, const std::string& name) {
-    if (name.empty()) return "Give the project a name: it is the name of its new folder.";
-    if (parent.empty()) return "Pick the folder the project is created in.";
+toolui::Text example_target_problem(const std::string& parent, const std::string& name) {
+    using toolui::operator""_k;
+    if (name.empty()) return "editor.dialogs.examples.noName"_k;
+    if (parent.empty()) return "editor.dialogs.examples.noFolder"_k;
     if (name == "." || name == ".." || name.find_first_of("/\\") != std::string::npos ||
         name.find_first_of(":*?\"<>|") != std::string::npos)
-        return "The name '" + name +
-               "' is a folder name: it cannot hold a path, ':' or any of * ? \" < > |. Put the "
-               "folders in Folder.";
+        return toolui::Text("editor.dialogs.examples.badName"_k, Json{{"name", name}});
     return {};
 }
 
@@ -76,6 +76,7 @@ void ExamplesBrowser::start_list(const SetupContext& ctx) {
     c.progress = nullptr;
     ListJob* raw = job.get();  // the job outlives its thread: it is joined before it is dropped (poll, shutdown)
     raw->thread = std::thread([raw, c = std::move(c)] {
+        const AppWakeOnExit wake("examples");
         Result<ExamplesList> r = list_examples(c);
         raw->result = std::move(r);
         raw->done.store(true, std::memory_order_release);
@@ -209,6 +210,7 @@ bool ExamplesBrowser::create(const SetupContext& ctx, const std::string& example
         raw->percent = percent ? *percent : -1;
     };
     raw->thread = std::thread([raw, c = std::move(c), example, targetDir, options] {
+        const AppWakeOnExit wake("examples");
         raw->result = create_example_project(c, example, targetDir, options);
         raw->done.store(true, std::memory_order_release);
     });

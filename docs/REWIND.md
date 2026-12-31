@@ -33,6 +33,7 @@ They work the same in a live preview and headless (`factoria run --headless`, `s
 ## In the editor
 
 While you play, the toolbar has a time bar: drag it to take the game back, keep and name moments, F8 for one step back.
+When Play fills the window, the bar is under Pause and Stop while the game is paused.
 The editor keeps the last 10 seconds for it, without `runtime.rewind` and without touching `factoria.json`. See
 [EDITOR_REVIEW.md](editor/EDITOR_REVIEW.md#going-back-while-you-play).
 

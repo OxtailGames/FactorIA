@@ -1,4 +1,4 @@
-// View > Viewport view (viewport_view.h, main_menu.cpp): the list the menu reads, what the viewport draws while editing and playing, the
+// View button > Viewport view (viewport_view.h, main_menu.cpp): the list the menu reads, what the viewport draws while editing and playing, the
 // corner label with the RGBA8 note, the scope that leaves the renderer as it was, and the saved name. The frame itself (the viewport
 // differs from Lit, Play resets, a screenshot is lit) is the editor autotest's section V2.
 #include <filesystem>
@@ -133,17 +133,15 @@ TEST_CASE("viewport view: a scope on a started renderer sets the view and gives 
     std::filesystem::remove_all(dir, ec);
 }
 
-TEST_CASE("viewport view: View > Viewport view lists the renderer's views as radio items and a click chooses one") {
+TEST_CASE(
+    "viewport view: View button > Viewport view lists the renderer's views as radio items and a click chooses one") {
     Editor ed{EditorOptions{}};
-    auto find_submenu = [](const menu::MainMenu& m) -> const menu::Item* {
-        for (const menu::Item& top : m.items)
-            if (top.label == "View")
-                for (const menu::Item& i : top.children)
-                    if (i.label == "Viewport view") return &i;
+    const auto find_submenu = [&ed]() -> const menu::Item* {
+        for (const menu::Item& i : ed.view_items())
+            if (i.label == "Viewport view") return &i;
         return nullptr;
     };
-    const menu::MainMenu bar = ed.build_main_menu(false);
-    const menu::Item* sub = find_submenu(bar);
+    const menu::Item* sub = find_submenu();
     REQUIRE(sub);
     CHECK(sub->is_menu());
     CHECK(sub->atName == "menu:viewport-view");
@@ -165,8 +163,7 @@ TEST_CASE("viewport view: View > Viewport view lists the renderer's views as rad
     REQUIRE(overdraw);
     overdraw->action();
     CHECK(ed.viewportView_ == DebugView::Overdraw);
-    const menu::MainMenu after = ed.build_main_menu(false);
-    const menu::Item* sub2 = find_submenu(after);
+    const menu::Item* sub2 = find_submenu();
     REQUIRE(sub2);
     int checked2 = 0;
     for (const menu::Item& item : sub2->children)

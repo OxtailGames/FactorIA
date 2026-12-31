@@ -88,7 +88,7 @@ round silhouette: about half the fragments) and the renderer's `triangles` count
 **Precision.** The counts go into a half-float image (`RGBA16F`) with additive blending. A GPU that cannot blend half floats uses
 `RGBA8` instead. There a pixel's count stops at 31: the overdraw scale stays whole, and cost shows 31 or more in the colour of 31,
 between yellow and red. The density stops at 8 texels per pixel. The `counts` field of `render.debug_view`'s result reports the
-format (`format`, `floatCounts`, `cap`, and a `note`). C++: `Renderer::debug_view_precision()`. `debug_view_infos()` lists every view with its name and label (the editor's View > Viewport view menu is built from it), `debug_view_name` and `debug_view_from_name` convert between a view and its `render.debug_view` name.
+format (`format`, `floatCounts`, `cap`, and a `note`). C++: `Renderer::debug_view_precision()`. `debug_view_infos()` lists every view with its name and label (the editor's View button > Viewport view menu is built from it), `debug_view_name` and `debug_view_from_name` convert between a view and its `render.debug_view` name.
 
 ## Sprites cut to the silhouette
 

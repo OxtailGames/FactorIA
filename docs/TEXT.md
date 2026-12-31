@@ -476,7 +476,7 @@ field, commits it at once (the backend then forgets it and delivers nothing more
 off. There is one input method per process: when two UIs run in it (the editor's and a game's), only the `TextField` that
 took it first has it; a field of the other UI is typed into as a plain field (no composition, no candidate window) until that
 one lets go (or stops updating: after more than 30 updates of the other UI without one of its own, the other takes it).
-The editor's own window has no input method wired to the game's Input: a `TextField` in the Play view of the editor takes
+The editor's window keeps the input method for its own fields: a `TextField` in the Play view of the editor takes
 typed text and pastes, but does not compose (no IME, no candidate window); a built game does. A turned TextField gives
 the input method the axis-aligned bounding box of its caret bar as drawn (the candidate window of a rotated field sits
 at that box, not on the tilted bar). Where the characters come from depends on the device, and the game does not change

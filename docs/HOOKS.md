@@ -12,7 +12,7 @@ its own, `beforeCommand` and `afterCommand`, that fire around **every command of
 
 Hooks live in the `hooks` entries of `extensions` ([AI_PROVIDERS.md](ai-providers/AI_PROVIDERS_EXTENSIONS.md#extensions)): in your `ai.json` (every project)
 or in the project's `.factoria/extensions.json` (it travels with the project). The editor lists them, and the recent runs with their
-failures, in **AI > AI Settings... > Extensions > Hooks** ([EDITOR.md](EDITOR.md)). The commands `ai.hooks` and `ai.hooks_test`
+failures, in **Settings > AI > Extensions > Hooks** ([EDITOR.md](EDITOR.md)). The commands `ai.hooks` and `ai.hooks_test`
 do the same for an AI.
 
 ## Which provider runs what
@@ -214,7 +214,7 @@ only.
 * **The session log** (`.factoria/ai/sessions/*.jsonl`): a `hook` line for every handler run with the event, what it matched, the
   command or module, the exit code, how long it took, what it decided, its stdout and stderr (clipped), and the error. The
   session timeline reads it: it has a `hook` kind and `totals.hook` with the time hooks cost and how many failed.
-* **The editor**: AI > AI Settings... > Extensions > Hooks lists the last runs of this editor with failures in red.
+* **The editor**: Settings > AI > Extensions > Hooks lists the last runs of this editor with failures in red.
 * **`ai.hooks`**: every hooks entry with its handlers, trust and problems, and `recentRuns` of this process.
 
 ## Trying a hook

@@ -1,4 +1,4 @@
-// Autotest sections T to J: the toolbar, the Audio and Profiler panels, commands that rebuild the scene file, picking and
+// Autotest sections T to J: the toolbar, the Audio and Performance panels, commands that rebuild the scene file, picking and
 // bloom, the AI input text, and the Open project, Export, Platform settings and Set Up windows.
 // Split from autotest_tools.cpp: each section is an Editor::at_section_<id>(AtScript&) that adds its steps to the script,
 // called by at_build_tools_script in the order of the full run (autotest_sections.h).
@@ -11,10 +11,13 @@
 #include <filesystem>
 #include <memory>
 
+#include "ai_editor.h"
 #include "ai_project_edit.h"
 #include "auto_play_job.h"
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "perf_panel.h"
+#include "settings_dock.h"
 #include "fa/ai/command_hooks.h"
 #include "fa/ai/extension_plan.h"
 #include "fa/ai/savers.h"
@@ -25,8 +28,8 @@
 #include "fa/tooling/net.h"
 #include "fa/tooling/play_auto.h"
 #include "fa/tooling/qr.h"
+#include "log_views.h"
 #include "sokol_app.h"
-#include "imgui_internal.h"
 #include "ui_backend.h"
 
 namespace fa::editor {
@@ -41,10 +44,12 @@ namespace stdfs = std::filesystem;
 
 void Editor::at_section_T(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // The toolbar's Screenshot button. It reads the game target back, which never completes inside the UI frame on Metal (the
-    // game's command buffer is not committed yet): the button only asks, on_frame takes the picture between frames. A hang here
+    // File > Save Screenshot. It reads the game target back, which never completes inside the UI frame on Metal (the
+    // game's command buffer is not committed yet): the item only asks, on_frame takes the picture between frames. A hang here
     // is caught by the autotest's watchdog (no frame for 60 s) instead of freezing the window for good.
-    click("toolbar:screenshot");
+    click("menu:file");
+    step(2, [] {});
+    click("menu:screenshot");
     step(8, [this] {
         std::error_code ec;
         bool found = false;
@@ -59,13 +64,14 @@ void Editor::at_section_T(AtScript& at) {
 
 void Editor::at_section_A(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // ----------------------------------------------------------------------------------- A. Audio panel (View menu)
-    click("menu:view");
-    step(3, [] {});
-    click("menu:audio");
+    // ----------------------------------------------------------------------------------- A. The Console's Audio view
+    step(2, [this] {
+        showConsole_ = true;
+        pendingFocus_ = "Console";
+    });
+    click("console:tab:audio");
     step(4, [this] {
-        at_check(showAudio_, "View > Audio shows the Audio panel");
-        pendingFocus_ = "Audio";
+        at_check(audio_view_shown(), "the Audio tab of the Console shows the plays");
         play();
     });
     step(12, [this] {
@@ -74,9 +80,17 @@ void Editor::at_section_A(AtScript& at) {
         run_console_line("> audio.play('assets/blip.wav', {bus: 'ui', volume: 0.6})");
         run_console_line("> audio.play('assets/missing.wav')");
     });
+    // The view reads the plays ten times a second at most, however fast the frames come.
+    const auto until_plays = [this](size_t more) {
+        atWaitCount_ = 0;
+        atWaitWhat_ = "the Audio view to list the new plays";
+        atWaitUntil_ = [this, more] { return audioLog_.plays.size() >= atAudioBase_ + more; };
+    };
+    step(1, [until_plays] { until_plays(2); });
     step(6, [this] {
         const size_t n = audioLog_.plays.size();
-        at_check(n == atAudioBase_ + 2, "the Audio panel polled both new plays while the game runs");
+        at_check(n == atAudioBase_ + 2, "the Audio view polled both new plays while the game runs");
+        at_check(console_views().audio.rows().count() == n, "...and lists every one");
         if (n >= 2) {
             const AudioPlay& good = audioLog_.plays[n - 2];
             const AudioPlay& bad = audioLog_.plays[n - 1];
@@ -84,13 +98,13 @@ void Editor::at_section_A(AtScript& at) {
                      "a successful play shows its clip and bus");
             at_check(bad.path == "assets/missing.wav" && !bad.ok, "a clip that failed to load is flagged ok: false");
         }
-        pendingFocus_ = "Audio";
     });
     snap("editor_audio.png");
     step(2, [this] {
         atAudioAfter_ = audioLog_.after;
         run_console_line("> audio.play('assets/blip.wav')");
     });
+    step(1, [until_plays] { until_plays(3); });
     step(6, [this] {
         at_check(audioLog_.plays.size() == atAudioBase_ + 3 && audioLog_.after > atAudioAfter_,
                  "only the new play is added (the poll asks for plays after the last seq)");
@@ -108,21 +122,37 @@ void Editor::at_section_A(AtScript& at) {
         }
         at_check(visible == failed && failed >= 1, "Failed only keeps exactly the failed loads");
         audioLog_.onlyFailed = false;
-        clear_audio_log(audioLog_);
-        at_check(audioLog_.plays.empty(), "Clear empties the list");
     });
+    click("audio:clear");
+    step(2, [this] { at_check(audioLog_.plays.empty(), "Clear empties the list"); });
     step(4, [this] {
         at_check(audioLog_.plays.empty(), "plays seen before Clear do not come back");
+        at_check(console_views().audio.rows().count() == 0, "...and the view shows none");
         stop();
-        showAudio_ = false;
-        pendingFocus_ = "Console";
     });
+    // The Validation view: Validate Project of the menu, run by a child `factoria`.
+    step(2, [this] { validate_now(); });
+    step(1, [this] { console_views().check.wait(); });
+    step(4, [this] {
+        const ValidationView& report = console_views().validation;
+        at_check(console_views().view == ConsoleView::Validation, "Validate Project opens the Validation view");
+        if (report.has_report())
+            at_check(report.rows().count() >= report.issues().size(), "the report's issues are listed by file");
+        else if (!factoria_executable().empty())
+            at_check(false, "the child factoria's validation report is shown");
+        else
+            atLog_.push_back("NOTE A: no factoria next to the editor and no FA_FACTORIA_EXE: the validation report "
+                             "was checked for its message only");
+    });
+    snap("editor_validation.png");
+    click("console:tab:log");
+    step(2, [this] { at_check(console_views().view == ConsoleView::Log, "the Log tab shows the lines again"); });
 }
 
 void Editor::at_section_A2(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // ----------------------------------------------------------------------------------- A2. Profiler panel (View menu)
-    // A behaviour on the player, then View > Profiler while the game plays: its class must show up as a row with time and calls.
+    // ----------------------------------------------------------------------------------- A2. Performance panel (Panels button)
+    // A behaviour on the player, then Panels > Performance while the game plays: its class must show up as a row with time and calls.
     step(2, [this, project_file] {
         write_file(project_file("scripts/autotest_spinner.js"),
                    "import { Behaviour } from \"factoria\";\n"
@@ -133,17 +163,15 @@ void Editor::at_section_A2(AtScript& at) {
             "scene.set_component "
             "{\"id\":\"player\",\"component\":\"Script\",\"fields\":{\"path\":\"scripts/autotest_spinner.js\"}}");
     });
-    click("menu:view");
-    step(3, [] {});
-    click("menu:profiler");
+    open_panel_by_name("Performance");
     step(4, [this] {
-        at_check(showProfiler_, "View > Profiler shows the Profiler panel");
-        pendingFocus_ = "Profiler";
+        at_check(showProfiler_, "Panels > Performance shows the Performance panel");
+        pendingFocus_ = "Performance";
         play();
     });
     step(40, [] {});
     step(4, [this] {
-        at_check(profView_.frames > 10, "the Profiler panel measured the frames of the running game");
+        at_check(profView_.frames > 10, "the Performance panel measured the frames of the running game");
         const auto row = std::find_if(profView_.rows.begin(), profView_.rows.end(),
                                       [](const ProfilerView::Row& r) { return r.className == "AutotestSpinner"; });
         at_check(row != profView_.rows.end(), "a row for the behaviour class AutotestSpinner appears");
@@ -152,7 +180,7 @@ void Editor::at_section_A2(AtScript& at) {
             at_check(row->path == "scripts/autotest_spinner.js", "...and its script path");
         }
         at_check(profView_.systemMs[std::size_t(ProfSystem::ScriptsUpdate)] > 0.0, "the scriptsUpdate system has time");
-        pendingFocus_ = "Profiler";
+        pendingFocus_ = "Performance";
     });
     snap("editor_profiler.png");
     // Threads tab: jobs that run while the game plays show up on the thread that ran them, one row per thread of the pool.
@@ -175,16 +203,23 @@ void Editor::at_section_A2(AtScript& at) {
         for (const ProfilerView::LaneRow& l : lanes)
             for (const ProfilerView::JobRow& j : l.top) seen = seen || (j.name == "autotest.spin" && j.ms > 0.0);
         at_check(seen, "...and the autotest.spin job with its time on a thread that ran it");
-        profShowThreads_ = true;
-        pendingFocus_ = "Profiler";
+        pendingFocus_ = "Performance";
     });
+    click("perf:tab:threads");
+    step(3, [this] { at_check(perf_panel().tab() == "threads", "a click on the Threads tab shows it"); });
     snap("editor_profiler_threads.png");
+    click("perf:graph");
     step(3, [this] {
-        profShowNetwork_ = true;
-        pendingFocus_ = "Profiler";
+        at_check(perf_panel().frozen() && perf_panel().cut().frames == 1,
+                 "a click in the graph holds it still with that frame chosen");
     });
-    step(2, [this] { at_check(netModel_.role() == "off", "the Network tab reads net.info (no session here)"); });
-    snap("editor_profiler_network.png");
+    snap("editor_profiler_chosen.png");
+    click("perf:freeze");
+    step(3, [this] {
+        at_check(!perf_panel().frozen() && perf_panel().cut().frames == 0, "Hold still again follows the game");
+        at_check(perf_panel().network().role() == "off" && !perf_panel().network_offered(),
+                 "with no session there is no Network tab");
+    });
 }
 
 void Editor::at_section_B(AtScript& at) {
@@ -327,7 +362,7 @@ void Editor::at_section_C(AtScript& at) {
     step(1, [this] { select_id("test_hud_text"); });
     snap("editor_select_hud.png");
     // M109: in a perspective view a Sprite with a Billboard is the quad the renderer draws for the camera, picked and outlined
-    // as that quad. The outline is an ImGui draw list that cannot be read back, so the check is the pick against the real
+    // as that quad. The outline is drawn over the picture and cannot be read back, so the check is the pick against the real
     // renderer's camera (the same quad the outline uses) and a screenshot of the selected billboard.
     step(2, [this] {
         World& w = world();
@@ -435,19 +470,31 @@ void Editor::at_section_D(AtScript& at) {
 void Editor::at_section_E(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     // ------------------------------------------------------------------------- E. Ctrl+V into the AI Assistant input
-    // sokol_app turns Ctrl+V into a CLIPBOARD_PASTED event (only with the clipboard enabled); the editor's ImGui backend
-    // then presses Ctrl+V for ImGui, which pastes the clipboard's text into the focused box.
+    // sokol_app sends the V key and then CLIPBOARD_PASTED: a box takes the text once.
     static const char* kPasted = "A 3D tower game.\nThree levels.";
     click("ai:input");
     step(4, [this] {
         chat_.current().input.clear();
         clipboard_set_text(kPasted);
+#if defined(__APPLE__)
+        constexpr int kModifierKey = SAPP_KEYCODE_LEFT_SUPER;
+        atMods_ = SAPP_MODIFIER_SUPER;
+#else
+        constexpr int kModifierKey = SAPP_KEYCODE_LEFT_CONTROL;
+        atMods_ = SAPP_MODIFIER_CTRL;
+#endif
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, kModifierKey);
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_V);
         sapp_event ev{};
         ev.type = SAPP_EVENTTYPE_CLIPBOARD_PASTED;
         on_event(&ev);
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_V);
+        atMods_ = 0;
+        inject_key(SAPP_EVENTTYPE_KEY_UP, kModifierKey);
     });
     step(2, [this] {
-        at_check(chat_.current().input == kPasted, "Ctrl+V pastes the clipboard's text into the AI Assistant input");
+        at_check(chat_.current().input == kPasted,
+                 "Ctrl+V pastes the clipboard's text into the AI Assistant input, once");
         chat_.current().input.clear();
         focus_window("###Viewport");
     });
@@ -475,7 +522,7 @@ void Editor::at_section_F(AtScript& at) {
     click("textmenu:Cut");
     step(2, [this] {
         at_check(chat_.current().input.empty(), "right-click > Select all, then Cut, empties the AI Assistant input");
-        const char* clip = ImGui::GetClipboardText();
+        const char* clip = clipboard_get_text();
         at_check(clip && std::string(clip) == kLong, "Cut puts the text on the clipboard");
     });
     rclick("ai:input");
@@ -483,93 +530,88 @@ void Editor::at_section_F(AtScript& at) {
     step(2, [this] {
         at_check(chat_.current().input == kLong, "right-click > Paste puts the clipboard's text back");
         chat_.current().input.clear();
+        chat_.clear();  // the reply alone: Select all takes the whole conversation
         ChatItem reply;
         reply.kind = ChatItem::Kind::Assistant;
         reply.text = "Copy this reply.";
         chat_.current().items.push_back(reply);
-        chat_.current().scrollDown = true;
     });
     rclick("ai:message");
     click("textmenu:Select all");
     rclick("ai:message");
     click("textmenu:Copy");
     step(2, [this] {
-        const char* clip = ImGui::GetClipboardText();
-        at_check(clip && std::string(clip) == "Copy this reply.",
+        const char* clip = clipboard_get_text();
+        at_check(clip && std::string(clip) == menu_words().resolve("editor.ai.block.assistant"_k) +
+                                                  "\n\nCopy this reply.",  // a copy names who spoke
                  "an assistant message can be selected and copied (right-click > Select all, Copy)");
         chat_.current().items.pop_back();
     });
 
     // New output is followed only at the bottom: scrolled up to read, the transcript stays put and "Jump to latest" goes back.
-    auto transcript = [] {
-        for (ImGuiWindow* w : GImGui->Windows)
-            if (std::strstr(w->Name, "AI Assistant/##chat_") && !std::strstr(w->Name, "##jump") && w->Active) return w;
-        return static_cast<ImGuiWindow*>(nullptr);
+    // The wheel over the conversation: the person scrolling up to read.
+    auto wheel_up = [this] {
+        sapp_event ev{};
+        ev.type = SAPP_EVENTTYPE_MOUSE_SCROLL;
+        const Vec2 at = at_widget("ai:message");
+        ev.mouse_x = at.x * dpi_;
+        ev.mouse_y = at.y * dpi_;
+        ev.scroll_y = 40.0f;
+        on_event(&ev);
     };
-    auto items0 = std::make_shared<std::size_t>();
-    step(2, [this, items0] {
-        *items0 = chat_.current().items.size();
-        for (int i = 0; i < 80; ++i) {
-            ChatItem it;
-            it.kind = ChatItem::Kind::Info;
-            it.text = "line " + std::to_string(i);
-            chat_.current().items.push_back(it);
-        }
-        chat_.current().forceScroll = true;
-    });
-    step(3, [this, transcript] {
-        ImGuiWindow* w = transcript();
-        at_check(w && w->ScrollMax.y > 0 && w->Scroll.y >= w->ScrollMax.y - 4,
-                 "the AI transcript scrolls to the bottom");
-        if (w) ImGui::SetScrollY(w, 0);  // the user scrolls up to read
-    });
-    step(3, [this] {
+    auto following = [this] { return aiDock_ && aiDock_->panel.transcript().following(); };
+    auto add_line = [this](const std::string& text) {
         ChatItem it;
         it.kind = ChatItem::Kind::Info;
-        it.text = "new output while reading";
+        it.text = text;
         chat_.current().items.push_back(it);
-        chat_.current().scrollDown = true;
+    };
+    auto items0 = std::make_shared<std::size_t>();
+    step(2, [this, items0, add_line] {
+        *items0 = chat_.current().items.size();
+        for (int i = 0; i < 80; ++i) add_line("line " + std::to_string(i));
+        ChatItem reply;
+        reply.kind = ChatItem::Kind::Assistant;
+        reply.text = "The last reply.";
+        chat_.current().items.push_back(reply);
+        chat_.current().forceScroll = true;
     });
-    step(3, [this, transcript] {
-        ImGuiWindow* w = transcript();
-        at_check(w && w->Scroll.y < 1, "new output does not move a transcript the user scrolled up");
+    step(3, [this, following] {
+        at_check(following() && at_shown("ai:message"), "the AI transcript scrolls to the bottom");
+    });
+    step(1, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("ai:message")); });
+    step(3, wheel_up);  // the user scrolls up to read
+    step(3, [add_line] { add_line("new output while reading"); });
+    step(3, [this, following] {
+        at_check(!following() && at_visible("ai:jump"), "new output does not move a transcript the user scrolled up");
     });
     snap("editor_ai_jump_latest.png");
     click("ai:jump");
-    step(3, [this, transcript] {
-        ImGuiWindow* w = transcript();
-        at_check(w && w->Scroll.y >= w->ScrollMax.y - 4, "Jump to latest goes back to the bottom");
+    step(3, [this, following] {
+        at_check(following() && !at_visible("ai:jump"), "Jump to latest goes back to the bottom");
     });
-    step(2, [this] {
-        ChatItem it;
-        it.kind = ChatItem::Kind::Info;
-        it.text = "followed again";
-        chat_.current().items.push_back(it);
-        chat_.current().scrollDown = true;
-    });
-    step(3, [this, transcript] {
-        ImGuiWindow* w = transcript();
-        at_check(w && w->Scroll.y >= w->ScrollMax.y - 4, "at the bottom again, new output is followed");
-    });
+    step(2, [add_line] { add_line("followed again"); });
+    step(3, [this, following] { at_check(following(), "at the bottom again, new output is followed"); });
     // The grip above the message box makes it taller.
     auto grip = std::make_shared<Vec2>();
+    auto before = std::make_shared<float>();
+    step(2, [this] { aiInputH_ = 0; });
     step(2, [this, grip] {
-        aiInputH_ = 0;
         *grip = at_widget("ai:input:grip");
         inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, *grip);
     });
-    step(2, [this, grip] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, *grip); });
+    step(2, [this, grip, before] {
+        *before = at_widget("ai:input").y;
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, *grip);
+    });
     step(2, [this, grip] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{grip->x, grip->y - 40}); });
     step(2, [this, grip] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{grip->x, grip->y - 80}); });
     step(2, [this, grip] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, Vec2{grip->x, grip->y - 80}); });
     snap("editor_ai_input_tall.png");
-    step(2, [this, items0, transcript] {
-        const float def = ImGui::GetTextLineHeight() * 3.4f + 8;
-        at_check(aiInputH_ > def + 40,
+    step(2, [this, items0, following, before] {
+        at_check(aiInputH_ > 60.0f && at_widget("ai:input").y < *before - 10.0f,
                  "dragging the grip up makes the AI message box taller (" + std::to_string(aiInputH_) + ")");
-        ImGuiWindow* w = transcript();
-        at_check(w && w->Scroll.y >= w->ScrollMax.y - 4,
-                 "a transcript at the bottom stays at the bottom while the box grows");
+        at_check(following(), "a transcript at the bottom stays at the bottom while the box grows");
         aiInputH_ = 0;
         chat_.current().items.resize(*items0);
         focus_window("###Viewport");
@@ -595,7 +637,7 @@ void Editor::at_section_G(AtScript& at) {
     click("project:delete-confirm");
     step(2, [this] {
         at_check(!stdfs::exists(atDeleteProject_), "confirming deletes the project folder");
-        at_check(dlgError_.empty(), "no error deleting the project (" + dlgError_ + ")");
+        at_check(dlgError_.empty(), "no error deleting the project (" + english(dlgError_) + ")");
         showProjectDialog_ = false;
         dlgScanned_ = false;
     });
@@ -603,14 +645,14 @@ void Editor::at_section_G(AtScript& at) {
 
 void Editor::at_section_H(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // ------------------------------------------------- H. Export window: a button per platform, then the export's report
+    // ------------------------------------------------- H. Export panel: a button per platform, then the export's report
     // Export Game in the menu bar opens it. Every platform's row says what an export there writes, or why it cannot run here
     // (another OS's desktop player is not in this build tree). This machine's platform is exported for real, with the
     // factoria_player of the build tree, on the export's worker thread; the report shows the folder and the next steps.
     const std::string host = normalize_export_platform("");
     auto host_status = [this, host]() -> const ExportStatus* {
-        for (size_t i = 0; i < export_targets().size() && i < exportStatus_.size(); ++i)
-            if (host == export_targets()[i].platform) return &exportStatus_[i];
+        for (size_t i = 0; i < export_targets().size() && i < export_.found.rows.size(); ++i)
+            if (host == export_targets()[i].platform) return &export_.found.rows[i];
         return nullptr;
     };
     step(2, [this] {
@@ -619,12 +661,20 @@ void Editor::at_section_H(AtScript& at) {
         at_check(at_visible("menu:version"), "the menu bar shows the engine version at its right end");
     });
     click("menu:export");
+    auto checked = [this] {
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return !export_.found.rows.empty() && !export_.checking(); };
+    };
+    step(4, [this] {
+        at_check(showExport_ && shell_->shown("export"), "the Export Game item of the menu bar opens the Export panel");
+        shell_->layout().maximize("export");  // every platform in view, however small the display is
+    });
+    step(2, checked);
     step(4, [this, host_status] {
-        at_check(showExport_, "the Export Game item of the menu bar opens the Export window");
-        at_check(exportStatus_.size() == export_targets().size(), "the Export window checked every platform");
-        for (size_t i = 0; i < exportStatus_.size() && i < export_targets().size(); ++i) {
+        at_check(export_.found.rows.size() == export_targets().size(), "the Export panel checked every platform");
+        for (size_t i = 0; i < export_.found.rows.size() && i < export_targets().size(); ++i) {
             const ExportTarget& t = export_targets()[i];
-            const ExportStatus& st = exportStatus_[i];
+            const ExportStatus& st = export_.found.rows[i];
             if (st.ready) continue;
             at_check(!st.error.empty() && !st.hint.empty(),
                      std::string(t.label) + " is not ready and says why and how to fix it");
@@ -639,20 +689,22 @@ void Editor::at_section_H(AtScript& at) {
                              "): exporting with a stand-in player");
             const std::string fake = atOutDir_ + "/stand-in-player/factoria_player";
             write_file(fake, "#!/bin/sh\nexit 0\n");
-            exportSettings_.players[normalize_export_platform("")] = fake;
-            exportChecked_ = -100;
+            export_.settings.players[normalize_export_platform("")] = fake;
+            export_.invalidate();
         }
     });
+    step(2, checked);
     snap("editor_export_window.png");
-    click("export:" + host);
+    scroll_to("exp:" + host, "Export", 6);
+    click("exp:" + host);
     step(1, [this] {
         atWaitCount_ = 0;
-        atWaitUntil_ = [this] { return !exportJob_.running() && exportLast_.has_value(); };
+        atWaitUntil_ = [this] { return !export_.job.running() && export_.last.has_value(); };
     });
-    step(2, [this, host] {
-        at_check(exportLast_.has_value(), "pressing this machine's Export button runs an export that finishes");
-        if (!exportLast_) return;
-        const ExportOutcome& o = *exportLast_;
+    step(4, [this, host] {
+        at_check(export_.last.has_value(), "pressing this machine's Export button runs an export that finishes");
+        if (!export_.last) return;
+        const ExportOutcome& o = *export_.last;
         at_check(o.ok && o.platform == host, "the " + host + " export succeeded (" + o.error + " " + o.hint + ")");
         if (!o.ok) return;
         std::error_code ec;
@@ -663,19 +715,24 @@ void Editor::at_section_H(AtScript& at) {
         at_check(stdfs::exists(out / o.report.notices),
                  "the license notices are where the report says (" + o.report.notices + ")");
         at_check(!o.report.nextSteps.empty(), "the report lists the next steps");
-        at_check(at_visible("export:reveal"), std::string("the report offers Show in ") + file_manager_name());
+        at_check(at_visible("exp:reveal"), std::string("the report offers Show in ") + file_manager_name());
+        at_check(o.bytes > 0 && export_report_text(o).find("Size: ") != std::string::npos,
+                 "the report says how big the export is");
         at_check(export_report_text(o).find(o.report.outputDir) != std::string::npos,
                  "Copy report includes the output folder");
     });
     snap("editor_export_report.png");
-    step(2, [this] { showExport_ = false; });
+    step(2, [this] {
+        shell_->layout().restore();
+        showExport_ = false;
+    });
 }
 
 void Editor::at_section_I(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // ------------------------------------------------- I. Platform settings window
-    // Opened from the Settings... button of the Android row in the Export window, then through the tabs. Edits make it dirty,
-    // the Export window's format menu keeps working next to pending edits, Save writes factoria.json (and only that: this
+    // ------------------------------------------------- I. Platform pages of the Settings window
+    // Opened from the Settings... button of the Android row in the Export panel, then through the pages. Edits make it dirty,
+    // the Export panel's format menu keeps working next to pending edits, Save writes factoria.json (and only that: this
     // computer's file is untouched), closing with unsaved changes asks, and File > Platform Settings... opens it again.
     // This computer's settings live in a scratch file (FACTORIA_EXPORT_CONFIG, set by on_init): never the user's own.
     const std::string machineFile = machine_export_config_path();
@@ -695,17 +752,20 @@ void Editor::at_section_I(AtScript& at) {
         at_check(save_png(icon, project_file("assets/icon.png")).ok(), "a game icon was written to assets/icon.png");
     });
     click("menu:export");
-    step(4, [this] {
-        at_check(at_visible("export:settings:android"),
-                 "the Export window has a Settings... button on the Android row");
+    step(1, [this] {
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return !export_.found.rows.empty() && !export_.checking(); };
     });
-    // On a smaller screen (the macOS runner's 1024x642) the Android row can be out of view: above it after section H (the
-    // window stays scrolled down to the report it showed), below it when this section runs alone. Scroll to it.
-    scroll_until("export:settings:android", 6, Vec2{700, 400}, 560);
-    click("export:settings:android");
     step(4, [this] {
-        at_check(showPlatformSettings_, "the Android row's Settings... button opens the Platform settings window");
-        at_check(platformTab_ == SettingsTab::Android, "...on the Android tab");
+        at_check(at_visible("exp:settings:android"), "the Export panel has a Settings... button on the Android row");
+    });
+    // The Android row can be out of view: above it after section H (the panel stays scrolled down to the report it
+    // showed), below it when this section runs alone. Scroll to it.
+    scroll_to("exp:settings:android", "Export");
+    click("exp:settings:android");
+    step(4, [this] {
+        at_check(platform_settings_shown(), "the Android row's Settings... button opens the Settings window");
+        at_check(settings_->window.page() == "android", "...on the Android page");
         at_check(platformSettings_.loaded() && !platformSettings_.dirty(), "...with nothing to save yet");
         at_check(platformSettings_.info.name == "Autotest Platformer",
                  "it shows the game's own name (" + platformSettings_.info.name + ")");
@@ -737,31 +797,31 @@ void Editor::at_section_I(AtScript& at) {
     click("platform:keystore-cancel");
     step(4, [this] { at_check(!keystoreOpen_, "Cancel closes the keystore window"); });
     click("platform:tab:general");
-    step(4, [this] { at_check(platformTab_ == SettingsTab::General, "clicking the General tab shows it"); });
+    step(4, [this] { at_check(settings_->window.page() == "general", "clicking General in the page list shows it"); });
     snap("editor_platform_general.png");
     click("platform:tab:macos");
-    step(4, [this] { at_check(platformTab_ == SettingsTab::Macos, "clicking the macOS tab shows it"); });
+    step(4, [this] { at_check(settings_->window.page() == "macos", "clicking macOS in the page list shows it"); });
     snap("editor_platform_macos.png");
     click("platform:tab:ios");
-    step(4, [this] { at_check(platformTab_ == SettingsTab::Ios, "clicking the iOS tab shows it"); });
+    step(4, [this] { at_check(settings_->window.page() == "ios", "clicking iOS in the page list shows it"); });
     snap("editor_platform_ios.png");
     click("platform:tab:linux");
-    step(4, [this] { at_check(platformTab_ == SettingsTab::Linux, "clicking the Linux tab shows it"); });
+    step(4, [this] { at_check(settings_->window.page() == "linux", "clicking Linux in the page list shows it"); });
     snap("editor_platform_linux.png");
     click("platform:tab:windows");
-    step(4, [this] { at_check(platformTab_ == SettingsTab::Windows, "clicking the Windows tab shows it"); });
+    step(4, [this] { at_check(settings_->window.page() == "windows", "clicking Windows in the page list shows it"); });
     snap("editor_platform_windows.png");
 
-    // The Export window's format menu, with edits pending here: the format is saved at once and the working copy follows.
+    // The Export panel's format menu, with edits pending here: the format is saved at once and the working copy follows.
     step(2, [this] {
         set_android_format("aab");
         auto saved = load_export_settings(projectDir_);
         at_check(saved.ok() && saved->android.format == "aab",
-                 "the Export window's format menu saves export.android.format in factoria.json");
+                 "the Export panel's format menu saves export.android.format in factoria.json");
         at_check(saved.ok() && saved->android.versionCode == 0, "...and nothing else of the pending edits");
         at_check(platformSettings_.project.android.format == "aab" &&
                      platformSettings_.project.android.versionCode == 12,
-                 "...while the Platform settings window keeps its other edits");
+                 "...while the platform settings keep its other edits");
         at_check(platformSettings_.dirty(), "...which are still unsaved");
         at_check(!platformSettings_.project_file_changed(),
                  "factoria.json written by the editor itself is not reported as changed behind its back");
@@ -771,11 +831,11 @@ void Editor::at_section_I(AtScript& at) {
         set_windows_format("msix");
         auto saved = load_export_settings(projectDir_);
         at_check(saved.ok() && saved->windows.format == "msix",
-                 "the Export window's Windows format menu saves export.windows.format in factoria.json");
+                 "the Export panel's Windows format menu saves export.windows.format in factoria.json");
         at_check(saved.ok() && saved->android.versionCode == 0, "...and nothing else of the pending edits");
         at_check(platformSettings_.project.windows.format == "msix" &&
                      platformSettings_.project.android.versionCode == 12,
-                 "...while the Platform settings window keeps its other edits");
+                 "...while the platform settings keep its other edits");
         at_check(platformSettings_.dirty(), "...which are still unsaved");
         at_check(!platformSettings_.project_file_changed(),
                  "factoria.json written by the editor itself is not reported as changed behind its back");
@@ -816,12 +876,12 @@ void Editor::at_section_I(AtScript& at) {
     step(2, [this] { platformSettings_.project.windows.icon = "assets/icon.png"; });
     click("platform:close");
     step(4, [this] {
-        at_check(platformCloseAsk_ && showPlatformSettings_, "Close with unsaved changes asks instead of closing");
+        at_check(platformCloseAsk_ && platform_settings_shown(), "Close with unsaved changes asks instead of closing");
     });
     snap("editor_platform_unsaved.png");
     click("platform:close-discard");
     step(4, [this] {
-        at_check(!showPlatformSettings_ && !platformCloseAsk_, "Discard closes the window");
+        at_check(!platform_settings_shown() && !platformCloseAsk_, "Discard closes the window");
         auto saved = load_export_settings(projectDir_);
         at_check(saved.ok() && saved->windows.icon.empty(), "...without saving the edit");
     });
@@ -829,22 +889,22 @@ void Editor::at_section_I(AtScript& at) {
     step(3, [] {});
     click("menu:platform-settings");
     step(4, [this] {
-        at_check(showPlatformSettings_ && platformTab_ == SettingsTab::General,
-                 "File > Platform Settings... opens the window on General");
+        at_check(platform_settings_shown() && settings_->window.page() == "general",
+                 "File > Platform Settings... opens Settings on General");
         at_check(platformSettings_.loaded() && !platformSettings_.dirty() &&
                      platformSettings_.project.icon == "assets/icon.png",
                  "...with what was saved");
     });
     snap("editor_platform_reopened.png");
     click("platform:close");
-    step(4, [this] { at_check(!showPlatformSettings_, "Close with nothing unsaved just closes"); });
+    step(4, [this] { at_check(!platform_settings_shown(), "Close with nothing unsaved just closes"); });
     step(2, [this] { showExport_ = false; });
 }
 
 void Editor::at_section_J(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     // ------------------------------------------------- J. Set Up This Computer
-    // File > Set Up This Computer... lists the five components; the Export window and the Platform settings tabs offer the
+    // File > Set Up This Computer... lists the five components; the Export panel and the Platform settings tabs offer the
     // "Set up" button that fixes a row; the Android SDK license dialog only lets "I accept" through after its checkbox.
     // The editor's setup context in the autotest (on_init) can neither download nor run a program, and its FACTORIA_HOME is a
     // folder of the autotest's own: no step here can install anything, and none presses "I accept".
@@ -875,30 +935,36 @@ void Editor::at_section_J(AtScript& at) {
         add("xcode", "Xcode (iOS export)", "Xcode is not installed.", 0);
         setupStatus_.set(st, time_ + 100000.0);  // far in the future: the window's own refresh leaves it alone
         setupRefreshAgain_ = false;
-        exportStatus_.assign(export_targets().size(), ExportStatus{});
-        for (size_t i = 0; i < exportStatus_.size(); ++i) {
+        ExportCheck injected;
+        injected.rows.resize(export_targets().size());
+        for (size_t i = 0; i < injected.rows.size(); ++i) {
             const std::string platform = export_targets()[i].platform;
-            exportStatus_[i].ready = true;
-            exportStatus_[i].hint = "injected-autotest";
+            injected.rows[i].ready = true;
+            injected.rows[i].hint = "injected-autotest";
             if (platform == otherOs) {
-                exportStatus_[i].ready = false;
-                exportStatus_[i].error =
+                injected.rows[i].ready = false;
+                injected.rows[i].error =
                     "export: cannot export for " + platform + " without a player binary built for " + platform;
             } else if (platform == "android") {
-                exportStatus_[i].ready = false;
-                exportStatus_[i].error =
+                injected.rows[i].ready = false;
+                injected.rows[i].error =
                     "export: cannot build the Android app on this computer: No JDK 17 or newer was found.";
             }
         }
-        exportChecked_ = time_ + 100000.0;
-        exportLast_.reset();  // the report of section H would push the rows out of view
+        export_.inject(injected, time_ + 100000.0);  // far in the future: the panel's own look leaves it alone
+        export_.last.reset();                        // the report of section H would push the rows out of view
+        // The platform pages read their own rows aside: the same answers there.
+        settings_dock().rowsJob.cancel();
+        settings_dock().rows = export_.found.rows;
+        settings_dock().rowsStale = false;
     };
     auto action_labels = [this](const std::string& platform) {
         std::vector<std::string> out;
-        for (size_t i = 0; i < export_targets().size() && i < exportStatus_.size(); ++i)
+        for (size_t i = 0; i < export_targets().size() && i < export_.found.rows.size(); ++i)
             if (platform == export_targets()[i].platform)
-                for (const SetupAction& a : setup_actions_for_row(platform, exportStatus_[i], setupStatus_.status()))
-                    out.push_back(a.label);
+                for (const SetupAction& a :
+                     setup_actions_for_row(platform, export_.found.rows[i], setupStatus_.status()))
+                    out.push_back(english(a.label));
         return out;
     };
 
@@ -912,7 +978,8 @@ void Editor::at_section_J(AtScript& at) {
         atWaitUntil_ = [this] { return setupStatus_.has() && !setupStatus_.refreshing(); };
     });
     step(4, [this] {
-        at_check(showSetup_, "File > Set Up This Computer... opens the window");
+        at_check(shell_->shown("settings") && settings_->window.page() == "setup",
+                 "File > Set Up This Computer... opens the Settings window at its page");
         const SetupStatus& st = setupStatus_.status();
         std::string ids;
         for (const SetupComponent& c : st.components) ids += c.id + " ";
@@ -929,40 +996,50 @@ void Editor::at_section_J(AtScript& at) {
                  "Android and players can always be installed");
         at_check(at_visible("setup:refresh"), "the window can check the computer again");
         at_check(!setupJob_.running() && !setupLast_, "nothing is installed until a button is pressed");
+        std::string missing;
+        for (const SettingsRow& row : settings_rows()) {
+            if (row.page != "setup") continue;
+            const std::string node = settings_->window.row_node(row.id);
+            // Under the id the agent's rules name (agent_ui_person.cpp: its search results are its "results").
+            if (!node.starts_with("editor/dock/panel/settings/area/settings/split/main/") || !shell_->ui().find(node))
+                missing += std::string(row.id) + " ";
+        }
+        at_check(missing.empty(), "every row the search finds on this page is on it (" + missing + ")");
     });
     snap("editor_setup_window.png");
-    step(2, [this] { showSetup_ = false; });
+    step(2, [this] { showSettings_ = false; });
 
-    // The Export window: the "Set up" button that fixes each row that is not ready.
+    // The Export panel: the "Set up" button that fixes each row that is not ready.
     step(2, [this, inject_setup] {
-        inject_setup();
         showExport_ = true;
-        exportFocus_ = true;
+        open_panel("export");
+        shell_->layout().maximize("export");
+        inject_setup();
     });
     step(4, [this, otherOs, ownOs, action_labels] {
-        at_check(at_visible("setup:export:android:android"),
+        at_check(at_visible("exp:setup:android:android"),
                  "the Android row that cannot find a JDK and SDK has a Set up button");
         at_check(action_labels("android") == std::vector<std::string>{"Install Android build tools"},
                  "...Install Android build tools");
         const std::string os = otherOs == "macos" ? "macOS" : (otherOs == "windows" ? "Windows" : "Linux");
-        at_check(at_visible("setup:export:" + otherOs + ":players-" + otherOs),
+        at_check(at_visible("exp:setup:" + otherOs + ":players-" + otherOs),
                  "the row that needs another OS's player has a Set up button");
         at_check(action_labels(otherOs) == std::vector<std::string>{"Download " + os + " player"},
                  "...Download " + os + " player");
-        at_check(at_visible("setup:export:ios:cmake") && at_visible("setup:export:ios:xcode"),
+        at_check(at_visible("exp:setup:ios:cmake") && at_visible("exp:setup:ios:xcode"),
                  "the iOS row, ready, still offers CMake and Xcode");
         at_check((action_labels("ios") == std::vector<std::string>{"Install CMake", "Open App Store (Xcode)"}),
                  "...Install CMake and Open App Store (Xcode)");
-        at_check(!at_visible("setup:export:" + ownOs + ":players-" + ownOs),
-                 "a row that is ready has no download button");
-        at_check(at_enabled("setup:export:android:android") && at_enabled("setup:export:ios:cmake"),
+        at_check(!at_visible("exp:setup:" + ownOs + ":players-" + ownOs), "a row that is ready has no download button");
+        at_check(at_enabled("exp:setup:android:android") && at_enabled("exp:setup:ios:cmake"),
                  "the Set up buttons can be pressed");
     });
     snap("editor_setup_export.png");
 
     // Pressing one runs the setup in the editor (here it can only fail, the autotest has no network) and shows its report.
-    scroll_until("setup:export:" + otherOs + ":players-" + otherOs, 6, Vec2{700, 400}, 500);
-    click("setup:export:" + otherOs + ":players-" + otherOs);
+    scroll_to("exp:setup:" + otherOs + ":players-" + otherOs, "Export", 6);
+    click("exp:setup:" + otherOs + ":players-" + otherOs);
+    step(2, [this] { shell_->layout().restore(); });
     step(1, [this] {
         atWaitCount_ = 0;
         atWaitUntil_ = [this] { return !setupJob_.running() && setupLast_.has_value(); };
@@ -975,7 +1052,8 @@ void Editor::at_section_J(AtScript& at) {
         };
     });
     step(4, [this, otherOs] {
-        at_check(showSetup_, "pressing a Set up button opens the Set Up window");
+        at_check(shell_->shown("settings") && settings_->window.page() == "setup",
+                 "pressing a Set up button opens the Set Up page");
         at_check(setupLast_.has_value() && !setupLast_->ok && !setupLast_->cancelled,
                  "the setup ran (setup_install) and failed where the autotest cannot download: " +
                      (setupLast_ ? setupLast_->error : std::string("no result")));
@@ -983,13 +1061,26 @@ void Editor::at_section_J(AtScript& at) {
                      setupLast_->options.platforms == std::vector<std::string>{otherOs},
                  "...it was the player of that platform");
         at_check(setupStatus_.status().host != "injected-autotest", "when it finished the status was read again");
-        bool rechecked = !exportStatus_.empty();
-        for (const ExportStatus& st : exportStatus_) rechecked = rechecked && st.hint != "injected-autotest";
-        at_check(rechecked, "...and so were the Export rows");
+        at_check(showExport_, "opening the Set Up page leaves the Export panel open");
+        at_check(export_.checkedAt <= time_, "...and its rows are read again, not the injected ones");
         at_check(at_visible("setup:copy-report"), "the window shows the report with Copy report");
     });
     snap("editor_setup_failed.png");
-    step(2, [this] { showSetup_ = false; });
+    step(2, [this] {
+        showSettings_ = false;
+        showExport_ = true;
+        open_panel("export");
+    });
+    step(1, [this] {
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return !export_.found.rows.empty() && !export_.checking(); };
+    });
+    step(4, [this] {
+        bool rechecked = !export_.found.rows.empty();
+        for (const ExportStatus& st : export_.found.rows) rechecked = rechecked && st.hint != "injected-autotest";
+        at_check(rechecked, "...and so were the Export rows");
+        showExport_ = false;
+    });
 
     // The license dialog, first with a license that cannot be loaded: the dialog says so and installs nothing.
     step(2, [this, inject_setup] {
@@ -997,11 +1088,11 @@ void Editor::at_section_J(AtScript& at) {
         setupLicense_.reset();
         setupLast_.reset();
         showExport_ = true;
-        exportFocus_ = true;
+        open_panel("export");
     });
     step(3, [] {});
-    scroll_until("setup:export:android:android", -6, Vec2{700, 400}, 560);
-    click("setup:export:android:android");
+    scroll_to("exp:setup:android:android", "Export", 6);
+    click("exp:setup:android:android");
     step(1, [this] {
         atWaitCount_ = 0;
         atWaitUntil_ = [this] { return setupLicense_.state() == SetupLicenseLoad::State::Failed; };
@@ -1035,7 +1126,7 @@ void Editor::at_section_J(AtScript& at) {
         lic.text += "The end of the license.";
         setupLicense_.set(SetupLicenseLoad::State::Ready, {lic});
     });
-    click("setup:export:android:android");
+    click("exp:setup:android:android");
     step(4, [this] {
         at_check(setupLicenseOpen_ && at_visible("setup:license-text"),
                  "the license dialog shows the license text in a box of its own");
@@ -1064,45 +1155,45 @@ void Editor::at_section_J(AtScript& at) {
         showExport_ = false;
     });
 
-    // The Platform settings window: a button on General, and the tabs offer what their row needs.
+    // The platform pages: a button on General, and each page offers what its row needs.
     step(2, [this, inject_setup] {
-        inject_setup();
         open_platform_settings(SettingsTab::General);
+        inject_setup();
     });
     step(4, [this] {
-        at_check(at_visible("setup:open-general"), "Platform settings > General has a Set Up This Computer... button");
+        at_check(at_visible("setup:open-general"), "Settings > General has a Set Up This Computer... button");
     });
     scroll_until("setup:open-general", -6, Vec2{512, 320},
                  560);  // at the end of the tab: below the fold on a small display
     click("setup:open-general");
     step(4, [this, inject_setup] {
-        at_check(showSetup_, "...that opens the Set Up window");
-        showSetup_ = false;
+        at_check(shell_->shown("settings") && settings_->window.page() == "setup", "...that opens the Set Up page");
         // Opening the window read this computer again (a Linux runner has CMake and no Xcode to offer): back to the injected
         // status, which drops that read if it is still running.
-        inject_setup();
         open_platform_settings(SettingsTab::Android);
+        inject_setup();
     });
     step(4, [this] {
-        at_check(at_visible("setup:tab:android:android"),
-                 "the Android tab offers Install Android build tools next to the JDK and SDK status");
+        at_check(at_visible("setup:platform:android:android"),
+                 "the Android page offers Install Android build tools next to the JDK and SDK status");
     });
     step(2, [this, otherOs] { open_platform_settings(*settings_tab_for_platform(otherOs)); });
     step(4, [this, otherOs] {
-        at_check(at_visible("setup:tab:" + otherOs + ":players-" + otherOs),
-                 "the " + otherOs + " tab offers to download its player");
+        at_check(at_visible("setup:platform:" + otherOs + ":players-" + otherOs),
+                 "the " + otherOs + " page offers to download its player");
         open_platform_settings(SettingsTab::Ios);
     });
     step(4, [this] {
-        at_check(at_visible("setup:tab:ios:cmake") && at_visible("setup:tab:ios:xcode"),
-                 "the iOS tab offers CMake and Xcode");
+        at_check(at_visible("setup:platform:ios:cmake") && at_visible("setup:platform:ios:xcode"),
+                 "the iOS page offers CMake and Xcode");
     });
     snap("editor_setup_ios_tab.png");
     step(2, [this] {
         request_close_platform_settings();
         platformCloseAsk_ = false;
-        showPlatformSettings_ = false;
-        exportChecked_ = -100;
+        showSettings_ = false;
+        showExport_ = false;
+        export_.invalidate();
         setupRefreshAgain_ = true;  // what the windows show is read from this computer again
     });
 }

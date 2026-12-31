@@ -405,6 +405,15 @@ void* fa_sapp_ios_textfield(void) {
 #endif
 }
 
+int fa_sapp_native_key(int native) {
+#if !TARGET_OS_IPHONE
+    return (int)_sapp_translate_key(native);
+#else
+    (void)native;
+    return 0;
+#endif
+}
+
 // A copy of sokol_app's -[_sapp_macos_view keyDown:] with the CHAR events optional (the text may have been delivered already).
 void fa_sapp_macos_key_down(const void* nsevent, bool chars) {
 #if !TARGET_OS_IPHONE
@@ -458,4 +467,119 @@ const void* fa_sg_mtl_command_buffer(void) {
 #if !TARGET_OS_VISION
 // Windows only (sokol_impl.c): a minimised window waits for nothing here.
 void fa_sapp_set_minimised_wait(bool on) { (void)on; }
+
+// ---- Appearance and scale (AppDesc::watch_appearance) ----------------------------------------------------------------
+// sokol_app reads the scale when the window is resized or goes to another screen; a new scale of the same screen (System
+// Settings > Displays) only changes the window's backing properties.
+void fa_sapp_watch_appearance(void (*changed)(void)) {
+#if !TARGET_OS_IPHONE
+    static bool watching;
+    if (watching || !_sapp.macos.window) return;
+    watching = true;
+    [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidChangeBackingPropertiesNotification
+                                                      object:_sapp.macos.window
+                                                       queue:nil
+                                                  usingBlock:^(NSNotification* note) {
+                                                      (void)note;
+                                                      _sapp_macos_update_dimensions();
+                                                      changed();
+                                                  }];
+    [[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"AppleInterfaceThemeChangedNotification"
+                                                                 object:nil
+                                                                  queue:[NSOperationQueue mainQueue]
+                                                             usingBlock:^(NSNotification* note) {
+                                                                 (void)note;
+                                                                 changed();
+                                                             }];
+#else
+    (void)changed;
+#endif
+}
+
+void fa_sapp_x11_set_dpi(float dpi) { (void)dpi; }
+
+// ---- Draw on demand (frame_loop.cpp) --------------------------------------------------------------------------------
+// The frame callback is called by sokol_app's display link, or by its 60 Hz timer while the window is covered or in the
+// Dock: whichever is running is paused, so nothing is acquired or presented and the CAMetalLayer keeps its picture.
+#if !TARGET_OS_IPHONE && defined(SOKOL_METAL)
+static bool fa_loop_paused;
+static NSTimer* fa_loop_timer;  // the end of a pause with a limit
+#endif
+
+bool fa_sapp_loop_can_sleep(void) {
+#if !TARGET_OS_IPHONE && defined(SOKOL_METAL)
+    return true;
+#else
+    return false;  // iOS, and a macOS OpenGL window, which flushes its buffer after every callback
+#endif
+}
+
+bool fa_sapp_window_hidden(void) {
+#if !TARGET_OS_IPHONE
+    NSWindow* window = _sapp.macos.window;
+    return window && (window.miniaturized || !(window.occlusionState & NSWindowOcclusionStateVisible));
+#else
+    return false;
+#endif
+}
+
+int fa_sapp_display_fd(void) { return -1; }
+bool fa_sapp_input_pending(void) { return false; }
+bool fa_sapp_take_expose(void) { return false; }
+void fa_sapp_loop_hold_present(bool held) { (void)held; }
+
+void fa_sapp_loop_resume(void) {
+#if !TARGET_OS_IPHONE && defined(SOKOL_METAL)
+    if (!fa_loop_paused) return;
+    fa_loop_paused = false;
+    [fa_loop_timer invalidate];
+    fa_loop_timer = nil;
+    if (_sapp.mtl.obscured_timer) {
+        _sapp.mtl.obscured_timer.fireDate = [NSDate date];
+    } else if (_sapp.mtl.display_link) {
+        _sapp.mtl.display_link.paused = NO;
+        // Covered while the link was paused: sokol_app only moves to its timer from a running link.
+        if (fa_sapp_window_hidden()) _sapp_macos_mtl_transition_to_occluded();
+    }
+#endif
+}
+
+void fa_sapp_loop_pause(double seconds) {
+#if !TARGET_OS_IPHONE && defined(SOKOL_METAL)
+    [fa_loop_timer invalidate];
+    fa_loop_timer = nil;
+    if (_sapp.mtl.obscured_timer) {
+        _sapp.mtl.obscured_timer.fireDate = [NSDate distantFuture];
+    } else if (_sapp.mtl.display_link) {
+        _sapp.mtl.display_link.paused = YES;
+    } else {
+        return;
+    }
+    fa_loop_paused = true;
+    if (seconds >= 0.0) {
+        fa_loop_timer = [NSTimer timerWithTimeInterval:(seconds > 0.001 ? seconds : 0.001)
+                                               repeats:NO
+                                                 block:^(NSTimer* timer) {
+                                                     (void)timer;
+                                                     fa_sapp_loop_resume();
+                                                 }];
+        [[NSRunLoop mainRunLoop] addTimer:fa_loop_timer forMode:NSRunLoopCommonModes];
+    }
+#else
+    (void)seconds;
+#endif
+}
+
+void fa_sapp_loop_kick(bool (*frame_wanted)(void)) {
+#if !TARGET_OS_IPHONE && defined(SOKOL_METAL)
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!sapp_isvalid() || !frame_wanted()) return;
+        fa_sapp_loop_resume();
+        // At once, without waiting for the display link's next tick (the timer of a covered window does the same).
+        _sapp_macos_frame();
+    });
+#else
+    (void)frame_wanted;
+#endif
+}
 #endif

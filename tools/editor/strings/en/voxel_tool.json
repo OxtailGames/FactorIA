@@ -1,0 +1,17 @@
+{
+    "editor": {
+        "voxel_tool": {
+            "say": {
+                "hiddenLayer": "The selected layer is hidden: show it (the checkbox in the Layers list) or select another layer.",
+                "cursor": "{mode}  x {x}  y {y}  z {z}",
+                "cursorOnGround": "{mode}  x {x}  y {y}  z {z}  (ground)",
+                "pointsAtNothing": "The mouse points at nothing: aim at a voxel, or at the ground (y = 0) inside the document.",
+                "cellOutside": "That cell is outside the document (voxel.resize makes it bigger).",
+                "nothingToPaint": "Nothing to paint on the ground: aim at a voxel.",
+                "nothingToChange": "Nothing to change on the ground: aim at a voxel.",
+                "otherLayer": "That voxel is on another layer: pick its layer in the Layers list (edits go to the selected layer).",
+                "aimOutside": "Aim at the outside of a face: the ray starts inside this voxel."
+            }
+        }
+    }
+}

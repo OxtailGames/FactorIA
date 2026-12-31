@@ -50,6 +50,9 @@ fi
 # them. Each command belongs to its own fa_embed_<name> target (fa_embed_files, cmake/FactoriaHelpers.cmake), not to the
 # library it feeds, so only the generators run: a few seconds, no compiler. A command owned by a library makes Ninja
 # build everything that library links first (~970 steps in the 0.40.0 CI lint job).
+# A tree kept from another commit is configured again first, or its old list names headers that are gone.
+ninja -C "$build" build.ninja > "$build.generate.log" 2>&1 ||
+    { echo "error: CMake configure failed, see $build.generate.log" >&2; exit 2; }
 generated="$(ninja -C "$build" -t targets all 2>/dev/null | grep -E '^[^/][^ ]*\.h: CUSTOM_COMMAND' | cut -d: -f1)"
 # shellcheck disable=SC2086
 ninja -C "$build" $generated > "$build.generate.log" 2>&1 ||

@@ -1,0 +1,23 @@
+{
+    "editor": {
+        "export_job": {
+            "say": {
+                "noteBuildsAGooglePlayBundle": "Builds a Google Play bundle (.aab) with Gradle, next to the Gradle project it writes.",
+                "noteAGradleProjectOnlyNothing": "A Gradle project only: nothing is built (open it in Android Studio, or the next steps say how).",
+                "noteBuildsTheApkWithGradle": "Builds the APK with Gradle (the first build downloads Gradle and the Android plugin), next to the Gradle project it writes.",
+                "noteAnXcodeProjectAndBuildiossh": "An Xcode project and build_ios.sh: build it on a Mac with Xcode afterwards (the next steps say how).",
+                "noteAFolderWithIndexhtmlThe": "A folder with index.html, the web player and game.pak, and a .zip of it to upload to itch.io as an HTML5 game. Serve the folder over http to try it (the next steps say how), or tick One HTML file for one page that opens from a double click.",
+                "noteAnAppWithTheGame": "An .app with the game and its player, ready to run and share.",
+                "noteAFolderWithTheGame": "A folder with the game and its player, ready to run and share.",
+                "cancelled": "Export for {platform} cancelled",
+                "failed": "Export for {platform} failed: {why}",
+                "exported": "Exported {what} to {folder}",
+                "exportedWarnings": {
+                    "one": "Exported {what} to {folder} ({count} warning)",
+                    "other": "Exported {what} to {folder} ({count} warnings)"
+                },
+                "geometryRow": "{file}: {before} -> {after} ({percent}%), load {loadBefore} -> {loadAfter} on this machine"
+            }
+        }
+    }
+}

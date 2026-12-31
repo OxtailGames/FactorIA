@@ -52,6 +52,9 @@ if(FA_BUILD_TESTS)
         target_include_directories(fa_test_cli PRIVATE ${FA_GENERATED_DIR})  # fa_test_paths.h: FA_REPO_ROOT
         # The lightmap helper process cases run the real `factoria` (lightmap_bake_test.cpp): built first, found through FA_FACTORIA_EXE.
         add_dependencies(fa_test_cli factoria)
+        if(TARGET fa_editor)  # editor.ui.* are registered by the running editor: command_paths_test registers them itself
+            target_compile_definitions(fa_test_cli PRIVATE FA_WITH_EDITOR=1)
+        endif()
         add_test(NAME cli COMMAND fa_test_cli WORKING_DIRECTORY ${FA_ROOT})
         set_property(TEST cli APPEND PROPERTY ENVIRONMENT "FA_FACTORIA_EXE=$<TARGET_FILE:factoria>")
     endif()

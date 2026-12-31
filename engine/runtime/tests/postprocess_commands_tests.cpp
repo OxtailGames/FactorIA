@@ -253,6 +253,13 @@ TEST_CASE("postprocess.presets lists the looks, and every field of every preset 
                 CHECK(it->get<double>() >= double(f->minValue));
                 CHECK(it->get<double>() <= double(f->maxValue));
             }
+            // A gain of 1.05 stays 1.05: read as 0..255 it is 0.004, and the look is a black picture.
+            if (f->kind == FieldKind::Color) {
+                const Color& got = *static_cast<const Color*>(f->ptr(&scratch));
+                CHECK(got.r == doctest::Approx((*it)[0].get<double>()));
+                CHECK(got.g == doctest::Approx((*it)[1].get<double>()));
+                CHECK(got.b == doctest::Approx((*it)[2].get<double>()));
+            }
         }
     }
     e.shutdown();

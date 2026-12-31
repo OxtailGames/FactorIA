@@ -1,0 +1,11 @@
+{
+    "editor": {
+        "anim3d_editor": {
+            "say": {
+                "theClipFileIsGone": "The clip file is gone (undone). Redo brings it back.",
+                "theFilmstripNeedsTheRig": "The filmstrip needs the baked rig the clip is for.",
+                "theWeightsComeFromTheRig": "The weights come from the rig document (name.rig.json) next to the baked rig."
+            }
+        }
+    }
+}

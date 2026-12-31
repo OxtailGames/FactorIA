@@ -1,0 +1,11 @@
+{
+  "editor": {
+    "anim_graph_forms": {
+      "say": {
+        "aBlendSpaceNeedsA": "A blend space needs a number parameter: add one in the Parameters tab.",
+        "isStillLeftOutBy": "'{bone}' is still left out by a pattern in Without.",
+        "step": "step {t}{layer}: {t2} -> {t3} ({t4})"
+      }
+    }
+  }
+}

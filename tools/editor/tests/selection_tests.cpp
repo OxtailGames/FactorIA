@@ -295,6 +295,25 @@ TEST_CASE("UndoStack: Merge replaces the command with the same target and adds t
     // no target: it chains
     CHECK_FALSE(st.push_command(call("", 5), call("", 4), true, CoalesceMode::Merge));
     CHECK(st.back().forward.size() == 3);
+    // what the entry holds is counted as it changes, and comes to what counting it all again gives
+    for (int i = 0; i < 8; ++i) {
+        st.push_command(call("a", 100000 + i * 1000), call("a", -1), true, CoalesceMode::Merge);
+        st.push_command(call("c" + std::to_string(i), i), call("c" + std::to_string(i), -1), true, CoalesceMode::Merge);
+        const auto copy = [](const auto& cmds) { return std::vector<UndoCommand>(cmds.begin(), cmds.end()); };
+        CHECK(st.back().bytes == UndoEntry::command(copy(st.back().forward), copy(st.back().inverse)).bytes);
+        CHECK(st.bytes() == st.back().bytes);
+    }
+    // the first of the list is found there, another one by looking: the newest call of each goes last either way
+    st.clear();
+    st.push_command(call("a", 1), call("a", 0), false, CoalesceMode::Merge);
+    st.push_command(call("b", 2), call("b", 0), true, CoalesceMode::Merge);
+    st.push_command(call("c", 3), call("c", 0), true, CoalesceMode::Merge);
+    st.push_command(call("a", 4), call("a", -1), true, CoalesceMode::Merge);  // the first
+    st.push_command(call("c", 5), call("c", -1), true, CoalesceMode::Merge);  // one in the middle
+    REQUIRE(st.back().forward.size() == 3);
+    CHECK(st.back().forward[0].target == "b");
+    CHECK(st.back().forward[1].target == "a");
+    CHECK(st.back().forward[2].args["v"] == 5);
 }
 
 TEST_CASE(
@@ -310,7 +329,7 @@ TEST_CASE(
         if (scale >= 0) c.args["scale"] = scale;
         return std::vector<UndoCommand>{c};
     };
-    auto run = [](State& s, const std::vector<UndoCommand>& cmds) {
+    auto run = [](State& s, const auto& cmds) {
         for (const UndoCommand& c : cmds) {
             s.pos = c.args["pos"].get<int>();
             if (c.args.contains("scale")) s.scale = c.args["scale"].get<int>();

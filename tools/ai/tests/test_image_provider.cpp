@@ -218,7 +218,7 @@ TEST_CASE("image.inpaint and image.generate_layer without a provider say what is
         CHECK(r.error["message"].get<std::string>().find("No provider is configured for image") != std::string::npos);
         const std::string hint = r.error["hint"];
         CHECK(hint.find("ai.json") != std::string::npos);
-        CHECK(hint.find("AI Settings") != std::string::npos);
+        CHECK(hint.find("Settings > AI > Assets") != std::string::npos);
         CHECK(hint.find("Offline and free") != std::string::npos);
         CHECK(hint.find(kDoc) != std::string::npos);
         CHECK(hint.find("image.layer.add") != std::string::npos);

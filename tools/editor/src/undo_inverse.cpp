@@ -170,6 +170,107 @@ std::optional<UndoPlan> plan_set_component(const World& world, const Json& a) {
     return plan;
 }
 
+// What a scene.set_components call names, resolved: the entities, and the forward call by their ids, whose target says
+// every field of each, so the next write of the same drag replaces it.
+struct Batch {
+    const TypeInfo* type = nullptr;
+    std::vector<Entity> entities;
+    UndoCommand forward;
+};
+
+std::optional<Batch> resolve_batch(const World& world, const Json& a) {
+    if (!a.is_object() || !a.contains("component") || !a["component"].is_string() || !a.contains("entities") ||
+        !a["entities"].is_array() || a["entities"].empty())
+        return std::nullopt;
+    Batch b;
+    b.type = TypeRegistry::global().find_ci(a["component"].get<std::string>());
+    if (!b.type || b.type->name == "SceneSettings") return std::nullopt;
+    const bool merge = a.contains("merge") && a["merge"].is_boolean() && a["merge"].get<bool>();
+    std::string target = "scene.set_components|" + b.type->name;
+    Json list = Json::array();
+    for (const Json& item : a["entities"]) {
+        if (!item.is_object() || !item.contains("id") || !item["id"].is_string()) return std::nullopt;
+        const Entity e = world.find(item["id"].get<std::string>());
+        if (e.is_null() || !world.alive(e)) return std::nullopt;
+        Json fields = item.contains("fields") ? item["fields"] : Json::object();
+        if (!fields.is_object()) return std::nullopt;
+        const std::string& id = world.id_of(e);
+        target += '\x1f';
+        target += id;
+        for (auto it = fields.begin(); it != fields.end(); ++it) {
+            target += '\x1e';
+            target += it.key();
+        }
+        list.push_back(Json::object({{"id", id}, {"fields", std::move(fields)}}));
+        b.entities.push_back(e);
+    }
+    b.forward.cmd = "scene.set_components";
+    b.forward.args = Json::object({{"component", b.type->name}, {"entities", std::move(list)}});
+    // Two merge patches of one target are not one (each may name other keys of an object), so those are never replaced.
+    if (merge)
+        b.forward.args["merge"] = true;
+    else
+        b.forward.target = std::move(target);
+    return b;
+}
+
+// scene.set_components: one call gives every entity that had the component the values the call names back; one that did
+// not have it loses it again.
+std::optional<UndoPlan> plan_set_components(const World& world, const Json& a) {
+    std::optional<Batch> b = resolve_batch(world, a);
+    if (!b) return std::nullopt;
+    UndoPlan plan;
+    Json back = Json::array();
+    for (std::size_t i = 0; i < b->entities.size(); ++i) {
+        const Target t{b->entities[i], world.id_of(b->entities[i]), b->type};
+        const Json& fields = b->forward.args["entities"][i]["fields"];
+        std::optional<Json> old;
+        if (t.type->name == "EntityInfo") {
+            old = old_info_values(world, t.entity, fields);
+        } else if (const void* current = world.get(t.entity, *t.type)) {
+            old = old_component_values(world, t, current, fields);
+        } else {
+            plan.inverse.push_back(make_call("scene.remove_component", t));
+            continue;
+        }
+        if (!old) return std::nullopt;
+        back.push_back(Json::object({{"id", t.id}, {"fields", std::move(*old)}}));
+    }
+    if (!back.empty()) {
+        UndoCommand inv;
+        inv.cmd = "scene.set_components";
+        inv.args = Json::object({{"component", b->type->name}, {"entities", std::move(back)}});
+        plan.inverse.push_back(std::move(inv));
+    }
+    plan.forward.push_back(std::move(b->forward));
+    return plan;
+}
+
+// scene.set_element {id, component, field, index, value}: undo writes the element it had. Only that element is kept: a
+// step over a long array costs what one number costs.
+std::optional<UndoPlan> plan_set_element(const World& world, const Json& a) {
+    Target t;
+    if (!resolve_target(world, a, t) || !a.contains("field") || !a["field"].is_string() || !a.contains("index") ||
+        !a["index"].is_number_integer() || a["index"].get<std::int64_t>() < 0 || !a.contains("value"))
+        return std::nullopt;
+    const void* current = world.get(t.entity, *t.type);
+    const FieldInfo* f = current ? t.type->field(a["field"].get<std::string>()) : nullptr;
+    if (!f) return std::nullopt;
+    const std::size_t index = a["index"].get<std::size_t>();
+    const FieldRange old = field_range(*f, current, index, 1);
+    if (old.elements.size() != 1) return std::nullopt;
+    UndoPlan plan;
+    const Json at = Json::object({{"field", f->name}, {"index", index}, {"value", a["value"]}});
+    UndoCommand fwd = make_call("scene.set_element", t, at);
+    fwd.target = "scene.set_element|" + t.id + "|" + t.type->name + "|" + f->name + "|" + std::to_string(index);
+    plan.forward.push_back(std::move(fwd));
+    Json back = at;
+    back["value"] = old.elements[0];
+    plan.inverse.push_back(make_call("scene.set_element", t, std::move(back)));
+    plan.noop = old.elements[0] == a["value"];
+    return plan;
+}
+
 // postprocess.set {id, fields, merge?} is scene.set_component on the PostProcess component: the same plan (redo and undo run
 // scene.set_component, so a component the entity did not have is removed again).
 std::optional<UndoPlan> plan_postprocess_set(const World& world, const Json& a) {
@@ -695,6 +796,8 @@ bool finish_tile_diff(const World& w, UndoPlan& plan, const Json&) {
 // The table: one row per command that has an inverse.
 const BuilderRow kBuilders[] = {
     {"scene.set_component", &plan_set_component, nullptr},
+    {"scene.set_components", &plan_set_components, nullptr},
+    {"scene.set_element", &plan_set_element, nullptr},
     {"scene.remove_component", &plan_remove_component, nullptr},
     {"postprocess.set", &plan_postprocess_set, nullptr},
     {"postprocess.apply_preset", &plan_postprocess_apply_preset, nullptr},
@@ -730,6 +833,12 @@ const BuilderRow* find_row(const std::string& name) {
 std::optional<UndoPlan> plan_undo(const World& world, const std::string& name, const Json& args) {
     const BuilderRow* row = find_row(name);
     return row ? row->build(world, args) : std::nullopt;
+}
+
+std::optional<UndoCommand> set_components_forward(const World& world, const Json& args) {
+    std::optional<Batch> b = resolve_batch(world, args);
+    if (!b) return std::nullopt;
+    return std::move(b->forward);
 }
 
 bool has_undo_builder(const std::string& name) { return find_row(name) != nullptr; }
@@ -781,10 +890,10 @@ TerrainDrop drop_terrain_steps(UndoStack& stack, const std::string& entityId, st
     if (lost == 0) return out;
     stack.erase_if([&](UndoEntry& e) {
         if (e.kind != UndoEntry::Kind::Command) return false;
-        const std::size_t removed = std::erase_if(e.inverse, [&](const UndoCommand& c) {
+        const std::size_t removed = std::erase_if(e.inverse.edit(), [&](const UndoCommand& c) {
             return c.step != 0 && c.step <= lost && names_terrain(c, "terrain.undo", entityId);
         });
-        const std::size_t redone = std::erase_if(e.forward, [&](const UndoCommand& c) {
+        const std::size_t redone = std::erase_if(e.forward.edit(), [&](const UndoCommand& c) {
             return c.step != 0 && c.step <= lost && names_terrain(c, "terrain.redo", entityId);
         });
         if (removed == 0 && redone == 0) return false;
@@ -825,8 +934,8 @@ FoliageDrop drop_foliage_commands(UndoStack& stack, const std::string& entityId,
         if (e.kind != UndoEntry::Kind::Command) return false;
         const std::size_t before = e.inverse.size() + e.forward.size();
         const std::size_t undos = std::size_t(std::count_if(e.inverse.begin(), e.inverse.end(), mine));
-        std::erase_if(e.inverse, mine);
-        std::erase_if(e.forward, mine);
+        std::erase_if(e.inverse.edit(), mine);
+        std::erase_if(e.forward.edit(), mine);
         if (e.inverse.size() + e.forward.size() == before) return false;
         out.steps += undos;
         if (e.inverse.empty()) {

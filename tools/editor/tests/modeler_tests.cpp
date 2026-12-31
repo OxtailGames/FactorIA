@@ -996,6 +996,34 @@ TEST_CASE("the paint tool: a cancelled stroke writes nothing, a refusal says why
     CHECK_FALSE(p.tool->has_step(painted.step));
 }
 
+TEST_CASE("the paint tool: while the model's files are held a stroke waits and the other edits are refused") {
+    PaintProject p;
+    bool held = false;
+    p.tool->set_held([&] { return held; });
+    p.wait_ready();
+    const auto before = p.files();
+    REQUIRE_MESSAGE(p.drag(-0.2f, 0.2f, 0), p.tool->message());
+    held = true;
+    p.tool->release();
+    for (int i = 0; i < 6; ++i) p.tick();
+    CHECK(p.tool->pending());
+    CHECK_FALSE(p.tool->take_outcome());
+    CHECK(p.files() == before);
+    held = false;
+    for (int i = 0; i < 3; ++i) p.tick();
+    const auto painted = p.tool->take_outcome();
+    REQUIRE(painted);
+    CHECK(painted->ok);
+    const auto after = p.files();
+    CHECK(after != before);
+    p.wait_ready();
+    held = true;
+    const ModelPaintOutcome refused = p.tool->layer_edit(Json::object({{"op", "add"}, {"layer", "rust"}}));
+    CHECK_FALSE(refused.ok);
+    CHECK(refused.error.find("being saved") != std::string::npos);
+    CHECK(p.files() == after);
+}
+
 TEST_CASE("the paint tool opens on a worker thread, and leaving it halfway is safe") {
     PaintProject p;
     struct RootBack {
@@ -1015,6 +1043,13 @@ TEST_CASE("the paint tool opens on a worker thread, and leaving it halfway is sa
     CHECK(p.tool->loading());
     CHECK_FALSE(p.tool->begin({0, 0, 0.5f}));  // not yet, and it says so
     CHECK_FALSE(p.tool->message().empty());
+    const auto wait_prepared = [&p] {
+        for (int i = 0; i < 24000 && !p.tool->stroke_prepared(); ++i) {
+            p.tick();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        REQUIRE(p.tool->stroke_prepared());
+    };
     wait_open();
     REQUIRE_MESSAGE(p.drag(-0.2f, 0.2f, 0), p.tool->message());
     CHECK(painted_texels(p.tool->picture()) > 100);
@@ -1022,6 +1057,21 @@ TEST_CASE("the paint tool opens on a worker thread, and leaving it halfway is sa
     REQUIRE_MESSAGE(painted.ok, painted.error);
     wait_open();
     CHECK(differing(p.tool->picture(), p.png("assets/models/crate.texture.png")) == 0);
+
+    // a stroke that starts from the buffers made aside paints what one that makes its own does
+    wait_prepared();
+    REQUIRE_MESSAGE(p.drag(-0.2f, 0.2f, 0.2f), p.tool->message());
+    CHECK_FALSE(p.tool->stroke_prepared());
+    const ModelPaintOutcome again = p.let_go();
+    REQUIRE_MESSAGE(again.ok, again.error);
+    wait_open();
+    CHECK(differing(p.tool->picture(), p.png("assets/models/crate.texture.png")) == 0);
+    // another layer: what was made for this one is not used
+    wait_prepared();
+    p.tool->settings.layer = "nowhere";
+    CHECK_FALSE(p.tool->begin(p.surface(0, 0)));
+    CHECK_FALSE(p.tool->message().empty());
+    p.tool->settings.layer = "paint";
 
     // another model while it opens: what the worker read is dropped
     p.tool->invalidate();
@@ -1039,6 +1089,52 @@ TEST_CASE("the paint tool opens on a worker thread, and leaving it halfway is sa
     p.tick();
     CHECK(p.tool->loading());
     p.tool.reset();
+}
+
+TEST_CASE("the paint tool says which texels changed, and hands over the copies of a picture it opens") {
+    PaintProject p;
+    p.tool->want_copies(true);
+    p.wait_ready();
+    PaintTiles changed;
+    CHECK(p.tool->take_change(changed));  // all of it
+    const auto made = p.tool->take_copies();
+    REQUIRE(made[0]);
+    REQUIRE(made[1]);
+    CHECK(made[0]->rgba == p.tool->picture().rgba);
+    CHECK(made[1]->rgba == p.tool->picture().rgba);
+    CHECK_FALSE(p.tool->take_copies()[0]);
+
+    // a copy brought up to date with only the tiles named is the picture, stroke after stroke
+    Image copy = *made[0];
+    const auto follow = [&] {
+        const Image& picture = p.tool->picture();
+        if (p.tool->take_change(changed)) {
+            copy = picture;
+            return;
+        }
+        changed.each([&](const PaintRect& r) {
+            for (int y = r.y; y < r.y + r.height; ++y) {
+                const std::size_t at = (std::size_t(y) * std::size_t(picture.width) + std::size_t(r.x)) * 4;
+                std::copy_n(&picture.rgba[at], std::size_t(r.width) * 4, &copy.rgba[at]);
+            }
+        });
+    };
+    for (const float y : {0.0f, 0.25f}) {
+        REQUIRE_MESSAGE(p.drag(-0.25f, 0.25f, y), p.tool->message());
+        follow();
+        CHECK(copy.rgba == p.tool->picture().rgba);
+        const ModelPaintOutcome out = p.let_go();
+        REQUIRE_MESSAGE(out.ok, out.error);
+        p.wait_ready();
+        follow();
+        CHECK(copy.rgba == p.tool->picture().rgba);
+    }
+    // a stroke given up
+    REQUIRE_MESSAGE(p.drag(-0.25f, 0.25f, -0.25f), p.tool->message());
+    follow();
+    p.tool->cancel();
+    follow();
+    CHECK(copy.rgba == p.tool->picture().rgba);
 }
 
 TEST_CASE("model_view samples the atlas of an item over what lies under it") {

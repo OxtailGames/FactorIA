@@ -4,7 +4,7 @@
 //   * screen-space visuals, which entity.bounds() deliberately skips: design pixels, origin top-left, local y flipped and
 //     the translation moved by the component's `anchor` (exactly what the renderer does),
 //   * hit tests in the entity's local space, so a rotated or scaled entity is picked by its real (oriented) box.
-// Nothing here touches the window, the renderer or ImGui, so tests can call it on a bare World.
+// Nothing here touches the window, the renderer or the interface, so tests can call it on a bare World.
 #include <algorithm>
 #include <cmath>
 

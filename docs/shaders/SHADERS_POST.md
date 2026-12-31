@@ -127,8 +127,8 @@ after 120 frames in which no camera has a cut. A pass that calls `fa_history` ke
 picture's format (see "History").
 Start with one or two passes; sample the picture a few times per pixel, not dozens.
 
-**Editor.** View > Post-processing has a "Custom passes" section: add a material from the project, switch a pass on or off,
-move it up or down, change its position and material, edit its params with widgets, remove it. Each change is one
+**Editor.** The Post-processing section of the Inspector (Panels > Post-processing) has a "Custom passes" fold: add a material
+from the project, switch a pass on or off, move it up or down (or drag it), change its position and material, edit its params with widgets, remove it. Each change is one
 `postprocess.set` and one undo step.
 
 ### Vignette with a param

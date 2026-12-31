@@ -474,6 +474,7 @@ int Gi2dSystem::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gp
         const ResourceId histRes = imp(*irrH, "gi2d-irradiance-history");
         plan.irradianceView = irrW->texView;
         plan.intensity = f->settings.intensity;
+        plan.historyKeep = bounce;
         plan.xf[0] = float(1.0 / (f->geom.texel * double(w)));
         plan.xf[1] = float(1.0 / (f->geom.texel * double(h)));
         plan.xf[2] = float(-f->geom.originX / (f->geom.texel * double(w)));

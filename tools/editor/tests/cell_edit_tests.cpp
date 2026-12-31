@@ -10,6 +10,7 @@
 #include <string>
 
 #include "cell_edit.h"
+#include "editor_rig.h"
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
@@ -17,6 +18,7 @@
 
 using namespace fa;
 using namespace fa::editor;
+using fa::editor::testing::en;
 namespace stdfs = std::filesystem;
 
 namespace {
@@ -102,7 +104,7 @@ TEST_CASE("cells: a loaded cell is a root with its entities at their absolute po
     CellProject p;
     CellEdit cells;
     cells.refresh(p.world());
-    std::string err;
+    toolui::Text err;
     REQUIRE(cells.load(p.world(), 0, 0, &err));
     CHECK(cells.is_loaded(0, 0));
     CHECK_FALSE(cells.is_loaded(1, 0));
@@ -117,7 +119,7 @@ TEST_CASE("cells: a loaded cell is a root with its entities at their absolute po
     CHECK(cells.load(p.world(), 0, 0, &err));  // already loaded: nothing happens
     CHECK(p.world().children(root).size() == 2);
     CHECK_FALSE(cells.load(p.world(), 7, 7, &err));
-    CHECK(err.find("no cell 7,7") != std::string::npos);
+    CHECK(en(err).find("no cell 7,7") != std::string::npos);
     cells.note_edit(p.world());
     cells.update(p.world(), false);
     CHECK_FALSE(cells.is_dirty(0, 0));
@@ -140,9 +142,9 @@ TEST_CASE("cells: an edit marks the cell dirty, Undo to the saved state clears i
     CHECK(cells.is_dirty(0, 0));
     CHECK_FALSE(cells.is_dirty(1, 0));
     CHECK(cells.dirty_count() == 1);
-    std::string err;
+    toolui::Text err;
     CHECK_FALSE(cells.unload(p.world(), 0, 0, false, &err));
-    CHECK(err.find("unsaved") != std::string::npos);
+    CHECK(en(err).find("unsaved") != std::string::npos);
     CHECK(cells.is_loaded(0, 0));
     // back to the saved value: clean again
     p.move("a", 10, 1, 10);
@@ -152,7 +154,7 @@ TEST_CASE("cells: an edit marks the cell dirty, Undo to the saved state clears i
     p.move("a", 15, 1, 10);
     cells.note_edit(p.world());
     const CellSaveReport rep = cells.save(p.world());
-    REQUIRE_MESSAGE(rep.ok, rep.error);
+    REQUIRE_MESSAGE(rep.ok, en(rep.error));
     REQUIRE(rep.written.size() == 1);
     CHECK(rep.written[0] == "worlds/w_cells/0_0.scene.json");
     CHECK_FALSE(rep.indexWritten);
@@ -177,7 +179,7 @@ TEST_CASE("cells: Save moves an entity that crossed a border to the cell of its 
     REQUIRE(cells.destination_of(p.world(), p.world().find_by_id("a"), i, j));
     CHECK((i == 1 && j == 0));
     const CellSaveReport rep = cells.save(p.world());
-    REQUIRE_MESSAGE(rep.ok, rep.error);
+    REQUIRE_MESSAGE(rep.ok, en(rep.error));
     CHECK(rep.moved == 1);
     CHECK(rep.written.size() == 2);
     CHECK(rep.written.front() == "worlds/w_cells/1_0.scene.json");  // the cell that receives goes first
@@ -200,7 +202,7 @@ TEST_CASE("cells: a position in no cell of the index makes a new cell, listed in
     p.move("b", 350, 4, 20);  // cell [3,0]
     cells.note_edit(p.world());
     const CellSaveReport rep = cells.save(p.world());
-    REQUIRE_MESSAGE(rep.ok, rep.error);
+    REQUIRE_MESSAGE(rep.ok, en(rep.error));
     CHECK(rep.indexWritten);
     CHECK(p.read("worlds/w_cells/3_0.scene.json").find("\"b\"") != std::string::npos);
     const Json idx = index_of(p);
@@ -220,7 +222,7 @@ TEST_CASE("cells: a cell's height bounds follow its entities, up and down, and o
     p.move("a", 10, 50, 10);
     cells.note_edit(p.world());
     const CellSaveReport rep = cells.save(p.world());
-    REQUIRE_MESSAGE(rep.ok, rep.error);
+    REQUIRE_MESSAGE(rep.ok, en(rep.error));
     CHECK(rep.indexWritten);
     const Json idx = index_of(p);
     CHECK(idx["cells"][0]["bounds"]["max"][1].get<double>() == doctest::Approx(50.0));
@@ -229,14 +231,14 @@ TEST_CASE("cells: a cell's height bounds follow its entities, up and down, and o
     p.move("a", 10, 1, 10);
     cells.note_edit(p.world());
     const CellSaveReport down = cells.save(p.world());
-    REQUIRE_MESSAGE(down.ok, down.error);
+    REQUIRE_MESSAGE(down.ok, en(down.error));
     CHECK(down.indexWritten);
     CHECK(index_of(p)["cells"][0]["bounds"]["max"][1].get<double>() == doctest::Approx(1.0));
     // an edit that leaves the range alone does not write the index
     p.move("a", 12, 1, 10);
     cells.note_edit(p.world());
     const CellSaveReport same = cells.save(p.world());
-    REQUIRE_MESSAGE(same.ok, same.error);
+    REQUIRE_MESSAGE(same.ok, en(same.error));
     CHECK_FALSE(same.indexWritten);
 }
 
@@ -254,7 +256,7 @@ TEST_CASE("cells: sizeBytes, when the index lists it, follows the file after a s
     p.move("b", 160, 2, 20);
     cells.note_edit(p.world());
     const CellSaveReport rep = cells.save(p.world());
-    REQUIRE_MESSAGE(rep.ok, rep.error);
+    REQUIRE_MESSAGE(rep.ok, en(rep.error));
     CHECK(rep.indexWritten);
     const Json idx = index_of(p);
     CHECK(idx["cells"][0]["sizeBytes"].get<std::int64_t>() ==
@@ -280,7 +282,7 @@ TEST_CASE("cells: a save the index would refuse changes nothing in the editor") 
     cells.note_edit(p.world());
     const CellSaveReport rep = cells.save(p.world());
     REQUIRE_FALSE(rep.ok);
-    CHECK(rep.error.find("Nothing was saved") != std::string::npos);
+    CHECK(en(rep.error).find("Nothing was saved") != std::string::npos);
     CHECK(rep.written.empty());
     CHECK(rep.moved == 0);
     // memory is as before the save: no cell was made, the entity is still under its cell, the index is the one on disk
@@ -296,7 +298,7 @@ TEST_CASE("cells: a save the index would refuse changes nothing in the editor") 
     p.move("a", 15, 1, 10);
     cells.note_edit(p.world());
     const CellSaveReport again = cells.save(p.world());
-    REQUIRE_MESSAGE(again.ok, again.error);
+    REQUIRE_MESSAGE(again.ok, en(again.error));
     CHECK(again.written.size() == 1);
 }
 
@@ -361,7 +363,7 @@ TEST_CASE("cells: deleting the root of a cell with unsaved changes keeps it unsa
     CHECK(cells.is_dirty(0, 0));
     CHECK(cells.any_dirty());
     CHECK_FALSE(cells.is_loaded(1, 0));
-    CHECK(cells.warnings().find("1,0") != std::string::npos);
+    CHECK(en(cells.warnings()).find("1,0") != std::string::npos);
     const auto rows = cells.rows(p.world(), 50, 50, 10);
     bool sawGone = false;
     for (const CellRow& r : rows)
@@ -379,7 +381,7 @@ TEST_CASE("cells: deleting the root of a cell with unsaved changes keeps it unsa
     cells.note_edit(p.world());
     cells.update(p.world(), false);
     const CellSaveReport rep = cells.save(p.world());
-    REQUIRE_MESSAGE(rep.ok, rep.error);
+    REQUIRE_MESSAGE(rep.ok, en(rep.error));
     REQUIRE(rep.written.size() == 1);
     CHECK(rep.written[0] == "worlds/w_cells/0_0.scene.json");
     const Json file = parse_json(p.read("worlds/w_cells/0_0.scene.json"), "cell").value();
@@ -409,7 +411,7 @@ TEST_CASE(
     for (const CellRow& r : cells.rows(p.world(), 150, 50, 10))
         if (r.i == 1 && r.j == 0) gone = r.rootGone && r.dirty && r.entities == 0;
     CHECK(gone);
-    CHECK(cells.warnings().find("1,0") != std::string::npos);
+    CHECK(en(cells.warnings()).find("1,0") != std::string::npos);
 }
 
 TEST_CASE("cells: an edit nobody could attribute leaves the cells unchecked, so a root deleted before the check is an "
@@ -446,7 +448,7 @@ TEST_CASE("cells: Save keeps the hlod entries world.bake_cell_hlods wrote into t
     p.move("a", 10, 50, 10);  // the cell's height range changes, so the index is written
     cells.note_edit(p.world());
     const CellSaveReport rep = cells.save(p.world());
-    REQUIRE_MESSAGE(rep.ok, rep.error);
+    REQUIRE_MESSAGE(rep.ok, en(rep.error));
     CHECK(rep.indexWritten);
     const Json idx = index_of(p);
     CHECK(idx["cells"][0]["bounds"]["max"][1].get<double>() == doctest::Approx(50.0));
@@ -467,12 +469,14 @@ TEST_CASE("cells: Save says so when the index on disk cannot be read and it writ
     p.move("a", 10, 50, 10);
     cells.note_edit(p.world());
     const CellSaveReport rep = cells.save(p.world());
-    REQUIRE_MESSAGE(rep.ok, rep.error);
+    REQUIRE_MESSAGE(rep.ok, en(rep.error));
     CHECK(rep.indexWritten);
     bool told = false;
-    for (const std::string& n : rep.notes)
+    for (const toolui::Text& note : rep.notes) {
+        const std::string n = en(note);
         told = told || (n.find("could not be read before this save") != std::string::npos &&
                         n.find("overwritten from the editor's copy") != std::string::npos);
+    }
     CHECK(told);
     CHECK(index_of(p)["cells"][0]["bounds"]["max"][1].get<double>() == doctest::Approx(50.0));
     // A readable index gives no such note.
@@ -480,8 +484,8 @@ TEST_CASE("cells: Save says so when the index on disk cannot be read and it writ
     p.move("a", 10, 60, 10);
     cells.note_edit(p.world());
     const CellSaveReport again = cells.save(p.world());
-    REQUIRE_MESSAGE(again.ok, again.error);
-    for (const std::string& n : again.notes) CHECK(n.find("could not be read") == std::string::npos);
+    REQUIRE_MESSAGE(again.ok, en(again.error));
+    for (const toolui::Text& n : again.notes) CHECK(en(n).find("could not be read") == std::string::npos);
 }
 
 TEST_CASE("cells: a clean, checked cell whose root is deleted closes without touching its file, whatever is selected") {
@@ -554,8 +558,8 @@ TEST_CASE("cells: a cell whose file is empty is closed when its root is deleted,
     cells.update(p.world(), false);
     CHECK_FALSE(cells.is_loaded(1, 0));
     CHECK_FALSE(cells.any_dirty());
-    CHECK(cells.warnings().find("1,0") != std::string::npos);
-    CHECK(cells.warnings().find("unchanged") != std::string::npos);
+    CHECK(en(cells.warnings()).find("1,0") != std::string::npos);
+    CHECK(en(cells.warnings()).find("unchanged") != std::string::npos);
     const CellSaveReport rep = cells.save(p.world());  // nothing left to write
     CHECK(rep.ok);
     CHECK(rep.written.empty());
@@ -576,7 +580,7 @@ TEST_CASE("cells: the write rules refuse a cell file in a managed folder and not
     const std::string before = p.read(".git/0_0.scene.json");
     const CellSaveReport rep = cells.save(p.world());
     CHECK_FALSE(rep.ok);
-    CHECK(rep.error.find("Nothing was saved") != std::string::npos);
+    CHECK(en(rep.error).find("Nothing was saved") != std::string::npos);
     CHECK(p.read(".git/0_0.scene.json") == before);
     CHECK(cells.is_dirty(0, 0));
 }
@@ -600,7 +604,8 @@ TEST_CASE("cells: snapshots carry the loaded cells, restore brings them back, pl
     std::string err;
     REQUIRE(p.engine->load_scene_json(scene, "snapshot", &err));
     CHECK(p.world().find_by_id("a").is_null());
-    CHECK_FALSE(cells.load(p.world(), 1, 0, &err));  // not while the game runs
+    toolui::Text refused;
+    CHECK_FALSE(cells.load(p.world(), 1, 0, &refused));  // not while the game runs
     CHECK(cells.capture(p.world()).empty());
     // Stop
     REQUIRE(p.engine->load_scene_json(scene, "snapshot", &err));
@@ -641,7 +646,7 @@ TEST_CASE("cells: load around the view loads the nearest cells first and says wh
     CellEdit cells;
     cells.refresh(p.world());
     int loaded = 0, left = 0;
-    std::string err;
+    toolui::Text err;
     REQUIRE(cells.load_around(p.world(), 150, 50, 10, 1, &loaded, &left, &err));  // inside cell [1,0] only
     CHECK(loaded == 1);
     CHECK(left == 0);

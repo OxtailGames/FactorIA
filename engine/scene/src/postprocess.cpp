@@ -229,10 +229,13 @@ void register_postprocess_component(TypeRegistry& r) {
                "black, fading to nothing at white. [0, 0, 0] = unchanged; a blue tint here gives cold shadows.")
         .field("colorGradingGamma", &PostProcess::colorGradingGamma,
                "Only used when colorGradingEnabled. Midtones per channel (rgb, 0.1..10; alpha ignored). [1, 1, 1] = "
-               "unchanged; above 1 lightens that channel's midtones (black and white stay).")
+               "unchanged; above 1 lightens that channel's midtones (black and white stay). Read as written, never as "
+               "0..255.")
+        .multiplier()
         .field("colorGradingGain", &PostProcess::colorGradingGain,
                "Only used when colorGradingEnabled. Multiplies the highlights per channel (rgb, 0..8; alpha ignored). "
-               "[1, 1, 1] = unchanged.")
+               "[1, 1, 1] = unchanged. Read as written, never as 0..255: [1.05, 1, 0.94] warms the light parts.")
+        .multiplier()
         .field("colorGradingTemperature", &PostProcess::colorGradingTemperature,
                "Only used when colorGradingEnabled. White balance, -100 (cooler, blue) to 100 (warmer, orange): at "
                "+-100 red and blue gain 20% against each other, the brightness is kept. 0 = unchanged.")
@@ -752,7 +755,7 @@ void register_postprocess_component(TypeRegistry& r) {
             "(the log says why once, and `render.stats.materialFallbacks` counts it). A volume adds its entries to "
             "the camera's when its weight times its influence is at least 0.5 (at most 32 entries together; the "
             "rest are dropped and the log says so once). Edit it with postprocess.set (the whole array) or the "
-            "editor's Post-processing panel.");
+            "editor's Post-processing section.");
 }
 
 }  // namespace fa

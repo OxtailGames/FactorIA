@@ -11,7 +11,7 @@ layout, the AI integration, the feedback loop and the testing rules; the rest is
 
 - [The world and reflection](ARCHITECTURE_CORE.md): World, entities, components, the hierarchy cache, Reflection.
 - [Commands](ARCHITECTURE_COMMANDS.md): the command (tool) system, capabilities.
-- [Files and block codecs](ARCHITECTURE_FILES.md): `fa::fs`, the file rules, block codecs, where Windows looks for libraries.
+- [Files and block codecs](ARCHITECTURE_FILES.md): `fa::fs`, the file rules, the file watcher, block codecs, where Windows looks for libraries.
 - [Game loop, jobs and loading](ARCHITECTURE_THREADS.md): the game loop, jobs and threads, systems that run as jobs, background loading.
 - [Rendering](ARCHITECTURE_RENDERING.md): coordinates and units, rendering, start-up order and the shader cache, textures, bounds (the PostProcess stack and the big worlds have their own pages below).
 - [Rendering, the stackable 2D effects](ARCHITECTURE_RENDERING_SPRITEFX.md): `SpriteFx` (M105): the per-frame table texture of the effect rows, what the quads carry, the shader, the padding of the quads, the cap.
@@ -78,10 +78,10 @@ layout, the AI integration, the feedback loop and the testing rules; the rest is
 
 ```
 engine/            runtime modules (ship inside every game)
-  core/            fa_core     types, math, log, json, fs (VFS; sources: the project folder, Android APK assets, a game pack: pack.h), image, reflection, commands, json schema, child processes (process.h), SHA-1/SHA-256 (hash.h), authenticated encryption for files: HMAC, HKDF, ChaCha20-Poly1305, sealed blobs, OS random bytes (crypto.h), crash reports (crash.h), a memory overlay in front of the project's files (fs_overlay.h), UTF-8 decoding and encoding (utf8.h), MPEG-1 video + MP2 audio decoding (video.h, pl_mpeg), string tables, plural rules and language matching (i18n.h)
+  core/            fa_core     types, math, log, json, fs (VFS; sources: the project folder, Android APK assets, a game pack: pack.h), image, reflection, commands, json schema, child processes (process.h), SHA-1/SHA-256 (hash.h), authenticated encryption for files: HMAC, HKDF, ChaCha20-Poly1305, sealed blobs, OS random bytes (crypto.h), crash reports (crash.h), a memory overlay in front of the project's files (fs_overlay.h), UTF-8 decoding and encoding (utf8.h), the editing model of a text field (text_edit.h), MPEG-1 video + MP2 audio decoding (video.h, pl_mpeg), string tables, plural rules and language matching (i18n.h)
   scene/           fa_scene    World (ECS), built-in components, scene/prefab JSON, 2D bounds of visuals (bounds.h), glTF skeletons and clips (skeleton.h) and the Animator system (animation.h), GPU-free model reader for colliders (mesh_geometry.h), the Video system (video.h: plays the Video components from the game clock)
-  platform/        fa_platform window/app loop (sokol_app), headless GPU, input + actions, gamepads, the system languages
-  render/          fa_render   2D + 3D renderer, text (HarfBuzz shaping, SheenBidi bidi), particles, debug draw, capture, KTX2 textures (Basis Universal transcoder), the picture of Video components
+  platform/        fa_platform window/app loop (sokol_app), headless GPU, input + actions, gamepads, the system languages, the system fonts (system_fonts.h)
+  render/          fa_render   2D + 3D renderer, text (HarfBuzz shaping, SheenBidi bidi; layout and glyph atlas for tools: text_layout.h, glyph_atlas.h), particles, debug draw, capture, KTX2 textures (Basis Universal transcoder), the picture of Video components
   physics/         fa_physics  Box2D v3 (2D) + simple 3D (spheres, oriented boxes, capsules, convex hulls, static triangle meshes, rigid-body rotation, hinge/ball/fixed joints, character controller, continuous collision, shape casts)
   audio/           fa_audio    mixer with a bus table (built-in plus project buses) with per-bus effects (low-pass, reverb, ducking) and snapshots, wav/ogg/mp3, null device + recording, the sound of Video components; the device callback takes no lock and allocates nothing (lock-free command and return rings, streams decoded on jobs, docs/sound/SOUND_MIXER.md "The audio callback")
   ui/              fa_ui       game UI behaviour: Panel/ScrollList layout, focus + keyboard/gamepad/mouse navigation, widget values, `ui.*` events
@@ -92,11 +92,12 @@ engine/            runtime modules (ship inside every game)
 player/            factoria_player — minimal runtime for exported games; it links fa_runtime and never fa_authoring or fa_live (the configure fails otherwise). factoria_player_dev is the same player plus the live link (player/live/, docs/LIVE_EDITS.md)
 tools/             developer tools (desktop only)
   authoring/       fa_authoring the commands only developer tools use (the scene file commands `prefab.save` and `scene.format`; `anim.*`, `skin.*` and `bones.*` editing and viewing (`anim.pose`, `anim.filmstrip`, `anim.list`); the vfx review commands `vfx.check`, `vfx.budget`, `vfx.filmstrip`; the `mesh.*` tools including `mesh.save`; `scene.import_ascii` and `scene.ascii_edit`); registered into every Engine by `fa::authoring::install()` (the CLI, editor and tests call it), not in the player
+  toolui/          fa_toolui   the tools' own interface: the tree of a window, its layout, input, texts and registry, drawing helpers over render::UiPainter, the theme as data, outline icons; it uses fa_core, fa_platform and fa_render only, never a World or the editor, and players never link it (the configure fails otherwise)
   common/          fa_tooling  scaffolding, validation, ENGINE_FEEDBACK, embedded docs, API export, export (platform settings, icons, exe icon patcher, texture compression with the Basis Universal encoder, atlas packing), setup (one-click install of the JDK, Android SDK, players, CMake), palette lock, AI-content disclosure, the server of the live link (`project.live`: the only listener of the link; loopback unless asked, both sides prove a per-project token, every message authenticated) and putting the development app on a phone, emulator or simulator (`devices.deploy`: export, install, pairing and launch through `adb`, `simctl` and `devicectl`)
   mcp/             fa_mcp      Model Context Protocol server (stdio; loopback HTTP for the editor)
   dap/             fa_dap      Debug Adapter Protocol server of the script debugger (framing, launch validation, DapServer); `factoria dap` runs it
   ai/              fa_ai       AI providers (API keys + Claude Code / Codex CLIs), agent loop, roles; asset providers (images, sounds, 3D models) and the assets.generate_* commands
-  editor/          fa_editor   Dear ImGui editor with AI assistant panel
+  editor/          fa_editor   the editor, on fa_toolui, with its AI assistant panel
   cli/             factoria    the single developer binary
   vscode/          the VS Code extension of the script debugger (plain JS, no build step): embedded in fa_tooling and installed by `factoria setup vscode`; it starts `factoria dap` (docs/DEBUGGING.md)
   bench/           fa_bench    the engine's microbenchmarks (ECS queries, hierarchy, physics, render gather, command dispatch, script bridge, audio mix) with a baseline per machine kind (docs/PERFORMANCE.md, "Microbenchmarks")
@@ -115,6 +116,10 @@ scripts/           build, test, CI and packaging scripts for each operating syst
 feedback/          how the feedback of the examples is collected and triaged (the roadmap is kept outside the repository, in `private/` of a maintainer's checkout)
 external/          vendored third-party code (do not edit)
 ```
+
+The tools' own interface is described in [TOOLUI.md](TOOLUI.md) (panels), [TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md),
+[TOOLUI_OVERLAYS.md](TOOLUI_OVERLAYS.md) (menus, lists and dialogs), [TOOLUI_DOCK.md](TOOLUI_DOCK.md) (docked panels),
+[TOOLUI_TEXT.md](TOOLUI_TEXT.md) (the text editor), [TOOLUI_PICKERS.md](TOOLUI_PICKERS.md) (colours, gradients, plots) and [TOOLUI_DRAWING.md](TOOLUI_DRAWING.md) (drawing, theme and icons).
 
 Module dependency order (a module may only include modules above it):
 

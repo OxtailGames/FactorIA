@@ -311,6 +311,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`assets.import_gif`](commands/assets.md#assetsimport_gif-modifies-state): Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept. _Since 0.51.0._
 - [`assets.inspect`](commands/assets.md#assetsinspect): Say how a picture was made (the recipe inside a baked PNG, compared with assets.json), or what a .fageo geometry cache holds. _Since 0.51.0._
 - [`assets.list`](commands/assets.md#assetslist): List project asset files with type and size. Types: texture, audio, font, mesh, script, scene, prefab, material, vfx, hdri, other (by file name).
+- [`assets.move`](commands/assets.md#assetsmove-modifies-state): Rename or move files and folders, rewriting every reference to them _Since 0.84.0._
 - [`assets.optimize_report`](commands/assets.md#assetsoptimize_report): Report what the project's textures and meshes cost on each platform (disk and video memory), what to change and how much each change saves, against per-platform budgets; optionally estimate one scene's GPU memory. _Since 0.54.0._
 - [`assets.optimize_skin`](commands/assets.md#assetsoptimize_skin-modifies-state): Make a .glb or .gltf's skin cost less: keep each vertex's heaviest joints (maxInfluences) and drop the joints no vertex follows and nothing names (pruneJoints), with a report of what stays and why. _Since 0.78.0._
 - [`assets.pack_atlas`](commands/assets.md#assetspack_atlas-modifies-state): Pack a folder of images into one atlas PNG and write the frame table (rect and pivot per frame) that a Sprite's `region` reads. _Since 0.3.0._
@@ -838,8 +839,14 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`project.info`](commands/project.md#projectinfo): Show the project settings, input actions, current scene, scenes and scripts.
 - [`project.keys`](commands/project.md#projectkeys-modifies-state): The release keys of this project (pack key and pack-signing key): where they are, make the missing ones, write them as CI variables. _Since 0.43.0._
 - [`project.live`](commands/project.md#projectlive-modifies-state): Send changed scripts, scenes and assets to a game that is running in a development player, without restarting it. _Since 0.76.0._
+- [`project.new_action`](commands/project.md#projectnew_action-modifies-state): Write a new menu action of the editor (tools/actions/<name>.js) from a template. _Since 0.84.0._
 - [`project.new_ci_workflow`](commands/project.md#projectnew_ci_workflow-modifies-state): Write a GitHub Actions workflow that validates, tests and exports the game on every push. _Since 0.2.0._
+- [`project.new_control`](commands/project.md#projectnew_control-modifies-state): Write a new Inspector control of the project (tools/inspector/<name>.js) from a template. _Since 0.84.0._
+- [`project.new_editor`](commands/project.md#projectnew_editor-modifies-state): Write a new file editor of the project (tools/editors/<name>.js) from a template. _Since 0.84.0._
 - [`project.new_plugin`](commands/project.md#projectnew_plugin-modifies-state): Create a native plugin (C/C++) for this game and declare it in factoria.json. _Since 0.1.6._
+- [`project.new_scene`](commands/project.md#projectnew_scene-modifies-state): Write a new drawing or brush of the scene view (tools/scene/<name>.js) from a template. _Since 0.84.0._
+- [`project.new_tool`](commands/project.md#projectnew_tool-modifies-state): Write a new command of the project (tools/<name>.js) from a template. _Since 0.84.0._
+- [`project.new_window`](commands/project.md#projectnew_window-modifies-state): Write a new window of the editor (tools/windows/<name>.js) from a template. _Since 0.84.0._
 - [`project.package_examples`](commands/project.md#projectpackage_examples-modifies-state): Zip every example game of examples/ and write examples-manifest.json, the files a release publishes. _Since 0.30.0._
 - [`project.protect_player`](commands/project.md#projectprotect_player-modifies-state): Put this project's release keys into the player slot of an Android libfactoria_player*.so. _Since 0.43.0._
 - [`project.serve_web`](commands/project.md#projectserve_web-modifies-state): Serve the game's web build on this computer, or on the Wi-Fi to try it on a phone; it reloads when the project changes. _Since 0.18.0._
@@ -848,6 +855,12 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`project.trust_status`](commands/project.md#projecttrust_status): Say whether this project may run its native plugins, tools and tests, and what changed since you accepted it. _Since 0.40.0._
 - [`project.upgrade_check`](commands/project.md#projectupgrade_check): List what changes for this game when it moves to a newer engine version (read-only). _Since 0.55.0._
 - [`project.validate`](commands/project.md#projectvalidate): Check the whole project for errors: project file, scenes, assets, input bindings, scripts, feedback file.
+- [`window_test.close`](commands/project.md#window_testclose-modifies-state): Close a window opened with window_test.open. _Since 0.84.0._
+- [`window_test.open`](commands/project.md#window_testopen-modifies-state): Open a window of the project (tools/windows/<id>.js) without the editor. _Since 0.84.0._
+- [`window_test.press`](commands/project.md#window_testpress-modifies-state): Press a widget of a window opened with window_test.open. _Since 0.84.0._
+- [`window_test.read`](commands/project.md#window_testread-modifies-state): The tree of a window opened with window_test.open: what a person sees, by role and name. _Since 0.84.0._
+- [`window_test.set`](commands/project.md#window_testset-modifies-state): Give a value to a widget of a window opened with window_test.open. _Since 0.84.0._
+- [`window_test.type`](commands/project.md#window_testtype-modifies-state): Type a text into a field of a window opened with window_test.open. _Since 0.84.0._
 
 ### [publish](commands/publish.md)
 
@@ -966,6 +979,8 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`scene.remove_component`](commands/scene.md#sceneremove_component-modifies-state): Remove a component from an entity.
 - [`scene.save`](commands/scene.md#scenesave-modifies-state): Save the running world to a scene file (current scene path by default).
 - [`scene.set_component`](commands/scene.md#sceneset_component-modifies-state): Add a component to an entity (if missing) and set the given fields.
+- [`scene.set_components`](commands/scene.md#sceneset_components-modifies-state): Set fields of one component on several entities at once, all of them or none. _Since 0.84.0._
+- [`scene.set_element`](commands/scene.md#sceneset_element-modifies-state): Set one element of an array field of a component. _Since 0.84.0._
 - [`scene.set_parent`](commands/scene.md#sceneset_parent-modifies-state): Move an entity under another entity, or to the top level of the scene. _Since 0.2.0._
 - [`scene.spawn`](commands/scene.md#scenespawn-modifies-state): Create an entity from entity JSON, or instantiate a prefab at a position.
 - [`skin.auto_weights`](commands/scene.md#skinauto_weights-modifies-state): Write the skin's automatic weights out as explicit ones, to paint over with skin.set_weights. _Since 0.7.0._

@@ -50,6 +50,7 @@
 #include "fa/render/latency.h"
 #include "fa/render/lowres.h"
 #include "fa/render/raytracing.h"
+#include "fa/render/still_work.h"
 #include "fa/render/screen.h"
 #include "fa/render/upscaler.h"
 #include "fa/render/view_camera.h"
@@ -112,7 +113,7 @@ enum class DebugView : std::uint8_t {
 };
 
 // The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None
-// ("none", the game picture) first. The editor's View > Viewport view menu, render.debug_view and the environment variable all read it.
+// ("none", the game picture) first. The editor's View button > Viewport view menu, render.debug_view and the environment variable all read it.
 struct DebugViewInfo {
     DebugView view;
     const char* name;   // "none", "depth", "normals", ... "uvDensity"
@@ -565,7 +566,7 @@ public:
     // needed; also fine while one exists (the commit is noted). False when no context is open (nothing is drawn). The
     // player's error screen uses it with red.
     static bool present_clear(const GfxSwapchain& swapchain, Color color = Color{0, 0, 0, 1});
-    // A pass into the window for a client that draws into it itself (the editor's ImGui): clears the swapchain to
+    // A pass into the window for a client that draws into it itself (the editor): clears the swapchain to
     // `clear`, and the caller draws and calls end_window_pass(). Needs an open context (sg_isvalid); no renderer.
     // present_clear is these two and a commit. Not for the game's picture: present() draws that.
     static void begin_window_pass(const GfxSwapchain& swapchain, Color clear);
@@ -724,6 +725,10 @@ public:
     void set_path_tracer(const render::PathTracerSettings& settings);
     const render::PathTracerSettings& path_tracer() const;
     render::PathTracerStatus path_tracer_status() const;
+    // What the last drawn frame has left to do if the world stays as it is, technique by technique (fa/render/still_work.h).
+    // A host that draws only on change asks right after the first frame of a change and draws that many more. Call it from
+    // the thread that draws.
+    render::StillWork still_work() const;
     // M79-P2a-3: the point, spot and area lights of the last whole frame: how many asked for a shadow (`candidates`, the lights the shadow maps were
     // planned for) and how many of them the rays shadowed (`traced`, at most the cap `render::kRtLocalShadowMaxLights` (raytracing.h); the rest kept their maps).
     // 0 and 0 while ray tracing is off, no camera traced them or the device refused the kernel. Thread-safe.
@@ -993,7 +998,7 @@ public:
     // when asked for (about 40 strings), so a caller that reads the counters of every frame passes false.
     RenderStats stats(bool passTimes = true) const;
 
-    // The picture the editor viewport shows, as the ids UiPainter and the editor's ImGui take (UiTexture::image is the memory, ::view
+    // The picture the editor viewport shows, as the ids UiPainter takes (UiTexture::image is the memory, ::view
     // what a UiDrawCommand names; both 0 until there is one): the finished game image (after the colour filter) in a gamma scene. In a linear scene that image holds linear light, which would be
     // too dark on screen: once set_editor_view(true) was called these are an 8-bit copy encoded to sRGB, made after each frame and
     // freed when the scene goes back to gamma (0 until the first frame of a linear scene made it). The same copy clamps a picture
@@ -1190,7 +1195,7 @@ public:
     // What the window shows now (the `render.output` command): the last answer of update_output(), any thread.
     HdrOutputInfo output_info() const;
 
-    // The editor's A/B switch of the Post-processing panel: true draws every following frame as if no camera had a post-processing
+    // The editor's A/B switch of the Post-processing section: true draws every following frame as if no camera had a post-processing
     // stack (no PostProcess), without touching any data; false (the default) draws
     // them. Not saved and not part of a scene: a game never sets it. Takes effect on the next frame. While it is on it applies to every
     // capture too (game.screenshot, render.inspect, what an AI asks to see), not only to the window.

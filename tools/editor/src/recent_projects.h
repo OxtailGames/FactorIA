@@ -1,5 +1,5 @@
 // The editor's list of recent projects (~/.factoria/editor_recent.json) as pure functions of the file path, so
-// tools/editor/tests/recent_projects_tests.cpp can run them on a temp dir. No ImGui, no engine.
+// tools/editor/tests/recent_projects_tests.cpp can run them on a temp dir. No engine.
 //
 // The file is the truth: it keeps entries whose folder is missing right now (a drive that is not mounted can come
 // back), and every write re-reads it first so entries this editor never loaded (or another editor wrote) survive.

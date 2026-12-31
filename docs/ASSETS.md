@@ -81,8 +81,8 @@ The file is optional; the assets.* commands create and update it. Schema: `schem
   every reference that would point nowhere afterwards, with its file and pointer or line. A rename also lists `fixes` (broken
   references that already name `to`) and `toExists`. Renaming a script (or a folder with scripts) to another folder also lists,
   with kind `outgoing`, the script's own relative imports (`./lib/x.js`) and `"./x"` literals that stop reaching their file
-  (`names` is that file); a relative path that still names the same file from the new folder is not listed. No command moves a file and updates the references to it today
-  (`fixedByCommand` is `false`): move the file, then edit each listed reference and run `project.validate`.
+  (`names` is that file); a relative path that still names the same file from the new folder is not listed. `assets.move`
+  (below) moves the file and rewrites these references (`fixedByCommand` is `true`).
 - With no argument it gives the totals and the `caseMismatches`.
 
 What counts as a reference: the asset fields of components (`Sprite.texture`, `Script.path`, `MeshRenderer.material`...), the
@@ -97,6 +97,48 @@ fails on Linux. The editor's Project panel uses the same answer: right-click > D
 would break ("and N more"); the lines that only come from `assets.json` are listed under their own heading, "assets.json also
 lists it". The scan runs on its own thread and is cancelled, not waited for, when the dialog closes, the project changes or the
 editor exits.
+
+## Renaming and moving files: assets.move
+
+Renaming a file outside the engine breaks whatever names it. `assets.move` renames or moves it and rewrites those names:
+
+```
+assets.move {"from": "assets/hero.png", "to": "assets/characters/hero.png", "dryRun": true}
+assets.move {"from": ["assets/a.wav", "assets/b.wav"], "to": "assets/sfx"}
+assets.move {"from": "prefabs/enemies", "to": "prefabs/foes"}
+```
+
+- **`from` and `to`.** A file or folder, or a list (at most 1000). `to` is the new path, or a folder that exists to move into
+  (`""` is the project root); a list takes one new path for each source, or one existing folder. A new folder on the way is
+  created. A rename that only changes the case works, also where the file system ignores case.
+- **What goes along.** The sidecar files (`hero.png.import.json` and the rest), the `assets.json` entries, and what a model
+  can only read from beside it (the buffers and pictures of a `.gltf`, the materials of an `.obj`).
+- **What is rewritten.** The references `project.graph` finds, and nothing else: the paths are replaced where they are
+  written, so the rest of each file keeps its bytes. In scripts that is imports and string literals that are the path. Names
+  the engine reads by convention follow too: a table's or a dialogue's name in code and the voice files of a dialogue.
+- **The answer.** `moved` (each rename), `rewritten` (each file, with how many references), `scripts` (the scripts among
+  them), `filesRewritten`, `references` and `notRewritten` with `notRewrittenTotal`: mentions it could not rewrite (a path
+  built in code, a comment), with file, line and why. Check those. Mentions are looked for with at most 200 search texts
+  (the old paths and names): a move too big for that says in `note` how many renamed paths were searched for. After a real
+  move, `files` (what was touched) and `undo`
+  (the call that takes it back). `dryRun: true` answers the same without `files` and `undo`, and writes nothing.
+- **All or nothing.** Every new content is written next to its file first, then renamed. A failure puts back what was
+  changed and says so. A file another program holds open stops the move and is named, and so does one that was saved, or a
+  name that appeared, while the move was writing. This does not cover the program being killed (or the computer stopping)
+  in the middle of the writes: some files may then be renamed or rewritten and others not, with `.fa-tmp` files beside
+  them. Restore the project from version control (or a backup).
+- **Not scanned.** Folders reached through a symlink are not read: what names a moved file from inside one keeps the old
+  path.
+- **Undo** (`undo` in the answer) also rewrites what has named the new paths since the move.
+- **Refused, with the way out:** `from` missing (with "did you mean"), a destination that exists (nothing is overwritten),
+  two files that would get one name (ignoring case), a file with more than 200,000 references,
+  another extension than the file had, a path outside the project or in `build/`, `exports/` or `node_modules/`, the files
+  and folders the engine finds by their name (`factoria.json`, `assets.json`, `scenes/`...), the table of a language, and a
+  Play session that is running. In the editor also: unsaved changes in a document it would rewrite and, for a move a
+  chat asks for, a folder another chat has locked.
+
+In the editor the same move is F2 or "Rename" and drag and drop in the Project panel (docs/editor/EDITOR_PANELS.md), and it
+is one Undo step.
 
 ## Generating assets
 
@@ -253,7 +295,7 @@ before M85 has no chunk; the first run of its maker after updating rewrites it o
 - `factoria validate` warns about a stale asset (`assets.json` pointer `/assets/<path>/provenance/recipe`, with the exact
   `factoria call assets.regenerate '{"path":"..."}'` in the hint) and about an input that no longer exists or cannot be
   read (restore it, or run the maker again with the new path).
-- In the editor, the Project panel marks a stale made asset with a "stale" badge ("no src" when an input is gone), has a
+- In the editor, the Project panel marks a stale made asset with the word "stale" on its tile ("no source" when an input is gone), has a
   Regenerate button (the selected asset, else every stale one) and a Regenerate item in the right-click menu; when a
   source of a made asset is saved a banner offers Regenerate or Not now.
 

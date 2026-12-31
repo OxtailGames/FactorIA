@@ -154,7 +154,7 @@ is nothing below.
 
 ## The Image panel
 
-The editor opens a document in the Image panel (View > Image, or a double click on a `*.image.json` in the Project panel):
+The editor opens a document in the Image panel (Panels > Image, or a double click on a `*.image.json` in the Project panel):
 a canvas with the composite, a layer list and inspector, brush, fill, eraser and picker, the five selection tools, a transform box, the
 adjustment and effect lists with live previews and a frame strip. It is a front end for the commands of this page, not a second
 editor: every edit it makes calls the same command (`image.layer.add/set/move/remove`, `image.select`, `image.edit`, `image.paint`,

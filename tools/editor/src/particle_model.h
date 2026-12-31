@@ -1,4 +1,4 @@
-// The logic of the editor's Particle panel with no ImGui and no window: the effect document being edited (a *.vfx.json file, docs/PARTICLES.md
+// The logic of the editor's Particle panel with no window: the effect document being edited (a *.vfx.json file, docs/PARTICLES.md
 // "Effect documents"), what it parses to, and the undo steps. particle_panel.cpp draws it and plays it with ParticlePreview; particle_tests.cpp
 // and the autotest drive it.
 //

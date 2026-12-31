@@ -5,7 +5,7 @@ if(POLICY CMP0141)
 endif()
 
 project(FactorIA
-    VERSION 0.83.0
+    VERSION 0.84.0
     DESCRIPTION "AI-native 2D/3D game engine"
     LANGUAGES C CXX)
 
@@ -192,13 +192,14 @@ endif()
 
 # ---- developer tools (desktop only) -----------------------------------------
 if(FA_BUILD_TOOLS)
+    add_subdirectory(tools/toolui)  # fa_toolui  drawing, theme and icons of the tools' own interface (not in the player)
     add_subdirectory(tools/authoring)  # fa_authoring  the commands only developer tools need (not in the player)
     add_subdirectory(tools/common)  # fa_tooling   project scaffolding, validation, feedback, docs
     add_subdirectory(tools/mcp)     # fa_mcp       Model Context Protocol server (stdio)
     add_subdirectory(tools/dap)     # fa_dap      Debug Adapter Protocol server of the script debugger (stdio)
     add_subdirectory(tools/ai)      # fa_ai        AI providers (API keys + Claude Code/Codex CLIs), agent loop
     if(FA_BUILD_EDITOR)
-        add_subdirectory(tools/editor)  # fa_editor  ImGui editor with AI assistant panel
+        add_subdirectory(tools/editor)  # fa_editor  the editor with AI assistant panel
     endif()
     add_subdirectory(tools/cli)     # factoria     the single developer binary
     add_subdirectory(tools/bench)   # fa_bench     microbenchmarks with a baseline per machine kind (docs/PERFORMANCE.md)
@@ -241,6 +242,10 @@ fa_check_not_linked(factoria_player_vulkan fa_authoring)  # when FA_PLAYER_VULKA
 fa_check_not_linked(factoria_player fa_live)
 fa_check_not_linked(factoria_player_main fa_live)
 fa_check_not_linked(factoria_player_vulkan fa_live)
+# Nor the developer tools' own interface (tools/toolui).
+fa_check_not_linked(factoria_player fa_toolui)
+fa_check_not_linked(factoria_player_main fa_toolui)
+fa_check_not_linked(factoria_player_vulkan fa_toolui)
 
 # fa_check_not_linked itself: a configure-only project where a target reaches the forbidden library directly, through a
 # chain and inside generator expressions must fail with the message (cmake/tests/check_not_linked_test.cmake).

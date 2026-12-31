@@ -119,8 +119,8 @@ struct AssetRoute {
     std::string voice;  // voice: the provider's voice name or id
 };
 
-// Websites the AI should look at when it searches for assets (the "assetSources" section of ai.json; the editor's AI settings
-// window edits it). Empty lists mean "no preference": the AI searches the internet as it wishes.
+// Websites the AI should look at when it searches for assets (the "assetSources" section of ai.json; the editor's AI > Assets
+// page edits it). Empty lists mean "no preference": the AI searches the internet as it wishes.
 struct AssetSite {
     std::string
         url;  // a web address or just a domain: "https://opengameart.org", "kenney.nl", "github.com/KhronosGroup"
@@ -364,8 +364,11 @@ Json tool_server_to_json(const ToolServer& server, bool redactKeys);
 Result<std::vector<std::string>> parse_env_names(const Json& array, std::string_view at);
 // Writes ONLY "mcpServers" into the config file at `path` (created when missing) and keeps everything else in it, the way
 // save_asset_settings does. An empty list removes the section. The file is written with owner-only permissions (0600; on
-// Windows a protected DACL for the current user). A file that is not a JSON object is left alone (error).
-Result<void> save_tool_servers(const std::vector<ToolServer>& servers, std::string_view path);
+// Windows a protected DACL for the current user). A file that does not load (not JSON, or not a valid config) is left
+// alone (error). `expected` (when given) is the list the caller read: a file whose servers are others now is left alone
+// too, and `*changed` is set. The reading, the comparison and the writing are under one lock.
+Result<void> save_tool_servers(const std::vector<ToolServer>& servers, std::string_view path,
+                               const std::vector<ToolServer>* expected = nullptr, bool* changed = nullptr);
 // Writes text where only the owner can read it, from the first byte (fs::write_private, core/private_file.h: a temporary file
 // made private before the text goes in, then renamed over `path`; a symlinked `path` is written through). Linux and macOS: mode
 // 0600. Windows: a protected DACL with one entry, full control for the current user.
@@ -437,15 +440,29 @@ Result<AiConfig> load_config(std::string_view path = {}, const EnvLookup& env = 
 // section. Owner-only permissions. A file that is not a JSON object is left alone (error).
 Result<void> save_savers(const Savers& savers, std::string_view path);
 Json savers_to_json(const Savers& savers);
+// "extensions" and "savers" in one write, under one lock: a section given as nullptr stays as the file has it, so the two
+// are never left half saved. save_extensions and save_savers are this with one of them.
+struct UserExtensionSections {
+    const ExtensionsConfig* extensions = nullptr;
+    const Savers* savers = nullptr;
+};
+// `expected` (here and in the saves below) is what the caller's draft was read from; a caller with no draft passes none.
+// The file is read again under the lock of the write, and one whose section says something else now, or that does not
+// load, is left alone; `*changed` is set for the first.
+Result<void> save_extension_sections(const UserExtensionSections& write, std::string_view path,
+                                     const UserExtensionSections* expected = nullptr, bool* changed = nullptr);
 // Writes only limits.maxAssetCostUsd (perRun, perDay) and limits.askAboveUsd into the config file at `path` (created when missing),
 // keeping everything else in it; 0 per-run/per-day limits and the default askAboveUsd remove their keys. Owner-only permissions.
-Result<void> save_asset_limits(const Limits& limits, std::string_view path);
+Result<void> save_asset_limits(const Limits& limits, std::string_view path, const Limits* expected = nullptr,
+                               bool* changed = nullptr);
 // Writes only "roles" into the config file at `path` (created when missing) and keeps everything else in it: providers,
 // limits, a role's maxTokens. An empty model or effort (or maxContextTokens 0) removes that key, so the role's default
 // applies. A file that is not a JSON object is left alone (error).
-Result<void> save_roles(const std::map<std::string, RoleConfig>& roles, std::string_view path);
+// Of `expected` only the roles being written are compared.
+Result<void> save_roles(const std::map<std::string, RoleConfig>& roles, std::string_view path,
+                        const std::map<std::string, RoleConfig>* expected = nullptr, bool* changed = nullptr);
 
-// What the editor's AI settings window changes in the file: the asset routes, the asset sites and a few fields of the providers
+// What the editor's AI > Assets page changes in the file: the asset routes, the asset sites and a few fields of the providers
 // those routes use. A field left out (nullopt) stays as it is in the file.
 struct AssetProviderEdit {
     std::optional<std::string> apiKey;   // "" removes the key from the file; set: written (the file is made private)
@@ -457,11 +474,14 @@ struct AssetSettings {
     std::map<std::string, AssetRoute> routes;  // the whole "assets" section: a kind that is not here is removed
     AssetSources sources;                      // the whole "assetSources" section
     std::map<std::string, AssetProviderEdit> providers;
+    bool routesAndSources = true;  // false: "assets" and "assetSources" stay as the file has them
 };
 // Writes "assets" and "assetSources" (and the listed fields of providers) into the config file at `path` (created when missing)
 // and keeps everything else in it, the way save_roles does. A provider entry that ends up empty is removed. On Linux and macOS
 // the file is written with owner-only permissions (it may hold keys). A file that is not a JSON object is left alone (error).
-Result<void> save_asset_settings(const AssetSettings& settings, std::string_view path);
+// Of `expected`: the routes and sites when they are written, and the program and arguments of each provider edited.
+Result<void> save_asset_settings(const AssetSettings& settings, std::string_view path,
+                                 const AssetSettings* expected = nullptr, bool* changed = nullptr);
 // The arguments of an asset-command provider as one line of text and back (the editor's field): words are separated by spaces,
 // a word with spaces is in double quotes ("my file.png"), \" is a quote inside them. split_args(join_args(v)) == v.
 std::vector<std::string> split_args(std::string_view line);
@@ -485,7 +505,7 @@ std::vector<std::string> default_cli_argv(ProviderKind kind);
 // what would need an answer is refused).
 struct PermissionMode {
     const char* value;   // what ai.json holds, and the value of the CLI's own flag ("acceptEdits", "workspace-write")
-    const char* allows;  // one line: what the agent may do in this mode (shown in AI settings, ai.settings.get)
+    const char* allows;  // one line: what the agent may do in this mode (shown in Settings, ai.settings.get)
     bool
         dangerous;  // lifts the guard rails (no sandbox / no permission checks): never a default, the editor asks first
 };

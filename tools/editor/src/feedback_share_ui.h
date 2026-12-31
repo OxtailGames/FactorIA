@@ -37,6 +37,7 @@ struct ShareAutotestNet {
 struct ShareUi {
     // --- polling (once a second, only the files that changed are read again)
     double tickAt = -10;
+    std::uint64_t tickSeen = 0;
     ShareKeyCache folderCache{30.0};  // the folder facts of the outbox items (stat calls), kept between ticks for 30 s
     std::string docFile;              // the feedback file the numbers below are about
     std::int64_t docStamp = INT64_MIN;  // its modification time when they were read
@@ -54,10 +55,9 @@ struct ShareUi {
         consentPreview;      // the next report as the server would receive it (pretty JSON), "" = nothing to send yet
     int consentEntries = 0;  // entries in that report
 
-    // --- Feedback Settings window
-    bool settingsOpen = false;
-    bool settingsFocus = false;
+    // --- the Feedback page of Settings (settings_share_editor.cpp)
     double settingsPolled = -10;
+    std::uint64_t settingsSeen = 0;
     ShareSettings settings;
     Json status;  // share_status
     std::string settingsMessage;
@@ -86,7 +86,6 @@ struct ShareUi {
         std::string resultKind;  // queued | sent | waiting | rejected | failed | skipped
     };
     bool sendOpen = false;
-    bool sendFocus = false;
     std::uint64_t sendSession = 0;
     std::atomic<std::uint64_t> sendLive{
         0};  // the session whose results are still wanted (0 = none); read by the AI thread

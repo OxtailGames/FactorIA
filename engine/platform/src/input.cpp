@@ -879,9 +879,11 @@ bool Input::word_modifier_down() const {
 }
 
 void Input::end_composition() {
+    const bool was = composing_;
     composing_ = false;
     compositionText_.clear();
     compositionCaret_ = compositionSel_ = 0;
+    if (InputObserver* o = tap(); o && was) o->observe_composition();
 }
 
 void Input::on_composition_update(std::u32string text, int caretCp, int selLen) {
@@ -895,6 +897,7 @@ void Input::on_composition_update(std::u32string text, int caretCp, int selLen) 
     compositionText_ = std::move(text);
     compositionCaret_ = std::clamp(caretCp, 0, n);
     compositionSel_ = std::clamp(selLen, 0, n - compositionCaret_);
+    if (InputObserver* o = tap()) o->observe_composition();
 }
 
 void Input::on_composition_commit(std::u32string text) {
@@ -905,6 +908,7 @@ void Input::on_composition_commit(std::u32string text) {
 void Input::on_composition_cancel() { end_composition(); }
 
 void Input::on_text(std::uint32_t codepoint) {
+    if (InputObserver* o = tap()) o->observe_text(codepoint);
     for (Layer& l : layers_) {
         if (l.text.size() < kMaxTextPerView) {
             l.text.push_back(char32_t(codepoint));

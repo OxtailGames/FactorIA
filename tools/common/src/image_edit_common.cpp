@@ -6,6 +6,7 @@
 
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/image_paint.h"
 #include "fa/tooling/project_fs.h"
 #include "assets_internal.h"
 #include "image_doc_internal.h"
@@ -366,6 +367,11 @@ std::optional<Image> render_preview_json(const std::string& projectDir, const Js
     return render_frame_json(projectDir, doc, fs ? fs->frame() : 0, fs ? fs->onion() : std::nullopt);
 }
 
+std::optional<Image> picture_before(const std::string& projectDir, const Json& doc, bool bake) {
+    if (!bake && ImageComparisonOff::active()) return std::nullopt;
+    return render_document_json(projectDir, doc);
+}
+
 Json commit_document(const std::string& projectDir, const std::string& rel, const Json& docIn,
                      const std::optional<Image>& before, bool bake, Json extra,
                      const std::vector<std::string>& warnings, const char* command) {
@@ -384,8 +390,11 @@ Json commit_document(const std::string& projectDir, const std::string& rel, cons
     if (!pruned.empty()) out["removedFiles"] = pruned;
     // the picture of the frame (the bake of an animated document is the whole sheet)
     const bool animated = r->sheet.is_object();
+    const bool compare = bake || !ImageComparisonOff::active();
     std::optional<Image> after;
-    if (animated || fs)
+    if (!compare)
+        after.reset();
+    else if (animated || fs)
         after = render_frame_json(projectDir, doc, fs ? fs->frame() : 0);
     else if (bake)
         after = [&]() -> std::optional<Image> {
@@ -413,8 +422,8 @@ Json commit_document(const std::string& projectDir, const std::string& rel, cons
         region = before ? changed_region(*before, *after) : Region{0, 0, after->width, after->height};
     else
         region = {0, 0, r->width, r->height};
-    out["region"] = region.to_json();
-    out["changed"] = !region.empty();
+    if (compare) out["region"] = region.to_json();
+    out["changed"] = !compare || !region.empty();
     if (!bake)
         out["note"] = "The document was written but not baked (bake: false): call image.bake to see the picture.";
     for (auto it = extra.begin(); it != extra.end(); ++it) out[it.key()] = it.value();

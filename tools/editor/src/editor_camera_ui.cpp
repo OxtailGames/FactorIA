@@ -3,14 +3,16 @@
 // editor asks of the picture goes through the renderer's view_* queries. The one thing here that edits the scene is "Put game
 // camera here".
 #include <cmath>
+#include <utility>
 #include <functional>
 
 #include "editor_internal.h"
 #include "fa/scene/camera_query.h"
 #include "fa/scene/follow_camera.h"
-#include "imgui_internal.h"  // ClearActiveID
 
 namespace fa::editor {
+
+using toolui::operator""_k;
 
 namespace {
 
@@ -145,7 +147,8 @@ bool Editor::view_bounds(const std::vector<Entity>& entities, bool points, DVec3
     if (Renderer* r = engine_->renderer(); r && r->target_width() > 0)
         design = {float(r->target_width()), float(r->target_height())};
     for (Entity e : entities) {
-        if (!w.alive(e) || !w.active_in_hierarchy(e) || w.info(e).streamedProxy) continue;
+        // info() of a mutable World marks the entity as moved: an orbit asks this every frame, and only reads.
+        if (!w.alive(e) || !w.active_in_hierarchy(e) || std::as_const(w).info(e).streamedProxy) continue;
         if (w.has<MeshRenderer>(e) || w.has<GeometryCache>(e)) {
             Vec3 a, b;
             mesh_local_box(e, a, b);
@@ -201,9 +204,7 @@ bool Editor::view_camera_place_game() {
             if (game.is_null() && c.renderTarget.empty()) game = e;
         });
     if (game.is_null()) {
-        notify("The scene has no camera to move. Add one (Hierarchy: create an empty entity, then Add Component > "
-               "Camera) and try again.",
-               1);
+        notify("editor.editor_camera.say.theSceneHasNoCamera"_k, 1);
         return false;
     }
     const Camera camera = *w.get<Camera>(game);
@@ -212,7 +213,7 @@ bool Editor::view_camera_place_game() {
     DVec3 eye = view.eye();
     if (ortho) {
         if (!view.orthographic) {
-            notify("The game's camera is orthographic: choose Front, Side or Top before putting it here.", 1);
+            notify("editor.editor_camera.say.theGameSCameraIs"_k, 1);
             return false;
         }
         // An orthographic camera shows the same from anywhere along its axis: keep how far it stood from the pivot's plane, so
@@ -225,7 +226,7 @@ bool Editor::view_camera_place_game() {
         eye = {view.pivot.x - double(forward.x) * keep, view.pivot.y - double(forward.y) * keep,
                view.pivot.z - double(forward.z) * keep};
     } else if (view.orthographic) {
-        notify("The game's camera is a perspective one: choose Perspective before putting it here.", 1);
+        notify("editor.editor_camera.say.theGameSCameraIs2"_k, 1);
         return false;
     }
     Vec3 position = w.to_local(eye);
@@ -261,13 +262,13 @@ bool Editor::view_camera_place_game() {
         moved = edit_command(key, "scene.set_component",
                              Json::object({{"id", id}, {"component", "Camera"}, {"fields", lens}}), &error);
     if (!moved.ok) {
-        notify("The game's camera could not be moved: " + error, 2);
+        notify(toolui::Text("editor.editor_camera.say.theGameSCameraCould"_k, Json{{"error", error}}), 2);
         return false;
     }
     if (w.has<FollowCamera>(game))
-        notify("The camera follows a target (FollowCamera): when you Play it moves back to it.", 1);
+        notify("editor.editor_camera.say.theCameraFollowsATarget"_k, 1);
     else
-        notify("The game's camera is where you are looking. Undo takes it back.");
+        notify("editor.editor_camera.say.theGameSCameraIs3"_k);
     return true;
 }
 
@@ -305,20 +306,25 @@ void Editor::view_camera_follow_scene() {
         FA_WARN("editor", "ignored the saved viewport camera {}: {}", file, why);
 }
 
+// How this person's camera is moved, read once: the viewport and the Interface page ask for it.
+void Editor::view_camera_read_settings() {
+    ViewportCameraUi& v = viewCam_;
+    if (v.settingsRead) return;
+    v.settingsRead = true;
+    if (const std::string file = input_settings_file(); !autotest_ && !file.empty() && fs::exists(file))
+        if (const Result<std::string> text = fs::read_text(file); text.ok()) {
+            const Json json = parse_json_lenient(*text);
+            if (json.is_object() && json.contains("trackpad") && json["trackpad"].is_boolean())
+                v.trackpad = json["trackpad"].get<bool>();
+        }
+}
+
 // Before the engine draws the viewport's frame: the view it draws with, or none (the game's camera: always while playing).
 void Editor::view_camera_sync() {
     Renderer* r = engine_ ? engine_->renderer() : nullptr;
     if (!r) return;
     ViewportCameraUi& v = viewCam_;
-    if (!v.settingsRead) {
-        v.settingsRead = true;
-        if (const std::string file = input_settings_file(); !autotest_ && !file.empty() && fs::exists(file))
-            if (const Result<std::string> text = fs::read_text(file); text.ok()) {
-                const Json json = parse_json_lenient(*text);
-                if (json.is_object() && json.contains("trackpad") && json["trackpad"].is_boolean())
-                    v.trackpad = json["trackpad"].get<bool>();
-            }
-    }
+    view_camera_read_settings();
     if (play_ == PlayState::Edit) view_camera_follow_scene();
     if (play_ != PlayState::Edit || !v.free) {
         r->set_view(std::nullopt);
@@ -343,90 +349,88 @@ void Editor::view_camera_set_trackpad(bool on) {
     std::error_code ec;
     std::filesystem::create_directories(fs::path_from_utf8(file).parent_path(), ec);
     if (const Result<void> wrote = fs::write_text(file, Json::object({{"trackpad", on}}).dump(2) + "\n"); !wrote.ok())
-        notify("Cannot save this setting: " + wrote.error().message, 1);
+        notify(toolui::Text("editor.editor_camera.say.cannotSaveThisSetting"_k, Json{{"error", wrote.error().message}}),
+               1);
 }
 
 // The mouse and the keys of the viewport that move the camera. True while the camera owns the mouse: no tool, gizmo or
 // selection gets the click then.
-bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered, bool over) {
+bool Editor::view_camera_input(Renderer& r, Vec2 imgMin, Vec2 size, bool hovered) {
     ViewportCameraUi& v = viewCam_;
     using Drag = ViewportCameraUi::Drag;
     if (play_ != PlayState::Edit) {
         v.drag = Drag::None;
         return false;
     }
-    const ImGuiIO& io = ImGui::GetIO();
-    const bool typing = io.WantTextInput;
-    const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    const bool inText = typing();
+    const bool popup = popup_open();
     const bool toolDrag =
         gizmoDrag_.active || level_.gesture.active || terrain_.stroke.active() || foliage_.stroke.active() ||
         tilemap_.stroke.active || voxel_.tool.active() || worldMap_.stroke.active() || spline_.drag.active ||
-        softTool_.drag.active || marquee_.pending || jointDrag_.active || bone_.painting || bone_.ikDragging >= 0 ||
+        softTool_.drag.active || marquee_.pending || jointDrag_.active || bone_.painting || bone_.gesture.active ||
         modeler_.paintArmed || (modeler_.paint && modeler_.paint->stroking());  // Scene Paint and the Modeler's brush
     const bool flat = scene_is_2d();
 
     // Every right click starts over, wherever it was: the menu of the viewport asks whether this one moved the camera.
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) v.usedRight = false;
+    if (sceneInput_.clicked[1]) v.usedRight = false;
 
-    // `over`: the mouse is on the picture, a text field with the focus or not (`hovered` is false while one has it).
-    if (v.drag == Drag::None && over && !popup && !toolDrag) {
+    // The press itself took the keyboard from a text field: it was on the scene's node.
+    if (v.drag == Drag::None && hovered && !popup && !toolDrag) {
         // These tools give Alt+click a meaning of their own.
         const bool toolUsesAlt = voxel_tool_active() || tilemap_tool_active() || terrain_tool_active() ||
                                  spline_tool_active() || level_tool_active();
         Drag start = Drag::None;
         int button = 0;
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        if (sceneInput_.clicked[1]) {
             start = Drag::Look;
-            button = ImGuiMouseButton_Right;
-        } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
+            button = 1;
+        } else if (sceneInput_.clicked[2]) {
             start = Drag::Pan;
-            button = ImGuiMouseButton_Middle;
-        } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            if (ImGui::IsKeyDown(ImGuiKey_Space) && !typing)  // a space typed into a field is text
+            button = 2;
+        } else if (sceneInput_.clicked[0]) {
+            if (sceneInput_.key_down(toolui::UiKey::Space) && !inText)  // a space typed into a field is text
                 start = Drag::Pan;
-            else if (io.KeyAlt && !toolUsesAlt)
+            else if (sceneInput_.alt && !toolUsesAlt)
                 start = flat ? Drag::Pan : Drag::Orbit;
-            button = ImGuiMouseButton_Left;
+            button = 0;
         }
         if (start != Drag::None) {
             v.drag = start;
             v.button = button;
-            v.pressX = io.MousePos.x;
-            v.pressY = io.MousePos.y;
+            v.pressX = sceneInput_.mouse.x;
+            v.pressY = sceneInput_.mouse.y;
             v.moved = false;
-            // The keys are the camera's from here on: a text field lets go of them.
-            ImGui::ClearActiveID();
-            ImGui::SetWindowFocus();
         }
     }
 
     const bool owns = v.drag != Drag::None;
     if (owns) {
-        if (!ImGui::IsMouseDown(v.button)) {
+        if (!sceneInput_.down[std::size_t(v.button)]) {
             v.drag = Drag::None;
             view_camera_save();
             view_camera_rest();
         } else {
-            const float fromPress = std::hypot(io.MousePos.x - v.pressX, io.MousePos.y - v.pressY);
-            ImVec2 delta = io.MouseDelta;
+            const float fromPress = std::hypot(sceneInput_.mouse.x - v.pressX, sceneInput_.mouse.y - v.pressY);
+            Vec2 delta = sceneInput_.delta;
             if (!v.moved && fromPress >= kDragPixels) {
                 v.moved = true;
-                delta = ImVec2(io.MousePos.x - v.pressX, io.MousePos.y - v.pressY);
+                delta = Vec2(sceneInput_.mouse.x - v.pressX, sceneInput_.mouse.y - v.pressY);
             }
-            if (v.drag == Drag::Look && !typing && !popup) {
-                auto key = [](ImGuiKey k) { return ImGui::IsKeyDown(k) ? 1.0f : 0.0f; };
-                const float ahead = key(ImGuiKey_W) - key(ImGuiKey_S);
-                const float side = key(ImGuiKey_D) - key(ImGuiKey_A);
-                const float rise = key(ImGuiKey_E) - key(ImGuiKey_Q);
+            if (v.drag == Drag::Look && !inText && !popup) {
+                auto key = [this](toolui::UiKey k) { return sceneInput_.key_down(k) ? 1.0f : 0.0f; };
+                const float ahead = key(toolui::UiKey::W) - key(toolui::UiKey::S);
+                const float side = key(toolui::UiKey::D) - key(toolui::UiKey::A);
+                const float rise = key(toolui::UiKey::E) - key(toolui::UiKey::Q);
                 if (ahead != 0.0f || side != 0.0f || rise != 0.0f) {
                     view_camera_begin_gesture(r);
                     v.usedRight = true;
                     if (flat && v.camera.orthographic) {
                         // A 2D view flies flat: the keys move across the picture, at a picture and a half a second.
-                        const float px = 1.5f * size.y * std::min(io.DeltaTime, 0.25f) * (io.KeyShift ? 4.0f : 1.0f);
+                        const float px =
+                            1.5f * size.y * std::min(sceneInput_.dt, 0.25f) * (sceneInput_.shift ? 4.0f : 1.0f);
                         v.camera.pan(-side * px, std::clamp(ahead + rise, -1.0f, 1.0f) * px, size.y);
                     } else {
-                        v.camera.fly(ahead, side, rise, io.DeltaTime, io.KeyShift);
+                        v.camera.fly(ahead, side, rise, sceneInput_.dt, sceneInput_.shift);
                     }
                     view_camera_touched();
                 }
@@ -453,99 +457,46 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     }
 
     // The wheel and the trackpad's two fingers.
-    if (hovered && !popup && !toolDrag && (io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f) && size.x >= 1.0f &&
+    if (hovered && !popup && !toolDrag && (sceneInput_.wheel != 0.0f || sceneInput_.wheelH != 0.0f) && size.x >= 1.0f &&
         size.y >= 1.0f) {
         if (v.drag == Drag::Look) {
-            v.camera.change_speed(io.MouseWheel);
+            v.camera.change_speed(sceneInput_.wheel);
             v.usedRight = true;
             view_camera_touched();
-        } else if (v.trackpad && !io.KeyCtrl && !io.KeySuper) {
+        } else if (v.trackpad && !sceneInput_.ctrl && !sceneInput_.super) {
             view_camera_begin_gesture(r);
-            v.camera.pan(io.MouseWheelH * 30.0f, io.MouseWheel * 30.0f, size.y);
+            v.camera.pan(sceneInput_.wheelH * 30.0f, sceneInput_.wheel * 30.0f, size.y);
             view_camera_touched();
-        } else if (io.MouseWheel != 0.0f) {
+        } else if (sceneInput_.wheel != 0.0f) {
             view_camera_begin_gesture(r);
-            v.camera.zoom_at(io.MouseWheel, (io.MousePos.x - imgMin.x) / size.x * 2.0f - 1.0f,
-                             1.0f - (io.MousePos.y - imgMin.y) / size.y * 2.0f, size.x / size.y);
+            v.camera.zoom_at(sceneInput_.wheel, (sceneInput_.mouse.x - imgMin.x) / size.x * 2.0f - 1.0f,
+                             1.0f - (sceneInput_.mouse.y - imgMin.y) / size.y * 2.0f, size.x / size.y);
             view_camera_touched();
         }
     }
 
-    if ((hovered || vpFocused_) && !typing && !popup && !toolDrag && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper &&
-        !io.KeyShift && v.drag == Drag::None && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+    if ((hovered || vpFocused_) && !inText && !popup && !toolDrag && !sceneInput_.ctrl && !sceneInput_.alt &&
+        !sceneInput_.super && !sceneInput_.shift && v.drag == Drag::None && sceneInput_.pressed(toolui::UiKey::F)) {
         view_camera_frame(true);
         view_camera_save();
         view_camera_rest();
     }
     // A scroll ends when nothing more came for half a second.
-    if (v.unsaved && v.drag == Drag::None && time_ - v.changedAt > 0.5) {
-        view_camera_save();
-        view_camera_rest();
+    if (v.unsaved && v.drag == Drag::None) {
+        if (time_ - v.changedAt > 0.5) {
+            view_camera_save();
+            view_camera_rest();
+        } else {
+            wake_in(0.51 - (time_ - v.changedAt), "camera save");
+        }
     }
     return owns;
 }
 
-// A movement ended: with "Follow the view" on (World Cells panel), the cells around it are loaded.
+// A movement ended: with "Follow the view" on (the Cells section), the cells around it are loaded.
 void Editor::view_camera_rest() {
     if (!viewCam_.free || !cellsUi_.follow || !cells_.has_index()) return;
-    std::string message;
-    cells_load_around_view(&message);
-}
-
-// The row over the picture: which camera is on, and the camera's actions.
-void Editor::view_camera_bar() {
-    ViewportCameraUi& v = viewCam_;
-    const bool editing = play_ == PlayState::Edit;
-    ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + 4.0f, ImGui::GetCursorPosY() + 2.0f));
-    const bool on = editing && v.free;
-    ImGui::BeginDisabled(!editing);
-    if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.45f, 0.10f, 1.0f));
-    if (ImGui::SmallButton(on ? "Free camera###view_camera" : "Game camera###view_camera"))
-        view_camera_set_free(!v.free);
-    if (on) ImGui::PopStyleColor();
-    at_track("viewport:camera");
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip(
-        "%s",
-        !editing ? "Play, paused too, always shows the game's camera. Stop gives the free camera back."
-        : v.free
-            ? "You are looking through the editor's own camera. Click to go back to the game's."
-            : "You are looking through the game's camera. Click for the editor's own, or just move:\n"
-              "right drag looks (WASD and Q/E fly, Shift faster, wheel sets the speed), middle drag or Space+drag\n"
-              "pans, Alt+drag orbits, the wheel zooms at the pointer, F frames the selection.");
-    if (on) {
-        fit_same_line("Put game camera here");
-        if (ImGui::SmallButton("Put game camera here")) view_camera_place_game();
-        at_track("viewport:camera-place");
-        const Entity game = game_camera();
-        ImGui::SetItemTooltip("Move the game's camera to where you are looking (one Undo step)%s",
-                              !game.is_null() && world().has<FollowCamera>(game)
-                                  ? ".\nIt has a FollowCamera: when you Play it moves back to its target."
-                                  : "");
-    }
-    if (!editing) return;
-    fit_same_line("View");
-    if (ImGui::SmallButton("View###view_camera_menu_button")) ImGui::OpenPopup("##view_camera_menu");
-    at_track("viewport:camera-menu");
-    ImGui::SetItemTooltip("Front, side, top, perspective, framing and what the free camera draws");
-    if (!ImGui::BeginPopup("##view_camera_menu")) return;
-    if (!scene_is_2d()) {
-        for (CameraPreset p : {CameraPreset::Perspective, CameraPreset::Front, CameraPreset::Side, CameraPreset::Top}) {
-            if (ImGui::MenuItem(preset_name(p), nullptr, v.free && v.camera.preset() == p)) view_camera_preset(p);
-            at_track((std::string("viewport:camera-") + preset_name(p)).c_str());
-        }
-        ImGui::Separator();
-    }
-    if (ImGui::MenuItem("Frame selection", "F", false, !selection_peek().ids().empty())) view_camera_frame(true);
-    if (ImGui::MenuItem("Frame scene")) view_camera_frame(false);
-    at_track("viewport:camera-frame-scene");
-    ImGui::Separator();
-    if (ImGui::MenuItem("Game HUD over the free camera", nullptr, v.hud)) v.hud = !v.hud;
-    ImGui::SetItemTooltip("The HUD is drawn flat over the free view, or left out");
-    if (ImGui::MenuItem("Two-finger scroll pans (trackpad)", nullptr, v.trackpad))
-        view_camera_set_trackpad(!v.trackpad);
-    ImGui::SetItemTooltip("Scroll pans the view and Ctrl+scroll zooms. Off: the scroll wheel zooms.");
-    ImGui::EndPopup();
+    cells_load_around_view(nullptr);
 }
 
 }  // namespace fa::editor

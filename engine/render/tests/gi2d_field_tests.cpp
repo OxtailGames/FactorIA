@@ -522,6 +522,7 @@ TEST_CASE("gi2d field: the sizes are the same on every run and the report says w
     const Json first = o.r.gi2d_field();
     o.frame(w);
     const Json second = o.r.gi2d_field();
+    CHECK(o.r.still_work().gi2d > 1);  // the bounce reads its own last frame
     REQUIRE(first.contains("fields"));
     REQUIRE(first["fields"].size() == 1);
     CHECK(first["fields"][0].dump() == second["fields"][0].dump());

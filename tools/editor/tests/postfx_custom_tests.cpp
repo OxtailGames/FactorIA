@@ -1,4 +1,4 @@
-// The pure edits of PostProcess.customPasses behind the Post-processing panel (postfx_custom.h), and the same edits
+// The pure edits of PostProcess.customPasses behind the Post-processing section (postfx_custom.h), and the same edits
 // through postprocess.set: each is one call, one undo step.
 #include "doctest.h"
 

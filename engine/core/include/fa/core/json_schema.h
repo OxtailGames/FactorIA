@@ -1,7 +1,7 @@
 // Small JSON Schema validator (the subset FactorIA generates and uses):
 // type (incl. arrays of types), properties, required, additionalProperties
 // (bool or schema), items, enum, const, minimum, maximum, minItems, maxItems,
-// minLength, pattern (ECMAScript regex), oneOf/anyOf, $ref to "#/$defs/..",
+// minLength, maxLength (code points), multipleOf, pattern (ECMAScript regex), oneOf/anyOf, $ref to "#/$defs/..",
 // default (applied by apply_defaults).
 //
 // Errors carry a JSON pointer and a fix hint so an AI can correct the input

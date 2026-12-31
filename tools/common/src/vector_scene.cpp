@@ -210,30 +210,35 @@ Result<VecScene> vector_scene(const std::string& svg, const ImportLimits& limits
     return sc;
 }
 
+bool vector_item_hit(const VecItem& it, VecPoint p, double tolerance) {
+    if (it.isGroup || !it.hasBounds || !it.problem.empty()) return false;
+    const VecRect vb = it.visualBounds;
+    if (p.x < vb.x0 - tolerance || p.x > vb.x1 + tolerance || p.y < vb.y0 - tolerance || p.y > vb.y1 + tolerance)
+        return false;
+    const bool filled = it.fill.empty() || paint_visible(it.fill);
+    const bool stroked = !it.stroke.empty() && paint_visible(it.stroke);
+    if (!filled && !stroked) return false;
+    if (filled && winding_of(it.rings, p, it.fillRule == "evenodd") > 0) return true;
+    // the stroke, or the outline of a shape with no fill; a small tolerance so thin lines can be clicked
+    const double reach = stroked ? std::max(tolerance, it.visualBounds.x1 - it.bounds.x1) : tolerance;
+    for (std::size_t r = 0; r < it.rings.size(); ++r) {
+        const auto& ring = it.rings[r];
+        const std::size_t n = ring.size();
+        if (n == 1 && distance_to_segment(p, ring[0], ring[0]) <= reach) return true;
+        for (std::size_t k = 0; k < n; ++k) {
+            if (k + 1 == n && !it.ringClosed[r]) break;
+            if (distance_to_segment(p, ring[k], ring[(k + 1) % n]) <= reach) return true;
+        }
+    }
+    return false;
+}
+
 int vector_hit_test(const VecScene& scene, VecPoint p, double tolerance, bool skipLocked) {
     for (int i = int(scene.items.size()) - 1; i >= 0; --i) {
         const VecItem& it = scene.items[std::size_t(i)];
-        if (it.isGroup || !it.hasBounds || !it.problem.empty()) continue;
         if (it.hidden || it.hiddenByAncestor) continue;
         if (skipLocked && (it.locked || it.lockedByAncestor)) continue;
-        const VecRect vb = it.visualBounds;
-        if (p.x < vb.x0 - tolerance || p.x > vb.x1 + tolerance || p.y < vb.y0 - tolerance || p.y > vb.y1 + tolerance)
-            continue;
-        const bool filled = it.fill.empty() || paint_visible(it.fill);
-        const bool stroked = !it.stroke.empty() && paint_visible(it.stroke);
-        if (!filled && !stroked) continue;
-        if (filled && winding_of(it.rings, p, it.fillRule == "evenodd") > 0) return i;
-        // the stroke, or the outline of a shape with no fill; a small tolerance so thin lines can be clicked
-        const double reach = stroked ? std::max(tolerance, it.visualBounds.x1 - it.bounds.x1) : tolerance;
-        for (std::size_t r = 0; r < it.rings.size(); ++r) {
-            const auto& ring = it.rings[r];
-            const std::size_t n = ring.size();
-            if (n == 1 && distance_to_segment(p, ring[0], ring[0]) <= reach) return i;
-            for (std::size_t k = 0; k < n; ++k) {
-                if (k + 1 == n && !it.ringClosed[r]) break;
-                if (distance_to_segment(p, ring[k], ring[(k + 1) % n]) <= reach) return i;
-            }
-        }
+        if (vector_item_hit(it, p, tolerance)) return i;
     }
     return -1;
 }

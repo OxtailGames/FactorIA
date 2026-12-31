@@ -1,4 +1,4 @@
-// The math behind the viewport's transform gizmos (move / rotate / scale), with no ImGui, renderer or window: where the handles
+// The math behind the viewport's transform gizmos (move / rotate / scale), with no renderer or window: where the handles
 // are on screen, which one the mouse is over, and what a drag of each one does to a Transform. Everything works through a
 // projection function (world point -> panel pixels), so an orthographic 2D camera, a perspective 3D camera and screen-space
 // (HUD) entities share the code. The viewport (viewport_gizmo.cpp) only draws the shapes and calls these; gizmo_tests.cpp

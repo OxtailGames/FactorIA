@@ -648,7 +648,7 @@ A skinned vertex costs one weighted sum of at most 4 matrices, so skins are chea
 one draw call, and its `drawCalls` and `entities` are checked by `tools/cli/tests/perf/skinned-sprites.perf.json`. Keep grids
 small (8 x 8 is plenty for a limb; an outline of 16 to 24 cells for a body).
 
-The editor's View > Bone tools draws a bone chain with clicks, binds a sprite, paints weights with a brush and drags IK targets
+The editor's Panels > Bone tools draws a bone chain with clicks, binds a sprite, paints weights with a brush and drags IK targets
 ([EDITOR.md](../EDITOR.md), "Bone tools"); each step is the command described above (`bones.create`, `skin.bind`,
 `skin.set_weights`), so an AI does the same without the window.
 

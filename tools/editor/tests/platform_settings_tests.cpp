@@ -8,11 +8,13 @@
 #include <iterator>
 #include <thread>
 
+#include "editor_rig.h"
 #include "doctest.h"
 #include "editor_internal.h"
 
 using namespace fa;
 using namespace fa::editor;
+using fa::editor::testing::en;
 namespace stdfs = std::filesystem;
 
 namespace {
@@ -97,7 +99,7 @@ TEST_CASE("platform settings: one tab per platform after General, and the lists 
     std::vector<std::string> formats;
     for (const SettingsChoice& c : android_formats()) formats.push_back(c.value);
     CHECK(formats == std::vector<std::string>{"apk", "aab", "gradle"});
-    for (const SettingsChoice& c : android_formats()) CHECK_FALSE(std::string(c.note).empty());
+    for (const SettingsChoice& c : android_formats()) CHECK_FALSE(c.note.empty());
     CHECK(find_choice(mac_game_categories(), "public.app-category.games") != nullptr);
     CHECK(find_choice(mac_game_categories(), "public.app-category.puzzle-games") != nullptr);
     CHECK(find_choice(mac_game_categories(), "public.app-category.finance") == nullptr);
@@ -424,7 +426,7 @@ TEST_CASE("platform settings: where each signing password comes from, never its 
     PlatformSettings ps = p.load();
     SecretStatus ks = ps.keystore_password_status();
     CHECK_FALSE(ks.set);
-    CHECK(ks.text == "Not set");
+    CHECK(en(ks.text) == "Not set");
     CHECK_FALSE(ps.key_password_status().set);
 
     ps.rememberPasswords = true;
@@ -432,11 +434,11 @@ TEST_CASE("platform settings: where each signing password comes from, never its 
     ks = ps.keystore_password_status();
     CHECK(ks.set);
     CHECK(ks.from == "export.json");
-    CHECK(ks.text.find("this computer") != std::string::npos);
-    CHECK(ks.text.find("hunter22") == std::string::npos);
+    CHECK(en(ks.text).find("this computer") != std::string::npos);
+    CHECK(en(ks.text).find("hunter22") == std::string::npos);
     const SecretStatus ky = ps.key_password_status();  // no key password: the keystore's
     CHECK(ky.set);
-    CHECK(ky.text.find("keystore password") != std::string::npos);
+    CHECK(en(ky.text).find("keystore password") != std::string::npos);
 
     // Not remembered: the typed password is not what an export would find.
     ps.rememberPasswords = false;
@@ -449,8 +451,8 @@ TEST_CASE("platform settings: where each signing password comes from, never its 
     };
     ks = ps.keystore_password_status();
     CHECK(ks.from == "FACTORIA_ANDROID_KEYSTORE_PASSWORD");
-    CHECK(ks.text.find("FACTORIA_ANDROID_KEYSTORE_PASSWORD") != std::string::npos);
-    CHECK(ks.text.find("from-env") == std::string::npos);
+    CHECK(en(ks.text).find("FACTORIA_ANDROID_KEYSTORE_PASSWORD") != std::string::npos);
+    CHECK(en(ks.text).find("from-env") == std::string::npos);
 }
 
 TEST_CASE("platform settings: the Android toolchain the working settings find") {
@@ -501,6 +503,13 @@ TEST_CASE("platform settings: the keystore the signing setting names") {
     ps.project.android.signing.keystore = outside.generic_string();
     CHECK(ps.keystore_path() == outside.lexically_normal().generic_string());
     CHECK(ps.keystore_exists());
+
+    CHECK(ps.keystore_seen());  // what a window asks at every build: no new look until it is asked for one
+    stdfs::remove(outside);
+    CHECK(ps.keystore_seen());
+    CHECK(ps.refresh_keystore());
+    CHECK_FALSE(ps.keystore_seen());
+    CHECK_FALSE(ps.refresh_keystore());
 }
 
 TEST_CASE("platform settings: derived defaults are shown with the value the export will use") {
@@ -536,7 +545,7 @@ TEST_CASE("icons: a picture is checked for what an export would complain about")
     IconCheck small = check_icon(p.dir.string(), "assets\\small.png");  // backslashes are fine
     CHECK(small.loaded);
     REQUIRE(small.warnings.size() == 1);
-    CHECK(small.warnings[0].find("smaller than 512") != std::string::npos);
+    CHECK(en(small.warnings[0]).find("smaller than 512") != std::string::npos);
     CHECK(check_icon(p.dir.string(), "assets/small.png", 256)
               .warnings.empty());  // the size that is recommended is a parameter
 
@@ -544,24 +553,24 @@ TEST_CASE("icons: a picture is checked for what an export would complain about")
     CHECK(wide.loaded);
     CHECK(wide.size == 700);  // the square it is centered on
     REQUIRE(wide.warnings.size() == 1);
-    CHECK(wide.warnings[0].find("not square") != std::string::npos);
+    CHECK(en(wide.warnings[0]).find("not square") != std::string::npos);
 
     IconCheck missing = check_icon(p.dir.string(), "assets/gud.png");
     CHECK(missing.set);
     CHECK_FALSE(missing.loaded);
-    CHECK(missing.error.find("does not exist") != std::string::npos);
-    CHECK(missing.error.find("good.png") != std::string::npos);        // did you mean
-    CHECK(missing.error.find("factoria.json#") == std::string::npos);  // no location noise in the window
+    CHECK(en(missing.error).find("does not exist") != std::string::npos);
+    CHECK(en(missing.error).find("good.png") != std::string::npos);        // did you mean
+    CHECK(en(missing.error).find("factoria.json#") == std::string::npos);  // no location noise in the window
 
-    CHECK(check_icon(p.dir.string(), "assets/broken.png").error.find("cannot use") != std::string::npos);
-    CHECK(check_icon(p.dir.string(), "/etc/hosts").error.find("not inside the project") != std::string::npos);
-    CHECK(check_icon(p.dir.string(), "../x.png").error.find("not inside the project") != std::string::npos);
+    CHECK(en(check_icon(p.dir.string(), "assets/broken.png").error).find("cannot use") != std::string::npos);
+    CHECK(en(check_icon(p.dir.string(), "/etc/hosts").error).find("not inside the project") != std::string::npos);
+    CHECK(en(check_icon(p.dir.string(), "../x.png").error).find("not inside the project") != std::string::npos);
 
     // A folder the export does not ship: the window icon read from the shipped game would be missing.
     IconCheck unshipped = check_icon(p.dir.string(), "build/icon.png");
     CHECK(unshipped.loaded);
     REQUIRE(unshipped.warnings.size() == 1);
-    CHECK(unshipped.warnings[0].find("does not ship") != std::string::npos);
+    CHECK(en(unshipped.warnings[0]).find("does not ship") != std::string::npos);
 }
 
 TEST_CASE("icons: a check is repeated only when the file changed") {
@@ -596,7 +605,7 @@ TEST_CASE("icons: choosing a file inside the project keeps its path, outside cop
     REQUIRE(copied.ok());
     CHECK(copied->relPath == "assets/icon.png");
     CHECK(copied->copied);
-    CHECK(copied->note.find("assets/icon.png") != std::string::npos);
+    CHECK(en(copied->note).find("assets/icon.png") != std::string::npos);
     CHECK(stdfs::exists(p.dir / "assets" / "icon.png"));
     CHECK(read_file_text(p.dir / "assets" / "icon.png") == read_file_text(outside));
 
@@ -657,7 +666,7 @@ TEST_CASE("keystore: every problem with a request says how to fix it") {
     auto bad = [&](auto change, const std::string& mention) {
         KeystoreRequest r = ok;
         change(r);
-        const std::string why = check_keystore_request(r);
+        const std::string why = en(check_keystore_request(r));
         INFO(mention);
         CHECK(why.find(mention) != std::string::npos);
     };

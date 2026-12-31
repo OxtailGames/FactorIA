@@ -1,0 +1,9 @@
+{
+    "editor": {
+        "level_editor": {
+            "say": {
+                "theLevelFileChanged": "The level file changed while you were editing (the Console, an AI or another program): the edit was not written. Press Reload in the Blockout panel and do it again."
+            }
+        }
+    }
+}

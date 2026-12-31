@@ -1,4 +1,4 @@
-// Plays a rendered sound for the editor's Sound panels (Sound now, Music later) with no ImGui: a PCM voice of the engine's mixer that the
+// Plays a rendered sound for the editor's Sound panels (Sound now, Music later) with no window: a PCM voice of the engine's mixer that the
 // player feeds a quarter of a second ahead, so a loop, a selection, a seek and an A/B switch are all just "what to push next". The playhead is
 // what has been pushed minus what still waits in the voice's queue, so it is where the sound actually is.
 //

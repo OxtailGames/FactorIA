@@ -65,7 +65,7 @@ std::string project_settings_line(const ai::ResolvedAiConfig& resolved) {
         return out + "\n";
     }
     out += " (NOT applied: it was not saved on this computer; the project runs with your settings until you accept it "
-           "in the editor's AI settings). It would change:\n";
+           "in the editor, Settings > AI > Roles). It would change:\n";
     for (const auto& c : resolved.pending) out += "  " + c.text() + "\n";
     return out;
 }

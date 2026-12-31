@@ -3,8 +3,8 @@
 // The editor already holds the graphics device, so the bot plays in a child process (`factoria call --project DIR
 // --no-graphics --json play.auto ...`, the same thing the command does itself when it finds the device busy), started on a worker
 // thread so the UI thread only polls. Cancel kills the child's process tree; the session is written by the child only when its run
-// ends, so a cancelled run leaves nothing behind. Everything here is plain logic: no ImGui, no Editor, no window. The session
-// list (play_sessions_model.h) and the window (play_sessions_panel.cpp) use it, and tests call it directly.
+// ends, so a cancelled run leaves nothing behind. Everything here is plain logic: no Editor, no window. The session
+// list (play_sessions_model.h) and the panel (reports_panel.cpp) use it, and tests call it directly.
 #pragma once
 
 #include <atomic>

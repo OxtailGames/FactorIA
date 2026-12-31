@@ -1,6 +1,6 @@
 // Autotest section J3: the 3D joints of the viewport (viewport_joints.cpp). The mouse is injected over the handles of a
 // selected joint: a drag of a hinge's upper limit writes upperLimit and nothing else in ONE undo step, snaps with Ctrl,
-// Esc leaves no step; the anchor, a ball's cone and a slider's stop drag too; View > Show joints draws every joint, a
+// Esc leaves no step; the anchor, a ball's cone and a slider's stop drag too; View button > Show joints draws every joint, a
 // broken one is drawn as such, and while the game runs the joints are drawn without handles. Then: record mode's Esc takes
 // the key back out of the clip, an anchor on the gizmo's centre square leaves it the click (Q drags it), Esc gives back the
 // exact values (on a prefab instance too), a sheared parent, no handles with another tool on, and the sync of the joints
@@ -116,7 +116,7 @@ void Editor::at_section_J3(AtScript& at) {
     auto hold_ctrl = [this, &step](bool down) {
         step(2, [this, down] {
 #if defined(__APPLE__)
-            atMods_ = down ? SAPP_MODIFIER_SUPER : 0;  // Dear ImGui swaps Cmd and Ctrl on macOS: io.KeyCtrl is Cmd
+            atMods_ = down ? SAPP_MODIFIER_SUPER : 0;  // Cmd is Ctrl to the scene's tools on macOS
             inject_key(down ? SAPP_EVENTTYPE_KEY_DOWN : SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_SUPER);
 #else
             atMods_ = down ? SAPP_MODIFIER_CTRL : 0;
@@ -239,7 +239,7 @@ void Editor::at_section_J3(AtScript& at) {
         undo();
     });
 
-    // ---- View > Show joints, a broken joint, and the running game
+    // ---- View button > Show joints, a broken joint, and the running game
     step(3, [this] {
         showJoints_ = true;
         select_id("");
@@ -363,8 +363,7 @@ void Editor::at_section_J3(AtScript& at) {
     step(6, [this] {
         anim_.recording = true;
         anim_set_playhead(0.5);
-        ImGui::SetWindowCollapsed("Animation", true);  // an earlier section may leave it floating over the view
-        focus_window("###Viewport");
+        focus_window("###Viewport");  // an earlier section may leave the Animation panel in front of it
     });
     step(3, [this] {  // a step on the redo list, which the recorded write clears and Esc gives back
         std::string err;
@@ -394,7 +393,6 @@ void Editor::at_section_J3(AtScript& at) {
                  "...with no undo step, the redo list and a clean scene");
         at_check(joint_of("j3_door").upperLimit == 45.0f, "...and the limit on screen is the scene's again");
         anim_.recording = false;
-        ImGui::SetWindowCollapsed("Animation", false);
         showAnimation_ = false;
     });
 
@@ -445,16 +443,14 @@ void Editor::at_section_J3(AtScript& at) {
                                              Json::object({{"id", "j3_door"}, {"component", "Spline"}}), &err);
         at_check(r.ok, "a Spline on the door: " + err);
         m->grab = at_widget("joint:j3_door:upper");
-        showSplineTool_ = true;
-        spline_.editing = true;
+        set_spline_editing(true);
     });
     step(6, [this, m] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, m->grab); });
     step(4, [this] {
         at_check(spline_tool_active() && at_visible("jointdraw:j3_door") && !at_visible("joint:j3_door:upper") &&
                      jointHover_.empty(),
                  "with the spline tool on, the joint is drawn without handles");
-        showSplineTool_ = false;
-        spline_.editing = false;
+        set_spline_editing(false);
     });
     step(4, [this] { at_check(at_visible("joint:j3_door:upper"), "...and they come back with the gizmos"); });
 

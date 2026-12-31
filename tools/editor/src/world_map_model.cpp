@@ -289,6 +289,7 @@ void WorldMapModel::begin_stroke(MapLayer layer) {
     strokeOpen_ = true;
     strokeLayer_ = layer;
     strokeRect_ = {};
+    strokeWasUnsaved_ = unsaved(layer);
     original_.clear();
 }
 
@@ -447,18 +448,34 @@ bool WorldMapModel::restore(const MapSnapshot& s) {
     return true;
 }
 
-WorldRect WorldMapModel::apply(const MapEdit& e, bool useAfter) {
-    const MapSnapshot& s = useAfter ? e.after : e.before;
-    return restore(s) ? s.rect : WorldRect{};
+std::size_t MapEdit::bytes() const {
+    std::size_t n = 0;
+    for (const auto& [key, c] : chunks) n += c.size() * sizeof(float);
+    return n;
+}
+
+void WorldMapModel::swap_chunks(MapEdit& e) {
+    const int w = layer_w(e.layer), h = layer_h(e.layer);
+    for (auto& [key, c] : e.chunks) {
+        const int cx = int(key & 0xFFFFFFFFu), cy = int(key >> 32);
+        for (int y = cy * kChunk; y < std::min((cy + 1) * kChunk, h); ++y)
+            for (int x = cx * kChunk; x < std::min((cx + 1) * kChunk, w); ++x) {
+                float& kept = c[std::size_t(y - cy * kChunk) * kChunk + std::size_t(x - cx * kChunk)];
+                const float now = get(e.layer, x, y);
+                put(e.layer, x, y, kept);
+                kept = now;
+            }
+    }
+    mark_unsaved(e.layer);
 }
 
 void WorldMapModel::push_history(MapEdit edit) {
-    for (const MapEdit& e : redo_) historyBytes_ -= std::min(historyBytes_, e.before.bytes() + e.after.bytes());
+    for (const MapEdit& e : redo_) historyBytes_ -= std::min(historyBytes_, e.bytes());
     redo_.clear();
-    historyBytes_ += edit.before.bytes() + edit.after.bytes();
+    historyBytes_ += edit.bytes();
     undo_.push_back(std::move(edit));
     while (undo_.size() > 1 && (undo_.size() > kMapHistorySteps || historyBytes_ > kMapHistoryBytes)) {
-        historyBytes_ -= std::min(historyBytes_, undo_.front().before.bytes() + undo_.front().after.bytes());
+        historyBytes_ -= std::min(historyBytes_, undo_.front().bytes());
         undo_.erase(undo_.begin());
     }
 }
@@ -468,22 +485,10 @@ WorldRect WorldMapModel::end_stroke() {
     strokeOpen_ = false;
     const WorldRect rect = strokeRect_;
     if (!rect.empty()) {
-        MapEdit e;
-        e.after = snapshot(strokeLayer_, rect);
-        e.before = e.after;
-        // Put the originals of the chunks the stroke touched over the rectangle's current pixels.
-        for (const auto& [key, c] : original_) {
-            const int cx = int(key & 0xFFFFFFFFu), cy = int(key >> 32);
-            for (int y = std::max(cy * kChunk, rect.y); y < std::min((cy + 1) * kChunk, rect.y + rect.h); ++y)
-                for (int x = std::max(cx * kChunk, rect.x); x < std::min((cx + 1) * kChunk, rect.x + rect.w); ++x) {
-                    const float v = c[std::size_t(y - cy * kChunk) * kChunk + std::size_t(x - cx * kChunk)];
-                    const std::size_t i = std::size_t(y - rect.y) * std::size_t(rect.w) + std::size_t(x - rect.x);
-                    if (strokeLayer_ == MapLayer::Sculpt)
-                        e.before.u[i] = to_u16(v);
-                    else
-                        e.before.f[i] = v;
-                }
-        }
+        // The originals the stroke kept become the history entry as they are: nothing is copied.
+        MapEdit e{strokeLayer_, rect, {}};
+        e.chunks.reserve(original_.size());
+        for (auto& [key, c] : original_) e.chunks.emplace_back(key, std::move(c));
         push_history(std::move(e));
     }
     original_.clear();
@@ -503,6 +508,12 @@ WorldRect WorldMapModel::cancel_stroke() {
                     put(strokeLayer_, x, y, c[std::size_t(y - cy * kChunk) * kChunk + std::size_t(x - cx * kChunk)]);
         }
     }
+    // Every pixel is as it was: so is whether there is something to save.
+    if (!strokeWasUnsaved_) switch (strokeLayer_) {
+            case MapLayer::Elevation: elevationUnsaved_ = false; break;
+            case MapLayer::Rainfall: rainfallUnsaved_ = false; break;
+            case MapLayer::Sculpt: sculptUnsaved_ = false; break;
+        }
     strokeOpen_ = false;
     original_.clear();
     strokeRect_ = {};
@@ -514,8 +525,8 @@ std::optional<MapChange> WorldMapModel::undo() {
     if (undo_.empty()) return std::nullopt;
     MapEdit e = std::move(undo_.back());
     undo_.pop_back();
-    const WorldRect r = apply(e, false);
-    const MapChange c{e.before.layer, r};
+    swap_chunks(e);
+    const MapChange c{e.layer, e.rect};
     redo_.push_back(std::move(e));
     return c;
 }
@@ -525,8 +536,8 @@ std::optional<MapChange> WorldMapModel::redo() {
     if (redo_.empty()) return std::nullopt;
     MapEdit e = std::move(redo_.back());
     redo_.pop_back();
-    const WorldRect r = apply(e, true);
-    const MapChange c{e.after.layer, r};
+    swap_chunks(e);
+    const MapChange c{e.layer, e.rect};
     undo_.push_back(std::move(e));
     return c;
 }

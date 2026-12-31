@@ -1,4 +1,4 @@
-// The logic of the editor's Music panel with no ImGui and no window: the song being edited (a *.song.json), what it renders to for listening,
+// The logic of the editor's Music panel with no window: the song being edited (a *.song.json), what it renders to for listening,
 // the notes of a pattern and the drum grids as an editor sees them, and the undo steps. music_panel.cpp draws it; music_tests.cpp and the
 // autotest drive it.
 //
@@ -154,7 +154,8 @@ public:
     void set_debounce_ticks(int n) { debounce_ = n; }
     // Renders what is wanted, blocking, until nothing is pending (tests, and the autotest's "wait for the render").
     void settle();
-    bool busy() const;  // a render is running or about to start
+    bool busy() const;                                 // a render is running or about to start
+    bool rendering() const { return running_.valid; }  // on its thread right now
     void request_render();
     MusicSourcePtr source() const { return src_; }  // the last finished render (null before the first)
     bool source_is_fresh() const { return src_ && srcRev_ == docRev_; }

@@ -25,6 +25,7 @@
 #include "fa/platform/websocket.h"
 #include "fa/scene/serialize.h"
 #include "fa/script/script.h"
+#include "fa/script/window_support.h"
 #include "fa/services/platform.h"
 #include "script_arena.h"
 #include "script_inbox.h"
@@ -101,11 +102,6 @@ struct Behaviour {
     bool dead = false;
     std::uint8_t runsOn = 0;  // `static runsOn`: 0 everywhere, 1 server, 2 owner
 };
-
-// The sentence that says how a person trusts the project (script_tools.cpp).
-const char* trust_how_text();
-std::shared_ptr<const CapabilityHintProvider>
-untrusted_tool_hint();  // the words of a refusal inside an untrusted project's tool
 
 struct ToolEntry {
     std::string commandName;
@@ -192,7 +188,8 @@ struct ScriptSystem::Impl {
     // directory walk and a stat per code file, not a new hash of the project).
     std::optional<bool> trustCache;
     std::optional<bool>
-        toolsLoadedTrusted;  // the answer reload_tools loaded the tools under (refresh_modules compares it)
+        toolsLoadedTrusted;           // the answer reload_tools loaded the tools under (refresh_modules compares it)
+    std::uint64_t toolsRevision = 0;  // of reload_tools
     std::vector<SkippedTool> skippedTools;  // reload_tools: tools not evaluated because the project is not trusted
     SkippedTool* stub_for(const std::string& commandName);  // the skipped tool whose stub command is `commandName`
     bool project_trusted() {  // asked lazily; a test run asks only when something needs it
@@ -687,9 +684,6 @@ struct ScriptSystem::Impl {
     void remember_destroyed(Entity e, const std::string& id);
     std::string destroyed_id(Entity e) const;
 };
-
-// Replaces the QuickJS built-ins that have bugs (quickjs_fixes.cpp); called on a new context before any script runs.
-void install_quickjs_fixes(JSContext* ctx);
 
 // Embedded prelude sources.
 std::string_view embedded_script(std::string_view name);

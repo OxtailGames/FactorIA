@@ -3,6 +3,10 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <set>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 
 #include "engine_impl.h"
 #include "fa/runtime/xr_interaction.h"
@@ -20,6 +24,7 @@
 #include "fa/core/image_tools.h"
 #include "fa/core/log.h"
 #include "fa/core/perf.h"
+#include "fa/core/fs_overlay.h"
 #include "fa/core/jobs.h"
 #include "fa/core/profiler.h"
 #include "fa/core/screenshot_files.h"
@@ -1043,8 +1048,9 @@ void Engine::Impl::render(double dt) {
     ProfSystemScope prof(ProfSystem::Render);
     dt *= scripts.time_scale();
     update_visuals(*renderer, world);
-    // A frame played again is never drawn; neither is one of a run that draws only when a picture is asked for.
-    if (resimulating || (cfg.renderMode == RenderMode::OnDemand && !windowed)) {
+    // A frame played again is never drawn; neither is one of a run that draws only when a picture is asked for, or one
+    // whose caller keeps the picture it has (Engine::keep_picture).
+    if (resimulating || skipDraw || (cfg.renderMode == RenderMode::OnDemand && !windowed)) {
         renderStale = true;
         lastRenderDt = dt;
         return;
@@ -1052,12 +1058,59 @@ void Engine::Impl::render(double dt) {
     draw(dt, true);  // render() settled the visuals above
 }
 
-void Engine::Impl::poll_hot_reload(bool force) {
-    const bool assetsOnly = !force && !cfg.hotReload;
+namespace {
+// The folders whose files hot reload follows.
+const char* const kWatchedFolders[] = {"scripts", "tools", "scenes", "assets", "locales", "materials", "shaders"};
+
+bool in_watched_folder(const std::string& path) {
+    const std::string top = path.substr(0, path.find('/'));
+    return top.size() < path.size() &&
+           std::any_of(std::begin(kWatchedFolders), std::end(kWatchedFolders), [&](const char* d) { return top == d; });
+}
+}  // namespace
+
+void Engine::Impl::start_file_watcher() {
+    watcher.reset();
+    if (!cfg.hotReload && !cfg.hotReloadAssets) return;
+    if (!cfg.fileWatcher.value_or(windowed)) return;
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
+    if (fs::pack_mounted() || fs::project_root().empty()) return;
+    WatchOptions o;
+    o.root = fs::project_root();
+    // Folders of a project that nothing in the engine reads: build output and packages of other tools.
+    for (const char* d : {"build", "exports", "node_modules"}) o.skipTop.emplace_back(d);
+    o.baseline = watched;
+    for (const char* d : kWatchedFolders) o.baselineFolders.emplace_back(d);
+    o.wake = [] { app_wake("watcher"); };
+    watcher = FileWatcher::start(std::move(o));
+#endif
+}
+
+void Engine::Impl::apply_watched_changes() {
+    const std::vector<FileChange> changes = watcher->take();
+    if (changes.empty()) return;
+    ++filesRevision;
+    std::vector<std::string> changed, removedTables;
+    for (const FileChange& c : changes) {  // sorted by path
+        if (!in_watched_folder(c.path)) continue;
+        const auto it = watched.find(c.path);
+        if (c.time < 0) {
+            if (it == watched.end()) continue;
+            if (ends_with(c.path, ".table.json")) removedTables.push_back(c.path);
+            watched.erase(it);
+        } else if (it == watched.end() || it->second != c.time) {
+            watched[c.path] = c.time;
+            changed.push_back(c.path);
+        }
+    }
+    apply_hot_reload(changed, std::move(removedTables));
+}
+
+void Engine::Impl::poll_hot_reload() {
+    const bool assetsOnly = !cfg.hotReload;
     if (assetsOnly && !cfg.hotReloadAssets) return;
-    static const char* dirs[] = {"scripts", "tools", "scenes", "assets", "locales", "materials", "shaders"};
     std::map<std::string, std::int64_t> now;
-    for (const char* d : dirs) {
+    for (const char* d : kWatchedFolders) {
         if (!fs::is_directory(d)) continue;
         for (const std::string& f : fs::list(d, true)) now[f] = fs::modified_time(f);
     }
@@ -1076,6 +1129,12 @@ void Engine::Impl::poll_hot_reload(bool force) {
     for (const auto& [path, t] : watched)
         if (now.find(path) == now.end() && ends_with(path, ".table.json")) tableFiles.push_back(path);
     watched = std::move(now);
+    if (!changed.empty() || !tableFiles.empty()) ++filesRevision;
+    apply_hot_reload(changed, std::move(tableFiles));
+}
+
+void Engine::Impl::apply_hot_reload(const std::vector<std::string>& changed, std::vector<std::string> tableFiles) {
+    const bool assetsOnly = !cfg.hotReload;
     for (const std::string& p : changed) {
         if (ends_with(
                 p,
@@ -1708,7 +1767,10 @@ void Engine::Impl::end_of_frame(double dt, bool simulated) {
     world.flush();
     apply_scene_change();
     if (!resimulating) watchTimer += dt;
-    if (watchTimer >= 0.25 && !resimulating && !(netSession && netSession->match_running())) {
+    const bool mayReload = !resimulating && !(netSession && netSession->match_running());
+    if (watcher && !fs::overlay_active()) {
+        if (mayReload && watcher->pending()) apply_watched_changes();
+    } else if (watchTimer >= 0.25 && mayReload) {
         watchTimer = 0.0;
         poll_hot_reload();
     }
@@ -2108,6 +2170,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     ps.pixelsPerMeter = I.project.pixelsPerMeter;
     I.physics.init(ps);
     std::string aerr;
+    I.audio.set_on_demand(config.audioIdleCloseSeconds);
     if (!I.audio.init(I.windowed && config.audioDevice, &aerr)) {
         FA_WARN("audio", "Audio init failed: {}", aerr);
         I.startupProblems.push_back("audio: " + aerr);
@@ -2465,6 +2528,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         return I.lastMoodsEntry->doc;
     };
     I.poll_hot_reload();  // seeds the watch snapshot when hot reload is active
+    I.start_file_watcher();
     if (I.scoreRecording) start_recording(I, false);
     I.startup.mark(StartupTimeline::Mark::InitEnd);
     return true;
@@ -2504,6 +2568,7 @@ void Engine::shutdown() {
     clear_vfx_cache();
     I.rewind.reset();
     I.scripts.shutdown();
+    I.watcher.reset();
     I.appWindow.reset();
     I.audio.shutdown();
     I.physics.shutdown();
@@ -2636,7 +2701,9 @@ void Engine::frame(double dt) {
             I.xrPlay->idle(I.input.take_haptics());  // the headset keeps getting frames
             I.xr_after_runtime();
         }
+        I.skipDraw = I.keepPicture && I.drawCount > 0 && !I.xrPlay && !I.levelGeometry.building();
         I.render(0.0);
+        I.skipDraw = false;
         if (I.xrPlay) {
             I.xrPlay->frame_end({});  // idle() took what the game asked the controllers for
             I.xr_after_runtime();
@@ -2712,6 +2779,8 @@ void Engine::redraw(int frames) {
     for (int i = 0; i < frames; ++i) I.draw(I.lastRenderDt);
 }
 bool Engine::render_pending() const { return impl_->renderStale; }
+void Engine::keep_picture(bool keep) { impl_->keepPicture = keep; }
+std::uint64_t Engine::draw_count() const { return impl_->drawCount; }
 
 void Engine::set_scene_path(std::string_view path) {
     impl_->currentScene = std::string(path);
@@ -2744,6 +2813,9 @@ void Engine::set_host_rewind(std::optional<ProjectSettings::RewindSettings> sett
 }
 Json Engine::rewind_status() const { return impl_->rewind ? impl_->rewind->list() : Json::object(); }
 bool Engine::paused() const { return impl_->paused; }
+std::uint64_t Engine::files_revision() const { return impl_->filesRevision; }
+const char* Engine::file_watcher() const { return impl_->watcher ? impl_->watcher->backend() : ""; }
+
 void Engine::reload_assets(const std::vector<std::string>& paths) {
     Impl& I = *impl_;
     for (const std::string& path : paths) {
@@ -2755,6 +2827,43 @@ void Engine::reload_assets(const std::vector<std::string>& paths) {
         // (read now: the poll must not read it a second time)
         if (I.watchSeeded && fs::exists(p)) I.watched[p] = fs::modified_time(p);
     }
+}
+
+void Engine::files_moved(const std::function<std::string(const std::string&)>& movedTo,
+                         const std::vector<std::string>& rewritten) {
+    Impl& I = *impl_;
+    const std::set<std::string> changed(rewritten.begin(), rewritten.end());
+    if (I.watchSeeded) {
+        std::vector<std::pair<std::string, std::int64_t>> arrived;
+        for (auto it = I.watched.begin(); it != I.watched.end();) {
+            std::string to = movedTo(it->first);
+            if (to.empty()) {
+                ++it;
+                continue;
+            }
+            // A rewritten file keeps the old time, so the next look reads it as changed.
+            arrived.emplace_back(std::move(to), it->second);
+            it = I.watched.erase(it);
+        }
+        for (auto& [path, time] : arrived) {
+            const std::int64_t now = changed.count(path) ? time : fs::modified_time(path);
+            I.watched[path] = now;
+        }
+    }
+    if (const std::string to = I.currentScene.empty() ? std::string() : movedTo(I.currentScene); !to.empty())
+        set_scene_path(to);
+    std::vector<std::string> assets;
+    for (const std::string& p : rewritten) {
+        if (p == I.currentScene) {  // the world already holds the new paths: the file must not be loaded over it
+            if (I.watchSeeded && fs::exists(p)) I.watched[p] = fs::modified_time(p);
+        } else if (p == kProjectFileName) {
+            if (auto project = load_project(fs::path_to_utf8(fs::project_root())); project.ok())
+                I.project = project.value();
+        } else if (!has_ext(p, {".json", ".js", ".mjs"}) || ends_with(p, ".material.json")) {
+            assets.push_back(p);
+        }
+    }
+    reload_assets(assets);
 }
 
 void Engine::set_paused(bool p) {

@@ -67,16 +67,17 @@ std::string offline_route(const ImageEditInput& in, bool inpaint, const std::str
 }
 
 [[noreturn]] void no_provider(const Error& e, const ImageEditInput& in, bool inpaint, const std::string& command) {
-    throw CommandError("no_provider", e.message,
-                       e.hint +
-                           "\nConfigure one in ai.json (in the editor: AI Settings, docs/AI_PROVIDERS.md). The "
-                           "provider must be able to make images" +
-                           (inpaint ? " AND repaint part of one (inpainting): the built-in openai provider "
-                                      "(OPENAI_API_KEY), the fake provider "
-                                      "for trying the flow, or an asset-command provider whose argv has {input} and "
-                                      "{mask}. See docs/AI_PROVIDERS.md, \"Asset providers\"."
-                                    : ".") +
-                           "\n" + offline_route(in, inpaint, command));
+    throw CommandError(
+        "no_provider", e.message,
+        e.hint +
+            "\nConfigure one in ai.json (in the editor: Settings > AI > Assets, docs/AI_PROVIDERS.md). The "
+            "provider must be able to make images" +
+            (inpaint ? " AND repaint part of one (inpainting): the built-in openai provider "
+                       "(OPENAI_API_KEY), the fake provider "
+                       "for trying the flow, or an asset-command provider whose argv has {input} and "
+                       "{mask}. See docs/AI_PROVIDERS.md, \"Asset providers\"."
+                     : ".") +
+            "\n" + offline_route(in, inpaint, command));
 }
 
 Image magnified(const Image& src, int k) {

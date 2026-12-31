@@ -288,6 +288,37 @@ Result<std::vector<std::uint8_t>> read_range(std::string_view path, std::uint64_
 // write_bytes and write_text replace the file in one step: the bytes go to a temporary file next to it, which is flushed to
 // disk and then takes its name (on POSIX the folder is flushed too). A reader, a crash or a power cut sees the old file or
 // the new one. About 1 ms a file on a Mac's disk.
+// While one lives, the files this thread replaces or removes through this module (write_text, write_bytes, replace_file,
+// remove_file, remove_tree) and the ones it reports with note_write are appended to `into`, as the paths they were given:
+// how a host learns what something it ran wrote. The log before comes back when the scope ends.
+class WriteLog {
+public:
+    explicit WriteLog(std::vector<std::filesystem::path>& into);
+    ~WriteLog();
+    WriteLog(const WriteLog&) = delete;
+    WriteLog& operator=(const WriteLog&) = delete;
+
+private:
+    std::vector<std::filesystem::path>* previous_;
+};
+// While one lives, `before` is told of a file or a folder that this thread is ABOUT to replace or remove through this
+// module (write_text, write_bytes, both names of replace_file, remove_file, remove_tree): what a host that can undo it
+// reads first. It must not write. The one before comes back when the scope ends.
+class WriteWatch {
+public:
+    using Before = std::function<void(const std::filesystem::path&)>;
+    explicit WriteWatch(Before before);
+    ~WriteWatch();
+    WriteWatch(const WriteWatch&) = delete;
+    WriteWatch& operator=(const WriteWatch&) = delete;
+
+private:
+    Before before_;
+    const Before* previous_;
+};
+// For code that writes a file by other means (a std::ofstream, std::filesystem::rename). Nothing without a WriteLog.
+void note_write(const std::filesystem::path& file);
+
 Result<void> write_text(std::string_view path, std::string_view text);  // creates parent dirs
 Result<void> write_bytes(std::string_view path, const void* data, std::size_t size);
 // While one is alive, the writes of ITS THREAD skip the flush (they still replace the file in one step). For files that can
@@ -354,6 +385,9 @@ bool is_scratch_path(std::string_view relativePath);  // ".factoria/tmp" or anyt
 bool is_ai_config_path(std::string_view relativePath);
 // True when a disk that ignores case takes the two names (UTF-8) for one: compared with the full case fold, not to_lower.
 bool same_name_ignoring_case(std::string_view a, std::string_view b);
+// What same_name_ignoring_case compares, for a set or a map of many names: equal keys, one name on such a disk. A path
+// works too ('/' stays as it is).
+std::u32string ignore_case_key(std::string_view utf8);
 // What commands do not write: the VCS folder, ".factoria" or below (except the scratch folder) and is_ai_config_path.
 bool is_managed_path(std::string_view relativePath);
 // Ok when a command may write or delete `path` (project-relative, or absolute: then only paths inside the project root
