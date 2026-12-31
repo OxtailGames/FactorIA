@@ -34,6 +34,7 @@ bool contains(const std::string& s, const std::string& part) { return s.find(par
 
 #if defined(FA_VULKAN_BACKEND)
 
+#define FA_SHADERS_SPIRV  // the surface probe skins with the generated header's own SPIR-V
 #include "rt_surface_probe_harness.h"
 
 using fa::gpu::vk::VulkanDevice;

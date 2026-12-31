@@ -12,6 +12,7 @@
 #include <memory>
 #include <random>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -126,12 +127,17 @@ TEST_CASE("editor closing test: no source, build file, notice or binary has Dear
 
     // This program links the whole editor: none of the library's names or texts is in it.
     std::ifstream in(running_executable_path(), std::ios::binary);
-    const std::string binary{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    std::ostringstream bytes;
+    bytes << in.rdbuf();
+    const std::string binary = bytes.str();
+    CAPTURE(fa::fs::path_to_utf8(running_executable_path()));
+    REQUIRE(binary.size() > 1024 * 1024);
     const auto has = [&](std::string backwards) {
         std::reverse(backwards.begin(), backwards.end());
         return binary.find(backwards) != std::string::npos;
     };
-    CHECK(has("{' tcejorp denepo"));    // a text of the editor's own is found this way
+    const char* volatile marker = "the closing test finds this text of its own";  // volatile: it has to be in the file
+    CHECK(has(std::string(std::string_view(marker).rbegin(), std::string_view(marker).rend())));
     CHECK_FALSE(has("txt.gol_iugmi"));  // the library's log file
     CHECK_FALSE(has("iuGmI5N"));        // its symbols, as GCC and Clang name them
     CHECK_FALSE(has("@@iuGmI@"));       // and as MSVC does
