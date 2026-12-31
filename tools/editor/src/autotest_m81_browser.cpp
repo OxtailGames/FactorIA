@@ -215,9 +215,8 @@ void Editor::at_section_P5(AtScript& at) {
                  "...with a sheet entry of six frames in six columns: " + entry.dump());
         at_check(entry.value("frameWidth", 0) >= 8 && entry.value("frameHeight", 0) >= 14,
                  "...and one uniform cell around the walker");
-        at_check(projBrowser_.stale || at_visible("proj:file:assets/at_p5_walk_fixed.png"),
-                 "...and the Project panel reads the folder again");
     });
+    // The Project panel reads the folder again on its job.
     wait_until([this, w] { return !w->exe || at_visible("proj:file:assets/at_p5_walk_fixed.png"); });
     step(3, [this, w] {
         if (w->exe)
