@@ -171,9 +171,10 @@ void Editor::at_section_Y(AtScript& at) {
         });
         step(1, [this, png] {
             atWaitCount_ = 0;
+            // The list arrives before the frame is built: the button is asked once a frame has drawn it.
             atWaitUntil_ = [this, png] {
                 const AssetRecipeStatus* st = recipe_of_file(projBrowser_.listing, png);
-                return projBrowser_.settled() && st && !st->missing.empty();
+                return projBrowser_.settled() && st && !st->missing.empty() && !at_enabled("proj:regenerate");
             };
         });
         step(2, [this, png] {
