@@ -24,6 +24,9 @@ kernel, so that there is still one source language?
   probe, `dxv` validates it) and `dxc -spirv -fspv-target-env=vulkan1.2 -fspv-extension=SPV_KHR_ray_query -T cs_6_5 -E main` gives a
   SPIR-V module with `OpCapability RayQueryKHR` (2328 bytes). The `[[vk::binding(n, 0)]]` and `[[vk::image_format("r32f")]]`
   attributes carry the Vulkan numbers; DXC ignores them for DXIL (`-Wno-ignored-attributes`).
+  `-fspv-extension` names the only extensions a module may use, so the script also passes `SPV_EXT_descriptor_indexing`: the
+  unbounded texture array of `rt_surface.hlsli` needs it. A kernel DXC refuses does not stop the script: it goes on with the
+  rest, lists the refused ones at the end and exits with 1.
 - **Metal** is not reached by DXC (it writes DXIL and SPIR-V), and `xcrun metal` needs the Metal Toolchain download that a Mac
   does not always have. MSL 2.4 compiled at run time with `newLibraryWithSource` (`languageVersion 2_4`) needs nothing installed: the
   probe kernel's MSL compiled and ran this way on an Apple M5 (`supportsRaytracing` = 1).
