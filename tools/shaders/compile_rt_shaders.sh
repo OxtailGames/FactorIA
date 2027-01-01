@@ -9,7 +9,7 @@
 #
 # A header holds three blobs:
 #   dxil   the D3D12 kernel: DXC `-T cs_6_5` of the .hlsl (DXIL, signed by dxil.dll / libdxil.so)
-#   spirv  the Vulkan kernel: DXC `-spirv -fspv-target-env=vulkan1.2 -fspv-extension=SPV_KHR_ray_query` of the same .hlsl
+#   spirv  the Vulkan kernel: DXC `-spirv -fspv-target-env=vulkan1.2 -fspv-extension=SPV_KHR_ray_query -fspv-extension=SPV_EXT_descriptor_indexing` of the same .hlsl
 #   msl    the Metal kernel: the .metal text, its quoted `#include "x"` lines replaced by the text of x (MSL 2.4; the renderer compiles it at run time)
 # DXC is the pinned release of fa/tooling/setup.h (`factoria setup dxc` installs it into
 # ${FACTORIA_HOME:-$HOME/.factoria}/tools/dxc/<version>/; $FA_DXC_DIR names a folder of your own). It exists for Windows (x64, arm64) and
@@ -112,6 +112,7 @@ meta_of() { sed -n "s|^// $1: *||p" "$2" | head -n 1; }
 
 stale=0
 changed=0
+failed=""  # the kernels DXC refused: the rest are still generated, so one run shows every error
 generate() {
     local name="$1" hlsl="$SRC/$1.hlsl" msl="$SRC/$1.metal" existing="$OUT/$1.rt.h"
     local out="$TMP/$name.rt.h" prefix hlslHash mslHash dxcUsed
@@ -127,10 +128,12 @@ generate() {
     if [ -n "$DXC" ]; then
         # -Wno-ignored-attributes: the [[vk::...]] attributes mean nothing to the DXIL compile.
         "$DXC" -T cs_6_5 -E main -Wno-ignored-attributes -Fo "$TMP/$name/dxil.bin" "$hlsl" >"$TMP/$name/dxil.log" 2>&1 ||
-            { cat "$TMP/$name/dxil.log" >&2; echo "error: DXC could not compile $hlsl to DXIL" >&2; exit 1; }
-        "$DXC" -spirv -fspv-target-env=vulkan1.2 -fspv-extension=SPV_KHR_ray_query -T cs_6_5 -E main \
+            { cat "$TMP/$name/dxil.log" >&2; echo "error: DXC could not compile $hlsl to DXIL" >&2; failed="$failed $name"; return 0; }
+        # -fspv-extension names the ONLY extensions allowed: the second one is the unbounded texture array of rt_surface.hlsli.
+        "$DXC" -spirv -fspv-target-env=vulkan1.2 -fspv-extension=SPV_KHR_ray_query \
+            -fspv-extension=SPV_EXT_descriptor_indexing -T cs_6_5 -E main \
             -Fo "$TMP/$name/spirv.bin" "$hlsl" >"$TMP/$name/spirv.log" 2>&1 ||
-            { cat "$TMP/$name/spirv.log" >&2; echo "error: DXC could not compile $hlsl to SPIR-V" >&2; exit 1; }
+            { cat "$TMP/$name/spirv.log" >&2; echo "error: DXC could not compile $hlsl to SPIR-V" >&2; failed="$failed $name"; return 0; }
         dxcUsed="$DXC_VERSION"
     else
         if [ -f "$existing" ]; then
@@ -193,6 +196,10 @@ for input in "$SRC"/*.hlsl; do
 done
 if [ "$ran" = 0 ]; then
     echo "error: no ray tracing kernel matched (kernels: $(cd "$SRC" && ls *.hlsl 2>/dev/null | sed 's/\.hlsl$//' | tr '\n' ' '))" >&2
+    exit 1
+fi
+if [ -n "$failed" ]; then
+    echo "error: DXC refused these kernels, whose headers were left as they were:$failed" >&2
     exit 1
 fi
 if [ "$stale" = 1 ] && [ "$CHECK" = 1 ]; then exit 2; fi
