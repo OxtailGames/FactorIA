@@ -130,7 +130,7 @@ To add an effect (P2b, P3a, P3b):
 
 1. Write `rt_<name>.hlsl` and `rt_<name>.metal` with the contract above (the same `RtEffectParams` block, the same algorithm), and run
    `tools/shaders/compile_rt_shaders.sh` (docs/design/ARCHITECTURE_RENDERING_RAYTRACING_SHADERS.md) to embed both blobs in the generated
-   `src/shaders/rt/rt_<name>.rt.h`; add its row to `rt_kernels.h`.
+   `src/shaders/rt/rt_<name>.rt.h`; add its row to `rt_kernels_table.h`.
 2. Add its `RtEffectKernelSpec` to `find_rt_effect_spec` (`usesRecords` for the hit's material, `usesGbuffer` for the albedo and the material).
 3. In `renderer_draw.cpp`, fill an `RtEffectRequest` (the kernel, the effect name, the prepass, the camera, `raysPerPixel`, `user0`, `user1`) and
    call `rtEffects.add_pass` after the prepass and the G-buffer are declared. List `out.res` in the reads of what samples the image.

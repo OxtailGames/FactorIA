@@ -39,6 +39,8 @@ picture and no cost changes.
   shadow map for them. It needs the Ultra preset or `custom`. At 1080p on an Apple M5 it costs about as much as `traced`
   from 50 lights up and much more with 10, and holds about 415 MiB. Its limits are in
   `docs/RAY_TRACING_MANY_LIGHTS.md`.
+- **Smaller players**: a player carries only the ray tracing kernels its system can run (Metal, Direct3D 12 or Vulkan), not
+  those of the other systems; the OpenGL players of Linux and Android carry none.
 - `game.render_stats` counts the grid of lights in world space the rays use (`lightGridLights`, `lightGridCells`,
   `lightGridDropped` and the rest) and the custom materials the rays run (`rtCustomMaterials` and the rest).
 - Fixed: on Apple GPUs the path tracer, ray traced reflections and per-pixel global illumination could give slightly

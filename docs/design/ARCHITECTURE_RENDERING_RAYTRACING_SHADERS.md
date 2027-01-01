@@ -38,8 +38,10 @@ HLSL for D3D12 (two sources for two backends, and the Metal one anyway); shippin
 
 The three outputs are **committed**: `engine/render/src/shaders/rt/<name>.rt.h` (generated, `fa::rt_kernels`: `kRtProbeDxil[]`,
 `kRtProbeSpirv[]`, `kRtProbeMsl[]` as byte arrays, the MSL NUL-terminated, plus the hashes of the sources they come from) and
-`engine/render/src/rt_kernels.h` (the table of kernels: `all_rt_kernels()`, `find_rt_kernel(name)`). A normal build, a game and a
-player never need DXC, the Metal toolchain or a network. A new kernel is `<name>.hlsl` + `<name>.metal` + a row in `rt_kernels.h`.
+`engine/render/src/rt_kernels_table.h` (the table of kernels, read with `all_rt_kernels()` and `find_rt_kernel(name)` of
+`rt_kernels.h`). A program holds only the blobs it can run (`rt_kernels.cpp`): MSL on Apple's systems, DXIL on Windows, SPIR-V where
+the renderer has Vulkan, so an OpenGL player carries none; `fa_test_render` has all of them, for the devices it fakes. A normal build, a game and a
+player never need DXC, the Metal toolchain or a network. A new kernel is `<name>.hlsl` + `<name>.metal` + a row in `rt_kernels_table.h`.
 The probe kernel `rt_probe` (one primary ray per pixel, writes the committed hit distance, 1000 for a miss) is the first one.
 
 ## DXC and DXIL
