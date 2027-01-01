@@ -6,6 +6,7 @@
 #include <span>
 
 #include "color_space.h"
+#include "fa/core/features.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/jobs.h"
 #include "fa/core/log.h"
@@ -432,6 +433,7 @@ void SoftRays::add_lights(World& world, bool linear) {
 
 void SoftRays::update_world(World& world, const RenderScene& scene, Vec3 eye, bool linear, std::uint64_t sceneKey,
                             std::uint64_t frame, bool emitters, const GpuRayScene* gpuScene) {
+    if (!feature_on(player_features(), Feature::Lighting3D)) return;
     if (worldFrame_ == frame) return;
     worldFrame_ = frame;
     if (!clip_) clip_ = std::make_unique<soft::ClipWorld>();
@@ -798,6 +800,7 @@ void set_ambient(softrays_soft_params_t& u, const SsgiAmbient* a) {
 
 bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, RtDenoiser& denoiser,
                           const SoftFrame& f, int* drawCalls, const std::string& job, SoftApply* out) {
+    if (!feature_on(player_features(), Feature::Lighting3D)) return false;
     *out = SoftApply{};
     device_ = &gpu.device();
     gpu_ = &gpu;
@@ -1211,6 +1214,7 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
 
 void SoftRays::draw_apply(gpu::CommandList& list, Gpu& gpu, const SoftApply& apply, const PassContext& pc,
                           const TransientTargets& targets, const TargetFormat& format, int* drawCalls) {
+    if (!feature_on(player_features(), Feature::Lighting3D)) return;
     if (!apply.valid || state_ <= 0) return;
     gpu::Device& dev = gpu.device();
     gpu::View signal = apply.view;
@@ -1298,6 +1302,7 @@ void SoftRays::draw_apply(gpu::CommandList& list, Gpu& gpu, const SoftApply& app
 }
 
 void SoftRays::sweep(std::uint64_t frame) {
+    if (!feature_on(player_features(), Feature::Lighting3D)) return;
     std::erase_if(images_, [this, frame](CamImage& c) {
         if (c.used + 2 >= frame) return false;
         destroy(c);

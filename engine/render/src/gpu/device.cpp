@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 
+#include "fa/core/features.h"
 #include "gpu/d3d12_device.h"
 #include "gpu/recording_device.h"
 #include "gpu/sokol_device.h"
@@ -313,7 +314,13 @@ Result<std::unique_ptr<Device>> make_device(Backend backend, const DeviceInit& i
     DeviceInit init = initIn;
     init.hooks = with_registered_hooks(initIn.hooks);
     if (backend != Backend::D3d12 && backend != Backend::Vulkan) mark_hooks_unsupported(init.hooks, backend);
-    if (backend == Backend::Recording) return std::unique_ptr<Device>(std::make_unique<RecordingDevice>(init));
+    if (backend == Backend::Recording) {
+        // It draws nothing: a tool for tests and the commands that check a game without a GPU, in no exported player.
+        if (!feature_on(player_features(), Feature::DevCommands))
+            return feature_unavailable_error("the recording GPU backend", Feature::DevCommands,
+                                             "the option that asks for it");
+        return std::unique_ptr<Device>(std::make_unique<RecordingDevice>(init));
+    }
     const Backend built = built_sokol_backend();
     if (backend == Backend::D3d12) {
         D3d12Options options;

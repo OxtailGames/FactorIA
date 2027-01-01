@@ -1,6 +1,7 @@
 // The cluster hierarchy builder (mesh_clusters.h). The primitives are meshoptimizer's (meshlets, partitioning,
 // simplification with locked vertices); the hierarchy, its errors and the check that keeps every cut closed are here.
 
+#include "fa/core/features.h"
 #include "fa/scene/mesh_clusters.h"
 
 #include <meshoptimizer.h>
@@ -925,6 +926,8 @@ std::vector<std::uint32_t> choose_clusters(const std::vector<Cluster>& clusters,
 }
 
 Result<Built> build(const Source& source, const BuildOptions& options) {
+    if (!feature_on(player_features(), Feature::Mesh3D))
+        return feature_unavailable_error("a mesh made of clusters", Feature::Mesh3D, "the 3D meshes");
     if (auto ok = check(source); !ok) return ok.error();
     if (cancelled(options)) return cancelled_error();
     Built built;

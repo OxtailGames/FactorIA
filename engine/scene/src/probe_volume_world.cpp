@@ -1,3 +1,4 @@
+#include "fa/core/features.h"
 #include "fa/scene/probe_volume_world.h"
 
 #include <algorithm>
@@ -133,6 +134,8 @@ std::uint64_t mesh_content(const std::string& mesh, const ImportLimits& limits) 
 }  // namespace
 
 Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world, displacement::Wait wait) {
+    if (!feature_on(player_features(), Feature::Lighting3D))
+        return feature_unavailable_error("ProbeVolume", Feature::Lighting3D, "the ProbeVolume components");
     std::vector<std::pair<std::string, Entity>> volumes;
     world.each<ProbeVolumeComponent>([&](Entity e, ProbeVolumeComponent&) {
         if (world.active_in_hierarchy(e)) volumes.emplace_back(world.id_of(e), e);
@@ -244,6 +247,7 @@ Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world, displac
 }
 
 std::vector<ProbeGeometrySource> probe_geometry_sources(World& world, displacement::Wait wait) {
+    if (!feature_on(player_features(), Feature::Lighting3D)) return {};
     // By id: the receivers of a spec are ids.
     std::vector<std::pair<std::string, Entity>> meshes;
     world.each<MeshRenderer>([&](Entity e, MeshRenderer& mr) {

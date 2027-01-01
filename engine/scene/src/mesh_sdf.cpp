@@ -1,3 +1,4 @@
+#include "fa/core/features.h"
 #include "fa/scene/mesh_sdf.h"
 
 #include <algorithm>
@@ -315,6 +316,8 @@ bool MeshSdf::trace(Vec3 from, Vec3 dir, float tmax, TraceHit& hit, int maxSteps
 
 Result<MeshSdf> build(const std::vector<Vec3>& positions, const std::vector<std::uint32_t>& indices,
                       const BuildParams& params, const std::atomic<bool>* cancel) {
+    if (!feature_on(player_features(), Feature::Mesh3D))
+        return feature_unavailable_error("a distance field of a mesh", Feature::Mesh3D, "the 3D meshes");
     const std::string hint = "a distance field needs finite triangles; set the model's import setting "
                              "\"distanceField\" to \"off\" to leave it out";
     Tree tree;
@@ -569,6 +572,7 @@ std::string cache_path(const MeshGeometry& mesh, const BuildParams& params) {
 
 std::shared_ptr<const MeshSdf> load_or_build(const MeshGeometry& mesh, const BuildParams& params,
                                              const std::atomic<bool>* cancel, bool useCache) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return nullptr;
     const std::string file = useCache ? cache_path(mesh, params) : std::string();
     if (useCache && fs::exists(file)) {
         if (const auto bytes = fs::read_bytes(file)) {

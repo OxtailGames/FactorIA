@@ -9,6 +9,7 @@
 #include <span>
 #include <utility>
 
+#include "fa/core/features.h"
 #include "fa/core/log.h"
 #include "fa/scene/feel.h"
 #include "fa/scene/lod.h"
@@ -385,6 +386,7 @@ ClusterPasses::WantSink GpuScene::cluster_wants() {
 }
 
 std::uint32_t GpuScene::complete_clusters(Gpu& gpu) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return 0;
     Gpu_& g = *buffers_;
     if (!clustered_ || !g.device) return 0;
     // The views of the newest build, each with what its cuts wrote.
@@ -679,6 +681,7 @@ bool captured_by_all(const World& world, const std::vector<CameraMask>& masks, E
 }  // namespace
 
 void GpuScene::begin_build(Gpu& gpu, Assets& assets, bool linear, GpuNeeds needs) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return;
     ++build_;
     needs_ = std::move(needs);
     stayed_ = {};
@@ -1034,6 +1037,7 @@ void GpuScene::drop_plants(std::size_t field) {
 }
 
 bool GpuScene::take(Entity e, const MeshRenderer& mr) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return false;
     if (e.index >= slotOf_.size()) return false;
     const std::uint32_t s = slotOf_[e.index];
     if (s == kNone || slots_[s].entity != e) return false;
@@ -1063,6 +1067,7 @@ void GpuScene::place(Slot& slot, const Mat4& model) {
 }
 
 void GpuScene::check(World& world, const std::vector<Entity>& hovered, std::vector<SceneMesh>& meshes) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return;
     const bool anyFlash = world.feel().any_flash();
     const bool drawnApart = world.any<Shells>() || world.any<Crowd>();
     const World& read = world;
@@ -1354,6 +1359,7 @@ std::uint32_t GpuScene::variant_for(const SceneMesh& sm) {
 }
 
 void GpuScene::adopt(World& world, std::vector<SceneMesh>& meshes) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return;
     limits_ = world.import_limits();
     // What nobody took this build (destroyed, hidden, its MeshRenderer removed) leaves first, so its slot can be used again.
     if (held_.size() != live_ || live_ != 0)
@@ -1757,6 +1763,7 @@ void GpuScene::run_cuts(Gpu& gpu, Job& job, std::size_t first, std::size_t end) 
 }
 
 bool GpuScene::prepare(Gpu& gpu) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return false;
     Gpu_& g = *buffers_;
     g.device = &gpu.device();
     gpu::Device& device = *g.device;
@@ -1969,6 +1976,7 @@ bool GpuScene::upload_boxes(Gpu& gpu, std::uint64_t frameSerial) {
 GpuScene::Job* GpuScene::cull(Gpu& gpu, const std::string& name, const std::vector<GpuCullView>& views,
                               const GpuCullCamera& camera, std::uint64_t frameSerial, std::uint64_t postSerial,
                               bool gameFrame, int depthW, int depthH, std::size_t* later) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return nullptr;
     Gpu_& g = *buffers_;
     if (layoutDirty_) layout();  // fields of Foliage came or went after the build
     if ((!live_ && !plantCount_) || !rows_ || views.empty() || !prepare(gpu)) return nullptr;
@@ -2629,6 +2637,7 @@ GpuSceneCounts GpuScene::counts(const Job& job) const {
 void GpuScene::append(const Job& job, const std::vector<std::uint32_t>& shadowViews, bool calm,
                       std::vector<MeshItem>& items, std::vector<MeshBatch>& batches,
                       std::vector<ShadowRun>& runs) const {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return;
     for (const std::uint32_t i : draw_order(job)) {
         const Bucket& bucket = buckets_[i];
         if (!bucket.parts) continue;

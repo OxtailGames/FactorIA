@@ -1,3 +1,4 @@
+#include "fa/core/features.h"
 #include "fa/scene/light_advice.h"
 
 #include <algorithm>
@@ -110,6 +111,7 @@ std::uint64_t baked_probe_blocks(const World& world) {
 
 std::vector<LightAdvice> light_advice(World& world, std::uint64_t maxBlocks,
                                       std::optional<std::uint64_t> placedProbes) {
+    if (!feature_on(player_features(), Feature::Lighting3D)) return {};
     std::vector<LightAdvice> out;
     std::vector<Volume> volumes;
     if (world.any<ProbeVolumeComponent>())

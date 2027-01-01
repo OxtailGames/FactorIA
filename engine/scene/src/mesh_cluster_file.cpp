@@ -1,5 +1,6 @@
 // The .fclu writer and reader (mesh_cluster_file.h). Little-endian, as every platform the engine runs on.
 
+#include "fa/core/features.h"
 #include "fa/scene/mesh_cluster_file.h"
 
 #include <meshoptimizer.h>
@@ -285,6 +286,8 @@ Error damaged(std::string_view name, std::string_view what) {
 }  // namespace
 
 Result<std::vector<std::uint8_t>> write_cluster_file(const Built& b, const Key& key) {
+    if (!feature_on(player_features(), Feature::Mesh3D))
+        return feature_unavailable_error("a mesh made of clusters", Feature::Mesh3D, "the 3D meshes");
     if (b.clusters.empty()) return Error{"there is no cluster to write", "Build the hierarchy first."};
     std::vector<std::vector<std::uint8_t>> blocks(b.clusters.size());
     if (auto done = jobs::parallel_for("clusters.encode", blocks.size(), 64,
@@ -466,6 +469,8 @@ std::vector<std::uint32_t> cut_at(const FileInfo& info, float error) {
 }
 
 Result<FileInfo> read_cluster_info(const Reader& read, std::uint64_t fileBytes, std::string_view name) {
+    if (!feature_on(player_features(), Feature::Mesh3D))
+        return feature_unavailable_error("a mesh made of clusters", Feature::Mesh3D, "the 3D meshes");
     if (fileBytes < kHeaderBytes) return damaged(name, std::format("{} bytes are less than a header", fileBytes));
     auto head = read(0, kHeaderBytes);
     if (!head) return head.error();
@@ -642,6 +647,8 @@ Result<FileInfo> read_cluster_info(const Reader& read, std::uint64_t fileBytes, 
 
 Result<std::vector<std::uint8_t>> read_cluster_page(const Reader& read, const FileInfo& info, std::uint32_t page,
                                                     std::string_view name) {
+    if (!feature_on(player_features(), Feature::Mesh3D))
+        return feature_unavailable_error("a mesh made of clusters", Feature::Mesh3D, "the 3D meshes");
     if (page >= info.pages.size())
         return Error{std::format("{} has {} pages, not a page {}", name, info.pages.size(), page),
                      "Take the page from FileInfo::slots."};
@@ -658,6 +665,8 @@ Result<std::vector<std::uint8_t>> read_cluster_page(const Reader& read, const Fi
 }
 
 Result<PackedCluster> unpack_cluster(const FileInfo& info, std::span<const std::uint8_t> page, std::uint32_t cluster) {
+    if (!feature_on(player_features(), Feature::Mesh3D))
+        return feature_unavailable_error("a mesh made of clusters", Feature::Mesh3D, "the 3D meshes");
     // Made only on failure: a page's clusters are decoded one after another.
     auto bad = [&] { return damaged("a cluster page", std::format("cluster {} cannot be decoded", cluster)); };
     if (cluster >= info.clusters.size() || cluster >= info.slots.size()) return bad();
@@ -730,6 +739,8 @@ Result<PackedCluster> unpack_cluster(const FileInfo& info, std::span<const std::
 }
 
 Result<DecodedCluster> decode_cluster(const FileInfo& info, std::span<const std::uint8_t> page, std::uint32_t cluster) {
+    if (!feature_on(player_features(), Feature::Mesh3D))
+        return feature_unavailable_error("a mesh made of clusters", Feature::Mesh3D, "the 3D meshes");
     auto packed = unpack_cluster(info, page, cluster);
     if (!packed) return packed.error();
     DecodedCluster out;

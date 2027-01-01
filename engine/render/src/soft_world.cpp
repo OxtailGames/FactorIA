@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "fa/core/features.h"
 #include "fa/core/jobs.h"
 
 namespace fa::render::soft {
@@ -227,6 +228,7 @@ void ClipWorld::write_instance(std::size_t index) {
 }
 
 bool ClipWorld::add(const Source& s) {
+    if (!feature_on(player_features(), Feature::Lighting3D)) return false;
     const Vec3 t = s.model.transform_point(Vec3{0, 0, 0});
     const Vec3 cols[3] = {s.model.transform_dir(Vec3{1, 0, 0}), s.model.transform_dir(Vec3{0, 1, 0}),
                           s.model.transform_dir(Vec3{0, 0, 1})};
@@ -656,6 +658,7 @@ float ClipWorld::instance_distance(const Record& r, Vec3 local) const {
 }
 
 void ClipWorld::compose(int maxPages) {
+    if (!feature_on(player_features(), Feature::Lighting3D)) return;
     // What was not added again is gone.
     for (std::size_t i = 0; i < records_.size(); ++i) {
         Record& r = records_[i];

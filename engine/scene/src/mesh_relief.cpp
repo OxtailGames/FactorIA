@@ -1,3 +1,4 @@
+#include "fa/core/features.h"
 #include "fa/scene/mesh_relief.h"
 
 #include <algorithm>
@@ -393,11 +394,13 @@ Relief* relief_of(World& world, const MeshRenderer& renderer, Wait wait, Need ne
 }  // namespace
 
 std::shared_ptr<const clusters::Source> relief_source(World& world, const MeshRenderer& renderer, Wait wait) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return nullptr;
     const Relief* r = relief_of(world, renderer, wait, Need::Source);
     return r ? r->source : nullptr;
 }
 
 std::shared_ptr<const MeshSurface> relief_surface(World& world, const MeshRenderer& renderer, Wait wait) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return nullptr;
     Relief* r = relief_of(world, renderer, wait, Need::Surface);
     if (!r) return nullptr;
     if (!r->surface) r->surface = surface_of(*r->source);
@@ -405,6 +408,7 @@ std::shared_ptr<const MeshSurface> relief_surface(World& world, const MeshRender
 }
 
 std::shared_ptr<const MeshGeometry> relief_geometry(World& world, const MeshRenderer& renderer, Wait wait) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return nullptr;
     Relief* r = relief_of(world, renderer, wait, Need::Geometry);
     if (!r) return nullptr;
     if (!r->geometry) r->geometry = geometry_of(*r->source);
@@ -412,6 +416,7 @@ std::shared_ptr<const MeshGeometry> relief_geometry(World& world, const MeshRend
 }
 
 std::optional<clusters::Key> relief_key(World& world, const MeshRenderer& renderer, Wait wait) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return std::nullopt;
     const Relief* r = relief_of(world, renderer, wait, Need::Key);
     return r ? r->key : std::nullopt;
 }

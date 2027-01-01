@@ -1,4 +1,5 @@
 // M126.2b: probe volumes on the GPU, the pure part (probe_volume_gpu.h).
+#include "fa/core/features.h"
 #include "probe_volume_gpu.h"
 
 #include <algorithm>
@@ -565,6 +566,7 @@ std::vector<float> probe_sight(const ProbeVolumeData& data) {
 }
 
 std::shared_ptr<PvPart> prepare_probe_part(ProbeVolumeData data, int coarseLevel) {
+    if (!feature_on(player_features(), Feature::Lighting3D)) return nullptr;
     auto part = std::make_shared<PvPart>();
     part->data = std::move(data);
     if (part->data.boundsLo.x > part->data.boundsHi.x) part->data.find_bounds();

@@ -2,6 +2,7 @@
 // numbers, single float operations in a fixed order and det:: trigonometry, so the file is the same on every platform
 // and with any number of threads.
 
+#include "fa/core/features.h"
 #include "fa/scene/mesh_displacement.h"
 
 #include <algorithm>
@@ -963,6 +964,7 @@ void settings_under(const Json& j, const TypeInfo& type, bool collidersOnly, std
 }  // namespace
 
 std::vector<Settings> settings_in(const Json& document, bool collidersOnly) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return {};
     std::vector<Settings> out;
     ensure_builtin_components();
     if (const TypeInfo* type = TypeRegistry::global().of<MeshRenderer>())
@@ -991,6 +993,7 @@ std::vector<std::string> project_pair_names() {
 }  // namespace
 
 std::size_t prune_cache(std::uint64_t limit, const std::vector<std::string>& keep) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return 0;
     const std::string folder = std::filesystem::path(cache_path("x")).parent_path().generic_string();
     struct File {
         std::int64_t used;
@@ -1081,6 +1084,8 @@ bool material_moves_vertices(const std::string& materialPath) {
 
 Result<clusters::Source> displace(const clusters::Source& source, const GrayImage16& height, const Settings& settings,
                                   std::uint64_t maxTriangles, Stats* stats, const std::atomic<bool>* cancel) {
+    if (!feature_on(player_features(), Feature::Mesh3D))
+        return feature_unavailable_error("a displaced mesh", Feature::Mesh3D, "the displacement map of the mesh");
     if (height.empty() || height.samples.size() != std::size_t(height.width) * std::size_t(height.height))
         return make_error("'" + settings.map + "' has no pixels", "Use a picture of at least 1 x 1.");
     const Heights heights(height);
@@ -1122,6 +1127,8 @@ std::string source_warning(const clusters::Source& source) {
 }
 
 Result<clusters::Source> read_source(const std::string& mesh, const ImportLimits& limits) {
+    if (!feature_on(player_features(), Feature::Mesh3D))
+        return feature_unavailable_error("a displaced mesh", Feature::Mesh3D, "the displacement map of the mesh");
     if (is_primitive(mesh)) return primitive_source(to_lower(mesh));
     if (!is_model(mesh))
         return make_error("'" + mesh + "' cannot be displaced: it is not a primitive or a glTF model",
@@ -1158,6 +1165,8 @@ Result<clusters::Key> content_key(const Settings& settings, const Options& optio
 }
 
 Result<Baked> bake(const Settings& settings, const Options& options) {
+    if (!feature_on(player_features(), Feature::Mesh3D))
+        return feature_unavailable_error("a displaced mesh", Feature::Mesh3D, "the displacement map of the mesh");
     const auto key = content_key(settings, options);
     if (!key) return key.error();
     const auto height = read_height(settings, options.limits);
@@ -1209,6 +1218,8 @@ void warn_unwritten(const std::string& file, const std::string& why) {
 }  // namespace
 
 Result<CacheResult> bake_to_cache(const Settings& settings, const Options& options) {
+    if (!feature_on(player_features(), Feature::Mesh3D))
+        return feature_unavailable_error("a displaced mesh", Feature::Mesh3D, "the displacement map of the mesh");
     CacheResult out;
     out.file = cache_path(name_of(settings));
     const auto key = content_key(settings, options);
@@ -1253,6 +1264,8 @@ Result<CacheResult> bake_to_cache(const Settings& settings, const Options& optio
 
 Result<clusters::Source> decode_cut(const clusters::Reader& read, const clusters::FileInfo& info, float maxError,
                                     std::string_view name) {
+    if (!feature_on(player_features(), Feature::Mesh3D))
+        return feature_unavailable_error("a displaced mesh", Feature::Mesh3D, "the displacement map of the mesh");
     std::vector<std::vector<std::uint32_t>> byPage(info.pages.size());
     for (const std::uint32_t c : clusters::cut_at(info, maxError))
         if (info.slots[c].page < byPage.size()) byPage[info.slots[c].page].push_back(c);
@@ -1317,6 +1330,8 @@ Result<clusters::Source> decode_cut(const clusters::Reader& read, const clusters
 }
 
 Result<clusters::Source> decode_cut_file(const std::string& file, float maxError) {
+    if (!feature_on(player_features(), Feature::Mesh3D))
+        return feature_unavailable_error("a displaced mesh", Feature::Mesh3D, "the displacement map of the mesh");
     const std::int64_t size = fs::file_size(file);
     const clusters::Reader read = [&](std::uint64_t offset, std::uint64_t n) {
         return fs::read_range(file, offset, n);

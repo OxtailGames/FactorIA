@@ -13,6 +13,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
@@ -258,6 +259,7 @@ void run_displacement(DisplaceJob& job) {
 }  // namespace
 
 const std::string& Assets::mesh_name(const MeshRenderer& mr) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return mr.mesh;
     if (mr.displacementMap.empty()) return mr.mesh;
     std::size_t h = std::hash<std::string>{}(mr.mesh) ^ (std::hash<std::string>{}(mr.displacementMap) << 1);
     h ^= std::hash<std::string>{}(mr.material) << 2;
@@ -323,6 +325,7 @@ void Assets::follow(const MeshRenderer& mr, Displaced& d) {
 }
 
 MeshAsset* Assets::displaced_mesh(const std::string& name) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return mesh("cube");
     const auto it = displaced_.find(name);
     if (it == displaced_.end()) return mesh("cube");  // no MeshRenderer asked for this name
     Displaced& d = *it->second;
@@ -383,6 +386,7 @@ void Assets::poll_displacement(Displaced& d, std::size_t& budget) {
 }
 
 void Assets::schedule_displacements(bool now) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return;
     int running = 0;
     for (const auto& [name, d] : displaced_) running += d->job ? 1 : 0;
     // The first versions before any fine one, so that every mesh of a scene shows its relief soon.
@@ -419,6 +423,7 @@ void Assets::schedule_displacements(bool now) {
 }
 
 void Assets::update_displacements(World& world) {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return;
     displacementExported_ = world.exported_game();
     ++displacementTick_;
     if (!badReliefs_.empty()) {
@@ -470,6 +475,7 @@ bool Assets::displacements_loading() const {
 }
 
 void Assets::wait_displacements() {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return;
     // A pair takes two steps, and a cancelled job one more: the bound only guards against a fault here.
     for (std::size_t round = 0; round < displaced_.size() * 4 + 4 && displacements_loading(); ++round) {
         schedule_displacements(true);
