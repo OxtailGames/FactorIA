@@ -1305,7 +1305,7 @@ gpu::ShaderDesc with_vertex_stage(gpu::ShaderDesc d, const gpu::ShaderDesc& vert
     std::copy(std::begin(vertex.attrs), std::end(vertex.attrs), std::begin(d.attrs));
     const auto take = [](auto& into, const auto& from, const auto& stage_of) {
         for (std::size_t i = 0; i < std::size(into); ++i) {
-            if (stage_of(into[i]) == gpu::ShaderStage::Vertex) into[i] = {};
+            if (stage_of(into[i]) == gpu::ShaderStage::Vertex) into[i] = std::decay_t<decltype(into[i])>{};
             if (stage_of(from[i]) == gpu::ShaderStage::Vertex) into[i] = from[i];
         }
     };

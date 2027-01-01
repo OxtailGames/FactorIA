@@ -504,7 +504,7 @@ bool ShadowTint::ready(gpu::Device& device) {
         d.label = "shadow-tint-caster";
         caster_ = device.make_pipeline(d);
         d.shader = particleShader_;
-        d.layout = {};
+        d.layout = gpu::VertexLayout{};  // (GCC 13 refuses a bare {} here)
         d.layout.buffers[0].stride = kMeshInstanceBytes;
         d.layout.buffers[0].stepFunc = gpu::VertexStep::PerInstance;
         for (int i = 0; i < 4; ++i) attr(ATTR_shadow_tint_particle_inst_m0 + i, gpu::VertexFormat::Float4, i * 16, 0);
