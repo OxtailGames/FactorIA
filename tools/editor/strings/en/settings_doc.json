@@ -102,6 +102,7 @@
           "rtRays": "render.rayTracing.raysPerPixel. More rays, less noise and more cost.",
           "rtReflections": "render.rayTracing.reflections. Reflections by tracing.",
           "rtShadows": "render.rayTracing.shadows. Which lights cast traced shadows.",
+          "rtSurfaces": "render.rayTracing.surfaces. full: textures, normal maps and cut-out holes where a ray hits, for every effect and the path tracer. flat: one colour per part, cheaper.",
           "rtTranslucency": "render.rayTracing.translucency. Glass and water by tracing.",
           "scMode": "render.screen.mode. The way the finished picture is shown: none (no pass, the default), crt (scanlines, phosphor mask, curvature, glow), lcd (pixel grid, ghosting, tint), composite (NTSC or PAL colour bleed) or vhs (tracking, noise, chroma shift). It covers the HUD and the UI too. With render.lowRes on, a scanline is one row of the low picture.",
           "sharpness": "render.upscaler.sharpness, 0 to 1. The contrast-adaptive sharpen of the spatial and temporal modes; the plain stretch has none.",

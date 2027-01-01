@@ -17,8 +17,13 @@ Json ray_tracing_to_json(const RayTracingSettings& s) {
     j["reflections"] = s.reflections;
     j["translucency"] = s.translucency;
     j["gi"] = std::string(rt_gi_name(s.gi));
+    j["localShadows"] = std::string(rt_local_shadows_name(s.localShadows));
+    j["surfaces"] = std::string(rt_surfaces_name(s.surfaces));
     j["raysPerPixel"] = s.raysPerPixel;
     j["maxInstances"] = s.maxInstances;
+    j["lightRays"] = s.lightRays;
+    j["maxCustomMaterials"] = s.maxCustomMaterials;
+    j["glassLayers"] = s.glassLayers;
     return j;
 }
 
@@ -66,9 +71,12 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
             std::string(where) + ": expected an object like {\"enabled\": true, \"shadows\": \"soft\"}, got " +
                 describe_json_value(j),
             "Every key is optional: enabled, shadows (off, hard, soft), ao, reflections, translucency, gi (off, "
-            "probes, perPixel), raysPerPixel (1 to 16), maxInstances (1 to 1048576).");
-    static const std::vector<std::string> keys = {"enabled",      "shadows", "ao",           "reflections",
-                                                  "translucency", "gi",      "raysPerPixel", "maxInstances"};
+            "probes, perPixel), localShadows (traced, many), surfaces (flat, full), raysPerPixel (1 to 16), "
+            "maxInstances "
+            "(1 to 1048576), lightRays (1 to 4), maxCustomMaterials (0 to 32), glassLayers (1 to 16).");
+    static const std::vector<std::string> keys = {
+        "enabled",  "shadows",      "ao",           "reflections", "translucency",       "gi",         "localShadows",
+        "surfaces", "raysPerPixel", "maxInstances", "lightRays",   "maxCustomMaterials", "glassLayers"};
     for (auto e = j.begin(); e != j.end(); ++e)
         if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
             return make_error(std::string(where) + "/" + e.key() + ": '" + e.key() + "' is not a ray tracing setting",
@@ -107,6 +115,16 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
         if (!v) return v.error();
         s.gi = RtGi(v.value());
     }
+    if (auto it = j.find("localShadows"); it != j.end()) {
+        auto v = parse_name(*it, w + "/localShadows", kRtLocalShadowsNames, "local shadows mode");
+        if (!v) return v.error();
+        s.localShadows = RtLocalShadows(v.value());
+    }
+    if (auto it = j.find("surfaces"); it != j.end()) {
+        auto v = parse_name(*it, w + "/surfaces", kRtSurfaceDetailNames, "surface detail");
+        if (!v) return v.error();
+        s.surfaces = RtSurfaceDetail(v.value());
+    }
     if (auto it = j.find("raysPerPixel"); it != j.end()) {
         auto v = parse_clamped_int(*it, w + "/raysPerPixel", kRtMinRaysPerPixel, kRtMaxRaysPerPixel,
                                    "raysPerPixel is the number of rays each effect casts per pixel and frame.");
@@ -118,6 +136,24 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
                                    "maxInstances is the most instances the top-level structure holds.");
         if (!v) return v.error();
         s.maxInstances = v.value();
+    }
+    if (auto it = j.find("lightRays"); it != j.end()) {
+        auto v = parse_clamped_int(*it, w + "/lightRays", kRtMinLightRays, kRtMaxLightRays,
+                                   "lightRays is the number of shadow rays a hit casts towards the lights.");
+        if (!v) return v.error();
+        s.lightRays = v.value();
+    }
+    if (auto it = j.find("maxCustomMaterials"); it != j.end()) {
+        auto v = parse_clamped_int(*it, w + "/maxCustomMaterials", 0, kRtMaxCustomMaterials,
+                                   "maxCustomMaterials is the most custom materials whose surface() runs at ray hits.");
+        if (!v) return v.error();
+        s.maxCustomMaterials = v.value();
+    }
+    if (auto it = j.find("glassLayers"); it != j.end()) {
+        auto v = parse_clamped_int(*it, w + "/glassLayers", 1, kRtMaxGlassLayers,
+                                   "glassLayers is the number of panes and glass volumes a ray goes into.");
+        if (!v) return v.error();
+        s.glassLayers = v.value();
     }
     return s;
 }

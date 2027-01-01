@@ -1034,6 +1034,27 @@ void D3d12CommandList::draw_ex(int base, int count, int instances, int baseVerte
     record_draw("draw_ex", base, count, instances, baseVertex, baseInstance);
 }
 
+void D3d12CommandList::use_texture_table(std::span<const View> views) {
+    FA_D3D12_REQUIRE_OPEN("use_texture_table");
+    // The table's descriptors transition nothing by themselves: every texture a kernel may pick has to be readable.
+    const auto read = kind_ == QueueKind::Graphics
+                          ? D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
+                                                  D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+                          : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    {
+        std::lock_guard<std::mutex> lock(device_.resMutex_);
+        for (const View view : views) {
+            const D3d12Device::ViewRecord* r = device_.views_.get(view.id);
+            if (!r || !r->tracked || r->type != ViewType::Texture) continue;
+            const bool flat = r->tracked->layers == 1;
+            if (!require_range(r->tracked, std::uint32_t(r->mip), std::uint32_t(r->mipCount),
+                               flat ? 0u : std::uint32_t(r->slice), flat ? 1u : std::uint32_t(r->sliceCount), read))
+                drawsFailed_ = true;  // require() reported it: the dispatch must not sample that texture
+        }
+    }
+    flush_barriers();
+}
+
 void D3d12CommandList::dispatch(int x, int y, int z) {
     FA_D3D12_REQUIRE_OPEN("dispatch");
     const int most = D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
@@ -1048,6 +1069,13 @@ void D3d12CommandList::dispatch(int x, int y, int z) {
     list_->Dispatch(UINT(x), UINT(y), UINT(z));
     uavsWritten_ = !boundUavs_.empty();
     empty_ = false;
+}
+
+void D3d12CommandList::dispatch_indirect(Buffer, std::size_t) {
+    FA_D3D12_REQUIRE_OPEN("dispatch_indirect");
+    // Features::dispatchIndirect is false here: no kernel of this backend asks for it.
+    fail("dispatch_indirect",
+         "Direct3D 12 has no indirect dispatch in the engine (hint: ask Features::dispatchIndirect)");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

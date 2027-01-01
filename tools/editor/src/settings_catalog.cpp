@@ -102,6 +102,7 @@ namespace {
     X("graphics.rtReflections", "render.rayTracing.reflections")                                                       \
     X("graphics.rtTranslucency", "render.rayTracing.translucency")                                                     \
     X("graphics.rtGi", "render.rayTracing.gi")                                                                         \
+    X("graphics.rtSurfaces", "render.rayTracing.surfaces")                                                             \
     X("graphics.rtRays", "render.rayTracing.raysPerPixel")                                                             \
     X("graphics.ptEnabled", "render.pathTracer.enabled")                                                               \
     X("graphics.ptSamples", "render.pathTracer.samplesPerFrame")                                                       \

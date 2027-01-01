@@ -306,6 +306,10 @@ struct ProjectExportSettings {
     // unclear text and the share-alike and no-derivatives notes are warnings in every mode but "off". The valid values are
     // license_check_modes().
     std::string licenseCheck = "error";
+    // export.rayTracingShaders: whether an export ships each custom material's surface() as the compute shader of a ray
+    // hit. "auto" (the default): when render.rayTracing.enabled is on, or something that ships can turn it on (a file that
+    // names ray_tracing, a native plugin); "on": always; "off": never, and those materials show their constants at hits.
+    std::string rayTracingShaders = "auto";
     std::vector<std::string> exclude;  // export.exclude: project-relative globs ('*', '**', '?') no export ships
     std::vector<SecretScanAllow>
         secretScanAllow;            // export.secretScan.allow: findings of the secret scan accepted as not secret

@@ -4640,6 +4640,7 @@ editor.settings.doc.graphics.rtGi
 editor.settings.doc.graphics.rtRays
 editor.settings.doc.graphics.rtReflections
 editor.settings.doc.graphics.rtShadows
+editor.settings.doc.graphics.rtSurfaces
 editor.settings.doc.graphics.rtTranslucency
 editor.settings.doc.graphics.scMode
 editor.settings.doc.graphics.sharpness
@@ -5178,6 +5179,7 @@ editor.settings.row.graphics.rtGi
 editor.settings.row.graphics.rtRays
 editor.settings.row.graphics.rtReflections
 editor.settings.row.graphics.rtShadows
+editor.settings.row.graphics.rtSurfaces
 editor.settings.row.graphics.rtTranslucency
 editor.settings.row.graphics.scMode
 editor.settings.row.graphics.sharpness

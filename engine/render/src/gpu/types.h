@@ -372,6 +372,7 @@ struct PixelFormatCaps {
 // Optional features of the device (sg_features).
 struct Features {
     bool originTopLeft = false;             // framebuffer y goes down (D3D, Metal, Vulkan)
+    bool dispatchIndirect = false;          // CommandList::dispatch_indirect (Metal, Vulkan)
     bool clipDistance = false;              // the vertex stage's gl_ClipDistance clips (two eyes in one pass, M124)
     bool shadingRateImage = false;          // PassDesc::shadingRate coarsens the fragment rate by tile (foveation)
     bool imageClampToBorder = false;        // Wrap::ClampToBorder works
@@ -506,6 +507,7 @@ struct BufferUsage {
     bool vertexBuffer = false;
     bool indexBuffer = false;
     bool storageBuffer = false;       // a compute or vertex shader reads (or writes) it through a storage view
+    bool indirect = false;            // CommandList::dispatch_indirect reads group counts from it (with storageBuffer)
     bool stagingBuffer = false;       // only a copy source (written with write_buffer)
     bool stagingIndexBuffer = false;  // a staging buffer for index data (backends with separate buffer types)
     bool writeUnsealed = false;       // written after creation while unsealed (sokol; unused by the engine today)
@@ -768,6 +770,13 @@ struct ShaderTextureSamplerPair {
     const char* glslName = nullptr;
 };
 
+// The global texture table of a compute shader (M125; Device::texture_table_supported): the kernel samples any 2D texture
+// of it by an index it reads from a buffer. D3D12 and Vulkan declare it as an unsized array (register(t0, space1) /
+// set 2 binding 0: the bindless table, in every pipeline layout of a device that has one); Metal as an argument buffer,
+// `constant`/`device` array of one texture2d<float> per slot, at buffer(kMslTextureTableIndex).
+inline constexpr int kMslTextureTableIndex = 24;  // past sokol's buffer slots: 8 uniform blocks and 16 storage buffers
+inline constexpr std::uint32_t kMaxTextureTableSlots = 32768;
+
 // A shader program and its reflection (sg_shader_desc). A render program sets vertexFunc and fragmentFunc, a compute
 // program computeFunc. The reflection is what the backends bind by and what RecordingDevice checks Bindings against.
 // A desc is per backend (a GLSL program is not an MSL one): the generated shader headers give one per backend.
@@ -786,6 +795,9 @@ struct ShaderDesc {
     // OpRayQuery*, DXIL with RayQuery<>, MSL with intersector<>): computeFunc carries it, and these say what it adds.
     bool usesRayQuery = false;  // the kernel traces rays: make_shader needs Features::rayQuery
     ShaderAccelStructure accelStructures[kMaxAccelStructureBindings]{};
+    // M125: the compute kernel indexes the texture table; make_shader needs Device::texture_table_supported, and every
+    // dispatch of its pipelines needs CommandList::use_texture_table after set_pipeline.
+    bool usesTextureTable = false;
 
     bool compute() const { return computeFunc.source != nullptr || computeFunc.bytecode.ptr != nullptr; }
 };

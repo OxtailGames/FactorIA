@@ -1310,6 +1310,7 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
     known.push_back("meshes");
     known.push_back("keepAssetSource");
     known.push_back("licenseCheck");
+    known.push_back("rayTracingShaders");
     known.push_back("visionos");
     r.unknown_keys(exp, "/export", known);
     if (auto b = exp.find("scriptBytecode"); b != exp.end() && !b->is_null()) {
@@ -1342,6 +1343,18 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
                         " Write \"error\" (the default: stop), \"warn\" (report and go on) or \"off\".");
         else
             s.licenseCheck = v;
+    }
+    if (auto m = exp.find("rayTracingShaders"); m != exp.end() && !m->is_null()) {
+        const std::vector<std::string> modes{"auto", "on", "off"};
+        const std::string hint =
+            "Write \"auto\" (the default: when the game can turn ray tracing on), \"on\" or \"off\".";
+        if (!m->is_string())
+            r.error("/export/rayTracingShaders", "expected \"auto\", \"on\" or \"off\", got " + describe_json_value(*m),
+                    hint);
+        else if (const std::string v = m->get<std::string>(); std::find(modes.begin(), modes.end(), v) == modes.end())
+            r.error("/export/rayTracingShaders", "unknown value '" + v + "'", did_you_mean(v, modes) + " " + hint);
+        else
+            s.rayTracingShaders = v;
     }
     if (auto b = exp.find("scriptDebugInfo"); b != exp.end() && !b->is_null()) {
         if (!b->is_boolean())

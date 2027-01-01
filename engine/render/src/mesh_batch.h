@@ -166,6 +166,9 @@ struct MeshItem {
     // M76: where the previous model matrix of this item is, in the rows fill_prev_models made (DrawContext::prevRows), for a camera that
     // asks for the velocity image; build_batches copies that row next to the item's instance.
     std::uint32_t prevIdx = 0;
+    // M125: the mesh's parts (bit p: part p) whose shadow the rays make this frame with the colour of what they let through
+    // (RtScene::mark_glass): the shadow pass leaves them out of the maps of the lights whose colour is traced.
+    std::uint64_t rtGlass = 0;
 };
 
 // Whether the triangles of `item` wind the other way round on a camera with this view: one of the two mirrors, not both. The card of
@@ -361,6 +364,9 @@ constexpr int kMaxShadowViews = 64;
 // shadowData[extra ..) (a material with "instanced" params).
 struct ShadowRun {
     std::uint32_t view = 0, first = 0, count = 0, extra = 0;
+    // The last `glass` casters of the run are items with MeshItem::rtGlass; `glassParts` is what all of them have set.
+    std::uint32_t glass = 0;
+    std::uint64_t glassParts = 0;
 };
 
 struct MeshBatch {

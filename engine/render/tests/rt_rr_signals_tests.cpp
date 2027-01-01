@@ -698,3 +698,33 @@ TEST_CASE("rt rr signals: a frame the provider itself fails sets rrSignalsLost b
     CHECK(later.find("the fake provider failed a frame") != std::string::npos);
     CHECK(later.find("not the one DLSS resolves") == std::string::npos);
 }
+
+TEST_CASE("rt rr signals: the light of \"many\" goes to Ray Reconstruction raw, without the engine's denoiser") {
+    for (const bool rr : {true, false}) {
+        CAPTURE(rr);
+        Rig r;
+        r.upscaler(rr);
+        render::RayTracingSettings s;
+        s.enabled = true;
+        s.shadows = render::RtShadows::Hard;
+        s.ao = false;
+        s.localShadows = render::RtLocalShadows::Many;
+        r.renderer.set_ray_tracing(s);
+        Entity light = make(r.w, "light", {2, 3, 2});
+        auto& l = r.w.add<Light>(light);
+        l.type = LightType::Point;
+        l.range = 12.0f;
+        r.settle();
+        INFO(r.errors());
+        CHECK(r.errors().empty());
+        const render::RtManyStatus st = r.renderer.ray_tracing_many_status();
+        CHECK(st.active);
+        CHECK(st.denoiser == (rr ? "rayReconstruction" : "engine"));
+        CHECK(r.count("rt-many-pack") >= 1);
+        CHECK(r.temporal_passes() == (rr ? 0 : 2));  // diffuse and specular
+        CHECK((r.denoiser().history_image_count() == 0) == rr);
+        if (rr) {
+            CHECK(r.fake.asked);
+        }
+    }
+}

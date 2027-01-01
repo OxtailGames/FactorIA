@@ -31,13 +31,34 @@ enum class RtGi : std::int32_t { Off, Probes, PerPixel };
 inline constexpr int kRtGiCount = 3;
 inline constexpr std::array<std::string_view, kRtGiCount> kRtGiNames = {"off", "probes", "perPixel"};
 
+// Who draws the shadows of point, spot and area lights while shadows are "hard" or "soft" (M125, docs/RAY_TRACING_MANY_LIGHTS.md):
+// traced = a ray per pixel for the most important ones (kRtLocalShadowMaxLights) and shadow maps for the rest, many = one or two
+// shadow rays per pixel shared by every light, chosen with reservoirs, and no shadow maps for the lights the rays serve.
+enum class RtLocalShadows : std::int32_t { Traced, Many };
+inline constexpr int kRtLocalShadowsCount = 2;
+inline constexpr std::array<std::string_view, kRtLocalShadowsCount> kRtLocalShadowsNames = {"traced", "many"};
+
+// What a ray sees where it hits (M125): full = the surface's own smooth and mapped normals, textures, factors and the
+// holes of its alpha test; flat = one colour and the face's normal per part, cheaper for a slow GPU. A GPU whose ray
+// tracing kernels cannot read a texture table draws flat (render.supports raytracingTextures).
+enum class RtSurfaceDetail : std::int32_t { Flat, Full };
+inline constexpr int kRtSurfaceDetailCount = 2;
+inline constexpr std::array<std::string_view, kRtSurfaceDetailCount> kRtSurfaceDetailNames = {"flat", "full"};
+
 // The default and the limits of the numbers (a value outside is clamped, never an error).
 inline constexpr int kRtDefaultRaysPerPixel = 1;
+inline constexpr int kRtDefaultGlassLayers = 4;
+inline constexpr int kRtMaxGlassLayers = 16;
 inline constexpr int kRtMinRaysPerPixel = 1;
 inline constexpr int kRtMaxRaysPerPixel = 16;
 inline constexpr int kRtDefaultMaxInstances = 65536;
+inline constexpr int kRtDefaultLightRays = 1;
+inline constexpr int kRtMinLightRays = 1;
+inline constexpr int kRtMaxLightRays = 4;
 inline constexpr int kRtMinMaxInstances = 1;
 inline constexpr int kRtMaxMaxInstances = 1 << 20;
+inline constexpr int kRtDefaultMaxCustomMaterials = 8;
+inline constexpr int kRtMaxCustomMaterials = 32;
 
 struct RayTracingSettings {
     // The master switch. false (the default): nothing below is read, nothing is built, nothing is paid.
@@ -50,16 +71,36 @@ struct RayTracingSettings {
     bool translucency =
         false;  // refraction through glass and liquids traced with rays, instead of the screen-space refraction
     RtGi gi = RtGi::Off;
+    RtLocalShadows localShadows = RtLocalShadows::Traced;  // read only while shadows are not "off"
+    RtSurfaceDetail surfaces = RtSurfaceDetail::Full;      // every effect and the path tracer
     int raysPerPixel =
         kRtDefaultRaysPerPixel;  // rays of each effect per pixel and frame (1 to 16); the denoiser makes up the rest
     int maxInstances =
         kRtDefaultMaxInstances;  // the most instances the TLAS holds (1 to 1048576); the nearest to the camera first
+    int lightRays =
+        kRtDefaultLightRays;  // shadow rays a hit casts towards the lights of the light grid (1 to 4), surfaces full
+    // Custom materials whose surface() runs where reflection and per-pixel GI rays hit, a compute pass each per frame
+    // (0 to 32, 0 = none); the rest show their constants. Surfaces full only.
+    int maxCustomMaterials = kRtDefaultMaxCustomMaterials;
+    // Panes and closed glass volumes a ray traced translucency ray goes into, one behind another (1 to 16); the glass
+    // past them is passed straight and untinted. The path tracer does not read it.
+    int glassLayers = kRtDefaultGlassLayers;
     bool operator==(const RayTracingSettings&) const = default;
 };
 
 constexpr std::string_view rt_shadows_name(RtShadows m) {
     const int i = int(m);
     return (i >= 0 && i < kRtShadowsCount) ? kRtShadowsNames[std::size_t(i)] : std::string_view("off");
+}
+constexpr std::string_view rt_local_shadows_name(RtLocalShadows m) {
+    return m == RtLocalShadows::Many ? std::string_view("many") : std::string_view("traced");
+}
+// Whether the settings ask for the many-lights pass: ray tracing on, shadows traced and localShadows "many".
+constexpr bool rt_many_lights_wanted(const RayTracingSettings& s) {
+    return s.enabled && s.shadows != RtShadows::Off && s.localShadows == RtLocalShadows::Many;
+}
+constexpr std::string_view rt_surfaces_name(RtSurfaceDetail m) {
+    return m == RtSurfaceDetail::Flat ? std::string_view("flat") : std::string_view("full");
 }
 constexpr std::string_view rt_gi_name(RtGi m) {
     const int i = int(m);
@@ -85,6 +126,17 @@ struct RtGiPixelStatus {
     std::string reason;  // why not, when wanted and not active (empty when active or not wanted)
 };
 
+// M125: the shadows of many lights (rayTracing.localShadows "many") as of the last whole frame (Renderer::ray_tracing_many_status).
+struct RtManyStatus {
+    bool wanted = false;   // localShadows is "many" (under the preset's caps) with shadows on
+    bool active = false;   // the last whole frame lit the main camera's opaque surfaces from the reservoirs
+    std::string reason;    // why not, when wanted and not active (empty when active or not wanted)
+    int lights = 0;        // point, spot and area lights the reservoirs choose among
+    int emitters = 0;      // emissive meshes they choose among too (with gi "off")
+    int raysPerPixel = 0;  // shadow rays a lit pixel casts (1 or 2)
+    std::string denoiser;  // "engine", "rayReconstruction" or "off" (empty: not drawn)
+};
+
 // M79-P4b-2: who denoises the ray traced reflections and the per-pixel GI in the last whole frame (Renderer::ray_tracing_denoiser_status;
 // docs/UPSCALING_VENDORS.md, "DLSS Ray Reconstruction"). The ambient occlusion and the shadows always keep the engine's denoiser.
 struct RtDenoiserStatus {
@@ -104,11 +156,13 @@ constexpr bool rt_any_effect(const RayTracingSettings& s) {
     return s.enabled && (s.shadows != RtShadows::Off || s.ao || s.reflections || s.translucency || s.gi != RtGi::Off);
 }
 
-// {"enabled", "shadows", "ao", "reflections", "translucency", "gi", "raysPerPixel", "maxInstances"} (every key always present).
+// {"enabled", "shadows", "ao", "reflections", "translucency", "gi", "localShadows", "surfaces", "raysPerPixel", "maxInstances",
+// "lightRays", "maxCustomMaterials", "glassLayers"} (every key always present).
 Json ray_tracing_to_json(const RayTracingSettings& s);
 // Reads the keys of `j` that are present over `base`. An error names the place (`where` + "/key", e.g.
 // "factoria.json#/render/rayTracing/shadows"), what is wrong, the valid values and a "did you mean" for a misspelt name or key. A whole
-// number outside its range is clamped (raysPerPixel 1 to 16, maxInstances 1 to 1048576), never wrapped. Nothing is stored.
+// number outside its range is clamped (raysPerPixel 1 to 16, maxInstances 1 to 1048576, maxCustomMaterials 0 to 32,
+// glassLayers 1 to 16), never wrapped. Nothing is stored.
 Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string_view where,
                                                       const RayTracingSettings& base);
 

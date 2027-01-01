@@ -444,7 +444,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 170  # a cold-ccache build took 84 min in 0.85.0 (cancelled at 90 with 4 of 5 tests passed)
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
@@ -2470,7 +2470,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 240  # a cold-ccache instrumented build took 74 min in M106.5 and the instrumented suite 67 in M113: cancelled at 180
+    timeout-minutes: 340  # a cold-ccache instrumented build took 128 min in 0.85.0 and half the suite 112: cancelled at 240 (GitHub's own limit is 6 hours)
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches"

@@ -710,6 +710,23 @@ TEST_CASE("renderer.supports: D3D12, Vulkan and Metal say which package brings r
     }
 }
 
+TEST_CASE("renderer.supports: raytracingTextures needs ray tracing and a texture table, and says which is missing") {
+    std::string why;
+    FeatureEnv no = env_of(FeatureBackend::Headless, Backend::Vulkan, false, false, "no ray queries here");
+    no.textureTable = true;
+    CHECK_FALSE(supported(no, "raytracingTextures", &why));
+    CHECK(why == "no ray queries here");
+    FeatureEnv flat = env_of(FeatureBackend::Headless, Backend::Vulkan, true);
+    flat.textureTableWhy = "no descriptor indexing";
+    why.clear();
+    CHECK_FALSE(supported(flat, "raytracingTextures", &why));
+    CHECK(why == "no descriptor indexing");
+    flat.textureTable = true;
+    why.clear();
+    CHECK(supported(flat, "raytracingTextures", &why));
+    CHECK(why.empty());
+}
+
 TEST_CASE("renderer.supports: a RecordingDevice answers by what it was made with, and the report lists D3D12 and "
           "Vulkan for both rows") {
     {
@@ -763,12 +780,17 @@ TEST_CASE("render.rayTracing: the defaults are off and free, and nothing asks fo
     on.gi = render::RtGi::Probes;
     CHECK(render::rt_any_effect(on));
     const Json j = render::ray_tracing_to_json(s);
-    CHECK(j.size() == 8);
+    CHECK(j.size() == 13);  // M125.3b added localShadows
+    CHECK(j["localShadows"] == "traced");
+    CHECK(j["glassLayers"] == 4);
+    CHECK(j["surfaces"] == "full");
     CHECK(j["enabled"] == false);
     CHECK(j["shadows"] == "off");
     CHECK(j["gi"] == "off");
     CHECK(j["raysPerPixel"] == 1);
     CHECK(j["maxInstances"] == 65536);
+    CHECK(j["lightRays"] == 1);
+    CHECK(j["maxCustomMaterials"] == 8);
 }
 
 TEST_CASE("render.rayTracing: a settings object parses over the base, keeps keys it does not name and round-trips") {
@@ -787,6 +809,15 @@ TEST_CASE("render.rayTracing: a settings object parses over the base, keeps keys
     CHECK(r->gi == render::RtGi::PerPixel);
     CHECK(r->raysPerPixel == 4);
     CHECK(r->maxInstances == 1000);  // not named: the base's
+    CHECK(r->surfaces == render::RtSurfaceDetail::Full);
+    auto flat = render::parse_ray_tracing_settings(Json::parse(R"({"surfaces":"flat"})"), "x", r.value());
+    REQUIRE(flat.ok());
+    CHECK(flat->surfaces == render::RtSurfaceDetail::Flat);
+    CHECK(render::ray_tracing_to_json(flat.value())["surfaces"] == "flat");
+    auto many = render::parse_ray_tracing_settings(Json::parse(R"({"localShadows":"many"})"), "x", r.value());
+    REQUIRE(many.ok());
+    CHECK(many->localShadows == render::RtLocalShadows::Many);
+    CHECK(render::ray_tracing_to_json(many.value())["localShadows"] == "many");
     auto back = render::parse_ray_tracing_settings(render::ray_tracing_to_json(r.value()), "x", RayTracingSettings{});
     REQUIRE(back.ok());
     CHECK(back.value() == r.value());
@@ -811,6 +842,12 @@ TEST_CASE("render.rayTracing: whole numbers are clamped before they are narrowed
     CHECK(parse(R"({"maxInstances":5000000})").maxInstances == 1048576);
     CHECK(parse(R"({"maxInstances":9223372036854775807})").maxInstances == 1048576);
     CHECK(parse(R"({"maxInstances":1048576})").maxInstances == 1048576);
+    CHECK(parse(R"({"lightRays":0})").lightRays == 1);
+    CHECK(parse(R"({"lightRays":3})").lightRays == 3);
+    CHECK(parse(R"({"lightRays":99})").lightRays == 4);
+    CHECK(parse(R"({"maxCustomMaterials":0})").maxCustomMaterials == 0);
+    CHECK(parse(R"({"maxCustomMaterials":-3})").maxCustomMaterials == 0);
+    CHECK(parse(R"({"maxCustomMaterials":500})").maxCustomMaterials == 32);
 }
 
 TEST_CASE("render.rayTracing: every mistake names the JSON pointer, what is wrong and the fix") {
@@ -826,6 +863,12 @@ TEST_CASE("render.rayTracing: every mistake names the JSON pointer, what is wron
     e = fail(R"({"shadows":"sofft"})");
     CHECK(contains(e.message, "factoria.json#/render/rayTracing/shadows"));
     CHECK(contains(e.hint, "soft"));
+    e = fail(R"({"localShadows":"mny"})");
+    CHECK(contains(e.message, "/render/rayTracing/localShadows"));
+    CHECK(contains(e.hint, "many"));
+    e = fail(R"({"surfaces":"ful"})");
+    CHECK(contains(e.message, "/render/rayTracing/surfaces"));
+    CHECK(contains(e.hint, "full"));
     e = fail(R"({"gi":"perpixel"})");
     CHECK(contains(e.message, "/render/rayTracing/gi"));
     CHECK(contains(e.hint, "perPixel"));

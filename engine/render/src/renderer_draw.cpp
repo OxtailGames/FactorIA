@@ -270,7 +270,21 @@ struct Renderer::Impl::DrawContext {
     // packed in b when rtLocal.traced; `sunTraced`: the sun's visibility in its g is the kernel's.
     struct {
         bool want = false, sunTraced = false;
+        bool tinted = false;  // M125: img is twice as wide, with what the glass lets through in its right half
         const RtEffectImage* img = nullptr;
+        std::vector<char> glassOut;  // per shadow view, set by shadow_pass: drawn without the glass the rays colour
+        const RtEffectImage* plain = nullptr;  // while tinted: the image the tint pass reads, without the colour
+        // M125.3b: the image of the many-lights pack pass while it is `img`, and what was `img` before it.
+        const RtEffectImage *many = nullptr, *unpacked = nullptr;
+        // A driver may refuse a kernel only when its pass runs: the frame then keeps what it had (the lights' raster loop,
+        // the traced shadows with solid glass).
+        void settle() {
+            if (many && img == many && !many->ran) img = unpacked;
+            if (tinted && img && !img->ran && plain && plain->ran) {
+                img = plain;
+                tinted = false;
+            }
+        }
     } rtShadow;
     // M79-P2a-3: ray traced shadows of point, spot and area lights (rt_local_shadows.h, ARCHITECTURE_RT_SHADOWS.md). plan_job sets `want` and picks the lights
     // (`pick`, their LightData::rtSlot, `params` for the kernel); build_graph declares the passes and sets `traced`; shadow_pass leaves the maps of
@@ -281,6 +295,13 @@ struct Renderer::Impl::DrawContext {
         RtLocalParams params{};
         std::vector<char> skipView;
     } rtLocal;
+    // M125.3b: shadows from every light (rayTracing.localShadows "many", ARCHITECTURE_RT_MANY_LIGHTS.md). plan_job sets `want`; build_graph
+    // declares the passes (rt_many_passes), whose image then stands in rtShadow.img.
+    struct {
+        bool want = false;
+        bool noBakedLocal =
+            false;  // no point, spot or area light is baked: the lit pass's loop ends at the directional ones
+    } rtMany;
     // M79-P3a: ray traced reflections (sharp and glossy). plan_job sets `want` (the setting is on, the scene is this job's, the prepass and the G-buffer are
     // made); build_graph declares the pass, sets `img` and the PostPlan's rtReflectImg for the screen-space reflections' composite.
     struct {
@@ -993,7 +1014,93 @@ static void note_custom_post_cut(Assets& assets, const PostStack& stack) {
 
 // The constants of the kernels that shade what a ray hits (rt_hit.hlsli): the sun the lit pass shadows, else the brightest directional light (rank 0
 // or 1; pick_rt_sun), the scene's ambient and sky colours and the shadow rays' limits. Fills req.hit and, with a sun, req.lightDir.
-static void fill_rt_hit_request(const Renderer::Impl::DrawContext& ctx, RtEffectRequest& req) {
+// What the `_full` kernels read at a hit besides (rt_scene_light.h): the grid of lights, the light atlas, the sky's entry of the probe
+// atlas, the camera's fog and, with `probeTail`, the realtime GI grids. The grid's buffers are asked for when the pass runs.
+static std::function<void(RtSceneLightFrame&)>
+rt_scene_light_of(Renderer::Impl& r, const Renderer::Impl::DrawContext& ctx, bool probeTail) {
+    RtSceneLightParams p{};
+    p.cfg[0] = std::uint32_t(std::clamp(r.rtSettings.lightRays, render::kRtMinLightRays, render::kRtMaxLightRays));
+    p.cfg[2] = rt_effect_seed(r.frameSerial);
+    if (r.ptSettings.lights) p.cfg[1] |= kRtSceneLights;
+    const Vec3 camera = ctx.fr.cam.position;
+    p.camera[0] = camera.x;
+    p.camera[1] = camera.y;
+    p.camera[2] = camera.z;
+    // The fog the camera's picture has (DrawContext::fuBlend: the stack's, else the scene's).
+    const mesh_fa_mesh_fs_params_t& fog = ctx.fuBlend;
+    for (int i = 0; i < 4; ++i) {
+        p.fog[i] = fog.fa_fog[i];
+        p.fogHeight[i] = fog.fa_fog_b[i];
+        p.forward[i] = fog.fa_fog_c[i];
+    }
+    p.fogLinear[0] = fog.fa_retro_b[0];
+    p.fogLinear[1] = fog.fa_retro_b[1];
+    if (fog.fa_retro[3] > 0.5f)
+        p.cfg[1] |= kRtSceneFog | kRtSceneFogLinear;
+    else if (fog.fa_fog[3] > 0.0f || fog.fa_fog_b[1] > 0.0f)
+        p.cfg[1] |= kRtSceneFog;
+    if (fog.fa_fog_c[3] > 0.5f) p.cfg[1] |= kRtSceneFogOrtho;
+    const ProbeSystem& ps = r.probes;
+    const bool envActive = ctx.envActive;
+    const float skyGain = 1.0f + kWeatherFlashGain * std::clamp(ctx.fr.weather[2], 0.0f, 1.0f);
+    if (probeTail) {
+        const GiSystem& gis = ps.gi;
+        const int giCount = std::min(int(gis.records.size() / std::size_t(kGiRecordFloats)), kRtGiPixelMaxGrids);
+        p.gi[0] = std::uint32_t(giCount);
+        for (int k = 0; k < giCount; ++k) {
+            const float* row = gis.records.data() + std::size_t(k) * std::size_t(kGiRecordFloats);
+            std::memcpy(p.grid0[k], row, 4 * sizeof(float));
+            std::memcpy(p.grid1[k], row + 4, 4 * sizeof(float));
+            std::memcpy(p.grid2[k], row + 8, 4 * sizeof(float));
+            std::memcpy(p.grid3[k], row + 12, 4 * sizeof(float));
+        }
+        if (giCount > 0 && ps.gpu.rgba8()) p.cfg[1] |= kRtSceneAtlasRgba8;
+    }
+    const LightData* sun = pick_rt_sun(ctx.lights);
+    const bool haveSun = sun != nullptr;
+    const std::uint32_t sunId = haveSun ? std::uint32_t(sun->id) : 0;
+    const gpu::View lightAtlas = ctx.lightAtlasView;
+    Renderer::Impl* impl = &r;
+    return [impl, p, lightAtlas, haveSun, sunId, envActive, skyGain](RtSceneLightFrame& frame) {
+        frame.params = p;
+        const render::LightGridScene& grid = impl->lightGrid;
+        frame.params.grid = grid.params();
+        frame.lights = grid.lights_buffer();
+        frame.triangles = grid.triangles_buffer();
+        frame.cells = grid.cells_buffer();
+        frame.entries = grid.entries_buffer();
+        // The sun's place among the grid's directional lights, so it takes its cookie and is not counted twice.
+        const std::span<const render::RtGridLight> lights = grid.grid.lights();
+        const std::size_t directional = std::min(std::size_t(grid.params().directionalCount), lights.size());
+        for (std::size_t i = 0; haveSun && i < directional; ++i)
+            if (lights[i].id == sunId) {
+                frame.params.cfg[3] = std::uint32_t(i + 1);
+                break;
+            }
+        if (lightAtlas.id) {
+            frame.lightAtlas = lightAtlas;
+            frame.params.cfg[1] |= kRtSceneLightAtlas;
+        }
+        const ProbeSystem& probes = impl->probes;
+        if (!probes.atlas.valid()) {
+            frame.params.gi[0] = 0;
+            return;
+        }
+        frame.probes = probes.atlas.tex;
+        // The sky's entry is read now, not when the frame is planned: its first write is an earlier pass of this frame.
+        if (envActive && probes.skyPlaced && probes.skyWrittenFrame != 0) {
+            frame.params.sky[0] = float(probes.skyTile.x);
+            frame.params.sky[1] = float(probes.skyTile.y);
+            frame.params.sky[2] = float(probes.skyTile.resolution);
+            frame.params.sky[3] = skyGain;
+            frame.params.cfg[1] |= kRtSceneSkyTile;
+            if (probes.gpu.rgba8()) frame.params.cfg[1] |= kRtSceneAtlasRgba8;
+        }
+    };
+}
+
+static void fill_rt_hit_request(Renderer::Impl& r, const Renderer::Impl::DrawContext& ctx, RtEffectRequest& req) {
+    req.sceneLight = rt_scene_light_of(r, ctx, req.kernel != "rt_gi_pixel");
     const LightData* sunLight = pick_rt_sun(ctx.lights);
     RtHitParams& hp = req.hit;
     if (sunLight) {
@@ -1008,6 +1115,8 @@ static void fill_rt_hit_request(const Renderer::Impl::DrawContext& ctx, RtEffect
     } else {
         hp.sunDir[1] = 1.0f;
     }
+    // The kernels with FA_RT_TINT walk the glass (1), from the volumes that hold the ray's origin where there are any (2).
+    hp.sunDir[3] = r.rtScene.stats().tintVolumes > 0 ? 2.0f : (r.rtScene.stats().tintCasters > 0 ? 1.0f : 0.0f);
     hp.ambient[0] = ctx.ss.ambientLight.r;
     hp.ambient[1] = ctx.ss.ambientLight.g;
     hp.ambient[2] = ctx.ss.ambientLight.b;
@@ -1289,6 +1398,10 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // The temporal upscalers also reproject with the motion of the objects (M76-P1a), where the GPU can make the image: asked before
     // cull_and_batch, which decides whether the draws collect their previous models.
     if (draws && upscaleTaa.on && !plan.view) ctx.postPlan.request_velocity();
+    // Shadows from every light (M125.3b) find a moved surface's reservoir with the motion vectors.
+    const bool manyLights = draws && raytracing_on() && plan.eye < 0 && !plan.view && !fr.cam.studio &&
+                            render::rt_many_lights_wanted(rtSettings);
+    if (manyLights) ctx.postPlan.request_velocity();
     // DLSS Ray Reconstruction (M78-P4c) is told the albedo, the roughness and the normal of every pixel: this frame has them from the G-buffer when
     // the setting is on and the machine and the frame can run it (run_rr_guides decides again, with the frame's size and format).
     if (upscalers_on() && draws && upscaleTaa.on && !plan.view && upscaler.rayReconstruction && !rrFailed &&
@@ -1308,6 +1421,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         }
         gather_meshes(ctx);
         if (lighting3d_on()) collect_lights(ctx);
+        if (ctx.rtCollected) submit_light_grid();
         collect_decals(ctx);
         shadow_bounds(ctx);
         cull_and_batch(ctx);
@@ -1398,6 +1512,12 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     const bool wantRtLocal = rtView && draws && !fr.cam.studio && ctx.rtCollected && ctx.doShadows &&
                              !ctx.localInputs.empty() && rtSettings.shadows != render::RtShadows::Off;
     if (wantRtLocal) ctx.postPlan.needsDepth = true;
+    // Shadows from every light (M125.3b): the camera that has the scene's meshes, on a backend that has the kernels.
+    const bool wantRtMany = manyLights && ctx.rtCollected && fr.wantWorld && rt_many_ready();
+    if (wantRtMany) {
+        ctx.postPlan.needsDepth = ctx.postPlan.needsNormals = true;
+        ctx.postPlan.request_gbuffer();
+    }
     // Ray traced reflections (M79-P3a-1) read the prepass and the thin G-buffer's roughness, metalness and albedo.
     const bool wantRtReflect = rtView && draws && !fr.cam.studio && ctx.rtCollected && rtSettings.reflections;
     if (wantRtReflect) {
@@ -1447,8 +1567,14 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     if (!ctx.water3d.on) ctx.water3d.copy = false;  // no depth: no effect, so no copy of the picture for it either
     ctx.rtShadow = {};
     ctx.rtShadow.want = wantRtShadow && ctx.doPrepass;
+    ctx.rtMany = {};
+    ctx.rtMany.want = wantRtMany && ctx.doPrepass && ctx.doGbuffer && rtScene.active();
+    if (wantRtMany && !ctx.rtMany.want)
+        rtManyFrame.why = !rtScene.active()
+                              ? "this device cannot trace rays here (render.supports raytracing says why)"
+                              : "this camera has no prepass or G-buffer (the GPU cannot make their images)";
     ctx.rtLocal = {};
-    ctx.rtLocal.want = wantRtLocal && ctx.doPrepass && rtScene.active();
+    ctx.rtLocal.want = wantRtLocal && ctx.doPrepass && rtScene.active() && !ctx.rtMany.want;
     if (ctx.rtLocal.want) {
         // The lights that asked for a map are the candidates; the best of them (by brightness, range and distance, the order the maps' budget uses) up to
         // the cap are traced, and a light keeps its slot from frame to frame (the denoiser's history is the slot's).
@@ -1533,7 +1659,8 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // Without Upscalers there is no Ray Reconstruction (and without RayTracing no signal to take): ctx.rr stays empty.
     if (upscalers_on() && raytracing_on()) {
         const bool upscaleCamera = draws && upscaleTaa.on && !plan.view;
-        RrSignals r = rr_signals(upscaleCamera, ctx.postPlan.final_pass(), ctx.rtReflect.want, ctx.giPixel.want);
+        RrSignals r =
+            rr_signals(upscaleCamera, ctx.postPlan.final_pass(), ctx.rtReflect.want, ctx.giPixel.want, ctx.rtMany.want);
         if (r.asked && (upscaleCamera || !rrSignalsDeclared)) {
             ctx.rr = r;
             rrSignalsFrame = r;
@@ -2211,7 +2338,21 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
     rjobs::stable_sort("render.sort_blended", blended, farther, kParallelMeshes * 4, kMeshGrain * 4);
     // The ray tracing scene (rt_scene.h): the main camera's items, every one of them (the ones outside the view too: a ray may hit them).
     if (raytracing_on() && lodMainJob && rtScene.active() && !rtScene.collected()) {
+        rtScene.set_surface_look(ctx.retroScene);
+        RtCustomFrame frame;
+        frame.time = fr.time;
+        for (int c = 0; c < 4; ++c) {
+            frame.weather[c] = fr.weather[c];
+            frame.weather2[c] = fr.weather2[c];
+        }
+        frame.linear = fr.linear;
+        rtCustom.set_frame(frame);
         rtScene.collect(opaque, blended, fr.cam.position, fr.linear);
+        rtScene.mark_glass(opaque, blended);
+        stats.rtCustomMaterials = rtScene.custom_passes();
+        stats.rtCustomMaterialsDropped = rtScene.planCustom ? rtCustom.dropped() : 0;
+        stats.rtCustomMaterialsFailed = rtScene.planCustom ? rtCustom.failed() : 0;
+        collect_light_grid(world, fr, opaque, blended);
         ctx.rtCollected = true;
     }
 }
@@ -2452,8 +2593,17 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
             lightAtlas.request(pa.cube ? LightAtlasKind::CookieCube : LightAtlasKind::Cookie, pa.cookie);
         if (!pa.ies.empty()) lightAtlas.request(LightAtlasKind::Ies, pa.ies);
     }
+    // The cookies and profiles of the grid's lights, on screen or not: a ray hit is lit by them too. They take what the
+    // lights on screen leave of the atlas.
+    const bool gridTiles = ctx.rtCollected && !gridAtlas.empty();
+    if (gridTiles)
+        for (const GridAtlasUse& u : gridAtlas) {
+            if (!u.cookie.empty())
+                lightAtlas.request(u.cube ? LightAtlasKind::CookieCube : LightAtlasKind::Cookie, u.cookie, false);
+            if (!u.ies.empty()) lightAtlas.request(LightAtlasKind::Ies, u.ies, false);
+        }
     lightAtlas.end_requests();
-    if (!pendingAtlas.empty()) {
+    if (!pendingAtlas.empty() || gridTiles) {
         const bool atlasOk = lightAtlas.sync(
             gpu.device(),
             [limits = assets->import_limits()](const LightAtlasKey& k) { return load_light_atlas_source(k, limits); },
@@ -2480,6 +2630,24 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
             if (cr) ld.ext[2] = Vec4{float(cr->x), float(cr->y), 1.0f, ld.ext[2].w};
             if (ir) ld.ext[3] = Vec4{float(ir->x), float(ir->y), 1.0f, ld.ext[3].w};
         }
+        if (gridTiles && atlasOk)
+            for (const GridAtlasUse& u : gridAtlas) {
+                render::GridLight& g = lightGrid.input.lights[u.light];
+                const auto origin = [](const LightAtlasRect& r) {
+                    return std::uint32_t(r.x) | (std::uint32_t(r.y) << 16);
+                };
+                if (!u.cookie.empty())
+                    if (const LightAtlasRect* cr =
+                            lightAtlas.rect(u.cube ? LightAtlasKind::CookieCube : LightAtlasKind::Cookie, u.cookie)) {
+                        g.cookie = origin(*cr);
+                        g.flags |= render::kGridLightCookie;
+                    }
+                if (!u.ies.empty())
+                    if (const LightAtlasRect* ir = lightAtlas.rect(LightAtlasKind::Ies, u.ies)) {
+                        g.ies = origin(*ir);
+                        g.flags |= render::kGridLightIes;
+                    }
+            }
         if (atlasOk) ctx.lightAtlasView = lightAtlas.view();
     }
     // Camera.lighting = studio: the rig of the camera takes the place of the scene's lights. Directions are relative to the camera
@@ -3925,6 +4093,241 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     }
 }
 
+// ---- shadows from every light (M125.3b, rayTracing.localShadows "many", docs/design/ARCHITECTURE_RT_MANY_LIGHTS.md) ----
+
+bool Renderer::Impl::rt_many_ready() {
+    if (!gpu.has_device()) return false;
+    for (const char* kernel : {"rt_many_gather", "rt_many_shade", "rt_many_pack"}) {
+        if (render::rt_effect_kernel_ready(gpu.device().backend(), kernel)) continue;
+        rtManyFrame.why = std::string("this graphics backend has no code for the kernel ") + kernel;
+        if (!rtWarnedMany) {
+            rtWarnedMany = true;
+            FA_WARN(
+                "render",
+                "rayTracing.localShadows is \"many\" but {}: the lights keep their shadow maps and the other traced "
+                "shadows. Hint: set rayTracing.localShadows to \"traced\" to silence this.",
+                rtManyFrame.why);
+        }
+        return false;
+    }
+    return true;
+}
+
+// The maps of the local lights the reservoirs light are drawn only for a receiver that keeps the raster loop: a blended
+// mesh, the transmissive and subsurface draws, a part rt_many_takes refuses. The volumetric fog's march reads them too.
+// A caster the rays do not see casts no shadow from these lights.
+void Renderer::Impl::rt_many_skip_maps(DrawContext& ctx) {
+    if (!ctx.rtShadow.many->ran || !rtScene.tlas().valid() || !rtEffects.failure().empty() || !ctx.blended.empty() ||
+        ctx.xmit.want || ctx.sssOn)
+        return;
+    for (const MeshItem& it : ctx.opaque) {
+        if (!it.visible || !it.mr->receiveShadows || !it.mesh) continue;
+        for (const SubMesh& part : it.lm.mesh ? it.lm.mesh->parts : it.mesh->parts)
+            if (!rt_many_takes(it, part, false, ctx.fr.linear)) return;
+    }
+    ctx.rtLocal.skipView.assign(ctx.viewProj.size(), 0);
+    for (const render::LocalShadowLight& l : ctx.localPlan.lights) {
+        const LightData& ld = ctx.lights[std::size_t(l.light)];
+        if (!ld.baked && !(ctx.postPlan.vol.on && ld.volumetric > 0.0f))
+            for (int f = 0; f < l.tiles; ++f) ctx.rtLocal.skipView[std::size_t(l.firstTile + f)] = 1;
+    }
+}
+
+// The reservoir passes of the camera that has the scene's meshes: gather (candidates from the world grid and the
+// reservoir of the frame before), shade (neighbours, the shadow rays), the denoiser on the diffuse and the specular
+// light, and the pack pass whose image takes ctx.rtShadow.img's place. A pass the device refuses leaves what was there.
+void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, ResourceId& unpackedRes) {
+    Frame& fr = ctx.fr;
+    const std::string& job = ctx.plan.name;
+    PostPlan& pp = ctx.postPlan;
+    const std::uint64_t camKey = fr.cam.entity.bits();
+    const std::uint64_t sceneKey =
+        std::hash<std::string>{}(ctx.world.scene_path()) * 1099511628211ull + ctx.world.scene_generation();
+    const int width = ctx.camPx.w, height = ctx.camPx.h;
+    // A camera's history is the reservoir image of the frame just before, of the same job, scene and origin. It may be of
+    // another size (a step of dynamic resolution): the gather reprojects into it with its own.
+    RtManyHistory& hist = rtManyHistory[camKey];
+    const RtEffectImage* before = nullptr;
+    if (pp.prevValid && hist.postSerial + 1 == postSerial && hist.job == job && hist.sceneKey == sceneKey &&
+        hist.originShifts == originShifts)
+        before = rtEffects.find_image(job, hist.second ? "many-res-b" : "many-res-a");
+    if (before && !(before->ran && before->width == 2 * hist.width && before->height == hist.height)) before = nullptr;
+    const int beforeWidth = hist.width, beforeHeight = hist.height;
+    rtManyFrame.reused = before != nullptr;
+    ctx.rtMany.noBakedLocal =
+        std::none_of(ctx.lights.begin(), ctx.lights.end(), [](const LightData& l) { return l.rank > 1 && l.baked; });
+    const std::uint64_t madeWith = hist.gridSerial;  // the lights the reservoirs of `before` name by their index
+    const bool second = !hist.second;
+    hist.second = second;
+    hist.postSerial = postSerial;
+    hist.lastUsed = frameSerial;
+    hist.width = width;
+    hist.height = height;
+    hist.job = job;
+    hist.sceneKey = sceneKey;
+    hist.originShifts = originShifts;
+
+    RtEffectRequest req;
+    req.kernel = "rt_many_gather";
+    req.effect = second ? "many-res-b" : "many-res-a";
+    req.job = job;
+    req.after = job + "/rt-accel";
+    req.width = width;
+    req.height = height;
+    req.camera = &fr.cam;
+    req.zeroToOne = ctx.z01;
+    req.frameSerial = frameSerial;
+    req.raysPerPixel = std::clamp(rtSettings.raysPerPixel, 1, 2);
+    fill_rt_hit_request(*this, ctx, req);  // the lights of the grid and what reads them, the sun and the rays' limits
+    req.prepass = pp.prepass;
+    req.gbufferAlbedo = pp.gbufferAlbedo;
+    req.gbufferMaterial = pp.gbufferMaterial;
+    req.user0[0] = 0.02f;  // the shadow ray's offset along the normal, in metres and per metre of view depth
+    req.user0[1] = 0.002f;
+    req.user0[2] = 0.03f;  // it stops this short of the light (metres), at most this share of the way
+    req.user0[3] = 0.25f;
+    std::uint32_t flags = 0;
+    // With "gi" on, the probes or the per-pixel image carry what emissive meshes give.
+    if (rtSettings.gi == render::RtGi::Off) flags |= kRtManyEmitters;
+    if (rtSettings.shadows == render::RtShadows::Soft) flags |= kRtManySoft;
+    if (req.raysPerPixel >= 2) flags |= kRtManyTwoRays;
+    if (before) {
+        flags |= kRtManyHistory;
+        req.auxImage = before;
+        for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 4; ++c) req.many.prevViewProj[r][c] = pp.prevViewProj.at(c, r);
+    } else {
+        req.aux = pp.prepass;  // not read without the history flag
+    }
+    if (before && pp.velocity.valid()) {
+        flags |= kRtManyVelocity;
+        req.aux2 = PrepassRef{pp.velocity.res, pp.velocity.targets};
+    } else {
+        req.aux2 = pp.prepass;  // not read without the velocity flag
+    }
+    req.many.cfg[0] = kRtManyCandidates;
+    req.many.cfg[1] = flags;
+    req.many.cfg[2] = kRtManyHistoryCap;
+    req.many.cfg[3] = kRtManyNeighbours;
+    req.many.reuse[0] = std::max(8.0f, 30.0f * float(height) / 1080.0f);  // the neighbours' radius in pixels
+    req.many.reuse[1] = 0.05f;   // the depth two surfaces may differ by, of the depth
+    req.many.reuse[2] = 0.906f;  // the least cosine between their normals (25 degrees)
+    req.many.reuse[3] = 0.04f;   // the specular light is divided by the surface's f0, at least this
+    req.scene = &rtScene;
+    req.drawCalls = &stats.drawCalls;
+
+    auto failed = [&](const std::string& why) {
+        rtManyFrame.why = why;
+        if (rtWarnedMany) return;
+        rtWarnedMany = true;
+        FA_WARN(
+            "render",
+            "rayTracing.localShadows is \"many\" but its passes cannot run on this device ({}): the lights keep the "
+            "raster loop and their shadow maps. Hint: set rayTracing.localShadows to \"traced\" to silence this.",
+            why);
+    };
+    RtEffectRequest shade = req;
+    req.auxOwnSize = true;  // the history may be of another size than this frame
+    req.user1[2] = float(beforeWidth);
+    req.user1[3] = float(beforeHeight);
+    // Asked when the pass runs: the grid's buffers are those of this frame's upload only then.
+    req.prepare = [this, camKey, madeWith](RtEffectParams& params, const RtEffectImage&) {
+        const std::uint64_t now = lightGrid.serial();
+        const bool same = madeWith == now, moved = madeWith + 1 == now;
+        params.user1[0] = float(same ? lightGrid.params().lightCount : moved ? lightGrid.remap_count() : 0u);
+        params.user1[1] = moved ? float(lightGrid.remap_offset()) : -1.0f;
+        rtManyHistory[camKey].gridSerial = now;
+        return RtPrepare::Dispatch;
+    };
+    const RtEffectOutput gathered = rtEffects.add_pass(graph, gpu, req);
+    if (!gathered.valid) return failed(gathered.why);
+
+    shade.kernel = "rt_many_shade";
+    shade.effect = "many-shade";
+    shade.after.clear();
+    shade.aux = PrepassRef{};
+    shade.aux2 = PrepassRef{};
+    shade.auxImage = gathered.out;
+    shade.auxRes = gathered.res;
+    const RtEffectOutput lit = rtEffects.add_pass(graph, gpu, shade);
+    if (!lit.valid) return failed(lit.why);
+
+    RtEffectRequest pack;
+    pack.kernel = "rt_many_pack";
+    pack.effect = "many-pack";
+    pack.job = job;
+    pack.width = width;
+    pack.height = height;
+    pack.camera = &fr.cam;
+    pack.zeroToOne = ctx.z01;
+    pack.frameSerial = frameSerial;
+    pack.scene = &rtScene;
+    pack.drawCalls = &stats.drawCalls;
+    // Who denoises: DLSS Ray Reconstruction takes the raw light with the frame, else the engine's denoiser.
+    const bool denoise = !ctx.rr.many && !rtManyRaw;
+    const DenoiseCamera dcam =
+        make_denoise_camera(fr.cam, camKey, postSerial, sceneKey, originShifts, pp.prevViewProj, pp.prevValid);
+    DenoiseInputs din;
+    din.prepass.res = pp.prepass.res;
+    din.prepass.targets = pp.prepass.targets;
+    if (pp.velocity.valid()) {
+        din.velocity.res = pp.velocity.res;
+        din.velocity.targets = pp.velocity.targets;
+    }
+    din.roughness.res = pp.gbufferMaterial.res;
+    din.roughness.targets = pp.gbufferMaterial.targets;
+    din.width = width;
+    din.height = height;
+    const RtEffectImage* images[2] = {lit.out, lit.out2};
+    const ResourceId raw[2] = {lit.res, lit.res2};
+    for (int k = 0; k < 2; ++k) {
+        DenoiseSignal sig;
+        sig.kind = k == 0 ? DenoiseKind::Diffuse : DenoiseKind::Specular;
+        sig.id = k == 0 ? kRtManyDiffuseSignalId : kRtManySpecularSignalId;
+        sig.name = k == 0 ? "many-diffuse" : "many-specular";
+        sig.enabled = denoise;  // false: the signal's history is freed
+        sig.settings.antiLag = kRtManyAntiLag;
+        // The diffuse light changes slowly over a surface: its history and filter run at half the size (a quarter of
+        // the pixels), upsampled along the surfaces. The reflections are too sharp for that.
+        sig.halfRes = k == 0;
+        din.noisy.res = raw[k];
+        din.noisy.view = images[k]->texture;
+        const DenoiseOutput den =
+            rtDenoiser.add_passes(graph, transient_targets(), gpu, dcam, sig, din, &stats.drawCalls, job);
+        PrepassRef& into = k == 0 ? pack.aux : pack.aux2;
+        if (den.valid) {
+            into = PrepassRef{den.res, &transient_targets()};
+        } else {
+            if (denoise) return failed("the denoiser could not be used: " + den.why);
+            if (k == 0) {
+                pack.auxImage = lit.out;
+                pack.auxRes = lit.res;
+            } else {
+                pack.aux2Image = lit.out2;
+                pack.aux2Res = lit.res2;
+            }
+        }
+    }
+    if (ctx.rtShadow.img && shadowRes.valid()) {
+        pack.srcImage = ctx.rtShadow.img;  // the sun's image: its depth, visibility and glass tint are kept
+        pack.srcRes = shadowRes;
+        pack.user1[0] = ctx.rtShadow.sunTraced ? 1.0f : 0.0f;
+        pack.user1[1] = ctx.rtShadow.tinted ? 1.0f : 0.0f;
+    } else {
+        pack.prepass = pp.prepass;
+    }
+    const RtEffectOutput packed = rtEffects.add_pass(graph, gpu, pack);
+    if (!packed.valid) return failed(packed.why);
+    ctx.rtShadow.unpacked = ctx.rtShadow.img;
+    unpackedRes = shadowRes;
+    ctx.rtShadow.img = ctx.rtShadow.many = packed.out;
+    shadowRes = packed.res;
+    graph.add_after(job + "/shadow", job + "/rt-many-pack");  // it asks whether this ran
+    rtManyFrame.imgs.push_back(packed.out);
+    rtManyFrame.raysPerPixel = req.raysPerPixel;
+    rtManyFrame.denoiser = denoise ? "engine" : "rayReconstruction";
+}
+
 // ---- the scene's uniforms: shared by the main pass and the shadow pass of alphaMode "clip" materials ----
 // Reads: world (settings, time), fr.cam, ctx.lights, the shadow plan (ctx.cascades, fits, atlas, shadowTgt), gpu. Writes: ctx.ss, ctx.white,
 // ctx.lightView, ctx.shadowU, ctx.vuScene, ctx.fuScene.
@@ -4030,7 +4433,7 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     // forward axis, the prepass's size and the distance where the shadows are gone. fa_ct_a.x, which turns them on, is set per draw (fill_fs). The
     // subsurface draw reads the same view for its visibility test against the prepass.
     if (ctx.contactOn || ctx.sssOn || ctx.xmit.want || ctx.water3d.on || ctx.rtShadow.want || ctx.rtLocal.want ||
-        ctx.giPixel.want) {
+        ctx.rtMany.want || ctx.giPixel.want) {
         const Mat4& vp = fr.cam.drawViewProj;
         const Vec3& fwd = fr.cam.forward;
         for (int c = 0; c < 4; ++c) {
@@ -4557,6 +4960,22 @@ void Renderer::Impl::fill_probe_fs(const DrawContext& ctx, const MeshItem& mi, b
     }
 }
 
+// The standard shading of a surface the prepass and the G-buffer hold: what the kernels light the same way the lit pass
+// does. A part with a layer (coat, sheen, anisotropy, hair, leaf light, a changed specular term), with a material of its
+// own, with subsurface scattering, an impostor card or water keeps the raster's lights and their maps.
+bool Renderer::Impl::rt_many_takes(const MeshItem& mi, const SubMesh& part, bool sssOn, bool linear) const {
+    if (mi.impostor || mi.water || mi.shell || (mi.material && mi.material->ok) || (sssOn && sss_scatters(mi)))
+        return false;
+    mesh_fa_mesh_fs_params_t fu{};
+    fill_layers(fu, *mi.mr, part, mi.material != nullptr, linear,
+                !qualityOn || quality.vegetationQuality == render::VegetationQuality::Full);
+    const bool sheen = fu.fa_layers_b[0] > 0.0f || fu.fa_layers_b[1] > 0.0f || fu.fa_layers_b[2] > 0.0f;
+    const bool specular = fu.fa_layers_c[0] != 1.0f || fu.fa_layers_c[1] != 1.5f || fu.fa_layers_d[0] != 1.0f ||
+                          fu.fa_layers_d[1] != 1.0f || fu.fa_layers_d[2] != 1.0f;
+    return fu.fa_layers_a[0] <= 0.0f && fu.fa_layers_a[2] == 0.0f && !sheen && !specular && fu.fa_layers_e[0] <= 0.0f &&
+           fu.fa_leaf_a[0] <= 0.0f;
+}
+
 // Whether the prepass draws this part (prepass_pass and gi_pixel_receiver ask it, so the two never differ): a full shader that keeps out of the
 // depth and normal image, a mesh whose buffers failed, and a draw from GPU buffers with no prepass program of the material (the engine's program
 // cannot place what the buffers place) are not in the image. `mbu` is resolve_mesh_buffers of the mesh.
@@ -4625,13 +5044,17 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     const bool rtImageOk = ctx.rtShadow.img && ctx.rtShadow.img->ran &&
                            ctx.screenView.id == ctx.rtShadow.img->texture.id && !blended && mr.receiveShadows &&
                            !(d.mat && d.mat->full);
-    fu.fa_ct_b[1] = rtImageOk && ctx.rtShadow.sunTraced ? 1.0f : 0.0f;
+    // 2: the image also holds the colour the glass lets through (rt_shadow_tint).
+    const float traced = ctx.rtShadow.tinted ? 2.0f : 1.0f;
+    fu.fa_ct_b[1] = rtImageOk && ctx.rtShadow.sunTraced ? traced : 0.0f;
     // M79-P2a-3: the point, spot and area lights of the image's slots take their shadow from it too (fa_shadow_local_rt).
-    fu.fa_ct_b[3] = rtImageOk && ctx.rtLocal.traced ? 1.0f : 0.0f;
+    fu.fa_ct_b[3] = rtImageOk && ctx.rtLocal.traced ? traced : 0.0f;
     // When the scene has casters the rays do not see (terrain, impostors, GPU-driven meshes, cutouts, instances over the cap, BLASes not built yet) the
     // lit pass takes the darker of the mask and the cascades, so those casters keep their shadow (mesh_common.glsl fa_shadow_factor).
-    fu.fa_ct_b[2] =
-        ((fu.fa_ct_b[1] > 0.5f || fu.fa_ct_b[3] > 0.5f) && (rtScene.stats().untracedCasters > 0)) ? 1.0f : 0.0f;
+    // Glass the rays do not walk (no coloured image this frame) is such a caster too.
+    const bool unseen =
+        rtScene.stats().untracedCasters > 0 || (rtScene.stats().tintCasters > 0 && !ctx.rtShadow.tinted);
+    fu.fa_ct_b[2] = ((fu.fa_ct_b[1] > 0.5f || fu.fa_ct_b[3] > 0.5f) && unseen) ? 1.0f : 0.0f;
     rtShadowDraws.mask += fu.fa_ct_b[1] > 0.5f ? 1 : 0;
     rtShadowDraws.withCascades += fu.fa_ct_b[2] > 0.5f ? 1 : 0;
     rtShadowDraws.local += fu.fa_ct_b[3] > 0.5f ? 1 : 0;
@@ -4701,6 +5124,13 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
         else
             ++giPixelDraws.off;
     }
+    // Shadows from every light (M125.3b): the image holds what the local lights give the surface at each pixel, so the
+    // lit pass leaves them out of its loop.
+    fu.fa_gi_px[1] = rtImageOk && ctx.rtShadow.img == ctx.rtShadow.many && lightGrid.params().lightCount > 0 &&
+                             rt_many_takes(mi, part, ctx.sssOn, linear) && prepass_draws_part(mi, part, d, mbu)
+                         ? (ctx.rtMany.noBakedLocal ? 2.0f : 1.0f)
+                         : 0.0f;
+    rtShadowDraws.many += fu.fa_gi_px[1] > 0.5f ? 1 : 0;
     if (mi.flash.a > 0.0f && !d.error) {
         // A flash (feel.h) needs no shader change: the surface colour fades to nothing and the emission, which both the lit
         // and the unlit path add at the end (fog comes after), carries the flash colour. Lit meshes keep a little
@@ -5096,6 +5526,7 @@ constexpr int kShadowRecordGroups = 4;
 }  // namespace
 
 void Renderer::Impl::shadow_pass(DrawContext& ctx) {
+    ctx.rtShadow.settle();
     auto pass_desc = [&](bool first) {
         PassDesc sp = pass_into(ctx.shadowTgt, "shadow");
         sp.colorLoad = first ? gpu::LoadAction::Clear : gpu::LoadAction::Load;
@@ -5111,9 +5542,11 @@ void Renderer::Impl::shadow_pass(DrawContext& ctx) {
     // receiver of the job takes its shadow from the image (no blended mesh, decal, terrain, full-shader material, transmissive or subsurface draw: those
     // draws read the map). The atlas is still allocated and cleared (the sun's cascades and the lights beyond the cap use it).
     ctx.rtLocal.skipView.clear();
+    if (ctx.rtShadow.many && ctx.rtShadow.img == ctx.rtShadow.many) rt_many_skip_maps(ctx);
     if (ctx.rtLocal.traced && ctx.rtShadow.img && ctx.rtShadow.img->ran && rtScene.tlas().valid() &&
-        rtScene.stats().untracedCasters == 0 && rtEffects.failure().empty() && ctx.blended.empty() &&
-        ctx.decals.empty() && ctx.terrainDraws.empty() && !ctx.xmit.want && !ctx.sssOn) {
+        rtScene.stats().untracedCasters == 0 && (rtScene.stats().tintCasters == 0 || ctx.rtShadow.tinted) &&
+        rtEffects.failure().empty() && ctx.blended.empty() && ctx.decals.empty() && ctx.terrainDraws.empty() &&
+        !ctx.xmit.want && !ctx.sssOn) {
         bool onlyEngineMaterials = true;
         for (const MeshItem& it : ctx.opaque)
             onlyEngineMaterials = onlyEngineMaterials && !(it.material && it.material->ok && it.material->full);
@@ -5128,6 +5561,21 @@ void Renderer::Impl::shadow_pass(DrawContext& ctx) {
                     for (int f = 0; f < l.tiles; ++f) ctx.rtLocal.skipView[std::size_t(l.firstTile + f)] = 1;
             }
         }
+    }
+    // M125: while the coloured shadows run, the glass the rays colour is not drawn into the maps of the lights whose shadow
+    // they make. A receiver takes the darker of its rays and its map, times the glass's colour (mesh_common.glsl), and one
+    // that reads no colour is lit as if the glass were not there. A view without the image (another camera's job, a pass
+    // that did not run) draws the glass as ever.
+    ctx.rtShadow.glassOut.clear();
+    if (ctx.rtShadow.tinted && ctx.rtShadow.img && ctx.rtShadow.img->ran) {
+        ctx.rtShadow.glassOut.assign(ctx.viewProj.size(), 0);
+        if (ctx.rtShadow.sunTraced)
+            for (int view = 0; view < ctx.sunViews && view < int(ctx.viewProj.size()); ++view)
+                ctx.rtShadow.glassOut[std::size_t(view)] = 1;
+        if (ctx.rtLocal.traced)
+            for (const render::LocalShadowLight& l : ctx.localPlan.lights)
+                if (ctx.lights[std::size_t(l.light)].rtSlot > 0)
+                    for (int f = 0; f < l.tiles; ++f) ctx.rtShadow.glassOut[std::size_t(l.firstTile + f)] = 1;
     }
     std::vector<int> placed;  // the views shadow_views draws
     for (int view = 0; view < int(ctx.viewProj.size()); ++view) {
@@ -5222,6 +5670,13 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                 const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, rep);  // mesh_buffer_draw.h
                 if (mbu.skip) continue;
                 for (auto& p : rep.mesh->parts) {
+                    // M125: the run's last `glass` casters cast this part's shadow through the rays (shadow_pass).
+                    const std::size_t index = std::size_t(&p - rep.mesh->parts.data());
+                    int casters = mbu.active ? mbu.instances : int(count);
+                    if (run.glass > 0 && index < 64 && (run.glassParts >> index & 1u) &&
+                        std::size_t(view) < ctx.rtShadow.glassOut.size() && ctx.rtShadow.glassOut[std::size_t(view)])
+                        casters -= int(run.glass);
+                    if (casters <= 0) continue;
                     const bool skinned = rep.anim && p.skinVb.id;
                     const PartDraw pd = part_draw(ctx, rep, p);
                     const int slot = skinned ? kProgShadowSkin : kProgShadow;
@@ -5281,7 +5736,7 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                         if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
                         apply_material_params(cl, *prog, inputs);
                     }
-                    cl.draw(0, p.indexCount, mbu.active ? mbu.instances : int(count));
+                    cl.draw(0, p.indexCount, casters);
                     ++stats.drawCalls;
                 }
             }
@@ -6769,6 +7224,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         ctx.screenView = preT ? preT->texView : gpu::View{};
         // The ray traced shadow image has the prepass's depth in r and its mesh flag in a: it stands in for the prepass at the screen slot
         // (the contact shadows read the same two), and holds the sun's visibility in g.
+        ctx.rtShadow.settle();
         if (ctx.rtShadow.img && ctx.rtShadow.img->ran && ctx.rtShadow.img->texture.id)
             ctx.screenView = ctx.rtShadow.img->texture;
         // The per-pixel GI image (M79-P4b-1), only when its kernel ran this frame (it had a TLAS): the denoised transient, else the kernel's own image.
@@ -7473,7 +7929,11 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         add(
             "rt-accel", {}, {},
             [this](const PassContext& c) {
-                if (gpu::CommandList* list = c.commands()) rtScene.record(*list);
+                if (gpu::CommandList* list = c.commands()) {
+                    rtScene.record(*list);
+                    gpu.begin_transient_writes();  // before the first write of the frame (render_internal.h)
+                    lightGrid.record(gpu.device(), *list, gpu.frame());
+                }
             },
             true);
     // The ocean's FFT tile (M109-W4b): made before any pass that draws the water (the shadow map's casters read it in the vertex stage too). Only the
@@ -7491,8 +7951,9 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // with rtCollected set (there is none today) must not replace them.
     if (raytracing_on() && ctx.rtCollected && rtSettings.gi == render::RtGi::Probes && !rtGiHitValid) {
         RtEffectRequest hitOnly;
-        fill_rt_hit_request(ctx, hitOnly);
+        fill_rt_hit_request(*this, ctx, hitOnly);
         rtGiHit = hitOnly.hit;
+        rtGiSceneLight = hitOnly.sceneLight;
         rtGiHitValid = true;
         rtAccelPass = plan.name + "/rt-accel";
     }
@@ -7761,7 +8222,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // RtDenoiser's passes (Visibility) and a pack pass that puts the denoised visibility in the layout the lit pass reads. A kernel, an image or a
     // denoiser the device refuses is said once and leaves the cascades in place.
     ctx.rtShadow.img = nullptr;
-    ResourceId rtShadowRes;
+    ResourceId rtShadowRes, rtShadowUnpackedRes;
     if (raytracing_on() && ctx.rtShadow.want && ctx.postPlan.prepass.valid() && rtScene.active()) {
         const bool soft = rtSettings.shadows == render::RtShadows::Soft;
         RtEffectRequest req;
@@ -7960,6 +8421,64 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
                 why);
         }
     }
+    // Coloured shadows through glass (M125, rt_shadow_tint.hlsl): the kernels above do not see the casters that transmit, so a
+    // frame with some walks them toward the same lights and writes what they let through beside the shadow image, which grows
+    // to twice the width. A scene without glass declares nothing and keeps the image as it is.
+    ctx.rtShadow.tinted = false;
+    ctx.rtShadow.plain = nullptr;
+    ResourceId rtShadowPlainRes;
+    if (ctx.rtShadow.img && rtShadowRes.valid() && rtScene.stats().tintCasters > 0) {
+        RtEffectRequest req;
+        req.kernel = "rt_shadow_tint";
+        req.effect = "shadows-tint";
+        req.job = plan.name;
+        req.after = plan.name + "/rt-accel";
+        req.width = ctx.camPx.w;
+        req.height = ctx.camPx.h;
+        req.srcImage = ctx.rtShadow.img;
+        req.srcRes = rtShadowRes;
+        req.aux = ctx.postPlan.prepass;
+        req.camera = &fr.cam;
+        req.zeroToOne = ctx.z01;
+        req.frameSerial = frameSerial;
+        const Vec3 toLight = normalize(-ctx.lightDirForShadow);
+        req.lightDir[0] = toLight.x;
+        req.lightDir[1] = toLight.y;
+        req.lightDir[2] = toLight.z;
+        for (int i = 0; i < 4; ++i) req.user0[i] = kRtShadowUser0[i];
+        req.user1[0] = ctx.rtShadow.sunTraced ? 1.0f : 0.0f;
+        req.user1[2] = rtScene.stats().tintVolumes > 0 ? 1.0f : 0.0f;  // rays may start inside one
+        if (ctx.rtLocal.traced) {
+            req.user1[1] = float(ctx.rtLocal.pick.count);
+            req.local = ctx.rtLocal.params;
+        }
+        req.scene = &rtScene;
+        req.drawCalls = &stats.drawCalls;
+        const RtEffectOutput out = rtEffects.add_pass(graph, gpu, req);
+        if (out.valid) {
+            ctx.rtShadow.plain = ctx.rtShadow.img;
+            rtShadowPlainRes = rtShadowRes;
+            ctx.rtShadow.img = out.out;
+            rtShadowRes = out.res;
+            ctx.rtShadow.tinted = true;
+            graph.add_after(plan.name + "/shadow", plan.name + "/rt-shadows-tint");  // it asks whether this ran
+        } else if (!rtWarnedTint) {
+            rtWarnedTint = true;
+            FA_WARN("render",
+                    "the ray traced shadows cannot take the colour of the glass on this device ({}): glass keeps the "
+                    "shadow of the shadow maps.",
+                    out.why);
+        }
+    } else if (ctx.rtShadow.img && rtScene.stats().solidGlass > 0 && !rtWarnedTint) {
+        rtWarnedTint = true;
+        FA_WARN(
+            "render",
+            "the ray traced shadows cannot take the colour of the glass on this graphics backend (it has no code for "
+            "the kernel rt_shadow_tint): glass keeps a solid shadow.");
+    }
+    if (ctx.rtMany.want && ctx.postPlan.prepass.valid() && ctx.postPlan.gbufferAlbedo.valid() &&
+        ctx.postPlan.gbufferMaterial.valid() && rtScene.active())
+        rt_many_passes(ctx, rtShadowRes, rtShadowUnpackedRes);
     // Ray traced reflections (M79-P3a-1/2, rt_reflect.hlsl): one compute pass after the TLAS, the prepass and the G-buffer (a mirror ray under the sharp
     // cutoff, raysPerPixel glossy rays up to the limit, then the denoiser); the screen-space
     // reflections' trace pass (planned in plan_job, declared with the post stack) composites the images. A device that refuses the kernel or the
@@ -7983,7 +8502,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.frameSerial = frameSerial;
         // Sharp pixels take one mirror ray; the glossy ones take raysPerPixel (1 to 16), as the occlusion does.
         req.raysPerPixel = std::clamp(rtSettings.raysPerPixel, 1, 16);
-        fill_rt_hit_request(ctx, req);  // the sun, the ambient and sky colours and the shadow rays' limits
+        fill_rt_hit_request(*this, ctx, req);  // the sun, the ambient and sky colours and the shadow rays' limits
         // user0: the mirror ray's offset along the normal in metres and per metre of view depth, the roughness cutoff, TMax.
         req.user0[0] = 0.02f;
         req.user0[1] = 0.002f;
@@ -7992,6 +8511,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.user1[0] =
             kRtReflectLimit;  // the roughest pixel that is traced (above it: the screen-space march and the probes)
         req.scene = &rtScene;
+        req.custom = &rtCustom;
         req.drawCalls = &stats.drawCalls;
         const RtEffectOutput out = rtEffects.add_pass(graph, gpu, req);
         if (out.valid) {
@@ -8111,13 +8631,14 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.zeroToOne = ctx.z01;
         req.frameSerial = frameSerial;
         req.raysPerPixel = 1;
-        fill_rt_hit_request(ctx, req);
+        fill_rt_hit_request(*this, ctx, req);
         req.user0[0] = 0.02f;
         req.user0[1] = 0.002f;
         req.user0[2] = kRtReflectSharp;
         req.user0[3] = 10000.0f;
         req.user1[0] = kRtReflectSharp;  // every pixel is a mirror: no glossy rays
         req.scene = &rtScene;
+        req.custom = &rtCustom;
         req.drawCalls = &stats.drawCalls;
         const RtEffectOutput out = rtEffects.add_pass(graph, gpu, req);
         if (out.valid) {
@@ -8238,7 +8759,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.zeroToOne = ctx.z01;
         req.frameSerial = frameSerial;
         req.raysPerPixel = std::clamp(rtSettings.raysPerPixel, 1, 16);
-        fill_rt_hit_request(ctx, req);
+        fill_rt_hit_request(*this, ctx, req);
         // user0: the rays' reach in metres, the normal offset in metres and per metre of view depth, TMin.
         req.user0[0] = 1000.0f;
         req.user0[1] = 0.02f;
@@ -8264,6 +8785,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             };
         }
         req.scene = &rtScene;
+        req.custom = &rtCustom;
         req.drawCalls = &stats.drawCalls;
         const RtEffectOutput out = rtEffects.add_pass(graph, gpu, req);
         if (out.valid) {
@@ -8341,12 +8863,16 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.zeroToOne = ctx.z01;
         req.frameSerial = frameSerial;
         req.raysPerPixel = 1;
-        fill_rt_hit_request(ctx, req);
-        // user0: the offset after an interface in metres and per metre of the segment, the widest cone's tangent, the rays' TMax.
-        req.user0[0] = 0.02f;
-        req.user0[1] = 0.002f;
+        fill_rt_hit_request(*this, ctx, req);
+        // user0: the offset after an interface in metres and per metre of the segment (small: the walls of nested volumes
+        // are millimetres apart), the widest cone's tangent, the rays' TMax. user1: MeshRenderer glass the ray goes into,
+        // one behind another, and whether the camera may be inside a volume.
+        req.user0[0] = 0.001f;
+        req.user0[1] = 0.0001f;
         req.user0[2] = 0.35f;
         req.user0[3] = 10000.0f;
+        req.user1[0] = float(rtSettings.glassLayers);
+        req.user1[1] = rtScene.inside_volume(fr.cam.position) ? 1.0f : 0.0f;
         req.scene = &rtScene;
         req.drawCalls = &stats.drawCalls;
         const RtEffectOutput out = rtEffects.add_pass(graph, gpu, req);
@@ -8385,10 +8911,11 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.zeroToOne = ctx.z01;
         req.frameSerial = frameSerial;
         req.raysPerPixel = 1;
-        fill_rt_hit_request(ctx, req);
+        fill_rt_hit_request(*this, ctx, req);
         fill_path_trace_lights(req.lights, ctx.lights);
         req.scene = &rtScene;
         req.drawCalls = &stats.drawCalls;
+        req.user1[1] = rtScene.inside_volume(fr.cam.position) ? 1.0f : 0.0f;  // the camera may be inside a glass volume
         const render::PathTracerSettings cfg = ptSettings;
         const bool lightsUsed = cfg.lights && req.lights.count[0] > 0;
         const std::uint64_t settingsHash = path_trace_settings_hash(cfg, req.hit, req.lights);
@@ -8397,10 +8924,20 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         job->lastFrame = frameSerial;
         render::PathTracerStatus* status = &ptState.status;
         RtScene* scene = &rtScene;
-        req.prepare = [cfg, lightsUsed, settingsHash, job, status, scene](RtEffectParams& params,
-                                                                          const RtEffectImage& image) {
+        // The full kernel also reads the grid's lights, the sky's entry and the fog: what changes them starts the image
+        // again. Read when the pass runs, as the kernel's own values are.
+        std::function<void(RtSceneLightFrame&)> sceneLight;
+        if (rtSettings.surfaces == render::RtSurfaceDetail::Full) sceneLight = req.sceneLight;
+        req.prepare = [this, cfg, lightsUsed, settingsHash, sceneLight, job, status,
+                       scene](RtEffectParams& params, const RtEffectImage& image) {
+            std::uint64_t hash = settingsHash;
+            if (sceneLight) {
+                RtSceneLightFrame lit{};
+                sceneLight(lit);
+                hash = path_trace_scene_light_hash(hash, lit.params, lightGrid.fills(), probes.skyKey);
+            }
             const PathTraceStep step = path_trace_step(*job, cfg, path_trace_camera_hash(params), scene->content_hash(),
-                                                       settingsHash, image.serial, image.width, image.height);
+                                                       hash, image.serial, image.width, image.height);
             path_trace_fill_params(params, cfg, step, lightsUsed);
             status->active = true;
             status->samples = job->samples;
@@ -8447,6 +8984,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         std::vector<ResourceId> reads;
         if (ctx.postPlan.prepass.valid()) reads.push_back(ctx.postPlan.prepass.res);
         if (rtShadowRes.valid()) reads.push_back(rtShadowRes);
+        if (rtShadowPlainRes.valid()) reads.push_back(rtShadowPlainRes);
+        if (rtShadowUnpackedRes.valid()) reads.push_back(rtShadowUnpackedRes);
         if (ctx.rtTranslucency.res.valid()) reads.push_back(ctx.rtTranslucency.res);
         if (ctx.waterRt.res.valid()) reads.push_back(ctx.waterRt.res);  // M109-W2e: the water's traced mirror
         if (ctx.pathTrace.res.valid()) reads.push_back(ctx.pathTrace.res);

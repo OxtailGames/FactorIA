@@ -4,6 +4,8 @@
 #include <cmath>
 
 #include "fa/core/log.h"
+#include "fa/render/rt_custom.h"
+#include "rt_custom_passes.h"
 #include "rt_gi.h"
 #include "rt_scene.h"
 
@@ -23,6 +25,8 @@ const RtEffectKernelSpec kSpecs[] = {
     {.kernel = "rt_shadow_local", .usesLocal = true},
     {.kernel = "rt_shadow_local_pack", .usesTlas = false, .usesAux = true},
     {.kernel = "rt_refract", .usesRecords = true, .usesHit = true},
+    // M125: what the glass casters let through toward the traced lights, beside a copy of the finished shadow image.
+    {.kernel = "rt_shadow_tint", .usesRecords = true, .usesAux = true, .usesLocal = true, .outColumns = 2},
     // M79-P4a: the GI probes updated by rays (rt_gi.h): its own constants block, an RGBA16F band image, the atlas in the prepass slot.
     {.kernel = "rt_gi",
      .usesRecords = true,
@@ -35,6 +39,29 @@ const RtEffectKernelSpec kSpecs[] = {
      .usesHit = true,
      .paramsSize = std::uint32_t(sizeof(RtGiPixelParams)),
      .usesAtlas = true},
+    // M125: shadows from hundreds of lights (rayTracing.localShadows "many"): reservoirs drawn from the light grid and
+    // reused from the last frame (gather, no rays), the neighbours' joined and one or two shadow rays (shade, diffuse and
+    // specular light), and the image the lit pass reads (pack).
+    {.kernel = "rt_many_gather",
+     .usesGbuffer = true,
+     .usesTlas = false,
+     .usesAux = true,
+     .outColumns = 2,
+     .auxColumns = 2,
+     .usesMany = true,
+     .usesAux2 = true,
+     .usesSceneLight = true},
+    {.kernel = "rt_many_shade",
+     .usesRecords = true,
+     .usesGbuffer = true,
+     .usesHit = true,
+     .usesAux = true,
+     .outHalf = true,  // its two images go to the denoiser: light, which half floats hold
+     .auxColumns = 2,
+     .usesMany = true,
+     .usesOut2 = true,
+     .usesSceneLight = true},
+    {.kernel = "rt_many_pack", .usesTlas = false, .usesAux = true, .outColumns = 3, .usesAux2 = true, .srcWide = true},
     // The path tracer: it reads the prepass (what the raster hides), the records and the hit constants, its own image and the lights.
     {.kernel = "rt_pathtrace", .usesRecords = true, .usesHit = true, .readsOut = true, .usesLights = true},
 };
@@ -177,9 +204,26 @@ gpu::ShaderDesc rt_effect_shader_desc(const rt_kernels::RtKernel& kernel, const 
         texture(RtEffectBindings::kViewMaterial, 4, 3, 6);  // t4 / binding 6 / texture(3)
     }
     if (spec.usesAtlas)
-        texture(RtEffectBindings::kViewAlbedo, 3, 2, 5);             // t3 / binding 5 / texture(2): the probe atlas
-    if (spec.usesAux) texture(RtEffectBindings::kViewAux, 5, 4, 9);  // t5 / binding 9 / texture(4)
-    if (spec.usesHit || spec.usesLocal) {                            // b1 / binding 7 / buffer(3)
+        texture(RtEffectBindings::kViewAlbedo, 3, 2, 5);                 // t3 / binding 5 / texture(2): the probe atlas
+    if (spec.usesAux) texture(RtEffectBindings::kViewAux, 5, 4, 9);      // t5 / binding 9 / texture(4)
+    if (spec.usesAux2) texture(RtEffectBindings::kViewAux2, 15, 7, 25);  // t15 / binding 25 / texture(7)
+    if (spec.usesOut2) {                                                 // u2 / binding 26 / texture(8)
+        ShaderStorageImageView& second = d.views[RtEffectBindings::kViewOut2].storageImage;
+        second = out;
+        second.binding.hlslRegister = 2;
+        second.binding.mslIndex = 8;
+        second.binding.spirvBinding = 26;
+    }
+    if (spec.usesMany) {  // b2 / binding 8 / buffer(4)
+        ShaderUniformBlock& m = d.uniformBlocks[RtEffectBindings::kUniformLights];
+        m.stage = ShaderStage::Compute;
+        m.size = std::uint32_t(sizeof(RtManyParams));
+        m.binding.hlslRegister = 2;
+        m.binding.mslIndex = 4;
+        m.binding.spirvSet = 0;
+        m.binding.spirvBinding = 8;
+    }
+    if (spec.usesHit || spec.usesLocal) {  // b1 / binding 7 / buffer(3)
         ShaderUniformBlock& h = d.uniformBlocks[RtEffectBindings::kUniformHit];
         h.stage = ShaderStage::Compute;
         h.size = std::uint32_t(spec.usesLocal ? sizeof(RtLocalParams) : sizeof(RtHitParams));
@@ -187,6 +231,29 @@ gpu::ShaderDesc rt_effect_shader_desc(const rt_kernels::RtKernel& kernel, const 
         h.binding.mslIndex = 3;
         h.binding.spirvSet = 0;
         h.binding.spirvBinding = 7;
+    }
+    if (spec.usesCustom) {
+        ShaderUniformBlock& c = d.uniformBlocks[RtEffectBindings::kUniformLights];  // b2 / binding 8 / buffer(4)
+        c.stage = ShaderStage::Compute;
+        c.size = std::uint32_t(sizeof(RtCustomBand));
+        c.binding.hlslRegister = 2;
+        c.binding.mslIndex = 4;
+        c.binding.spirvSet = 0;
+        c.binding.spirvBinding = 8;
+        ShaderStorageBufferView& h = d.views[RtEffectBindings::kViewCustomHits].storageBuffer;
+        h.stage = ShaderStage::Compute;
+        h.readonly = false;
+        h.hlslRegisterU = 1;
+        h.binding.mslIndex = 15;
+        h.binding.spirvSet = 0;
+        h.binding.spirvBinding = 23;
+        ShaderStorageBufferView& r = d.views[RtEffectBindings::kViewCustomRows].storageBuffer;
+        r.stage = ShaderStage::Compute;
+        r.readonly = true;
+        r.binding.hlslRegister = 14;
+        r.binding.mslIndex = 16;
+        r.binding.spirvSet = 0;
+        r.binding.spirvBinding = 24;
     }
     if (spec.usesLights) {  // b2 / binding 8 / buffer(4)
         ShaderUniformBlock& l = d.uniformBlocks[RtEffectBindings::kUniformLights];
@@ -197,6 +264,9 @@ gpu::ShaderDesc rt_effect_shader_desc(const rt_kernels::RtKernel& kernel, const 
         l.binding.spirvSet = 0;
         l.binding.spirvBinding = 8;
     }
+    if (spec.usesSurfaces)
+        RtSurfaces::declare(d, backend, RtEffectBindings::kViewGeometry, RtEffectBindings::kViewSurfaces);
+    if (spec.usesSceneLight) RtSceneLight::declare(d, backend);
     if (rt_effect_needs_sampler(backend)) {
         // Sokol (Metal) wants every texture view paired with a sampler slot even when the kernel reads the texel with `read`: the nearest one.
         d.samplers[RtEffectBindings::kSampler].stage = ShaderStage::Compute;
@@ -212,6 +282,28 @@ gpu::ShaderDesc rt_effect_shader_desc(const rt_kernels::RtKernel& kernel, const 
         }
     }
     return d;
+}
+
+static bool kernel_has_code(gpu::Backend backend, const rt_kernels::RtKernel& k) {
+    return backend == gpu::Backend::D3d12    ? !k.dxil.empty()
+           : backend == gpu::Backend::Vulkan ? !k.spirv.empty()
+                                             : !k.msl.empty();
+}
+
+bool rt_effect_kernel_ready(gpu::Backend backend, std::string_view kernel) {
+    const rt_kernels::RtKernel* k = rt_kernels::find_rt_kernel(kernel);
+    return k && kernel_has_code(backend, *k);
+}
+
+bool rt_surface_kernels_ready(gpu::Backend backend, std::string* why) {
+    for (const rt_kernels::RtKernel& k : rt_kernels::all_rt_kernels()) {
+        if (!k.name.ends_with("_full")) continue;
+        if (!kernel_has_code(backend, k)) {
+            if (why) *why = "the kernel " + std::string(k.name) + " has no code for this graphics backend";
+            return false;
+        }
+    }
+    return true;
 }
 
 bool rt_effect_needs_sampler(gpu::Backend backend) {
@@ -292,69 +384,45 @@ gpu::View RtEffects::records_view(Gpu& gpu, gpu::Buffer records) {
     return v;
 }
 
-RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRequest& req) {
-    RtEffectOutput result;
-    const rt_kernels::RtKernel* kernel = rt_kernels::find_rt_kernel(req.kernel);
-    const RtEffectKernelSpec* spec = find_rt_effect_spec(req.kernel);
-    if (!kernel || !spec) {
-        result.why = rt_kernels::kAvailable
-                         ? "the ray traced kernel \"" + req.kernel + "\" is not in the kernel table"
-                         : "ray tracing is not available on this platform (the web player has no ray tracing kernels)";
-        return result;
-    }
-    const bool fromImage = req.srcImage != nullptr;
-    const bool auxFromImage = req.auxImage != nullptr;
-    if (!req.camera || !req.scene || !(fromImage ? req.srcRes.valid() : req.prepass.valid()) || req.width < 1 ||
-        req.height < 1 || (spec->usesHit && !spec->usesRecords) || (spec->usesLocal && spec->usesHit) ||
-        (spec->usesGbuffer && !(req.gbufferAlbedo.valid() && req.gbufferMaterial.valid())) ||
-        (spec->usesAtlas && (spec->usesGbuffer || !req.atlas)) ||
-        (spec->usesAux && !(auxFromImage ? req.auxRes.valid() : req.aux.valid())) ||
-        (spec->readsOut && !req.prepass.valid())) {
-        result.why = "the request of " + req.effect + " lacks its camera, its scene, its prepass or its size";
-        return result;
-    }
-    if (!gpu.has_device()) {
-        result.why = "there is no graphics device";
-        return result;
-    }
-    gpu::Device& device = gpu.device();
-    Kernel* kn = kernel_for(gpu, *kernel, *spec, &result.why);
-    if (!kn) return result;
-    kn->lastUsed = req.frameSerial;
+const RtEffectImage* RtEffects::find_image(const std::string& job, const std::string& effect) const {
+    const auto it = images_.find(job + "/" + effect);
+    return it != images_.end() && it->second && it->second->image.id ? it->second.get() : nullptr;
+}
 
-    // The output image: one per effect and camera, made again when the camera's rectangle changes size.
-    const std::string key = req.job + "/" + req.effect;
+RtEffectImage* RtEffects::image_for(Gpu& gpu, const std::string& key, const std::string& effect, const std::string& job,
+                                    int w, int h, bool reads, gpu::PixelFormat format, std::string* why) {
+    gpu::Device& device = gpu.device();
     std::unique_ptr<RtEffectImage>& slot = images_[key];
     if (!slot) slot = std::make_unique<RtEffectImage>();
     RtEffectImage& img = *slot;
-    if (img.image.id && (img.width != req.width || img.height != req.height)) {
+    if (img.image.id && (img.width != w || img.height != h)) {
         device.destroy_view(img.storage);
         device.destroy_view(img.texture);
         device.destroy_image(img.image);
         img = RtEffectImage{};
     }
     if (!img.image.id) {
-        const gpu::PixelFormatCaps caps = device.pixel_format_caps(gpu::PixelFormat::Rgba32F);
+        const gpu::PixelFormatCaps caps = device.pixel_format_caps(format);
         if (!caps.write || !caps.sample) {
-            result.why = "this device cannot write a 32-bit float RGBA image from a compute shader and sample it";
+            *why = "this device cannot write a float RGBA image from a compute shader and sample it";
             images_.erase(key);
-            return result;
+            return nullptr;
         }
-        if (spec->readsOut && !caps.read) {
-            result.why = "this device cannot read a 32-bit float RGBA image from a compute shader (the path tracer "
-                         "accumulates in one)";
+        if (reads && !caps.read) {
+            *why = "this device cannot read a 32-bit float RGBA image from a compute shader (the path tracer "
+                   "accumulates in one)";
             images_.erase(key);
-            return result;
+            return nullptr;
         }
         gpu::ImageDesc id{};
         id.type = gpu::ImageType::Tex2d;
-        id.width = req.width;
-        id.height = req.height;
+        id.width = w;
+        id.height = h;
         id.numMipmaps = 1;
         id.sampleCount = 1;
-        id.pixelFormat = gpu::PixelFormat::Rgba32F;
+        id.pixelFormat = format;
         id.usage.storageImage = true;
-        const std::string label = "rt " + req.effect + " " + req.job;
+        const std::string label = "rt " + effect + " " + job;
         id.label = label.c_str();
         img.image = device.make_image(id);
         gpu::ViewDesc vd{};
@@ -373,13 +441,95 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
             if (img.texture.id) device.destroy_view(img.texture);
             if (img.image.id) device.destroy_image(img.image);
             images_.erase(key);
-            result.why = "this device could not make the " + std::to_string(req.width) + " x " +
-                         std::to_string(req.height) + " image of the effect";
-            return result;
+            *why = "this device could not make the " + std::to_string(w) + " x " + std::to_string(h) +
+                   " image of the effect";
+            return nullptr;
         }
-        img.width = req.width;
-        img.height = req.height;
+        img.width = w;
+        img.height = h;
         img.serial = ++imageSerial_;
+    }
+    return &img;
+}
+
+RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRequest& req) {
+    RtEffectOutput result;
+    const rt_kernels::RtKernel* kernel = rt_kernels::find_rt_kernel(req.kernel);
+    const RtEffectKernelSpec* spec = find_rt_effect_spec(req.kernel);
+    if (!kernel || !spec) {
+        result.why = rt_kernels::kAvailable
+                         ? "the ray traced kernel \"" + req.kernel + "\" is not in the kernel table"
+                         : "ray tracing is not available on this platform (the web player has no ray tracing kernels)";
+        return result;
+    }
+    const bool fromImage = req.srcImage != nullptr;
+    const bool auxFromImage = req.auxImage != nullptr;
+    if (!req.camera || !req.scene || !(fromImage ? req.srcRes.valid() : req.prepass.valid()) || req.width < 1 ||
+        req.height < 1 || (spec->usesHit && !spec->usesRecords) || (spec->usesLocal && spec->usesHit) ||
+        (spec->usesGbuffer && !(req.gbufferAlbedo.valid() && req.gbufferMaterial.valid())) ||
+        (spec->usesAtlas && (spec->usesGbuffer || !req.atlas)) ||
+        (spec->usesAux && !(auxFromImage ? req.auxRes.valid() || req.auxImage->image.id : req.aux.valid())) ||
+        (spec->usesAux2 && !(req.aux2Image ? req.aux2Res.valid() || req.aux2Image->image.id : req.aux2.valid())) ||
+        (spec->readsOut && !req.prepass.valid())) {
+        result.why = "the request of " + req.effect + " lacks its camera, its scene, its prepass or its size";
+        return result;
+    }
+    if (!gpu.has_device()) {
+        result.why = "there is no graphics device";
+        return result;
+    }
+    // With the scene's surfaces on, a kernel that has a `_full` twin runs as it: the same kernel, which reads the surfaces
+    // and textures at its hits. A twin this backend cannot run leaves the flat one.
+    Kernel* kn = nullptr;
+    RtEffectKernelSpec fullSpec;
+    if (req.scene->surfaces().readable()) {
+        if (const rt_kernels::RtKernel* twin = rt_kernels::find_rt_kernel(req.kernel + "_full")) {
+            fullSpec = *spec;
+            fullSpec.usesRecords = true;
+            fullSpec.usesSurfaces = true;
+            fullSpec.usesSceneLight = spec->usesSceneLight || spec->usesHit;
+            std::string refused;
+            kn = kernel_for(gpu, *twin, fullSpec, &refused);
+            if (kn)
+                spec = &fullSpec;
+            else if (warned_.insert(std::string(twin->name)).second)
+                FA_WARN("render", "Ray tracing: {}; its hits have the flat colour of their materials.", refused);
+        }
+    }
+    if (!kn) kn = kernel_for(gpu, *kernel, *spec, &result.why);
+    if (!kn) return result;
+    kn->lastUsed = req.frameSerial;
+    // With custom materials to run, the `_custom` twin of that `_full` kernel: kn stays for a frame that cannot.
+    Kernel* custom = nullptr;
+    RtEffectKernelSpec customSpec;
+    if (spec->usesSurfaces && spec->usesHit && req.custom && req.scene->custom_passes() > 0) {
+        if (const rt_kernels::RtKernel* twin = rt_kernels::find_rt_kernel(req.kernel + "_custom")) {
+            customSpec = *spec;
+            customSpec.usesCustom = true;
+            std::string refused;
+            custom = kernel_for(gpu, *twin, customSpec, &refused);
+            if (custom)
+                custom->lastUsed = req.frameSerial;
+            else if (warned_.insert(std::string(twin->name)).second)
+                FA_WARN("render", "Ray tracing: {}; custom materials show their constants at ray hits.", refused);
+        }
+    }
+
+    // The output image: one per effect and camera, made again when the camera's rectangle changes size.
+    const std::string key = req.job + "/" + req.effect;
+    const int outWidth = req.width * spec->outColumns;
+    const gpu::PixelFormat format = spec->outHalf ? gpu::PixelFormat::Rgba16F : gpu::PixelFormat::Rgba32F;
+    RtEffectImage* made =
+        image_for(gpu, key, req.effect, req.job, outWidth, req.height, spec->readsOut, format, &result.why);
+    if (!made) return result;
+    RtEffectImage& img = *made;
+    RtEffectImage* second = nullptr;
+    if (spec->usesOut2) {
+        second =
+            image_for(gpu, key + "#2", req.effect + "#2", req.job, outWidth, req.height, false, format, &result.why);
+        if (!second) return result;
+        second->ran = false;
+        second->lastUsed = req.frameSerial;
     }
     img.ran = false;
     img.lastUsed = req.frameSerial;
@@ -397,46 +547,81 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     }
 
     TransientDesc imp;
-    imp.width = req.width;
+    imp.width = outWidth;
     imp.height = req.height;
-    imp.format = TargetFormat{gpu::PixelFormat::Rgba32F, gpu::PixelFormat::None, 1};
+    imp.format = TargetFormat{format, gpu::PixelFormat::None, 1};
     imp.label = req.job + "/rt-" + req.effect + "-image";
     result.res = graph.import_target(imp.label, std::uint64_t(img.image.id), imp);
 
     GraphPass pass;
     pass.name = req.job + "/rt-" + req.effect;
     pass.reads.push_back(fromImage ? req.srcRes : req.prepass.res);
-    if (spec->usesAux) pass.reads.push_back(auxFromImage ? req.auxRes : req.aux.res);
+    // An image of an earlier frame has no resource in this graph yet: it is imported here.
+    const auto imported = [&](const RtEffectImage& image, const char* what) {
+        TransientDesc old = imp;
+        old.width = image.width;
+        old.height = image.height;
+        old.label = req.job + "/rt-" + req.effect + what;
+        return graph.import_target(old.label, std::uint64_t(image.image.id), old);
+    };
+    if (spec->usesAux)
+        pass.reads.push_back(!auxFromImage        ? req.aux.res
+                             : req.auxRes.valid() ? req.auxRes
+                                                  : imported(*req.auxImage, "-history"));
+    if (spec->usesAux2)
+        pass.reads.push_back(!req.aux2Image        ? req.aux2.res
+                             : req.aux2Res.valid() ? req.aux2Res
+                                                   : imported(*req.aux2Image, "-history2"));
     if (spec->usesGbuffer) {
         pass.reads.push_back(req.gbufferAlbedo.res);
         pass.reads.push_back(req.gbufferMaterial.res);
     }
     pass.writes.push_back(result.res);
+    if (second) {
+        TransientDesc other = imp;
+        other.label = req.job + "/rt-" + req.effect + "-image2";
+        result.res2 = graph.import_target(other.label, std::uint64_t(second->image.id), other);
+        pass.writes.push_back(result.res2);
+    }
     if (!req.after.empty()) pass.after.push_back(req.after);
     const bool usesRecords = spec->usesRecords, usesGbuffer = spec->usesGbuffer, usesHit = spec->usesHit,
                usesTlas = spec->usesTlas, usesAux = spec->usesAux, usesLocal = spec->usesLocal;
     const RtHitParams hit = req.hit;
     const RtLightParams lights = req.lights;
-    const bool usesLights = spec->usesLights, usesAtlas = spec->usesAtlas;
+    const bool usesLights = spec->usesLights, usesAtlas = spec->usesAtlas, usesSurfaces = spec->usesSurfaces;
+    const bool usesSceneLight = spec->usesSceneLight, usesMany = spec->usesMany, usesAux2 = spec->usesAux2,
+               srcWide = spec->srcWide;
+    const int outColumns = spec->outColumns, auxColumns = spec->auxColumns;
+    const RtManyParams many = req.many;
+    const RtEffectImage* aux2Image = req.aux2Image;
+    const PrepassRef aux2 = req.aux2;
+    const std::function<void(RtSceneLightFrame&)> sceneLight = req.sceneLight;
     const RtGiPixelTail giTail = req.giTail;
     const std::function<gpu::View()> atlasView = req.atlas;
     const std::function<RtPrepare(RtEffectParams&, const RtEffectImage&)> prepare = req.prepare;
     const RtLocalParams local = req.local;
     const RtEffectImage* srcImage = req.srcImage;
     const RtEffectImage* auxImage = req.auxImage;
+    const bool auxOwnSize = req.auxOwnSize;
     const PrepassRef aux = req.aux;
     const bool needsSampler = rt_effect_needs_sampler(gpu.device().backend());
     const PrepassRef prepass = req.prepass, albedo = req.gbufferAlbedo, material = req.gbufferMaterial;
     RtScene* scene = req.scene;
     int* drawCalls = req.drawCalls;
     const gpu::Shader shader = kn->shader;
+    const gpu::Shader customShader = custom ? custom->shader : gpu::Shader{};
+    RtCustomMaterials* materials = req.custom;
+    const Vec3 cameraPos = req.camera->position;  // the view's own: a second view has another
     RtEffectImage* out = &img;
     Gpu* gpuPtr = &gpu;
     pass.execute = [this, gpuPtr, scene, drawCalls, shader, out, prepass, albedo, material, aux, srcImage, auxImage,
                     usesRecords, usesGbuffer, usesHit, usesTlas, usesAux, usesLocal, usesLights, usesAtlas,
-                    needsSampler, params, hit, local, lights, giTail, atlasView, prepare, key,
-                    name = pass.name](const PassContext& c) {
+                    usesSurfaces, usesSceneLight, sceneLight, needsSampler, params, hit, local, lights, giTail,
+                    atlasView, prepare, key, customShader, materials, cameraPos, name = pass.name, outColumns,
+                    auxColumns, auxOwnSize, srcWide, usesMany, many, usesAux2, aux2Image, aux2,
+                    second](const PassContext& c) {
         out->ran = false;
+        if (second) second->ran = false;
         gpu::CommandList* list = c.commands();
         if (!list) return;
         gpu::AccelStructure tlas{};
@@ -444,15 +629,18 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
             tlas = scene->tlas();  // none while the scene has no instance: the lit pass keeps its own shadows
             if (!tlas.valid()) return;
         }
+        // The screen's width: the inputs have it, and the kernel runs over it.
+        const int screenW = out->width / outColumns;
         gpu::View inView{};
         if (srcImage) {
             // The image of another effect: nothing to do when that one did not run this frame (it says why itself).
-            if (!srcImage->ran || srcImage->width != out->width || srcImage->height != out->height) return;
+            const bool fits = srcImage->width == screenW || (srcWide && srcImage->width == screenW * 2);
+            if (!srcImage->ran || !fits || srcImage->height != out->height) return;
             inView = srcImage->texture;
         } else {
             const Target* pre = prepass.target(c);
             if (!pre || !pre->texView.id) return;
-            if (pre->w != out->width || pre->h != out->height) {
+            if (pre->w != screenW || pre->h != out->height) {
                 // The prepass has another size than the image this pass was declared for (a resize between the plan and the frame): the
                 // next frame makes the image again; say so once so a mismatch that lasts is not silent.
                 // Said once per effect, not once per pair of sizes: under dynamic resolution the sizes change often.
@@ -468,15 +656,27 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
         gpu::View auxView{};
         if (usesAux && auxImage) {
             // The image of another effect (the local shadows' trace, when it is not denoised): nothing to do when it did not run this frame.
-            if (!auxImage->ran || auxImage->width != out->width || auxImage->height != out->height) return;
+            if (!auxImage->ran) return;
+            if (!auxOwnSize && (auxImage->width != screenW * auxColumns || auxImage->height != out->height)) return;
             auxView = auxImage->texture;
         } else if (usesAux) {
             const Target* a = aux.target(c);
             if (!a || !a->texView.id) return;
             auxView = a->texView;
         }
+        gpu::View aux2View{};
+        if (usesAux2 && aux2Image) {
+            if (!aux2Image->ran || aux2Image->width != screenW || aux2Image->height != out->height) return;
+            aux2View = aux2Image->texture;
+        } else if (usesAux2) {
+            const Target* a = aux2.target(c);
+            if (!a || !a->texView.id || a->w != screenW || a->h != out->height) return;
+            aux2View = a->texView;
+        }
         gpu::Bindings b{};
         b.views[RtEffectBindings::kViewOut] = out->storage;
+        if (usesAux2) b.views[RtEffectBindings::kViewAux2] = aux2View;
+        if (second) b.views[RtEffectBindings::kViewOut2] = second->storage;
         b.views[RtEffectBindings::kViewPrepass] = inView;
         if (usesAux) b.views[RtEffectBindings::kViewAux] = auxView;
         if (usesTlas) b.accelStructures[0] = tlas;
@@ -499,7 +699,31 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
             if (!av.id) return;
             b.views[RtEffectBindings::kViewAlbedo] = av;
         }
-        const gpu::Pipeline pip = gpuPtr->compute_pipeline(shader);
+        if (usesSurfaces &&
+            !scene->surfaces().bind(b, RtEffectBindings::kViewGeometry, RtEffectBindings::kViewSurfaces)) {
+            note_failure(key, "the buffers of what a ray hit reads could not be made (out of graphics memory)");
+            return;
+        }
+        RtSceneLightFrame lit{};
+        if (usesSceneLight) {
+            if (sceneLight) sceneLight(lit);
+            if (!sceneLight_.bind(gpuPtr->device(), b, lit)) {
+                note_failure(key, "the buffers of what lights a ray hit could not be made (out of graphics memory)");
+                return;
+            }
+        }
+        // The hit buffer and the rows of the custom materials; without them this frame runs the kernel that keeps their
+        // constants.
+        const std::uint32_t width = std::uint32_t(out->width), height = std::uint32_t(out->height);
+        const std::uint32_t bandRows = rt_custom_band_rows(width, height);
+        gpu::View customRows{}, customHits{};
+        if (customShader.id && gpuPtr->device().features().dispatchIndirect) {
+            customRows = scene->custom_rows_view();
+            if (customRows.id)
+                customHits = materials->hits(*gpuPtr, rt_custom_hit_bytes(std::uint64_t(width) * bandRows));
+        }
+        const bool runsCustom = customHits.id != 0;
+        const gpu::Pipeline pip = gpuPtr->compute_pipeline(runsCustom ? customShader : shader);
         if (gpuPtr->device().state(pip) != gpu::ResourceState::Valid) {
             note_failure(key, "the graphics driver refused the compute pipeline of the kernel " + name);
             return;
@@ -511,29 +735,66 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
             if (what == RtPrepare::Skip) return;
             if (what == RtPrepare::Hold) {
                 out->ran = true;
+                if (second) second->ran = true;
                 return;
             }
         }
-        list->begin_compute_pass(name.c_str());
-        list->set_pipeline(pip);
-        list->set_bindings(b);
-        if (usesAtlas) {
-            const RtGiPixelParams full{frameParams, giTail};
-            list->set_uniforms(RtEffectBindings::kUniformParams, gpu::Range{&full, sizeof full});
+        // One dispatch of the kernel over `rows` rows of the image; in the custom materials' phases 2 (one group) and 1
+        // (indirect, over the list) `band` says which.
+        const auto run_kernel = [&](const RtCustomBand* band, int rows) {
+            list->begin_compute_pass(name.c_str());
+            list->set_pipeline(pip);
+            if (usesSurfaces) list->use_texture_table(scene->surfaces().texture_views());
+            list->set_bindings(b);
+            if (usesAtlas) {
+                const RtGiPixelParams full{frameParams, giTail};
+                list->set_uniforms(RtEffectBindings::kUniformParams, gpu::Range{&full, sizeof full});
+            } else {
+                list->set_uniforms(RtEffectBindings::kUniformParams, gpu::Range{&frameParams, sizeof frameParams});
+            }
+            if (usesHit) list->set_uniforms(RtEffectBindings::kUniformHit, gpu::Range{&hit, sizeof hit});
+            if (usesLights) list->set_uniforms(RtEffectBindings::kUniformLights, gpu::Range{&lights, sizeof lights});
+            if (usesMany) list->set_uniforms(RtEffectBindings::kUniformLights, gpu::Range{&many, sizeof many});
+            if (usesLocal) list->set_uniforms(RtEffectBindings::kUniformHit, gpu::Range{&local, sizeof local});
+            if (usesSceneLight)
+                list->set_uniforms(RtEffectBindings::kUniformSceneLight, gpu::Range{&lit.params, sizeof lit.params});
+            if (band) list->set_uniforms(RtEffectBindings::kUniformLights, gpu::Range{band, sizeof *band});
+            if (band && band->phase == 1)
+                list->dispatch_indirect(materials->hit_buffer(), std::size_t(rt_custom_args_offset(band->capacity, 0)));
+            else if (band && band->phase == 2)
+                list->dispatch(1, 1, 1);
+            else
+                list->dispatch((screenW + 7) / 8, (rows + 7) / 8, 1);
+            list->end_pass();
+            if (drawCalls) ++*drawCalls;
+        };
+        if (!runsCustom) {
+            run_kernel(nullptr, out->height);
         } else {
-            list->set_uniforms(RtEffectBindings::kUniformParams, gpu::Range{&frameParams, sizeof frameParams});
+            // Band by band (rt_custom.hlsli, "The phases"): empty the list, trace and record, the material passes, light
+            // the records. Where no ray met a custom material the last two run no thread group.
+            b.views[RtEffectBindings::kViewCustomHits] = customHits;
+            b.views[RtEffectBindings::kViewCustomRows] = customRows;
+            for (std::uint32_t row = 0; row < height; row += bandRows) {
+                RtCustomBand band{row, std::min(bandRows, height - row), 2, 0};
+                band.capacity = width * band.rowCount;
+                run_kernel(&band, int(band.rowCount));
+                band.phase = 0;
+                run_kernel(&band, int(band.rowCount));
+                const int passes = materials->dispatch(*gpuPtr, *list, customHits, customRows, band.capacity,
+                                                       name + "-materials", cameraPos);
+                if (drawCalls) *drawCalls += passes;
+                band.phase = 1;
+                run_kernel(&band, int(band.rowCount));
+            }
         }
-        if (usesHit) list->set_uniforms(RtEffectBindings::kUniformHit, gpu::Range{&hit, sizeof hit});
-        if (usesLights) list->set_uniforms(RtEffectBindings::kUniformLights, gpu::Range{&lights, sizeof lights});
-        if (usesLocal) list->set_uniforms(RtEffectBindings::kUniformHit, gpu::Range{&local, sizeof local});
-        list->dispatch((out->width + 7) / 8, (out->height + 7) / 8, 1);
-        list->end_pass();
-        if (drawCalls) ++*drawCalls;
         out->ran = true;
+        if (second) second->ran = true;
     };
     graph.add_pass(std::move(pass));
     result.valid = true;
     result.out = &img;
+    result.out2 = second;
     return result;
 }
 
@@ -546,10 +807,12 @@ void RtEffects::note_failure(const std::string& key, const std::string& why, con
     }
     if (say)
         FA_WARN("render",
-                "A ray traced effect ({}) could not run: {}. The raster version of the effect is drawn instead. Hint: "
+                "A ray traced effect ({}) could not run: {}. The frame is drawn without it ({}). Hint: "
                 "`factoria call "
                 "render.ray_tracing` shows the reason; set render.rayTracing.shadows to \"off\" to silence this.",
-                key, why);
+                key, why,
+                key.find("shadows-tint") != std::string::npos ? "glass keeps a solid shadow"
+                                                              : "its raster version stays");
 }
 
 void RtEffects::clear_failure(const std::string& key) {
@@ -617,9 +880,11 @@ void RtEffects::release(Gpu& gpu) {
         kernels_.clear();
         recordsView_ = {};
         recordsBuffer_ = {};
+        sceneLight_ = {};
         return;
     }
     gpu::Device& device = gpu.device();
+    sceneLight_.release(device);
     for (auto& [key, img] : images_) {
         if (img->storage.id) device.destroy_view(img->storage);
         if (img->texture.id) device.destroy_view(img->texture);

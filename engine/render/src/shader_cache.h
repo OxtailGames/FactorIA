@@ -52,6 +52,15 @@ struct ShaderBuildStats {
 using StageCompiler =
     std::function<bool(const gpu::ShaderFunction& fn, std::vector<std::uint8_t>& bytecode, std::string& error)>;
 
+// Metal: `source` with `function` kept out of line, in `out`; false (and `out` untouched) when the text does not define it the way
+// SPIRV-Cross writes a function (`static inline __attribute__((always_inline))` on the line before). The generated shaders force
+// every function into main0, and Apple's GPU compiler stops while it emits the code of some lit programs that hold both kinds of
+// sun shadow that way; with fa_vsm_lookup (what is read of a page that was found; fa_vsm_light_lookup for a lamp's) as a
+// call they all build, and the cascades stay inlined. make_shader_via keeps fa_vsm_lookup a call in every Metal program and
+// fa_vsm_light_lookup only in those that hold fa_shadow_local (in the fog's march a call made it write garbage).
+// fa_rt_many (the light of the lamps solved with rays) is a call too: inline, no cut-out program of the mesh builds.
+bool metal_out_of_line(std::string_view source, std::string_view function, std::string& out);
+
 // The bytecode of one stage through the cache: a Hit returns the cached bytes; a Miss, Stale or Damaged file compiles with
 // `compile` and stores the result. `keyBase` says what every blob of this run depends on ("d3d11|<version>|<flags>"); the
 // source, entry and target are added to it. Returns false when the stage could not be compiled. `cache` may be disabled

@@ -97,7 +97,7 @@ TEST_CASE("rt shaders: every kernel has an HLSL, a Metal twin and a header that 
     const stdfs::path root = stdfs::path(FA_REPO_ROOT);
     const stdfs::path sources = root / "engine" / "render" / "shaders" / "rt";
     const stdfs::path headers = root / "engine" / "render" / "src" / "shaders" / "rt";
-    const std::string registry = testing::read_all(root / "engine" / "render" / "src" / "rt_kernels.h");
+    const std::string registry = testing::read_all(root / "engine" / "render" / "src" / "rt_kernels_table.h");
     int kernels = 0;
     for (const auto& entry : stdfs::directory_iterator(sources)) {
         if (entry.path().extension() != ".hlsl") continue;
@@ -111,7 +111,7 @@ TEST_CASE("rt shaders: every kernel has an HLSL, a Metal twin and a header that 
         const std::string header = testing::read_all(headers / (name + ".rt.h"));
         REQUIRE_MESSAGE(!header.empty(), name << ".rt.h is missing" << kFix);
         CHECK_MESSAGE(registry.find("shaders/rt/" + name + ".rt.h") != std::string::npos,
-                      "engine/render/src/rt_kernels.h does not include the header of " << name);
+                      "engine/render/src/rt_kernels_table.h does not include the header of " << name);
 
         CHECK_MESSAGE(meta(header, "msl-sha256") == sha256_hex(msl),
                       name << ".metal changed since its header was made" << kFix);

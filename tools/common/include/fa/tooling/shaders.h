@@ -338,6 +338,12 @@ struct GeneratedShader {
 // looking for vertex() and surface().
 GeneratedShader generate_material_shader(const MaterialDef& material, std::string_view snippet);
 
+// The compute shader that runs the material's surface() where a ray hits it (docs/design/ARCHITECTURE_RT_SCENE.md,
+// "Custom materials at a hit"; shaders_generate_rt.cpp). Only a mesh material in "mesh" mode without buffers has one
+// (rt_surface_supported); `hasSurface` false (and no `top`) means there is nothing to run at a hit.
+bool rt_surface_supported(const MaterialDef& material);
+GeneratedShader generate_rt_surface_shader(const MaterialDef& material, std::string_view snippet);
+
 // ---------------------------------------------------------------------------------------------------------------
 // The YAML sokol-shdc writes (--format bare_yaml)
 // ---------------------------------------------------------------------------------------------------------------
@@ -366,6 +372,9 @@ struct ShaderCompileOptions {
     SetupContext setup;                 // env (SOKOL_SHDC), run (process runner), host...
     std::vector<std::string> dialects;  // empty = every dialect
     bool useCache = true;
+    // Compile the surface() compute shader of ray hits instead (generate_rt_surface_shader). A material that has none
+    // gets twins with "rtSurface": 0 and `ok` true.
+    bool rtSurface = false;
 };
 
 struct ShaderCompileResult {

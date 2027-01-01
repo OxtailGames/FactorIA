@@ -306,6 +306,49 @@ TEST_CASE("shadow cascades: a batch lists the casters of each view, those whose 
     CHECK(shadowMats.size() == 5);
 }
 
+TEST_CASE("shadow cascades: the casters with traced glass come last in each view's run, with their instance data") {
+    MeshRenderer mr;
+    std::vector<MeshItem> items(4);
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        items[i].mr = &mr;
+        items[i].visible = true;
+        items[i].casts = true;
+        items[i].castMask = i == 3 ? 0b10 : 0b11;
+        items[i].model = Mat4::translate({float(i), 0, 0});
+    }
+    items[0].rtGlass = 0b011;
+    items[2].rtGlass = 0b001;  // one of its two glass parts is not traced
+    std::vector<MeshBatch> batches;
+    std::vector<Mat4> mainMats, shadowMats;
+    std::vector<ShadowRun> runs;
+    build_batches(items, true, batches, mainMats, shadowMats, &runs);
+    REQUIRE(batches.size() == 1);
+    REQUIRE(batches[0].runCount == 2);
+    const ShadowRun* r = &runs[batches[0].runFirst];
+    CHECK(r[0].count == 3);  // items 1, then 0 and 2
+    CHECK(r[0].glass == 2);
+    CHECK(r[0].glassParts == 0b001);  // what all of them have
+    CHECK(r[1].count == 4);           // items 1 and 3, then 0 and 2
+    CHECK(r[1].glass == 2);
+    const auto x = [&](std::uint32_t at) { return shadowMats[at].translation().x; };
+    CHECK(x(r[0].first) == 1.0f);
+    CHECK(x(r[0].first + 1) == 0.0f);
+    CHECK(x(r[0].first + 2) == 2.0f);
+    CHECK(x(r[1].first + 1) == 3.0f);
+    CHECK(x(r[1].first + 3) == 2.0f);
+    // Without glass the run is as it was: the items in order.
+    for (MeshItem& it : items) it.rtGlass = 0;
+    batches.clear();
+    mainMats.clear();
+    shadowMats.clear();
+    runs.clear();
+    build_batches(items, true, batches, mainMats, shadowMats, &runs);
+    CHECK(runs[0].glass == 0);
+    CHECK(runs[0].glassParts == 0);
+    CHECK(x(runs[0].first) == 0.0f);
+    CHECK(x(runs[0].first + 1) == 1.0f);
+}
+
 TEST_CASE("shadow cascades: with no shadow distance the range, the splits and every cascade's size do not change when "
           "the camera turns") {
     const Vec3 pos{3.0f, 2.0f, 5.0f};

@@ -58,6 +58,14 @@ void CommandCapture::set_pipeline(gpu::Pipeline pipeline) {
     calls_.push_back(c);
 }
 
+void CommandCapture::use_texture_table(std::span<const gpu::View> views) {
+    Call c;
+    c.op = Op::UseTextureTable;
+    c.index = std::uint32_t(tables_.size());
+    tables_.emplace_back(views.begin(), views.end());
+    calls_.push_back(c);
+}
+
 void CommandCapture::set_bindings(const gpu::Bindings& bindings) {
     Call c;
     c.op = Op::SetBindings;
@@ -141,6 +149,14 @@ void CommandCapture::dispatch(int x, int y, int z) {
     c.i[0] = x;
     c.i[1] = y;
     c.i[2] = z;
+    calls_.push_back(c);
+}
+
+void CommandCapture::dispatch_indirect(gpu::Buffer args, std::size_t offset) {
+    Call c;
+    c.op = Op::DispatchIndirect;
+    c.i[0] = int(args.id);
+    c.i[1] = int(offset);
     calls_.push_back(c);
 }
 
@@ -255,6 +271,7 @@ void CommandCapture::replay(gpu::CommandList& list) const {
             case Op::EndPass: list.end_pass(); break;
             case Op::SetPipeline: list.set_pipeline(gpu::Pipeline{c.id}); break;
             case Op::SetBindings: list.set_bindings(bindings_[c.index]); break;
+            case Op::UseTextureTable: list.use_texture_table(tables_[c.index]); break;
             case Op::SetUniforms:
                 list.set_uniforms(c.i[0], gpu::Range{c.size ? bytes_.data() + c.offset : nullptr, c.size});
                 break;
@@ -265,6 +282,9 @@ void CommandCapture::replay(gpu::CommandList& list) const {
             case Op::Draw: list.draw(c.i[0], c.i[1], c.i[2]); break;
             case Op::DrawEx: list.draw_ex(c.i[0], c.i[1], c.i[2], c.i[3], c.i[4]); break;
             case Op::Dispatch: list.dispatch(c.i[0], c.i[1], c.i[2]); break;
+            case Op::DispatchIndirect:
+                list.dispatch_indirect(gpu::Buffer{std::uint32_t(c.i[0])}, std::size_t(c.i[1]));
+                break;
             case Op::WriteBuffer: {
                 gpu::BufferWrite w = writes_[c.index];
                 w.data = gpu::Range{c.size ? bytes_.data() + c.offset : nullptr, c.size};
@@ -297,6 +317,7 @@ void CommandCapture::clear() {
     bufferCopies_.clear();
     imageCopies_.clear();
     labels_.clear();
+    tables_.clear();
     bytes_.clear();
 }
 

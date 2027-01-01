@@ -363,6 +363,7 @@ bool Renderer::Impl::gi_plan_rays() {
     req.after = rtAccelPass;
     req.atlas = ps.atlas.tex;
     req.hit = rtGiHit;
+    req.sceneLight = rtGiSceneLight;
     req.scene = &rtScene;
     req.frameSerial = frameSerial;
     req.drawCalls = &stats.drawCalls;

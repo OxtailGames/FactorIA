@@ -164,6 +164,11 @@ std::vector<FeatureDef> build_table() {
         {"raytracingPipeline", FeatureKind::Capability, bit(FeatureBackend::Metal), "", nullptr,
          "The GPU has ray tracing pipelines and shader binding tables (DXR 1.0 and VK_KHR_ray_tracing_pipeline). "
          "Reported only: the engine traces with inline ray queries in compute shaders and never uses them."});
+    t.push_back(
+        {"raytracingTextures", FeatureKind::Capability, bit(FeatureBackend::Metal), "", nullptr,
+         "A ray tracing kernel can sample the textures of what a ray hits: the device traces rays and has a texture "
+         "table (bindless descriptors on Direct3D 12 and Vulkan, argument buffers tier 2 on Metal). Without it a hit "
+         "has the flat colour and the factors of its material."});
     // Two eyes in one pass (M124): the device's answer (Features::clipDistance), like ray tracing's rows.
     t.push_back(
         {"singlePassStereo", FeatureKind::Capability, bit(FeatureBackend::Metal) | bit(FeatureBackend::D3d11), "",
@@ -752,9 +757,9 @@ int latency_row_index(std::string_view name) {
     return name == "reflex" ? 0 : name == "antilag2" ? 1 : name == "xell" ? 2 : -1;
 }
 
-// The ray tracing rows: 0 raytracing, 1 raytracingPipeline; -1 any other.
+// The ray tracing rows: 0 raytracing, 1 raytracingPipeline, 2 raytracingTextures; -1 any other.
 int raytracing_row_index(std::string_view name) {
-    return name == "raytracing" ? 0 : name == "raytracingPipeline" ? 1 : -1;
+    return name == "raytracing" ? 0 : name == "raytracingPipeline" ? 1 : name == "raytracingTextures" ? 2 : -1;
 }
 
 // The rows of the table that a feature profile can leave out (M89): the feature that carries each. A row not listed here is in every
@@ -766,6 +771,7 @@ struct RowFeature {
 constexpr RowFeature kRowFeatures[] = {
     {"raytracing", Feature::RayTracing},
     {"raytracingPipeline", Feature::RayTracing},
+    {"raytracingTextures", Feature::RayTracing},
     {"computeShaders", Feature::ComputeShaders},
     {"postMaterials", Feature::CustomShaders},
     {"motionVectors", Feature::PostFx3D},
@@ -944,7 +950,13 @@ bool feature_supported(const FeatureEnv& env, int index, std::string* why) {
     }
     if (const int rt = raytracing_row_index(f.name); rt >= 0) {
         // Before the Headless check: D3D12 and Vulkan are Headless in the table's columns and are the backends that trace.
-        const bool yes = rt == 0 ? env.rayTracing : env.rayTracingPipeline;
+        if (rt == 2 && env.rayTracing) {
+            if (!env.textureTable && why)
+                *why = env.textureTableWhy.empty() ? "this device has no texture table a kernel can sample"
+                                                   : env.textureTableWhy;
+            return env.textureTable;
+        }
+        const bool yes = rt == 1 ? env.rayTracingPipeline : env.rayTracing;
         if (!yes && why) {
             if (rt == 1 && env.rayTracing)
                 *why =
@@ -1128,6 +1140,7 @@ FeatureEnv feature_env_from_device(const gpu::Device& device) {
     std::string why;
     device.ray_tracing_status(&why);
     set_ray_tracing_env(env, device.features(), why);
+    env.textureTable = device.texture_table_supported(&env.textureTableWhy);
     env.clipDistance = device.features().clipDistance;
     env.shadingRateImage = device.features().shadingRateImage;
     return env;

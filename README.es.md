@@ -1,10 +1,10 @@
-<!-- follows README.md sha256:5cf7c5ce30c703bc -->
+<!-- follows README.md sha256:5418e099a8928e2f -->
 # FactorIA
 
 [English](README.md) | **Español**
 
 > La versión en inglés es la referencia: si esta traducción difiere de ella, prevalece la versión en inglés. Traducción
-> del [README en inglés](README.md), al día en la versión 0.84.
+> del [README en inglés](README.md), al día en la versión 0.85.
 
 Motor de juegos 2D/3D en C++20, hecho para que las IAs puedan crear juegos.
 
@@ -32,7 +32,7 @@ Se compila para Windows, macOS, Linux, iOS y Android desde un único código fue
 
 ## Estado
 
-Versión 0.84 (CHANGELOG.md dice qué añadió cada versión). Los módulos del motor, la CLI `factoria`, el servidor MCP, el
+Versión 0.85 (CHANGELOG.md dice qué añadió cada versión). Los módulos del motor, la CLI `factoria`, el servidor MCP, el
 centro de IA y el editor funcionan, y los 13 juegos de ejemplo de `examples/` (contados el 2026-12-25) los crearon agentes
 de IA a través de la interfaz pública; sus tests se ejecutan con la batería de tests en una compilación Release
 (`ctest -L example`). Seis son juegos de referencia: Lantern Keep (un plataformas 2D con menús, ranuras de guardado,
@@ -171,7 +171,7 @@ Empieza por las tres primeras; la guía para IAs es lo primero que lee un agente
 Temas, una página cada uno:
 
 - Arte 2D y 3D: [docs/ASSETS.md](docs/ASSETS.md) (generar, importar y distribuir arte, sonido y modelos; ajustes de importación y procedencia), [docs/IMAGES.md](docs/IMAGES.md) (imágenes por capas), [docs/VECTOR.md](docs/VECTOR.md) (ilustración vectorial e importación de SVG), [docs/MODELING.md](docs/MODELING.md) (modelos 3D como datos), [docs/RIGGING.md](docs/RIGGING.md) (esqueletos para modelos 3D), [docs/ANIMATION.md](docs/ANIMATION.md) (clips esqueléticos y 2D, máquinas de estados, tweens).
-- Aspecto y sensación: [docs/PARTICLES.md](docs/PARTICLES.md) (efectos de partículas), [docs/EFFECTS.md](docs/EFFECTS.md) (efectos visuales y de audio), [docs/GAME_FEEL.md](docs/GAME_FEEL.md) (sacudida, parada de impacto, destello, retroceso, aplastar y estirar), [docs/GAME_DESIGN.md](docs/GAME_DESIGN.md) (principios de diseño de juegos para una IA y las cifras de play.auto que los comprueban), [docs/SHADERS.md](docs/SHADERS.md) (shaders propios por material), [docs/RENDERING.md](docs/RENDERING.md) (cámaras que dibujan en texturas, fotografías del mundo), [docs/UPSCALING.md](docs/UPSCALING.md) (ajustes del reescalado, antialiasing temporal, preajustes gráficos), [docs/LATENCY.md](docs/LATENCY.md) (baja latencia: AMD Anti-Lag 2, Intel XeLL, el control de ritmo del propio motor), [docs/FRAME_GENERATION.md](docs/FRAME_GENERATION.md) (generación de fotogramas: fotogramas de DLSS, FSR 3 y XeSS generados entre los renderizados), [docs/RAY_TRACING.md](docs/RAY_TRACING.md) (trazado de rayos: los ajustes, `render.supports` por backend y lo que existe hasta ahora).
+- Aspecto y sensación: [docs/PARTICLES.md](docs/PARTICLES.md) (efectos de partículas), [docs/EFFECTS.md](docs/EFFECTS.md) (efectos visuales y de audio), [docs/GAME_FEEL.md](docs/GAME_FEEL.md) (sacudida, parada de impacto, destello, retroceso, aplastar y estirar), [docs/GAME_DESIGN.md](docs/GAME_DESIGN.md) (principios de diseño de juegos para una IA y las cifras de play.auto que los comprueban), [docs/SHADERS.md](docs/SHADERS.md) (shaders propios por material), [docs/RENDERING.md](docs/RENDERING.md) (cámaras que dibujan en texturas, fotografías del mundo), [docs/UPSCALING.md](docs/UPSCALING.md) (ajustes del reescalado, antialiasing temporal, preajustes gráficos), [docs/LATENCY.md](docs/LATENCY.md) (baja latencia: AMD Anti-Lag 2, Intel XeLL, el control de ritmo del propio motor), [docs/FRAME_GENERATION.md](docs/FRAME_GENERATION.md) (generación de fotogramas: fotogramas de DLSS, FSR 3 y XeSS generados entre los renderizados), [docs/RAY_TRACING.md](docs/RAY_TRACING.md) (trazado de rayos: los ajustes, `render.supports` por backend y lo que existe hasta ahora), [docs/RAY_TRACING_HITS.md](docs/RAY_TRACING_HITS.md) (qué ve un rayo trazado donde impacta), [docs/RAY_TRACING_MANY_LIGHTS.md](docs/RAY_TRACING_MANY_LIGHTS.md) (sombras de cientos de luces).
 - Sonido: [docs/SOUND.md](docs/SOUND.md) (parches de sonido y documentos de audio), [docs/MUSIC.md](docs/MUSIC.md) (canciones como datos).
 - Texto y menús: [docs/TEXT.md](docs/TEXT.md) (fuentes, fuentes de reserva, composición tipográfica, texto de derecha a izquierda, tamaño del texto), [docs/LOCALIZATION.md](docs/LOCALIZATION.md) (tablas de textos, campos `key`, la API `i18n`), [docs/MENUS.md](docs/MENUS.md) (menú principal, opciones, créditos, pantalla de carga, pausa), [docs/UI.md](docs/UI.md) (movimiento declarado de la interfaz: aparecer, irse, pasar el cursor, pulsar, sin código de tweens).
 - Flotar en el agua: [docs/WATER_PHYSICS.md](docs/WATER_PHYSICS.md) (un RigidBody3D con un Buoyancy flota sobre Water: puntos de flotación, empuje, resistencia, la corriente).

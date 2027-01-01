@@ -58,6 +58,9 @@ kernel void rt_shadow_local(instance_acceleration_structure tlas [[buffer(0)]],
                             constant RtEffectParams& params [[buffer(1)]],
                             texture2d<float, access::read> prepass [[texture(1)]],
                             constant RtLocalParams& local [[buffer(3)]],
+#ifdef FA_RT_SURFACES
+                            const device RtInstanceRecord* records [[buffer(8)]], FA_RT_SURFACE_ARGS
+#endif
                             uint2 id [[thread_position_in_grid]]) {
     if (id.x >= uint(params.image.x) || id.y >= uint(params.image.y)) return;
     const bool soft = params.user1.y > 0.5;
@@ -75,6 +78,11 @@ kernel void rt_shadow_local(instance_acceleration_structure tlas [[buffer(0)]],
     const float3 origin = pos + n * (params.user0.x + params.user0.y * depth);
     const uint count = min(uint(local.header.x), 3u);
     const float stopMetres = max(local.header.y, 0.0), stopCap = clamp(local.header.z, 0.0, 0.5);
+#ifdef FA_RT_SURFACES
+    FA_RT_RES_DECL
+    RtRayCone cone = rt_pixel_cone(params.rayOY.xyz, params.rayDY.xyz, depth, params.image.w);
+    cone.spread = 0.0;  // the pixel's footprint on the receiver
+#endif
     float vis[3] = {1.0, 1.0, 1.0};
     for (uint li = 0u; li < count; ++li) {
         const RtLocalLight L = local.lights[li];
@@ -122,7 +130,11 @@ kernel void rt_shadow_local(instance_acceleration_structure tlas [[buffer(0)]],
             intersection_params ip;
             ip.accept_any_intersection(true);
             q.reset(r, tlas, kRtMaskCastsShadow, ip);
+#ifdef FA_RT_SURFACES
+            RT_ALPHA_PROCEED(q, res, r.direction, cone);
+#else
             while (q.next()) {}  // a non-opaque candidate (a cutout) is never committed here
+#endif
             lit += q.get_committed_intersection_type() == intersection_type::triangle ? 0.0 : 1.0;
         }
         vis[li] = lit / float(rays);

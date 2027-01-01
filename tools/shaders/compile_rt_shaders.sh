@@ -9,12 +9,12 @@
 #
 # A header holds three blobs:
 #   dxil   the D3D12 kernel: DXC `-T cs_6_5` of the .hlsl (DXIL, signed by dxil.dll / libdxil.so)
-#   spirv  the Vulkan kernel: DXC `-spirv -fspv-target-env=vulkan1.2 -fspv-extension=SPV_KHR_ray_query` of the same .hlsl
+#   spirv  the Vulkan kernel: DXC `-spirv -fspv-target-env=vulkan1.2 -fspv-extension=SPV_KHR_ray_query -fspv-extension=SPV_EXT_descriptor_indexing` of the same .hlsl
 #   msl    the Metal kernel: the .metal text, its quoted `#include "x"` lines replaced by the text of x (MSL 2.4; the renderer compiles it at run time)
 # DXC is the pinned release of fa/tooling/setup.h (`factoria setup dxc` installs it into
 # ${FACTORIA_HOME:-$HOME/.factoria}/tools/dxc/<version>/; $FA_DXC_DIR names a folder of your own). It exists for Windows (x64, arm64) and
-# Linux x86_64 only. Where there is none (a Mac), the dxil and spirv blobs of the committed header are kept as they are, the msl blob
-# is regenerated, and a .hlsl that changed since those blobs were made is reported as STALE (exit status 2 under --check): commit the
+# Linux x86_64 only. Where there is none (a Mac), the dxil and spirv blobs of the committed header are kept as they are (empty for
+# a new kernel), the msl blob is regenerated, and a .hlsl that changed since those blobs were made is reported as STALE (exit status 2 under --check): commit the
 # change and the Linux CI job regenerates the blobs, fails with the diff and uploads the headers as the artifact `rt-shader-headers`.
 # The DXIL and the SPIR-V DXC writes are the same bytes on every host (a test of the repository compares the Windows and the Linux ones).
 set -euo pipefail
@@ -30,7 +30,7 @@ NAMES=()
 for arg in "$@"; do
     case "$arg" in
         --check) CHECK=1 ;;
-        -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "unknown option $arg (--check, --help)" >&2; exit 1 ;;
         *) NAMES+=("$arg") ;;
     esac
@@ -85,6 +85,11 @@ emit_blob() {
     printf '};\n// END %s\n' "$label"
 }
 
+# empty_blob <label> <name>: the blob of a kernel DXC has not compiled yet (a zero-size C array would not be C++).
+empty_blob() {
+    printf '// BEGIN %s sha256=missing bytes=0\ninline constexpr std::array<std::uint8_t, 0> %s{};\n// END %s\n' "$1" "$2" "$1"
+}
+
 # expand_includes <file>: the text of the file with every `#include "name"` line (the quotes: `<name>` stays) replaced by the text of that file, next to
 # the including one, recursively. A file without such a line is written as it is, so a kernel with no include keeps the bytes (and the
 # hashes) it always had. The Metal library is compiled at run time from ONE string, so the .metal text embedded in the header is the expanded one;
@@ -107,6 +112,7 @@ meta_of() { sed -n "s|^// $1: *||p" "$2" | head -n 1; }
 
 stale=0
 changed=0
+failed=""  # the kernels DXC refused: the rest are still generated, so one run shows every error
 generate() {
     local name="$1" hlsl="$SRC/$1.hlsl" msl="$SRC/$1.metal" existing="$OUT/$1.rt.h"
     local out="$TMP/$name.rt.h" prefix hlslHash mslHash dxcUsed
@@ -122,39 +128,47 @@ generate() {
     if [ -n "$DXC" ]; then
         # -Wno-ignored-attributes: the [[vk::...]] attributes mean nothing to the DXIL compile.
         "$DXC" -T cs_6_5 -E main -Wno-ignored-attributes -Fo "$TMP/$name/dxil.bin" "$hlsl" >"$TMP/$name/dxil.log" 2>&1 ||
-            { cat "$TMP/$name/dxil.log" >&2; echo "error: DXC could not compile $hlsl to DXIL" >&2; exit 1; }
-        "$DXC" -spirv -fspv-target-env=vulkan1.2 -fspv-extension=SPV_KHR_ray_query -T cs_6_5 -E main \
+            { cat "$TMP/$name/dxil.log" >&2; echo "error: DXC could not compile $hlsl to DXIL" >&2; failed="$failed $name"; return 0; }
+        # -fspv-extension names the ONLY extensions allowed: the second one is the unbounded texture array of rt_surface.hlsli.
+        "$DXC" -spirv -fspv-target-env=vulkan1.2 -fspv-extension=SPV_KHR_ray_query \
+            -fspv-extension=SPV_EXT_descriptor_indexing -T cs_6_5 -E main \
             -Fo "$TMP/$name/spirv.bin" "$hlsl" >"$TMP/$name/spirv.log" 2>&1 ||
-            { cat "$TMP/$name/spirv.log" >&2; echo "error: DXC could not compile $hlsl to SPIR-V" >&2; exit 1; }
+            { cat "$TMP/$name/spirv.log" >&2; echo "error: DXC could not compile $hlsl to SPIR-V" >&2; failed="$failed $name"; return 0; }
         dxcUsed="$DXC_VERSION"
     else
-        if [ ! -f "$existing" ]; then
-            echo "error: $name has no committed header and no DXC is here to make its DXIL and SPIR-V: run this on Windows or Linux x86_64 after \`factoria setup dxc\`, or let the Linux CI job do it (artifact rt-shader-headers)" >&2
-            exit 1
+        if [ -f "$existing" ]; then
+            dxcUsed="$(meta_of dxc-version "$existing")"
+            hlslHash="$(meta_of hlsl-sha256 "$existing")"
+            section_of dxil "$existing" >"$TMP/$name/dxil.block"
+            section_of spirv "$existing" >"$TMP/$name/spirv.block"
+        else
+            # A new kernel: empty DXIL and SPIR-V until the Linux CI job makes them.
+            dxcUsed="none"
+            hlslHash="missing"
+            empty_blob dxil "${prefix}Dxil" >"$TMP/$name/dxil.block"
+            empty_blob spirv "${prefix}Spirv" >"$TMP/$name/spirv.block"
         fi
-        dxcUsed="$(meta_of dxc-version "$existing")"
-        hlslHash="$(meta_of hlsl-sha256 "$existing")"
         if [ "$hlslHash" != "$hlslNow" ]; then
-            echo "STALE: $hlsl changed after the DXIL and SPIR-V of ${existing#"$ROOT"/} were made; the Linux CI job regenerates them (artifact rt-shader-headers)" >&2
+            echo "STALE: ${existing#"$ROOT"/} has no DXIL and SPIR-V of this ${hlsl#"$ROOT"/}; the Linux CI job makes them (artifact rt-shader-headers)" >&2
             stale=1
         fi
+    fi
+    if [ -n "$DXC" ]; then
+        emit_blob dxil "$TMP/$name/dxil.bin" 0 "${prefix}Dxil" >"$TMP/$name/dxil.block"
+        emit_blob spirv "$TMP/$name/spirv.bin" 0 "${prefix}Spirv" >"$TMP/$name/spirv.block"
     fi
     {
         printf '// Generated by tools/shaders/compile_rt_shaders.sh from engine/render/shaders/rt/%s.hlsl and %s.metal. Do not edit.\n' "$name" "$name"
         printf '// dxc-version: %s\n// hlsl-sha256: %s\n// msl-sha256: %s\n' "$dxcUsed" "$hlslHash" "$mslHash"
         printf '// dxil: DXC -T cs_6_5 (D3D12). spirv: DXC -spirv vulkan1.2 + SPV_KHR_ray_query (Vulkan). msl: the .metal text, NUL-terminated (Metal, MSL 2.4).\n'
-        printf '#pragma once\n#include <cstdint>\n\nnamespace fa::rt_kernels {\n\n'
+        printf '#pragma once\n'
+        if grep -q 'std::array' "$TMP/$name/dxil.block"; then printf '#include <array>\n'; fi
+        printf '#include <cstdint>\n\nnamespace fa::rt_kernels {\n\n'
         printf 'inline constexpr const char* %sDxcVersion = "%s";\n' "$prefix" "$dxcUsed"
         printf 'inline constexpr const char* %sHlslSha256 = "%s";\n' "$prefix" "$hlslHash"
         printf 'inline constexpr const char* %sMslSha256 = "%s";\n' "$prefix" "$mslHash"
         printf 'inline constexpr const char* %sMslEntry = "%s";\n\n' "$prefix" "$name"
-        if [ -n "$DXC" ]; then
-            emit_blob dxil "$TMP/$name/dxil.bin" 0 "${prefix}Dxil"
-            emit_blob spirv "$TMP/$name/spirv.bin" 0 "${prefix}Spirv"
-        else
-            section_of dxil "$existing"
-            section_of spirv "$existing"
-        fi
+        cat "$TMP/$name/dxil.block" "$TMP/$name/spirv.block"
         emit_blob msl "$TMP/$name/expanded.metal" 1 "${prefix}Msl"
         printf '\n}  // namespace fa::rt_kernels\n'
     } >"$out"
@@ -182,6 +196,10 @@ for input in "$SRC"/*.hlsl; do
 done
 if [ "$ran" = 0 ]; then
     echo "error: no ray tracing kernel matched (kernels: $(cd "$SRC" && ls *.hlsl 2>/dev/null | sed 's/\.hlsl$//' | tr '\n' ' '))" >&2
+    exit 1
+fi
+if [ -n "$failed" ]; then
+    echo "error: DXC refused these kernels, whose headers were left as they were:$failed" >&2
     exit 1
 fi
 if [ "$stale" = 1 ] && [ "$CHECK" = 1 ]; then exit 2; fi

@@ -7,6 +7,7 @@
 #include "test_util.h"
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cmath>
 #include <cstddef>
@@ -19,16 +20,21 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/components.h"
+#include "fa/scene/voxel_doc.h"
+#include "fa/scene/voxel_volume.h"
 #include "fa/scene/water.h"
 #include "gpu/recording_device.h"
+#include "light_grid_scene.h"
 #include "renderer_test_access.h"
 #include "renderer_water.h"
 #include "rt_denoise.h"
 #include "rt_effect.h"
 #include "rt_scene.h"
+#include "rt_scene_light.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -383,6 +389,11 @@ struct Rig {
         s.shadows = shadows;
         renderer.set_ray_tracing(s);
     }
+    void path_tracer() {  // only while it draws does the light grid take what glows
+        render::PathTracerSettings s;
+        s.enabled = true;
+        renderer.set_path_tracer(s);
+    }
     void frame(World& w) {
         renderer.update(w);
         renderer.begin_frame();
@@ -548,6 +559,272 @@ TEST_CASE("rt effect: no pass without a sun that casts, and none without a light
         CHECK(r.compute_passes().empty());
         CHECK(r.effects().empty());
     }
+}
+
+TEST_CASE("rt effect: the grid of lights is built and uploaded only while something traces") {
+    Rig r;
+    World w;
+    make_scene(w);
+    Entity lamp = make(w, "lamp", {2, 2, 0});
+    w.add<Light>(lamp).type = LightType::Point;
+    Entity behind = make(w, "behind the camera", {0, 3, 60});
+    w.add<Light>(behind).type = LightType::Spot;
+    Entity bad = make(w, "no range", {0, 1, 0});
+    auto& none = w.add<Light>(bad);
+    none.type = LightType::Point;
+    none.range = 0.0f;
+    Entity glow = make(w, "glow", {-2, 1, 0});
+    auto& mr = w.add<MeshRenderer>(glow);
+    mr.mesh = "cube";
+    mr.emissive = Color{1.0f, 0.5f, 0.0f, 1.0f};
+    mr.emissiveStrength = 3.0f;
+    render::LightGridScene& grid = *RendererTestAccess::light_grid(r.renderer);
+    // The recorded commands of the frame that name one of the grid's buffers.
+    const auto uploads = [&] {
+        int n = 0;
+        for (const std::string& line : r.lines()) n += line.find("light grid") != std::string::npos ? 1 : 0;
+        return n;
+    };
+
+    // Ray tracing off: no input, no buffer, no copy, no number.
+    for (int i = 0; i < 3; ++i) r.frame(w);
+    CHECK(uploads() == 0);
+    CHECK(grid.lights_buffer().id == 0);
+    CHECK(grid.grid.lights().empty());
+    CHECK(r.renderer.stats().lightGridLights == 0);
+    CHECK(r.renderer.stats().lightGridRefused == 0);
+
+    r.rays(render::RtShadows::Hard);
+    r.dev->clear_commands();
+    r.frame(w);
+    CHECK(r.errors().empty());
+    CHECK(uploads() > 0);
+    CHECK(grid.lights_buffer().id != 0);
+    CHECK(r.renderer.stats().lightGridLights == 3);    // the sun, the lamp, the one off screen
+    CHECK(r.renderer.stats().lightGridEmitters == 0);  // only the path tracer samples what glows
+    CHECK(grid.grid.triangles().empty());
+
+    r.path_tracer();  // turned on later in the same scene: the cube that glows is there in the first frame
+    r.frame(w);
+    CHECK(r.errors().empty());
+    CHECK(r.renderer.stats().lightGridLights == 4);
+    CHECK(r.renderer.stats().lightGridEmitters == 1);
+    CHECK(r.renderer.stats().lightGridRefused == 1);
+    CHECK(r.renderer.stats().lightGridCells > 0);
+    CHECK(grid.grid.triangles().size() == 12);
+    std::vector<std::uint32_t> at;
+    grid.grid.lookup({2, 1, 0}, at);
+    CHECK(at.size() == 3);  // the sun, the lamp and the cube; the spot far behind does not reach
+
+    // Nothing moved: nothing is built nor uploaded again, although the camera turned.
+    r.frame(w);
+    w.get<Transform>(w.find("cam"))->rotation = {0, 25, 0};
+    r.dev->clear_commands();
+    r.frame(w);
+    CHECK(uploads() == 0);
+    w.get<Transform>(lamp)->position = {3, 2, 0};
+    r.dev->clear_commands();
+    r.frame(w);
+    CHECK(uploads() > 0);
+    CHECK(r.errors().empty());
+
+    render::RayTracingSettings off;
+    off.enabled = false;
+    r.renderer.set_ray_tracing(off);
+    r.renderer.set_path_tracer({});  // it reads the grid too, and keeps it while it is on
+    r.dev->clear_commands();
+    r.frame(w);
+    CHECK(uploads() == 0);
+    CHECK(grid.lights_buffer().id == 0);
+    CHECK(grid.grid.lights().empty());
+    CHECK(r.renderer.stats().lightGridLights == 0);
+    CHECK(r.errors().empty());
+
+    // A shutdown with the grid built frees its buffers while the device is open.
+    r.rays(render::RtShadows::Hard);
+    r.frame(w);
+    CHECK(grid.lights_buffer().id != 0);
+    const auto complaints = std::make_shared<std::atomic<int>>(0);
+    const int sink = add_log_sink([complaints](const LogEntry& e) {
+        if (e.level >= LogLevel::Warn) ++*complaints;
+    });
+    r.renderer.shutdown();
+    remove_log_sink(sink);
+    CHECK(complaints->load() == 0);
+    CHECK(RendererTestAccess::light_grid(r.renderer) == nullptr);
+}
+
+TEST_CASE("rt effect: a mesh made at run time gets the triangles of the grid only for a part that glows") {
+    const std::string file = fs::path_to_utf8(gfx().projectDir / fs::path_from_utf8("grid_glow.voxel.json"));
+    VoxelDoc doc = *make_voxel_doc({4, 4, 4});
+    doc.frames.clear();
+    doc.frames.push_back(VoxelFrame{});
+    doc.grids.clear();
+    VoxelGrid cells(4, 4, 4);
+    cells.set(1, 1, 1, 1);
+    doc.grids.push_back(cells);
+    doc.palette[1] = VoxelColor{255, 200, 100, 255};
+    doc.materials[1].emissive = 1.0f;
+    REQUIRE(fs::write_text(file, voxel_doc_to_json(doc).dump(2)).ok());
+    clear_voxel_doc_cache();
+
+    Rig r;
+    World w;
+    make_scene(w, true, false);
+    MeshInput in;
+    in.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
+    in.indices = {0, 1, 2};
+    const auto lit = w.meshes().create(in);
+    const auto dark = w.meshes().create(in);
+    REQUIRE(lit.ok());
+    REQUIRE(dark.ok());
+    Entity glow = make(w, "glow", {-2, 1, 0});
+    auto& mr = w.add<MeshRenderer>(glow);
+    mr.mesh = lit.value();
+    mr.emissive = Color{1.0f, 1.0f, 1.0f, 1.0f};
+    Entity plain = make(w, "plain", {2, 1, 0});
+    w.add<MeshRenderer>(plain).mesh = dark.value();
+    Entity block = make(w, "block", {0, 1, 2});
+    w.add<VoxelVolume>(block).document = file;
+    voxel_volume_ensure_built(*w.get<VoxelVolume>(block));
+
+    r.rays(render::RtShadows::Hard);
+    r.path_tracer();
+    for (int i = 0; i < 3; ++i) r.frame(w);
+    CHECK(r.errors().empty());
+    const render::MeshAsset* litAsset = RendererTestAccess::find_procedural(r.renderer, lit.value());
+    const render::MeshAsset* darkAsset = RendererTestAccess::find_procedural(r.renderer, dark.value());
+    REQUIRE(litAsset);
+    REQUIRE(darkAsset);
+    REQUIRE(litAsset->parts.size() == 1);
+    REQUIRE(darkAsset->parts.size() == 1);
+    CHECK(litAsset->parts[0].emitter != nullptr);
+    CHECK(darkAsset->parts[0].emitter == nullptr);
+    render::LightGridScene& grid = *RendererTestAccess::light_grid(r.renderer);
+    CHECK(r.renderer.stats().lightGridEmitters == 2);  // the triangle and the cube of voxels
+    CHECK(grid.grid.triangles().size() == 1 + 12);
+    const std::uint64_t fills = grid.fills();
+    for (int i = 0; i < 3; ++i) r.frame(w);
+    CHECK(grid.fills() == fills);
+
+    // New data: the triangles are made again, at the next gathering.
+    in.indices = {0, 1, 2, 2, 1, 3};
+    REQUIRE(w.meshes().update(lit.value(), in).ok());
+    r.frame(w);
+    CHECK(grid.fills() > fills);
+    CHECK(grid.grid.triangles().size() == 2 + 12);
+    CHECK(r.errors().empty());
+}
+
+namespace {
+
+// Separated cubes of one voxel, one per palette entry 1..entries; those in `glowing` have an emissive material.
+std::string write_glow_voxels(const std::string& name, int entries, const std::vector<int>& glowing) {
+    const std::string file = fs::path_to_utf8(gfx().projectDir / fs::path_from_utf8(name));
+    VoxelDoc doc = *make_voxel_doc({8, 8, 8});
+    doc.frames.clear();
+    doc.frames.push_back(VoxelFrame{});
+    doc.grids.clear();
+    VoxelGrid cells(8, 8, 8);
+    for (int i = 0; i < entries; ++i)
+        cells.set(1 + 2 * (i % 3), 1 + 2 * (i / 3 % 2), 1 + 2 * (i / 6), std::uint8_t(i + 1));
+    doc.grids.push_back(cells);
+    for (int i = 1; i <= entries; ++i) doc.palette[std::size_t(i)] = VoxelColor{0, std::uint8_t(20 * i), 0, 255};
+    doc.palette[1] = VoxelColor{255, 0, 0, 255};
+    doc.palette[2] = VoxelColor{0, 255, 0, 255};
+    for (int i : glowing) doc.materials[std::size_t(i)].emissive = 1.0f;
+    REQUIRE(fs::write_text(file, voxel_doc_to_json(doc).dump(2)).ok());
+    clear_voxel_doc_cache();
+    return file;
+}
+
+// The colours of the emissive lights of the grid.
+std::vector<Vec3> grid_glow_colours(const render::LightGridScene& grid) {
+    std::vector<Vec3> out;
+    for (const render::RtGridLight& l : grid.grid.lights())
+        if (l.colorType[3] == float(render::GridLightType::Emitter))
+            out.push_back({l.colorType[0], l.colorType[1], l.colorType[2]});
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("rt effect: a voxel volume lights the grid only with the triangles of its materials that glow") {
+    auto lit_by = [](const std::string& file, Rig& r, World& w) {
+        make_scene(w, true, false);
+        Entity block = make(w, "block", {0, 1, 2});
+        w.add<VoxelVolume>(block).document = file;
+        voxel_volume_ensure_built(*w.get<VoxelVolume>(block));
+        r.rays(render::RtShadows::Hard);
+        r.path_tracer();
+        for (int i = 0; i < 3; ++i) r.frame(w);
+        CHECK(r.errors().empty());
+        return RendererTestAccess::light_grid(r.renderer);
+    };
+    SUBCASE("no material glows") {
+        Rig r;
+        World w;
+        render::LightGridScene* grid = lit_by(write_glow_voxels("grid_dull.voxel.json", 3, {}), r, w);
+        CHECK(r.renderer.stats().lightGridEmitters == 0);
+        CHECK(grid->grid.triangles().empty());
+    }
+    SUBCASE("one of three glows: its triangles, in its colour") {
+        Rig r;
+        World w;
+        render::LightGridScene* grid = lit_by(write_glow_voxels("grid_one.voxel.json", 3, {2}), r, w);
+        CHECK(r.renderer.stats().lightGridEmitters == 1);
+        CHECK(grid->grid.triangles().size() == 12);
+        const std::vector<Vec3> colours = grid_glow_colours(*grid);
+        REQUIRE(colours.size() == 1);
+        CHECK(colours[0].x == 0.0f);
+        CHECK(colours[0].y == doctest::Approx(1.0f));
+        CHECK(colours[0].z == 0.0f);
+    }
+    SUBCASE("each glowing colour is a light of its own, and past eight the dimmest become one") {
+        Rig r;
+        World w;
+        render::LightGridScene* grid =
+            lit_by(write_glow_voxels("grid_many.voxel.json", 10, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}), r, w);
+        CHECK(r.renderer.stats().lightGridEmitters == 8);
+        CHECK(grid->grid.triangles().size() == 10 * 12);
+        // Red is one of the dimmest: it is only in the light the dimmest ones make together.
+        int reddish = 0;
+        for (const Vec3& c : grid_glow_colours(*grid)) reddish += c.x > 0.0f ? 1 : 0;
+        CHECK(reddish == 1);
+    }
+}
+
+TEST_CASE("rt effect: a run time mesh drawn as subsets by MeshRenderer.materials glows like the whole") {
+    Rig r;
+    World w;
+    make_scene(w, true, false);
+    MeshInput in;
+    in.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
+    in.indices = {0, 1, 2, 2, 1, 3};
+    MeshSubmesh a, b;
+    a.material.name = "a";
+    a.count = 3;
+    b.material.name = "b";
+    b.start = 3;
+    b.count = 3;
+    in.submeshes = {a, b};
+    const auto mesh = w.meshes().create(in);
+    REQUIRE_MESSAGE(mesh.ok(), (mesh.ok() ? "" : mesh.error().message));
+    Entity glow = make(w, "glow", {-2, 1, 0});
+    auto& mr = w.add<MeshRenderer>(glow);
+    mr.mesh = mesh.value();
+    mr.emissive = Color{1.0f, 1.0f, 1.0f, 1.0f};
+    // Part "a" takes a material that cannot load: it is not traced, and the subset of "b" alone is, with its own triangle.
+    mr.materials = Json{{"a", "no_such.material.json"}};
+    r.rays(render::RtShadows::Hard);
+    r.path_tracer();
+    for (int i = 0; i < 3; ++i) r.frame(w);
+    CHECK(r.errors().empty());
+    CHECK(r.renderer.stats().lightGridEmitters == 1);
+    const render::LightGridScene& grid = *RendererTestAccess::light_grid(r.renderer);
+    REQUIRE(grid.grid.triangles().size() == 1);
+    CHECK(grid.grid.triangles()[0].v0Area[0] == doctest::Approx(-2.0f));
+    CHECK(grid.grid.triangles()[0].v0Area[1] == doctest::Approx(2.0f));  // part "a" starts at y = 1
 }
 
 TEST_CASE("rt effect: turning the setting off frees the kernel and the image, and ray tracing off frees all") {
@@ -760,6 +1037,223 @@ TEST_CASE("rt effect: a second camera draws no rays of its own, and a render sca
     CHECK(RendererTestAccess::rt_effect_failure(r.renderer).empty());
     CHECK(log.count("could not run") == 0);
     CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask > 0);
+}
+
+TEST_CASE("rt effect: glass gets the coloured shadow pass and an image twice as wide; no glass, solidShadow and a "
+          "caster that lets nothing through cost nothing") {
+    for (render::RtShadows mode : {render::RtShadows::Hard, render::RtShadows::Soft}) {
+        INFO("mode " << int(mode));
+        const std::size_t plain = mode == render::RtShadows::Hard ? 1u : 2u;  // the trace (and the pack)
+        Rig r;
+        r.rays(mode);
+        World w;
+        make_scene(w);
+        warm(r, w, 5);
+        r.dev->clear_commands();
+        r.frame(w);
+        CHECK(r.compute_passes().size() == plain);
+        CHECK(count_of(r.lines(), "dispatch 20 12 1") == int(plain));
+        CHECK(RendererTestAccess::rt_scene(r.renderer)->stats().tintCasters == 0);
+
+        Entity pane = make(w, "pane", {0, 3, 2});
+        auto& mr = w.add<MeshRenderer>(pane);
+        mr.mesh = "cube";
+        mr.transmission = 1.0f;
+        mr.color = Color{1.0f, 0.2f, 0.2f, 1.0f};
+        warm(r, w, 5);
+        r.dev->clear_commands();
+        r.frame(w);
+        INFO(r.errors());
+        CHECK(r.errors().empty());
+        CHECK(RendererTestAccess::rt_scene(r.renderer)->stats().tintCasters == 1);
+        CHECK(RendererTestAccess::rt_effect_failure(r.renderer).empty());
+        std::size_t tint = 0;
+        for (const std::string& pass : r.compute_passes())
+            if (pass.find("rt-shadows-tint") != std::string::npos) ++tint;
+        CHECK(tint == 1);
+        // The walk runs at the camera's size, whatever the width of its output.
+        CHECK(count_of(r.lines(), "dispatch 20 12 1") == int(plain + 1));
+        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask > 0);
+        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).withCascades == 0);  // the glass is walked, not mapped
+
+        // A cut-out receiver takes the mask under glass too: its programs read no colour, so it is lit there as if the
+        // glass were not there, and keeps the traced shadow of everything else.
+        const int masked = RendererTestAccess::rt_shadow_draws(r.renderer).mask;
+        MeshInput leaf;
+        leaf.positions = {-0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0.5f, 0.5f, 0, -0.5f, 0.5f, 0};
+        leaf.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+        leaf.uvs = {0, 1, 1, 1, 1, 0, 0, 0};
+        leaf.indices = {0, 1, 2, 0, 2, 3};
+        leaf.hasIndices = true;
+        MeshMaterial cut;
+        cut.name = "leaf";
+        cut.clip = true;
+        leaf.submeshes = {{cut, 0, 6}};
+        const auto leafMesh = w.meshes().create(leaf);
+        REQUIRE(leafMesh.ok());
+        auto& leafRenderer = w.add<MeshRenderer>(make(w, "leaf", {0, 1.5f, 3}));
+        leafRenderer.mesh = *leafMesh;
+        leafRenderer.castShadows = false;
+        warm(r, w, 5);
+        r.frame(w);
+        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask == masked + 1);
+
+        w.get<MeshRenderer>(pane)->solidShadow = true;
+        warm(r, w, 5);
+        r.dev->clear_commands();
+        r.frame(w);
+        CHECK(RendererTestAccess::rt_scene(r.renderer)->stats().tintCasters == 0);
+        for (const std::string& pass : r.compute_passes()) CHECK(pass.find("rt-shadows-tint") == std::string::npos);
+        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask == masked + 1);
+
+        w.get<MeshRenderer>(pane)->solidShadow = false;
+        w.get<MeshRenderer>(pane)->castShadows = false;
+        warm(r, w, 5);
+        r.dev->clear_commands();
+        r.frame(w);
+        CHECK(RendererTestAccess::rt_scene(r.renderer)->stats().tintCasters == 0);
+        for (const std::string& pass : r.compute_passes()) CHECK(pass.find("rt-shadows-tint") == std::string::npos);
+        CHECK(r.errors().empty());
+    }
+}
+
+TEST_CASE("rt effect: the traced glass leaves the maps of the camera that has the coloured image, and no other's") {
+    // The instances each shadow pass draws, pass by pass.
+    const auto casters = [](Rig& r) {
+        std::vector<int> out;
+        bool in = false;
+        for (const std::string& line : r.lines()) {
+            if (line.find("begin_pass 'shadow") != std::string::npos) {
+                in = true;
+                out.push_back(0);
+            } else if (line.find("end_pass") != std::string::npos) {
+                in = false;
+            } else if (in && line.find(": draw ") != std::string::npos) {
+                out.back() += std::atoi(line.c_str() + line.rfind(' ') + 1);
+            }
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    Rig r;
+    r.rays(render::RtShadows::Hard);
+    World w;
+    make_scene(w, true);
+    Entity second = make(w, "second", {0, 3, 12});
+    auto& c2 = w.add<Camera>(second);
+    c2.projection = Projection::Perspective;
+    c2.renderTarget = "second-view";
+    c2.renderTargetSize = {64, 48};
+    Entity pane = make(w, "pane", {0, 1, 2});
+    auto& mr = w.add<MeshRenderer>(pane);
+    mr.mesh = "cube";
+    mr.transmission = 1.0f;
+    mr.solidShadow = true;
+    warm(r, w, 5);
+    r.dev->clear_commands();
+    r.frame(w);
+    const std::vector<int> solid = casters(r);
+    REQUIRE(solid.size() == 2);
+    w.get<MeshRenderer>(pane)->solidShadow = false;
+    warm(r, w, 5);
+    r.dev->clear_commands();
+    r.frame(w);
+    INFO(r.errors());
+    CHECK(r.errors().empty());
+    CHECK(RendererTestAccess::rt_scene(r.renderer)->stats().tintCasters == 1);
+    const std::vector<int> tinted = casters(r);
+    REQUIRE(tinted.size() == 2);
+    // The second camera's maps keep the pane (one of the two passes is as before); the main camera's lose it in every
+    // cascade.
+    CHECK(tinted[1] == solid[1]);
+    CHECK(tinted[0] < solid[0]);
+}
+
+TEST_CASE("rt effect: coloured shadows with no kernel, or a refused one, leave the glass solid and say so once") {
+    const auto add_pane = [](World& w, bool solid) {
+        Entity pane = make(w, "pane", {0, 1, 2});
+        auto& mr = w.add<MeshRenderer>(pane);
+        mr.mesh = "cube";
+        mr.transmission = 1.0f;
+        mr.solidShadow = solid;
+    };
+    // The instances of the frame's shadow passes: the same as with a pane that asks for a solid shadow.
+    const auto casters = [](Rig& r) {
+        int n = 0;
+        bool in = false;
+        for (const std::string& line : r.lines()) {
+            if (line.find("begin_pass 'shadow") != std::string::npos) {
+                in = true;
+            } else if (line.find("end_pass") != std::string::npos) {
+                in = false;
+            } else if (in && line.find(": draw ") != std::string::npos) {
+                n += std::atoi(line.c_str() + line.rfind(' ') + 1);
+            }
+        }
+        return n;
+    };
+    int solid = 0;
+    {
+        Rig r;
+        r.rays(render::RtShadows::Hard);
+        World w;
+        make_scene(w);
+        add_pane(w, true);
+        warm(r, w, 5);
+        r.dev->clear_commands();
+        r.frame(w);
+        solid = casters(r);
+        REQUIRE(solid > 0);
+    }
+    SUBCASE("no code for the backend") {
+        Logs log;
+        Rig r;
+        RendererTestAccess::withhold_rt_tint_kernel(r.renderer);
+        r.rays(render::RtShadows::Hard);
+        World w;
+        make_scene(w);
+        add_pane(w, false);
+        warm(r, w, 5);
+        r.dev->clear_commands();
+        r.frame(w);
+        CHECK(casters(r) == solid);
+        CHECK(RendererTestAccess::rt_scene(r.renderer)->stats().tintCasters == 0);
+        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask > 0);  // the traced shadows stay
+        for (int i = 0; i < 3; ++i) r.frame(w);
+        CHECK(log.count("take the colour of the glass") == 1);
+        CHECK(r.errors().empty());
+    }
+    SUBCASE("the driver refuses the pipeline") {
+        // Some size of the pipeline pool holds exactly the pipelines of the frame with a solid pane: the one the coloured
+        // shadows add, rt_shadow_tint's, is then refused.
+        bool found = false;
+        for (int pool = 1; pool <= 40 && !found; ++pool) {
+            Logs log;
+            Rig r(true, pool);
+            if (!r.ok) continue;
+            r.rays(render::RtShadows::Hard);
+            World w;
+            make_scene(w);
+            add_pane(w, true);
+            for (int i = 0; i < 5; ++i) r.frame(w);
+            if (!r.errors().empty() || log.count("could not run") != 0) continue;
+            w.get<MeshRenderer>(w.find("pane"))->solidShadow = false;
+            for (int i = 0; i < 2; ++i) r.frame(w);
+            const std::string failure = RendererTestAccess::rt_effect_failure(r.renderer);
+            if (failure.find("shadows-tint") == std::string::npos) continue;
+            found = true;
+            INFO("pool " << pool << ": " << failure);
+            r.dev->clear_commands();
+            r.frame(w);
+            const std::size_t errors = r.dev->errors().size();
+            CHECK(casters(r) == solid);                                       // the glass is in the maps
+            CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask > 0);  // the traced shadows stay
+            for (int i = 0; i < 3; ++i) r.frame(w);
+            CHECK(log.count("could not run") == 1);
+            CHECK(r.dev->errors().size() == errors);
+        }
+        CHECK(found);
+    }
 }
 
 TEST_CASE("rt effect: no caster loses its shadow, the lit pass takes the cascades too wherever the rays do not see a "
@@ -2505,4 +2999,38 @@ TEST_CASE("rt pathtrace: the settings parse with a pointer to the wrong key, cla
     CHECK(wrongType.error().message.find("/render/pathTracer/enabled") != std::string::npos);
     auto notObject = parse_path_tracer_settings(Json::parse("3"), "/render/pathTracer", base);
     REQUIRE_FALSE(notObject.ok());
+}
+
+TEST_CASE("rt scene light: both kernel languages declare the constants of a hit's lighting with the C++ names") {
+    const std::vector<std::string> expected(std::begin(fa::render::kRtSceneLightParamNames),
+                                            std::end(fa::render::kRtSceneLightParamNames));
+    for (const char* file :
+         {"engine/render/shaders/rt/rt_scene_light.hlsli", "engine/render/shaders/rt/rt_scene_light.msli"}) {
+        CAPTURE(file);
+        const std::string source = read_repo_file(file);
+        REQUIRE_FALSE(source.empty());
+        std::vector<std::string> fields = struct_fields(source, "RtSceneLightParams");
+        fields.erase(std::remove(fields.begin(), fields.end(), "RtGridParams"), fields.end());  // the type of `grid`
+        for (std::string& f : fields) f = f.substr(0, f.find('['));
+        CHECK(fields == expected);
+    }
+}
+
+TEST_CASE("rt scene light: without rayTracing a lit scene traces nothing, whatever lightRays says") {
+    Rig r;
+    render::RayTracingSettings s;
+    s.lightRays = 4;  // surfaces stay full, and enabled stays false
+    r.renderer.set_ray_tracing(s);
+    World w;
+    make_scene(w);
+    for (int i = 0; i < 3; ++i) {
+        r.dev->clear_commands();
+        r.frame(w);
+        CHECK(r.errors().empty());
+        CHECK(r.compute_passes().empty());
+        CHECK(r.count(gpu::CommandKind::Dispatch) == 0);
+    }
+    CHECK(r.effects().empty());
+    CHECK(r.effects().image_count() == 0);
+    CHECK(r.effects().kernel_count() == 0);
 }

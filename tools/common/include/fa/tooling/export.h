@@ -264,6 +264,11 @@ struct ExportReport {
     std::vector<std::string>
         materials;  // the *.material.json that ship (project-relative, sorted), each with its compiled
                     // shaders <material>.json.<slang>.shader for the platform's dialects
+    // Custom materials' surface() at a ray hit (<material>.json.<slang>.rt.shader, export.rayTracingShaders): the files
+    // written, their bytes, and what told the export that the game may trace rays. 0 and empty when none was written.
+    std::uint64_t rayShaderFiles = 0;
+    std::uint64_t rayShaderBytes = 0;
+    std::string rayShadersBecause;
     std::vector<std::string>
         builtinFonts;  // the built-in fonts that are files, not inside the player ("builtin:serif"), that the project
                        // names: shipped as builtin-fonts/<file>, with their licenses in FACTORIA_NOTICES.txt

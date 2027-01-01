@@ -147,6 +147,16 @@ void Device::wait_queue(QueueKind, SyncToken) {}
 
 std::uint32_t Device::bindless_index(View) const { return kNoBindlessIndex; }
 
+bool Device::texture_table_supported(std::string* why) const {
+    if (features().bindless) return true;
+    if (why) *why = "this device has no global texture table (Features::bindless is false)";
+    return false;
+}
+
+std::uint32_t Device::texture_table_index(View view) { return bindless_index(view); }
+
+void CommandList::use_texture_table(std::span<const View>) {}
+
 NativeView Device::native_view(View) const { return {}; }
 
 Result<void> Device::wait_idle() { return {}; }

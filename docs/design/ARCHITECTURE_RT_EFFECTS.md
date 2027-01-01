@@ -130,7 +130,7 @@ To add an effect (P2b, P3a, P3b):
 
 1. Write `rt_<name>.hlsl` and `rt_<name>.metal` with the contract above (the same `RtEffectParams` block, the same algorithm), and run
    `tools/shaders/compile_rt_shaders.sh` (docs/design/ARCHITECTURE_RENDERING_RAYTRACING_SHADERS.md) to embed both blobs in the generated
-   `src/shaders/rt/rt_<name>.rt.h`; add its row to `rt_kernels.h`.
+   `src/shaders/rt/rt_<name>.rt.h`; add its row to `rt_kernels_table.h`.
 2. Add its `RtEffectKernelSpec` to `find_rt_effect_spec` (`usesRecords` for the hit's material, `usesGbuffer` for the albedo and the material).
 3. In `renderer_draw.cpp`, fill an `RtEffectRequest` (the kernel, the effect name, the prepass, the camera, `raysPerPixel`, `user0`, `user1`) and
    call `rtEffects.add_pass` after the prepass and the G-buffer are declared. List `out.res` in the reads of what samples the image.
@@ -143,8 +143,9 @@ the position and the world normal, and starts the ray at `pos + n (user0.x + use
 depth (the prepass's depth is as exact as a pixel, so the offset grows with the distance); `TMin = user0.z = 0`, `TMax = user0.w = 10000`
 metres; the direction is `lightDir`. It uses `accept_any_intersection` (a shadow ray needs a hit, not the nearest one) and the instance mask
 `0x08` (CastsShadow, rt_records.h), so only the instances that cast a shadow in the raster pass block the ray. A candidate that is not opaque (a
-cutout material) is never committed: **a cutout casts no ray of its own** (the kernel binds no alpha texture, so it cannot run the alpha test; the
-lit pass takes the cascades' shadow too wherever the frame holds one, "No caster loses its shadow" below). A blended caster casts a solid shadow, as it does in the cascades. The brief's "Opaque" mask bit was
+cutout material) is alpha tested by `rt_shadow_full` (`surfaces: full`, [ARCHITECTURE_RT_SURFACE.md](ARCHITECTURE_RT_SURFACE.md), "The kernels
+that use it"). The flat kernel never commits it: **there a cutout casts no ray of its own** (it binds no alpha texture, so it cannot run the
+test; the lit pass takes the cascades' shadow too wherever the frame holds one, "No caster loses its shadow" below). A blended caster casts a solid shadow, as it does in the cascades. The brief's "Opaque" mask bit was
 not used because it would leave out the casters the cascades draw.
 
 The kernel writes `float4(depth, visible, 0, 1)` on a mesh and `float4(1e30, 1, 0, 0)` on the sky. It puts the depth in `r` so the image can stand
@@ -174,14 +175,14 @@ ray and no denoiser: no extra pass, no extra image. A denoiser that cannot be us
 The ray traced shadow sees only what the scene's TLAS holds, and some casters are not in it or cannot block a ray. `RtSceneStats::untracedCasters`
 counts, each frame, the parts that cast a shadow in the raster pass and that the rays miss: terrain nodes, impostor cards, meshes drawn from GPU
 buffers, parts with no triangles or no vertex buffer, skinned parts over the skinning budget, the farthest instances over `maxInstances`, parts
-whose BLAS failed or waits for its build (the instances the frame's `record` found not ready), and cutouts (in the TLAS, but their triangles never
-commit a hit). The design is one bit per frame, not a per-pixel mask:
+whose BLAS failed or waits for its build (the instances the frame's `record` found not ready), and, when the shadow rays cannot test them (no
+surfaces, or no geometry record for the part), cutouts (in the TLAS, but their triangles never commit a hit). The design is one bit per frame, not a per-pixel mask:
 
 - `untracedCasters == 0`: the lit pass takes the ray traced visibility alone (`fa_ct_b.z` = 0). Nothing casts a shadow that the rays do not see,
   and the rays see no shadow the cascades would not draw (the casters of the TLAS are the ones of the shadow pass).
 - `untracedCasters > 0`: the lit pass takes `min(rt.g, cascade)` (`fa_ct_b.z` = 1). The ray traced result keeps its soft or exact edges where it
   is darker; wherever a caster the rays miss shadows the pixel, the cascade shadow darkens it, so that caster keeps its shadow. A cutout's
-  shadow is therefore the cascade's (the alpha-tested texture in the shadow map), with the cascades' resolution and seams.
+  shadow is in that case the cascade's (the alpha-tested texture in the shadow map), with the cascades' resolution and seams.
 
 The trade-off: with one untraced caster anywhere in the frame, every pixel of every mesh with a mask also takes the cascade's shadow, so a
 soft edge the rays made is hardened wherever the cascade is dark (a cascade shadow is a hard-ish map edge; `min` never lights a pixel the
@@ -270,9 +271,9 @@ that frame is not a measurement; the temporal pass's own rejection (disocclusion
 denoiser by `ran` would need a pass that decides when it executes, which the frame graph does not have.
 
 **What occludes.** Instances with the mask `0x03` (`kRtMaskOpaque | kRtMaskCutout`, `rt_records.h`). Blended surfaces (glass, water) let
-the ambient light through. An **alpha-tested instance occludes as a solid**: the kernel binds no texture and no records, so the ray is
-`RAY_FLAG_FORCE_OPAQUE` (Metal: `forced_opacity::opaque`) and a cutout's whole triangle counts. A leaf card therefore darkens more than its
-leaves would; the any-hit alpha test comes with the packages that read the records.
+the ambient light through. `rt_ao_full` alpha tests an alpha-tested instance. In the flat `rt_ao` it **occludes as a solid**: the kernel binds
+no texture and no records, so the ray is `RAY_FLAG_FORCE_OPAQUE` (Metal: `forced_opacity::opaque`) and a cutout's whole triangle counts, so a
+leaf card darkens more than its leaves would.
 
 **The sequence.** `state = pcg(x + pcg(y + pcg(seed)))` with the seed of the frame (`frame.y`, a hash of the frame serial), and each ray takes
 two draws of the state (`u1`, `u2`, 24 bits each); the rays of a pixel are stratified (`u1` of ray `i` of `n` lies in `[i/n, (i+1)/n)`), the
@@ -339,7 +340,7 @@ What a ray that ends on a surface sees there is one include, not a copy per kern
 twin `rt_hit.msli` (MSL; a `#include "rt_hit.msli"` line of a `.metal` file is expanded by `compile_rt_shaders.sh` into the blob, and the hash of
 both blobs is taken over the expanded text). The reflections use it first; the translucency (P3b), the global illumination (P4a, P4b) and the
 path tracer (P5a) are the next readers. A kernel that includes it gets, in one place, the bindings of the part of the contract hit shading reads
-and declares the rest itself. `rt_shadow` does not include it and is unchanged.
+and declares the rest itself. `rt_shadow` does not include it (its `_full` twin includes only `rt_surface`, for the alpha test).
 
 **Bindings the include declares.** The acceleration structure `g_tlas` (binding 0), the records `g_records` (binding 4, `t2`) and the block
 `RtHitParams` `g_hit` (binding 7, `b1`; Metal `buffer(3)`, uniform slot 1). A kernel that includes it asks for them in its table row
@@ -359,10 +360,14 @@ TMax; w: the differential rays' offset as a fraction of the hit distance).
 | `rt_shade_hit(s, toViewer)` | the colour of the surface: ambient times diffuse, the environment times the environment BRDF, the sun (Lambert and GGX) when a shadow ray (mask `0x08`) finds nothing, plus the emission; an unlit surface is its albedo plus its emission |
 | `rt_miss_color(dir)` | the environment's gradient in that direction |
 
-**Limits.** A hit has the record's constants only, no texel (a textured mesh is its flat colour). There is no vertex buffer, so the normal is the
-face's: two more rays parallel to the first, offset by `limits.w` of the distance, give two more points of the plane; when they land on another
+**With surfaces** (`FA_RT_SURFACES`, the `_full` twins) `rt_trace_surface` fills the same `RtSurface` through `load_surface`
+([ARCHITECTURE_RT_SURFACE.md](ARCHITECTURE_RT_SURFACE.md)): textures, smooth and mapped normals, occlusion, holes; one ray per hit.
+
+**The flat kernel's limits.** A hit has the record's constants only, no texel (a textured mesh is its flat colour). It binds no vertex buffer, so
+the normal is the face's: two more rays parallel to the first, offset by `limits.w` of the distance, give two more points of the plane; when they land on another
 triangle or instance (an edge, a thin mesh) the surface faces the ray. A cutout is never a hit (its triangles are candidates and the kernels commit
-none); a blended mesh is solid. One shadow ray, for the sun only; no fog, decals, probes or second bounce. The Metal twin makes all of a kernel's
+none); a blended mesh is solid. One shadow ray, for the sun only; no fog, decals, probes or second bounce (the `_full` kernels have the
+lights, the sky, the fog and the probes: [ARCHITECTURE_RT_SURFACE.md](ARCHITECTURE_RT_SURFACE.md), "The light at a hit"). The Metal twin makes all of a kernel's
 rays through one function (`rt_closest_hit`, with an `anyHit` flag for the shadow ray): a second `intersection_query` with other parameters in the
 same kernel made Apple's GPU compiler service crash (`XPC_ERROR_CONNECTION_INTERRUPTED` at pipeline creation).
 

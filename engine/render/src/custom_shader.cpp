@@ -12,6 +12,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
+#include "fa/render/rt_custom.h"
 #include "render_features.h"
 #include "render_internal.h"
 #include "shader_cache.h"
@@ -1146,6 +1147,33 @@ Result<Json> Assets::read_material_twin(const std::string& materialPath, const s
     auto r = load_json_file(file);
     if (!r.ok()) return make_error("shader '" + file + "' could not be read: " + r.error().message, kReexportHint);
     return std::move(*r);
+}
+
+std::optional<Result<Json>> Assets::rt_material_twin(const std::string& materialPath, int generation) {
+    const std::string dialect = backend_dialect(gpu_.device().info()) + kRtCustomDialectSuffix;
+    if (!shaderCompiler_) {
+        auto twin = read_material_twin(materialPath, dialect);
+        // In an exported game the file is missing when the export could not tell that the game turns ray tracing on.
+        if (!twin.ok())
+            return Result<Json>(make_error(
+                twin.error().message,
+                "Export the game again with \"export\": {\"rayTracingShaders\": \"on\"} in factoria.json (or run it "
+                "with `factoria run`, which compiles the shaders itself)."));
+        return twin;
+    }
+    if (shaderWait_ || jobs::worker_count() == 0) return read_material_twin(materialPath, dialect);
+    RtTwinJob& job = rtTwinJobs_[materialPath];
+    if (!job.result || job.generation != generation) {
+        job.generation = generation;
+        job.result = std::make_shared<std::optional<Result<Json>>>();
+        job.handle = jobs::submit("render.rayHitShader", [out = job.result, compile = shaderCompiler_, materialPath,
+                                                          dialect] { out->emplace(compile(materialPath, dialect)); });
+    }
+    if (!job.handle.done()) return std::nullopt;
+    std::optional<Result<Json>> read = std::move(*job.result);
+    rtTwinJobs_.erase(materialPath);
+    if (!read) return Result<Json>(make_error("the shader compiler failed on '" + materialPath + "'"));
+    return read;
 }
 
 void Assets::build_material(MaterialAsset& m) {

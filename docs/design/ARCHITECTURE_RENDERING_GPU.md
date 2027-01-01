@@ -121,7 +121,8 @@ images are read by waiting (`read_image_rgba8`, `read_image_rgba16f`, `read_stor
 
 The contract is written in `gpu/device.h` (block "Queues, threads and bindless" of `Device`); this is its summary. Every
 member is virtual with a default for a device with one queue, so a backend that has not built them compiles and
-behaves as one queue: sokol, and D3D12/Vulkan until their packages override them.
+behaves as one queue: sokol. D3D12 and Vulkan override them: an async compute queue where the adapter has one, lists
+recorded on several threads, and the bindless table.
 
 - **Queues.** `QueueKind { Graphics, Compute, Transfer }`; `begin_commands(label)` is `Graphics`.
   `begin_commands(label, queue)` returns a list for that queue; `CommandList::queue()` says which one it really runs on
@@ -163,7 +164,10 @@ behaves as one queue: sokol, and D3D12/Vulkan until their packages override them
   `submit()` is an `FA_ASSERT`).
 - **Bindless.** `bindless_index(view)`: the slot of a texture or storage view in the global table shaders index, stable
   for the view's life; `kNoBindlessIndex` without the table (`Features::bindless` false) or for another view.
-  RecordingDevice answers when its `recordingFeatures.bindless` is on (the pool slot).
+  D3D12 has it from resource binding tier 2 (where the runtime takes its root signature) and Vulkan with descriptor
+  indexing; sokol has none (the texture table the ray kernels sample on Metal is an argument buffer of its own,
+  [ARCHITECTURE_RT_SURFACE.md](ARCHITECTURE_RT_SURFACE.md)). RecordingDevice answers when its
+  `recordingFeatures.bindless` is on (the pool slot).
 - A backend class that overrides one `begin_commands` overload (or the two-argument `submit_token`) hides the other
   through its own type: add `using Device::begin_commands;` (`using Device::submit_token;`).
 - How the renderer uses them (the shadow views recorded on job threads, the depth pyramid on the compute queue, the

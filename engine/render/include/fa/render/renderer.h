@@ -296,6 +296,14 @@ struct RenderStats {
         0;  // entries left out because a cluster already had 128 lights or the view 524288 entries: a hint to lower the ranges
     int lightMaxPerCluster =
         0;  // the longest list of a cluster (the most lights any one fragment loops over, besides the directional ones)
+    // The grid of lights in world space (M125, docs/design/ARCHITECTURE_LIGHT_GRID.md): built only while a ray traced effect
+    // or the path tracer traces, else all 0.
+    int lightGridLights = 0;    // lights in it: the Light components and the meshes that glow
+    int lightGridEmitters = 0;  // ... of those, the meshes that glow
+    int lightGridCells = 0;     // cells of the grid that lights reach
+    int lightGridDropped = 0;  // light and cell pairs over the 32 of a cell's list (still picked at random, less often)
+    int lightGridRefused = 0;  // refused: a NaN or infinite value, a range of 0 or less, or a position past 1e7
+    int lightGridOverCap = 0;  // left out, the grid holds no more: the farthest (directional: the highest ids)
     // Volumetric fog (M73.5), summed over the cameras of the frame.
     int volumetricCameras = 0;        // cameras that drew the volumetric fog (SceneSettings.volumetricFog)
     int volumetricLights = 0;         // lights (Light.volumetric above 0) whose shafts those cameras drew
@@ -384,6 +392,10 @@ struct RenderStats {
     // WorldCanvases of the frame (with their images and widgets gathered), and how many of them were drawn again because
     // something in them changed. 0 and absent from to_json without any.
     int uiCanvases = 0, uiCanvasRedraws = 0;
+    // Custom materials at ray hits (render.rayTracing.maxCustomMaterials, docs/RAY_TRACING.md), of the last scene the
+    // rays were given: the surface() passes (one per material and set of textures), those the limit left out (the
+    // farthest) and those whose surface() cannot run there (a warning names each): the last two show their constants. Absent from to_json while all are 0.
+    int rtCustomMaterials = 0, rtCustomMaterialsDropped = 0, rtCustomMaterialsFailed = 0;
     // A frame of two eyes (set_stereo): "onePass" or "twoPass", and why. Both empty in a flat frame.
     std::string stereoPasses, stereoWhy;
     int stereoSamples = 0;  // the MSAA samples of the eyes' images (0 in a flat frame)
@@ -737,6 +749,8 @@ public:
     render::RtGiStatus ray_tracing_gi_status() const;
     // M79-P4b-1: the per-pixel ray traced GI (gi "perPixel"), as of the last whole frame (RtGiPixelStatus). Thread-safe.
     render::RtGiPixelStatus ray_tracing_gi_pixel_status() const;
+    // M125: the shadows of many lights (rayTracing.localShadows "many"), as of the last whole frame (RtManyStatus). Thread-safe.
+    render::RtManyStatus ray_tracing_many_status() const;
     // M79-P4b-2: whether DLSS Ray Reconstruction denoised the ray traced reflections and the per-pixel GI in the last whole frame (RtDenoiserStatus).
     // Thread-safe.
     render::RtDenoiserStatus ray_tracing_denoiser_status() const;
@@ -1029,6 +1043,11 @@ public:
     void set_shader_compiler(ShaderCompiler compiler);
     // The shader dialect of this renderer's backend (see ShaderCompiler); "" before init().
     std::string shader_dialect() const;
+    // The shaders a frame makes on demand (the passes of custom materials at ray hits): true (the default) compiles
+    // them before the frame goes on, so pictures are whole (tests, headless runs); false, what the runtime sets for a
+    // window, compiles them on a job and shows the materials' constants until then.
+    void set_shader_compile_wait(bool wait);
+    bool shader_compile_wait() const;
     void clear_asset_cache();
     // GeometryCache: true (the default) makes a frame wait for the cache frame it shows, so pictures are exact (tests,
     // screenshots, capture, the editor). False, what the runtime sets for a game in a window, never waits: it shows the last

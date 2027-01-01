@@ -1469,6 +1469,10 @@ std::vector<std::string> ExportReport::size_lines() const {
     if (assetSourceStripped > 0)
         out.push_back("Embedded asset source (author, licence, prompt) removed from " +
                       std::to_string(assetSourceStripped) + " shipped file(s); export.keepAssetSource true keeps it.");
+    if (rayShaderFiles > 0)
+        out.push_back("Custom materials at ray hits: " + std::to_string(rayShaderFiles) + " shader file(s), " +
+                      std::to_string((rayShaderBytes + 1023) / 1024) + " KiB, because " + rayShadersBecause +
+                      " (export.rayTracingShaders \"off\" leaves them out).");
     if (!largestFolders.empty()) {
         std::string line = "Largest folders in the game:";
         for (const ExportSize& f : largestFolders)
@@ -1615,6 +1619,9 @@ Json ExportReport::to_json() const {
     }
     if (!scriptMap.empty()) j["scriptMap"] = scriptMap;
     if (!materials.empty()) j["materials"] = materials;
+    if (rayShaderFiles > 0)
+        j["rayShaders"] =
+            Json::object({{"files", rayShaderFiles}, {"bytes", rayShaderBytes}, {"because", rayShadersBecause}});
     if (!builtinFonts.empty()) j["builtinFonts"] = builtinFonts;
     if (!pluginsLeftOut.empty()) j["pluginsLeftOut"] = pluginsLeftOut;
     if (!server.is_null()) j["server"] = server;

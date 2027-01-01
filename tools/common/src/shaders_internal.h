@@ -73,6 +73,26 @@ void share_identical_stages(Json& programs);
 // The snippet's text with CRs removed (the line numbers stay those of the file).
 std::string normalize_snippet(std::string_view snippet);
 
+// An entry point the generator knows in a snippet.
+struct EntryFunction {
+    std::size_t begin = 0, end = 0;  // [begin, end) of `name(...) { ... }` in the snippet
+    bool isVertex = false;           // vertex stage; else the fragment stage
+    bool isSurface = false, isLight = false, isAmbient = false,
+         isLighting = false;  // isSurface: surface() or, in a sprite material, fragment()
+};
+// The entry points of a mesh material's (comment-blanked) snippet: surface(), vertex() and, with `customLighting`,
+// light(), ambient() and lighting().
+std::vector<EntryFunction> mesh_entry_functions(const std::string& blanked, bool customLighting);
+
+// Builds a top file line by line, remembering which lines hold the snippet.
+struct TopFile {
+    GeneratedShader& g;
+
+    void generated(std::string_view text);
+    // The snippet text [begin, end), starting on a new line of the top file.
+    void snippet(const std::string& src, std::size_t begin, std::size_t end);
+};
+
 // The text that follows `@block fa_user` in the top file of a mesh or sprite material: the material's uniform blocks (one per stage),
 // the instanced-param globals, the declared channels and the textures (a mesh material's twice, once per stage, renamed with
 // #define in the vertex stage). `vsUndefs` gets the #undef lines that end those renames: they go after the author's code.

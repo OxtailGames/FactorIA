@@ -76,6 +76,9 @@ struct FeatureEnv {
     bool rayTracing = false;
     bool rayTracingPipeline = false;
     std::string rayTracingWhy;
+    // Whether a ray tracing kernel can sample any texture by number (Device::texture_table_supported; M125), and why not.
+    bool textureTable = false;
+    std::string textureTableWhy;
 };
 // Puts what the device reports about ray tracing into `env`: `features` (rayQuery and accelerationStructure both needed) and `why`, the
 // device's own sentence for a device that does not trace (Device::ray_tracing_status).

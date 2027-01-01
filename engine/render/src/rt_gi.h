@@ -20,6 +20,7 @@
 #include "frame_graph.h"
 #include "gpu/device.h"
 #include "render_internal.h"
+#include "rt_scene_light.h"
 #include "rt_effect.h"
 
 namespace fa::render {
@@ -93,6 +94,8 @@ struct RtGiRequest {
     gpu::View atlas{};  // the probe atlas, as a texture the kernel reads (the multi-bounce)
     std::vector<RtGiDispatch> dispatches;
     RtHitParams hit{};
+    // What rt_gi_full reads besides to shade a hit (rt_scene_light.h), filled when the pass runs.
+    std::function<void(RtSceneLightFrame&)> sceneLight;
     RtScene* scene = nullptr;
     std::uint64_t frameSerial = 0;
     int* drawCalls = nullptr;
@@ -131,9 +134,11 @@ private:
     void note_failure(const std::string& why);
     void free_resources(Gpu& gpu);
     gpu::Shader shader_{};
-    int state_ = 0;  // 0 not made, 1 made, -1 refused (kept, so it is not tried again)
+    int state_ = 0;                            // 0 not made, 1 made, -1 refused (kept, so it is not tried again)
+    bool full_ = false, fullRefused_ = false;  // shader_ is rt_gi_full; this backend cannot run it
     std::string why_;
     std::unique_ptr<RtGiImage> image_;
+    RtSceneLight sceneLight_;
     gpu::Buffer recordsBuffer_{};
     gpu::View recordsView_{};
     mutable std::mutex failureMutex_;

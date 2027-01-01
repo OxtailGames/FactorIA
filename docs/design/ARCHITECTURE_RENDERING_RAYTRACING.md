@@ -181,12 +181,14 @@ Tests: `engine/render/tests/raytracing_tests.cpp` (the refusals, the model, the 
 
 ## The supports rows (`render_features.cpp`)
 
-`renderer.supports_report()` has two rows, `raytracing` and `raytracingPipeline`, each with a documentation string, a status and
+`renderer.supports_report()` has three rows, `raytracing`, `raytracingPipeline` and `raytracingTextures`, each with a documentation string, a status and
 a reason:
 
 - `raytracing` is true when the device has `Features::rayQuery` **and** `accelerationStructure`. `Renderer::supports("raytracing")`
   answers it; so does `render.supports {"feature":"raytracing"}`.
 - `raytracingPipeline` is **capability only**: true when the GPU has ray tracing pipelines. Nothing uses it.
+- `raytracingTextures` is true when `raytracing` is and `Device::texture_table_supported` says yes
+  (`FeatureEnv::textureTable`; [ARCHITECTURE_RT_SURFACE.md](ARCHITECTURE_RT_SURFACE.md), "The texture table").
 - When false, the reason is, in order: the reason the device gave (`FeatureEnv::rayTracingWhy`, from
   `Device::ray_tracing_status`); for a headless run with a `RecordingDevice`, the "no GPU" sentence; otherwise
   `accel_unavailable_reason(backend)`.

@@ -217,6 +217,7 @@ gpu::Buffer make_data_buffer(gpu::Device& device, const void* data, std::size_t 
         !index;  // said, not implied: a backend that checks the usage of a bound buffer reads the flag
     d.usage.indexBuffer = index;
     d.usage.accelBuildInput = accel;
+    d.usage.copySrc = accel;  // a ray hit reads a copy of it (rt_surfaces.h)
     d.usage.storageBuffer = storage;
     d.data = gpu::Range{data, bytes};
     d.label = label;
@@ -231,6 +232,9 @@ SubMesh upload_submesh(gpu::Device& device, const std::vector<MeshVertex>& v, co
     m.vertexCount = int(v.size());
     m.indexCount = int(idx.size());
     compute_bounds(v, m.bmin, m.bmax);
+    if (accel)
+        m.emitter = std::make_shared<const EmitterGeometry>(
+            make_emitter_geometry(v.data(), sizeof(MeshVertex), v.size(), idx.data(), idx.size()));
     return m;
 }
 
@@ -834,8 +838,8 @@ public:
                 bytes += part.skin_bytes();
             }
             if (!part.uv1.empty()) {
-                sm.uv1Vb =
-                    make_data_buffer(assets_.gpu_.device(), part.uv1.data(), part.uv1.size() * sizeof(float), "uv1");
+                sm.uv1Vb = make_data_buffer(assets_.gpu_.device(), part.uv1.data(), part.uv1.size() * sizeof(float),
+                                            "uv1", false, assets_.accelInput_);
                 bytes += part.uv1.size() * sizeof(float);
             }
             if (!part.color1.empty()) {
@@ -941,7 +945,7 @@ Assets::Assets(Gpu& gpu) : gpu_(gpu) {
     placeholderMesh_ = std::make_unique<MeshAsset>();
     placeholderMesh_->key = "<missing>";
     placeholderMesh_->placeholder = true;
-    SubMesh sm = upload_submesh(gpu_.device(), v, idx, "placeholder-cube");
+    SubMesh sm = upload_submesh(gpu_.device(), v, idx, "placeholder-cube", accelInput_);
     sm.texture = placeholderTex_.get();
     placeholderMesh_->bmin = sm.bmin;
     placeholderMesh_->bmax = sm.bmax;
@@ -1104,8 +1108,9 @@ std::uint64_t Assets::upload_morph(SubMesh& sm, const char* what) {
 std::uint64_t Assets::trim_morph(SubMesh& sm) {
     if (!sm.morph) return 0;
     // The deltas now live in the GPU image (the packing's texel array was a temporary, gone with upload_morph). The names, counts and
-    // default weights stay: the weights' resolution and the culling box read them. The ray tracing scene's morph kernel reads the position
-    // deltas of the targets the image holds, so those stay while it can run (accelInput_), and are counted; the rest goes.
+    // default weights stay: the weights' resolution and the culling box read them. The ray tracing scene's morph kernel reads the position,
+    // normal and tangent deltas of the targets the image holds, so those stay while it can run (accelInput_), and are counted; the
+    // rest goes.
     auto kept = std::make_shared<MorphData>();
     kept->names = sm.morph->names;
     kept->targets = sm.morph->targets;
@@ -1115,10 +1120,14 @@ std::uint64_t Assets::trim_morph(SubMesh& sm) {
     kept->defaultWeights = sm.morph->defaultWeights;
     std::uint64_t bytes = 0;
     if (accelInput_ && sm.morphTargets > 0 && gpu_.device().features().compute) {
-        const std::size_t n =
-            std::min(sm.morph->positions.size(), std::size_t(sm.morphTargets) * std::size_t(sm.morph->vertices) * 3u);
-        kept->positions.assign(sm.morph->positions.begin(), sm.morph->positions.begin() + std::ptrdiff_t(n));
-        bytes = std::uint64_t(n) * sizeof(float);
+        const std::size_t n = std::size_t(sm.morphTargets) * std::size_t(sm.morph->vertices) * 3u;
+        const auto keep = [n, &bytes](const std::vector<float>& from, std::vector<float>& to) {
+            to.assign(from.begin(), from.begin() + std::ptrdiff_t(std::min(from.size(), n)));
+            bytes += std::uint64_t(to.size()) * sizeof(float);
+        };
+        keep(sm.morph->positions, kept->positions);
+        keep(sm.morph->normals, kept->normals);
+        keep(sm.morph->tangents, kept->tangents);
     }
     sm.morph = std::move(kept);
     return bytes;
@@ -1148,6 +1157,7 @@ void Assets::clear() {
     spriteCutMemo_.clear();
     for (auto& [k, v] : videoTextures_) destroy_texture(*v.tex);
     videoTextures_.clear();
+    rtTwinJobs_.clear();  // a job still running keeps what it writes
     for (auto& [k, t] : textures_) destroy_texture(*t);
     textures_.clear();
     for (auto& [k, t] : dataTextures_) destroy_texture(*t);  // a borrower destroys nothing
@@ -1480,6 +1490,20 @@ const ProbeBakeAsset* Assets::probe_bake(const std::string& pathIn) {
     return &b;
 }
 
+namespace {
+
+// What the picture glows with on average (light_grid.h), as it is stored: the 1x1 end of the mips of `last`, its smallest level
+// at hand. An empty `last` leaves it white.
+void set_average(TextureAsset& t, Image last, bool srgb) {
+    std::fill(std::begin(t.average), std::end(t.average), 1.0f);
+    if (last.width < 1 || last.height < 1 || last.rgba.size() < std::size_t(last.width) * std::size_t(last.height) * 4)
+        return;
+    const std::vector<Image> chain = mip_chain(std::move(last), srgb);
+    for (std::size_t c = 0; c < 3; ++c) t.average[c] = float(chain.back().rgba[c]) / 255.0f;
+}
+
+}  // namespace
+
 void Assets::upload_texture(TextureAsset& t, const Image& img, bool mips, bool data) {
     // In a linear scene a colour image is made as sRGB (upload_rgba): the mips average in linear light, as the GPU filters
     // it. Data is made as it is stored, and its mips average the stored values.
@@ -1504,6 +1528,7 @@ void Assets::upload_rgba(TextureAsset& t, const Image& img, const std::vector<Im
         t.bytes += chain[i].rgba.size();
     }
     d.label = t.path.c_str();
+    set_average(t, data ? Image() : chain.size() > 1 ? chain.back() : img, format != gpu::PixelFormat::Rgba8);
     const gpu::Image image = gpu_.device().make_image(d);
     t.image = image;
     gpu::ViewDesc vd;
@@ -1589,6 +1614,7 @@ bool Assets::upload_transcoded(TextureAsset& t, const TranscodedTexture& tex, bo
         t.bytes += tex.levels[i].size();
     }
     d.label = t.path.c_str();
+    set_average(t, data ? Image() : tex.smallest, format != tex.format);
     const gpu::Image image = gpu_.device().make_image(d);
     t.image = image;
     if (gpu_.device().state(image) == gpu::ResourceState::Valid) {
@@ -2446,6 +2472,8 @@ MeshAsset* Assets::mesh_subset(MeshAsset& src, const std::vector<int>& parts) {
         found = &list.emplace_back();
         found->parts = parts;
         found->asset = std::make_unique<MeshAsset>();
+        found->asset->origin = &src;
+        found->asset->originParts = parts;
     }
     MeshAsset& out = *found->asset;
     bool current = out.parts.size() == parts.size() && out.geometryVersion == src.geometryVersion;
@@ -2842,6 +2870,27 @@ MeshAsset* Assets::procedural_mesh(const std::string& id) {
     return pm.asset.get();
 }
 
+const EmitterGeometry* Assets::emitter_of(MeshAsset& mesh, std::size_t part) {
+    if (part >= mesh.parts.size()) return nullptr;
+    SubMesh& sm = mesh.parts[part];
+    if (sm.emitter) return sm.emitter.get();  // a file's are made when it is loaded (upload_submesh)
+    if (mesh.origin && part < mesh.originParts.size())
+        return emitter_of(*mesh.origin, std::size_t(mesh.originParts[part]));
+    if (!accelInput_) return nullptr;
+    // A mesh made at run time: from the data its parts were uploaded from.
+    const MeshData* d = nullptr;
+    if (const auto p = procedural_.find(mesh.key); p != procedural_.end() && p->second.asset.get() == &mesh) {
+        const MeshStore::Entry* e = meshStore_ ? meshStore_->find(mesh.key) : nullptr;
+        if (e && e->version == p->second.version) d = &e->data;
+    }
+    if (!d || part >= d->submeshes.size()) return nullptr;
+    const auto& s = d->submeshes[part];
+    if (s.start > d->indices.size() || s.count > d->indices.size() - s.start) return nullptr;
+    sm.emitter = std::make_shared<const EmitterGeometry>(make_emitter_geometry(
+        d->positions.data(), 3 * sizeof(float), d->vertex_count(), d->indices.data() + s.start, s.count));
+    return sm.emitter.get();
+}
+
 void Assets::upload_procedural(ProceduralMesh& pm, const MeshData& d) {
     const std::size_t n = d.vertex_count();
     std::vector<MeshVertex> verts(n);
@@ -2889,6 +2938,7 @@ void Assets::upload_procedural(ProceduralMesh& pm, const MeshData& d) {
             bd.usage.vertexBuffer = true;
             bd.usage.copyDst = true;
             bd.usage.accelBuildInput = accelInput_;
+            bd.usage.copySrc = accelInput_;
             bd.label = "procedural-vb";
             pm.vb = gpu_.device().make_buffer(bd);
             bd = {};
@@ -2896,6 +2946,7 @@ void Assets::upload_procedural(ProceduralMesh& pm, const MeshData& d) {
             bd.usage.indexBuffer = true;
             bd.usage.copyDst = true;
             bd.usage.accelBuildInput = accelInput_;
+            bd.usage.copySrc = accelInput_;
             bd.label = "procedural-ib";
             pm.ib = gpu_.device().make_buffer(bd);
             bd = {};

@@ -197,6 +197,13 @@ TEST_CASE("denoise plan: the settings are clamped and a number that is not finit
     CHECK(c.normalPower == DenoiseSettings{}.normalPower);
     CHECK(c.lumaSigma == DenoiseSettings{}.lumaSigma);
     CHECK(c.roughness == 1.0f);
+    CHECK(c.antiLag == 0.0f);  // off unless a caller asks for it
+    s.antiLag = 100.0f;
+    CHECK(sanitize_denoise_settings(s).antiLag == 16.0f);
+    s.antiLag = -1.0f;
+    CHECK(sanitize_denoise_settings(s).antiLag == 0.0f);
+    s.antiLag = std::numeric_limits<float>::quiet_NaN();
+    CHECK(sanitize_denoise_settings(s).antiLag == 0.0f);
     s.iterations = 0;
     CHECK(sanitize_denoise_settings(s).iterations == 2);
     // The firefly clamp is for the radiance kinds; a shadow is bounded.

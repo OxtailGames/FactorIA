@@ -146,6 +146,7 @@ struct Place {
     Vec3 at;
     float scale;
     Material material;
+    float transmission = 0.0f;  // above 0: a thin pane of glass that tints shadow rays instead of stopping them
 };
 
 struct Rig {
@@ -348,6 +349,12 @@ struct Scene {
             r.metalness = pl.material.metalness;
             r.flags = fa::render::kRtFlagOpaque | fa::render::kRtFlagCastsShadow;
             r.volume[0] = 1.5f;
+            if (pl.transmission > 0.0f) {
+                in.mask = fa::render::kRtMaskTint;
+                r.flags = 0;
+                r.volume[2] = 1.0f;
+                r.volume[3] = pl.transmission;
+            }
         }
         auto ts = dev.tlas_sizes(std::uint32_t(instances.size()), flags);
         REQUIRE_MESSAGE(ts.ok(), ts.error().message);
@@ -817,6 +824,103 @@ TEST_CASE("rt pathtrace on Metal: the sun, a point light and a spot light on a f
         CHECK(lit > (mode.isSpot ? 10 : 100));  // the spot's cone is narrow
         CHECK(errSum <= 0.01 * magSum + 1e-3);
     }
+}
+
+TEST_CASE("rt pathtrace on Metal: red glass over a white floor throws the shadow the tint kernel throws, the tint less "
+          "the pane's reflection") {
+    Rig rig;
+    std::string skip;
+    if (!rig.open(skip)) {
+        MESSAGE("skipped: " << skip);
+        return;
+    }
+    Mesh ground = make_quad(), pane = make_quad();
+    rig.upload(ground);
+    rig.upload(pane);
+    // The pane is 4 x 4 m at 3 m, above the camera: no camera ray meets it, only the sun's shadow rays from the floor.
+    const Vec3 paneAt{0.0f, 3.0f, 0.0f};
+    const float paneHalf = 2.0f;
+    const Material white{{0.8f, 0.8f, 0.8f}, 1.0f, 0.0f, {0, 0, 0}};
+    const Material red{{0.9f, 0.2f, 0.1f}, 0.0f, 0.0f, {0, 0, 0}};
+    const std::array<Place, 2> places = {Place{&ground, {0, 0, 0}, 1.0f, white},
+                                         Place{&pane, paneAt, paneHalf / 20.0f, red, 1.0f}};
+    constexpr std::uint8_t kMask = fa::render::kRtMaskOpaque | fa::render::kRtMaskCastsShadow;
+    const CameraGeometry cam = make_camera({0.0f, 2.5f, 5.0f}, {-30.0f, 0.0f, 0.0f});
+    const Vec2 targetSize{float(kW), float(kH)};
+    const std::size_t pixels = std::size_t(kW) * kH;
+    // The floor's point under a position of the picture (false: the sky).
+    const auto floor_at = [&](float px, float py, Vec3& out, Vec3& toEye) {
+        Vec3 o, d;
+        cam.screen_ray({px, py}, targetSize, o, d);
+        d = normalize(d);
+        if (d.y > -1.0e-3f) return false;
+        out = o + d * (-o.y / d.y);
+        toEye = d * -1.0f;
+        return std::fabs(out.x) < 19.0f && std::fabs(out.z) < 19.0f;
+    };
+    std::vector<float> prepass(pixels * 4, 0.0f);
+    for (int y = 0; y < kH; ++y)
+        for (int x = 0; x < kW; ++x) {
+            float* px = &prepass[(std::size_t(y) * kW + x) * 4];
+            Vec3 hitp, toEye;
+            if (!floor_at(float(x) + 0.5f, float(y) + 0.5f, hitp, toEye)) {
+                px[0] = 1.0e30f;
+                continue;
+            }
+            const Vec3 up{0, 1, 0};
+            const Vec2 e = oct_encode({dot(up, cam.right), dot(up, cam.up), -dot(up, cam.forward)});
+            px[0] = dot(cam.forward, hitp - cam.position);
+            px[1] = e.x;
+            px[2] = e.y;
+            px[3] = 1.0f;
+        }
+    Scene scene(rig);
+    scene.build(&ground, &pane, std::vector<Place>(places.begin(), places.end()), kMask, prepass);
+
+    fa::render::RtEffectParams params{};
+    fa::render::fill_rt_effect_camera(params, cam, kW, kH, true);
+    fa::render::RtHitParams hit{};
+    zero_hit(hit);
+    const Vec3 sunDir = normalize(Vec3{0.2f, 1.0f, 0.1f});
+    hit.sunDir[0] = sunDir.x;
+    hit.sunDir[1] = sunDir.y;
+    hit.sunDir[2] = sunDir.z;
+    hit.sunColor[0] = hit.sunColor[1] = hit.sunColor[2] = 3.0f;
+    hit.sunDir[3] = 1.0f;  // the scene has glass: shadow rays walk it
+    set_frame(params, 0, 3, 16, 1, false);
+    const std::vector<float> g = scene.trace(params, hit, fa::render::RtLightParams{});
+
+    // What the pane lets through: its colour times its transmission, less what it reflects head on (ior 1.5: 4 %).
+    const Vec3 through = red.albedo * 0.96f;
+    int under = 0, open = 0;
+    for (int y = 1; y < kH - 1; ++y)
+        for (int x = 1; x < kW - 1; ++x) {
+            // Only the pixels whose neighbourhood is all under the pane's shadow or all clear of it, and all floor.
+            int in = 0, seen = 0;
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) {
+                    Vec3 p, toEye;
+                    if (!floor_at(float(x + dx) + 0.5f, float(y + dy) + 0.5f, p, toEye)) continue;
+                    ++seen;
+                    const Vec3 at = p + sunDir * ((paneAt.y - p.y) / sunDir.y);
+                    in += std::fabs(at.x - paneAt.x) < paneHalf && std::fabs(at.z - paneAt.z) < paneHalf ? 1 : 0;
+                }
+            if (seen != 9 || (in != 0 && in != 9)) continue;
+            Vec3 p, toEye;
+            floor_at(float(x) + 0.5f, float(y) + 0.5f, p, toEye);
+            // A grazing pixel spans metres of floor: the kernel leaves such jitters to the raster.
+            if (length(p - cam.position) > 9.0f) continue;
+            const float* px = &g[(std::size_t(y) * kW + x) * 4];
+            const Vec3 clear = direct_term(sunDir, {0, 1, 0}, toEye, white) * 3.0f;
+            (in ? under : open)++;
+            CAPTURE(x);
+            CAPTURE(y);
+            CAPTURE(in);
+            for (int c = 0; c < 3; ++c)
+                CHECK(px[c] == doctest::Approx(comp(clear, c) * (in ? comp(through, c) : 1.0f)).epsilon(0.03));
+        }
+    CHECK(under > 50);
+    CHECK(open > 50);
 }
 
 TEST_CASE("rt pathtrace on Metal: the one-bounce picture of the sky: a ray that leaves sees the sky and the ambient") {

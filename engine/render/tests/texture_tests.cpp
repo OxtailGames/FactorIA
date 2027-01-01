@@ -14,6 +14,7 @@
 #include "fa/core/import_limits.h"
 #include "fa/render/ktx2.h"
 #include "fa/scene/bounds.h"
+#include "renderer_test_access.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -265,6 +266,39 @@ TEST_CASE("textures: a size that is not a whole number of 4x4 blocks is transcod
     CHECK(diff_images(a, b, 8.0f / 255.0f).meanError < 0.01);
     for (const auto& l : recent_logs(100, LogLevel::Error))
         CHECK_MESSAGE(l.message.find("ko_twin") == std::string::npos, l.message);
+}
+
+TEST_CASE("textures: a picture without mips to read, 1x1 or a KTX2 file, has its average colour too") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Image dot;
+    dot.width = dot.height = 1;
+    dot.rgba = {40, 80, 120, 255};
+    put_png("assets/avg_dot.png", dot);
+    const float* a = RendererTestAccess::texture_average(g.renderer, "assets/avg_dot.png");
+    REQUIRE(a);
+    CHECK(a[0] == doctest::Approx(40.0f / 255.0f));
+    CHECK(a[1] == doctest::Approx(80.0f / 255.0f));
+    CHECK(a[2] == doctest::Approx(120.0f / 255.0f));
+
+    // A block-aligned picture (compressed where the GPU can) and one that is not (RGBA8), against the same pixels as PNG.
+    struct Case {
+        const char* fixture;
+        int width, height;
+    };
+    for (const Case c : {Case{"uastc_12x8.ktx2", 12, 8}, Case{"uastc_10x6.ktx2", 10, 6}}) {
+        const std::string name = "assets/avg_" + std::to_string(c.width);
+        install_fixture(c.fixture, name + "_twin.png.ktx2");
+        put_png(name + "_ref.png", pattern_uastc(c.width, c.height));
+        const float* twin = RendererTestAccess::texture_average(g.renderer, name + "_twin.png");
+        const float* ref = RendererTestAccess::texture_average(g.renderer, name + "_ref.png");
+        REQUIRE(twin);
+        REQUIRE(ref);
+        INFO(c.fixture << ": " << twin[0] << " " << twin[1] << " " << twin[2] << " against " << ref[0] << " " << ref[1]
+                       << " " << ref[2]);
+        CHECK(ref[0] < 0.9f);  // not the white of a picture whose average is unknown
+        for (int i = 0; i < 3; ++i) CHECK(twin[i] == doctest::Approx(ref[i]).epsilon(0.08));
+    }
 }
 
 TEST_CASE("textures: ETC1S files load too") {
