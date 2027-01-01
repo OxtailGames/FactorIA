@@ -1150,8 +1150,8 @@ bool SoftRays::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu
             list.set_pipeline(gpu_->compute_pipeline(gatherShader_));
             list.set_bindings(b);
             list.set_uniforms(UB_softrays_soft_params, gpu::Range{&params, sizeof(params)});
-            const int across = (w + each - 1) / each, down = (h + each - 1) / each;
-            list.dispatch((across + 7) / 8, (down + 7) / 8, 1);
+            const int cellsX = (w + each - 1) / each, cellsY = (h + each - 1) / each;
+            list.dispatch((cellsX + 7) / 8, (cellsY + 7) / 8, 1);
             list.end_pass();
             gpu_->note_work();
             ++*drawCalls;

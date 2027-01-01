@@ -90,6 +90,22 @@ Directions: 1 = s; 2 = e, w; 4 = s, e, n, w; 8 = s, se, e, ne, n, nw, w, sw; 16 
 | `author` | string | no | Who gets the credit in the provenance record. |
 | `license` | string | no | License of the sheets for the provenance record. Default "CC0-1.0". |
 
+## `assets.bake_displacement` (modifies state)
+
+Since 0.86.0.
+
+Make the geometry of the meshes with a displacement map now, and report its triangles and size.
+
+Capabilities: read, state, writeProject
+
+Subdivides and moves every mesh of the scene whose MeshRenderer has a displacementMap (or of `entity` only) and writes its cluster file into .factoria/cache/displacement/. A file that is current is kept. The renderer, Collider3D.displaced and export make the same files by themselves: use this to see the numbers, or to pay the time beforehand.
+
+Result: {baked: [{entities, mesh, displacementMap, file, built, fileBytes, triangles, seconds, and when built sourceTriangles, displacementError, errorReached (metres), limited}], skipped: [{entity or entities, why, fix}]}. Not displaced: skinned or morph-target models and materials with vertex(). The limit of triangles is render.displacementTriangles of factoria.json. Docs: docs/assets/ASSETS_DISPLACEMENT.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | Only this entity's mesh (id or name). Omitted: every one of the scene. |
+
 ## `assets.bake_sheet` (modifies state)
 
 Since 0.6.0.
@@ -688,6 +704,7 @@ Capabilities: read, writeProject, process
 Copies or converts `source` (an absolute path on this machine, or relative to the project) into assets/ and writes its provenance (origin imported, source, license, author, ai, date) in assets.json, so credits and store disclosures can be made later. The importer is chosen by the extension:
 - .png .jpg .tga .bmp, .wav .ogg .mp3 .qoa, .ttf .otf: copied as they are (images are checked to decode).
 - .gltf and .glb: copied with the .bin buffers and images their uris point at, which must sit next to the model or below it (a missing buffer is an error, a missing image a warning). An identical file already there is shared; a DIFFERENT image with the same name is kept and the result warns (kits ship different Textures/colormap.png files: import each kit into its own folder with `path`, or pass overwrite), and a DIFFERENT buffer is an `exists` error. project.validate reports a model whose texture or buffer is missing.
+A glTF model (also one converted from another format) gets `details.clusters`: the numbers of its cluster file, or why it has none and the fix (docs/assets/ASSETS_MESH_CLUSTERS.md).
 
 Example: {"source":"C:/art/hero.aseprite","license":"CC0","author":"Ana"}.
 
@@ -814,7 +831,7 @@ Capabilities: read
 
 Reads every texture and glTF model of the project (or `folder`) and says, per platform, what each costs on disk and in video memory, what to change (`findings`: `kind`, `file`, `platforms`, `fix`, `saved`) and how much it saves, against the `budgets` of factoria.json. All numbers are ESTIMATES. Nothing is written. Details and example: docs/performance/PERFORMANCE_BUDGETS.md.
 
-Reads every texture and glTF model of the project (or `folder`) and, for each platform (windows, macos, linux, ios, android, web), works out the video memory it takes there: textures by their size and the format the export gives them (RGBA8, or UASTC/ETC1S block formats on phones and by import setting; never on the web), meshes by the renderer's vertex layout (52 bytes a vertex, 4 an index). `findings` lists what to fix, biggest saving first, each with `kind` (texture_oversized, texture_not_block_sized, texture_uncompressed, texture_duplicate, mesh_over_budget, texture_memory_over_budget, mesh_memory_over_budget), the `file`, the `platforms` it applies to, `fix` (the command or import setting to use) and `saved` {platform: {diskBytes, memoryBytes}}. The limits are the `budgets` of factoria.json (maxTextureSize, textureMemoryMB, meshMemoryMB, sceneMemoryMB, modelTriangles; a number or one per platform), else the engine's defaults and the model budgets of model.check; `deviceBudgets` is the table of device classes. With `scene` it also estimates the GPU memory of that scene (its textures, meshes, environment map, lightmaps, shadow atlas and render targets) per platform and says which device classes it fits; `measure` runs perf.measure on it and puts the measured texture memory beside the estimate. Every number is an ESTIMATE (the result says so and how it was made); nothing is written. Example: {"platforms":["android","web"],"largest":10,"scene":"scenes/main.scene.json"}. Docs: docs/performance/PERFORMANCE_BUDGETS.md.
+Reads every texture and glTF model of the project (or `folder`) and, for each platform (windows, macos, linux, ios, android, web), works out the video memory it takes there: textures by their size and the format the export gives them (RGBA8, or UASTC/ETC1S block formats on phones and by import setting; never on the web), meshes by the renderer's vertex layout (52 bytes a vertex, 4 an index). `findings` lists what to fix, biggest saving first, each with `kind` (texture_oversized, texture_not_block_sized, texture_uncompressed, texture_duplicate, mesh_over_budget, texture_memory_over_budget, mesh_memory_over_budget), the `file`, the `platforms` it applies to, `fix` (the command or import setting to use) and `saved` {platform: {diskBytes, memoryBytes}}. The limits are the `budgets` of factoria.json (maxTextureSize, textureMemoryMB, meshMemoryMB, sceneMemoryMB, modelTriangles; a number or one per platform), else the engine's defaults and the model budgets of model.check; `deviceBudgets` is the table of device classes. With factoria.json render.textureStreaming on, each platform also has `streamingBudgetMB`: the streamed textures are kept within it, whatever `textureMB` (every level of every texture) adds up to. With `scene` it also estimates the GPU memory of that scene (its textures, meshes, environment map, lightmaps, shadow atlas and render targets) per platform and says which device classes it fits; `measure` runs perf.measure on it and puts the measured texture memory beside the estimate. Every number is an ESTIMATE (the result says so and how it was made); nothing is written. Example: {"platforms":["android","web"],"largest":10,"scene":"scenes/main.scene.json"}. Docs: docs/performance/PERFORMANCE_BUDGETS.md.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -894,11 +911,14 @@ Read a list of asset files in the background, ready for their first use.
 
 Capabilities: read, state
 
-Starts a background load of the listed files: textures, models, fonts and sounds are decoded into the engine's caches (a .gltf brings its buffers and textures, a .prefab.json or .material.json what it names); any other file is read into memory. Answers at once with `loadId` and the status; it advances in the frames the game runs. A missing file is an error with "did you mean"; a folder is an error too. Example: assets.preload {"paths":["assets/boss.glb","sounds/boss_theme.ogg"]}
+Starts a background load of the listed files: textures, models, fonts and sounds are decoded into the engine's caches (a .gltf brings its buffers and textures, a .prefab.json or .material.json what it names); any other file is read into memory. Answers at once with `loadId` and the status; it advances in the frames the game runs. A missing file is an error with "did you mean"; a folder is an error too. With `area`, the pages of that part of each listed virtual texture (docs/assets/ASSETS_VIRTUAL_TEXTURES.md) are read ahead too, over the next frames; `areaWaits` lists those whose pages are not made yet (a dev run makes them in the background, and the area is read if they come within 1800 frames). Example: assets.preload {"paths":["assets/boss.glb","sounds/boss_theme.ogg"]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `paths` | array | yes | Project-relative files to read ahead. |
+| `fullTextures` | boolean | no | With texture streaming on (factoria.json render.textureStreaming): load the textures with every mip level instead of only the small ones, so that they are sharp from the first frame they are seen. They still count in the budget and lose levels if nothing draws them for a while. Default false. |
+| `area` | array | no | [u0, v0, u1, v1] in texture coordinates: the part of the listed virtual textures whose pages are read ahead (at most 256 pages). Ignored for other files and on devices without virtual texturing. |
+| `level` | integer | no | The mip level of `area` (0 = full size). Without it, the finest at which the area is at most 256 pages; a finer one than that is raised to it. |
 
 ## `assets.preview_in_scene` (modifies state)
 
@@ -2886,9 +2906,9 @@ Bake the scene's baked and mixed lights and its sky into lightmaps, wait for it,
 
 Capabilities: read, state, writeProject
 
-Reads the active MeshRenderers (static geometry that shadows and bounces light; the ones with receiveGI, lightmapScale > 0 and unlit false also get lightmap texels), the Lights with mode baked (direct + bounce light baked) or mixed (only the bounce is baked, the direct light stays realtime) and the sky, then writes `<name>.lightmap.<hash>.<n>.hdr` pages (`format`: "exr" writes .exr) and `<name>.lightmap.json` atomically and sets SceneSettings.lightmaps. A model without a second UV set is unwrapped for you. Blocks until done: a long bake belongs in lightmap.bake_start. The same scene and settings give byte-identical pages on any thread count (device "cpu", the default; device "gpu" is a fast preview within a small tolerance, see `device`). The LightProbeGroups of the scene are baked by the same job (phase "probes") into `<name>.lightmap.<hash>.probes`, which the manifest lists: moving objects read them as their ambient light; a probe inside geometry is flagged invalid and counted. Result: {manifest, pages, entities, texels, rays, device {requested, used, name, note, process}, skipped, warnings, probes {file, count, invalid, groups}, applied}. Example: lightmap.bake {"texelsPerMeter":16,"samples":64}
+Reads the active MeshRenderers (static geometry that shadows and bounces light; the ones with receiveGI, lightmapScale > 0 and unlit false also get lightmap texels), the Lights with mode baked (direct + bounce light baked) or mixed (only the bounce is baked, the direct light stays realtime) and the sky, then writes `<name>.lightmap.<hash>.<n>.hdr` pages (`format`: "exr" writes .exr) and `<name>.lightmap.json` atomically and sets SceneSettings.lightmaps. A model without a second UV set is unwrapped for you. Blocks until done: a long bake belongs in lightmap.bake_start. The same scene and settings give byte-identical pages on any thread count (device "cpu", the default; device "gpu" is a fast preview within a small tolerance, see `device`). LightProbeGroups and ProbeVolumes are baked by the same job (phase "probes") into `<name>.lightmap.<hash>.probes`, which the manifest lists: moving objects read them as their ambient light; a probe inside geometry is flagged invalid and counted. Result: {manifest, pages, entities, texels, rays, device {requested, used, name, note, process}, skipped, warnings, probes {file, count, invalid, groups, volumes}, applied}. Example: lightmap.bake {"texelsPerMeter":16,"samples":64}
 
-Mapping. Light: Baked -> baked (direct light and bounces; in the probes too), Mixed -> indirect only (the realtime light stays; only its bounce is baked into the lightmap and the probes), Realtime is left out; intensity, color, range and spotAngle carry over; Pcss shadowSoftness widens the shadow. An area light is a one-sided rectangle of radiance = intensity (a Disc or Tube becomes a rectangle of the same area). Sky: see `sky`. A MeshRenderer is its color (albedo) and emissive * emissiveStrength; textures are not read; a skinned mesh is baked in its bind pose. A mesh the unwrap cannot handle (a procedural mesh:N, over 250000 triangles) is listed in `skipped`. The result's `warnings` name everything that was approximated. Files: pages are written first, the manifest last; on Windows a file another program holds open cannot be replaced: close it and bake again, or use another `path`. docs/rendering/RENDERING_LIGHTMAPS.md, "Baking".
+ProbeVolumes: the result's probes.volumes is [{id, bricks, probes, invalid, moved, hours}]; probes.preview says what they would place, without baking. Mapping. Light: Baked -> baked (direct light and bounces; in the probes too), Mixed -> indirect only (the realtime light stays; only its bounce is baked into the lightmap and the probes), Realtime is left out; intensity, color, range and spotAngle carry over; Pcss shadowSoftness widens the shadow. An area light is a one-sided rectangle of radiance = intensity (a Disc or Tube becomes a rectangle of the same area). Sky: see `sky`. A MeshRenderer is its color (albedo) and emissive * emissiveStrength; textures are not read; a skinned mesh is baked in its bind pose. A mesh the unwrap cannot handle (a procedural mesh:N, over 250000 triangles) is listed in `skipped`. The result's `warnings` name everything that was approximated. Files: pages are written first, the manifest last; on Windows a file another program holds open cannot be replaced: close it and bake again, or use another `path`. docs/rendering/RENDERING_LIGHTMAPS.md, "Baking".
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -3085,11 +3105,11 @@ Capabilities: read
 
 Builds the document in memory and checks the mesh the game gets (the evaluated mesh, with the `gameReady` origin and merge applied). Findings, errors first: `inside_out` (a closed piece whose triangles all face inward), `inconsistent_winding` (neighbouring triangles disagree on the side that is out), `non_manifold` (an edge of more than two triangles), then warnings: `flipped_normals`, `open_edges` (holes: the model is not a closed solid), `degenerate` (triangles with no area), `scale` (the height differs from `expectedHeight` by more than `tolerance`, or, with no expectation, the largest side is under 2 cm or over 100 m: probably authored in the wrong unit), `origin` (the model is far from its origin), `triangle_budget` and `draw_call_budget` (more triangles or submeshes than a platform's budget for one model; the same table model.game_ready reports, and a LOD of the document's gameReady that fits makes the triangle finding information). Example: {"path":"assets/models/door.model.json","expectedHeight":2.1,"platforms":["mobile"]}. Details and the morph findings: docs/modeling/MODELING_GAME.md, "Looking at a model".
 
-For a `mesh` node whose glTF has morph targets (the editable mesh drops them) it also reports `morph_too_many` (over 256 targets on a mesh), `morph_over_budget` (more targets or morphed vertices than a platform's `morphTargets` / `morphVertices`), `morph_no_normals` and `morph_editable_dropped` (information); they matter when you use that .glb directly as a model. A document with `morphs` also gets `morph_invalid` (they do not evaluate, or `gameReady.merge` is on) and `morph_budget` (a warning: the face targets active at once exceed a preset's `maxActiveMorphTargets`). Every finding has `message` (what is wrong, with the parts and bounds), `hint` (how to fix it), and for mesh faults `count`, `parts`, `bounds` and up to `samples` positions in model space. `ok` is false when there is an error. `platforms` limits the budgets checked (default all); `ignore` lists codes not to report (an open surface that is meant to be open: ["open_edges"]). With no `path` or `document` it returns the catalog of checks and budgets. Nothing is written.
+For a `mesh` node whose glTF has morph targets (the editable mesh drops them) it also reports `morph_too_many` (over 256 targets on a mesh), `morph_over_budget` (more targets or morphed vertices than a platform's `morphTargets` / `morphVertices`), `morph_no_normals` and `morph_editable_dropped` (information); they matter when you use that .glb directly as a model. A document with `morphs` also gets `morph_invalid` (they do not evaluate, or `gameReady.merge` is on) and `morph_budget` (a warning: the face targets active at once exceed a preset's `maxActiveMorphTargets`). Every finding has `message` (what is wrong, with the parts and bounds), `hint` (how to fix it), and for mesh faults `count`, `parts`, `bounds` and up to `samples` positions in model space. `ok` is false when there is an error. `platforms` limits the budgets checked (default all); `ignore` lists codes not to report (an open surface that is meant to be open: ["open_edges"]). With no `path` or `document` it returns the catalog of checks and budgets. Nothing is written. With `path` a .glb or .gltf it only answers `clusters` (triangles, clusters, levels, coarsestTriangles, bytes, pages, or `why` it has none and the `fix`), by the model's import setting `clusters` (docs/assets/ASSETS_MESH_CLUSTERS.md), and `shipped`: whether an export packs them; a dense model that is not cached yet is cut for the answer, which takes seconds. A model that takes no displacement map (skinned, morph targets, animated, blended) also gets `displacement` {possible: false, why, fix}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | no | The model document, project-relative, under assets/, ending in .model.json. Path the command reads. |
+| `path` | string | no | The model document, project-relative, under assets/, ending in .model.json; or a .glb / .gltf, of which only the mesh clusters are reported. Path the command reads. |
 | `document` | object | no | The document itself, as JSON, instead of a file (format is filled in). |
 | `expectedHeight` | number | no | The height (Y) the model should have in metres, e.g. 1.8 for a person, 0.75 for a table. 0 = no expectation. Default 0.0. |
 | `tolerance` | number | no | A fraction of expectedHeight the height may differ by. Default 0.25. |
@@ -4082,6 +4102,16 @@ The captured scene is the 3D scene as a camera at the probe's position would dra
 | `path` | string | no | The manifest to write, inside the project, ending in .probe.json (the page goes next to it). Default: next to the open scene, scenes/main.scene.json -> scenes/main.<entity id>.probe.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `format` | string ["hdr","exr"] | no | The page's file format: hdr = Radiance RGBE, exr = OpenEXR with half floats and ZIP compression. The engine reads both. Default "hdr". |
 | `apply` | boolean | no | Set ReflectionProbe.bakedMap to the manifest when it is done (the scene is not saved: scene.save does). Default true. |
+
+## `probes.preview`
+
+Since 0.86.0.
+
+Where the ProbeVolumes of the scene would put their probes, without baking.
+
+Capabilities: read
+
+Places the bricks of every active ProbeVolume as lightmap.bake would, and traces nothing, so fields such as minSpacing, maxSpacing and density can be tried in seconds. Reads the mesh files; needs no graphics and writes nothing. Result: {volumes: [{id, bricks, probes, levels: [{spacing, bricks}], sets (one per hour), bytes (of the .probes file, before compression by anything), maxRays (the most the bake may trace with the default samples; most bakes trace far fewer), warnings}], probes, bytes, maxRays, warnings}. A warning names the minSpacing that fits when a volume passes 65536 probes or 4096 bricks. A scene without an active ProbeVolume gives an empty list. Errors: `invalid_scene` for a field of a ProbeVolume that cannot be used (the message names it). Example: probes.preview {}. docs/rendering/RENDERING_PROBE_VOLUMES.md.
 
 ## `rig.add_chain` (modifies state)
 

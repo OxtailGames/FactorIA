@@ -328,10 +328,10 @@ const std::set<std::string, std::less<>>& template_globals(const std::string& ki
     // helpers are not prefixed (the mesh template keeps its own names out of the snippet's way by other means).
     static const std::map<std::string, NameSet> byKind = [] {
         std::map<std::string, NameSet> result;
-        for (const char* kind : {"sprite", "sky", "post", "light"}) {
+        for (const char* each : {"sprite", "sky", "post", "light"}) {
             NameSet names;
-            for (const auto& [name, content] : template_files(kind)) scan_globals(blank_comments(content), names);
-            result[kind] = std::move(names);
+            for (const auto& [name, content] : template_files(each)) scan_globals(blank_comments(content), names);
+            result[each] = std::move(names);
         }
         return result;
     }();

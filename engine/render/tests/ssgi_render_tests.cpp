@@ -138,18 +138,18 @@ struct Corner {
 // The same share of the wall's points within `radius` of the floor point, which is all the effect looks for (numeric integral of
 // cos_floor * cos_wall / (pi r^2) over the wall; with a large radius it is c(d) above).
 double wall_cover(double d, double radius = 4.0, double h = 2.0) {
-    constexpr int kAcross = 2000, kUp = 100;
+    constexpr int kAcross = 2000, kRows = 100;
     const double half = std::min(radius, 20.0);
     double sum = 0.0;
     for (int i = 0; i < kAcross; ++i) {
         const double x = -half + (i + 0.5) * 2.0 * half / kAcross;
-        for (int j = 0; j < kUp; ++j) {
-            const double y = (j + 0.5) * h / kUp;
+        for (int j = 0; j < kRows; ++j) {
+            const double y = (j + 0.5) * h / kRows;
             const double r2 = x * x + y * y + d * d;
             if (r2 <= radius * radius) sum += y * d / (r2 * r2);
         }
     }
-    return sum * (2.0 * half / kAcross) * (h / kUp) / 3.14159265358979323846;
+    return sum * (2.0 * half / kAcross) * (h / kRows) / 3.14159265358979323846;
 }
 
 struct Rgb {
