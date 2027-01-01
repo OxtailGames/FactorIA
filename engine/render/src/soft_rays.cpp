@@ -238,9 +238,10 @@ SoftRays::Field& SoftRays::drawn_field(World& world, const MeshAsset& mesh, std:
 std::uint64_t SoftRays::record_key(const RenderScene& scene, const GpuRayScene& gpu, bool linear,
                                    std::size_t cpuEmitters) const {
     std::uint64_t h = 0xCBF29CE484222325ull;
-    const auto mix = [&h](const auto& value) {
+    const auto mix = [&h]<class T>(const T& value) {
         const auto* p = reinterpret_cast<const unsigned char*>(&value);
-        for (std::size_t i = 0; i < sizeof value; ++i) h = (h ^ p[i]) * 0x100000001B3ull;
+        constexpr std::size_t kBytes = sizeof(T);
+        for (std::size_t i = 0; i < kBytes; ++i) h = (h ^ p[i]) * 0x100000001B3ull;
     };
     mix(gpu.version);
     mix(linear);

@@ -323,7 +323,7 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
             for (std::size_t i = 0; i < n; ++i)
                 key = (key ^ static_cast<const std::uint8_t*>(bytes)[i]) * 1099511628211ull;
         };
-        const auto mix_value = [&](const auto& value) { mix(&value, sizeof(value)); };
+        const auto mix_value = [&]<class T>(const T& value) { mix(&value, sizeof(T)); };
         thread_local std::vector<GpuPlantMesh> meshes;          // both kept: a still field allocates nothing
         thread_local std::vector<std::pair<Vec3, Vec3>> boxes;  // of the chunks' origins, in the world
         meshes.resize(job.meshCount);

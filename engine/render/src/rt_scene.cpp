@@ -932,7 +932,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
         const auto* p = static_cast<const unsigned char*>(data);
         for (std::size_t i = 0; i < size; ++i) h = (h ^ p[i]) * 0x100000001B3ull;
     };
-    const auto mix_of = [&](std::uint64_t& h, const auto& value) { mix(h, &value, sizeof value); };
+    const auto mix_of = [&]<class T>(std::uint64_t& h, const T& value) { mix(h, &value, sizeof(T)); };
     const auto mix_item = [&](std::uint64_t& h, const Item& it) {
         mix_of(h, it.mesh);
         mix_of(h, it.mesh->geometryVersion);
@@ -1330,9 +1330,10 @@ void RtScene::mark_grid_emitters(const std::vector<render::GridGlow>& glows) {
         const bool ofRecords =
             !recordItems_.empty() && !std::binary_search(listedEntities.begin(), listedEntities.end(), g.entity);
         if (ofRecords && !recordKey) recordKey = 0xCBF29CE484222325ull;
-        const auto mix = [&](const auto& value) {
+        const auto mix = [&]<class T>(const T& value) {
             const auto* p = reinterpret_cast<const unsigned char*>(&value);
-            for (std::size_t i = 0; i < sizeof value; ++i) {
+            constexpr std::size_t kBytes = sizeof(T);
+            for (std::size_t i = 0; i < kBytes; ++i) {
                 glowKey = (glowKey ^ p[i]) * 0x100000001B3ull;
                 if (ofRecords) recordKey = (recordKey ^ p[i]) * 0x100000001B3ull;
             }
