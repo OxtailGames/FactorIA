@@ -13,6 +13,8 @@
 #include "fa/render/lightmap_geometry.h"
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/lightmap_uv.h"
+#include "render_internal.h"
+#include "renderer_test_access.h"
 #include "test_util.h"
 
 using namespace fa;
@@ -261,7 +263,8 @@ TEST_CASE("geometry pool: ray traced scenes keep every mesh in buffers of its ow
     g.renderer.set_geometry_pool(true);
     const Image shared = frames(g, w, 5);
     // Without ray tracing on this GPU the pool takes the meshes as ever; the pictures match either way.
-    if (g.renderer.ray_tracing_failure().empty()) CHECK(g.renderer.geometry_pool_stats().meshes == 0);
+    if (RendererTestAccess::device(g.renderer)->features().rayQuery)
+        CHECK(g.renderer.geometry_pool_stats().meshes == 0);
     CHECK(diff_images(own, shared, 0.0f).maxError == 0.0);
     // Switched off, the meshes loaded meanwhile come back to the pool.
     g.renderer.set_ray_tracing({});

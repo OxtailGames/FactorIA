@@ -77,16 +77,17 @@ endif()
 # REQUIRE a GPU (Gfx::ok): a host without one runs `ctest -LE gpu`. The Vulkan ray tracing cases are left out of this
 # whole-module run: they have the ctest entry render_vulkan_raytracing below (lavapipe compiles and runs their kernels on
 # the CPU, so a second run there is time spent twice).
-fa_add_tests(render LABELS gpu ARGS --fa-files-exclude=vulkan_raytracing_tests.cpp)
+# PARTS: in one process the suite takes more than the 600 s CI gives a test on its macOS runner.
+fa_add_tests(render PARTS 4 LABELS gpu ARGS --fa-files-exclude=vulkan_raytracing_tests.cpp)
 # The allocation counter of the audio tests (the streaming tests count the allocations of a frame).
 if(TARGET fa_test_render)
     target_sources(fa_test_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../audio/tests/alloc_counter.cpp)
 endif()
-# Under ASan + UBSan this test is one of the two heaviest of the suite (llvmpipe, many threads): PROCESSORS 2 makes `ctest
-# --parallel 4` give it two of the four slots, so at most two of the three heaviest run at once (the CI runner died
+# Under ASan + UBSan these tests are among the heaviest of the suite (llvmpipe, many threads): PROCESSORS 2 makes `ctest
+# --parallel 4` give each two of the four slots, so at most two of the heaviest run at once (the CI runner died
 # with four heavy tests at once; scripts/ctest_shard.py).
 if(FA_SANITIZE_ADDRESS AND TARGET fa_test_render)
-    set_tests_properties(render PROPERTIES PROCESSORS 2)
+    set_tests_properties(render_1 render_2 render_3 render_4 PROPERTIES PROCESSORS 2)
 endif()
 # The CPU core of the frame graph needs no GPU: its tests also run on a host that runs `ctest -LE gpu`.
 if(TARGET fa_test_render)
