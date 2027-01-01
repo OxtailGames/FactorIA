@@ -19,11 +19,13 @@ file: test_video.cpp
 file: test_image_exr.cpp
 
 # ---- engine scene (engine/scene/tests)
-# test_mesh_displacement.cpp: 4 of 19 cases put a MeshRenderer or a ProbeVolume in a world (Feature::Mesh3D)
+# test_mesh_displacement.cpp: cases that put a MeshRenderer or a ProbeVolume in a world, or read one from a scene (Feature::Mesh3D)
 case: displacement: a probe bake is the same with a cache file, without one and where none can be written
 case: displacement: with Wait::Later the flat mesh stands in until a job has made the relief
 case: displacement: the CPU surface of a displaced component is the relief
 case: displacement: a ray over the runs of a surface hits what testing every triangle hits
+case: displacement: the settings a scene document writes out
+case: displacement: the cache folder has a limit, the least recently used files go first
 # test_anim_layers.cpp: layers of the 3D Animator: every case but the mask ones poses a glTF rig (Feature::Mesh3D)
 file: test_anim_layers.cpp
 # test_world_snapshot.cpp: its stage has a Terrain3D, a VoxelVolume, an Animator with a glTF rig and a Video, none of which the profile registers

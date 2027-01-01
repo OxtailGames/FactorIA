@@ -439,7 +439,7 @@ that adds it. [EXPORTING.md](../exporting/EXPORTING_CONTENTS.md#size-of-the-play
   upscalers, 3D physics, compute and custom shaders, KTX2, complex text, generative audio, MP3, video, development commands or
   platform services: `FeatureSet::playable()`), which took the wasm from 11,949,426 B to 8,201,871 B (-31%; 3,279,216 B gzipped
   with `gzip -9`). **Every web build** (`web-release` too) leaves out the
-  ray tracing kernels (about 190 KB of SPIR-V and MSL: `rt_kernels.h` is empty under `__EMSCRIPTEN__`, a ray traced effect
+  ray tracing kernels (about 190 KB of SPIR-V and MSL: the table is empty under `__EMSCRIPTEN__`, a ray traced effect
   answers "ray tracing is not available on this platform"). **`FA_WEB_SIZE=ON`** also embeds a cut-down DejaVu Sans (Latin,
   Latin-1, Latin Extended-A and common punctuation, 47 KB instead of 760 KB; `engine/render/assets/fonts/web/README.txt` says
   how it was made, `font_subset_tests.cpp` what it covers; a game that shows Greek, Cyrillic or another script names a font of
