@@ -2258,7 +2258,8 @@ constexpr const char* kSchemaText =
               "default": false,
               "description": "true streams the mip levels of the textures bigger than 64 pixels; an export then stores them with their levels (uncompressed desktop textures become KTX2 files that are bigger than the PNG)."
             },
-            "budgetMB": {
+)JSON"
+R"JSON(            "budgetMB": {
               "type": "integer",
               "minimum": 16,
               "maximum": 65536,
