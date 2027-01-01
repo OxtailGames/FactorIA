@@ -234,6 +234,44 @@ case: level components: the defaults are stored as nothing, and a scene keeps th
 
 # test_world_canvas.cpp: the WorldCanvas is drawn as a mesh (Feature::Mesh3D), and every case puts one in a world
 file: test_world_canvas.cpp
+# test_lightmap_uv.cpp: the automatic unwrap of a mesh (Feature::Mesh3D)
+case: lightmap uv: the cube is unwrapped into the unit square without overlap
+case: lightmap uv: a sphere has no overlap and keeps a gutter between charts
+case: lightmap uv: the same triangles give the same bits twice
+# test_mesh_cluster_file.cpp: meshes made of clusters (Feature::Mesh3D)
+file: test_mesh_cluster_file.cpp
+# test_mesh_cluster_model.cpp: meshes made of clusters (Feature::Mesh3D)
+file: test_mesh_cluster_model.cpp
+# test_mesh_clusters.cpp: meshes made of clusters (Feature::Mesh3D)
+file: test_mesh_clusters.cpp
+# test_mesh_displacement.cpp: displaced meshes (Feature::Mesh3D)
+file: test_mesh_displacement.cpp
+# test_mesh_sdf.cpp: the distance field of a mesh (Feature::Mesh3D)
+file: test_mesh_sdf.cpp
+# test_model_texture.cpp: the textures baked for a model made of parts (its unwrap) (Feature::Mesh3D)
+case: maps: occlusion darkens the corner between a floor and a wall and nothing else
+case: maps: a thin plate is thin and a cube is thick
+case: maps: curvature is high along convex edges and low in concave corners
+case: maps: bake_model_maps writes the requested maps and the same input gives the same bytes
+case: texturing: a triplanar texture is projected at the texture scale
+case: texturing: vertex colours are baked into the base layer
+case: texturing: bleed spreads the colours past the pieces and the background fills the rest
+case: texturing: a decal paints the texels it reaches and no others
+case: texturing: a decal keeps to the part, the faces and the direction it is asked for
+case: texturing: wear marks the edges and the cavities and is the same on every run
+case: texturing: position and up masks follow the model and drive the channels of a wear entry
+case: texturing: drips start on the steep sides and run down, the same on every run
+case: texturing: a layer mask is a picture of its own, black outside its parts
+case: texel map: the texels the maps are baked into, each with its point on the surface
+# test_model_tree.cpp: a model with a uv section (Feature::Mesh3D)
+case: tree: a uv section keeps the wind data of every vertex it splits
+# test_model_uv.cpp: the unwrap of a model (Feature::Mesh3D)
+file: test_model_uv.cpp
+# test_model_uv_sight.cpp: the unwrap of a model (Feature::Mesh3D)
+case: seam in sight: a box in the open shows every seam it has
+case: seam in sight: the same numbers twice, and the same share for a model scaled and moved
+case: seam in sight: left out when not asked for, and filled in later with the same numbers
+case: the fixed set of models: seam in sight, stretch and utilization of each method
 
 # ---- engine ui (engine/ui/tests)
 # test_ui_canvas.cpp: every case builds a WorldCanvas (Feature::Mesh3D)

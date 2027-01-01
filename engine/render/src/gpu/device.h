@@ -316,7 +316,9 @@ struct DeviceInit {
     Environment environment{};
     // The pool sizes of a context the device opens (the renderer's values; sokol_setup_desc in gpu/sokol_device.cpp).
     int bufferPoolSize = 2048;
-    int imagePoolSize = 1024;
+    // A frame that draws every capture of an irradiance grid at once (the captures without a budget: bakes,
+    // editor previews) holds four images for each: 32 probes are 768 images and what the frame has besides.
+    int imagePoolSize = 2048;
     int viewPoolSize = 4096;
     int samplerPoolSize = 64;
     int shaderPoolSize = 384;
