@@ -78,7 +78,12 @@ endif()
 # whole-module run: they have the ctest entry render_vulkan_raytracing below (lavapipe compiles and runs their kernels on
 # the CPU, so a second run there is time spent twice).
 # PARTS: in one process the suite takes more than the 600 s CI gives a test on its macOS runner.
-fa_add_tests(render PARTS 4 LABELS gpu ARGS --fa-files-exclude=vulkan_raytracing_tests.cpp)
+# Eight on Windows: a crash in Direct3D ends its part, and the cases after it do not run.
+set(render_parts 4)
+if(WIN32)
+    set(render_parts 8)
+endif()
+fa_add_tests(render PARTS ${render_parts} LABELS gpu ARGS --fa-files-exclude=vulkan_raytracing_tests.cpp)
 # The allocation counter of the audio tests (the streaming tests count the allocations of a frame).
 if(TARGET fa_test_render)
     target_sources(fa_test_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../audio/tests/alloc_counter.cpp)

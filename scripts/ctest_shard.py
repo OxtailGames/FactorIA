@@ -32,15 +32,19 @@ DEFAULT_SECONDS = 2.0
 # them from the "Test #n: name ... Passed x sec" lines of a newer green run when a shard gets much slower than the others.
 
 # ESTIMATES: tooling_5 ... tooling_8 are a quarter each of the 681 s (Windows) and 3485 s (ASan) their files took in that run,
-# when they were one ctest entry (tools/common/CMakeLists.txt), and render_1 ... render_4 a quarter of the 800 s and 1440 s `render`
-# was expected to take when it was split. The next green run gives the real numbers.
+# when they were one ctest entry (tools/common/CMakeLists.txt), and render_1 ... an eighth of 2000 s (Windows) and a
+# quarter of 1440 s (ASan), what `render` was expected to take when it was split. The next green run gives the real numbers.
 
 # Preset windows-release: the three `Windows (... tests n/3)` jobs, one test at a time (a plain sum is the time of a shard).
 WINDOWS_SECONDS = {
-    "render_1": 200.0,
-    "render_2": 200.0,
-    "render_3": 200.0,
-    "render_4": 200.0,
+    "render_1": 250.0,
+    "render_2": 250.0,
+    "render_3": 250.0,
+    "render_4": 250.0,
+    "render_5": 250.0,
+    "render_6": 250.0,
+    "render_7": 250.0,
+    "render_8": 250.0,
     "editor_autotest_5": 354.9,
     "editor_autotest_3": 289.6,
     "editor_autotest_2": 253.6,

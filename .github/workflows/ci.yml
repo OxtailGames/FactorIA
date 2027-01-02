@@ -929,6 +929,7 @@ jobs:
         env:
           FA_REQUIRE_SHDC: '1'
           FA_D3D12_REQUIRE: '1'  # every runner has D3D12 WARP: the renderer's D3D12 case must run, not skip
+          FA_TEST_CASE_LIMIT_S: '900'  # a case that never returns ends its executable and says where it is (doctest_main.cpp)
         # One test at a time: the software D3D11 (WARP) of the editor autotests and the tooling suite (tooling_1 ...
         # tooling_8) already fill the 4 vCPUs. With --parallel 4 the step took longer (17.5 min against 15) and the
         # timing-sensitive tests failed.

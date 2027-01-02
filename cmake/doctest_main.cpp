@@ -2,6 +2,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -13,6 +14,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -572,8 +574,79 @@ struct MemoryGrowth : doctest::IReporter {
     void test_case_skipped(const doctest::TestCaseData&) override {}
 };
 
+// FA_TEST_CASE_LIMIT_S=<seconds>: a test case that runs longer is taken for hung. A thread of its own prints its name and
+// where the test's thread is, twice five seconds apart (the same stack is a wait, another one a loop), and ends the
+// process with code 3. Without it a case that never returns holds a CI job until the job's own limit, and ctest then
+// shows nothing of it. The thread counts its own one-second sleeps, so a machine that slept does not end the run.
+std::atomic<const doctest::TestCaseData*> g_runningCase{nullptr};
+std::atomic<unsigned> g_caseSerial{0};
+
+struct HungCase : doctest::IReporter {
+    explicit HungCase(const doctest::ContextOptions&) {}
+    void test_case_start(const doctest::TestCaseData& tc) override {
+        ++g_caseSerial;
+        g_runningCase = &tc;
+    }
+    void test_case_end(const doctest::CurrentTestCaseStats&) override { g_runningCase = nullptr; }
+    void report_query(const doctest::QueryData&) override {}
+    void test_run_start() override {}
+    void test_run_end(const doctest::TestRunStats&) override {}
+    void test_case_reenter(const doctest::TestCaseData&) override {}
+    void test_case_exception(const doctest::TestCaseException&) override {}
+    void subcase_start(const doctest::SubcaseSignature&) override {}
+    void subcase_end() override {}
+    void log_assert(const doctest::AssertData&) override {}
+    void log_message(const doctest::MessageData&) override {}
+    void test_case_skipped(const doctest::TestCaseData&) override {}
+};
+
+std::string stack_of_the_tests() {
+#ifdef FA_TEST_HAS_CRASH_STACK
+    return fa::watched_thread_stack();
+#else
+    return "no stack: this test executable does not link fa_core\n";
+#endif
+}
+
+[[noreturn]] void end_hung_run(const doctest::TestCaseData& tc, int seconds) {
+    std::fprintf(stderr, "\n[fa-hung] still running after %d s (FA_TEST_CASE_LIMIT_S): %s:%u  %s\n%s", seconds,
+                 tc.m_file.c_str(), tc.m_line, tc.m_name, stack_of_the_tests().c_str());
+    std::fflush(stderr);
+    std::this_thread::sleep_for(std::chrono::seconds(5));
+    std::fprintf(stderr, "[fa-hung] five seconds later:\n%s", stack_of_the_tests().c_str());
+    std::fflush(stderr);
+    std::fflush(stdout);  // what the cases before this one printed
+#if defined(_WIN32)
+    TerminateProcess(GetCurrentProcess(), 3);  // not ExitProcess: it waits for the loader lock a hung thread may hold
+#endif
+    std::_Exit(3);
+}
+
+// Called on the thread that runs the tests.
+void watch_for_hung_cases() {
+    const char* text = std::getenv("FA_TEST_CASE_LIMIT_S");
+    const int limit = text ? std::atoi(text) : 0;
+    if (limit <= 0) return;
+#ifdef FA_TEST_HAS_CRASH_STACK
+    fa::watch_thread_stack();
+#endif
+    std::thread([limit] {
+        unsigned serial = 0;
+        int seconds = 0;
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            const doctest::TestCaseData* running = g_runningCase;
+            const unsigned now = g_caseSerial;
+            seconds = running && now == serial ? seconds + 1 : 0;
+            serial = now;
+            if (seconds >= limit) end_hung_run(*running, seconds);
+        }
+    }).detach();
+}
+
 }  // namespace
 
+DOCTEST_REGISTER_LISTENER("fa_hung", 0, HungCase);
 DOCTEST_REGISTER_LISTENER("fa_slowest", 1, SlowestCases);
 DOCTEST_REGISTER_LISTENER("fa_memory", 2, MemoryGrowth);
 
@@ -639,6 +712,7 @@ int main(int argc, char** argv) {
 #ifdef FA_FEATURES_FIXED
     if (!add_playable_skips(context)) return 2;
 #endif
+    watch_for_hung_cases();
     int result = context.run();
     trustFile.remove();
 #ifdef FA_TEST_HAS_SECRET_STORE

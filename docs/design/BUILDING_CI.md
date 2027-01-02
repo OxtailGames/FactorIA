@@ -203,7 +203,7 @@ The `linux-asan` job is split the same way into two (`--preset linux-asan --of 2
 save the ccache and only shard 1 prunes the older ones, the shader compiler is fetched before the build, the failure artifacts are `linux-asan-test-output-1` and `-2`); its table holds the
 times of a green run of the two shards (`tooling` is eight entries, `tooling_1` ... `tooling_8`, which `ctest -L tooling` runs;
 `tools/common/CMakeLists.txt`, docs/design/ARCHITECTURE.md "Testing"). Two tests are much heavier than the rest under ASan +
-UBSan: `render` (about 20 minutes on llvmpipe in one process) and `runtime` (about 13), each now four entries (`render_1` ...
+UBSan: `render` (about 20 minutes on llvmpipe in one process) and `runtime` (about 13), each now four entries (eight for `render` on Windows; `render_1` ...
 `render_4`, `runtime_1` ... `runtime_4`). An ASan build gives each the ctest property
 `PROCESSORS 2`, so it takes two of the four slots: with four heavy processes together the runner stopped answering and
 GitHub lost it a few minutes into the tests (when a table that counted `render` as 35 seconds put all of them on one
@@ -228,6 +228,9 @@ after which the process held the most new resident memory. A case that frees wha
 that add up to the peak are memory nothing gives back. `FA_TEST_MEMORY_MIN_MB=0` prints them after any run,
 `FA_TEST_MEMORY=<n>` lists n of each (0 turns them off). Each case is timed with the steady clock, not doctest's wall-clock
 timer, so a machine that slept or synced its clock mid-run lists true times.
+`FA_TEST_CASE_LIMIT_S=<seconds>` (900 in the Windows job) takes a test case that runs longer for hung: the executable prints
+`[fa-hung]`, the case, its file and line and the stack of the test's thread twice, five seconds apart, and ends with code 3.
+Without it such a case holds the job until the job's own limit, and nothing says which one it was.
 Each job that compiles restores a ccache and saves it again right after the build, so a run whose tests fail still
 leaves the next run a warm cache. Four rules keep that cache from shrinking, piling up or being pushed out:
 
