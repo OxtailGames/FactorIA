@@ -30,7 +30,6 @@ using Clock = std::chrono::steady_clock;
 // A closed bumpy ball dense enough for several pages of clusters, written with its cluster file.
 bool write_dense_ball(const std::string& gltf, const std::string& bin) {
     constexpr int kRings = 128, kSectors = 256;
-    constexpr float kPi = 3.14159265f;
     std::vector<float> positions;
     std::vector<std::uint32_t> indices;
     for (int r = 0; r <= kRings; ++r)
