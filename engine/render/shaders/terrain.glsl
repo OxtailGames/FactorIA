@@ -406,7 +406,7 @@ vec4 fa_t_page(vec2 uv, int level) {
     int at = base + (level >> 1);
     vec4 head = texelFetch(sampler2D(fa_light_tex, fa_shadow_smp), ivec2(at & 1023, at >> 10), 0);
     vec2 first_across = (level & 1) == 0 ? head.xy : head.zw;
-    vec2 size = max(floor(fa_t_g0.yz * exp2(-float(level))), vec2(1.0));
+    vec2 size = vec2(max(ivec2(fa_t_g0.yz + 0.5) >> level, ivec2(1)));  // whole numbers, as fa_vt_page
     vec2 page = min(floor(uv * size / 128.0), ceil(size / 128.0) - 1.0);
     int index = int(first_across.x) + int(page.y) * int(first_across.y) + int(page.x);
     int t = base + 8 + (index >> 2);
@@ -418,8 +418,9 @@ vec4 fa_t_page(vec2 uv, int level) {
     float rest = entry - held * 4096.0;
     float slot_y = floor(rest / 64.0);
     vec2 slot = vec2(rest - slot_y * 64.0, slot_y);
-    vec2 held_size = max(floor(fa_t_g0.yz * exp2(-held)), vec2(1.0));
-    vec2 held_page = min(floor(page * exp2(float(level) - held)), ceil(held_size / 128.0) - 1.0);
+    int held_level = int(held);
+    vec2 held_size = vec2(max(ivec2(fa_t_g0.yz + 0.5) >> held_level, ivec2(1)));
+    vec2 held_page = min(vec2(ivec2(page + 0.5) >> max(held_level - level, 0)), ceil(held_size / 128.0) - 1.0);
     vec2 inside = clamp(uv * held_size - held_page * 128.0, vec2(-3.5), vec2(131.5));
     return vec4((slot * 136.0 + 4.0 + inside) / fa_t_g0.w, held_size / fa_t_g0.w);
 }

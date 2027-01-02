@@ -829,7 +829,9 @@ vec4 fa_vt_page(vec4 info, vec2 uv, int level) {
     int base = int(info.x < 0.0 ? -info.x - 1.0 : info.x);
     vec4 head = fa_vt_texel(base + (level >> 1));
     vec2 first_across = (level & 1) == 0 ? head.xy : head.zw;
-    vec2 size = max(floor(info.yz * exp2(-float(level))), vec2(1.0));
+    // Whole numbers: exp2 need not be exact (a GPU that gives 0.49999997 for exp2(-1.0) makes a level one texel smaller,
+    // and every page of it lands off its place).
+    vec2 size = vec2(max(ivec2(info.yz + 0.5) >> level, ivec2(1)));
     vec2 at_uv = fract(uv);
     vec2 page = min(floor(at_uv * size / 128.0), ceil(size / 128.0) - 1.0);
     int index = int(first_across.x) + int(page.y) * int(first_across.y) + int(page.x);
@@ -841,8 +843,9 @@ vec4 fa_vt_page(vec4 info, vec2 uv, int level) {
     float rest = entry - held * 4096.0;
     float slot_y = floor(rest / 64.0);
     vec2 slot = vec2(rest - slot_y * 64.0, slot_y);
-    vec2 held_size = max(floor(info.yz * exp2(-held)), vec2(1.0));
-    vec2 held_page = min(floor(page * exp2(float(level) - held)), ceil(held_size / 128.0) - 1.0);
+    int held_level = int(held);
+    vec2 held_size = vec2(max(ivec2(info.yz + 0.5) >> held_level, ivec2(1)));
+    vec2 held_page = min(vec2(ivec2(page + 0.5) >> max(held_level - level, 0)), ceil(held_size / 128.0) - 1.0);
     vec2 inside = clamp(at_uv * held_size - held_page * 128.0, vec2(-3.5), vec2(131.5));
     return vec4((slot * 136.0 + 4.0 + inside) / info.w, held_size / info.w);
 }
@@ -2078,7 +2081,7 @@ vec4 fa_ground_page(vec4 g0, int base_levels, vec2 uv, int level) {
     int at = base_levels + (level >> 1);
     vec4 head = fa_light_texel(at);
     vec2 first_across = (level & 1) == 0 ? head.xy : head.zw;
-    vec2 size = max(floor(g0.yz * exp2(-float(level))), vec2(1.0));
+    vec2 size = vec2(max(ivec2(g0.yz + 0.5) >> level, ivec2(1)));  // whole numbers, as fa_vt_page
     vec2 page = min(floor(uv * size / 128.0), ceil(size / 128.0) - 1.0);
     int index = int(first_across.x) + int(page.y) * int(first_across.y) + int(page.x);
     vec4 four = fa_light_texel(base_levels + 8 + (index >> 2));
@@ -2089,8 +2092,9 @@ vec4 fa_ground_page(vec4 g0, int base_levels, vec2 uv, int level) {
     float rest = entry - held * 4096.0;
     float slot_y = floor(rest / 64.0);
     vec2 slot = vec2(rest - slot_y * 64.0, slot_y);
-    vec2 held_size = max(floor(g0.yz * exp2(-held)), vec2(1.0));
-    vec2 held_page = min(floor(page * exp2(float(level) - held)), ceil(held_size / 128.0) - 1.0);
+    int held_level = int(held);
+    vec2 held_size = vec2(max(ivec2(g0.yz + 0.5) >> held_level, ivec2(1)));
+    vec2 held_page = min(vec2(ivec2(page + 0.5) >> max(held_level - level, 0)), ceil(held_size / 128.0) - 1.0);
     vec2 inside = clamp(uv * held_size - held_page * 128.0, vec2(-3.0), vec2(131.0));
     return vec4(slot * 136.0 + 4.0 + inside, held_size);  // xy = the texel of the atlas, zw = texels of that level
 }
