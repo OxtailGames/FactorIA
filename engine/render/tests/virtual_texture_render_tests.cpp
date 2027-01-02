@@ -617,11 +617,13 @@ TEST_CASE("virtual texture: what is seen through does not hide the pages behind 
         const Entity sheet = make(behind.w, "sheet", {0, 0.5f, 1.75f});  // every ray to the floor goes through it
         auto& mr = behind.w.add<MeshRenderer>(sheet);
         mr.mesh = *id;
-        const Image got = settle(g, behind.w, 40);
+        // What is seen through takes half of each picture: the eight jitters and both halves are 16 pictures, and a still
+        // view is looked at every fourth frame.
+        const Image got = settle(g, behind.w, 40 + 16 * 4);
         CHECK(g.renderer.virtual_texture_stats().textures == 2);
         const Difference d = difference(expected, got);
         CHECK(d.mean < 0.01);
-        CHECK(d.off < 0.01);
+        CHECK_MESSAGE(d.off < 0.01, d.off, " ", picture_difference(expected, got, 24));
     }
 }
 
