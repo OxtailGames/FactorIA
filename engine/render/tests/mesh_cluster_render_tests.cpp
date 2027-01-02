@@ -1743,8 +1743,8 @@ TEST_CASE("cluster visibility: on Vulkan the picture is the forward one") {
     CHECK(holes(want, got) == 0);
     MESSAGE("Vulkan: pixels of " << covered(want) << " off by more than 3: " << differing(want, got, 3)
                                  << ", than 16: " << differing(want, got, 16));
-    CHECK(differing(want, got, 3) <= covered(want) / 100);
-    CHECK(differing(want, got, 16) <= covered(want) / 500);
+    CHECK_MESSAGE(differing(want, got, 3) <= covered(want) / 100, picture_difference(want, got, 3));
+    CHECK_MESSAGE(differing(want, got, 16) <= covered(want) / 500, picture_difference(want, got, 16));
 }
 
 // ---------------------------------------------------------------------------------------------- pages that stream (M129.4a)

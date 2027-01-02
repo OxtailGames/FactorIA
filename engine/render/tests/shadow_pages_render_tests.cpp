@@ -181,7 +181,9 @@ TEST_CASE("virtual shadows: the edge of a shadow is where the light says, near t
         }
         CAPTURE(expected);
         CAPTURE(found);
-        CHECK(std::fabs(found - expected) <= 1.5f);
+        std::string row;
+        for (int x = int(expected) - 6; x < int(expected) + 12; ++x) row += " " + std::to_string(grey(img, x, y));
+        CHECK_MESSAGE(std::fabs(found - expected) <= 1.5f, "the row from x = ", int(expected) - 6, ":", row);
         // ... and it is sharp: from a fifth to four fifths of the way takes at most three pixels.
         int soft = 0;
         for (int x = int(expected) - 6; x < int(expected) + 12; ++x) {

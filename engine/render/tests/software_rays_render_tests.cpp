@@ -98,6 +98,21 @@ double level(const Image& img, int cx, int cy) {
     return sum / 200.0;
 }
 
+// For a check that failed on a machine nobody can look at: what the traced world holds, and the brightness down three
+// columns of the picture (near its left side, in the middle and near its right side).
+std::string rays_report(Own& own, const Image& img) {
+    const render::SoftwareRaysStats s = own.r.software_rays_stats();
+    std::string out = "meshes " + std::to_string(s.instances) + ", pages " + std::to_string(s.pages) + " (to compose " +
+                      std::to_string(s.pending) + ", unsettled " + std::to_string(s.unsettled) + ", dropped " +
+                      std::to_string(s.dropped) + "), fields " + std::to_string(s.fields) + " (being built " +
+                      std::to_string(s.fieldsBuilding) + ", left out " + std::to_string(s.fieldsLeft) + ")";
+    for (int x : {30, 80, 128}) {
+        out += "; x " + std::to_string(x) + ":";
+        for (int y = 10; y <= 80; y += 10) out += " " + std::to_string(int(level(img, x, y) + 0.5));
+    }
+    return out;
+}
+
 Entity add_box(World& w, const char* name, Vec3 pos, Vec3 scale, float albedo, float emissive = 0.0f) {
     Entity e = make(w, name, pos);
     w.get<Transform>(e)->scale = scale;
@@ -838,10 +853,12 @@ TEST_CASE("global illumination gather: an open sky is the ambient light and a cl
         own.r.set_quality(limits);
         GatherRoom closed;
         const int frames = own.settle(closed.w);
-        const double dark = level(own.draw(closed.w), kFloorX, kFloorY);
+        const Image shut = own.draw(closed.w);
+        const double dark = level(shut, kFloorX, kFloorY);
         MESSAGE("closed floor " << dark << ", settled in " << frames << " frames");
         CHECK(frames <= 600);
-        CHECK(dark < 8.0);  // 82 with the ambient light alone
+        CHECK_MESSAGE(dark < 8.0, rays_report(own, shut));  // 82 with the ambient light alone
+        if (dark >= 8.0) MESSAGE("200 frames later: " << rays_report(own, own.draw(closed.w, 200)));
         CHECK(own.r.software_rays_stats().unsettled == 0);
     }
 }
@@ -1000,7 +1017,8 @@ TEST_CASE("global illumination gather: a lamp put out leaves no old light once n
     CHECK(on > level(fresh, kFloorX, kFloorY) + 25.0);  // the lamp lit the floor
     for (const auto& [x, y] : {std::pair{kFloorX, kFloorY}, {20, 45}, {140, 45}, {80, 20}}) {
         MESSAGE("at " << x << "," << y << ": " << level(after, x, y) << " after, " << level(fresh, x, y) << " fresh");
-        CHECK(std::fabs(level(after, x, y) - level(fresh, x, y)) < 2.0);
+        CHECK_MESSAGE(std::fabs(level(after, x, y) - level(fresh, x, y)) < 2.0, "after: ", rays_report(own, after),
+                      "\nfresh: ", rays_report(other, fresh));
     }
 }
 
@@ -1167,15 +1185,16 @@ TEST_CASE("global illumination gather: a moving lamp leaves no trail, and a came
     const Image jumped = own.draw(room.w, 8), reference = fresh(true);
     const double cut = compare(jumped, reference);
     own.settle(room.w);
-    const double later_cut = compare(own.draw(room.w, 32), reference);
+    const Image rested = own.draw(room.w, 32);
+    const double later_cut = compare(rested, reference);
     MESSAGE("worst difference " << trail << " once settled after the lamp moved (" << frames << " frames), " << cut
                                 << " 8 frames after a cut, " << later_cut << " once settled, mean "
                                 << mean_error(jumped, reference));
     CHECK(frames <= 600);
-    CHECK(trail < 12.0);
+    CHECK_MESSAGE(trail < 12.0, rays_report(own, later));
     CHECK(mean_error(jumped, reference) <
           8.0);  // the light the new view brings into the clipmap is still being worked out
-    CHECK(later_cut < 16.0);
+    CHECK_MESSAGE(later_cut < 16.0, rays_report(own, rested), "\n", picture_difference(rested, reference, 12));
 }
 
 TEST_CASE("global illumination: probes and screen are obeyed where no ray is traced for every pixel") {
@@ -1292,10 +1311,16 @@ TEST_CASE("global illumination gather: each pixel takes the light of where it is
     GatherRoom room(0.1f, 0.8f, 0.0f, false);
     const Entity strip = add_box(room.w, "strip", {1.5f, 0.1f, 1.6f}, {2.0f, 0.2f, 0.2f}, 0.0f, 1.0f);
     room.w.get<MeshRenderer>(strip)->emissiveStrength = 16.0f;
-    own.settle(room.w);
+    const int took = own.settle(room.w);
     const Image lit = own.draw(room.w);
     const double low = level(lit, 128, 70),
                  high = level(lit, 128, 20);  // beside the strip, and as far above the middle
     MESSAGE("floor low in the picture " << low << ", high " << high);
-    CHECK(low > high + 15.0);
+    CHECK_MESSAGE(low > high + 15.0, "settled in ", took, " frames: ", rays_report(own, lit));
+    if (!(low > high + 15.0)) {  // later, or never? and is it the strip's own light that is missing?
+        MESSAGE("200 frames later: " << rays_report(own, own.draw(room.w, 200)));
+        room.w.get<MeshRenderer>(strip)->emissiveStrength = 0.0f;
+        own.settle(room.w);
+        MESSAGE("the strip put out: " << rays_report(own, own.draw(room.w)));
+    }
 }

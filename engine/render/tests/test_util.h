@@ -3,6 +3,7 @@
 
 #include <doctest.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <cstring>
@@ -298,6 +299,50 @@ inline void write_wind_tree_gltf(const std::string& path, Crown crown, float wid
     }
     REQUIRE(fs::write_text(path + ".bin", bin).ok());
     REQUIRE(fs::write_text(path, gltf.dump()).ok());
+}
+
+// What sets two pictures apart, for the message of a check that failed on a machine nobody can look at: how many pixels are off
+// by more than `least` levels of 255, the box they lie in, and a few of them with both colours, the worst one first.
+inline std::string picture_difference(const Image& a, const Image& b, int least = 0) {
+    if (a.width != b.width || a.height != b.height || a.rgba.size() != b.rgba.size())
+        return "the sizes differ: " + std::to_string(a.width) + "x" + std::to_string(a.height) + " and " +
+               std::to_string(b.width) + "x" + std::to_string(b.height);
+    const auto texel = [](const Image& img, int x, int y) {
+        return &img.rgba[(std::size_t(y) * std::size_t(img.width) + std::size_t(x)) * 4];
+    };
+    const auto apart = [&](int x, int y) {
+        int most = 0;
+        for (int c = 0; c < 4; ++c) most = std::max(most, std::abs(int(texel(a, x, y)[c]) - int(texel(b, x, y)[c])));
+        return most;
+    };
+    const auto both = [&](int x, int y) {
+        std::string s = " (" + std::to_string(x) + "," + std::to_string(y) + ")";
+        for (const Image* img : {&a, &b}) {
+            s += img == &a ? " " : " -> ";
+            for (int c = 0; c < 3; ++c) s += (c ? "," : "") + std::to_string(int(texel(*img, x, y)[c]));
+        }
+        return s + ";";
+    };
+    int count = 0, x0 = a.width, y0 = a.height, x1 = -1, y1 = -1, worst = -1, wx = 0, wy = 0;
+    for (int y = 0; y < a.height; ++y)
+        for (int x = 0; x < a.width; ++x) {
+            const int d = apart(x, y);
+            if (d > worst) worst = d, wx = x, wy = y;
+            if (d <= least) continue;
+            ++count;
+            x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x), y1 = std::max(y1, y);
+        }
+    std::string out = std::to_string(count) + " of " + std::to_string(a.width * a.height) +
+                      " pixels are off by more than " + std::to_string(least) + " levels";
+    if (count == 0) return out;
+    out += ", in x " + std::to_string(x0) + ".." + std::to_string(x1) + ", y " + std::to_string(y0) + ".." +
+           std::to_string(y1) + "; the worst by " + std::to_string(worst) + ":" + both(wx, wy);
+    const int every = std::max(1, count / 10);
+    int seen = 0;
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x)
+            if (apart(x, y) > least && seen++ % every == 0) out += both(x, y);
+    return out;
 }
 
 inline Entity make(World& w, const char* name, Vec3 pos = {}) {

@@ -481,12 +481,22 @@ TEST_CASE("virtual shadows of lights: a material that casts no shadow takes the 
     r.w.get<MeshRenderer>(r.pillar)->material = "materials/full_lights.material.json";  // "shadow": "none"
     const Image kept = settle(g, r.w);
     CHECK(g.renderer.stats().materialFallbacks.empty());
-    CHECK(differing(kept, fresh(g, r.w)) <= 4);
+    const auto state = [&] {
+        const auto& s = g.renderer.stats();
+        return "; pages drawn " + std::to_string(s.shadowPagesDrawn) + " of " + std::to_string(s.shadowPagesResident);
+    };
+    const Image anew = fresh(g, r.w);
+    CHECK_MESSAGE(differing(kept, anew) <= 4, picture_difference(kept, anew, 10), state());
     r.w.get<MeshRenderer>(r.pillar)->castShadows = false;
     const Image off = settle(g, r.w);
-    CHECK(differing(kept, off) <= 4);
+    CHECK_MESSAGE(differing(kept, off) <= 4, picture_difference(kept, off, 10), state());
     CHECK(differing(casting, off, 0.08f) > 100);
     r.w.get<MeshRenderer>(r.pillar)->castShadows = true;
     r.w.get<MeshRenderer>(r.pillar)->material = "";
-    CHECK(differing(casting, settle(g, r.w)) <= 4);  // and back
+    const Image back = settle(g, r.w);
+    CHECK_MESSAGE(differing(casting, back) <= 4, picture_difference(casting, back, 10), state());
+    if (differing(casting, back) > 4) {  // does it come back later, or never?
+        const Image later = settle(g, r.w);
+        MESSAGE("settled once more: " << picture_difference(casting, later, 10) << state());
+    }
 }

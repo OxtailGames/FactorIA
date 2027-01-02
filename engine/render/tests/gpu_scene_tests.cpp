@@ -198,7 +198,7 @@ Image shot(Gfx& g, World& w, bool driven) {
 // The largest channel difference, and how many pixels differ.
 void check_same(const Image& cpu, const Image& driven) {
     const ImageDiff diff = diff_images(cpu, driven, 0.0f);
-    CHECK(diff.maxError == 0.0);
+    CHECK_MESSAGE(diff.maxError == 0.0, picture_difference(cpu, driven));
 }
 
 // Another value of `f` than the one `object` holds.
@@ -2924,7 +2924,8 @@ TEST_CASE("gpu scene: on the CPU path an animated caster leaves no virtual shado
         w.bump_scene_generation();  // every page is drawn anew
         // Not check_same: a kept page keeps the depth range it was drawn with, and an edge pixel of the filter may read
         // one or two levels of 255 apart (the same pixel on the path of the records). A shadow a pose behind is far more.
-        CHECK(diff_images(kept, paged(g, w, false), 0.0f).maxError <= 2.5 / 255.0);
+        const Image anew = paged(g, w, false);
+        CHECK_MESSAGE(diff_images(kept, anew, 0.0f).maxError <= 2.5 / 255.0, picture_difference(kept, anew, 2));
     }
 }
 

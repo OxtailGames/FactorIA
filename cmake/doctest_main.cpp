@@ -32,6 +32,10 @@
 #include "fa/platform/secret_store.h"
 #define FA_TEST_HAS_SECRET_STORE 1
 #endif
+#if __has_include("fa/core/crash.h")
+#include "fa/core/crash.h"
+#define FA_TEST_HAS_CRASH_STACK 1
+#endif
 #endif
 
 // Resident memory of the process, for the "[fa-memory]" report below.
@@ -593,7 +597,35 @@ static void use_test_release_keys() {
     }
 }
 
+#if defined(_WIN32) && defined(FA_TEST_HAS_CRASH_STACK)
+// doctest reports an access violation as "SIGSEGV" under the test case's name and no more. This one sees the exception
+// first and says where: the module and offset of the instruction, the address it touched, and the stack.
+LONG CALLBACK print_access_violation(EXCEPTION_POINTERS* info) {
+    static LONG printed = 0;
+    const EXCEPTION_RECORD& record = *info->ExceptionRecord;
+    if (record.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || InterlockedExchange(&printed, 1) != 0)
+        return EXCEPTION_CONTINUE_SEARCH;
+    HMODULE module = nullptr;
+    char name[MAX_PATH] = "unknown module";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           static_cast<const char*>(record.ExceptionAddress), &module))
+        GetModuleFileNameA(module, name, MAX_PATH);
+    const ULONG_PTR touched = record.NumberParameters > 1 ? record.ExceptionInformation[1] : 0;
+    const bool write = record.NumberParameters > 0 && record.ExceptionInformation[0] == 1;
+    std::fprintf(stderr, "access violation at %s+0x%llx, %s address 0x%llx\n%s", name,
+                 static_cast<unsigned long long>(static_cast<const char*>(record.ExceptionAddress) -
+                                                 reinterpret_cast<const char*>(module)),
+                 write ? "writing" : "reading", static_cast<unsigned long long>(touched),
+                 fa::current_thread_stack().c_str());
+    std::fflush(stderr);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
 int main(int argc, char** argv) {
+#if defined(_WIN32) && defined(FA_TEST_HAS_CRASH_STACK)
+    AddVectoredExceptionHandler(1, print_access_violation);
+#endif
 #ifdef FA_TEST_HAS_AUTHORING
     fa::authoring::install();
 #endif
