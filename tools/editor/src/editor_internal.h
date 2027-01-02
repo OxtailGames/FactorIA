@@ -3348,9 +3348,10 @@ public:
     int atReopenIn_ = 0;       // section U: frames on the welcome screen before the project is opened again
     std::string atReopenDir_;
     std::function<bool()> atWaitUntil_;  // holds the script (like atWaitAi_) until it returns true
-    // What atWaitUntil_ waits for, in words (set next to it by a wait that wants to be honest): when the 60 s run out, the
-    // autotest fails with "waited 60 s for <this>"; empty = the wait expires with only a warning in the log.
+    // What atWaitUntil_ waits for, in words (set next to it by a wait that wants to be honest): when atWaitSeconds_
+    // run out, the autotest fails with "waited 60 s for <this>"; empty = the wait expires with only a warning in the log.
     std::string atWaitWhat_;
+    int atWaitSeconds_ = 60;  // how long the wait may take; a step sets more where a slow machine needs it
     void save_screenshot_now(const std::string& path);
     // FA_EDITOR_AUTOTEST_SECTIONS (autotest_sections.h, read by run()): the sections to run, empty for all of them.
     std::set<std::string> atSections_;

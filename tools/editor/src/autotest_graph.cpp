@@ -244,7 +244,9 @@ void Editor::at_section_G3(AtScript& at) {
             at_check(undo_depth() == gs->undo + 9, "a constant typed on a node is one undo step too");
         });
 
-        // ---- the live preview compiles the graph as edited (not as saved)
+        // ---- the live preview compiles the graph as edited (not as saved). The shader is a whole mesh shader, and
+        // Windows' compiler takes two minutes for it on a runner whose GPU is its CPU.
+        step(1, [this] { atWaitSeconds_ = 300; });
         wait_until(
             [this] {
                 const PreviewState s = graph_preview()->state();
@@ -274,8 +276,12 @@ void Editor::at_section_G3(AtScript& at) {
                 at_check(false, "the preview compiled the dissolve graph: " + msg);
                 return;
             }
-            at_check(pv.state() == PreviewState::Ready && !pv.image().empty(),
-                     "the preview compiled the graph and drew a picture");
+            const bool drew = pv.state() == PreviewState::Ready && !pv.image().empty();
+            at_check(drew, "the preview compiled the graph and drew a picture");
+            if (!drew) {  // the steps that follow need it, and would only fail after it
+                gs->skip = true;
+                return;
+            }
             int covered = 0;
             for (std::size_t i = 3; i < pv.image().rgba.size(); i += 4)
                 if (pv.image().rgba[i] > 0) ++covered;
