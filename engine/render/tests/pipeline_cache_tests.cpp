@@ -148,6 +148,8 @@ TEST_CASE("pipeline cache: a pipeline idle for too long is destroyed once the ca
     std::string error;
     REQUIRE_MESSAGE(gpu.init(1, &error), error);
     CHECK(gpu.pipeline_cache_cap() == 192);
+    // The device has room for four renderers with a full cache (the editor's views and previews) and their own passes.
+    CHECK(std::size_t(gpu::DeviceInit{}.pipelinePoolSize) >= 5 * gpu.pipeline_cache_cap());
     CHECK(gpu.pipeline_idle_frames() == 300);
     // One colour-filter pipeline per colour format that can be rendered into (none of them is drawn with).
     const std::vector<render::TargetFormat> formats = color_formats();

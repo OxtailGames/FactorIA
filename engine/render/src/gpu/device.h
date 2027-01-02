@@ -322,7 +322,10 @@ struct DeviceInit {
     int viewPoolSize = 4096;
     int samplerPoolSize = 64;
     int shaderPoolSize = 384;
-    int pipelinePoolSize = 256;
+    // Each renderer of the device (the game, the editor's views and previews) keeps up to kPipelineCacheCap (192) idle
+    // pipelines, more while a game draws with them, and its passes have some 60 of their own. Without a slot a draw is
+    // lost. A slot is about 1 KB.
+    int pipelinePoolSize = 1024;
     int uniformBufferSize = 16 * 1024 * 1024;  // bytes of uniform data per frame
     // RecordingDevice: what it reports. recordingDefaultCaps true = a desktop GPU with compute (recordingFeatures and
     // recordingLimits are ignored); false = exactly recordingFeatures and recordingLimits (a test describes a
