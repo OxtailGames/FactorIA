@@ -7877,10 +7877,10 @@ void Renderer::Impl::vt_feedback_pass(DrawContext& ctx, const Target& t, render:
     cl.begin_pass(pd);
     mesh_fa_mesh_vs_params_t vu = ctx.vuScene;
     copy_mat(vu.fa_light_vp, ctx.fr.cam.view);
+    // Halton (2, 3): where in its texel the sample of this frame is.
+    constexpr float kJitter[8][2] = {{0.0f, -0.167f},  {-0.25f, 0.167f},   {0.25f, -0.389f}, {-0.375f, -0.056f},
+                                     {0.125f, 0.278f}, {-0.125f, -0.278f}, {0.375f, 0.056f}, {-0.438f, 0.389f}};
     if (!vtExact) {
-        // Halton (2, 3): where in its texel the sample of this frame is.
-        constexpr float kJitter[8][2] = {{0.0f, -0.167f},  {-0.25f, 0.167f},   {0.25f, -0.389f}, {-0.375f, -0.056f},
-                                         {0.125f, 0.278f}, {-0.125f, -0.278f}, {0.375f, 0.056f}, {-0.438f, 0.389f}};
         const auto& j = kJitter[copy.phase % 8];
         const float dx = 2.0f * j[0] / float(t.w), dy = 2.0f * j[1] / float(t.h);
         for (int c = 0; c < 4; ++c) {
@@ -7890,7 +7890,9 @@ void Renderer::Impl::vt_feedback_pass(DrawContext& ctx, const Target& t, render:
     }
     const mesh_fa_vel_params_t velU{};
     std::array<const render::VtView*, render::kVtMaps> views;
-    int seeThrough = copy.phase;  // of the next one: two layers of glass do not take the same half
+    // Of the next one: two layers of glass do not take the same half. It changes sides with every picture, and once more each
+    // time the eight jitters start again, so that each of them sees both halves.
+    int seeThrough = copy.phase + copy.phase / int(std::size(kJitter));
     for (int phase = 0; phase < 2; ++phase) {
         const std::vector<MeshBatch>& batches = phase == 0 ? ctx.opaqueBatches : ctx.blendedBatches;
         const std::vector<MeshItem>& items = phase == 0 ? ctx.opaque : ctx.blended;
@@ -9992,9 +9994,10 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         // The pages the pixels of this picture need (renderer_vsm.cpp): a compute pass marks them, the CPU reads them later.
         if (ctx.vsm) {
             add(
-                "shadow-pages-mark", {prepassRes}, {},
-                [this, &ctx, prepassRes](const PassContext& c) {
-                    const Target* t = transient_targets().get(c.handle(prepassRes));
+                // A short name and a small capture: neither allocates with any standard library, in every frame.
+                "shadow-mark", {prepassRes}, {},
+                [this, &ctx](const PassContext& c) {
+                    const Target* t = ctx.postPlan.prepass.target(c);
                     if (t) {
                         const mesh_fa_mesh_fs_params_t& fu = ctx.fuScene;
                         render::VsmMarkLights lamps;

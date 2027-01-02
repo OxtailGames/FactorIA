@@ -638,8 +638,10 @@ void GroundTextures::draw_page(Gpu& gpu, const TextureAsset* white, Record& r, i
         const int section = surfacePass ? 2 : i;
         const int px = (slot % side_) * kPagePx + (section == 1 ? side_ * kPagePx : 0);
         const int py = (slot / side_) * kPagePx;
-        list.set_viewport(px, py, kPagePx, kPagePx, true);
-        list.set_scissor(px, py, kPagePx, kPagePx, true);
+        // Row 0 of the atlas is the first row in memory, which is where the terrain reads the page: on GL that is the bottom
+        // one of the target (the vertex shader's `flip` turns the picture, this turns where the page goes).
+        list.set_viewport(px, py, kPagePx, kPagePx, !gpu.is_gl());
+        list.set_scissor(px, py, kPagePx, kPagePx, !gpu.is_gl());
         {
             list.set_pipeline(layers_);
             gpu::Bindings b;

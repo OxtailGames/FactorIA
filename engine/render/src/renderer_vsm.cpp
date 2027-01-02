@@ -1026,7 +1026,7 @@ void vsm_mark(VsmState& s, Gpu& gpu, VsmJob& job, gpu::View prepass, int width, 
         u.levels[level][2] = float(wrap_page(w.x));
         u.levels[level][3] = float(wrap_page(w.y));
     }
-    list.begin_compute_pass("shadow-pages-mark");
+    list.begin_compute_pass("shadow-mark");
     list.set_pipeline(gpu.compute_pipeline(s.markShader));
     gpu::Bindings bind{};
     bind.views[VIEW_vsm_vsm_marks_buf] = view.markView;
