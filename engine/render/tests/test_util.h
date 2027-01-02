@@ -78,7 +78,9 @@ struct Gfx {
         projectDir = dir.path;
         std::filesystem::create_directories(projectDir / "assets");
         fs::set_project_root(projectDir);
-        if (!gpu.init(&error)) return;
+        // While the shared gfx() is alive its graphics context is open and this renderer joins it: a second OpenGL context
+        // made current here would know none of the objects of the first.
+        if (!Renderer::context_open() && !gpu.init(&error)) return;
         RendererDesc d;
         d.designWidth = w;
         d.designHeight = h;

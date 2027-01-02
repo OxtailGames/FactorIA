@@ -320,8 +320,10 @@ int AsyncBufferRead::request(Buffer buffer, std::size_t bytes, std::string* erro
     glFlush();
     glBindBuffer(GL_COPY_READ_BUFFER, 0);
     glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+    const bool refused =
+        glGetError() != GL_NO_ERROR;  // read before the reset: a debug build's sokol asserts there is none
     device_.reset_state_cache();
-    if (glGetError() != GL_NO_ERROR || !s.fence) {
+    if (refused || !s.fence) {
         if (s.fence) glDeleteSync(s.fence);
         s.fence = nullptr;
         if (error) *error = "readback: the GL driver refused to copy the storage buffer";
