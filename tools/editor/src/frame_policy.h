@@ -69,25 +69,27 @@ public:
     bool wants(const SceneKey& key, bool moving, bool always = false) {
         asked_ = key;
         changed_ = moving || left_ > 0 || !(key == last_);
-        if (!changed_ && still_ == 0) return always;
+        if (!changed_ && still_ == 0 && !loading_) return always;
         if (left_ > 0)
             --left_;
-        else if (!changed_)
+        else if (!changed_ && still_ > 0)
             --still_;
         return true;
     }
     // The world was drawn: `key` as it is after the draw, `still` what the renderer says is left to do if nothing else
     // changes (Renderer::still_work().frames()). It counts from the last change: the frames drawn for it count it down.
-    void drawn(const SceneKey& key, int still = 0) {
+    // `loading` (StillWork::loading): something arrives a step a frame, and each step is a change.
+    void drawn(const SceneKey& key, int still = 0, bool loading = false) {
         last_ = key;
-        if (changed_) still_ = still;
+        if (changed_ || loading || loading_) still_ = still;
+        loading_ = loading;
         // A file reloaded, or a scene loaded, at the end of that frame: after its draw, so the picture lacks it.
         lacking_ = key.files != asked_.files || key.generation != asked_.generation;
         if (lacking_) touch();
     }
     // The renderer still owes frames to a world that no longer changes, or the last picture lacks what its own frame
     // brought: the editor asks for frames meanwhile.
-    bool settling() const { return still_ > 0 || lacking_; }
+    bool settling() const { return still_ > 0 || loading_ || lacking_; }
 
 private:
     static constexpr int kTouchedFrames = 3;
@@ -95,11 +97,12 @@ private:
     SceneKey asked_;  // wants() was given: the key before the frame
     int left_ = kTouchedFrames;
     int still_ = 0;
+    bool loading_ = false;
     bool changed_ = true;
     bool lacking_ = false;
 };
 // Whether a frame that ran for this cause draws the world: a wake from another thread or a panel's timer may bring or
-// pose something, a caret or a message going away does not.
+// pose something, a caret or a message going away does not, nor the periodic look at the project's files.
 bool wake_draws_scene(FrameCause cause, const char* owner);
 
 // The two steps of a frame. `dt` is the loop's own, `real` the wall time since the frame before (< 0: there was none).

@@ -71,6 +71,7 @@ void Renderer::Impl::origin_shifted(World& world, const DVec3& offset) {
     for (OcclusionShown* shown : {&occlusionShown, &occlusionPrev})
         for (OcclusionShown::Box& box : shown->boxes)
             for (Vec3& corner : box.corners) corner -= off;
+    gpuScene.shift(off);  // the records of render.gpuDriven, with their previous matrices
     // The depth pyramids' cameras and the boxes the GPU culling's debug view draws are world positions too.
     hiz_shift(off);
     // The ray tracing scene keeps the records of the frame before in world space (the temporal effects reproject from them); its TLAS is

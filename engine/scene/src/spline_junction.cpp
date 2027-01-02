@@ -358,7 +358,10 @@ void register_spline_junction_components(TypeRegistry& r) {
         .field("castShadows", &SplineJunction::castShadows, "false: the surface casts no shadow. Default true.")
         .field("collider", &SplineJunction::collider,
                "true: a static mesh collider over the surface (the roads have their own colliders, from their "
-               "SplineMesh). Default false.");
+               "SplineMesh). Default false.")
+        .field("inGroundTexture", &SplineJunction::inGroundTexture,
+               "true: the surface is composed into the ground texture of the terrain under it, as a SplineMesh with "
+               "inGroundTexture (set it on the roads too). Default false.");
 }
 
 }  // namespace fa

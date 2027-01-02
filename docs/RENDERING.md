@@ -17,17 +17,22 @@ widget see docs/MENUS.md, "A camera inside the UI".
 
 This page has the render targets, the depth and normals prepass, capture and HDR output. The rest is on these pages (`docs.read rendering-postprocess`, `docs.read rendering-2d-shadows`, `rendering-2d-emission`, `rendering-2d-gi`, `rendering-2d-water`, `rendering-effects`, `rendering-passes`, `rendering-screen-effects`, `rendering-lighting`, `rendering-lightmaps`, `rendering-decals-fog`, `rendering-probes`, `rendering-light-probes`, `rendering-transmission`, `rendering-retro3d`, `rendering-3d-water`):
 
-- 2D global illumination (`GlobalIllumination2D`, M74): a player can switch it Off, Low, Medium or High from the Graphics tab of the menu kit's options (the "2D lighting" button writes `enabled` and `quality` of every `GlobalIllumination2D` of the scene and of scenes loaded later, docs/MENUS.md); where `render.supports` says `2dGlobalIllumination` is not available the scene is drawn without it whatever the setting.
+- 2D global illumination (`GlobalIllumination2D`, M74): a player can switch it Off, Low, Medium or High from the Graphics tab of the menu kit's options (the "2D lighting" button writes `enabled` and `quality` of each one, also in scenes loaded later, docs/MENUS.md); where `render.supports` says `2dGlobalIllumination` is not available the scene is drawn without it whatever the setting.
 - [2D emission and light masks (M74.2)](rendering/RENDERING_2D_EMISSION.md): `Sprite.emissive` and the bloom, `lightLayers`, `Light2D.cookie`, the rim light and the normal maps generated from a sprite.
-- [2D global illumination (M74.3)](rendering/RENDERING_2D_GI.md): `GlobalIllumination2D`, radiance cascades, `quality`, the cost in passes and memory, who receives the light, and when it is off.
-- [Screen-space effects](rendering/RENDERING_EFFECTS.md): ambient occlusion and its cost, screen-space reflections, and the outline (both modes, where it is skipped).
+- [2D global illumination (M74.3)](rendering/RENDERING_2D_GI.md): `GlobalIllumination2D`, radiance cascades, `quality`, the cost, and who receives the light.
+- [Screen-space effects](rendering/RENDERING_EFFECTS.md): ambient occlusion, screen-space global illumination and reflections, and the outline.
 - [The passes of a frame](rendering/RENDERING_PASSES.md): every pass of the post-processing stack, when it runs and what it draws; the overdraw and cost views.
-- [Soft 2D shadows and shadow casters (M74.1)](rendering/RENDERING_2D_SHADOWS.md): `ShadowCaster2D` (box, polygon, sprite alpha), `Light2D.size` penumbra, light layers, up to 256 shadowed lights, the caches, caps and costs.
+- [Soft 2D shadows and shadow casters (M74.1)](rendering/RENDERING_2D_SHADOWS.md): `ShadowCaster2D` (box, polygon, sprite alpha), `Light2D.size` penumbra, up to 256 shadowed lights, caps and costs.
 - [Lighting (M73)](rendering/RENDERING_LIGHTING.md): the Light, scene and material fields of the M73 lighting, which of them draw yet, and the `render.supports` rows.
 - [Lightmaps and baked light (M73.4)](rendering/RENDERING_LIGHTMAPS.md): baked lightmaps, the bake commands, light probes and mixed lights.
 - [Decals and volumetric fog (M73.5)](rendering/RENDERING_DECALS_FOG.md): `Decal` projection, volumetric fog and light shafts.
+- [Virtual shadow maps](rendering/RENDERING_VIRTUAL_SHADOWS.md): the sun's and the lamps' shadows in pages.
+- [Ground texture](rendering/RENDERING_GROUND.md)
+- [Coloured, soft shadows](rendering/RENDERING_TINTED_SHADOWS.md): glass, leaves, no RT.
+- [Light functions and channels](rendering/RENDERING_LIGHT_FUNCTIONS.md): `Light.function`, `lightChannels`.
 - [Reflection probes (M73)](rendering/RENDERING_PROBES.md): the `ReflectionProbe` component, realtime and baked captures, `probe.bake`, `render.probes`, the atlas and its limits.
 - [Light probes and mixed lights](rendering/RENDERING_LIGHT_PROBES.md): `LightProbeGroup`, how the bake stores light for moving objects, what receives it, and what a light of each mode does to each receiver.
+- [Probe volumes](rendering/RENDERING_PROBE_VOLUMES.md): `ProbeVolume`, probes that place themselves around the level, `probes.preview`, the sky and the hour of the baked bounce light.
 - [Transmission, volume and the material cost](rendering/RENDERING_TRANSMISSION.md): glass and liquids (`transmission`, `thickness`, `attenuationColor`, `attenuationDistance`), what the refraction costs, and the `render.material_cost` view.
 - [The retro 3D look (M80.4)](rendering/RENDERING_RETRO3D.md): vertex snapping, affine mapping, nearest filter, colour depth with dither and linear fog, per mesh or per scene.
 - [Sprites in 3D (billboards)](rendering/RENDERING_BILLBOARDS.md): `Billboard`, lit and shadow-casting sprites with an alpha cutout, the three modes.
@@ -35,9 +40,9 @@ This page has the render targets, the depth and normals prepass, capture and HDR
 - [2D water, distortion and the scene colour (M74.4)](rendering/RENDERING_2D_WATER.md): `Water2D`, `DistortionZone2D`, `fa_scene_color` in sprite materials, the copy of the picture and its cap.
 - [The post-processing stack](rendering/RENDERING_POSTPROCESS.md): bloom, exposure, tonemap, colour grading, lens effects, colour filter, the LUT, and the commands, looks and panel that read and change the stack.
 - [Frame generation (M78)](FRAME_GENERATION.md): `render.frameGeneration`, a vendor SDK's generated frames between two rendered ones (the seam and the AMD FSR 3 provider; DLSS and XeSS land in their own packages), the `minBaseFps` rule and the readout.
-- [Ray tracing (M79)](RAY_TRACING.md): `render.rayTracing` and `render.ray_tracing`, the `raytracing` rows of `render.supports` per backend, and the effects traced with rays: shadows, ambient occlusion, reflections, translucency, global illumination and the path tracer.
+- [Ray tracing (M79)](RAY_TRACING.md): `render.rayTracing` and `render.ray_tracing`, the `raytracing` rows of `render.supports` per backend, and the traced effects, up to the path tracer.
 - [Low latency (M78)](LATENCY.md): `render.latency`, the sleep before the input is read (AMD Anti-Lag 2, Intel XeLL, the engine's own pacing) and the input-to-present readout.
-- [Upscaling and temporal antialiasing (M76)](UPSCALING.md): `render.upscaler`, `window.upscaler`, the `TemporalAA` effect, the spatial, temporal, MetalFX and vendor (DLSS, XeSS, FSR) upscalers, the dynamic resolution, the motion vectors and the graphics presets ([UPSCALING_PRESETS.md](UPSCALING_PRESETS.md)).
+- [Upscaling and temporal antialiasing (M76)](UPSCALING.md): `render.upscaler`, `window.upscaler`, the `TemporalAA` effect, the upscalers (spatial, temporal, MetalFX, DLSS, XeSS, FSR), the dynamic resolution, the motion vectors and the graphics presets ([UPSCALING_PRESETS.md](UPSCALING_PRESETS.md)).
 - [Transient screen effects](rendering/RENDERING_SCREEN_EFFECTS.md): Shockwave, heat haze, radial blur pulse, flash and fade of the camera, drawn by its post pass.
 - [Display screens (M80.3)](rendering/RENDERING_SCREENS.md): `render.screen`, `window.screen`: CRT, LCD, composite, VHS and text (a grid of glyphs) looks in one last pass, with the cost of each.
 
@@ -513,7 +518,7 @@ orthographic 3D camera.
   back) paints the prepass over the 3D picture of the frame, so `game.step` then `game.screenshot` shows what the
   depth-based effects read: depth as a grey, `10 / (10 + distance)` (white next to the camera), normals as the view-space direction
   mapped to colours (`x`, `y`, `z` as red, green, blue: a surface that faces the camera is blue), black where no opaque mesh was
-  drawn. `"ao"` paints the ambient occlusion instead (see [Screen-space effects](rendering/RENDERING_EFFECTS.md)). `"cascades"` tints the lit meshes by the cascade of the sun's shadow that covers them (see [Lighting](rendering/RENDERING_LIGHTING.md)). `"albedo"`, `"material"` and `"motionVectors"` paint the thin G-buffer and the velocity image, and `"overdraw"`, `"cost"` and `"uvDensity"` show what a pixel costs (all in [The passes of a frame](rendering/RENDERING_PASSES.md), "Debug views of the G-buffer and the velocity image" and "Overdraw, cost and texel density"). `FA_RENDER_DEBUG_VIEW=<view>` sets the first view at start (C++: `Renderer::set_debug_view`).
+  drawn. `"ao"` paints the ambient occlusion instead (see [Screen-space effects](rendering/RENDERING_EFFECTS.md)). `"cascades"` tints the lit meshes by the cascade of the sun's shadow that covers them (see [Lighting](rendering/RENDERING_LIGHTING.md)). `"albedo"`, `"material"` and `"motionVectors"` paint the thin G-buffer and the velocity image, and `"overdraw"`, `"cost"` and `"uvDensity"` show what a pixel costs (all in [The passes of a frame](rendering/RENDERING_PASSES.md), "Debug views of the G-buffer and the velocity image" and "Overdraw, cost and texel density"), `"probeVolumes"` [probe bricks](rendering/RENDERING_PROBE_VOLUMES.md). `FA_RENDER_DEBUG_VIEW=<view>` sets the first view at start (C++: `Renderer::set_debug_view`).
   It is a way to check a scene, not an effect: it is not saved and a game does not set it. `game.screenshot` has no
   argument for it: set the view, step a frame, take the shot.
 - **What the image holds.** `r` is the depth, clamped to 60000 (the far value) so a half-float fallback never stores infinity;

@@ -218,7 +218,7 @@ void register_world_commands(Engine& engine, Engine::Impl& I) {
         {"world.stream_status", "Read what the world streaming is doing: loads in flight, budget, cells loaded.",
          "Returns {enabled, world, cellsTotal, cellsLoaded, cellsLoading (jobs started and not applied yet), "
          "cellsQueued, cellsUnloading, "
-         "inFlight, waitingToApply (read and parsed, not added to the world yet), anchors (enabled StreamingAnchor "
+         "inFlight, waitingToApply (read, not in the world yet), anchors (enabled StreamingAnchor "
          "entities, and the camera "
          "with cameraLoadRadius), loadsStarted, loadsCancelled, cellsApplied, unloadsDone, bytesLoaded, "
          "appliedThisFrame, "
@@ -230,18 +230,24 @@ void register_world_commands(Engine& engine, Engine::Impl& I) {
          "range), hlodProxyLoadsStarted (proxy reads started since the scene loaded), "
          "budget: {mode: \"units\" (exact, the same on every machine) | \"timed\", units | ms}, pending: [ids of the "
          "cells loading, then "
-         "the queued ones, in the order they will be applied], lastError}. A game or a test waits until the cells "
+         "the queued ones, in the order they will be applied], lastError, probesReady (false while the probe volumes "
+         "of a "
+         "loaded cell are still coming in)}. A game or a test waits until the cells "
          "around the player are in "
-         "(pending empty and cellsUnloading 0). Read-only. Example: world.stream_status {}",
+         "(pending empty and cellsUnloading 0). Read-only. Example: world.stream_status {}" FA_COMMAND_DETAILS
+         "probesReady is about the picture: wait for it before showing or comparing a frame, and never decide the "
+         "simulation by it (it depends on what is drawn and, in a timed run, on the machine).",
          parse_schema(R"({"type":"object","properties":{}})"), true, "world"},
         [&I](const Json&) -> Json {
             if (!I.streamer)
                 throw CommandError("not_running", "world.stream_status needs a running engine.",
                                    "Start the engine (Engine::init) first.");
             Json out = I.streamer->status();
-            const bool exact = I.replaying || !((I.windowed && !I.cfg.editorMode) || I.cfg.timedLoads);
-            out["budget"] = exact ? Json::object({{"mode", "units"}, {"units", BackgroundLoader::kFixedUnitsPerFrame}})
-                                  : Json::object({{"mode", "timed"}, {"ms", I.project.loadBudgetMs}});
+            out["budget"] = I.exact_loading()
+                                ? Json::object({{"mode", "units"}, {"units", BackgroundLoader::kFixedUnitsPerFrame}})
+                                : Json::object({{"mode", "timed"}, {"ms", I.project.loadBudgetMs}});
+            const bool drawn = !(I.cfg.renderMode == RenderMode::OnDemand && !I.windowed);
+            out["probesReady"] = !I.renderer || I.renderer->probe_volumes_ready(I.world, drawn);
             return out;
         });
     declare_command_capabilities(I.commands, {{"world.origin", capability_sets::reads()},

@@ -40,11 +40,23 @@ struct ImportLimits {
     std::uint64_t maxDecompressedBytes = std::uint64_t(1) << 30;
     // Bytes of a source file an importer reads.
     std::uint64_t maxFileBytes = std::uint64_t(512) << 20;
+    // Width x height of a picture that is cut into pages as a virtual texture (of one tile of a set): it is never one GPU
+    // texture, so it may be larger than maxImagePixels lets a whole one be (vt_import_limits). 16384 x 16384 passes.
+    std::uint64_t maxVirtualTexturePixels = std::uint64_t(1) << 28;
 
     bool operator==(const ImportLimits&) const = default;
 };
 
-enum class ImportLimit { ImageSide, ImagePixels, Layers, Nodes, Vertices, DecompressedBytes, FileBytes };
+enum class ImportLimit {
+    ImageSide,
+    ImagePixels,
+    Layers,
+    Nodes,
+    Vertices,
+    DecompressedBytes,
+    FileBytes,
+    VirtualTexturePixels
+};
 
 struct ImportLimitInfo {
     ImportLimit id;
@@ -54,7 +66,7 @@ struct ImportLimitInfo {
     std::uint64_t ImportLimits::* field;
 };
 
-// The seven limits, in the order of ImportLimits.
+// The eight limits, in the order of ImportLimits.
 std::span<const ImportLimitInfo> import_limit_table();
 const ImportLimitInfo& import_limit_info(ImportLimit which);
 std::uint64_t import_limit_value(const ImportLimits& limits, ImportLimit which);

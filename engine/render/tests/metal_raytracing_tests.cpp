@@ -520,6 +520,34 @@ TEST_CASE("metal ray tracing: a device destroyed right after the frames that tra
     CHECK(again.value()->ray_tracing_status(nullptr));
 }
 
+TEST_CASE("metal ray tracing: a structure destroyed between frames leaves no command buffer open") {
+    // An open buffer there is enqueued and never committed, so the readback after it would wait for the frame that never comes.
+    Rig rig;
+    std::string skip;
+    if (!rig.open(skip)) {
+        MESSAGE("skipped: " << skip);
+        return;
+    }
+    Device& dev = *rig.dev;
+    MetalNative* native = dev.native_metal();
+    REQUIRE(native);
+    rig.make_mesh(false);
+    AccelBuildFlags flags;
+    rig.make_instances(flags);
+    rig.make_probe();
+    auto s = rig.build_scene(flags);
+    CommandList& cl = dev.begin_commands("rt frame");
+    auto built = rig.record_builds(cl, s, flags, false);
+    REQUIRE_MESSAGE(built.ok(), built.error().message);
+    rig.record_trace(cl, s.tlas);
+    dev.submit(cl);
+    CHECK(native->open_command_buffer() != nullptr);
+    dev.commit();
+    REQUIRE(native->open_command_buffer() == nullptr);
+    dev.destroy_accel_structure(s.tlas);
+    CHECK(native->open_command_buffer() == nullptr);
+}
+
 TEST_CASE("metal ray tracing: a refit after moving vertices traces the moved mesh, in place") {
     Rig rig;
     std::string skip;

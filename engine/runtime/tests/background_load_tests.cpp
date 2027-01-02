@@ -435,17 +435,23 @@ TEST_CASE("background load: a missing file is an error with did-you-mean and a h
                        () => scene.load("scenes/level.scene.json", null, {asinc: true}),
                        () => scene.load("scenes/level.scene.json", [1], {async: true}),
                        () => scene.preload("scenes/main.scene.jsn"),
-                       () => assets.preload(["sounds/hti.wav"])]) {
+                       () => assets.preload(["sounds/hti.wav"]),
+                       () => assets.preload(["assets/t1.png"], {fullTexture: true}),
+                       () => assets.preload(["assets/t1.png"], {fullTextures: "yes"})]) {
         try { f(); out.push("no error"); } catch (x) { out.push(x.message + " | " + (x.hint || "")); }
       }
       out)JS");
-    REQUIRE(thrown.size() == 5);
+    REQUIRE(thrown.size() == 7);
     CHECK(thrown[0].get<std::string>().find("scenes/level.scene.json") != std::string::npos);
     CHECK(thrown[1].get<std::string>().find("Did you mean `async`") != std::string::npos);
     CHECK(thrown[2].get<std::string>().find("plain object") != std::string::npos);
     CHECK(thrown[3].get<std::string>().find("does not exist") != std::string::npos);
     INFO(thrown.dump());
     CHECK(thrown[4].get<std::string>().find("sounds/hit.wav") != std::string::npos);
+    CHECK(thrown[5].get<std::string>().find("Did you mean `fullTextures`") != std::string::npos);
+    CHECK(thrown[6].get<std::string>().find("true or false") != std::string::npos);
+    r = e.commands().call("assets.preload", Json::parse(R"({"paths":["assets/t1.png"],"fullTextures":true})"));
+    CHECK_MESSAGE(r.ok, r.error.dump());
     CHECK(e.world().scene_path() == "scenes/menu.scene.json");
     e.shutdown();
 }

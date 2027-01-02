@@ -5868,10 +5868,10 @@ declare module "factoria" {
    */
   export interface AssetsAPI {
     /**
-     * Reads the files in the background like scene.preload does (models with their buffers and textures, images, audio, fonts, prefabs, materials), for assets a script will use later: textures, models, fonts and sounds are decoded into the engine's caches, any other file is kept in memory, so the next use reads nothing from the disk. A path that does not exist throws with a did-you-mean list; the list must not be empty. Example: assets.preload(["assets/boss.glb", "assets/boss_theme.ogg"]).promise.then(() => spawnBoss()).
+     * Reads the files in the background like scene.preload does (models with their buffers and textures, images, audio, fonts, prefabs, materials), for assets a script will use later: textures, models, fonts and sounds are decoded into the engine's caches, any other file is kept in memory, so the next use reads nothing from the disk. With texture streaming on (factoria.json render.textureStreaming) the textures arrive with only their small mip levels and the finer ones follow when they are seen; fullTextures: true loads every level before the handle is done (a texture that was loaded before with fewer is asked for, and its levels arrive over the next frames). A path that does not exist throws with a did-you-mean list; the list must not be empty. Example: assets.preload(["assets/boss.glb", "assets/boss_theme.ogg"]).promise.then(() => spawnBoss()).
      * @since 0.3.0
      */
-    preload(paths: string[]): PreloadHandle;
+    preload(paths: string[], options?: { fullTextures?: boolean }): PreloadHandle;
     /**
      * Pixel size of the texture file at the project-relative `path`, e.g. assets.textureSize("assets/hero.png"). This is the size a Sprite without `size` or `region` is drawn at and that entity.bounds() uses. A missing or unreadable file gives 32 x 32, the size of the missing-texture checker. Cached per file and modification time, so it is cheap to call every frame. Works headless (it reads the file, not the GPU texture). Throws for an empty or non-string path.
      */
@@ -10586,6 +10586,11 @@ declare module "factoria" {
      */
     blend: "alpha" | "additive" | "multiply";
     /**
+     * The particles cast a shadow with shadow maps (no ray tracing): each one takes its alpha of the sun's light and of up to three point, spot or area lights from the opaque surfaces and terrain under it, and keeps its colour of the rest. For smoke, dust, steam. False (default): no shadow. An additive or screen-space emitter casts none; trails cast none; lights traced with rays ignore it. A sub-emitter has its own castShadow.
+     * @since 0.86.0
+     */
+    castShadow: boolean;
+    /**
      * Destroy the entity automatically once it is not emitting and all its particles died. Use with burst > 0 and emitting = false for one-shot effects (explosions, pickups).
      */
     autoDestroy: boolean;
@@ -11062,6 +11067,31 @@ declare module "factoria" {
     get uvScale(): Vec2;
     set uvScale(value: Vec2Like);
     /**
+     * Height map that builds real geometry: project path of an image (a 16-bit PNG keeps its 16 bits), or "" (default) for none. A static mesh is subdivided where the map has detail and its surface moves along the smooth normal by (value - displacementMiddle) * displacementScale, so the silhouette, the shadows and ray tracing show the relief. Read with the uv and uvScale of `texture`. Not for skinned or morphed models nor for a `material` with vertex(). docs/assets/ASSETS_DISPLACEMENT.md. (asset path: texture)
+     * @since 0.86.0
+     */
+    displacementMap: string;
+    /**
+     * The channel of displacementMap that holds the height. A greyscale picture has it in r, g and b.
+     * @since 0.86.0
+     */
+    displacementChannel: "r" | "g" | "b" | "a";
+    /**
+     * Metres of the model (before Transform scale) between the values 0 and 1 of displacementMap. Negative digs where the map is bright; 0 = no displacement.
+     * @since 0.86.0
+     */
+    displacementScale: number;
+    /**
+     * The value of displacementMap that leaves the surface where it is: 0.5 (default) moves both ways, 0 only outwards.
+     * @since 0.86.0
+     */
+    displacementMiddle: number;
+    /**
+     * How far the built geometry may be from the map, in metres of the model. 0 (default): a hundredth of displacementScale. Lower makes more triangles, up to the project's render.displacementTriangles.
+     * @since 0.86.0
+     */
+    displacementError: number;
+    /**
      * Project-relative path of a custom material, a *.material.json file (e.g. "materials/water.material.json"), or "" (default) for the standard PBR material. The material file names a GLSL snippet whose surface() changes what the standard material computed (albedo, alpha, normal, emission...) and whose optional vertex() moves the vertices (it can sample the material's textures), and declares its params, textures, lighting (pbr, unlit, or custom: the snippet's light() shades each light) and alphaMode (opaque, clip or blend). The `material.info` command lists a material's params and textures; `shader.compile` compiles it and reports errors with file:line. The material's alphaMode wins over color.a < 1; `unlit` true forces unlit lighting. A material that does not compile draws magenta and logs why. Guide with worked examples: docs/SHADERS.md (`factoria docs read shaders`). (asset path: material)
      * @since 0.2.0
      */
@@ -11232,10 +11262,20 @@ declare module "factoria" {
      */
     volumePriority: number;
     /**
-     * Ray traced shadows: true makes this transmissive mesh block the light whole, like an opaque one. False (default) lets the light through in the colour of the glass (baseColor times transmission, and the attenuation of a volume). Nothing changes for a mesh with transmission 0, nor in shadow maps.
+     * true makes this transmissive or translucentShadow mesh block the light whole, like an opaque one, with ray traced shadows and with shadow maps. False (default) lets the light of the sun and of 3 local lights through glass in its colour (baseColor times transmission, and the attenuation of a volume). Nothing changes for a mesh with transmission 0 and no translucentShadow.
      * @since 0.85.0
      */
     solidShadow: boolean;
+    /**
+     * With shadow maps (no ray tracing), a blended mesh (its material's alphaMode "blend", or an alpha below 1 without a material) casts a shadow that lets light through: its colour times its alpha are taken from the light, so several multiply in any order. False (default): a solid shadow. It needs castShadows; opaque meshes and glass (transmission above 0, which does this by itself) ignore it.
+     * @since 0.86.0
+     */
+    translucentShadow: boolean;
+    /**
+     * The shadow-map shadow of a cut-out mesh (leaves, hair cards, fences: alphaMode "clip", glTF MASK). hard (default) = the holes are cut at alphaCutoff. soft = the cut varies over the mesh's surface around alphaCutoff and the light's shadow filter averages it, so the shadow follows the alpha and does not crawl as the camera moves; it is smoothest with soft shadows. auto = soft where the picture smooths the edges with alpha to coverage (a model's own cut-out parts with MSAA), hard elsewhere. Nothing changes for a mesh without cut-out parts, nor for a light traced with rays.
+     * @since 0.86.0
+     */
+    cutoutShadow: "hard" | "soft" | "auto";
     /**
      * Strength 0..1 of the screen-space subsurface scattering (skin, wax, marble): the diffuse light of the surface is blurred over subsurfaceRadius metres, so light that enters the lit side leaves the shadow side softly, and the specular stays sharp. 0 (default) = none and no extra cost. Drawn for opaque meshes with the engine's own material program; see docs/rendering/RENDERING_LIGHTING.md.
      * @since 0.33.0
@@ -11263,12 +11303,27 @@ declare module "factoria" {
      */
     decalLayer: number;
     /**
+     * For a static mesh lying on a terrain with groundTexture on (a road, a path, a painted patch): it is composed once into the terrain's texture, seen from above, instead of drawn by itself. The faces that look down are not composed; its colour, normal, roughness, metallic and occlusion are. A composed mesh casts no shadow and rays (shadows, reflections, GI) do not see it, as they do not see the terrain. An unlit, glowing, blended, skinned or virtual textured mesh, one with levels of detail or a custom material and one whose centre is over no such terrain are drawn by themselves as before. Moving or changing it recomposes the pages under it. Default false (docs/rendering/RENDERING_GROUND.md).
+     * @since 0.86.0
+     */
+    inGroundTexture: boolean;
+    /**
+     * Metres: for a mesh standing on a terrain with groundTexture on, its colour, normal and roughness fade into the ground's over this height above it, so a rock or a wall meets the ground without a hard edge. 0 (default) = off. Not with a custom material, blending or an emissive texture (docs/rendering/RENDERING_GROUND.md).
+     * @since 0.86.0
+     */
+    groundBlend: number;
+    /**
+     * Bit mask of the light channels of this mesh, bits 0..7 (1 = channel 0, 2 = channel 1, 4 = channel 2 ...; -1 = every channel): a Light lights the mesh only when its lightChannels share a bit with it. Default 1, the channel every light is on by default. 0 = no light reaches it (ambient, sky, emissive and baked light remain). It does not change shadows: the mesh still casts them (castShadows).
+     * @since 0.86.0
+     */
+    lightChannels: number;
+    /**
      * 0..1: how much the Weather's look shows on this mesh (default 1). The engine's lit shader darkens a porous (not metallic) surface and makes it shinier when it is wet (Weather wetness), and lays snow white on the faces that look up (snowCover; snow covers the wet); this field scales both, so 0.5 is half as wet and snowy and 0 turns the look off: use 0 for an indoor prop, water, glass or a mesh whose colours must not change. An unlit mesh never changes (it draws its colour as it is), and a material in `full` mode draws its own look (read fa_weather). A material with a surface() and the engine's own lighting gets the change after surface() runs; with a custom lighting() it sees the changed Surface. The lightning flash is not scaled: it lights every mesh through the ambient light and the reflections. With no Weather in the scene nothing changes. Drawn since M109.
      * @since 0.64.0
      */
     weatherResponse: number;
     /**
-     * Plants (M111.2b): metres the top of the plant sways by itself in the wind, 0..10, on a mesh that has the wind channel (the COLOR_1 of the model, which the `tree` op of a model document writes: r = the trunk weight, g = the branch weight, b = the leaf weight, a = the phase of the branch). The base stays put and the weight grows toward the crown. 0 (default) = only the scene's wind (sceneWind) moves it. The GPU moves the vertices, in the colour pass, the shadow maps, the depth prepass and its motion vectors alike, so there is no cost on a mesh without the channel. The graphics preset's vegetationQuality chooses the levels: off = none, cheap = the trunk, full = trunk, branches and leaves. A skinned, morphed or lightmapped mesh, one with a material of its own or alphaMode "clip", and the path tracer and ray tracing, stay still. docs/OUTDOORS.md, "Wind".
+     * Plants (M111.2b): metres the top of the plant sways by itself in the wind, 0..10, on a mesh that has the wind channel (the COLOR_1 of the model, which the `tree` op of a model document writes: r = the trunk weight, g = the branch weight, b = the leaf weight, a = the phase of the branch). The base stays put and the weight grows toward the crown. 0 (default) = only the scene's wind (sceneWind) moves it. The GPU moves the vertices, in the colour pass, the shadow maps, the depth prepass and its motion vectors alike, so there is no cost on a mesh without the channel. The graphics preset's vegetationQuality chooses the levels: off = none, cheap = the trunk, full = trunk, branches and leaves. The cut-out parts of an alphaMode "clip" glTF material (leaf cards) sway with the rest. A skinned, morphed or lightmapped mesh, one with a custom material, and the path tracer and ray tracing, stay still. docs/OUTDOORS.md, "Wind".
      * @since 0.67.0
      */
     windStrength: number;
@@ -11396,12 +11451,27 @@ declare module "factoria" {
      */
     cookie: string;
     /**
+     * A light function: a *.material.json of kind "light" whose mask() snippet draws the colour of the light's picture, and may move over time (caustics, a projector, passing clouds, a lamp that flickers). It is a cookie that is drawn: a spot light projects it through its cone, a directional light repeats it every `size` metres, a point light reads it all around like a panorama cookie, and it multiplies the light's colour. It takes the place of `cookie` (give a picture to the function as a texture param instead). The picture is redrawn only when the light can be seen and the function reads the time (at most 16 pictures a frame, the oldest first). Area lights ignore it (a warning says so once). Empty = none. render.supports lightFunctions. Guide: docs/rendering/RENDERING_LIGHT_FUNCTIONS.md. (asset path: material)
+     * @since 0.86.0
+     */
+    function: string;
+    /**
+     * Values for the params and textures of `function`, an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures. Example: {"speed": 2.5}. Unnamed params keep the material's defaults. Lights with the same function and the same values share one picture. Ignored while `function` is empty. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.86.0
+     */
+    functionParams: any;
+    /**
+     * Bit mask of the light channels this light shines on, bits 0..7 (1 = channel 0, 2 = channel 1, 4 = channel 2 ...; -1 = every channel): it lights a mesh only when the MeshRenderer's (or Terrain's) lightChannels share a bit with it. Default 1, so a scene that sets no channels is lit as before. It filters light only: shadows are still cast by every mesh that casts them, and the volumetric fog, lightmap bakes and ray traced bounces ignore it (docs/rendering/RENDERING_LIGHT_FUNCTIONS.md).
+     * @since 0.86.0
+     */
+    lightChannels: number;
+    /**
      * An IES profile (.ies file, LM-63 photometric type C; import it with assets.import) with the measured light distribution of a real lamp, on a point or spot light. The profile's nadir points along the entity's forward direction. The table is divided by its peak, so `intensity` stays the brightness at the brightest direction and the file only shapes the light. Empty = the plain distribution. Drawn since M73.1b; render.supports iesProfiles. (asset path: any)
      * @since 0.33.0
      */
     ies: string;
     /**
-     * Texels per side of each shadow map of this light, 0..4096. Directional: per cascade (a value under 128 is raised to 128, rounded down to a power of two); 0 (default) = the engine picks, 2048 for one cascade and 1024 for several. Point and spot: per tile (a point light has six, one per face), 64..2048 rounded down to a power of two; 0 = from the distance to the camera (1024, 512 per face of a point light, smaller as the camera moves away from the light's range). When the maps do not fit the atlas (SceneSettings.shadowAtlasSize) the largest are halved, the least important first, down to 128 for the sun and 64 for the others.
+     * Texels per side of each shadow map of this light, 0..4096. Directional: per cascade (a value under 128 is raised to 128, rounded down to a power of two); 0 (default) = the engine picks, 2048 for one cascade and 1024 for several. Point and spot: per tile (a point light has six, one per face), 64..2048 rounded down to a power of two; 0 = from the distance to the camera (1024, 512 per face of a point light, smaller as the camera moves away from the light's range). When the maps do not fit the atlas (SceneSettings.shadowAtlasSize) the largest are halved, the least important first, down to 128 for the sun and 64 for the others. With SceneSettings.shadowMethod virtual the sun ignores it, and for a point, spot or area light it caps the finest level of its pages (rounded up to a power of two from 128; 0 = up to 4096).
      * @since 0.33.0
      */
     shadowResolution: number;
@@ -11494,6 +11564,11 @@ declare module "factoria" {
      * @since 0.33.0
      */
     layers: number;
+    /**
+     * For a static mark on the ground: over a terrain with groundTexture on, the decal is composed once into the terrain's texture instead of projected in every pixel every frame, so it costs nothing to draw however many there are. It then paints only the terrain (and what is composed before it), not other meshes, and `layers` is not read. Moving or changing it recomposes the pages under it. Elsewhere it is drawn as any decal. Default false.
+     * @since 0.86.0
+     */
+    inGroundTexture: boolean;
   }
   /**
    * Captures the scene around this entity into a small map (an octahedral image: the six directions of a cube unfolded onto a square) with its blurry versions for rough surfaces and the diffuse light as nine spherical harmonics, and keeps it in the engine's probe atlas. The box (boxSize, boxOffset) is the region the probe lights: a lit mesh inside it reflects the probe (and takes its diffuse light where no lightmap or light probe covers it), blended with the next probe or the sky in the blendDistance band at the box edge; where boxes overlap the one with the larger importance wins, a mesh outside every box reflects the sky. A baked probe is written once by the command probe.bake (HDR pages on disk, referenced by bakedMap, reloaded when they change); a realtime probe is captured while the game runs, within a budget per frame (update). The command render.probes shows the atlas and, with `entity`, which probes a mesh reflects. See docs/rendering/RENDERING_LIGHTING.md, "Reflection probes".
@@ -11710,6 +11785,111 @@ declare module "factoria" {
      * @since 0.33.0
      */
     hideTags: any;
+  }
+  /**
+   * Probe volume: one component that gives a level its bounce light with no size to think about. lightmap.bake places probes in bricks of 4x4x4, dense (`minSpacing`) near the static geometry that receives light and sparse (`maxSpacing`) in the open air, moves the ones that fall inside walls and stores the light around each (spherical harmonics, how far the surfaces are, and how much sky it sees). A MeshRenderer that receives global illumination and has no lightmap of its own takes its ambient light from the probes around it, the way it does from a LightProbeGroup, and a probe behind a wall does not light it. The lattice is aligned with the world: the entity's rotation and scale do not turn it. Where several volumes cover a point the one with the finer cells there wins, then the lower entity id. A volume has at most 4096 bricks and 65536 probes. probes.preview says what a volume places without baking. docs/rendering/RENDERING_PROBE_VOLUMES.md.
+   * 
+   * Category: 3D
+   * @since 0.86.0
+   */
+  export interface ProbeVolumeComponent {
+    /**
+     * baked (default): the light is traced by lightmap.bake and stored in a file next to the lightmaps. realtime: the probes are captured while the game runs, as RealtimeGI captures its grid, so a light that moves or a door that opens is followed; no bake is needed (a bake's placement is used when there is one, and its light is shown where the device cannot capture).
+     * @since 0.86.0
+     */
+    mode: "baked" | "realtime";
+    /**
+     * true (default): the box of the volume is that of the static geometry that receives light, grown by one coarse cell (maxSpacing); size and offset are ignored. false: the box is `size` around the entity's world position + `offset`.
+     * @since 0.86.0
+     */
+    fitScene: boolean;
+    /**
+     * [x, y, z] metres: the box of the volume when fitScene is false. Bricks are placed to cover it, so the probes can reach a little past it. Default [20, 6, 20].
+     * @since 0.86.0
+     */
+    get size(): Vec3;
+    set size(value: Vec3Like);
+    /**
+     * [x, y, z] metres: where the box's centre is relative to the entity's world position, when fitScene is false. Default [0, 0, 0].
+     * @since 0.86.0
+     */
+    get offset(): Vec3;
+    set offset(value: Vec3Like);
+    /**
+     * Metres between two probes near geometry, 0.25..100. Default 1. Halving it makes about four times the probes along walls and floors.
+     * @since 0.86.0
+     */
+    minSpacing: number;
+    /**
+     * Metres between two probes in open air, default 8. It is minSpacing times a power of two (1, 2, 4, 8, 16, 32 or 64); another value is an error that names the two valid ones next to it.
+     * @since 0.86.0
+     */
+    maxSpacing: number;
+    /**
+     * What counts as near geometry, 0..8, in cells: a brick is split in eight while a triangle of a static receiver lies within `density` of its cells. 0 splits only the bricks geometry crosses. Default 1.
+     * @since 0.86.0
+     */
+    density: number;
+    /**
+     * true (default): the probes keep how much sky they see apart from the rest of their light, and the current sky is applied when an object is lit, so one bake follows a sky that changes. false: the sky of the moment of the bake is baked into the light.
+     * @since 0.86.0
+     */
+    skyOcclusion: boolean;
+    /**
+     * 0..16: multiplies the light the volume gives. Changing it does not need a bake. Default 1.
+     * @since 0.86.0
+     */
+    intensity: number;
+    /**
+     * 0..1: how much of the light beyond the first bounce is kept (0 = one bounce off the surfaces, 1 = every bounce the bake traces). Default 1.
+     * @since 0.86.0
+     */
+    bounce: number;
+    /**
+     * 0.02..0.9: a probe is inside geometry when more than this fraction of its rays hit the back of a surface first. The bake moves such a probe out, up to 0.45 of its cell; one that cannot leave is not used. Default 0.25.
+     * @since 0.86.0
+     */
+    backfaceTolerance: number;
+    /**
+     * Metres, 1..1000: the farthest surface a probe sees; farther counts as this distance in the depth a probe keeps to stop light leaking through walls. Keep it above twice maxSpacing. Default 30.
+     * @since 0.86.0
+     */
+    maxDistance: number;
+    /**
+     * Culling mask, the allow list: an array of tag names, default [] = everything. When it is not empty the volume places its probes only around the entities that have one of these tags or a parent that does. Every static mesh still blocks and bounces light. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.86.0
+     */
+    showTags: any;
+    /**
+     * Culling mask, the deny list: no probes are placed around an entity with one of these tags (or a parent that has); it still blocks and bounces light. Default []. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.86.0
+     */
+    hideTags: any;
+    /**
+     * Draws the bricks of the baked volume in the editor's Scene view. The game never draws them. Default true.
+     * @since 0.86.0
+     */
+    showGizmo: boolean;
+    /**
+     * Hours of the day, numbers from 0 to under 24, at most 12, for example [6, 9, 12, 17, 20, 0]: the bake stores one set of light for each, with the scene's TimeOfDay put at that hour. Empty (default): one set, at the scene's present time. A scene with no TimeOfDay component cannot use it. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.86.0
+     */
+    hours: any;
+    /**
+     * mode realtime, 1..32: how many probes are captured a frame (six pictures each), which is its cost; a graphics preset may cap it and RealtimeGI grids take their share of the same 32 first. Default 4.
+     * @since 0.86.0
+     */
+    probesPerFrame: number;
+    /**
+     * mode realtime: texels per side of one of the six pictures of a capture, 16 (default) or 32; any number between them is taken as 16.
+     * @since 0.86.0
+     */
+    resolution: number;
+    /**
+     * mode realtime, 0..0.99: how much of a probe's old value a new capture keeps. Higher flickers less and reacts later. Default 0.9.
+     * @since 0.86.0
+     */
+    hysteresis: number;
   }
   /**
    * Plays animation clips: the skeletal clips of a skinned glTF model (the model of the MeshRenderer on the same entity, or `model`), or, when there is no glTF model, the keyframed 2D clips of `clips` (*.anim.json files that animate fields of this entity and its children: position, rotation.z, color.a, Sprite.region...). One clip at a time with cross-fades, clip events, an optional small state machine (`params`, `states`, `transitions`) and, for 2D clips, `layers`. It runs in the fixed step, so headless runs and replays match. Scripts: entity.animator.play("Run", 0.2), .set("speed", 3), .stop(); events reach world.on(name, ...).
@@ -12832,6 +13012,16 @@ declare module "factoria" {
      * @since 0.2.0
      */
     mesh: string;
+    /**
+     * convex / mesh shapes of a .gltf/.glb model: 0 (default) collides with the source mesh. Above 0, with a coarser mesh no further than this from it (metres of the model, before Transform scale), cut from its mesh clusters: the same bytes on every platform. A project makes the model's cluster file when the collider loads and the cache has none, whatever the import settings. Exports pack it for the models that scenes and prefabs give a meshError; one set only by a script has it in a desktop export with render.meshClusters true. When the cut cannot be made the source mesh collides and a warning says why.
+     * @since 0.86.0
+     */
+    meshError: number;
+    /**
+     * convex / mesh shapes: true collides with what the displacementMap of the entity's MeshRenderer draws, the same on every platform and within meshError of that geometry. meshError 0 takes a quarter of displacementScale, from 0.005 to 0.05, and at most 200000 triangles. A `mesh` given here that is not the MeshRenderer's wins, with a warning. false (default) collides with the mesh without the relief. When the geometry cannot be made the plain mesh collides and a warning says why.
+     * @since 0.86.0
+     */
+    displaced: boolean;
     /**
      * Shape center offset [x, y, z] from the entity origin, scaled and rotated with the entity (for convex and mesh: where the model's own origin sits).
      */
@@ -16397,7 +16587,7 @@ declare module "factoria" {
     enabled: boolean;
   }
   /**
-   * A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, chromatic aberration, film grain, lens distortion, sharpen, outline, pixelate, posterize, ambient occlusion, depth of field, motion blur, reflections, fog, sun shafts, the view under water, radial blur, temporal antialiasing, colour filter), every one off by default except the view under a Water (underwaterEnabled, on by default: the engine draws it whether the camera has a PostProcess or not, and switching it off here turns it off for this camera). On the entity of a Camera it is that camera's own stack. On any other entity it is a VOLUME: shape "global" applies to every camera, "box", "circle" (2D, x and y) and "sphere" to the cameras whose position is inside it or within blendDistance of it, blended into the camera's stack by priority (a higher one wins) and by weight. Numbers and colours are interpolated by the volume's influence; switches, modes, textures and curves switch over when the influence reaches 0.5. A volume only adds to or changes the effects it switches on: to remove an effect inside a volume switch it on with its neutral values (bloomIntensity 0, vignetteIntensity 0, ...). Each effect has a `<effect>Enabled` switch and parameters named `<effect><Parameter>`. The effects run in a fixed order: ssao, ssr, fog, sunShafts, underwater, exposure, temporalAA, depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom (all on HDR colour), tonemap, colorGrading, vignette, sharpen, outline, pixelate, posterize, filmGrain, palette, colorFilter (the last pass). Every effect is drawn; render.supports {"feature": "<effect>"} says whether this backend and GPU can run it (an effect needs float targets, a depth image or both) and why not. The lens distortion, the chromatic aberration, the colour grading, the vignette, the sharpen, the outline, the pixelation, the posterization and the film grain are drawn in the final pass, after the bloom: the lens and the aberration bend how the scene is read (in scene colour, before the exposure), the rest work on the display picture (what the screen shows, paper white = 1, the same on an SDR and an HDR output) and none of them clips above white. The ambient occlusion, the reflections, the fog, the sun shafts, the depth of field and the motion blur read the depth prepass and are drawn on the scene colour, before the bloom and the final pass. Every camera draws its own stack over its own part of the picture (a split screen: each half has its own); the bloom and the colour filter are one per frame, the ones of the camera that draws first. A frame without any stack costs nothing: no pass, no target. Screen-space items (the HUD) are drawn over the finished picture, so exposure, tonemap and the output encode never touch them; the colour filter does. The ambient occlusion (ssao) darkens the opaque 3D meshes where they meet, inside the main pass before the blended geometry, so blended meshes, sprites, particles, text and the HUD are never darkened.
+   * A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, chromatic aberration, film grain, lens distortion, sharpen, outline, pixelate, posterize, ambient occlusion, bounced light, depth of field, motion blur, reflections, fog, sun shafts, the view under water, radial blur, temporal antialiasing, colour filter), every one off by default except the view under a Water (underwaterEnabled, on by default: the engine draws it whether the camera has a PostProcess or not, and switching it off here turns it off for this camera). On the entity of a Camera it is that camera's own stack. On any other entity it is a VOLUME: shape "global" applies to every camera, "box", "circle" (2D, x and y) and "sphere" to the cameras whose position is inside it or within blendDistance of it, blended into the camera's stack by priority (a higher one wins) and by weight. Numbers and colours are interpolated by the volume's influence; switches, modes, textures and curves switch over when the influence reaches 0.5. A volume only adds to or changes the effects it switches on: to remove an effect inside a volume switch it on with its neutral values (bloomIntensity 0, vignetteIntensity 0, ...). Each effect has a `<effect>Enabled` switch and parameters named `<effect><Parameter>`. The effects run in a fixed order: ssao, ssgi, ssr, fog, sunShafts, underwater, exposure, temporalAA, depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom (all on HDR colour), tonemap, colorGrading, vignette, sharpen, outline, pixelate, posterize, filmGrain, palette, colorFilter (the last pass). Every effect is drawn; render.supports {"feature": "<effect>"} says whether this backend and GPU can run it (an effect needs float targets, a depth image or both) and why not. The lens distortion, the chromatic aberration, the colour grading, the vignette, the sharpen, the outline, the pixelation, the posterization and the film grain are drawn in the final pass, after the bloom: the lens and the aberration bend how the scene is read (in scene colour, before the exposure), the rest work on the display picture (what the screen shows, paper white = 1, the same on an SDR and an HDR output) and none of them clips above white. The ambient occlusion, the bounced light, the reflections, the fog, the sun shafts, the depth of field and the motion blur read the depth prepass and are drawn on the scene colour, before the bloom and the final pass. Every camera draws its own stack over its own part of the picture (a split screen: each half has its own); the bloom and the colour filter are one per frame, the ones of the camera that draws first. A frame without any stack costs nothing: no pass, no target. Screen-space items (the HUD) are drawn over the finished picture, so exposure, tonemap and the output encode never touch them; the colour filter does. The ambient occlusion (ssao) darkens the opaque 3D meshes where they meet, inside the main pass before the blended geometry, so blended meshes, sprites, particles, text and the HUD are never darkened. The bounced light (ssgi) takes one diffuse bounce from what the camera shows (3D, opaque geometry only): a red wall tints the floor beside it and an emissive sign lights the wall around it.
    * 
    * Category: Camera
    * @since 0.31.0
@@ -16805,6 +16995,31 @@ declare module "factoria" {
      * @since 0.31.0
      */
     ssaoRadius: number;
+    /**
+     * Switches the screen-space global illumination on: one diffuse bounce of light taken from what the camera shows, so lit and emissive surfaces colour the ones near them. Needs the depth prepass and the thin G-buffer (3D) and RGBA16F targets; it does not need compute or ray tracing. Only what is on screen gives light (docs/rendering/RENDERING_EFFECTS.md, "Screen-space global illumination").
+     * @since 0.86.0
+     */
+    ssgiEnabled: boolean;
+    /**
+     * Only used when ssgiEnabled. The number of slices and steps of the search: each level costs more than the one before. low, medium and high trace at half the resolution of the camera's rectangle, ultra at full resolution and costs several times as much as high. Phones, the web and GLES3 stop at medium.
+     * @since 0.86.0
+     */
+    ssgiQuality: "low" | "medium" | "high" | "ultra";
+    /**
+     * Only used when ssgiEnabled. 0..4: the strength of the bounce. 1 is the physical value; 0 draws nothing.
+     * @since 0.86.0
+     */
+    ssgiIntensity: number;
+    /**
+     * Only used when ssgiEnabled. World units: how far from a point the surfaces that light it are searched. A large radius costs no more steps but finds small surfaces less reliably.
+     * @since 0.86.0
+     */
+    ssgiRadius: number;
+    /**
+     * Only used when ssgiEnabled. World units: how thick a surface seen on screen is taken to be. Too small lets light through walls seen edge on; too large makes thin objects cover more than they do.
+     * @since 0.86.0
+     */
+    ssgiThickness: number;
     /**
      * Switches the temporal antialiasing on: the camera is shaken by a sub-pixel amount every frame (meshes, sky and HDRI move together; the HUD does not) and the frames are blended into a clean, smooth edge. It runs on the lit HDR picture at the render resolution, after the exposure slot and before the depth of field, on every backend (two fragment passes, no compute), with one history per camera (RGBA16F; RGBA8 on a GPU that cannot render to half floats, where colours above 1 are clipped in the history). The history is reprojected with the motion vectors when the frame has them, else with the depth prepass (so it needs no other setting); it starts again after a cut, a resize or render-scale change, a floating-origin shift, a scene load or a frame the camera did not draw. Not drawn (and not jittered) for CameraView, render-target and camera.capture cameras. Off: no pass, no image, no jitter. docs/UPSCALING.md has the details.
      * @since 0.36.0
@@ -17358,7 +17573,7 @@ declare module "factoria" {
      */
     splatMaps: any;
     /**
-     * Array of at most 8 material layers: {"albedo": "terrain/grass.png", "normal": "terrain/grass_n.png", "tileSize": 4, "roughness": 0.9, "metallic": 0, "normalScale": 1}. `albedo` (required) and `normal` are project-relative textures; `tileSize` is the metres one repeat of the textures covers (default 4, above 0); roughness and metallic 0..1 (defaults 0.9 and 0); normalScale 0..4 (default 1). `surface` names the ground a wheel meets on the layer (grass, gravel... as Collider3D.surface; none = asphalt). All the albedo textures must share one size (at most 4096 x 4096), and so must all the normal textures: the layers are packed into texture arrays (8 layers of separate textures would need more than the 16 sampler pairs a shader stage can read). A size that differs from the first layer's is an error naming both sizes ("/layers/3/albedo"); a texture that is missing or unreadable is said once and that layer stays a neutral grey (albedo) or flat (normal). Mipmaps are made. [] (default) = a plain grey terrain. Returns a plain-object COPY; assign a new value to write.
+     * Array of at most 8 material layers: {"albedo": "terrain/grass.png", "normal": "terrain/grass_n.png", "tileSize": 4, "roughness": 0.9, "metallic": 0, "normalScale": 1}. `albedo` (required) and `normal` are project-relative textures; `tileSize` is the metres one repeat of the textures covers (default 4, above 0); roughness and metallic 0..1 (defaults 0.9 and 0); normalScale 0..4 (default 1). `surface` names the ground a wheel meets on the layer (grass, gravel... as Collider3D.surface; none = asphalt). `displacementMap` (a height map), `displacementChannel` ("r"), `displacementScale` (metres from 0 to 1, -100..100, default 0.05) and `displacementMiddle` (the value that does not move, 0.5) as MeshRenderer's: with Terrain.displacement the layer moves the ground. All the albedo textures must share one size (at most 4096 x 4096), and so must all the normal textures: the layers are packed into texture arrays (8 layers of separate textures would need more than the 16 sampler pairs a shader stage can read). A size that differs from the first layer's is an error naming both sizes ("/layers/3/albedo"); a texture that is missing or unreadable is said once and that layer stays a neutral grey (albedo) or flat (normal). Mipmaps are made. [] (default) = a plain grey terrain. Returns a plain-object COPY; assign a new value to write.
      * @since 0.35.0
      */
     layers: any;
@@ -17383,10 +17598,45 @@ declare module "factoria" {
      */
     collision: boolean;
     /**
+     * true: the collider's samples (and so what a body rests on and a ray hits) include the relief of the layers' displacementMap, with heightBlend. It has the heightmap's resolution: each map is averaged to the spacing of the samples, so detail smaller than that is not there. The same on every platform. The relief is added whether displacement is on or not; false (default) = the heightmap alone.
+     * @since 0.86.0
+     */
+    displacedCollision: boolean;
+    /**
      * 0..1: how much the Weather's look shows on the ground (default 1): the layers darken and get shiny when wet (Weather wetness) and snow whitens the slopes that look up (snowCover, the same smooth ramp as every mesh: it starts at about 70 degrees from vertical and is full at 41). 0 turns the look off, 0.5 is half as strong. The lightning flash is not scaled. With no Weather in the scene nothing changes. Drawn since M109.
      * @since 0.64.0
      */
     weatherResponse: number;
+    /**
+     * Bit mask of the light channels of the ground, bits 0..7 (-1 = every channel), as MeshRenderer.lightChannels: a Light lights the terrain only when its lightChannels share a bit with it. Default 1, the channel every light is on by default.
+     * @since 0.86.0
+     */
+    lightChannels: number;
+    /**
+     * on: the layers, the roads and the decals marked inGroundTexture are composed once into pages of a texture and the terrain reads them with one lookup, instead of blending its layers in every pixel every frame; a mesh with groundBlend fades into it. Only the pages a camera needs are made, a few a frame, and again where the terrain or what lies on it changes. Needs lit 3D. Default off (docs/rendering/RENDERING_GROUND.md).
+     * @since 0.86.0
+     */
+    groundTexture: "off" | "on";
+    /**
+     * Texels per metre of the ground texture at its finest (groundTexture on). Closer than that, the layers are blended per pixel again, faded in over one level. A terrain's texture has at most 16384 texels a side, which lowers it for a large terrain (512 m: 32). Default 32 (about 3 cm a texel).
+     * @since 0.86.0
+     */
+    groundTexelsPerMetre: number;
+    /**
+     * true: the layers that have a displacementMap move the ground up and down near the camera: the tiles there get finer vertex grids (up to 32 times), and the height fades out from 0.7 to 1 times displacementDistance. Shadows, the depth prepass and foliage follow; the collider only with displacedCollision. The project setting render.terrainDisplacementTriangles limits the triangles it adds. Needs lodQuality 0.71 or more. Default false.
+     * @since 0.86.0
+     */
+    displacement: boolean;
+    /**
+     * Metres from the camera, in the terrain's local space, within which displacement moves the ground, 4 to 90 (at most half of the finest level's reach). Default 24.
+     * @since 0.86.0
+     */
+    displacementDistance: number;
+    /**
+     * 0..1: how much the height of the layers' displacementMap shapes their blend (a layer without a map counts as the middle height): 0 (default) = the splat weights alone, 1 = the layer that stands out wins with a short transition, so stones show through sand. Colour and relief follow the same weights.
+     * @since 0.86.0
+     */
+    heightBlend: number;
   }
   /**
    * Thousands of copies of a few meshes (grass, flowers, rocks) drawn with GPU instancing from a data file of positions, rotations, scales and mesh indices, with wind, a fade-out and LODs. `foliage.paint` and `foliage.scatter` write the file, `foliage.clear` empties it. One entity holds up to 16 meshes (every instance picks one by index): use several entities for kinds that need different settings (wind, fade). The renderer (M75.6) reads the file in the background and draws what it holds as soon as it is loaded (the format, the culling and the limits: docs/BIG_WORLDS_TERRAIN.md, "Foliage"). `foliage.undo` and `foliage.redo` step back and forward through the last edits of the three (an in-memory history).
@@ -17485,6 +17735,11 @@ declare module "factoria" {
      * @since 0.35.0
      */
     castShadows: boolean;
+    /**
+     * The shadow-map shadow of the instances' cut-out parts, as MeshRenderer.cutoutShadow: hard (default), soft, or auto (soft where alpha to coverage smooths the picture's edges). It needs castShadows.
+     * @since 0.86.0
+     */
+    cutoutShadow: "hard" | "soft" | "auto";
   }
   /**
    * The recipe `foliage.scatter` follows to fill the Foliage of this entity (or of the entity named by `terrain`'s) with instances: which meshes, how dense, on which slopes, heights and painted layers. The result depends only on the rule, the seed and the terrain, so the same rule scatters the same instances. The rule does nothing by itself; foliage.scatter runs it and foliage.paint takes its placement rules (M75.6, docs/BIG_WORLDS_TERRAIN.md, "Foliage").
@@ -18125,6 +18380,11 @@ declare module "factoria" {
      * @since 0.65.0
      */
     castShadows: boolean;
+    /**
+     * For a road or a path lying on a terrain with groundTexture on: the mesh is composed into the terrain's texture instead of drawn over it (MeshRenderer.inGroundTexture of the generated mesh). Default false.
+     * @since 0.86.0
+     */
+    inGroundTexture: boolean;
   }
   /**
    * Where 2 to 6 roads (Splines with a SplineMesh) meet: a filled surface with rounded corners that joins the road edges, and the roads stop short of it so the meshes meet edge to edge, without a gap or an overlap. The entity of this component is the junction (its position is where the roads meet); `arms` names each spline and the end that meets here. The engine builds the surface as a child (never saved, not in the Hierarchy) and builds it again, and cuts the roads again, whenever the junction, one of the splines or one of their SplineMesh is edited. The command spline.connect snaps the ends of named splines to one point and adds this component in one call. The roads' ends must be within `maxGap` of one another. Every SplineMesh on a named spline is cut, a kerb along the same spline too. Deterministic (docs/modeling/MODELING_SPLINES.md, "Junctions").
@@ -18199,6 +18459,11 @@ declare module "factoria" {
      * @since 0.65.0
      */
     collider: boolean;
+    /**
+     * true: the surface is composed into the ground texture of the terrain under it, as a SplineMesh with inGroundTexture (set it on the roads too). Default false.
+     * @since 0.86.0
+     */
+    inGroundTexture: boolean;
   }
   /**
    * A body of water in 3D: a lake or pond (`plane`), a model (`mesh`), a river that follows a Spline (`spline`) or the open sea (`ocean`). The entity's Transform sets the still level (its y) and, for a plane, the centre, yaw and scale of the rectangle. The surface is a sum of Gerstner waves (docs/OUTDOORS.md, "Water"): the waves are the same in the whole world, are computed by the CPU and the GPU from the same numbers and are deterministic (a replay gives the same sea). `water.sample` asks where the surface is at a point. The renderer draws every shape (docs/rendering/RENDERING_3D_WATER.md), the ocean out to the camera's far plane with a level of detail that follows `waterDetail`; with the scene depth (not on the lowest graphics preset) the surface also shows the depth colour, absorption, refraction, shore foam and caustics, and the view from under the surface is not drawn yet. Several Water may overlap: a point belongs to the lowest surface above it, else to the highest below it.
@@ -18379,6 +18644,11 @@ declare module "factoria" {
      * @since 0.66.0
      */
     ripples: boolean;
+    /**
+     * Ocean only, 0..2: finer patches near the camera, each step halving the spacing of the surface's vertices there (0.5 m at full water quality, then 0.25 m and 0.125 m), so the short waves (the FFT tile's above all) move the surface instead of only its normal. More triangles: the whole quadtree reaches farther at each step. Picture only: water.sample and Buoyancy do not change. 0 (default) = off.
+     * @since 0.86.0
+     */
+    nearDetail: number;
     /**
      * true: the water surface casts shadows. Default false: water does not shade what is under it.
      * @since 0.66.0
@@ -21165,6 +21435,21 @@ declare module "factoria" {
      */
     shadowAtlasSize: number;
     /**
+     * How the shadows of the lights are stored. cascades (default): shadowCascades maps of the sun and one map a face for each lamp, all in one atlas. virtual: the maps of the sun and of the point, spot and area lights are made of pages of 128 x 128 texels, only the pages the screen looks at exist, their texel is about the size of a pixel near and far, and a page is kept until something in it changes, so a still picture draws no shadow. Needs compute shaders (render.supports virtualShadows); elsewhere, and in the captures of probes, the cascades and the atlas are drawn, with one warning (docs/rendering/RENDERING_VIRTUAL_SHADOWS.md).
+     * @since 0.86.0
+     */
+    shadowMethod: "cascades" | "virtual";
+    /**
+     * shadowMethod virtual: the most pages resident at once, 64..3600. 900 (default) = 64 MB; 3600 = 256 MB. A quality preset may lower it. When the screen asks for more, the shadows get coarser in half-level steps, the least important lamp first and the sun last; only if even the coarsest pages do not fit do the least important lamps cast none.
+     * @since 0.86.0
+     */
+    shadowPageBudget: number;
+    /**
+     * shadowMethod virtual: levels added to the one each pixel asks for, -2..4. 0 (default) = a shadow texel no larger than a pixel; 1 = texels twice as wide, a quarter of the pages; -1 = half as wide, four times the pages.
+     * @since 0.86.0
+     */
+    shadowPageBias: number;
+    /**
      * Master switch of the screen-space contact shadows: the lights with Light.contactShadowLength above 0 march a short ray toward the light through the depth the camera sees and shadow what it runs into, adding fine shadows where objects touch. Off (default) = nothing changes, no depth prepass is made for it and the picture is bit-identical. Needs a GPU that can render the depth prepass (render.supports contactShadows); on one that cannot, nothing is drawn. Screen space: no off-screen casters, no thin objects, and transparent meshes neither cast nor receive it (docs/rendering/RENDERING_LIGHTING.md, "Contact shadows").
      * @since 0.33.0
      */
@@ -21373,6 +21658,16 @@ declare module "factoria" {
      * @since 0.80.0
      */
     skidMarkPoints: number;
+    /**
+     * Bounced light traced in compute shaders through distance fields of the scene, on a GPU with no ray tracing hardware: a diffuse gather that replaces the ambient light where the camera sees it, from lit points that hold the sun, the point and spot lights, emissive surfaces and one more bounce. off (default) = nothing is built and nothing changes. on = meshes that stand still in their shape and the terrain are in the traced world (import setting distanceField), one ray for each 4x4 pixels a frame; it costs GPU time every frame and about 80 MB of GPU memory at 1080p. high = one ray for each 2x2 pixels: less noise, more GPU time. Needs compute shaders (render.supports softwareRays); not used in XR eyes. docs/SOFTWARE_RAYS.md.
+     * @since 0.86.0
+     */
+    softwareRays: "off" | "on" | "high";
+    /**
+     * Which technique brings bounced diffuse light to each pixel, in one setting. none (default) = the other fields decide (PostProcess.ssgiEnabled, softwareRays) and nothing changes. probes = no per-pixel technique: only probe volumes, RealtimeGI, lightmaps and ambient light. screen = screen-space GI (PostProcess.ssgi* numbers). gather = probes on the screen that trace the screen, then the distance fields of the scene, then the sky; where the GPU or the graphics preset cannot, screen, then probes. Other than none it replaces ssgiEnabled and softwareRays; rayTracing.gi perPixel and the path tracer still win. docs/GLOBAL_ILLUMINATION.md.
+     * @since 0.86.0
+     */
+    globalIllumination: "none" | "probes" | "screen" | "gather";
   }
   /**
    * The cells of a Tilemap that one viewer (the player, a scout) has already seen, for fog of war in roguelikes and tactics games. It does not draw anything and does not change the Tilemap: `tilemap.fov` with `memory` set to this entity marks the cells in sight as explored, and a script reads `runs` (or the TileMemory component of the entity) to draw the fog (docs/ai-guide/AI_GUIDE_RECIPES_WORLD.md, "9.18.1 Fog of war"). It saves with the scene as run lengths, so a mostly unexplored or mostly explored map is a few numbers. A memory belongs to one map size: when the Tilemap's width or height no longer match `width` and `height`, the memory counts as empty and the next write starts over.
@@ -21433,6 +21728,7 @@ declare module "factoria" {
     ReflectionProbe: ReflectionProbeComponent;
     LightProbeGroup: LightProbeGroupComponent;
     RealtimeGI: RealtimeGIComponent;
+    ProbeVolume: ProbeVolumeComponent;
     Animator: AnimatorComponent;
     LipSync: LipSyncComponent;
     Face: FaceComponent;
@@ -21557,16 +21853,17 @@ declare module "factoria" {
     Shape2D: { shape?: "rectangle" | "circle" | "line" | "triangle" | "diamond" | "polygon" | "star"; size?: Vec2Like; color?: ColorLike; filled?: boolean; thickness?: number; layer?: number; space?: "world" | "screen"; pivot?: Vec2Like; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; sides?: number; points?: number; innerRadius?: number; lit?: boolean; lightLayers?: number; cornerRadius?: number; softness?: number; gradient?: "none" | "linear" | "radial"; color2?: ColorLike; gradientAngle?: number; gradientStops?: any; gradientEase?: "linear" | "smoothstep" | "quadIn" | "quadOut" | "quadInOut" | "cubicIn" | "cubicOut" | "cubicInOut" | "quartIn" | "quartOut" | "quartInOut" | "quintIn" | "quintOut" | "quintInOut" | "sineIn" | "sineOut" | "sineInOut" | "expoIn" | "expoOut" | "expoInOut" | "circIn" | "circOut" | "circInOut"; material?: string; materialParams?: any };
     Text: { text?: string; key?: string; keyArgs?: any; font?: string; fontSize?: number; lit?: boolean; color?: ColorLike; align?: "left" | "center" | "right" | "start" | "end"; pivot?: Vec2Like; maxWidth?: number; maxHeight?: number; autoShrink?: boolean; minFontSize?: number; maxTextScale?: number; markup?: boolean; bold?: boolean; direction?: "auto" | "ltr" | "rtl"; wordBreak?: "auto" | "normal" | "keepAll"; visibleCharacters?: number; revealSpeed?: number; revealBy?: "character" | "word" | "line"; revealStyle?: "none" | "fade" | "pop" | "slideUp" | "slideDown"; revealGlyphDuration?: number; revealPause?: number; revealPauseChars?: string; revealCharEvents?: boolean; revealElapsed?: number; layer?: number; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; material?: string; materialParams?: any };
     Tilemap: { tileset?: string; tileSize?: Vec2Like; projection?: "orthogonal" | "isometric"; groundHeight?: number; groundOffset?: number; columns?: number; margin?: number; spacing?: number; width?: number; height?: number; tiles?: Int32Array; solidTiles?: any; terrains?: any; logic?: Int32Array; rules?: any; tileAnimations?: any; tileShapes?: any; color?: ColorLike; layer?: number; lit?: boolean; normalMap?: string; occludesLight?: boolean; lightLayers?: number; emissive?: ColorLike; emissiveIntensity?: number; material?: string; materialParams?: any };
-    ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; sceneWind?: number; inheritVelocity?: number; velocityStretch?: number; prewarm?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
+    ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; castShadow?: boolean; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; sceneWind?: number; inheritVelocity?: number; velocityStretch?: number; prewarm?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
     Billboard: { mode?: "none" | "spherical" | "cylindrical"; alphaCutoff?: number; castShadows?: boolean; receiveShadows?: boolean; unlit?: boolean; pixelsPerUnit?: number };
     VoxelVolume: { document?: string; frame?: number; voxelSize?: number; smooth?: boolean; collision?: boolean; castShadows?: boolean; lodDistances?: Float32Array; sizeX?: number; sizeY?: number; sizeZ?: number; voxels?: Uint8Array };
     LevelGeometry: { document?: string; enabled?: boolean; collision?: "none" | "mesh"; occluders?: boolean; castShadows?: boolean; lightmapScale?: number; guideEntity?: EntityLike; baked?: string };
-    MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; tint?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; materials?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; leafTransmission?: number; leafTransmissionColor?: ColorLike; leafBacklightFalloff?: number; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; volumePriority?: number; solidShadow?: boolean; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; weatherResponse?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
-    Light: { type?: "directional" | "point" | "spot" | "area"; color?: ColorLike; intensity?: number; range?: number; spotAngle?: number; castShadows?: boolean; innerAngle?: number; shape?: "rectangle" | "disc" | "tube"; size?: Vec2Like; cookie?: string; ies?: string; shadowResolution?: number; shadowBias?: number; shadowNormalBias?: number; shadowFilter?: "pcf" | "hard" | "pcss"; shadowSoftness?: number; shadowDistance?: number; mode?: "realtime" | "baked" | "mixed"; volumetric?: number; contactShadowLength?: number };
-    Decal: { albedo?: string; normal?: string; color?: ColorLike; opacity?: number; normalStrength?: number; angleFade?: number; sortOrder?: number; layers?: number };
+    MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; tint?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; displacementMap?: string; displacementChannel?: "r" | "g" | "b" | "a"; displacementScale?: number; displacementMiddle?: number; displacementError?: number; material?: string; materialParams?: any; materialColors?: any; materials?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; leafTransmission?: number; leafTransmissionColor?: ColorLike; leafBacklightFalloff?: number; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; volumePriority?: number; solidShadow?: boolean; translucentShadow?: boolean; cutoutShadow?: "hard" | "soft" | "auto"; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; inGroundTexture?: boolean; groundBlend?: number; lightChannels?: number; weatherResponse?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
+    Light: { type?: "directional" | "point" | "spot" | "area"; color?: ColorLike; intensity?: number; range?: number; spotAngle?: number; castShadows?: boolean; innerAngle?: number; shape?: "rectangle" | "disc" | "tube"; size?: Vec2Like; cookie?: string; function?: string; functionParams?: any; lightChannels?: number; ies?: string; shadowResolution?: number; shadowBias?: number; shadowNormalBias?: number; shadowFilter?: "pcf" | "hard" | "pcss"; shadowSoftness?: number; shadowDistance?: number; mode?: "realtime" | "baked" | "mixed"; volumetric?: number; contactShadowLength?: number };
+    Decal: { albedo?: string; normal?: string; color?: ColorLike; opacity?: number; normalStrength?: number; angleFade?: number; sortOrder?: number; layers?: number; inGroundTexture?: boolean };
     ReflectionProbe: { mode?: "baked" | "realtime"; boxSize?: Vec3Like; boxOffset?: Vec3Like; blendDistance?: number; importance?: number; resolution?: number; nearPlane?: number; farPlane?: number; clear?: "sky" | "color"; clearColor?: ColorLike; showTags?: any; hideTags?: any; update?: "everyFrame" | "timeSliced" | "onDemand"; bakedMap?: string; intensity?: number; boxProjection?: boolean };
     LightProbeGroup: { size?: Vec3Like; spacing?: number; offset?: Vec3Like; grid?: boolean; points?: any; showGizmo?: boolean };
     RealtimeGI: { size?: Vec3Like; offset?: Vec3Like; spacing?: number; probesPerFrame?: number; resolution?: number; intensity?: number; bounce?: number; hysteresis?: number; nearExclusion?: number; maxDistance?: number; backfaceTolerance?: number; raysPerProbe?: number; rtProbesPerFrame?: number; showTags?: any; hideTags?: any };
+    ProbeVolume: { mode?: "baked" | "realtime"; fitScene?: boolean; size?: Vec3Like; offset?: Vec3Like; minSpacing?: number; maxSpacing?: number; density?: number; skyOcclusion?: boolean; intensity?: number; bounce?: number; backfaceTolerance?: number; maxDistance?: number; showTags?: any; hideTags?: any; showGizmo?: boolean; hours?: any; probesPerFrame?: number; resolution?: number; hysteresis?: number };
     Animator: { model?: string; clip?: string; clips?: any; speed?: number; loop?: boolean; playing?: boolean; rateByDistance?: boolean; fade?: number; params?: any; states?: any; transitions?: any; graph?: string; layers?: any; events?: any; state?: string; rootMotion?: "off" | "planar" | "full"; rootBone?: string; time?: number; values?: any; rootDelta?: Vec3Like; rootYawDelta?: number; blendWeights?: any; blendState?: any };
     LipSync: { visemes?: string; source?: EntityLike; mode?: "track" | "live"; target?: "auto" | "morph" | "puppet2d" | "sprite"; weight?: number; smoothing?: number; frames?: any; playing?: boolean; time?: number };
     Face: { lookAt?: EntityLike; lookOrigin?: EntityLike; lookPoint?: Vec3Like; lookAtPoint?: boolean; lookWeight?: number; lookYawLimit?: number; lookPitchLimit?: number; blink?: boolean; blinkInterval?: Vec2Like; blinkDuration?: number; mood?: string; moodWeight?: number; moodBlend?: number; moods?: string };
@@ -21582,7 +21879,7 @@ declare module "factoria" {
     Joint2D: { type?: "revolute" | "distance" | "prismatic" | "weld"; connected?: EntityLike; anchor?: Vec2Like; connectedAnchor?: Vec2Like; axis?: Vec2Like; collideConnected?: boolean; length?: number; enableLimit?: boolean; lowerLimit?: number; upperLimit?: number; enableMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number };
     SoftBody2D: { enabled?: boolean; preset?: "jelly" | "slime" | "balloon" | "tyre"; shape?: "circle" | "box" | "capsule" | "polygon"; radius?: number; size?: Vec2Like; pointCount?: number; points?: Float32Array; stiffness?: number; shapeStiffness?: number; pressure?: number; inflation?: number; damping?: number; plasticity?: number; dentLimit?: number; friction?: number; bounciness?: number; density?: number; gravityScale?: number; linearDamping?: number; fixedRotation?: boolean; allowSleep?: boolean; layer?: number; mask?: number; velocity?: Vec2Like; dents?: Float32Array };
     RigidBody3D: { type?: "static" | "dynamic" | "kinematic"; mass?: number; gravityScale?: number; linearDamping?: number; velocity?: Vec3Like; angularVelocity?: Vec3Like; rollWithMotion?: boolean; rollingFriction?: number; angularDamping?: number; lockRotation?: boolean; chainDrag?: number; centerOfMass?: Vec3Like; inertiaScale?: Vec3Like };
-    Collider3D: { shape?: "box" | "sphere" | "capsule" | "convex" | "mesh" | "heightfield"; size?: Vec3Like; radius?: number; height?: number; mesh?: string; offset?: Vec3Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; layer?: number; mask?: number; noCollideGroup?: string; surface?: string; navObstacle?: boolean; navWalkable?: boolean };
+    Collider3D: { shape?: "box" | "sphere" | "capsule" | "convex" | "mesh" | "heightfield"; size?: Vec3Like; radius?: number; height?: number; mesh?: string; meshError?: number; displaced?: boolean; offset?: Vec3Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; layer?: number; mask?: number; noCollideGroup?: string; surface?: string; navObstacle?: boolean; navWalkable?: boolean };
     Heightfield3D: { rows?: number; columns?: number; cellSize?: Vec2Like; heightScale?: number; heightOffset?: number; heights?: Float32Array; holes?: Uint8Array };
     Joint3D: { type?: "hinge" | "ball" | "fixed" | "slider" | "distance" | "sixDof"; connected?: EntityLike; anchor?: Vec3Like; connectedAnchor?: Vec3Like; autoAnchor?: boolean; axis?: Vec3Like; useLimits?: boolean; lowerLimit?: number; upperLimit?: number; swingLimit?: number; swingLimit2?: number; swingAxis?: Vec3Like; twistLowerLimit?: number; twistUpperLimit?: number; length?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number; useMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; collideConnected?: boolean; damping?: number; reference?: Float32Array; referenceBody?: EntityLike; linearX?: "locked" | "free" | "limited"; linearY?: "locked" | "free" | "limited"; linearZ?: "locked" | "free" | "limited"; angularX?: "locked" | "free" | "limited"; angularY?: "locked" | "free" | "limited"; angularZ?: "locked" | "free" | "limited"; linearLower?: Vec3Like; linearUpper?: Vec3Like; angularLower?: Vec3Like; angularUpper?: Vec3Like; linearMotorSpeed?: Vec3Like; linearMotorForce?: Vec3Like; angularMotorSpeed?: Vec3Like; angularMotorTorque?: Vec3Like; linearSpringHertz?: Vec3Like; linearSpringDamping?: Vec3Like; linearSpringRest?: Vec3Like; angularSpringHertz?: Vec3Like; angularSpringDamping?: Vec3Like; angularSpringRest?: Vec3Like; targetRotation?: Vec3Like; motorHertz?: number; motorDampingRatio?: number; breakForce?: number; breakTorque?: number; broken?: boolean };
     Ragdoll: { state?: "animated" | "ragdoll" | "gettingUp"; rootBone?: string; selfCollision?: boolean; getUpClips?: any; resumeState?: string; autoGetUp?: boolean; settleSpeed?: number; settleTime?: number; blendTime?: number; impulse?: Vec3Like; impulseBone?: string; settled?: boolean; progress?: any; fromPose?: Float32Array; anchor?: Float32Array; power?: number; strengths?: any; balance?: number; physicalFrom?: any; fallImpulse?: number; reactions?: any };
@@ -21613,7 +21910,7 @@ declare module "factoria" {
     CameraView: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; camera?: string; tint?: ColorLike; pointerEvents?: boolean; captureWheel?: boolean; resolution?: number };
     Chart: { size?: Vec2Like; pivot?: Vec2Like; anchor?: Vec2Like; safeArea?: boolean; layer?: number; color?: ColorLike; texture?: string; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; material?: string; materialParams?: any; tooltip?: any; draggable?: any; mirror?: boolean; values?: any; kind?: "bar" | "line"; colors?: any; min?: any; max?: any; baseline?: number; showBaseline?: boolean; includeBaseline?: boolean; slots?: number; marks?: any; baselineColor?: ColorLike; markColor?: ColorLike; lineWidth?: number; barGap?: number; padding?: number; showLabels?: boolean; decimals?: number; font?: string; fontSize?: number; textColor?: ColorLike };
     Script: { path?: string; props?: any; enabled?: boolean };
-    PostProcess: { enabled?: boolean; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; tonemapEnabled?: boolean; tonemapMode?: "none" | "neutral" | "aces" | "agx" | "reinhard"; exposureEnabled?: boolean; exposureMode?: "manual" | "auto"; exposureEv?: number; exposureMinEv?: number; exposureMaxEv?: number; exposureAdaptationSpeed?: number; bloomEnabled?: boolean; bloomIntensity?: number; bloomThreshold?: number; bloomKnee?: number; bloomRadius?: number; bloomScreenSpace?: boolean; bloomLensDirt?: string; bloomLensDirtIntensity?: number; colorGradingEnabled?: boolean; colorGradingLift?: ColorLike; colorGradingGamma?: ColorLike; colorGradingGain?: ColorLike; colorGradingTemperature?: number; colorGradingTint?: number; colorGradingSaturation?: number; colorGradingContrast?: number; colorGradingHueShift?: number; colorGradingCurveMaster?: Float32Array; colorGradingCurveRed?: Float32Array; colorGradingCurveGreen?: Float32Array; colorGradingCurveBlue?: Float32Array; colorGradingLut?: string; colorGradingLutContribution?: number; colorFilterEnabled?: boolean; colorFilterMode?: "none" | "greyscale" | "highContrast" | "protanopia" | "deuteranopia" | "tritanopia"; vignetteEnabled?: boolean; vignetteIntensity?: number; vignetteSmoothness?: number; vignetteRoundness?: number; vignetteCenter?: Vec2Like; vignetteColor?: ColorLike; chromaticAberrationEnabled?: boolean; chromaticAberrationIntensity?: number; filmGrainEnabled?: boolean; filmGrainIntensity?: number; filmGrainSize?: number; filmGrainAnimated?: boolean; filmGrainLuminanceResponse?: number; paletteEnabled?: boolean; palette?: string; paletteDither?: "none" | "bayer2" | "bayer4" | "bayer8" | "bayer16" | "clusteredDot" | "blueNoise"; paletteDitherStrength?: number; paletteDitherScale?: number; lensDistortionEnabled?: boolean; lensDistortionIntensity?: number; lensDistortionScale?: number; lensDistortionCenter?: Vec2Like; sharpenEnabled?: boolean; sharpenIntensity?: number; outlineEnabled?: boolean; outlineMode?: "depth" | "sprite"; outlineColor?: ColorLike; outlineWidth?: number; outlineDepthThreshold?: number; outlineNormalThreshold?: number; outlineAlphaThreshold?: number; pixelateEnabled?: boolean; pixelateSize?: number; posterizeEnabled?: boolean; posterizeLevels?: number; ssaoEnabled?: boolean; ssaoQuality?: "low" | "medium" | "high" | "ultra"; ssaoIntensity?: number; ssaoRadius?: number; temporalAAEnabled?: boolean; temporalAAFeedback?: number; temporalAASharpen?: number; temporalAAVarianceGamma?: number; temporalAAReactiveScale?: number; temporalAAMipBias?: number; depthOfFieldEnabled?: boolean; depthOfFieldFocusDistance?: number; depthOfFieldTarget?: EntityLike; depthOfFieldFocusSpeed?: number; depthOfFieldFocusRange?: number; depthOfFieldNearBlur?: number; depthOfFieldFarBlur?: number; depthOfFieldBokeh?: boolean; depthOfFieldMode?: "depth" | "tiltShift"; depthOfFieldTiltCenter?: number; depthOfFieldTiltBand?: number; depthOfFieldTiltAngle?: number; depthOfFieldTiltFalloff?: number; motionBlurEnabled?: boolean; motionBlurIntensity?: number; motionBlurSamples?: number; motionBlurMode?: "object" | "camera"; motionBlurMaxRadius?: number; ssrEnabled?: boolean; ssrIntensity?: number; ssrMaxDistance?: number; ssrThickness?: number; ssrSteps?: number; fogEnabled?: boolean; fogColor?: ColorLike; fogDensity?: number; fogStart?: number; fogHeightDensity?: number; fogHeightBase?: number; fogHeightFalloff?: number; sunShaftsEnabled?: boolean; sunShaftsIntensity?: number; sunShaftsThreshold?: number; sunShaftsLength?: number; sunShaftsColor?: ColorLike; underwaterEnabled?: boolean; underwaterDistortion?: number; radialBlurEnabled?: boolean; radialBlurIntensity?: number; radialBlurCenter?: Vec2Like; radialBlurSamples?: number; customPasses?: any };
+    PostProcess: { enabled?: boolean; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; tonemapEnabled?: boolean; tonemapMode?: "none" | "neutral" | "aces" | "agx" | "reinhard"; exposureEnabled?: boolean; exposureMode?: "manual" | "auto"; exposureEv?: number; exposureMinEv?: number; exposureMaxEv?: number; exposureAdaptationSpeed?: number; bloomEnabled?: boolean; bloomIntensity?: number; bloomThreshold?: number; bloomKnee?: number; bloomRadius?: number; bloomScreenSpace?: boolean; bloomLensDirt?: string; bloomLensDirtIntensity?: number; colorGradingEnabled?: boolean; colorGradingLift?: ColorLike; colorGradingGamma?: ColorLike; colorGradingGain?: ColorLike; colorGradingTemperature?: number; colorGradingTint?: number; colorGradingSaturation?: number; colorGradingContrast?: number; colorGradingHueShift?: number; colorGradingCurveMaster?: Float32Array; colorGradingCurveRed?: Float32Array; colorGradingCurveGreen?: Float32Array; colorGradingCurveBlue?: Float32Array; colorGradingLut?: string; colorGradingLutContribution?: number; colorFilterEnabled?: boolean; colorFilterMode?: "none" | "greyscale" | "highContrast" | "protanopia" | "deuteranopia" | "tritanopia"; vignetteEnabled?: boolean; vignetteIntensity?: number; vignetteSmoothness?: number; vignetteRoundness?: number; vignetteCenter?: Vec2Like; vignetteColor?: ColorLike; chromaticAberrationEnabled?: boolean; chromaticAberrationIntensity?: number; filmGrainEnabled?: boolean; filmGrainIntensity?: number; filmGrainSize?: number; filmGrainAnimated?: boolean; filmGrainLuminanceResponse?: number; paletteEnabled?: boolean; palette?: string; paletteDither?: "none" | "bayer2" | "bayer4" | "bayer8" | "bayer16" | "clusteredDot" | "blueNoise"; paletteDitherStrength?: number; paletteDitherScale?: number; lensDistortionEnabled?: boolean; lensDistortionIntensity?: number; lensDistortionScale?: number; lensDistortionCenter?: Vec2Like; sharpenEnabled?: boolean; sharpenIntensity?: number; outlineEnabled?: boolean; outlineMode?: "depth" | "sprite"; outlineColor?: ColorLike; outlineWidth?: number; outlineDepthThreshold?: number; outlineNormalThreshold?: number; outlineAlphaThreshold?: number; pixelateEnabled?: boolean; pixelateSize?: number; posterizeEnabled?: boolean; posterizeLevels?: number; ssaoEnabled?: boolean; ssaoQuality?: "low" | "medium" | "high" | "ultra"; ssaoIntensity?: number; ssaoRadius?: number; ssgiEnabled?: boolean; ssgiQuality?: "low" | "medium" | "high" | "ultra"; ssgiIntensity?: number; ssgiRadius?: number; ssgiThickness?: number; temporalAAEnabled?: boolean; temporalAAFeedback?: number; temporalAASharpen?: number; temporalAAVarianceGamma?: number; temporalAAReactiveScale?: number; temporalAAMipBias?: number; depthOfFieldEnabled?: boolean; depthOfFieldFocusDistance?: number; depthOfFieldTarget?: EntityLike; depthOfFieldFocusSpeed?: number; depthOfFieldFocusRange?: number; depthOfFieldNearBlur?: number; depthOfFieldFarBlur?: number; depthOfFieldBokeh?: boolean; depthOfFieldMode?: "depth" | "tiltShift"; depthOfFieldTiltCenter?: number; depthOfFieldTiltBand?: number; depthOfFieldTiltAngle?: number; depthOfFieldTiltFalloff?: number; motionBlurEnabled?: boolean; motionBlurIntensity?: number; motionBlurSamples?: number; motionBlurMode?: "object" | "camera"; motionBlurMaxRadius?: number; ssrEnabled?: boolean; ssrIntensity?: number; ssrMaxDistance?: number; ssrThickness?: number; ssrSteps?: number; fogEnabled?: boolean; fogColor?: ColorLike; fogDensity?: number; fogStart?: number; fogHeightDensity?: number; fogHeightBase?: number; fogHeightFalloff?: number; sunShaftsEnabled?: boolean; sunShaftsIntensity?: number; sunShaftsThreshold?: number; sunShaftsLength?: number; sunShaftsColor?: ColorLike; underwaterEnabled?: boolean; underwaterDistortion?: number; radialBlurEnabled?: boolean; radialBlurIntensity?: number; radialBlurCenter?: Vec2Like; radialBlurSamples?: number; customPasses?: any };
     LodGroup: { mode?: "distance" | "screenSize"; thresholds?: Float32Array; crossFade?: number; hlodProxy?: string; hlodThreshold?: number };
     Occluder: { shape?: "box" | "mesh"; size?: Vec3Like; center?: Vec3Like; mesh?: string; enabled?: boolean };
     OcclusionArea: { size?: Vec3Like; areaId?: number };
@@ -21621,8 +21918,8 @@ declare module "factoria" {
     Shells: { layers?: number; height?: number; density?: number; thickness?: number; rootColor?: ColorLike; tipColor?: ColorLike; noise?: number; gravity?: Vec3Like; curl?: number; lodDistance?: number; fadeEnd?: number; castShadows?: boolean; windStrength?: number; sceneWind?: number };
     StreamingAnchor: { loadRadius?: number; unloadRadius?: number; priority?: number; enabled?: boolean };
     StreamedWorld: { world?: string; enabled?: boolean; maxLoadsInFlight?: number; maxAppliesPerFrame?: number; keepLoaded?: boolean; cameraLoadRadius?: number; cameraUnloadRadius?: number; hlodDistance?: number };
-    Terrain: { heightmap?: string; size?: Vec2Like; heightScale?: number; heightOffset?: number; splatMaps?: any; layers?: any; holes?: string; lodQuality?: number; castShadows?: boolean; collision?: boolean; weatherResponse?: number };
-    Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; windMask?: string; pushRadius?: number; pushStrength?: number; pushTag?: string; impostorDistance?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean };
+    Terrain: { heightmap?: string; size?: Vec2Like; heightScale?: number; heightOffset?: number; splatMaps?: any; layers?: any; holes?: string; lodQuality?: number; castShadows?: boolean; collision?: boolean; displacedCollision?: boolean; weatherResponse?: number; lightChannels?: number; groundTexture?: "off" | "on"; groundTexelsPerMetre?: number; displacement?: boolean; displacementDistance?: number; heightBlend?: number };
+    Foliage: { meshes?: any; instances?: string; density?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; windMask?: string; pushRadius?: number; pushStrength?: number; pushTag?: string; impostorDistance?: number; lodDistance?: number; fadeStart?: number; fadeEnd?: number; castShadows?: boolean; cutoutShadow?: "hard" | "soft" | "auto" };
     ScatterRule: { meshes?: any; density?: number; minSpacing?: number; slopeRange?: Vec2Like; heightRange?: Vec2Like; scaleRange?: Vec2Like; alignToNormal?: number; layerMask?: number; seed?: number; terrain?: EntityLike };
     SpringBones: { enabled?: boolean; stiffness?: number; damping?: number; gravity?: Vec3Like; sceneWind?: number; chains?: any; colliders?: any };
     SpringBones2D: { enabled?: boolean; root?: string; stiffness?: number; damping?: number; gravity?: Vec2Like; sceneWind?: number; colliders?: any };
@@ -21631,9 +21928,9 @@ declare module "factoria" {
     Footprints: { enabled?: boolean; mode?: "feet" | "tracks"; stride?: number; spacing?: number; size?: number; texture?: string; lifetime?: number; maxMarks?: number; minSnow?: number; minWetness?: number; colorSnow?: ColorLike; colorMud?: ColorLike };
     Spline: { points?: any; closed?: boolean; space?: "3d" | "2d"; width?: number; up?: Vec3Like };
     SplineFollower: { spline?: EntityLike; speed?: number; mode?: "once" | "loop" | "pingPong"; orient?: "none" | "tangent" | "tangentAndRoll"; offset?: Vec3Like; startDistance?: number; playing?: boolean; distance?: number; direction?: number };
-    SplineMesh: { enabled?: boolean; spline?: EntityLike; kind?: "extrude" | "repeat" | "cable"; profile?: string; profilePoints?: any; closedProfile?: boolean; useWidth?: "auto" | "on" | "off"; referenceWidth?: number; caps?: boolean; flipFaces?: boolean; piece?: string; axis?: "x" | "y" | "z"; repeatMode?: "bend" | "place"; fit?: "stretch" | "keepSize"; spacing?: number; centered?: boolean; seed?: number; jitterSide?: number; jitterUp?: number; jitterYaw?: number; jitterScale?: number; sag?: number; sagIsRatio?: boolean; radius?: number; sides?: number; segments?: number; everyMetres?: number; cableShape?: "catenary" | "parabola"; material?: string; texture?: string; color?: ColorLike; uScale?: number; vScale?: number; sampling?: "adaptive" | "fixed"; maxStep?: number; maxAngleDeg?: number; step?: number; rangeStart?: number; rangeEnd?: number; collider?: "none" | "mesh" | "pieces" | "segments"; pieceLength?: number; castShadows?: boolean };
-    SplineJunction: { enabled?: boolean; arms?: any; cornerRadius?: number; cornerSegments?: number; minTrim?: number; maxGap?: number; material?: string; texture?: string; color?: ColorLike; uScale?: number; vScale?: number; castShadows?: boolean; collider?: boolean };
-    Water: { shape?: "plane" | "mesh" | "spline" | "ocean"; size?: Vec2Like; mesh?: string; spline?: EntityLike; widthScale?: number; waveHeight?: number; waveLength?: number; waveDirection?: number; choppiness?: number; waveCount?: number; seed?: number; flowSpeed?: number; windSpeed?: number; windDirection?: number; fetch?: number; swellHeight?: number; swellDirection?: number; swellLength?: number; whitecaps?: number; oceanWaveCount?: number; shallowColor?: ColorLike; deepColor?: ColorLike; absorption?: Vec3Like; clarity?: number; foamColor?: ColorLike; shoreFoamWidth?: number; foamAmount?: number; refraction?: number; reflection?: number; caustics?: number; underwaterColor?: ColorLike; underwaterFogDensity?: number; ripples?: boolean; castShadows?: boolean; receiveShadows?: boolean; sceneWind?: number };
+    SplineMesh: { enabled?: boolean; spline?: EntityLike; kind?: "extrude" | "repeat" | "cable"; profile?: string; profilePoints?: any; closedProfile?: boolean; useWidth?: "auto" | "on" | "off"; referenceWidth?: number; caps?: boolean; flipFaces?: boolean; piece?: string; axis?: "x" | "y" | "z"; repeatMode?: "bend" | "place"; fit?: "stretch" | "keepSize"; spacing?: number; centered?: boolean; seed?: number; jitterSide?: number; jitterUp?: number; jitterYaw?: number; jitterScale?: number; sag?: number; sagIsRatio?: boolean; radius?: number; sides?: number; segments?: number; everyMetres?: number; cableShape?: "catenary" | "parabola"; material?: string; texture?: string; color?: ColorLike; uScale?: number; vScale?: number; sampling?: "adaptive" | "fixed"; maxStep?: number; maxAngleDeg?: number; step?: number; rangeStart?: number; rangeEnd?: number; collider?: "none" | "mesh" | "pieces" | "segments"; pieceLength?: number; castShadows?: boolean; inGroundTexture?: boolean };
+    SplineJunction: { enabled?: boolean; arms?: any; cornerRadius?: number; cornerSegments?: number; minTrim?: number; maxGap?: number; material?: string; texture?: string; color?: ColorLike; uScale?: number; vScale?: number; castShadows?: boolean; collider?: boolean; inGroundTexture?: boolean };
+    Water: { shape?: "plane" | "mesh" | "spline" | "ocean"; size?: Vec2Like; mesh?: string; spline?: EntityLike; widthScale?: number; waveHeight?: number; waveLength?: number; waveDirection?: number; choppiness?: number; waveCount?: number; seed?: number; flowSpeed?: number; windSpeed?: number; windDirection?: number; fetch?: number; swellHeight?: number; swellDirection?: number; swellLength?: number; whitecaps?: number; oceanWaveCount?: number; shallowColor?: ColorLike; deepColor?: ColorLike; absorption?: Vec3Like; clarity?: number; foamColor?: ColorLike; shoreFoamWidth?: number; foamAmount?: number; refraction?: number; reflection?: number; caustics?: number; underwaterColor?: ColorLike; underwaterFogDensity?: number; ripples?: boolean; nearDetail?: number; castShadows?: boolean; receiveShadows?: boolean; sceneWind?: number };
     Buoyancy: { points?: any; volume?: number; waterDensity?: number; buoyancyScale?: number; linearDrag?: number; angularDrag?: number; flowForce?: number; water?: EntityLike; hullDrag?: Vec3Like; planingLift?: number };
     Vehicle: { kind?: "wheeled" | "boat" | "hovercraft"; throttle?: number; brake?: number; steer?: number; handbrake?: number; clutch?: number; gear?: number; inputActions?: any; torqueCurve?: any; idleRpm?: number; maxRpm?: number; engineInertia?: number; engineBraking?: number; transmission?: "automatic" | "manual"; gears?: any; reverseRatio?: number; finalDrive?: number; shiftUpRpm?: number; shiftDownRpm?: number; shiftTime?: number; autoReverse?: boolean; clutchTorque?: number; drive?: "front" | "rear" | "all"; frontShare?: number; frontDifferential?: "open" | "limitedSlip" | "locked"; frontDiffPreload?: number; frontDiffLock?: number; rearDifferential?: "open" | "limitedSlip" | "locked"; rearDiffPreload?: number; rearDiffLock?: number; maxSteerAngle?: number; highSpeedSteerAngle?: number; steerFadeSpeed?: number; steerRate?: number; ackermann?: number; dragArea?: number; downforceArea?: number; downforceBalance?: number; stand?: "auto" | "rider" | "none"; maxLean?: number; leanRate?: number; fallAngle?: number; pitchAssist?: number; abs?: number; tractionControl?: number; stability?: number; steerAssist?: number; airControl?: number; steerRise?: number; steerFall?: number; setup?: any };
     Wheel: { visual?: EntityLike; radius?: number; width?: number; inertia?: number; cast?: "ray" | "sphere"; suspensionTravel?: number; suspensionFrequency?: number; bumpDamping?: number; reboundDamping?: number; bumpStop?: number; antiRoll?: number; brakeTorque?: number; handbrakeTorque?: number; axle?: number; steered?: "auto" | "yes" | "no"; driven?: "auto" | "yes" | "no"; handbrake?: "auto" | "yes" | "no"; toe?: number; tyre?: string; tyreCurve?: any; tyreGrip?: number; enabled?: boolean };
@@ -21663,7 +21960,7 @@ declare module "factoria" {
     XRLocomotion: { enabled?: boolean; move?: "none" | "smooth"; direction?: "head" | "hand"; moveHand?: "left" | "right"; speed?: number; teleport?: boolean; teleportHand?: "left" | "right"; arcSpeed?: number; maxSlope?: number; teleportMask?: number; teleportTags?: any; navMesh?: boolean; fade?: number; marker?: EntityLike; turn?: "none" | "snap" | "smooth"; turnHand?: "left" | "right"; snapAngle?: number; turnSpeed?: number; wall?: "push" | "fade"; climb?: boolean; vignette?: number; teleportRequest?: boolean; teleportTo?: Vec3Like; teleportYaw?: number; teleportTurn?: boolean; turnBy?: number; moveBy?: Vec3Like; recentre?: boolean };
     TimeOfDay: { time?: number; dayLength?: number; latitude?: number; dayOfYear?: number; north?: number; sun?: EntityLike; moon?: EntityLike; tint2D?: boolean; cycle?: string; outdoorBase?: any };
     Weather: { enabled?: boolean; state?: string; transition?: number; mode?: "manual" | "schedule" | "seeded"; schedule?: any; seed?: number; pool?: any; minDuration?: number; maxDuration?: number; dayLength?: number; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; ambience?: boolean; ambienceVolume?: number; ambienceBus?: string; ambienceClips?: any; thunder?: any; precipitationParticles?: boolean; precipitationLooks?: any; wetnessRise?: number; wetnessFall?: number; snowRise?: number; snowFall?: number; puddleRise?: number; puddleFall?: number; sun?: EntityLike; moon?: EntityLike; weatherState?: any; outdoorBase?: any };
-    SceneSettings: { ambientLight?: ColorLike; tint2D?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; ragdollBudget?: number; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; skyMoonDirection?: Vec3Like; skyMoonPhase?: number; skyStars?: number; skyMoonSize?: number; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; wind?: Vec3Like; windGust?: number; windGustFrequency?: number; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean; skidMarkPoints?: number };
+    SceneSettings: { ambientLight?: ColorLike; tint2D?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; ragdollBudget?: number; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; shadowMethod?: "cascades" | "virtual"; shadowPageBudget?: number; shadowPageBias?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; skyMoonDirection?: Vec3Like; skyMoonPhase?: number; skyStars?: number; skyMoonSize?: number; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; wind?: Vec3Like; windGust?: number; windGustFrequency?: number; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean; skidMarkPoints?: number; softwareRays?: "off" | "on" | "high"; globalIllumination?: "none" | "probes" | "screen" | "gather" };
     TileMemory: { width?: number; height?: number; runs?: Int32Array };
   }
   /**
@@ -22296,7 +22593,7 @@ declare module "factoria:test" {
      * What the renderer drew in the picture now, drawing a frame first when none has been drawn since the last change (a headless test may not have drawn one; game.state().renderStats stays zero until a frame is drawn). sprites counts each Sprite and each SpriteStack drawn (a stack once); stacks counts the SpriteStack entities drawn and stackSlices their slices (quads), all summed over the cameras. triangles and lights (the 3D lights, up to 1024 of the most relevant, 32 of them directional) count the main pass (lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view; lightClusters is the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list, lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out: over 256 per view, or a texture that is unreadable or does not fit the atlas; decalClusterClipped the decal-list entries lost to 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out), lights2d the Light2D lights shading 2D visuals (at most 256: directional first, then the point lights that reach the camera view; lights2dDropped are the ones left out; lights2dShadowed the ones given a shadow, castShadows, at most 32; sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made, at most 8 per camera: 0 when nothing reads it; terrainTiles the Terrain tiles drawn in the main pass and terrainTriangles their triangles, also counted in triangles but not in meshes; occluders, occlusionTests and meshesOccluded count the CPU occlusion culling of M75.2 (the Occluders rasterised, the meshes tested, the ones hidden; 0 with no enabled Occluder); portalsVisited (the distinct open OcclusionPortals the camera's walk went through) and meshesCulledByArea (the meshes left out because no chain of open portals leads to their area) count the area and portal culling (0 with no enabled OcclusionArea); lodCrossFades counts the meshes drawn as one level of a dithered LOD cross-fade, over every camera (an entity fading from one level to another counts two); hlodProxies the HLOD proxy meshes drawn (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; and the proxy of a streamed cell that is not loaded); impostors the cards of MeshRenderer.impostor drawn in the main pass, counted in impostors and not in meshes; foliageInstances the instances of Foliage drawn in the main pass (they are counted here and not in meshes) and foliageInstancesCulled the instances left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too; both 0 with no Foliage; crowdFull, crowdBaked and crowdImpostors the agents of every Crowd the main camera handed to the frame in each tier (Full and Baked ones are also in meshes, the cards also in impostors), crowdDropped the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent, also in drawCalls; all 0 with no Crowd)), shadowCasters the meshes drawn into the shadow map, sortKeyFallbacks how many times since the renderer started the 3D scene (a frame, or a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (same picture; 0 is normal; it only grows), textureMB the texture memory (GPU, plus the CPU copies kept for decals), width and height the size the game is drawn at (design size * window.renderScale * the upscaler quality's scale * the dynamic resolution's factor; the HUD and the screenshot are at the design size), dynamicScale that factor (1 while window.dynamicResolution is off) and frameMs the frame time it measures in ms (0 while off or headless; a measurement, not simulation state). The numbers perf.measure records and perf.check budgets. Throws without graphics. Example: expect(game.renderStats().triangles).toBeLessThan(200000).
      * @since 0.3.0
      */
-    renderStats(): { drawCalls: number; sprites: number; stacks: number; stackSlices: number; shapes: number; textGlyphs: number; particles: number; meshes: number; meshesCulled: number; meshBatches: number; triangles: number; views: number; shadowCasters: number; lights: number; lightsDropped: number; lightsCulled: number; lightClusters: number; lightClusterEntries: number; lightClusterClipped: number; lightMaxPerCluster: number; decals: number; decalsDropped: number; decalClusterClipped: number; volumetricCameras: number; volumetricLights: number; volumetricLightsDropped: number; lights2d: number; lights2dDropped: number; lights2dShadowed: number; sceneCopies: number; occluders: number; occlusionTests: number; meshesOccluded: number; portalsVisited: number; meshesCulledByArea: number; lodCrossFades: number; hlodProxies: number; impostors: number; terrainTiles: number; terrainTriangles: number; foliageInstances: number; foliageInstancesCulled: number; crowdFull: number; crowdBaked: number; crowdImpostors: number; crowdDropped: number; crowdDrawCalls: number; geometryCaches: number; geometryCacheVertices: number; geometryCacheBytes: number; materials: number; materialFallbacks: string[]; sortKeyFallbacks: number; textureMB: number; width: number; height: number; renderScale: number; dynamicScale: number; frameMs: number };
+    renderStats(): { drawCalls: number; sprites: number; stacks: number; stackSlices: number; shapes: number; textGlyphs: number; particles: number; meshes: number; meshesCulled: number; meshBatches: number; triangles: number; views: number; shadowCasters: number; lights: number; lightsDropped: number; lightsCulled: number; lightClusters: number; lightClusterEntries: number; lightClusterClipped: number; lightMaxPerCluster: number; decals: number; decalsDropped: number; decalClusterClipped: number; volumetricCameras: number; volumetricLights: number; volumetricLightsDropped: number; lights2d: number; lights2dDropped: number; lights2dShadowed: number; sceneCopies: number; occluders: number; occlusionTests: number; meshesOccluded: number; portalsVisited: number; meshesCulledByArea: number; lodCrossFades: number; hlodProxies: number; impostors: number; terrainTiles: number; terrainTriangles: number; foliageInstances: number; foliageInstancesCulled: number; crowdFull: number; crowdBaked: number; crowdImpostors: number; crowdDropped: number; crowdDrawCalls: number; geometryCaches: number; geometryCacheVertices: number; geometryCacheBytes: number; materials: number; materialFallbacks: string[]; sortKeyFallbacks: number; textureMB: number; width: number; height: number; renderScale: number; textureStreaming?: { textures: number; residentMB: number; wantedMB: number; budgetMB: number; swaps: number; pending: number; failed: number }; dynamicScale: number; frameMs: number };
     /**
      * Pretends the player's system has these accessibility settings: game.accessibility follows at once. Keys left out are the defaults (textScale 1, the others false); textScale is clamped to 0.5 - 4. An unknown key (with a suggestion), a non-boolean or a textScale that is not a number above 0 throws. Reset to the defaults before every test. Example: game.setAccessibility({ textScale: 1.5, reduceMotion: true }).
      * @since 0.2.0

@@ -26,6 +26,9 @@
 #include "shaders/xr_depth.glsl.h"
 #include "shaders/light.glsl.h"
 #include "shaders/mesh.glsl.h"
+#include "shaders/mesh_cluster.glsl.h"
+#include "shaders/mesh_visbuf.glsl.h"
+#include "shaders/mesh_visbuf.glsl.h"
 #include "shaders/quad.glsl.h"
 #include "shaders/sky.glsl.h"
 #include "shaders/ssao.glsl.h"
@@ -465,6 +468,7 @@ void Gpu::shutdown() {
     }
     lightImages_.clear();
     lightImagesUsed_ = 0;
+    release_kept_light_images();
     for (auto& l : paletteImages_) {
         if (l.view.id) device_->destroy_view(l.view);
         if (l.image.id) device_->destroy_image(l.image);
@@ -500,6 +504,13 @@ void Gpu::shutdown() {
         s = {};
     }
     bloomState_ = 0;
+    for (MaterialProgram& program : clusterPrograms_) {
+        drop_shader(program.shader);
+        program = {};
+    }
+    clusterTried_ = 0;
+    if (clusterIndices_.id) device_->destroy_buffer(clusterIndices_);
+    clusterIndices_ = {};
     if (colorfilter_shader_.id) device_->destroy_shader(colorfilter_shader_);
     colorfilter_shader_ = {};
     colorfilterState_ = 0;
@@ -1289,6 +1300,166 @@ MaterialProgram program_slots(gpu::Shader shader, const gpu::ShaderDesc& desc) {
 }
 }  // namespace
 
+gpu::ShaderDesc with_vertex_stage(gpu::ShaderDesc d, const gpu::ShaderDesc& vertex) {
+    d.vertexFunc = vertex.vertexFunc;
+    std::copy(std::begin(vertex.attrs), std::end(vertex.attrs), std::begin(d.attrs));
+    const auto take = [](auto& into, const auto& from, const auto& stage_of) {
+        for (std::size_t i = 0; i < std::size(into); ++i) {
+            if (stage_of(into[i]) == gpu::ShaderStage::Vertex) into[i] = std::decay_t<decltype(into[i])>{};
+            if (stage_of(from[i]) == gpu::ShaderStage::Vertex) into[i] = from[i];
+        }
+    };
+    const auto stage = [](const auto& slot) { return slot.stage; };
+    take(d.uniformBlocks, vertex.uniformBlocks, stage);
+    take(d.views, vertex.views, [](const gpu::ShaderView& v) { return v.stage(); });
+    take(d.samplers, vertex.samplers, stage);
+    gpu::ShaderTextureSamplerPair pairs[gpu::kMaxTextureSamplerPairs]{};
+    std::size_t count = 0;
+    for (const gpu::ShaderDesc* from : {static_cast<const gpu::ShaderDesc*>(&d), &vertex}) {
+        const gpu::ShaderStage wanted = from == &vertex ? gpu::ShaderStage::Vertex : gpu::ShaderStage::Fragment;
+        for (const gpu::ShaderTextureSamplerPair& pair : from->textureSamplerPairs)
+            if (pair.stage == wanted && count < std::size(pairs)) pairs[count++] = pair;
+    }
+    std::copy(std::begin(pairs), std::end(pairs), std::begin(d.textureSamplerPairs));
+    return d;
+}
+
+namespace {
+int cluster_slot(ClusterProgram which, bool skinned) { return int(which) + (skinned ? int(ClusterProgram::Count) : 0); }
+}  // namespace
+
+const MaterialProgram* Gpu::cluster_program(ClusterProgram which, bool skinned,
+                                            gpu::ShaderDesc (*clipFragment)(const gpu::Device&, ClusterProgram)) {
+    if (skinned && (which == ClusterProgram::Vis || which == ClusterProgram::Resolve)) return nullptr;
+    MaterialProgram& out = clusterPrograms_[cluster_slot(which, skinned)];
+    const std::uint32_t bit = 1u << cluster_slot(which, skinned);
+    if (clusterTried_ & bit) return out.shader.id ? &out : nullptr;
+    const bool cuts = which == ClusterProgram::MainClip || which == ClusterProgram::ShadowClip ||
+                      which == ClusterProgram::PrepassClip;
+    if (cuts && !clipFragment) return nullptr;
+    clusterTried_ |= bit;
+    gpu::GeneratedShader vertexOf = mesh_cluster_main_shader_desc, fragmentOf = nullptr;
+    switch (which) {
+        case ClusterProgram::Main: fragmentOf = mesh_mesh_shader_desc; break;
+        case ClusterProgram::Shadow:
+            vertexOf = mesh_cluster_shadow_shader_desc;
+            fragmentOf = mesh_shadow_shader_desc;
+            break;
+        case ClusterProgram::ShadowClip: vertexOf = mesh_cluster_shadow_clip_shader_desc; break;
+        case ClusterProgram::Prepass:
+            vertexOf = mesh_cluster_prepass_shader_desc;
+            fragmentOf = mesh_prepass_shader_desc;
+            break;
+        case ClusterProgram::PrepassClip: vertexOf = mesh_cluster_prepass_shader_desc; break;
+        case ClusterProgram::Gbuffer:
+            vertexOf = mesh_cluster_prepass_shader_desc;
+            fragmentOf = mesh_gbuffer_shader_desc;
+            break;
+        case ClusterProgram::Debug: vertexOf = mesh_cluster_color_shader_desc; break;
+        case ClusterProgram::Vis: vertexOf = mesh_visbuf_vis_shader_desc; break;
+        case ClusterProgram::Resolve: vertexOf = mesh_visbuf_resolve_shader_desc; break;
+        case ClusterProgram::Counting:
+            vertexOf = mesh_cluster_prepass_shader_desc;
+            fragmentOf = mesh_debugview_shader_desc;
+            break;
+        default: break;
+    }
+    if (skinned) {
+        switch (which) {
+            case ClusterProgram::Shadow: vertexOf = mesh_cluster_shadow_skin_shader_desc; break;
+            case ClusterProgram::ShadowClip: vertexOf = mesh_cluster_shadow_clip_skin_shader_desc; break;
+            case ClusterProgram::Debug: vertexOf = mesh_cluster_color_skin_shader_desc; break;
+            case ClusterProgram::Main:
+            case ClusterProgram::MainClip: vertexOf = mesh_cluster_main_skin_shader_desc; break;
+            default: vertexOf = mesh_cluster_prepass_skin_shader_desc; break;  // prepass, gbuffer, counting
+        }
+    }
+    const gpu::ShaderDesc vertex = gpu::generated_shader_desc(*device_, vertexOf);
+    gpu::ShaderDesc d = vertex;
+    if (which != ClusterProgram::Debug && which != ClusterProgram::Vis && which != ClusterProgram::Resolve)
+        d = with_vertex_stage(
+            fragmentOf ? gpu::generated_shader_desc(*device_, fragmentOf) : clipFragment(*device_, which), vertex);
+    d.label = "mesh-cluster";
+    // Through the shader cache: on Metal the same functions of the fragment stage stay calls as in the plain programs.
+    const gpu::Shader shader = make_shader(*device_, d, "mesh-cluster");
+    if (!shader_valid(shader)) {
+        if (shader.id) device_->destroy_shader(shader);
+        if (which == ClusterProgram::Vis || which == ClusterProgram::Resolve)
+            FA_ERROR("render",
+                     "render.clusterVisibility: a shader of the visibility buffer failed to compile for this graphics "
+                     "backend (see the log lines above), so the clusters draw forward.");
+        else
+            FA_ERROR(
+                "render",
+                "render.meshClusters: a shader that draws clusters failed to compile for this graphics backend (see "
+                "the log lines above), so what it draws is missing. Turn render.meshClusters off.");
+        return nullptr;
+    }
+    out = program_slots(shader, d);
+    return &out;
+}
+
+gpu::Pipeline Gpu::cluster_pipeline(const TargetFormat& format, ClusterProgram which, bool skinned, bool doubleSided,
+                                    bool a2c) {
+    const MaterialProgram& prog = clusterPrograms_[cluster_slot(which, skinned)];
+    if (!prog.shader.id) return {};
+    const bool shadow = which == ClusterProgram::Shadow || which == ClusterProgram::ShadowClip;
+    a2c = a2c && which == ClusterProgram::MainClip && format.samples > 1;
+    PipelineKey key{0x2000u | (doubleSided ? 2u : 0u) | (a2c ? 4u : 0u), prog.shader.id};
+    gpu::PipelineDesc d{};
+    d.shader = prog.shader;
+    d.indexType = gpu::IndexType::Uint32;
+    d.depth.compare = gpu::CompareFunc::LessEqual;
+    d.depth.writeEnabled = true;
+    d.cullMode = shadow || doubleSided ? gpu::CullMode::None : gpu::CullMode::Back;
+    d.faceWinding = gpu::FaceWinding::Ccw;
+    d.alphaToCoverageEnabled = a2c;
+    d.label = "mesh-cluster";
+    // The tiles of a material: the pixels are chosen by the id the shader reads, over the depth the ids were drawn into.
+    if (which == ClusterProgram::Resolve) {
+        d.depth.compare = gpu::CompareFunc::Always;
+        d.depth.writeEnabled = false;
+        d.cullMode = gpu::CullMode::None;
+    }
+    return find_or_make(key, format, d);
+}
+
+gpu::Pipeline Gpu::cluster_count_pipeline(const TargetFormat& format, bool skinned, bool doubleSided, CountDraw draw) {
+    const MaterialProgram& prog = clusterPrograms_[cluster_slot(ClusterProgram::Counting, skinned)];
+    if (!prog.shader.id) return {};
+    PipelineKey key{0x2100u | (doubleSided ? 2u : 0u) | (std::uint32_t(draw) << 4), prog.shader.id};
+    gpu::PipelineDesc d{};
+    d.shader = prog.shader;
+    d.indexType = gpu::IndexType::Uint32;
+    d.depth.compare = draw == CountDraw::Add ? gpu::CompareFunc::Always : gpu::CompareFunc::LessEqual;
+    d.depth.writeEnabled = draw == CountDraw::DepthOnly || draw == CountDraw::Nearest;
+    if (draw == CountDraw::DepthOnly) d.colors[0].writeMask = gpu::ColorMask::None;
+    if (draw == CountDraw::Add || draw == CountDraw::AddVisible) {
+        d.colors[0].blend.enabled = true;
+        d.colors[0].blend.srcFactorRgb = gpu::BlendFactor::One;
+        d.colors[0].blend.dstFactorRgb = gpu::BlendFactor::One;
+        d.colors[0].blend.srcFactorAlpha = gpu::BlendFactor::One;
+        d.colors[0].blend.dstFactorAlpha = gpu::BlendFactor::One;
+    }
+    d.cullMode = doubleSided ? gpu::CullMode::None : gpu::CullMode::Back;
+    d.faceWinding = gpu::FaceWinding::Ccw;
+    d.label = "debug-view-cluster";
+    return find_or_make(key, format, d);
+}
+
+gpu::Buffer Gpu::cluster_indices() {
+    if (clusterIndices_.id) return clusterIndices_;
+    std::uint32_t indices[kClusterIndices];
+    for (int i = 0; i < kClusterIndices; ++i) indices[i] = std::uint32_t(i);
+    gpu::BufferDesc d{};
+    d.size = sizeof indices;
+    d.usage.indexBuffer = true;
+    d.data = gpu::Range{indices, sizeof indices};
+    d.label = "mesh-cluster-indices";
+    clusterIndices_ = device_->make_buffer(d);
+    return clusterIndices_;
+}
+
 bool Gpu::velocity_ready() {
     if (!prepass_ready()) return false;
     const gpu::PixelFormatCaps info = caps(velocity_format());
@@ -1952,6 +2123,89 @@ Gpu::LightImage Gpu::write_light_image(int rows, const float* texels) {
     begin_transient_writes();
     if (lightImagesUsed_ >= lightImages_.size()) lightImages_.emplace_back();
     return fill_light_image(lightImages_[lightImagesUsed_++], rows, texels);
+}
+
+Gpu::LightImage Gpu::write_kept_light_image(int rows, const float* texels) {
+    begin_transient_writes();
+    if (keptImagesUsed_ >= keptImages_.size()) keptImages_.emplace_back();
+    KeptImg& k = keptImages_[keptImagesUsed_++];
+    const std::size_t row = std::size_t(kLightTextureWidth) * 4;  // floats
+    const std::size_t rowBytes = row * sizeof(float);
+    // An image with more rows than asked for serves: the shader reads by index and never past what was written.
+    const bool made = !k.img.image.id || k.img.rows < rows;
+    if (made) {
+        if (k.img.view.id) device_->destroy_view(k.img.view);
+        if (k.img.image.id) device_->destroy_image(k.img.image);
+        if (k.stage.id) device_->destroy_buffer(k.stage);
+        gpu::ImageDesc d{};
+        d.usage.copyDst = true;
+        d.width = kLightTextureWidth;
+        d.height = rows;
+        d.pixelFormat = gpu::PixelFormat::Rgba32F;
+        d.label = "light-data-kept";
+        k.img.image = device_->make_image(d);
+        gpu::ViewDesc vd{};
+        vd.texture.image = k.img.image;
+        vd.label = "light-data-kept";
+        k.img.view = device_->make_view(vd);
+        k.img.rows = rows;
+        gpu::BufferDesc bd{};
+        bd.size = std::size_t(rows) * rowBytes;
+        bd.usage.stagingBuffer = true;
+        bd.usage.writeTransient = true;
+        bd.usage.copySrc = true;
+        bd.label = "light-data-kept-staging";
+        k.stage = device_->make_buffer(bd);
+        k.holds.assign(std::size_t(rows) * row, 0.0f);
+    }
+    // The runs of rows that differ, packed one after another for the upload.
+    keptRuns_.clear();
+    imageScratch_.clear();
+    for (int y = 0; y < rows; ++y) {
+        const float* from = texels + std::size_t(y) * row;
+        float* held = k.holds.data() + std::size_t(y) * row;
+        if (!made && std::memcmp(held, from, rowBytes) == 0) continue;
+        std::memcpy(held, from, rowBytes);
+        imageScratch_.insert(imageScratch_.end(), from, from + row);
+        if (!keptRuns_.empty() && keptRuns_.back().first + keptRuns_.back().second == y)
+            ++keptRuns_.back().second;
+        else
+            keptRuns_.emplace_back(y, 1);
+    }
+    if (!keptRuns_.empty()) {
+        gpu::BufferWrite w;
+        w.data = {imageScratch_.data(), imageScratch_.size() * sizeof(float)};
+        w.buffer = k.stage;
+        list_->write_buffer(w);
+        std::size_t offset = 0;
+        for (const auto& [first, count] : keptRuns_) {
+            gpu::BufferImageCopy c;
+            c.src = k.stage;
+            c.srcOffset = offset;
+            c.bytesPerRow = int(rowBytes);
+            c.bytesPerSlice = int(rowBytes) * count;
+            c.dst.image = k.img.image;
+            c.dst.y = first;
+            c.size.width = kLightTextureWidth;
+            c.size.height = count;
+            c.size.numSlices = 1;
+            list_->copy_buffer_to_image(c);
+            offset += std::size_t(count) * rowBytes;
+            keptRowsWritten_ += std::uint64_t(count);
+        }
+        note_work();
+    }
+    return {k.img.image, k.img.view};
+}
+
+void Gpu::release_kept_light_images() {
+    for (KeptImg& k : keptImages_) {
+        if (k.img.view.id) device_->destroy_view(k.img.view);
+        if (k.img.image.id) device_->destroy_image(k.img.image);
+        if (k.stage.id) device_->destroy_buffer(k.stage);
+    }
+    keptImages_.clear();
+    keptImagesUsed_ = 0;
 }
 
 Gpu::LightImage Gpu::write_palette_image(int rows, const float* texels) {

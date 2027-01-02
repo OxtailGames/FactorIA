@@ -306,10 +306,11 @@ TEST_CASE("anim identity: the skeleton runtime gives the recorded bits (fades, i
                             "fc459034df2bc8ef aa8232fd649c3017 69654648873af5d7 a3a2dc8175e88898");
     CHECK(hex(directAt) == "018774c18ba46d48 19a0933d0cbfe6c8 374c64423fac254f 2d791f60f543ba71 "
                            "7f66eaf5063e1651 190eef416c014925 f904181beae155a1 1423c09365f718c1");
-    // hashAt recorded again, on purpose, when MeshRenderer got volumePriority and solidShadow: the state hash covers
-    // every reflected field of the entity. Events, machine, motion and poses did not move.
-    CHECK(hex(hashAt) == "ad53bfc3c16f2ff1 11b6f24f81b83876 950f5b0f687524f4 2dfebd906246a806 "
-                         "92320a937f6e9822 16286c28e3cf0a89 b5a5d11f5cc67c1a a4fef4380df954a7");
+    // hashAt recorded again, on purpose, when MeshRenderer got inGroundTexture and groundBlend, and then the
+    // displacement fields: the state hash covers every reflected field of the entity. Events, machine, motion and poses
+    // did not move.
+    CHECK(hex(hashAt) == "daee5cbba589e8d0 be87105021460cd6 3e87ce7ebfaadd23 41339ff63ebba902 "
+                         "f9ea3f3d228668ea e9f7c8b1eb248b17 2d27a2dabfefd802 ae4050effd6309d9");
 }
 
 TEST_CASE("anim identity: the 2D clips give the recorded bits (state machine, layers, events)") {
@@ -427,8 +428,9 @@ TEST_CASE("anim identity: a graph file with a blend gives the recorded bits") {
     CHECK(hex({events.h}) == "c32933a37462ef8b");
     CHECK(hex(poseAt) == "b151aea722acbcdb 512e481f7cac950a 0cd74cbfc97ed33c a21788623434787d "
                          "33ca3ef2e6fd3210 e8fe5ffc4005593c d1572a2cf36535d7 0df1e35c2fcacf1c");
-    // hashAt recorded again, on purpose, when MeshRenderer got volumePriority and solidShadow: the state hash covers
-    // every reflected field of the entity. Events, machine, motion and poses did not move.
-    CHECK(hex(hashAt) == "595a987a401d34b7 1c6afb90e85f9a44 a9a2cf5907372104 ca946424deff2220 "
-                         "e13ed0f3400459b1 8e76e211541f040e 3df641dca5a113bc 906bb5e04e085e5c");
+    // hashAt recorded again, on purpose, when MeshRenderer got inGroundTexture and groundBlend, and then the
+    // displacement fields: the state hash covers every reflected field of the entity. Events, machine, motion and poses
+    // did not move.
+    CHECK(hex(hashAt) == "0f477bfc54bcd1e6 46a157e73921ec87 3749b6029a4bccfc ba094db3992c66a3 "
+                         "837a07205529925e c95ed43526a38f74 b03f1c79946fab39 28f1eddafd85ffc8");
 }

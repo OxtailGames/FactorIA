@@ -83,6 +83,12 @@ struct VolLightPick {
 };
 VolLightPick pick_volumetric_lights(const std::vector<LightData>& lights, int maxLocal);
 
+// The ProbeVolumes the march reads (M126.2b): the probe atlas and where the view's volume region is in the light data.
+struct VolVolumes {
+    gpu::View atlas{};  // any filterable image where the view has no volume (count 0): it is not read
+    int base = 0, count = 0;
+};
+
 // What a camera's passes draw: the settings after clamping and the lights, laid out as the shader's uniform blocks read them.
 struct VolPlan {
     bool on = false;
@@ -92,12 +98,13 @@ struct VolPlan {
     float distance = 100.0f, density = 0.0f, heightBase = 0.0f, heightFalloff = 0.0f, anisotropy = 0.0f;
     float albedo[3]{0.5f, 0.6f, 0.7f};   // the colour of the medium, in the scene's colour space
     float ambient[3]{0.0f, 0.0f, 0.0f};  // ambientLight * volumetricAmbient, in the scene's colour space
+    float ambientScale = 1.0f;           // volumetricAmbient: what the ProbeVolumes' light is multiplied by too
     int directionalCount = 0, localCount = 0;
     float directional[kVolMaxDirectional * 2]
                      [4]{};  // per light: direction to it + 1 when the sun's shadow applies; colour * strength
     float local
         [kVolMaxLocal * 4]
-        [4]{};  // per light: position + range; colour * strength + cos(inner); axis + cos(outer) (-2: a point); table index and 1 when its shadow tiles are read
+        [4]{};  // per light: position + range; colour * strength + cos(inner); axis + cos(outer) (-2: a point); table index, 1 when its shadow tiles are read, 1 when it has a cookie
     int lightsUsed = 0, lightsDropped = 0;
     float proj[8]{};  // P00, P11, P02, P12, P03, P13, P32, P33
     Vec3 eye{0, 0, 0}, right{1, 0, 0}, up{0, 1, 0}, forward{0, 0, -1};
@@ -127,10 +134,12 @@ public:
     static TransientDesc image_desc(const VolPlan& plan, const std::string& job);
 
     // The march: draws the whole of `dst` (the march image). `prepass`: the camera's prepass; `shadowTex`, `lightTex`: the shadow atlas and the light
-    // data texture (any image where there is no shadow: they are not read); `shadows`: the block of the mesh shaders, of which only the filter mode
+    // data texture (any image where there is no shadow: they are not read); `lightAtlas`: the image the cookies are in (any image when no light
+    // of the plan has one); `shadows`: the block of the mesh shaders, of which only the filter mode
     // is changed (one tap).
     void march(Gpu& gpu, const VolPlan& plan, const Target& dst, gpu::View prepass, gpu::View shadowTex,
-               gpu::View lightTex, const mesh_fa_shadows_t& shadows, int* drawCalls);
+               gpu::View lightTex, gpu::View lightAtlas, const VolVolumes& volumes, const mesh_fa_shadows_t& shadows,
+               int* drawCalls);
 
     // Declares the pass that blends the march image `vol` over the camera's rectangle `rect` of the picture (`game`, drawn into `dst`). Returns 1
     // when the pass was declared (0: nothing to draw).

@@ -131,6 +131,24 @@ TEST_CASE("terrain: the drawn silhouette follows the CPU heights, and the stats 
     CHECK(checked > 15);
 }
 
+TEST_CASE("terrain: Terrain.lightChannels chooses the lights of the ground (M127.3)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string file = write_ridge("terrain_channels.png", false);
+    World w;
+    add_camera(w, {0, 40, 60}, -30.0f, true);
+    const Entity sun = add_sun(w, false);
+    w.settings().ambientLight = Color{0, 0, 0, 1};
+    const Entity ground = add_terrain(w, file);
+    const Color lit = g.render(w).pixel(160, 120);
+    w.get<Light>(sun)->lightChannels = 2;
+    const Color other = g.render(w).pixel(160, 120);
+    w.get<Terrain3D>(ground)->lightChannels = 2;
+    const Color shared = g.render(w).pixel(160, 120);
+    CHECK(lit.g > other.g + 0.1f);
+    CHECK(diff_from(lit, shared) < 0.01f);
+}
+
 TEST_CASE("terrain: a terrain with nothing to draw costs nothing, and removing one frees its texture") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

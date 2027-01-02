@@ -321,6 +321,10 @@ void note_write(const std::filesystem::path& file);
 
 Result<void> write_text(std::string_view path, std::string_view text);  // creates parent dirs
 Result<void> write_bytes(std::string_view path, const void* data, std::size_t size);
+// write_bytes of a file that is made piece by piece, so that it is never whole in memory: `fill` hands the pieces to
+// `append`, in order. An error of `fill` or a failed write leaves the file as it was.
+using Append = std::function<Result<void>(const void* data, std::size_t size)>;
+Result<void> write_pieces(std::string_view path, const std::function<Result<void>(const Append&)>& fill);
 // While one is alive, the writes of ITS THREAD skip the flush (they still replace the file in one step). For files that can
 // be made again: caches, an export, a preview. Never for what a person or a game made.
 class UnflushedWrites {

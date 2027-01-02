@@ -1,9 +1,19 @@
 // Capsule, convex-hull and triangle-mesh colliders of Physics3D: contacts through the convex cores of shape3d.h, the
 // triangle mid-phase, ray casts and the shared mesh data. Box and sphere keep their own exact code in physics3d.cpp.
 #include <algorithm>
+#include <bit>
+#include <optional>
 #include <cmath>
+#include <new>
+#include <string_view>
+#include <unordered_set>
 
+#include "fa/core/fs.h"
+#include "fa/core/log.h"
+#include "fa/core/profiler.h"
 #include "fa/core/strings.h"
+#include "fa/scene/mesh_cluster_model.h"
+#include "fa/scene/mesh_displacement.h"
 #include "fa/scene/mesh_geometry.h"
 #include "physics_internal.h"
 
@@ -350,16 +360,86 @@ bool Physics3D::ray_body(const Body& b, Vec3 origin, Vec3 dir, float maxT, float
 
 // A procedural mesh ("mesh:N", fa/scene/mesh_store.h) is cached under its id and version, so an update builds a new shape and
 // the bodies using the mesh pick it up; prune_procedural_shapes() drops the ones nobody can ask for any more.
-std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::string& mesh, bool bvh,
-                                                       std::string& problem) {
+std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::string& mesh, bool bvh, float meshError,
+                                                       std::string& problem, const MeshRenderer* displaced) {
     if (shapesLimitsGen_ != world.import_limits_generation()) {
         // The project's importLimits changed: the shapes read from a file were made under the old ones (a procedural mesh does not depend
         // on them), so they are made again, and a model over the new limits is refused.
         std::erase_if(shapes_, [](const auto& kv) { return !is_procedural_shape_key(kv.first); });
         shapesLimitsGen_ = world.import_limits_generation();
     }
+    // Collider3D.displaced: the geometry the MeshRenderer draws with its displacement map (M129.5a), when it has one.
+    std::optional<displacement::Settings> relief;
+    if (displaced) relief = displacement::settings_of(*displaced);
+    if (relief && !mesh.empty() && mesh_key(mesh) != relief->mesh) {
+        if (otherMeshReliefs_.insert(mesh + "\n" + relief->mesh).second)
+            FA_WARN("physics",
+                    "Collider3D.displaced: the collider's mesh '{}' is not the MeshRenderer's '{}', so it collides "
+                    "with '{}' without a relief. Leave Collider3D.mesh empty, or give both the same mesh.",
+                    mesh, relief->mesh, mesh);
+        relief.reset();
+    }
+    if (relief) {
+        std::string key = std::string(bvh ? "M:" : "H:") + relief_name(*relief);
+        if (meshError > 0.0f) key += "!" + std::to_string(std::bit_cast<std::uint32_t>(meshError));
+        if (auto it = shapes_.find(key); it != shapes_.end()) return it->second;
+        if (displaced->material.empty() || !displacement::material_moves_vertices(fs::normalize(displaced->material))) {
+            displacement::Options options;
+            options.limits = world.import_limits();
+            options.maxTriangles = world.displacement_triangles();
+            const double start = Profiler::now_ms();
+            std::shared_ptr<ShapeData> data;
+            std::string error, hint;
+            try {
+                const auto made = displacement::geometry(*relief, meshError > 0.0f ? meshError : 0.0f, options,
+                                                         world.exported_game());
+                if (made) {
+                    data = make_shape_data(made.value(), !bvh, bvh);
+                } else {
+                    error = made.error().message;
+                    hint = made.error().hint;
+                }
+            } catch (const std::bad_alloc&) {
+                error = "there is not enough memory for the shape of the relief.";
+                hint = "Set a larger MeshRenderer.displacementError or Collider3D.meshError.";
+            }
+            if (data) {
+                shapes_[key] = data;
+                // A shape that arrives when a job ends would make the simulation depend on it: the step waits.
+                if (stepped_ && !warnedReliefStep_) {
+                    warnedReliefStep_ = true;
+                    FA_WARN("physics",
+                            "Collider3D.displaced: the shape of '{}' was made inside a physics step, which waited "
+                            "{:.0f} ms for it. Have the entity in the scene when it loads, or run "
+                            "assets.bake_displacement before.",
+                            relief->mesh, Profiler::now_ms() - start);
+                }
+                return data;
+            }
+            FA_WARN("physics", "Collider3D.displaced: '{}' collides without its relief: {} {}", relief->mesh, error,
+                    hint);
+        }
+        // Kept under the displaced name, so a failure is tried and said once.
+        auto plain = shape_data(world, relief->mesh, bvh, meshError, problem);
+        if (plain) {
+            // A scale that changes while the map is broken would pile these up.
+            constexpr std::size_t kFlatReliefs = 64;
+            if (flatReliefs_.size() >= kFlatReliefs) {
+                for (const std::string& old : flatReliefs_) shapes_.erase(old);
+                flatReliefs_.clear();
+            }
+            flatReliefs_.insert(key);
+            shapes_[key] = std::const_pointer_cast<ShapeData>(plain);
+        }
+        return plain;
+    }
     std::string key = std::string(bvh ? "M:" : "H:") + mesh_key(mesh);
+    const bool coarse = meshError > 0.0f;  // false for a NaN
     std::shared_ptr<const MeshGeometry> geometry;
+    const auto unused = [&](std::string_view why, std::string_view fix) {
+        FA_WARN("physics", "Collider3D.meshError is not used and '{}' collides with its source mesh: {} {}", mesh, why,
+                fix);
+    };
     if (MeshStore::is_id(mesh)) {
         auto entry = world.meshes().get(mesh);
         if (!entry) {
@@ -368,22 +448,73 @@ std::shared_ptr<const ShapeData> Physics3D::shape_data(World& world, const std::
         }
         key += "@" + std::to_string((*entry)->version);
         if (auto it = shapes_.find(key); it != shapes_.end()) return it->second;
+        if (coarse) unused("a procedural mesh has no mesh clusters.", "Leave meshError at 0.");
         geometry = world.meshes().geometry(mesh);
     } else {
+        if (coarse) key += "!" + std::to_string(std::bit_cast<std::uint32_t>(meshError));
         if (auto it = shapes_.find(key); it != shapes_.end()) return it->second;
-        auto loaded = load_mesh_geometry(mesh, world.import_limits());
-        if (!loaded) {
-            problem = loaded.error().to_string();
-            return nullptr;
+        if (coarse) {
+            if (auto cut = clusters::cluster_geometry(mesh, meshError, world.import_limits(), world.exported_game());
+                cut)
+                geometry = cut.value();
+            else
+                unused(cut.error().message + ".", cut.error().hint);
         }
-        geometry = loaded.value();
+        if (!geometry) {
+            auto loaded = load_mesh_geometry(mesh, world.import_limits());
+            if (!loaded) {
+                problem = loaded.error().to_string();
+                return nullptr;
+            }
+            geometry = loaded.value();
+        }
     }
     auto data = make_shape_data(geometry, !bvh, bvh);
     shapes_[key] = data;
     return data;
 }
 
+const std::string& Physics3D::relief_name(const displacement::Settings& s) {
+    std::string fields = s.mesh + '\n' + s.map + '\n' + std::to_string(s.channel);
+    for (const float value : {s.scale, s.middle, s.error, s.uvScaleX, s.uvScaleY})
+        fields += ',' + std::to_string(std::bit_cast<std::uint32_t>(value));
+    if (const auto found = reliefNames_.find(fields); found != reliefNames_.end()) return found->second.name;
+    // A value that changes all the time: the names nothing is kept for go.
+    constexpr std::size_t kNames = 1024;
+    if (reliefNames_.size() >= kNames) {
+        std::erase_if(reliefNames_, [&](const auto& kv) {
+            return std::none_of(shapes_.begin(), shapes_.end(), [&](const auto& shape) {
+                return shape.first.find(kv.second.name) != std::string::npos;
+            });
+        });
+    }
+    return reliefNames_.emplace(std::move(fields), ReliefName{displacement::name_of(s), s.mesh, s.map})
+        .first->second.name;
+}
+
+void Physics3D::forget_reliefs(const std::string& path) {
+    ++reliefReloads_[fs::normalize(path)];  // a displaced terrain's collider asks its files again
+    ++reliefReloadCount_;
+    for (const auto& [fields, relief] : reliefNames_) {
+        if (relief.mesh != path && relief.map != path) continue;
+        const auto made_of_it = [&](const std::string& key) { return key.find(relief.name) != std::string::npos; };
+        std::erase_if(shapes_, [&](const auto& kv) { return made_of_it(kv.first); });
+        std::erase_if(flatReliefs_, made_of_it);
+        std::erase_if(idleReliefs_, [&](const auto& kv) { return made_of_it(kv.first); });
+    }
+}
+
 void Physics3D::prune_procedural_shapes(const World& world) {
+    // By the bodies, not by use_count(): a snapshot holds the shapes too. Gathered only if there is a relief to ask about.
+    std::optional<std::unordered_set<const ShapeData*>> worn;
+    const auto is_worn = [&](const ShapeData* shape) {
+        if (!worn) {
+            worn.emplace();
+            for (const Body& b : bodies_)
+                if (b.data) worn->insert(b.data.get());
+        }
+        return worn->contains(shape);
+    };
     for (auto it = shapes_.begin(); it != shapes_.end();) {
         const std::string& key = it->first;  // "M:mesh:3@7"
         const std::size_t at = key.find('@');
@@ -391,6 +522,16 @@ void Physics3D::prune_procedural_shapes(const World& world) {
         if (is_procedural_shape_key(key)) {
             const MeshStore::Entry* e = world.meshes().find(key.substr(2, at - 2));
             keep = e && std::to_string(e->version) == key.substr(at + 1);
+        }
+        // A relief nobody has collided with for ten seconds (a displacementScale that changed) goes too.
+        constexpr std::uint32_t kIdleSyncs = 600;
+        if (key.compare(2, 10, "displaced:") == 0 && !flatReliefs_.contains(key)) {
+            if (is_worn(it->second.get())) {
+                idleReliefs_.erase(key);
+            } else if (++idleReliefs_[key] >= kIdleSyncs) {
+                keep = false;
+                idleReliefs_.erase(key);
+            }
         }
         it = keep ? std::next(it) : shapes_.erase(it);
     }

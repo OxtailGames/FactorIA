@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 
+#include "fa/core/features.h"
 #include "fa/core/log.h"
 
 #include "fullscreen_gpu.h"
@@ -486,6 +487,7 @@ void world_columns(const Mat4& view, float (&wx)[4], float (&wy)[4], float (&wz)
 DenoiseOutput RtDenoiser::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, const DenoiseCamera& cam,
                                      const DenoiseSignal& signal, const DenoiseInputs& in, int* drawCalls,
                                      const std::string& job) {
+    if (!feature_on(player_features(), Feature::Lighting3D)) return {};
     DenoiseOutput out;
     auto fail = [&](const std::string& why) {
         out.valid = false;

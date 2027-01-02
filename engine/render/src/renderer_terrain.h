@@ -14,8 +14,10 @@
 
 #include "fa/core/jobs.h"
 #include "fa/scene/terrain.h"
+#include "fa/scene/terrain_relief.h"
 #include "mesh_batch.h"
 #include "render_internal.h"
+#include "renderer_ground.h"
 #include "terrain_lod.h"
 
 namespace fa {
@@ -30,10 +32,20 @@ namespace fa::render {
 struct TerrainDraw {
     MeshRenderer mr;
     float params[16][4]{};
+    // Its ground texture (renderer_ground.h): the fragment block's four rows after `params`; ground[0][0] < 0 = none, the
+    // layers are blended per pixel.
+    float ground[4][4] = {{-1.0f, 0.0f, 0.0f, 0.0f}};
+    GroundSource source;    // set (source.draw) for a Terrain with groundTexture on
+    int groundRecord = -1;  // of MeshRenderer.groundBlend in the job's light data texture (GroundTextures::append)
     TextureAsset* textures[4]{};  // the heights, the albedo array, the normal array, the control array (the splat maps)
     TextureAsset* holes =
         nullptr;  // the R8 holes texture (a 1 x 1 one when there are none): the VERTEX stage's copy of the control slot
-    std::size_t hash = 0;  // of everything above: items of two draws never share a batch
+    // The relief (Terrain.displacement, heightBlend): the block's rows 20 to 30, and the layers' height maps the vertex stage reads.
+    float relief[11][4]{};
+    TextureAsset* reliefMaps = nullptr;  // an array (a one-texel one without relief)
+    std::size_t hash = 0;                // of everything above: items of two draws never share a batch
+    // Counts changes of the terrain's heights and holes, which change texels and not the handles above (renderer_vsm.cpp).
+    std::uint64_t contents = 0;
 };
 
 // What the job that decodes the pictures of one kind of layer texture (albedo or normal) leaves for the render thread: the mip chain of
@@ -45,6 +57,18 @@ struct TerrainLayerBuild {
     int present = 0, width = 0, height = 0, slices = 0;
     unsigned mask = 0;                              // the layers that have a picture
     std::vector<std::vector<std::uint8_t>> levels;  // per mip level, every slice one after the other
+    bool heights = false;  // the alpha of every slice is the layer's height (Terrain.heightBlend)
+};
+
+// The layers' height maps of a terrain, read by a job (render.terrain_relief) as the bytes of an RG8 array.
+struct TerrainReliefBuild {
+    bool ran = false;
+    int size = 0, slices = 0;
+    unsigned mask = 0;
+    std::vector<std::string> problems;
+    std::vector<std::vector<std::uint8_t>>
+        levels;  // per mip level, every slice one after the other: high byte, low byte
+    std::shared_ptr<const fa::TerrainReliefMaps> maps;  // the same values for the CPU (what stands on the ground)
 };
 
 // The values of one entry of `Terrain.layers` the renderer reads (defaults where a key is missing or not a number; clamped).
@@ -84,6 +108,8 @@ public:
     // `draws`. Brings the GPU copy of each terrain's heights up to date first (the whole texture when its version changed). Returns the
     // number of terrains drawn.
     int gather(const View& view, std::deque<TerrainDraw>& draws, std::vector<MeshItem>& out);
+    // The terrains with relief of the last gather(), for what stands on them.
+    const std::vector<TerrainReliefGround>& relief_grounds() const { return reliefGrounds_; }
 
     // Frees every GPU resource (the context is going away or the world was replaced).
     void destroy();
@@ -146,6 +172,18 @@ private:
         };
         LayerJob layerJob[2];                   // albedo, normal
         bool layerPending[2] = {false, false};  // a reload was seen: decode again even if the key is the same
+        bool albedoHeights = false;             // the albedo array's alpha holds the layers' heights
+        // The layers' height maps (TerrainReliefBuild), made like the arrays above.
+        TextureAsset reliefArr;
+        std::uint64_t reliefKey = 0;
+        std::shared_ptr<TerrainReliefBuild> reliefBuild;
+        jobs::Handle reliefHandle;
+        std::shared_ptr<const fa::TerrainReliefMaps> reliefCpu;  // what reliefArr was made from
+        std::uint64_t reliefJobKey = 0;
+        bool reliefStale = false, reliefPending = false;
+        unsigned reliefMask = 0;  // the layers whose map is in the array
+        int reliefMips = 1;
+        std::string reliefNote;
         // The control array: the splat maps only, one slice each (RGBA8, `controlSide` pixels a side). The first repaint makes it one that
         // takes copies; the later ones send only the rectangle that changed.
         TextureAsset controlArr;
@@ -183,9 +221,12 @@ private:
                        const std::vector<TerrainLayerInfo>& layers);
     void update_pictures(Entry& en, const View& view, const Terrain3D& t, const std::vector<TerrainLayerInfo>& layers,
                          bool reloaded, Entity e);
+    void update_relief(Entry& en, const View& view, const Terrain3D& t, const fa::TerrainReliefLayers& relief,
+                       bool reloaded, Entity e);
     void update_control(Entry& en, const View& view, const std::vector<TerrainLayerInfo>& layers, Entity e);
     bool copy_splat(Entry& en, const View& view, int maps, int side);
     TextureAsset* dummy_array(gpu::Device& device);
+    TextureAsset* dummy_relief(gpu::Device& device);
     TextureAsset* dummy_holes(gpu::Device& device, TextureAsset* fallback);
     MeshAsset* patch(gpu::Device& device, bool split);
     MaterialAsset* material(gpu::Device& device);
@@ -194,6 +235,8 @@ private:
     std::unique_ptr<MeshAsset> patch_, splitPatch_;  // the shared patch and the split one (terrains with holes)
     std::unique_ptr<MaterialAsset> material_;
     TextureAsset dummy_;  // a 1 x 1 one-slice array of white: bound where a terrain has no layer pictures or no control
+    TextureAsset dummyRelief_;
+    std::vector<TerrainReliefGround> reliefGrounds_;
     TextureAsset dummyHoles_;   // a 1 x 1 R8 texture of 0: the holes texture of a terrain without holes
     gpu::Shader shaders_[4]{};  // terrain, shadow, prepass, gbuffer (made by ensure_gbuffer)
     gpu::Device* device_ =
@@ -205,6 +248,7 @@ private:
     std::unordered_map<std::uint64_t, std::uint64_t>
         failedSeen_;                                   // entity -> reload generation of a heightmap that did not read
     std::uint64_t holesUploads_ = 0, holesRects_ = 0;  // holes texture made whole / cells sent as a rectangle
+    bool reliefLimitSaid_ = false;                     // the one warning of a GPU with too few vertex textures
     std::uint64_t uploads_ = 0, rectUploads_ = 0, layerBuilds_ = 0, layerLoads_ = 0, splatRects_ = 0;
 };
 

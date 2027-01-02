@@ -31,6 +31,7 @@
 #include "fa/core/compress.h"
 #include "fa/core/fs.h"
 #include "fa/core/import_limits.h"
+#include "fa/core/ktx2_file.h"
 #include "fa/core/palette.h"
 #include "fa/core/strings.h"
 #include "compress_internal.h"
@@ -86,6 +87,7 @@ Result<Image> decode_image(const std::uint8_t* data, std::size_t size, const Imp
                                     : "Cannot decode image: the file is larger than 2 GB",
                           "Supported formats: PNG, JPG, TGA, BMP (also GIF/PSD first frame). "
                           "Re-export the file from your image editor.");
+    if (is_raw_ktx2(data, size)) return decode_raw_ktx2(data, size, limits, file);  // the twin of a streamed texture
     if (size >= 4 && data[0] == 0x76 && data[1] == 0x2f && data[2] == 0x31 && data[3] == 0x01)  // OpenEXR (image_exr.h)
         return make_error(
             "Cannot decode image: this is an OpenEXR (.exr) picture, which holds floating point values, not "
@@ -129,6 +131,20 @@ Result<GrayImage16> decode_gray16(const std::uint8_t* data, std::size_t size, co
         return make_error(size == 0 ? "Cannot decode image: the file is empty"
                                     : "Cannot decode image: the file is larger than 2 GB",
                           "Use a 16-bit greyscale PNG. Re-export the file from your image editor.");
+    if (is_raw_ktx2(data, size)) {  // the twin of an 8-bit picture: its luminance, widened as stb_image widens it
+        auto img = decode_raw_ktx2(data, size, limits, file);
+        if (!img) return img.error();
+        GrayImage16 gray;
+        gray.width = img->width;
+        gray.height = img->height;
+        gray.samples.resize(std::size_t(img->width) * std::size_t(img->height));
+        for (std::size_t i = 0; i < gray.samples.size(); ++i) {
+            const std::uint8_t* px = img->rgba.data() + i * 4;
+            const unsigned y = (px[0] * 77u + px[1] * 150u + px[2] * 29u) >> 8;
+            gray.samples[i] = std::uint16_t(y * 257u);
+        }
+        return gray;
+    }
     int hw = 0, hh = 0, hcomp = 0;
     if (stbi_info_from_memory(data, int(size), &hw, &hh, &hcomp))
         if (auto fit = check_picture(limits, hw, hh, hcomp, stbi_is_16_bit_from_memory(data, int(size)) != 0, file);
@@ -158,8 +174,55 @@ Result<GrayImage16> decode_gray16(const std::uint8_t* data, std::size_t size, co
     return img;
 }
 
+Result<GrayImage16> decode_channel16(const std::uint8_t* data, std::size_t size, int channel,
+                                     const ImportLimits& limits, std::string_view file) {
+    const std::string name = file.empty() ? std::string("the file") : std::string(file);
+    constexpr const char* kFix = "Use a PNG (16 bits keep their precision). Re-export the file from your image editor.";
+    if (channel < 0 || channel > 3)
+        return make_error(std::format("{}: there is no channel {}", name, channel), "The channels are r, g, b and a.");
+    if (!data || size == 0 || size > std::size_t(std::numeric_limits<int>::max()))
+        return make_error(std::format("{}: cannot decode the image: {}", name,
+                                      size == 0 ? "the file is empty" : "the file is larger than 2 GB"),
+                          kFix);
+    if (is_raw_ktx2(data, size)) {  // the twin of an 8-bit picture
+        auto img = decode_raw_ktx2(data, size, limits, file);
+        if (!img) return img.error();
+        GrayImage16 out;
+        out.width = img->width;
+        out.height = img->height;
+        out.samples.resize(std::size_t(img->width) * std::size_t(img->height));
+        for (std::size_t i = 0; i < out.samples.size(); ++i)
+            out.samples[i] = std::uint16_t(img->rgba[i * 4 + std::size_t(channel)] * 257u);
+        return out;
+    }
+    int hw = 0, hh = 0, hcomp = 0;
+    if (stbi_info_from_memory(data, int(size), &hw, &hh, &hcomp))
+        if (auto fit = check_picture(limits, hw, hh, 4, stbi_is_16_bit_from_memory(data, int(size)) != 0, file);
+            !fit.ok())
+            return fit.error();
+    const bool sixteen = stbi_is_16_bit_from_memory(data, int(size)) != 0;
+    int w = 0, h = 0, comp = 0;
+    stbi_us* px = stbi_load_16_from_memory(data, int(size), &w, &h, &comp, 4);
+    if (!px) {
+        const char* why = stbi_failure_reason();
+        return make_error(std::format("{}: cannot decode the image: {}", name, why ? why : "unknown format"), kFix);
+    }
+    if (w <= 0 || h <= 0) {
+        stbi_image_free(px);
+        return make_error(std::format("{}: the image has no pixels", name), kFix);
+    }
+    GrayImage16 img;
+    img.width = w;
+    img.height = h;
+    img.sixteenBit = sixteen;
+    img.samples.resize(std::size_t(w) * std::size_t(h));
+    for (std::size_t i = 0; i < img.samples.size(); ++i) img.samples[i] = px[i * 4 + std::size_t(channel)];
+    stbi_image_free(px);
+    return img;
+}
+
 Result<Image> load_image(std::string_view path, const ImportLimits& limits) {
-    auto bytes = fs::read_bytes(path);
+    auto bytes = fs::read_bytes(picture_file(path));
     if (!bytes) return bytes.error();
     auto img = decode_image(bytes->data(), bytes->size(), limits, std::string(path));
     if (!img && is_import_limit_error(img.error())) return img.error();  // it names the file already
@@ -193,9 +256,30 @@ const SrgbTables& srgb_tables() {
 
 }  // namespace
 
+void downsample_rows(const std::uint8_t* first, const std::uint8_t* second, int width, int halfWidth, bool srgb,
+                     std::uint8_t* out) {
+    const SrgbTables* tables = srgb ? &srgb_tables() : nullptr;
+    for (int x = 0; x < halfWidth; ++x) {
+        const int x0 = std::min(x * 2, width - 1), x1 = std::min(x * 2 + 1, width - 1);
+        for (int c = 0; c < 4; ++c) {
+            const std::uint8_t p00 = first[std::size_t(x0) * 4 + c], p01 = first[std::size_t(x1) * 4 + c],
+                               p10 = second[std::size_t(x0) * 4 + c], p11 = second[std::size_t(x1) * 4 + c];
+            std::uint8_t& to = out[std::size_t(x) * 4 + c];
+            if (tables && c < 3) {  // the colour of an sRGB texture averages in linear light (alpha is not encoded)
+                const float mean =
+                    (tables->toLinear[p00] + tables->toLinear[p01] + tables->toLinear[p10] + tables->toLinear[p11]) *
+                    0.25f;
+                to = tables->toByte[std::clamp(int(mean * float(SrgbTables::kLinearSteps) + 0.5f), 0,
+                                               SrgbTables::kLinearSteps)];
+            } else {
+                to = std::uint8_t((p00 + p01 + p10 + p11 + 2) / 4);
+            }
+        }
+    }
+}
+
 std::vector<Image> mip_chain(Image base, bool srgb) {
     constexpr int kMaxMipLevels = 16;
-    const SrgbTables* tables = srgb ? &srgb_tables() : nullptr;
     std::vector<Image> chain;
     const bool whole =
         base.width > 0 && base.height > 0 && base.rgba.size() >= std::size_t(base.width) * std::size_t(base.height) * 4;
@@ -208,28 +292,9 @@ std::vector<Image> mip_chain(Image base, bool srgb) {
         next.height = std::max(1, h / 2);
         next.rgba.resize(std::size_t(next.width) * next.height * 4);
         for (int y = 0; y < next.height; ++y) {
-            for (int x = 0; x < next.width; ++x) {
-                const int x0 = std::min(x * 2, w - 1), x1 = std::min(x * 2 + 1, w - 1);
-                const int y0 = std::min(y * 2, h - 1), y1 = std::min(y * 2 + 1, h - 1);
-                for (int c = 0; c < 4; ++c) {
-                    const std::size_t i00 = (std::size_t(y0) * w + x0) * 4 + c,
-                                      i01 = (std::size_t(y0) * w + x1) * 4 + c,
-                                      i10 = (std::size_t(y1) * w + x0) * 4 + c,
-                                      i11 = (std::size_t(y1) * w + x1) * 4 + c;
-                    std::uint8_t& out = next.rgba[(std::size_t(y) * next.width + x) * 4 + c];
-                    if (tables &&
-                        c < 3) {  // the colour of an sRGB texture averages in linear light (alpha is not encoded)
-                        const float mean = (tables->toLinear[prev.rgba[i00]] + tables->toLinear[prev.rgba[i01]] +
-                                            tables->toLinear[prev.rgba[i10]] + tables->toLinear[prev.rgba[i11]]) *
-                                           0.25f;
-                        out = tables->toByte[std::clamp(int(mean * float(SrgbTables::kLinearSteps) + 0.5f), 0,
-                                                        SrgbTables::kLinearSteps)];
-                    } else {
-                        const int sum = prev.rgba[i00] + prev.rgba[i01] + prev.rgba[i10] + prev.rgba[i11];
-                        out = std::uint8_t((sum + 2) / 4);
-                    }
-                }
-            }
+            const int y0 = std::min(y * 2, h - 1), y1 = std::min(y * 2 + 1, h - 1);
+            downsample_rows(prev.rgba.data() + std::size_t(y0) * w * 4, prev.rgba.data() + std::size_t(y1) * w * 4, w,
+                            next.width, srgb, next.rgba.data() + std::size_t(y) * next.width * 4);
         }
         chain.push_back(std::move(next));
     }
@@ -253,6 +318,7 @@ Result<ImageSize> ktx2_size(const std::uint8_t* data, std::size_t size) {
 }
 
 Result<ImageSize> image_size(const std::uint8_t* data, std::size_t size) {
+    if (is_raw_ktx2(data, size)) return ktx2_size(data, size);
     int w = 0, h = 0, comp = 0;
     const bool readable = data && size != 0 && size <= std::size_t(std::numeric_limits<int>::max()) &&
                           stbi_info_from_memory(data, int(size), &w, &h, &comp) && w > 0 && h > 0;

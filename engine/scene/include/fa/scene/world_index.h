@@ -28,6 +28,8 @@
 // anchor at which this cell's proxy is drawn (the StreamedWorld's own hlodDistance when 0 or absent; the nearer of the two wins).
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -107,5 +109,22 @@ Result<WorldIndex> load_world_index(std::string_view path, const WorldIndexOptio
                                     std::vector<WorldIndexIssue>* issues = nullptr);
 // The JSON of an index (the canonical key order), for the tools that write one.
 Json world_index_to_json(const WorldIndex& index);
+
+// Which cells of a streamed world are in, for what is streamed along with them (the chunks of a probe volume). Cells are
+// (i, j), sorted by j, then i.
+struct WorldCellSet {
+    std::uint64_t version = 0;                     // changes with what is below; no two states of a process share one
+    std::vector<std::array<std::int32_t, 2>> all;  // every cell of the index
+    std::vector<std::array<std::int32_t, 2>> in;   // of those, the ones in the world or on their way in
+    // True when what belongs to cell (i, j) is to be in: the cell is in, or the world has no such cell.
+    bool wanted(std::int32_t i, std::int32_t j) const {
+        auto holds = [i, j](const std::vector<std::array<std::int32_t, 2>>& cells) {
+            return std::binary_search(
+                cells.begin(), cells.end(), std::array<std::int32_t, 2>{i, j},
+                [](const auto& a, const auto& b) { return a[1] != b[1] ? a[1] < b[1] : a[0] < b[0]; });
+        };
+        return holds(in) || !holds(all);
+    }
+};
 
 }  // namespace fa

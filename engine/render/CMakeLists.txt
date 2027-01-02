@@ -24,14 +24,14 @@ endif()
 # "<name>\n<sha256 of content>\n", all hashed, with CRs removed so that every checkout gives the same value (.gitattributes
 # also checks the shaders out with LF). Each kind hashes only its own files, so editing the sprite template leaves every
 # mesh twin valid. THE LISTS ARE EXPLICIT and must equal template_file_names() of tools/common/src/shaders_generate.cpp (a
-# test compares both). The mesh template @includes light_data.glsl, light_loop.glsl, ltc.glsl, shadow_common.glsl and brdf_layers.glsl (the lighting,
+# test compares both). The mesh template @includes light_data.glsl, light_loop.glsl, ltc.glsl, shadow_common.glsl, brdf_layers.glsl and pv_read.glsl (the lighting,
 # M73-P0 and the material layers of M73.6: docs/design/ARCHITECTURE_RENDERING_LIGHTING.md), so a change to any of them changes the mesh hash.
 # mesh_morph.glsl (M108.1) holds the morph target vertex stages every mesh material also compiles; a mode "full" material has none (its own
 # vertex stage has no variant), so the full list does not name it.
-set(FA_TEMPLATE_FILES_MESH mesh_common.glsl mesh_morph.glsl light_data.glsl light_loop.glsl ltc.glsl shadow_common.glsl brdf_layers.glsl)
+set(FA_TEMPLATE_FILES_MESH mesh_common.glsl mesh_morph.glsl light_data.glsl light_loop.glsl ltc.glsl shadow_common.glsl brdf_layers.glsl pv_read.glsl)
 # A mesh material in "full" mode (its own vertex and fragment stage, docs/shaders/SHADERS_FULL.md) is built from mesh_common.glsl's blocks plus
 # mesh_full_common.glsl; its twin carries this hash (no snippet twin is made stale by a change to the full-shader template).
-set(FA_TEMPLATE_FILES_MESH_FULL mesh_common.glsl light_data.glsl light_loop.glsl ltc.glsl shadow_common.glsl brdf_layers.glsl mesh_full_common.glsl)
+set(FA_TEMPLATE_FILES_MESH_FULL mesh_common.glsl light_data.glsl light_loop.glsl ltc.glsl shadow_common.glsl brdf_layers.glsl pv_read.glsl mesh_full_common.glsl)
 # The sprite template @includes color_space.glsl, light_cookie.glsl, light_shadow.glsl and quad_fx.glsl (the other programs that use them include them too), so a
 # change to any of them changes the sprite hash.
 set(FA_TEMPLATE_FILES_SPRITE color_space.glsl light_cookie.glsl light_shadow.glsl quad_common.glsl quad_fx.glsl)
@@ -39,8 +39,10 @@ set(FA_TEMPLATE_FILES_SPRITE color_space.glsl light_cookie.glsl light_shadow.gls
 set(FA_TEMPLATE_FILES_SKY color_space.glsl sky_common.glsl)
 set(FA_TEMPLATE_FILES_POST post_common.glsl)
 set(FA_TEMPLATE_FILES_COMPUTE compute_common.glsl)
+# The light function template (material kind "light", Light.function) @includes color_space.glsl.
+set(FA_TEMPLATE_FILES_LIGHT color_space.glsl light_func_common.glsl)
 set(FA_TEMPLATE_DEFINITIONS "")
-foreach(kind MESH MESH_FULL SPRITE SKY POST COMPUTE)
+foreach(kind MESH MESH_FULL SPRITE SKY POST COMPUTE LIGHT)
     set(list "")
     foreach(n ${FA_TEMPLATE_FILES_${kind}})
         set(f ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${n})
@@ -75,12 +77,22 @@ endif()
 # REQUIRE a GPU (Gfx::ok): a host without one runs `ctest -LE gpu`. The Vulkan ray tracing cases are left out of this
 # whole-module run: they have the ctest entry render_vulkan_raytracing below (lavapipe compiles and runs their kernels on
 # the CPU, so a second run there is time spent twice).
-fa_add_tests(render LABELS gpu ARGS --fa-files-exclude=vulkan_raytracing_tests.cpp)
-# Under ASan + UBSan this test is one of the two heaviest of the suite (llvmpipe, many threads): PROCESSORS 2 makes `ctest
-# --parallel 4` give it two of the four slots, so at most two of the three heaviest run at once (the CI runner died
+# PARTS: in one process the suite takes more than the 600 s CI gives a test on its macOS runner.
+# Eight on Windows: a crash in Direct3D ends its part, and the cases after it do not run.
+set(render_parts 4)
+if(WIN32)
+    set(render_parts 8)
+endif()
+fa_add_tests(render PARTS ${render_parts} LABELS gpu ARGS --fa-files-exclude=vulkan_raytracing_tests.cpp)
+# The allocation counter of the audio tests (the streaming tests count the allocations of a frame).
+if(TARGET fa_test_render)
+    target_sources(fa_test_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../audio/tests/alloc_counter.cpp)
+endif()
+# Under ASan + UBSan these tests are among the heaviest of the suite (llvmpipe, many threads): PROCESSORS 2 makes `ctest
+# --parallel 4` give each two of the four slots, so at most two of the heaviest run at once (the CI runner died
 # with four heavy tests at once; scripts/ctest_shard.py).
 if(FA_SANITIZE_ADDRESS AND TARGET fa_test_render)
-    set_tests_properties(render PROPERTIES PROCESSORS 2)
+    set_tests_properties(render_1 render_2 render_3 render_4 PROPERTIES PROCESSORS 2)
 endif()
 # The CPU core of the frame graph needs no GPU: its tests also run on a host that runs `ctest -LE gpu`.
 if(TARGET fa_test_render)

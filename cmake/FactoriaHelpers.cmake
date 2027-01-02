@@ -9,7 +9,8 @@
 
 add_library(fa_warnings INTERFACE)
 if(MSVC)
-    target_compile_options(fa_warnings INTERFACE /W4 /permissive- /utf-8 /bigobj /wd4100 /wd4201)
+    # 4324: a structure padded because of alignas, which is what alignas asks for (the shaders' uniform blocks).
+    target_compile_options(fa_warnings INTERFACE /W4 /permissive- /utf-8 /bigobj /wd4100 /wd4201 /wd4324)
     # windows.h defines min/max macros that break std::min/std::max;  silence the CRT "unsafe" (getenv, fopen) warnings.
     target_compile_definitions(fa_warnings INTERFACE NOMINMAX _CRT_SECURE_NO_WARNINGS)
     if(FA_WARNINGS_AS_ERRORS)
@@ -107,6 +108,9 @@ function(fa_add_tests name)
     add_executable(fa_test_${name} ${tsrcs} ${FA_ROOT}/cmake/doctest_main.cpp)
     target_link_libraries(fa_test_${name} PRIVATE fa_${name} ${ARG_DEPS} fa_ext_doctest fa_warnings)
     target_include_directories(fa_test_${name} PRIVATE ${FA_GENERATED_DIR})  # fa_test_paths.h: FA_REPO_ROOT...
+    if(MSVC)  # function names in the stack of a crash (cmake/doctest_main.cpp) in Release too; /DEBUG turns REF and ICF off
+        target_link_options(fa_test_${name} PRIVATE "$<$<CONFIG:Release>:/DEBUG;/OPT:REF;/OPT:ICF>")
+    endif()
     # PARTS <n>: the test files, by name, over the entries <name>_1 ... <name>_<n>, which `ctest -j` runs at the same time, each
     # in its own process (docs/design/ARCHITECTURE.md, "Testing"). The label <name> runs them all, and <name>_split_check
     # fails unless together they run every test case once. A new test file needs no edit.

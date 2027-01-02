@@ -275,18 +275,26 @@ struct MetalAccel::Impl {
     // Lets go of an acceleration structure (and the BLASes a TLAS named) only once the GPU has finished the work recorded so
     // far. sokol acquires its command buffer WITHOUT retained references (commandBufferWithUnretainedReferences), so neither
     // the acceleration structure encoder nor useResource: keeps anything alive: a structure released here while frame N still
-    // traces it would be freed under the GPU. The current command buffer completes after every earlier one on the queue, so
-    // its completion handler (which owns the references until it has run) is a safe place. command_buffer() asks for one,
-    // and outside a frame that can block on sokol's semaphore of frames in flight (see there); it
-    // is nil only when the device lost its queue, and then nothing can complete and the references go at once.
+    // traces it would be freed under the GPU. A command buffer completes after every earlier one on the queue, so its
+    // completion handler (which owns the references until it has run) is a safe place. Inside a frame that is sokol's open
+    // buffer. With none open (between frames) it is an empty one of our own, committed at once: asking sokol for a buffer
+    // there would leave it enqueued and uncommitted, and a readback committed behind it would wait for ever. One of our own
+    // inside a frame would be wrong too: it could not complete before the frame's, and a queue holds 64 unfinished buffers.
+    // `queue` is nil while this device has encoded no structure, so nothing on the GPU can use one: they go at once.
     void retire(id<MTLAccelerationStructure> as, NSArray<id<MTLAccelerationStructure>>* array) {
         if (!as && !array) return;
-        id<MTLCommandBuffer> cb = command_buffer();
+        if (!queue) return;
+        MetalNative* native = device.native_metal();
+        id<MTLCommandBuffer> open = native ? (__bridge id<MTLCommandBuffer>)native->open_command_buffer() : nil;
+        id<MTLCommandBuffer> cb = open ? open : [queue commandBuffer];
         if (!cb) return;
         [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
             (void)as;
             (void)array;
         }];
+        if (open) return;
+        cb.label = @"factoria: acceleration structures retired";
+        [cb commit];
     }
 
     const char* flag_name(bool update) const { return update ? "updateScratch" : "buildScratch"; }
@@ -593,9 +601,14 @@ Result<void> MetalAccel::build_tlas(const TlasBuild& b) {
         int problems = 0;
         for (std::size_t i = 0; i < n && problems < kMaxReportedProblems && n <= m.lim.maxAccelInstances; ++i) {
             const AccelInstance& in = b.instances[i];
+            const Impl::Entry* blas = m.find(in.blas);
+            bool finite = true;
+            for (float v : in.transform) finite = finite && std::isfinite(v);
+            // A scene has tens of thousands of these: the text is made only for one that is wrong.
+            if (blas && blas->kind == AccelKind::Blas && blas->built && in.customIndex <= kMaxCustomIndex && finite)
+                continue;
             const std::string name = "instances[" + std::to_string(i) + "]";
             const std::size_t before = what.size();
-            const Impl::Entry* blas = m.find(in.blas);
             if (!blas)
                 add(what, name + ".blas is " + m.describe(in.blas) +
                               ": destroy a BLAS only after the TLAS that names it is no longer built");
@@ -608,11 +621,7 @@ Result<void> MetalAccel::build_tlas(const TlasBuild& b) {
             if (in.customIndex > kMaxCustomIndex)
                 add(what, name + ".customIndex " + std::to_string(in.customIndex) + " does not fit in 24 bits (at most " +
                               std::to_string(kMaxCustomIndex) + ")");
-            for (float v : in.transform)
-                if (!std::isfinite(v)) {
-                    add(what, name + ".transform has a NaN or infinite value");
-                    break;
-                }
+            if (!finite) add(what, name + ".transform has a NaN or infinite value");
             if (what.size() != before) ++problems;
         }
         AccelSizes need;
@@ -670,12 +679,17 @@ Result<void> MetalAccel::build_tlas(const TlasBuild& b) {
         const std::size_t bytes = n * sizeof(MTLAccelerationStructureUserIDInstanceDescriptor);
         id<MTLBuffer> instanceBuffer = m.take_instance_buffer(bytes);
         auto* out = static_cast<MTLAccelerationStructureUserIDInstanceDescriptor*>(instanceBuffer.contents);
+        std::uint32_t lastId = 0, lastIndex = 0;  // runs of instances of one BLAS are the common case
         for (std::size_t i = 0; i < n; ++i) {
             const AccelInstance& in = b.instances[i];
-            auto it = blasIndex.find(in.blas.id);
-            if (it == blasIndex.end()) {
-                it = blasIndex.emplace(in.blas.id, std::uint32_t(blases.count)).first;
-                [blases addObject:m.find(in.blas)->as];
+            if (in.blas.id != lastId) {
+                auto it = blasIndex.find(in.blas.id);
+                if (it == blasIndex.end()) {
+                    it = blasIndex.emplace(in.blas.id, std::uint32_t(blases.count)).first;
+                    [blases addObject:m.find(in.blas)->as];
+                }
+                lastId = in.blas.id;
+                lastIndex = it->second;
             }
             MTLAccelerationStructureUserIDInstanceDescriptor& o = out[i];
             std::memset(&o, 0, sizeof o);
@@ -686,7 +700,7 @@ Result<void> MetalAccel::build_tlas(const TlasBuild& b) {
             if (in.cullDisable) o.options |= MTLAccelerationStructureInstanceOptionDisableTriangleCulling;
             o.mask = in.mask;
             o.intersectionFunctionTableOffset = 0;
-            o.accelerationStructureIndex = it->second;
+            o.accelerationStructureIndex = lastIndex;
             o.userID = in.customIndex;
         }
         MTLInstanceAccelerationStructureDescriptor* desc = m.instance_descriptor(std::uint32_t(n), b.flags);

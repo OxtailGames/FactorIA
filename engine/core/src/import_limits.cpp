@@ -31,6 +31,9 @@ const ImportLimitInfo kTable[] = {
      &ImportLimits::maxDecompressedBytes},
     {ImportLimit::FileBytes, "maxFileBytes", "the bytes of a source file an importer reads", true,
      &ImportLimits::maxFileBytes},
+    {ImportLimit::VirtualTexturePixels, "maxVirtualTexturePixels",
+     "width x height of a picture, or of one tile of a set, that is cut into pages", false,
+     &ImportLimits::maxVirtualTexturePixels},
 };
 
 std::string short_form(std::uint64_t v, bool bytes) {

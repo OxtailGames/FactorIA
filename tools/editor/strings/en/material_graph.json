@@ -1,5 +1,8 @@
 {
   "editor": {
+    "graph_preview": {
+      "reason_light": "A light function draws the picture of a light and needs that light and a scene around it, so this preview cannot draw it. Set it as Light.function and look at the Scene view."
+    },
     "graph": {
       "add_node": "Add node",
       "add_node_tip": "Search the node library. A right click on the canvas opens the same list at the mouse.",
@@ -63,6 +66,8 @@
       "help": "Right click for the node list. Drag from a port to link.",
       "input": "input",
       "keep": "Keep editing",
+      "kind_light": "Light",
+      "kind_light_tip": "A light function: the picture a light draws (mask()), set as Light.function.",
       "kind_mesh": "Mesh",
       "kind_mesh_tip": "A surface on a 3D model: color, emissive, roughness, alpha and vertex offset.",
       "kind_post": "Post",

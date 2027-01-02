@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <unordered_map>
 #include <utility>
 
 #include "fa/core/image_exr.h"
@@ -23,8 +24,10 @@
 #include "fa/scene/components.h"
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/lightmap_uv.h"
+#include "fa/scene/mesh_geometry.h"
 #include "fa/scene/world.h"
 #include "lightmap_bake_helper.h"
+#include "lightmap_probe_volumes.h"
 
 namespace fa::lightmap_job {
 
@@ -107,6 +110,23 @@ std::string settings_hash(const Plan& p) {
         h.i(g.count);
     }
     for (const Vec3& v : p.probes.positions) h.v3(v);
+    if (!p.volumes.empty()) {  // a scene without probe volumes keeps the hash it had
+        h.s("probeVolumes");
+        for (const ProbeVolumeSpec& v : p.volumes) {
+            h.s(v.id);
+            h.i(std::int64_t(v.hash));
+        }
+        h.f(p.cellSize);
+        for (const ProbeHourScene& hour : p.hourScenes) {
+            h.f(hour.hour);
+            for (const BakeLight& l : hour.lights) {
+                h.v3(l.color);
+                h.f(l.intensity);
+                h.v3(l.direction);
+            }
+            h.v3(hour.sky.zenith);
+        }
+    }
     h.v3(p.sky.zenith);
     h.v3(p.sky.horizon);
     h.v3(p.sky.ground);
@@ -243,14 +263,17 @@ Result<Plan> make_plan(World& world, const std::string& scene, const Options& op
     }
     // The light probes (M73.4d): the groups of the active entities, in id order, as positions.
     if (auto r = collect_probe_groups(world, plan.probes); !r) return Error{r.error().message, r.error().hint};
-    if (receivers == 0 && plan.probes.size() == 0)
+    bool anyVolume = false;
+    world.each<ProbeVolumeComponent>(
+        [&](Entity e, ProbeVolumeComponent&) { anyVolume = anyVolume || world.active_in_hierarchy(e); });
+    if (receivers == 0 && plan.probes.size() == 0 && !anyVolume)
         return make_error(
-            "nothing to bake: the scene has no active MeshRenderer that receives light into a lightmap and no "
-            "LightProbeGroup",
+            "nothing to bake: the scene has no active MeshRenderer that receives light into a lightmap, no "
+            "LightProbeGroup and no ProbeVolume",
             "A mesh is lit by the lightmap when its MeshRenderer has receiveGI true, lightmapScale above "
             "0 and unlit false, and the entity is "
             "active. Add a mesh (scene.spawn {\"components\":{\"MeshRenderer\":{\"mesh\":\"cube\"}}}) or "
-            "set those fields on one; or add a LightProbeGroup to bake light probes for moving objects.");
+            "set those fields on one; or add a ProbeVolume (or a LightProbeGroup) to bake light probes.");
 
     // The lights.
     std::vector<std::pair<std::string, Entity>> lightEntities;
@@ -259,11 +282,13 @@ Result<Plan> make_plan(World& world, const std::string& scene, const Options& op
     });
     std::sort(lightEntities.begin(), lightEntities.end(),
               [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::unordered_map<std::uint64_t, std::size_t> lightIndex;
     for (const auto& [id, e] : lightEntities) {
         BakeLight b;
         std::string why;
         const Light& l = *world.get<Light>(e);
         if (map_light(world, e, l, linear, b, why)) {
+            lightIndex.emplace(e.bits(), plan.lights.size());
             plan.lights.push_back(b);
         } else if (l.mode != LightMode::Realtime) {
             plan.warnings.push_back("light '" + id + "' is left out of the bake: " + why + ".");
@@ -325,6 +350,7 @@ Result<Plan> make_plan(World& world, const std::string& scene, const Options& op
     if (plan.lights.empty() && choice == SkyChoice::None)
         plan.warnings.push_back("the bake has no Baked or Mixed light and no sky: every lightmap will be black (only "
                                 "emissive meshes light it).");
+    if (auto r = plan_probe_volumes(world, plan, lightIndex); !r) return r.error();
     plan.settingsHash = settings_hash(plan);
     return plan;
 }
@@ -337,6 +363,7 @@ struct Geometry {
     bool ok = false;
     std::string error, hint;
     render::LightmapMeshGeometry geo;
+    std::string noLightmap;  // with volumes: the mesh has plain triangles only, and why it has no lightmap
 };
 
 struct Square {
@@ -404,7 +431,7 @@ Result<std::vector<PageSize>> pack_squares(std::vector<Square>& squares, int gap
     return pages;
 }
 
-float round6(double v) { return float(std::llround(v * 1e6) / 1e6); }
+float round6(double v) { return float(double(std::llround(v * 1e6)) / 1e6); }
 
 double world_area(const render::LightmapMeshGeometry& g, const Mat4& m) {
     double area = 0;
@@ -540,10 +567,17 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
         for (const std::string& name : names) {
             if (cancelled()) return cancelled_error();
             Geometry g;
-            auto r = render::lightmap_mesh_geometry(name);
+            // A volume needs no UVs: with one, a mesh that cannot be unwrapped still stops light and places bricks.
+            auto r = [&]() -> Result<VolumeMeshGeometry> {
+                if (!plan.volumes.empty()) return volume_mesh_geometry(name);
+                auto lightmap = render::lightmap_mesh_geometry(name);
+                if (!lightmap) return lightmap.error();
+                return VolumeMeshGeometry{std::move(lightmap.value()), {}};
+            }();
             if (r) {
                 g.ok = true;
-                g.geo = std::move(r.value());
+                g.geo = std::move(r->geo);
+                g.noLightmap = std::move(r->noLightmap);
             } else {
                 g.error = r.error().message;
                 g.hint = r.error().hint;
@@ -568,6 +602,12 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
         used.push_back(&m);
         squareOf.push_back(std::size_t(-1));
         if (!m.receiver) continue;
+        if (!g.noLightmap.empty()) {
+            skipped.push_back(Json::object({{"id", m.id}, {"reason", g.noLightmap}}));
+            warnings.push_back("entity '" + m.id + "' gets no lightmap (it still stops light and places the bricks " +
+                               "of the probe volumes): " + g.noLightmap);
+            continue;
+        }
         const double area = world_area(g.geo, m.world);
         if (!(area > 1e-9)) {
             skipped.push_back(Json::object(
@@ -591,7 +631,7 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
         squares.push_back(sq);
     }
     const bool lightmapped = !squares.empty();  // a scene with probes and no lit mesh bakes the probes alone
-    if (!lightmapped && plan.probes.size() == 0)
+    if (!lightmapped && plan.probes.size() == 0 && plan.volumes.empty())
         return make_error(
             "no mesh of the scene can be lit into a lightmap: " +
                 (skipped.empty() ? std::string("none has surface area") : skipped[0]["reason"].get<std::string>()),
@@ -630,14 +670,18 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
         BakeMesh bm;
         bm.name = m.id;
         bm.positions.reserve(g.positions.size());
-        bm.normals.reserve(g.positions.size());
-        const Mat4 normalMatrix = m.world.inverse().transposed();
-        for (std::size_t i = 0; i < g.positions.size(); ++i) {
-            bm.positions.push_back(m.world.transform_point(g.positions[i]));
-            const Vec3 n = i < g.normals.size() ? normalMatrix.transform_dir(g.normals[i]) : Vec3{};
-            bm.normals.push_back(length_sq(n) > 1e-20f ? normalize(n) : Vec3{0, 1, 0});
+        for (const Vec3& p : g.positions) bm.positions.push_back(m.world.transform_point(p));
+        if (!g.normals.empty()) {  // none: a mesh with plain triangles only, lit flat
+            bm.normals.reserve(g.positions.size());
+            const Mat4 normalMatrix = m.world.inverse().transposed();
+            for (std::size_t i = 0; i < g.positions.size(); ++i) {
+                const Vec3 n = i < g.normals.size() ? normalMatrix.transform_dir(g.normals[i]) : Vec3{};
+                bm.normals.push_back(length_sq(n) > 1e-20f ? normalize(n) : Vec3{0, 1, 0});
+            }
         }
         bm.indices = g.indices;
+        if (g.normals.empty() && mirrors_winding(m.world))  // the same for a mirrored entity
+            for (std::size_t i = 0; i + 2 < bm.indices.size(); i += 3) std::swap(bm.indices[i + 1], bm.indices[i + 2]);
         bm.materials.assign(g.indices.size() / 3, material_of(m));
         bm.castsShadow = m.castsShadow;
         if (squareOf[u] == std::size_t(-1)) {
@@ -703,8 +747,11 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
     for (const PageSize& p : pages) total += double(p.width) * double(p.height);
     const bool denoise = st.denoiseRadius > 0;
     // The progress: the lightmap takes 0.12..lightmapEnd, the probes the rest up to 0.95 (all of it when there is no lightmap).
-    const bool hasProbes = plan.probes.size() > 0;
-    const double lightmapEnd = !hasProbes ? 0.95 : (lightmapped ? 0.70 : 0.12);
+    const bool hasGroups = plan.probes.size() > 0, hasVolumes = !plan.volumes.empty();
+    const bool hasProbes = hasGroups || hasVolumes;
+    const double lightmapEnd = !hasProbes ? 0.95 : (lightmapped ? (hasVolumes ? 0.55 : 0.70) : 0.12);
+    // The groups' probes go up to here, the volumes' from here to 0.95.
+    const double groupsEnd = !hasVolumes ? 0.95 : (hasGroups ? lightmapEnd + 0.1 : lightmapEnd);
     BakeProgressFn progress = [&](const BakeProgress& p) {
         double before = 0;
         for (int a = 0; a + 1 < p.atlas; ++a)
@@ -777,12 +824,12 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
     // The probes: the same scene, seeds and rules; positions from the plan. Valid probes keep their SH, the ones inside geometry are flagged.
     ProbeSet probeSet = plan.probes;
     std::uint64_t probeRays = 0;
-    if (hasProbes) {
+    if (hasGroups) {
         say("probes", lightmapEnd, result.stats.rays);
         BakeProgressFn probeProgress = [&](const BakeProgress& p) {
             probeRays = p.rays;
             const double part = p.total > 0 ? double(p.done) / double(p.total) : 0.0;
-            say("probes", lightmapEnd + (0.95 - lightmapEnd) * part, result.stats.rays + p.rays);
+            say("probes", lightmapEnd + (groupsEnd - lightmapEnd) * part, result.stats.rays + p.rays);
         };
         auto sampled = sample_probes(scene, probeSet.positions, st, probeProgress);
         if (!sampled) return sampled.error();
@@ -803,6 +850,15 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
         if (probeSet.invalid_count() == probeSet.size())
             warnings.push_back("every light probe is inside geometry: moving objects will be lit by the sky's ambient "
                                "light as without probes.");
+    }
+    if (hasVolumes) {
+        say("probes", groupsEnd, result.stats.rays);
+        auto baked = bake_probe_volumes(plan, scene, report, groupsEnd, 0.95, result.stats.rays, warnings,
+                                        !lightmapped && plan.probes.size() == 0);
+        if (!baked) return baked.error();
+        if (cancelled()) return cancelled_error();
+        probeSet.volumes = std::move(baked->volumes);
+        result.stats.rays += baked->rays;
     }
     for (std::size_t a = 0; a < result.atlases.size(); ++a)
         if (result.atlases[a].overlappedTexels > 0)
@@ -878,7 +934,7 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
     }
     // The light probes: one file named after its own bytes, written after the pages and before the manifest, like them.
     std::string newProbes;
-    if (hasProbes) {
+    if (probeSet.any()) {
         const std::vector<std::uint8_t> bytes = encode_probe_set(probeSet);
         const std::string tagP =
             lightmap_hash_hex(lightmap_hash_bytes(kLightmapHashSeed, bytes.data(), bytes.size())).substr(0, 8);
@@ -947,7 +1003,7 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
                                   {"process", "here"}});
     out["lights"] = plan.lights.size();
     out["skipped"] = skipped;
-    if (hasProbes) {
+    if (probeSet.any()) {
         Json groups = Json::array();
         for (const ProbeGroup& g : probeSet.groups) {
             std::int64_t bad = 0;
@@ -961,6 +1017,7 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
                                       {"count", probeSet.size()},
                                       {"invalid", probeSet.invalid_count()},
                                       {"groups", groups}});
+        if (!probeSet.volumes.empty()) out["probes"]["volumes"] = probe_volumes_json(probeSet.volumes);
     }
     if (!deviceNote.empty()) warnings.push_back(deviceNote);
     if (deviceUsed == "gpu" && hasProbes)

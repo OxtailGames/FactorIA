@@ -371,8 +371,9 @@ struct PixelFormatCaps {
 
 // Optional features of the device (sg_features).
 struct Features {
-    bool originTopLeft = false;             // framebuffer y goes down (D3D, Metal, Vulkan)
-    bool dispatchIndirect = false;          // CommandList::dispatch_indirect (Metal, Vulkan)
+    bool originTopLeft = false;  // framebuffer y goes down (D3D, Metal, Vulkan)
+    // CommandList::dispatch_indirect (Metal, Vulkan, Direct3D 11 and 12, OpenGL 4.3)
+    bool dispatchIndirect = false;
     bool clipDistance = false;              // the vertex stage's gl_ClipDistance clips (two eyes in one pass, M124)
     bool shadingRateImage = false;          // PassDesc::shadingRate coarsens the fragment rate by tile (foveation)
     bool imageClampToBorder = false;        // Wrap::ClampToBorder works
@@ -383,8 +384,13 @@ struct Features {
     bool separateBufferTypes = false;       // index and vertex buffers are separate kinds (WebGL2)
     bool drawBaseVertex = false;            // CommandList::draw_ex's baseVertex works
     bool drawBaseInstance = false;          // CommandList::draw_ex's baseInstance works
-    bool dualSourceBlending = false;        // the Src1 blend factors work
-    bool vertexFormatInt10N2 = false;       // VertexFormat::Int10N2 works
+    bool drawIndirect = false;              // CommandList::draw_indexed_indirect
+    // The GPU-written firstInstance of draw_indexed_indirect may be other than 0 (false: write 0). Per-instance vertex
+    // streams are read from it. A shader's instance index includes it on Metal and Vulkan and does NOT on Direct3D and
+    // GL: what must work everywhere takes the instance from a per-instance vertex attribute.
+    bool drawIndirectFirstInstance = false;
+    bool dualSourceBlending = false;                   // the Src1 blend factors work
+    bool vertexFormatInt10N2 = false;                  // VertexFormat::Int10N2 works
     bool copyBufferToImageRelaxedBufferType = false;   // any buffer can be the source of copy_buffer_to_image
     bool copyBufferToImageRelaxedBytesPerRow = false;  // copy_buffer_to_image accepts any row pitch
     bool glTextureViews = false;                       // GL: views can name a mip/slice range of an image
@@ -412,6 +418,32 @@ struct Features {
                                          // is valid on every device that has accelerationStructure
 };
 
+// The arguments of one draw of CommandList::draw_indexed_indirect as the GPU reads them: the layout Vulkan, Metal,
+// Direct3D 11 and 12 and GL share, five 32-bit words.
+struct DrawIndexedIndirectArgs {
+    std::uint32_t indexCount = 0;
+    std::uint32_t instanceCount = 0;  // 0 draws nothing
+    std::uint32_t firstIndex = 0;     // from the start of the index buffer
+    std::int32_t baseVertex = 0;      // added to every index
+    std::uint32_t firstInstance = 0;  // Features::drawIndirectFirstInstance
+};
+static_assert(sizeof(DrawIndexedIndirectArgs) == 20);
+inline constexpr int kDrawIndexedIndirectStride = 20;  // the stride of tightly packed arguments
+inline constexpr int kMaxDrawIndirectCount = 1 << 20;  // draws of one call, the same on every backend
+
+// nullptr, or what is wrong with a draw_indexed_indirect against a buffer of `size` bytes (every backend asks this: the
+// GPU would otherwise read past the buffer).
+inline const char* draw_indirect_problem(std::size_t size, std::size_t offset, int drawCount, int stride) {
+    if (offset % 4 != 0) return "the offset is not a multiple of 4";
+    if (stride < kDrawIndexedIndirectStride || stride % 4 != 0)
+        return "the stride is not a multiple of 4 of at least 20 bytes (the five words of a draw)";
+    if (drawCount < 0 || drawCount > kMaxDrawIndirectCount) return "drawCount is outside 0..1048576";
+    if (drawCount == 0) return offset > size ? "the offset is past the end of the buffer" : nullptr;
+    const std::uint64_t bytes = std::uint64_t(drawCount - 1) * std::uint64_t(stride) + kDrawIndexedIndirectStride;
+    if (offset > size || bytes > size - offset) return "the draws read past the end of the buffer";
+    return nullptr;
+}
+
 // Limits of the device (sg_limits).
 struct Limits {
     int maxImageSize2d = 0;
@@ -425,18 +457,28 @@ struct Limits {
     int maxColorAttachments = 0;
     int maxTextureBindingsPerStage = 0;
     int maxStorageBufferBindingsPerStage = 0;
+    int maxStorageBuffersFragment =
+        -1;  // GL only: GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS (may be 0); -1 = no other limit
     int maxStorageImageBindingsPerStage = 0;
     int glMaxVertexUniformComponents = 0;       // GL only
     int glMaxCombinedTextureImageUnits = 0;     // GL only
+    int glMaxVertexTextureImageUnits = 0;       // GL only
     int d3d11MaxUnorderedAccessViews = 0;       // D3D11 only
     int vkMinUniformBufferOffsetAlignment = 0;  // Vulkan only
-    // The most bytes a shader sees of one storage buffer (Vulkan's maxStorageBufferRange, 128 MiB on some GPUs: a view past it is cut and the
-    // shader reads zeros beyond). 0 = no limit the engine knows of (the other backends).
+    // The most bytes a shader sees of one storage buffer (Vulkan's maxStorageBufferRange and GL's
+    // GL_MAX_SHADER_STORAGE_BLOCK_SIZE, 128 MiB on some GPUs: a view past it is cut and the shader reads zeros beyond).
+    // 0 = no limit the engine knows of (the other backends).
     std::uint64_t maxStorageBufferRange = 0;
+    // The most draws of one CommandList::draw_indexed_indirect (kMaxDrawIndirectCount); 0 without Features::drawIndirect.
+    int maxDrawIndirectCount = 0;
     // M79 ray tracing: per acceleration structure; 0 = no ray tracing (Features::accelerationStructure is false)
     std::uint32_t maxAccelInstances = 0;   // instances of one TLAS
     std::uint32_t maxAccelGeometries = 0;  // triangle geometries of one BLAS
     std::uint64_t maxAccelPrimitives = 0;  // triangles of one BLAS (all its geometries)
+    // The bytes of uniform data (each block rounded up to 256) one frame holds before the backend fails: sokol's Metal and
+    // WebGPU buffer (DeviceInit::uniformBufferSize). 0 = no limit (D3D11 and GL keep no buffer of a frame, D3D12 and
+    // Vulkan make another one).
+    std::uint64_t uniformBytesPerFrame = 0;
 };
 
 // The maker of the GPU (M78: a vendor SDK such as DLSS, XeSS or FSR runs on its own vendor's GPUs only).
@@ -506,8 +548,9 @@ bool pixel_format_signed_normalized(PixelFormat f);
 struct BufferUsage {
     bool vertexBuffer = false;
     bool indexBuffer = false;
-    bool storageBuffer = false;       // a compute or vertex shader reads (or writes) it through a storage view
-    bool indirect = false;            // CommandList::dispatch_indirect reads group counts from it (with storageBuffer)
+    bool storageBuffer = false;  // a compute or vertex shader reads (or writes) it through a storage view
+    // The GPU reads arguments from it: dispatch_indirect, draw_indexed_indirect. Direct3D 11: not with writeTransient.
+    bool indirect = false;
     bool stagingBuffer = false;       // only a copy source (written with write_buffer)
     bool stagingIndexBuffer = false;  // a staging buffer for index data (backends with separate buffer types)
     bool writeUnsealed = false;       // written after creation while unsealed (sokol; unused by the engine today)

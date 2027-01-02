@@ -943,6 +943,7 @@ struct ParticleEmitter {
         Json::object();  // per-entity overrides of the material's params, as MeshRenderer.materialParams
     float reactive =
         1.0f;  // 0..1: how much the temporal antialiasing / upscaler trusts these particles over their history (M76)
+    bool castShadow = false;  // M127.2: the particles darken (and colour) the light under them, with shadow maps
 };
 
 // -------------------------------------------------------------------- UI ---
@@ -1616,6 +1617,9 @@ enum class MeshFilter : std::int32_t { Inherit, Linear, Nearest };
 enum class SceneFilter : std::int32_t { Linear, Nearest };
 enum class FogMode : std::int32_t { Exp2, Linear };
 
+// The channel of a displacement map that holds the height.
+enum class DisplacementChannel { R, G, B, A };
+
 // mesh: "cube" | "sphere" | "plane" | "cylinder" | "capsule" | "cone" | "quad"
 //       or an asset path to a .gltf/.glb file ("assets/models/ship.glb").
 struct MeshRenderer {
@@ -1633,8 +1637,14 @@ struct MeshRenderer {
     bool unlit = false;  // ignore lighting
     bool castShadows = true;
     bool receiveShadows = true;
-    Vec2 uvScale{1, 1};    // texture tiling
-    std::string material;  // "" = the standard material; else a *.material.json (docs/SHADERS.md)
+    Vec2 uvScale{1, 1};  // texture tiling
+    // M129.5a: a height map that builds real geometry on a static mesh (fa/scene/mesh_displacement.h); "" = none.
+    std::string displacementMap;
+    DisplacementChannel displacementChannel = DisplacementChannel::R;
+    float displacementScale = 0.05f;  // metres of the model from the map's 0 to its 1
+    float displacementMiddle = 0.5f;  // the value of the map that does not move the surface
+    float displacementError = 0.0f;   // how far the geometry may be from the map, in metres; 0 = chosen from the scale
+    std::string material;             // "" = the standard material; else a *.material.json (docs/SHADERS.md)
     Json materialParams =
         Json::object();  // per-entity overrides of the material's params and textures: {"glow": [1,0,0,1]}
     Json materialColors =
@@ -1683,12 +1693,15 @@ struct MeshRenderer {
     float attenuationDistance = 0.0f;  // metres until attenuationColor is reached; 0 = the light is not tinted inside
     std::int32_t volumePriority =
         0;                     // M125: ray tracing, 0..255: of two glass volumes that overlap the higher one is there
-    bool solidShadow = false;  // M125: ray traced shadows treat this glass as solid (no light through it)
-    float subsurface = 0.0f;   // M73.5: screen-space subsurface scattering, for skin and wax (the strength)
+    bool solidShadow = false;  // M125, M127.2: the shadows treat this mesh as solid (no light through it)
+    bool translucentShadow = false;  // M127.2: a blended mesh lets light through its shadow-map shadow, in its colour
+    CutoutShadow cutoutShadow = CutoutShadow::Hard;  // M127.2: how the holes of a cut-out mesh cut its shadow
+    float subsurface = 0.0f;         // M73.5: screen-space subsurface scattering, for skin and wax (the strength)
     float subsurfaceRadius = 0.01f;  // M73.5: metres the diffuse light spreads (of the widest colour channel)
     Color subsurfaceColor{1.0f, 0.4f, 0.25f, 1.0f};  // M73.5: the spread of each colour channel, relative to the radius
     bool receiveDecals = true;                       // M73.5b: Decal components project onto this mesh
-    std::int32_t decalLayer = 0;  // M73.5b: 0..15, the layer a Decal's `layers` mask is tested against
+    std::int32_t decalLayer = 0;     // M73.5b: 0..15, the layer a Decal's `layers` mask is tested against
+    std::int32_t lightChannels = 1;  // M127.3: bit mask (bits 0..7); a Light lights this mesh when the two share a bit
     float weatherResponse =
         1.0f;  // M109: 0..1, how much the Weather's wet and snowy look (wetness, snowCover, puddles) shows on this mesh
     // The wind of plants (M111.2b): read for a mesh that has the wind channel (COLOR_1 of the model, which the `tree` op writes) and for nothing else.
@@ -1711,19 +1724,23 @@ struct MeshRenderer {
     MeshFilter filter = MeshFilter::Inherit;        // M80.4: sampler of the base texture
     std::int32_t colorDepth = -1;                   // M80.4: -1 = inherit, 0 = off, else bits per colour channel 1..8
     Retro3dToggle colorDither = Retro3dToggle::Inherit;  // M80.4: 4x4 ordered dither of the colour depth
+    // M128.3, the ground texture of a terrain (Terrain.groundTexture).
+    bool inGroundTexture = false;  // the mesh is composed into the ground texture it lies on and not drawn by itself
+    float groundBlend = 0.0f;      // metres above the ground over which the mesh fades into its look; 0 = off
 };
 // M73.5b: a texture projected onto the 3D meshes inside the box of the entity (docs/rendering/RENDERING_DECALS_FOG.md,
 // "Decals"). The box is the entity's world transform applied to the cube [-0.5, 0.5]^3; the decal projects along the
 // entity's forward (-Z) and faces +Z.
 struct Decal {
-    std::string albedo;           // texture painted onto the surface; empty = only `color`
-    std::string normal;           // optional normal map that bends the normal of the surface
-    Color color{1, 1, 1, 1};      // tint multiplied with the albedo (flat paint when there is no texture)
-    float opacity = 1.0f;         // 0..1 strength of the whole decal
-    float normalStrength = 1.0f;  // 0..4 how strongly `normal` bends the surface
-    float angleFade = 60.0f;      // degrees 0..90: fades out where the surface turns away from the decal
-    std::int32_t sortOrder = 0;   // decals draw in ascending order, a larger one on top
-    std::int32_t layers = 0;      // bit mask of the MeshRenderer.decalLayer values that receive it; 0 = every layer
+    std::string albedo;            // texture painted onto the surface; empty = only `color`
+    std::string normal;            // optional normal map that bends the normal of the surface
+    Color color{1, 1, 1, 1};       // tint multiplied with the albedo (flat paint when there is no texture)
+    float opacity = 1.0f;          // 0..1 strength of the whole decal
+    float normalStrength = 1.0f;   // 0..4 how strongly `normal` bends the surface
+    float angleFade = 60.0f;       // degrees 0..90: fades out where the surface turns away from the decal
+    std::int32_t sortOrder = 0;    // decals draw in ascending order, a larger one on top
+    std::int32_t layers = 0;       // bit mask of the MeshRenderer.decalLayer values that receive it; 0 = every layer
+    bool inGroundTexture = false;  // M128.3: composed into the ground texture under it instead of projected every frame
 };
 // M73.3b: a reflection probe captures the scene around its position into a small octahedral map (and its diffuse
 // spherical harmonics) that fills the engine's probe atlas (docs/rendering/RENDERING_LIGHTING.md, "Reflection probes").
@@ -1791,6 +1808,36 @@ struct RealtimeGI {
     Json showTags = Json::array();  // culling mask like Camera.showTags
     Json hideTags = Json::array();  // like Camera.hideTags: what is not in the captures (the player, particles...)
 };
+// M126.2: probe volumes that place themselves (docs/rendering/RENDERING_PROBE_VOLUMES.md). One component gives a level its bounce
+// light: probes in bricks of 4x4x4, dense near the static geometry that receives light and sparse in the air, placed and baked by
+// lightmap.bake. The lattice is aligned with the world: the entity's rotation and scale do not turn it.
+// The component is "ProbeVolume"; the struct has a longer name because the renderer has a ProbeVolume of its own (the box of a
+// reflection probe, probe_select.h).
+enum class ProbeVolumeMode : std::int32_t { Baked, Realtime };
+struct ProbeVolumeComponent {
+    ProbeVolumeMode mode = ProbeVolumeMode::Baked;
+    bool fitScene = true;  // the box is that of the static geometry that receives light, grown by one coarse cell
+    Vec3 size{20.0f, 6.0f, 20.0f};  // metres, the box when fitScene is false
+    Vec3 offset{0.0f, 0.0f, 0.0f};  // metres: the box's centre relative to the entity's world position, fitScene false
+    float minSpacing = 1.0f;        // metres between the probes of the finest bricks, 0.25..100
+    float maxSpacing = 8.0f;        // metres between the probes of the coarsest: minSpacing times 1, 2, 4 ... 64
+    float density = 1.0f;           // 0..8: how near geometry splits a brick, in cells of that brick
+    bool skyOcclusion = true;       // the sky is kept apart, so a sky that changes is followed
+    float intensity = 1.0f;         // 0..16 multiplies the light the volume gives
+    float bounce = 1.0f;            // 0..1 how much of the light beyond the first bounce is kept
+    float backfaceTolerance =
+        0.25f;  // 0.02..0.9: a probe whose rays hit this fraction of back faces first is inside geometry
+    float maxDistance =
+        30.0f;  // metres 1..1000: the farthest surface a probe sees; the depth moments are clamped to it
+    Json showTags = Json::array();  // culling mask like Camera.showTags
+    Json hideTags = Json::array();  // like Camera.hideTags: what the volume does not see (the player, particles...)
+    bool showGizmo = true;          // the editor draws the bricks of this volume
+    Json hours = Json::array();     // hours of the day, 0..24, each baked into its own set of light
+    // mode realtime: the captures, as RealtimeGI's.
+    std::int32_t probesPerFrame = 4;  // probes captured a frame (six faces each), 1..32
+    std::int32_t resolution = 16;     // texels per side of a capture face: 16 or 32
+    float hysteresis = 0.9f;          // 0..0.99 how much of a probe's old value a new capture keeps
+};
 enum class LightType : std::int32_t { Directional, Point, Spot, Area };
 enum class LightShape : std::int32_t { Rectangle, Disc, Tube };
 enum class ShadowFilter : std::int32_t { Pcf, Hard, Pcss };
@@ -1823,6 +1870,9 @@ struct Light {
     LightMode mode = LightMode::Realtime;  // M73.4: realtime, baked into lightmaps, or mixed
     float volumetric = 0.0f;  // M73.5: strength of the light shafts of this light in the volumetric fog; 0 = none
     float contactShadowLength = 0.0f;  // M73.2c: metres of the screen-space contact shadow ray of this light; 0 = none
+    std::string function;              // "" = none; else a *.material.json of kind "light": the light's drawn picture
+    Json functionParams = Json::object();  // values for the params and textures of `function`
+    std::int32_t lightChannels = 1;  // M127.3: bit mask (bits 0..7) of the channels this light shines on (-1 = all)
 };
 
 struct ClipRuntime;  // what the Animator keeps while it plays *.anim.json clips (src/clip_animator.h)
@@ -2106,6 +2156,7 @@ struct Animator {
     Json blendState = Json::object();    // runtime: what resumes a blend state (phase, times, fade)
     // Runtime, not reflected. The renderer reads `palette`: one skinning matrix per joint of skin 0 (jointGlobal *
     // inverseBind, in the glTF's model space); empty while there is no skin. Written by update_animators (animation.h).
+    // C++ that writes it by hand adds one to rt.poseSerial, or the renderer keeps the pose it had.
     std::vector<Mat4> palette;
     // Runtime, not reflected: the palette of every skin of the model (index = glTF skin; the importer's rigid skins come
     // after the file's own). A mesh is drawn with the palette of its own skin; `palette` is skinPalettes[0].
@@ -2662,6 +2713,8 @@ struct Collider3D {
     bool navWalkable = false;    // left out of the NavMesh3D bake; its top surface is walkable wherever it is NOW
     std::string noCollideGroup;  // colliders with the same non-empty value do not collide with each other
     std::string surface;         // what a wheel meets on it (fa/scene/surface.h); "" = asphalt
+    float meshError = 0.0f;  // convex / mesh of a model: above 0, a coarser cut of its mesh clusters this near to it
+    bool displaced = false;  // convex / mesh: collide with what the displacement of the MeshRenderer draws
 };
 
 // The samples of a heightfield collider (terrain): a Collider3D with shape "heightfield" on the same entity collides with
@@ -2912,10 +2965,22 @@ enum class SkyModel : std::int32_t { Gradient, Physical };
 // docs/rendering/RENDERING_DECALS_FOG.md, "Volumetric fog and light shafts").
 enum class VolumetricQuality : std::int32_t { Low, Medium, High };
 
+// SceneSettings.shadowMethod: how the shadows of the 3D lights are stored (docs/rendering/RENDERING_VIRTUAL_SHADOWS.md).
+enum class ShadowMethod : std::int32_t { Cascades, Virtual };
+
 // SceneSettings.occlusionMode: which occlusion culling the 3D cameras use (M75.2, docs/BIG_WORLDS.md, "Occlusion"). Cpu = the Occluder
 // entities rasterised on the CPU (the default); Gpu = a hierarchical depth image of the last frame, read back with one frame of latency
 // (needs compute shaders; a backend without them uses Cpu, with one warning); Auto = Gpu where the backend has compute shaders, else Cpu.
 enum class OcclusionMode : std::int32_t { Cpu, Gpu, Auto };
+
+// SceneSettings.softwareRays (M126.3): a world of distance fields that compute shaders trace, for light that bounces on a GPU without
+// ray tracing hardware. High traces four times the rays of On.
+enum class SoftwareRays : std::int32_t { Off, On, High };
+
+// SceneSettings.globalIllumination (M126.4): which per-pixel technique brings the bounced diffuse light. None leaves it to the
+// other fields (PostProcess.ssgiEnabled, softwareRays); Probes adds no per-pixel technique; Screen is the screen-space GI;
+// Gather traces from probes on the screen through the screen and the fields of softwareRays.
+enum class GlobalIllumination : std::int32_t { None, Probes, Screen, Gather };
 
 // Scene-wide settings (stored in the scene file under "settings").
 struct SceneSettings {
@@ -2943,11 +3008,14 @@ struct SceneSettings {
     float shadowCascadeBlend = 0.1f;      // M73.2: fraction of a cascade over which it blends into the next
     float shadowDistance = 0.0f;          // M73.2: how far from the camera shadows are drawn; 0 = the engine's own fit
     std::int32_t shadowAtlasSize = 4096;  // M73.2: texels per side of the shadow atlas
-    bool contactShadows = false;          // M73.2: screen-space contact shadows
-    std::string environmentMap;           // M73.3: HDR image of the surroundings ("" = the sky material or gradient)
-    float environmentIntensity = 1.0f;    // M73.3
-    float environmentRotation = 0.0f;     // M73.3: degrees around the up axis
-    bool environmentBackground = true;    // M73.3: the environment map is also the background (no sky material set)
+    ShadowMethod shadowMethod = ShadowMethod::Cascades;  // M127: cascades and atlas, or virtual shadow maps (pages)
+    std::int32_t shadowPageBudget = 900;                 // M127: physical pages of the virtual shadow maps
+    float shadowPageBias = 0.0f;                         // M127: levels coarser (+) or finer (-) than a pixel asks for
+    bool contactShadows = false;                         // M73.2: screen-space contact shadows
+    std::string environmentMap;              // M73.3: HDR image of the surroundings ("" = the sky material or gradient)
+    float environmentIntensity = 1.0f;       // M73.3
+    float environmentRotation = 0.0f;        // M73.3: degrees around the up axis
+    bool environmentBackground = true;       // M73.3: the environment map is also the background (no sky material set)
     SkyModel skyModel = SkyModel::Gradient;  // M73.3: gradient (the colours above) or physical (sun and atmosphere)
     std::string
         lightmaps;  // M73.4: the lightmap manifest of the scene (*.lightmap.json, written by lightmap.bake); "" = none
@@ -2992,6 +3060,8 @@ struct SceneSettings {
     std::int32_t retro3dColorDepth = 0;               // 0 = off, else bits per colour channel 1..8
     bool retro3dColorDither = false;                  // 4x4 ordered dither of the colour depth
     std::int32_t skidMarkPoints = 4000;               // M122: points of all the vehicles' skid marks together; 0 = none
+    SoftwareRays softwareRays = SoftwareRays::Off;    // M126.3: traced bounced light without ray tracing hardware
+    GlobalIllumination globalIllumination = GlobalIllumination::None;  // M126.4: the per-pixel bounced light
 };
 
 // M103.4: which cells of a Tilemap one viewer has seen (fog of war). Written by tilemap.fov with `memory`; read with

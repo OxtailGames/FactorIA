@@ -41,7 +41,7 @@
       "properties": {
         "import": {
           "type": "object",
-          "description": "Import settings of this asset: the texture keys for images, the model keys (quantize, compress, and `skin`: {maxInfluences, pruneJoints}, docs/assets/ASSETS_SKIN.md) for glTF models, the audio keys for sounds. They override `defaults`. A song rendered by music.render also gets `music`: {role: \"mix\" | \"stem\", song, ...}, what the file is for a layered player (docs/MUSIC.md \"Layers and stems\"); the importer ignores it."
+          "description": "Import settings of this asset: the texture keys for images, the model keys (quantize, compress, clusters, distanceField, and `skin`: {maxInfluences, pruneJoints}, docs/assets/ASSETS_SKIN.md) for glTF models, the audio keys for sounds. They override `defaults`. A song rendered by music.render also gets `music`: {role: \"mix\" | \"stem\", song, ...}, what the file is for a layered player (docs/MUSIC.md \"Layers and stems\"); the importer ignores it."
         },
         "provenance": { "$ref": "#/$defs/provenance" },
         "sheet": { "$ref": "#/$defs/sheet" },
@@ -92,7 +92,7 @@
     "modelImport": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Export settings of a glTF model (.glb, .gltf); the export reads them, the importers ignore them. They override export.meshes of factoria.json for that file (docs/exporting/EXPORTING_CONTENTS.md, \"Meshes\").",
+      "description": "Settings of a glTF model (.glb, .gltf). quantize and compress are read by the export and override export.meshes of factoria.json for that file (docs/exporting/EXPORTING_CONTENTS.md, \"Meshes\"); clusters is read by the export, assets.import and model.check. distanceField is read by the renderer of a scene with SceneSettings.softwareRays on.",
       "properties": {
         "quantize": {
           "type": "string",
@@ -105,6 +105,18 @@
           "enum": ["auto", "on", "off"],
           "default": "auto",
           "description": "EXT_meshopt_compression on the exported copy (lossless). auto: every platform compresses."
+        },
+        "clusters": {
+          "type": "string",
+          "enum": ["auto", "on", "off"],
+          "default": "auto",
+          "description": "The model's cluster file (.fclu, docs/assets/ASSETS_MESH_CLUSTERS.md): the mesh cut into small clusters at every level of detail. auto: a still, opaque model of 100,000 triangles or more. on: any still, opaque model of more than 128 triangles. off: none. A skinned, morphed, animated, wind-weighted or blended model never has one; model.check says why. Made and shipped when render.meshClusters of factoria.json is on, and drawn as clusters when render.gpuDriven is on too."
+        },
+        "distanceField": {
+          "type": "string",
+          "enum": ["auto", "on", "off"],
+          "default": "auto",
+          "description": "The mesh's signed distance field, what SceneSettings.softwareRays traces (docs/SOFTWARE_RAYS.md). auto: a static mesh whose largest side is at least 0.5 m. on: whatever its size. off: the mesh is not in the traced world."
         }
       }
     },
@@ -121,6 +133,25 @@
         "atlas": {
           "type": "string",
           "description": "Name of an atlas group. `factoria export` packs every texture of the same group into one image, assets/atlases/<group>.png (fewer draw calls, and sprites of one group batch together); sprites keep referencing the original path. The atlas image is compressed like any texture, by its own entry in this file (the compression of the packed textures is not used). Only for textures drawn by Sprite (and so SpriteAnimator), ParticleEmitter and UI widgets: a Tilemap tileset or a mesh texture must not be in a group (`factoria validate` warns). Empty (default): not packed."
+        },
+        "streaming": {
+          "type": "string",
+          "enum": ["auto", "never"],
+          "default": "auto",
+          "description": "Texture streaming by mip level (render.textureStreaming of factoria.json, docs/assets/ASSETS_STREAMING.md). auto: the texture keeps on the GPU the mip levels the picture needs. never: it always loads whole (a texture that must be sharp the moment it appears, or one a preload should hold whole)."
+        },
+        "streamingPriority": {
+          "type": "integer",
+          "minimum": -100,
+          "maximum": 100,
+          "default": 0,
+          "description": "Over the streaming budget, textures of a lower priority lose their finest mip levels first. 0 by default: the player's character 10, distant scenery -10."
+        },
+        "virtual": {
+          "type": "string",
+          "enum": ["auto", "on", "off"],
+          "default": "auto",
+          "description": "Virtual texturing of a mesh's texture (docs/assets/ASSETS_VIRTUAL_TEXTURES.md): the picture is cut in pages of 128 texels and only those the view shows are in memory. auto: a picture with a side over 8192 texels and the other at least 2048 that only meshes use. on: any picture over 128 texels a side. off: never. Files named name.1001.png, name.1002.png ... (the column) and name.1011.png ... (the next row up) are one texture, asked for by the 1001 one, when that one's own setting is on."
         }
       }
     },

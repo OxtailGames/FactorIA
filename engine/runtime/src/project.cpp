@@ -107,8 +107,12 @@ Json ProjectSettings::to_json() const {
         latency != render::LatencySettings{} || frameGeneration != render::FrameGenSettings{} ||
         rayTracing != render::RayTracingSettings{} || pathTracer != render::PathTracerSettings{} ||
         dynamicResolution != render::DynamicResolutionSettings{} || lowRes != render::LowResSettings{} ||
-        screen != render::ScreenSettings{} || graphicsPreset != render::GraphicsPreset::Custom ||
-        renderBackend != "auto" || !renderAsyncCompute || !renderMultiThreadRecording) {
+        screen != render::ScreenSettings{} || textureStreaming != render::TextureStreamingSettings{} ||
+        graphicsPreset != render::GraphicsPreset::Custom || renderBackend != "auto" || !renderAsyncCompute ||
+        !renderMultiThreadRecording || renderMeshClusters || renderGpuDriven || renderMeshClusterError != 1.0f ||
+        renderMeshClusterRayDetail != 0.05f || renderMeshClusterBudget != 0 || renderClusterVisibility != "auto" ||
+        renderDisplacementTriangles != 4'000'000 || renderDisplacementFallbackTriangles != 200'000 ||
+        renderTerrainDisplacementTriangles != 500'000) {
         Json render = j.contains("render") && j["render"].is_object() ? j["render"] : Json::object();
         if (renderInterpolation || renderInterpolationSnapDistance > 0.0f)
             render["interpolation"] = renderInterpolation;
@@ -150,6 +154,10 @@ Json ProjectSettings::to_json() const {
             render["screen"] = render::screen_to_json(screen);
         else
             render.erase("screen");
+        if (textureStreaming != render::TextureStreamingSettings{})
+            render["textureStreaming"] = render::texture_streaming_to_json(textureStreaming);
+        else
+            render.erase("textureStreaming");
         if (graphicsPreset != render::GraphicsPreset::Custom)
             render["graphicsPreset"] = std::string(render::graphics_preset_name(graphicsPreset));
         else
@@ -166,6 +174,42 @@ Json ProjectSettings::to_json() const {
             render["multiThreadRecording"] = false;
         else
             render.erase("multiThreadRecording");
+        if (renderMeshClusters)
+            render["meshClusters"] = true;
+        else
+            render.erase("meshClusters");
+        if (renderMeshClusterError != 1.0f)
+            render["meshClusterError"] = renderMeshClusterError;
+        else
+            render.erase("meshClusterError");
+        if (renderMeshClusterRayDetail != 0.05f)
+            render["meshClusterRayDetail"] = renderMeshClusterRayDetail;
+        else
+            render.erase("meshClusterRayDetail");
+        if (renderMeshClusterBudget != 0)
+            render["meshClusterBudget"] = renderMeshClusterBudget;
+        else
+            render.erase("meshClusterBudget");
+        if (renderClusterVisibility != "auto")
+            render["clusterVisibility"] = renderClusterVisibility;
+        else
+            render.erase("clusterVisibility");
+        if (renderDisplacementTriangles != 4'000'000)
+            render["displacementTriangles"] = renderDisplacementTriangles;
+        else
+            render.erase("displacementTriangles");
+        if (renderTerrainDisplacementTriangles != 500'000)
+            render["terrainDisplacementTriangles"] = renderTerrainDisplacementTriangles;
+        else
+            render.erase("terrainDisplacementTriangles");
+        if (renderDisplacementFallbackTriangles != 200'000)
+            render["displacementFallbackTriangles"] = renderDisplacementFallbackTriangles;
+        else
+            render.erase("displacementFallbackTriangles");
+        if (renderGpuDriven)
+            render["gpuDriven"] = true;
+        else
+            render.erase("gpuDriven");
         j["render"] = render;
     } else if (j.contains("render") && j["render"].is_object()) {
         j["render"].erase("interpolation");
@@ -178,10 +222,20 @@ Json ProjectSettings::to_json() const {
         j["render"].erase("screen");
         j["render"].erase("pathTracer");
         j["render"].erase("dynamicResolution");
+        j["render"].erase("textureStreaming");
         j["render"].erase("graphicsPreset");
         j["render"].erase("backend");
         j["render"].erase("asyncCompute");
         j["render"].erase("multiThreadRecording");
+        j["render"].erase("meshClusters");
+        j["render"].erase("meshClusterError");
+        j["render"].erase("meshClusterRayDetail");
+        j["render"].erase("meshClusterBudget");
+        j["render"].erase("clusterVisibility");
+        j["render"].erase("gpuDriven");
+        j["render"].erase("displacementTriangles");
+        j["render"].erase("displacementFallbackTriangles");
+        j["render"].erase("terrainDisplacementTriangles");
         if (j["render"].empty()) j.erase("render");
     }
     if (floatingOrigin != FloatingOriginSettings{}) {
@@ -913,6 +967,36 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         FA_TRY(read_bool(*it, "interpolation", "/render", s.renderInterpolation));
         FA_TRY(read_bool(*it, "asyncCompute", "/render", s.renderAsyncCompute));
         FA_TRY(read_bool(*it, "multiThreadRecording", "/render", s.renderMultiThreadRecording));
+        FA_TRY(read_bool(*it, "meshClusters", "/render", s.renderMeshClusters));
+        double clusterError = s.renderMeshClusterError;
+        FA_TRY(read_double(*it, "meshClusterError", "/render", clusterError, 0.0, true));
+        s.renderMeshClusterError = float(std::min(clusterError, 64.0));
+        double rayDetail = s.renderMeshClusterRayDetail;
+        FA_TRY(read_double(*it, "meshClusterRayDetail", "/render", rayDetail, 0.0, true));
+        s.renderMeshClusterRayDetail = float(std::clamp(rayDetail, 0.001, 1.0));
+        double clusterBudget = 0;
+        FA_TRY(read_double(*it, "meshClusterBudget", "/render", clusterBudget, 0.0, true));
+        if (clusterBudget > 0) s.renderMeshClusterBudget = int(std::clamp(clusterBudget, 16.0, 2047.0));
+        if (auto cv = it->find("clusterVisibility"); cv != it->end() && !cv->is_null()) {
+            const std::vector<std::string> modes = {"auto", "on", "off"};
+            const std::string mode = cv->is_string() ? cv->get<std::string>() : std::string();
+            if (std::find(modes.begin(), modes.end(), mode) == modes.end())
+                return cv->is_string()
+                           ? make_error(at("/render/clusterVisibility") + ": there is no mode '" + mode + "'",
+                                        did_you_mean(mode, modes) + " \"auto\" (the default), \"on\" or \"off\".")
+                           : field_error("/render/clusterVisibility", "\"auto\", \"on\" or \"off\"", *cv);
+            s.renderClusterVisibility = mode;
+        }
+        double displaced = s.renderDisplacementTriangles;
+        FA_TRY(read_double(*it, "displacementTriangles", "/render", displaced, 0.0, true));
+        s.renderDisplacementTriangles = int(std::clamp(displaced, 1000.0, 8'000'000.0));
+        double fallback = s.renderDisplacementFallbackTriangles;
+        FA_TRY(read_double(*it, "displacementFallbackTriangles", "/render", fallback, 0.0, true));
+        s.renderDisplacementFallbackTriangles = int(std::clamp(fallback, 1000.0, 4'000'000.0));
+        double ground = s.renderTerrainDisplacementTriangles;
+        FA_TRY(read_double(*it, "terrainDisplacementTriangles", "/render", ground, 0.0, true));
+        s.renderTerrainDisplacementTriangles = int(std::clamp(ground, 0.0, 4'000'000.0));
+        FA_TRY(read_bool(*it, "gpuDriven", "/render", s.renderGpuDriven));
         double snap = s.renderInterpolationSnapDistance;
         FA_TRY(read_double(*it, "interpolationSnapDistance", "/render", snap, 0.0, false));
         s.renderInterpolationSnapDistance = float(snap);
@@ -963,6 +1047,11 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
                 render::parse_screen_settings(*sc, at("/render/screen"), render::ScreenSettings{});
             if (!screenSet.ok()) return screenSet.error();
             s.screen = screenSet.value();
+        }
+        if (auto ts = it->find("textureStreaming"); ts != it->end() && !ts->is_null()) {
+            auto streamingSet = render::parse_texture_streaming_settings(*ts, at("/render/textureStreaming"));
+            if (!streamingSet.ok()) return streamingSet.error();
+            s.textureStreaming = streamingSet.value();
         }
         if (auto gp = it->find("graphicsPreset"); gp != it->end() && !gp->is_null()) {
             std::optional<render::GraphicsPreset> preset;
@@ -2102,6 +2191,97 @@ constexpr const char* kSchemaText =
           "default": true,
           "description": "On Direct3D 12 and Vulkan, record the shadow cascades and spot-light shadows on job threads, up to four command lists submitted in a fixed order (M77-P10d, docs/RENDERING.md, \"Async compute and multi-thread recording\"). The image is the same either way; false records everything on the render thread. Other backends ignore it. The startup report says whether it is in use."
         },
+        "meshClusters": {
+          "type": "boolean",
+          "default": false,
+          "description": "Ship the cluster files of dense static models (M129, docs/assets/ASSETS_MESH_CLUSTERS.md): an export of a desktop game packs the .fclu of every model that has one, and with render.gpuDriven the GPU picks and draws the clusters each instance needs at its size on screen, in the picture and in the shadow maps. false (the default) makes, ships and draws none. Per model: the import setting \"clusters\" of assets.json."
+        },
+        "clusterVisibility": {
+          "type": "string",
+          "enum": ["auto", "on", "off"],
+          "default": "auto",
+          "description": "render.meshClusters: draw the clusters of opaque meshes as ids first and evaluate each material once per pixel, so a dense scene with much overdraw costs less; the picture is the same. auto (the default) does it where it was measured to be faster (Metal on a Mac); on does it wherever the graphics backend can (compute shaders and indirect draws: never GLES3 or WebGL2); off always draws forward. render.supports says what this machine does."
+        },
+        "meshClusterError": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 64,
+          "default": 1,
+          "description": "render.meshClusters: how far the clusters drawn may be from the whole mesh, in pixels of the picture (of the shadow map for shadows). Lower draws more triangles, higher draws fewer."
+        },
+        "meshClusterRayDetail": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "default": 0.05,
+          "description": "render.meshClusters with ray tracing: a clustered model is traced as a coarser cut of its clusters holding at most this share of its triangles (never under 20,000, never more than 5 cm off in the model's units), with or without gpuDriven. 1 traces the whole mesh, as the path tracer always does."
+        },
+        "meshClusterBudget": {
+          "type": "number",
+          "minimum": 16,
+          "maximum": 2047,
+          "description": "render.meshClusters: the video memory the clusters of every model share, in MB. Each model keeps its coarsest pages; the finer ones come and go as the views need them, and the budget is never passed. Unwritten: 512, and 256 on Android and iOS. A model whose coarsest pages do not fit is drawn as a plain mesh."
+        },
+        "displacementTriangles": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 8000000,
+          "default": 4000000,
+          "description": "The most triangles a mesh with a displacement map (MeshRenderer.displacementMap, docs/assets/ASSETS_DISPLACEMENT.md) is subdivided to. A bake that reaches it keeps the triangles where the error is largest and says so."
+        },
+        "displacementFallbackTriangles": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 4000000,
+          "default": 200000,
+          "description": "The most triangles a displaced mesh is drawn with where mesh clusters are not (render.meshClusters off, OpenGL ES, WebGL2, the web): the finest cut of its file that fits."
+        },
+        "terrainDisplacementTriangles": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4000000,
+          "default": 500000,
+          "description": "The most triangles the finer grids of a Terrain with displacement draw (Terrain.displacement, docs/BIG_WORLDS_RELIEF.md). Over it the finest grid gets coarser, the same wherever the camera looks. 0: terrain has no relief."
+        },
+        "gpuDriven": {
+          "type": "boolean",
+          "default": false,
+          "description": "Cull and draw the static opaque meshes on the GPU (M129.1b): their records stay on the GPU, a compute pass picks the level of detail and culls them for the camera and every shadow map, and the passes draw them indirectly, so thousands of them cost the CPU almost nothing. The picture is the same. A mesh that needs what a record does not hold stays on the CPU path, the rest go by the GPU: blended, skinned and morphed meshes, materials with their own vertex stage, a lightmap or baked probes, a virtual texture, a member of a LodGroup and others; game.render_stats gpuDriven.cpu counts them. Needs compute and indirect draws (Metal, Vulkan, Direct3D, OpenGL 4.3); elsewhere, and with virtual shadow maps, a headset or a camera with a tag mask, the CPU path draws everything (gpuDriven.off says why)."
+        },
+        "textureStreaming": {
+          "type": "object",
+          "description": "Texture streaming by mip level (M128, docs/assets/ASSETS_STREAMING.md): each texture keeps on the GPU the mip levels the picture needs, within a budget of video memory, so a game can hold more texture data than the device has memory for. Off by default (every texture loads whole). Per texture: the import settings streaming and streamingPriority of assets.json.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "true streams the mip levels of the textures bigger than 64 pixels; an export then stores them with their levels (uncompressed desktop textures become KTX2 files that are bigger than the PNG)."
+            },
+)JSON"
+    R"JSON(            "budgetMB": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 65536,
+              "default": 512,
+              "description": "Video memory the streamed textures may take on desktop, in MB. The levels of 64 pixels or less always stay; over the budget every texture loses its finest wanted levels, the least useful first. A graphics preset can lower it."
+            },
+            "mobileBudgetMB": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 65536,
+              "default": 256,
+              "description": "The budget on Android and iOS, in MB."
+            },
+            "webBudgetMB": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 65536,
+              "default": 192,
+              "description": "The budget in a web build, in MB."
+            }
+          }
+        },
         "graphicsPreset": {
           "type": "string",
           "enum": ["low", "medium", "high", "ultra", "custom"],
@@ -2436,6 +2616,12 @@ constexpr const char* kSchemaText =
           "minimum": 1,
           "default": 536870912,
           "description": "The bytes of a source file an importer reads (assets.import)."
+        },
+        "maxVirtualTexturePixels": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 268435456,
+          "description": "Width x height of a picture, or of one tile of a set, that is cut into pages as a virtual texture (docs/assets/ASSETS_VIRTUAL_TEXTURES.md). Such a picture is never one GPU texture, so this is larger than maxImagePixels: 16384 x 16384 passes. Cutting it takes about 8 bytes of memory per pixel (2 GB at the default); raising this raises what the page builder may unpack with it."
         }
       }
     },

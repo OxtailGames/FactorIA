@@ -65,7 +65,7 @@ namespace fa::gpu {
 
 // A recording of GPU commands for one frame (see the header comment for the threading and lifetime rules).
 //
-// Inside a render pass: set_pipeline, set_bindings, set_uniforms, set_viewport, set_scissor, draw. Inside a compute
+// Inside a render pass: set_pipeline, set_bindings, set_uniforms, set_viewport, set_scissor, the draws. Inside a compute
 // pass: set_pipeline (a compute pipeline), set_bindings (views and samplers only), set_uniforms, dispatch. Outside a
 // pass: the copies. write_buffer / write_image, debug groups and timed scopes go anywhere.
 class CommandList {
@@ -104,11 +104,21 @@ public:
     // The same with a vertex offset added to every index and a first instance (Features::drawBaseVertex /
     // drawBaseInstance; 0 and 0 work everywhere).
     virtual void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) = 0;
+    // `drawCount` indexed draws whose arguments (DrawIndexedIndirectArgs, `stride` bytes apart) the GPU reads when they
+    // run, from `offset` bytes (a multiple of 4) of `args`, a buffer made with BufferUsage::indirect that an earlier
+    // pass may have written. With the pipeline and bindings of draw(), the index buffer bound with indexBufferOffset 0
+    // (firstIndex counts from its start; GL cannot move it) and `args` not bound as writable. A backend without a native
+    // multi-draw loops over drawCount. Features::drawIndirect; a backend without it records nothing.
+    virtual void draw_indexed_indirect(Buffer args, std::size_t offset, int drawCount,
+                                       int stride = kDrawIndexedIndirectStride) = 0;
     // Runs the compute pipeline on x * y * z thread groups.
     virtual void dispatch(int x, int y, int z) = 0;
     // The same with the three group counts (uint32 each) read by the GPU when the dispatch runs, at `offset` bytes
     // (a multiple of 4) of `args`, a buffer made with BufferUsage::indirect that an earlier pass may have written; a
-    // count of 0 runs nothing. Features::dispatchIndirect; a backend without it records nothing.
+    // count of 0 runs nothing. `args` must not be among the views the dispatch has bound for writing: Direct3D 12 cannot
+    // read arguments from a buffer it holds as a UAV and skips the dispatch (Metal, Vulkan accept it), so a kernel that
+    // also writes that buffer needs its counts copied to another one first. Features::dispatchIndirect; a backend
+    // without it records nothing.
     virtual void dispatch_indirect(Buffer args, std::size_t offset) = 0;
     // The sampled views the next dispatches read through the texture table (Device::texture_table_index), in a compute
     // pass after set_pipeline of a ShaderDesc::usesTextureTable pipeline: D3D12 and Vulkan put them in a readable state,
@@ -268,6 +278,10 @@ public:
     // none yet. Encoding events or waits on it is allowed (outside a pass); committing it is not: split_commit() does.
     // Null when the device lost its queue.
     virtual const void* current_command_buffer() = 0;
+    // The buffer current_command_buffer() would return when it exists already, null when the next pass would make one. A
+    // buffer made outside a frame is enqueued and not committed until the next commit(), and everything committed behind it
+    // on the queue (a readback) waits for it: code that only needs "after the work so far" asks here first.
+    virtual const void* open_command_buffer() = 0;
     // Submits everything recorded so far to the GPU as one command buffer and goes on with the frame: the next pass
     // goes into a new buffer, queued behind it. It is a commit() that does not end the frame (the commit listeners
     // run, as in sokol's frame split; the command list stays open). Outside a pass.
@@ -302,11 +316,16 @@ struct DeviceInit {
     Environment environment{};
     // The pool sizes of a context the device opens (the renderer's values; sokol_setup_desc in gpu/sokol_device.cpp).
     int bufferPoolSize = 2048;
-    int imagePoolSize = 1024;
+    // A frame that draws every capture of an irradiance grid at once (the captures without a budget: bakes,
+    // editor previews) holds four images for each: 32 probes are 768 images and what the frame has besides.
+    int imagePoolSize = 2048;
     int viewPoolSize = 4096;
     int samplerPoolSize = 64;
     int shaderPoolSize = 384;
-    int pipelinePoolSize = 256;
+    // Each renderer of the device (the game, the editor's views and previews) keeps up to kPipelineCacheCap (192) idle
+    // pipelines, more while a game draws with them, and its passes have some 60 of their own. Without a slot a draw is
+    // lost. A slot is about 1 KB.
+    int pipelinePoolSize = 1024;
     int uniformBufferSize = 16 * 1024 * 1024;  // bytes of uniform data per frame
     // RecordingDevice: what it reports. recordingDefaultCaps true = a desktop GPU with compute (recordingFeatures and
     // recordingLimits are ignored); false = exactly recordingFeatures and recordingLimits (a test describes a
@@ -414,6 +433,28 @@ public:
     virtual ResourceState state(Sampler sampler) const = 0;
     virtual ResourceState state(Shader shader) const = 0;
     virtual ResourceState state(Pipeline pipeline) const = 0;
+
+    // ---- the uniform memory of a frame -----------------------------------------------------------------------------
+    // Every backend counts the uniform blocks set since the last commit(), each rounded up to 256 bytes, so a frame
+    // counts the same everywhere. A block that would not fit (Limits::uniformBytesPerFrame, or a smaller budget) is
+    // refused: set_uniforms does nothing, and neither do the draws and dispatches of the list until the next
+    // set_pipeline, instead of the assertion sokol would fail.
+    // Tests: a capacity of their own, the smaller of the two counting (0: the backend's).
+    void set_uniform_budget(std::uint64_t bytes) { uniformBudget_ = bytes; }
+    std::uint64_t uniform_bytes() const { return uniformUsed_.load(std::memory_order_relaxed); }
+    // Around a pass of a capture that can wait for another frame: its draws stop short of the capacity, which leaves
+    // room for what is drawn after it, and capture_uniforms_ran_out() is true from the first block refused to the
+    // commit(), so that no later capture starts (none of its blocks is taken either).
+    void set_capture_uniforms(bool capture) { captureUniforms_ = capture; }
+    bool capture_uniforms_ran_out() const { return captureRanOut_.load(std::memory_order_relaxed); }
+    // The blocks refused outside captures since the device started: draws that are lost.
+    std::uint64_t uniform_drops() const { return uniformDrops_.load(std::memory_order_relaxed); }
+    // What the backends' set_uniforms asks: false, and the block must not be set.
+    bool take_uniforms(std::size_t size, bool renderPass);
+    void reset_uniform_frame() {
+        uniformUsed_.store(0, std::memory_order_relaxed);
+        captureRanOut_.store(false, std::memory_order_relaxed);
+    }
 
     // ---- the frame -------------------------------------------------------------------------------------------------
     // A command list for this frame, owned by the device and valid until submit(). The sokol backends return their one
@@ -672,6 +713,9 @@ private:
     static std::uint64_t next_generation();
     const std::uint64_t generation_ = next_generation();
     std::atomic<std::uint64_t> issued_[kQueueKinds]{};
+    std::uint64_t uniformBudget_ = 0;
+    std::atomic<std::uint64_t> uniformUsed_{0}, uniformDrops_{0};
+    std::atomic<bool> captureUniforms_{false}, captureRanOut_{false};
 };
 
 // Makes the device of `backend`:

@@ -16,12 +16,16 @@
 #include <vector>
 
 #include "geo_cache_draw.h"
+#include "fa/scene/probe_volume_world.h"
 #include "fa/scene/world.h"
 #include "fa/render/billboard.h"
 #include "mesh_batch.h"
 #include "renderer_voxel.h"
 
 namespace fa::render {
+
+class GpuScene;
+class Gpu;
 
 // The 3D gather of a frame (the scene's matrices, boxes and hashes, a camera's frustum tests) runs as jobs from this many
 // MeshRenderers on, kMeshGrain per chunk: an item costs ~1 us (a skinned one several), a chunk a few to hand out.
@@ -152,8 +156,11 @@ struct SceneMesh {
     // a vector of the RenderScene (null = no probes reach it, or none are baked), probeKey = probe_light_key of it.
     const ProbeLight* probe = nullptr;
     std::uint64_t probeKey =
-        0;                 // the light probe key with the reflection pick folded in (they choose different draws too)
-    ProbePick refl;        // the reflection probes that reach the mesh (probe_select.h); none without volumes
+        0;           // the light probe key with the reflection pick folded in (they choose different draws too)
+    ProbePick refl;  // the reflection probes that reach the mesh (probe_select.h); none without volumes
+    // MeshRenderer.receiveGI is off and the ProbeVolumes are read per pixel: the draw must not read them (billboards and
+    // canvases have receiveGI off only because they are never lightmapped, so they do read them).
+    bool noVolumeLight = false;
     bool hasLods = false;  // MeshRenderer.lods: mesh, box and blending are chosen again per camera
     // The LodGroups above the mesh (M75.1): chain entries lodChains()[chainFirst .. + chainCount), each (group index << 4) | child
     // index of the group (15 = a child past the ninth level, never drawn). The mesh is drawn only when every group above it shows that child.
@@ -239,8 +246,12 @@ public:
     // "render.mesh_cull"). The order is the world's own, whatever the job threads. `wantTargets` also lists, per mesh, the
     // render targets it shows.
     // `probeVolumes`: the boxes of this frame's reflection probes (null or empty = none: every mesh reflects the sky).
+    // `gpu` (renderer_gpu_scene.h, a build of the whole world only): the MeshRenderers it holds or takes over are not in
+    // meshes(), and every camera that draws from this build also culls and draws them.
     void build(World& world, Assets& assets, Entity scopeRoot, bool wantTargets,
-               const std::vector<ProbeVolume>* probeVolumes = nullptr);
+               const std::vector<ProbeVolume>* probeVolumes = nullptr, GpuScene* gpu = nullptr, Gpu* device = nullptr,
+               bool linear = false);
+    GpuScene* gpu_scene() const { return gpuScene_; }
     const std::vector<SceneMesh>& meshes() const { return meshes_; }
     // The LodGroups of the scene and the chains of SceneMesh::chainFirst (M75.1); empty when the world has no LodGroup.
     const std::vector<SceneLodGroup>& lod_groups() const { return lodGroups_; }
@@ -257,9 +268,16 @@ public:
     const SortKeyTable& sort_table() const { return sortTable_; }
     // True when the scene's lightmap manifest carries baked light probes this frame.
     bool has_probes() const { return hasProbes_; }
+    // True: the ProbeVolumes light the pixels (renderer_probe_volumes.cpp), so the next build reads only the LightProbeGroups
+    // per mesh.
+    void set_volumes_on_gpu(bool onGpu) { volumesOnGpu_ = onGpu; }
+    // Sky tables of the probe volumes worked out since this scene was made: a frame with the same sky adds none. A test
+    // looks at it.
+    std::size_t sky_tables_computed() const { return probeSkies_.computed; }
     // Forgets the meshes (the world they point into may go away) but keeps the hash cache.
     void reset() {
         meshes_.clear();
+        gpuScene_ = nullptr;
         sortTable_.clear();
         probeLights_.clear();
         hasProbes_ = false;
@@ -284,6 +302,8 @@ private:
     // Work buffers of build(), kept between frames.
     std::vector<ProbeLight> probeLights_;  // SceneMesh::probe points here; sized once per build, only with baked probes
     bool hasProbes_ = false;
+    bool volumesOnGpu_ = false;
+    ProbeSkyCache probeSkies_;  // the sky tables of the probe volumes: a frame with the same sky works out none
     std::vector<SortFields> fields_;
     std::vector<std::string_view> lodNames_;
     std::vector<std::uint64_t> keys_;
@@ -320,12 +340,20 @@ private:
     std::vector<GeoCacheDraw> geoDraws_;     // add_geometry_caches' scratch
     void build_lod_groups(World& world, Entity scopeRoot);
     Entity scope_;
+    GpuScene* gpuScene_ = nullptr;  // of the last build
     bool built_ = false;
 };
 
-// Where a mesh without a lightmap reads the light probes (M73.4d): the MeshRenderer.probeAnchor entity when it is alive, else the centre of the
-// mesh's box (`bmin`..`bmax`, model space) in the world.
+// Where a mesh without a lightmap reads the light probes (M73.4d): the MeshRenderer.probeAnchor entity when it is alive,
+// else the centre of the mesh's box (`bmin`..`bmax`, model space) in the world.
 Vec3 probe_point(const World& world, const MeshRenderer& mr, const Mat4& model, Vec3 bmin, Vec3 bmax);
+// The lattice point near `at` that neighbouring meshes share: the node of a 0.25 m lattice; with ProbeVolumes (`volumes`),
+// with the height kept to 1/32 m.
+Vec3 probe_node(Vec3 at, bool volumes);
+// The light a mesh at `at` is drawn with, `node` being probe_light_at(probe_node(at)). LightProbeGroups alone: `node`.
+// With ProbeVolumes, which keep a wall's two sides apart, `node` only where `at` reads about the same, else what `at` reads.
+ProbeLight probe_drawn_light(const ProbeSet& set, Vec3 at, const std::vector<ProbeVolumeRead>& reads,
+                             const ProbeLight& node);
 
 // `e` is drawn inside `scopeRoot` (entity_active of a Frame with that scopeRoot): with none, active in the hierarchy; with
 // one, the root and the descendants whose own flag and whose ancestors' flags below the root are on.

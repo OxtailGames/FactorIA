@@ -501,6 +501,19 @@ Result<void> D3d12Device::init(const D3d12Options& options) {
     info_.gpu.luidLow = identity_.luidLow;
     info_.gpu.luidHigh = identity_.luidHigh;
     info_.gpu.software = warp_;
+    // The command signatures of the indirect calls: arguments only, no root constants, so no root signature.
+    const auto signature = [&](D3D12_INDIRECT_ARGUMENT_TYPE type, UINT stride, Com<ID3D12CommandSignature>& out) {
+        D3D12_INDIRECT_ARGUMENT_DESC argument{};
+        argument.Type = type;
+        D3D12_COMMAND_SIGNATURE_DESC sd{};
+        sd.ByteStride = stride;
+        sd.NumArgumentDescs = 1;
+        sd.pArgumentDescs = &argument;
+        return device_->CreateCommandSignature(&sd, nullptr, __uuidof(ID3D12CommandSignature), out.put_void());
+    };
+    hr = signature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED, UINT(kDrawIndexedIndirectStride), drawSignature_);
+    if (SUCCEEDED(hr)) hr = signature(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, 3u * sizeof(UINT), dispatchSignature_);
+    if (FAILED(hr)) return hr_error("CreateCommandSignature", hr, "the device was lost; update the GPU driver");
     init_caps();
     // Lists record on any thread (each its own allocator; the shared state is under locks), compute lists run on the
     // compute queue, and every live Texture view has a slot in the bindless table when there is one.
@@ -526,6 +539,9 @@ void D3d12Device::init_caps() {
     f.mrtIndependentBlendState = true;
     f.mrtIndependentWriteMask = true;
     f.compute = true;
+    f.dispatchIndirect = true;
+    f.drawIndirect = true;
+    f.drawIndirectFirstInstance = true;  // per-instance streams are read from it; SV_InstanceID starts at 0
     f.msaaTextureBindings = true;
     f.separateBufferTypes = false;
     f.drawBaseVertex = true;
@@ -547,6 +563,7 @@ void D3d12Device::init_caps() {
     l.maxTextureBindingsPerStage = kMaxViews;
     l.maxStorageBufferBindingsPerStage = kMaxViews;
     l.maxStorageImageBindingsPerStage = kMaxViews;
+    l.maxDrawIndirectCount = kMaxDrawIndirectCount;
 
     for (std::uint32_t i = std::uint32_t(PixelFormat::R8); i < std::uint32_t(PixelFormat::Count); ++i) {
         const PixelFormat pf = PixelFormat(i);
@@ -1542,6 +1559,7 @@ void D3d12Device::commit() {
         ended.values[std::size_t(QueueKind::Transfer)] = side_[1].value;
         frameFences_.push_back(ended);
         ring_.end_frame(frame_);
+        reset_uniform_frame();
         ++frame_;
         // The frame that starts now reuses the slot (descriptor segment, ring room) of frame_ - framesInFlight_.
         if (frame_ >= std::uint64_t(framesInFlight_)) {

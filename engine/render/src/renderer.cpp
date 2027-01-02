@@ -1,5 +1,6 @@
 #include "material_cost.h"
 #include "renderer_comfort.h"
+#include "assets_virtual.h"
 #include "renderer_impl.h"
 #include "renderer_test_access.h"
 #include "fa/render/compute.h"
@@ -12,7 +13,11 @@
 #include "render_upscale_xess.h"
 #include "streamline_runtime.h"
 #include "fa/core/features.h"
+#include "fa/core/ktx2_file.h"
 #include "fa/scene/jitter.h"
+#include "fa/scene/light_advice.h"
+#include "fa/scene/mesh_displacement.h"
+#include "fa/scene/probe_volume_world.h"
 #include "fa/scene/weather.h"
 #include "gpu/sokol_context.h"
 
@@ -42,7 +47,15 @@ Json RenderStats::to_json() const {
              {"triangles", triangles},
              {"views", views},
              {"renderTargets", renderTargets},
+             {"uniformBytes", uniformBytes},
+             {"capturesDeferred", capturesDeferred},
+             {"uniformDrops", uniformDrops},
              {"shadowCasters", shadowCasters},
+             {"shadowPages", Json{{"resident", shadowPagesResident},
+                                  {"asked", shadowPagesAsked},
+                                  {"drawn", shadowPagesDrawn},
+                                  {"missing", shadowPagesMissing},
+                                  {"bias", std::round(double(shadowPagesBias) * 100.0) / 100.0}}},
              {"lights", lights},
              {"lightsDropped", lightsDropped},
              {"lightsCulled", lightsCulled},
@@ -79,6 +92,9 @@ Json RenderStats::to_json() const {
              {"impostors", impostors},
              {"terrainTiles", terrainTiles},
              {"terrainTriangles", terrainTriangles},
+             {"groundPages", groundPages},
+             {"groundPagesComposed", groundPagesComposed},
+             {"groundBytes", groundBytes},
              {"foliageInstances", foliageInstances},
              {"foliageInstancesCulled", foliageInstancesCulled},
              {"crowdFull", crowdFull},
@@ -89,6 +105,8 @@ Json RenderStats::to_json() const {
              {"geometryCaches", geometryCaches},
              {"geometryCacheVertices", geometryCacheVertices},
              {"geometryCacheBytes", geometryCacheBytes},
+             {"translucentShadowCasters", translucentShadowCasters},
+             {"translucentShadowBytes", translucentShadowBytes},
              {"materials", materials},
              {"materialFallbacks", materialFallbacks},
              {"materialResolves", materialResolves},
@@ -103,6 +121,33 @@ Json RenderStats::to_json() const {
         out["rtCustomMaterialsDropped"] = rtCustomMaterialsDropped;
         out["rtCustomMaterialsFailed"] = rtCustomMaterialsFailed;
     }
+    if (gpuInstances > 0 || !gpuOff.empty() || !gpuStayed.empty()) {  // render.gpuDriven: else as without it
+        Json& g = out["gpuDriven"];
+        g = Json{{"instances", gpuInstances}, {"visible", gpuVisible}, {"occluded", gpuOccluded}, {"draws", gpuDraws}};
+        if (!gpuOff.empty()) g["off"] = std::string(gpuOff);
+        for (const auto& [why, n] : gpuStayed) g["cpu"][std::string(why)] = n;
+    }
+    if (clusterInstances > 0)  // render.meshClusters drawing
+        out["meshClusters"] = Json{{"instances", clusterInstances},  {"clustersTested", clustersTested},
+                                   {"clustersDrawn", clustersDrawn}, {"triangles", clusterTriangles},
+                                   {"bytes", clusterBytes},          {"fallbacks", clusterFallbacks}};
+    if (clusterInstances > 0) {
+        Json& m = out["meshClusters"];
+        m["budgetBytes"] = clusterBudgetBytes;
+        m["residentBytes"] = clusterResidentBytes;
+        m["pages"] = clusterPages;
+        m["residentPages"] = clusterResidentPages;
+        m["wantedPages"] = clusterWantedPages;
+        m["missingPages"] = clusterMissingPages;
+        m["refusedPages"] = clusterRefusedPages;
+        m["loads"] = clusterLoads;
+        m["evictions"] = clusterEvictions;
+    }
+    if (clusterInstances > 0 && clusterMaterialsResolved > 0)  // drawn through the visibility buffer
+        out["meshClusters"]["visibility"] = Json{{"materialsResolved", clusterMaterialsResolved},
+                                                 {"tiles", clusterTiles},
+                                                 {"tileFallbacks", clusterTileFallbacks},
+                                                 {"bytes", clusterVisibilityBytes}};
     if (!stereoPasses.empty()) {  // two eyes only: a flat frame answers as before
         out["stereoPasses"] = stereoPasses;
         out["stereoWhy"] = stereoWhy;
@@ -232,6 +277,7 @@ CameraInfo Renderer::Impl::build_camera(World& world, Entity best, const Vec2* v
             stack->sources > 0 && (!stack->has(PostEffect::Underwater) || stack->fx.underwaterDistortion != 1.0f);
         if (!onlyUnderwater || says) ci.postStack = std::move(stack);
     }
+    if (!postBypass) apply_gi_setting(world, ci);
     // A moving player's tunnel vision: comfort, not a look, so no preset and no A/B switch takes it away.
     if (!renderTarget) apply_comfort_vignette(world, best, ci.postStack, Vec2{0.5f, 0.5f});
     // The sub-pixel jitter of the temporal passes, on the DRAWN matrices only (CameraGeometry::apply_jitter): the frame index is the count of
@@ -311,6 +357,19 @@ const CameraInfo& Renderer::Impl::camera_for(Entity camera, const Vec2* screenPo
 // ---------------------------------------------------------------------------
 // Renderer
 // ---------------------------------------------------------------------------
+namespace {
+
+// The records of render.gpuDriven that left it: the CPU path's history holds them as of their last step. Only a camera
+// that asks for velocity sweeps the history (fill_prev_models), so the entries of older frames go here too.
+template <class Models>
+void keep_histories(Models& models, const std::vector<render::GpuHistory>& from, std::uint64_t postSerial) {
+    if (from.empty()) return;
+    for (const render::GpuHistory& h : from) models[h.entity.bits()] = {h.prev, h.cur, h.step, h.teleports};
+    std::erase_if(models, [&](const auto& kv) { return kv.second.frame + 1 < postSerial; });
+}
+
+}  // namespace
+
 namespace {
 
 // The device backend of RendererDesc::backend (Default: the sokol backend this binary was built with).
@@ -763,7 +822,27 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
     // A mesh with a clip part: the clip programs are compiled with its upload (the first clip part only; ClipMaterial::get is idempotent).
     // Without Mesh3D no mesh is ever drawn, so the hook is not set and the clip programs are not reachable from the player.
     if (feature_on(player_features(), Feature::Mesh3D))
-        im.assets->set_clip_part_hook([impl] { impl->clipMaterial.get(impl->gpu.device()); });
+        im.assets->set_clip_part_hook([impl](bool wind) {
+            Gpu& gpu = impl->gpu;
+            if (!impl->clipMaterial.get(gpu.device()) || !wind) return;
+            MaterialAsset* m = impl->clipMaterial.wind(gpu.device());
+            if (!m) {
+                gpu.fail_wind();
+                return;
+            }
+            // Its pipelines too: the driver compiles them when they are made, which would be the frame the wind starts.
+            const MaterialProgram* programs = m->programs;
+            const MeshExtras extras = m->extras();
+            for (const bool doubleSided : {false, true}) {
+                gpu.mesh_pipeline(false, doubleSided, 0, programs[kProgMesh].shader, extras, false, false,
+                                  gpu.scene_a2c(false));
+                gpu.prepass_pipeline(doubleSided, 0, programs[kProgPrepass].shader, extras);
+                if (gpu.velocity_ready())
+                    gpu.prepass_pipeline(gpu.prepass_target_format(true), doubleSided, 0, programs[kProgPrepass].shader,
+                                         extras);
+            }
+            if (gpu.shadows_supported()) gpu.shadow_pipeline(0, programs[kProgShadow].shader, true, extras);
+        });
     // The programs are those of any skinned mesh; only the pipelines of the wider vertex are missing (warm_up makes the others).
     im.assets->set_wide_skin_hook([impl] {
         impl->gpu.mesh_pipeline(false, false, 2);
@@ -791,6 +870,7 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
         im.sync_framegen_latency();
     }
     im.initialized = true;
+    set_cluster_visibility("auto");
     return true;
 }
 
@@ -818,6 +898,8 @@ void Renderer::shutdown() {
         im.skyEnv.release();
         im.probes_release();
         im.hiz_release();
+        im.vsm_release();
+        im.vtFeedback.release(im.gpu);
         im.release_canvases();
         if (feature_on(player_features(), Feature::RayTracing)) {
             im.rtEffects.release(
@@ -834,6 +916,9 @@ void Renderer::shutdown() {
         im.hdriSky.release();
         im.sceneFx.release();
         im.taa.release();
+        im.ssgi.release();
+        im.softRays.release();
+        im.rtDenoiser.release();  // the software rays use it in players with no ray tracing
         im.spatial.release();
         im.latency.detach();  // the low-latency SDK's context goes before the device does
         if (feature_on(player_features(), Feature::Upscalers)) {
@@ -850,6 +935,7 @@ void Renderer::shutdown() {
         im.underwaterFx.release();
         im.volFx.release();
         im.sssFx.release();
+        im.shadowTint.release();
         im.ramps.destroy();
         im.terrains.destroy();
         im.waters.destroy();
@@ -857,6 +943,8 @@ void Renderer::shutdown() {
         im.shells.destroy();
         im.clipMaterial.destroy();
         im.foliage.destroy();
+        im.gpuScene.reset(im.gpu);
+        im.visibility.destroy(im.gpu);
         im.assets.reset();
         destroy_target(
             im.gpu.device(),
@@ -871,6 +959,7 @@ void Renderer::shutdown() {
         im.destroy_light_resources();
         im.lightAtlas.destroy(im.gpu.device());  // its images are destroyed with the context still open
         im.destroy_decal_atlas();
+        im.grounds.destroy();
         destroy_target(im.gpu.device(), im.shadowTarget);
         im.free_retired_shadow_targets();
         if (im.gpu.has_device()) im.gpu.device().destroy_swapchain();
@@ -990,6 +1079,7 @@ const render::UpscalerSettings& Renderer::upscaler() const { return impl_->upsca
 void Renderer::set_quality(const render::QualityLimits& limits) {
     impl_->quality = limits;
     impl_->qualityOn = limits != render::QualityLimits{};
+    if (impl_->assets) impl_->assets->set_streaming_budget_cap(limits.textureBudgetMB);
     set_ray_tracing(impl_->rtRequested);  // the preset's ray tracing caps follow (M79-P6a)
 }
 const render::QualityLimits& Renderer::quality() const { return impl_->quality; }
@@ -1059,10 +1149,16 @@ void Renderer::begin_frame() {
     // before sokol's frame begins: the copy of the last depth pyramid is queued after the frame that made it (Terrain: the
     // occlusion and the depth pyramid are part of the big-world feature, the slim player has none)
     if (feature_on(player_features(), Feature::Terrain)) impl_->hiz_submit();
+    impl_->vsm_submit();      // the same for the marks of the shadow pages
+    impl_->vt_submit(false);  // and for the pages of the virtual textures
     if (feature_on(player_features(), Feature::RayTracing))
         impl_->rt_begin_frame();  // the same: ray tracing on or off, the compaction answers of the frames before
     impl_->gpu.begin_frame();
     impl_->latency.mark(render::LatencyMarker::RenderSubmitStart);
+}
+
+void Renderer::set_uniform_budget(std::uint64_t bytes) {
+    if (initialized()) impl_->gpu.device().set_uniform_budget(bytes);
 }
 
 void Renderer::note_commit() {
@@ -1079,8 +1175,8 @@ bool is_post_pass(std::string_view passName) {
     if (n == "post" || n == "post-base" || n.substr(0, 9) == "post-part")
         return true;  // a camera's final pass (or a piece of it, cut by a custom pass), and the pass under the cameras' rectangles
     // A pass is an effect's when its name is the effect's or `<effect>-<what>`; "fogbank" or "taaa" are not.
-    for (std::string_view effect : {"bloom", "exposure", "ssao", "dof", "ssr", "motion", "fog", "shafts", "radial",
-                                    "taa", "color-filter", "custom"})
+    for (std::string_view effect : {"bloom", "exposure", "ssao", "ssgi", "dof", "ssr", "motion", "fog", "shafts",
+                                    "radial", "taa", "color-filter", "custom"})
         if (n == effect ||
             (n.size() > effect.size() && n.substr(0, effect.size()) == effect && n[effect.size()] == '-'))
             return true;
@@ -1145,6 +1241,64 @@ void Renderer::set_geometry_cache_wait(bool wait) {
     if (impl_ && impl_->assets) impl_->assets->set_geometry_cache_wait(wait);
 }
 bool Renderer::geometry_cache_wait() const { return !impl_ || !impl_->assets || impl_->assets->geometry_cache_wait(); }
+void Renderer::set_gpu_driven(bool on) {
+    if (!impl_ || !impl_->assets || on == impl_->gpuDriven) return;
+    Impl& im = *impl_;
+    const gpu::Features features = im.gpu.device().features();
+    im.gpuDriven = on;
+    if (on && features.compute && features.drawIndirect) {
+        // Indirect draws read the shared geometry buffers.
+        im.gpuDrivenPool = !im.assets->geometry_pool();
+        if (im.gpuDrivenPool) im.assets->set_geometry_pool(true);
+    } else if (!on) {
+        im.reset_render_scene();
+        keep_histories(im.prevModels, im.gpuScene.hand_over(), im.postSerial);
+        im.gpuScene.reset(im.gpu);
+        if (im.gpuDrivenPool) im.assets->set_geometry_pool(false);
+        im.gpuDrivenPool = false;
+    }
+}
+void Renderer::set_mesh_clusters(bool on, float pixelError, float rayDetail) {
+    if (!impl_ || !impl_->assets) return;
+    Impl& im = *impl_;
+    im.rayProxyShare = on ? rayDetail : 1.0f;
+    const gpu::Features features = im.gpu.device().features();
+    const bool able = im.gpuDriven && features.compute && features.drawIndirect;
+    if (on && !able)
+        FA_WARN("render",
+                "render.meshClusters: every mesh is drawn whole: the clusters need render.gpuDriven and a backend "
+                "with compute shaders and indirect draws. Set \"render\": {{\"gpuDriven\": true}} in factoria.json.");
+    im.gpuScene.set_clusters(on && able, pixelError);
+    if (!(on && able)) im.visibility.destroy(im.gpu);
+}
+void Renderer::set_mesh_cluster_budget(int megabytes) {
+    if (!impl_ || !impl_->assets) return;
+    impl_->gpuScene.set_cluster_budget(render::cluster_budget_bytes(megabytes));
+}
+void Renderer::set_cluster_visibility(std::string_view mode) {
+    if (!impl_ || !impl_->assets) return;
+    Impl& im = *impl_;
+    std::string why;
+    const bool supported = render::cluster_visibility_supported(render::feature_env_from_device(im.gpu.device()), &why);
+    im.clusterVisibility =
+        supported &&
+        (mode == "on" || (mode == "auto" && render::cluster_visibility_measured(im.gpu.device().backend())));
+    if (mode == "on" && !supported && !im.clusterVisibilityWarned) {
+        im.clusterVisibilityWarned = true;  // once: every settings reload comes through here
+        FA_WARN("render",
+                "render.clusterVisibility \"on\": {}. \"auto\" (the default) asks for nothing where it cannot run.",
+                why);
+    }
+    if (!im.clusterVisibility) im.visibility.destroy(im.gpu);
+}
+bool Renderer::gpu_driven() const { return impl_ && impl_->gpuDriven; }
+void Renderer::set_geometry_pool(bool on) {
+    if (impl_ && impl_->assets) impl_->assets->set_geometry_pool(on);
+}
+bool Renderer::geometry_pool() const { return impl_ && impl_->assets && impl_->assets->geometry_pool(); }
+GeometryPoolStats Renderer::geometry_pool_stats() const {
+    return impl_ && impl_->assets ? impl_->assets->geometry_pool_stats() : GeometryPoolStats{};
+}
 bool Renderer::geometry_caches_behind() const {
     const GeoCacheMeshes* geo = impl_ && impl_->assets ? impl_->assets->geo_caches_if_made() : nullptr;
     return geo && geo->behind();
@@ -1155,6 +1309,7 @@ void Renderer::clear_asset_cache() {
     impl_->instanceParams.clear();       // it points at materials the cache below frees
     impl_->lightAtlas.invalidate_all();  // the project changed: cookies and profiles are read again
     impl_->assets->clear();
+    impl_->gpuScene.reset(impl_->gpu);  // its records and its clusters are of the meshes that are gone
     impl_->renderScene
         .forget_voxels();  // the chunk meshes went with the assets: the cached versions must not say they are still there
 }
@@ -1172,6 +1327,26 @@ Renderer::TerrainUploads Renderer::terrain_uploads() const {
     return out;
 }
 
+bool Renderer::clusters_loading() const {
+    return impl_ && (impl_->gpuScene.clusters_loading() || impl_->rtScene.proxies_loading());
+}
+bool Renderer::cluster_streaming_pending() const {
+    return impl_ && (impl_->gpuScene.clusters_pending(impl_->frameSerial) || impl_->rtScene.proxies_loading());
+}
+void Renderer::begin_cluster_capture() {
+    if (impl_) impl_->gpuScene.begin_cluster_capture();
+}
+int Renderer::complete_mesh_clusters() {
+    return impl_ && initialized() ? int(impl_->gpuScene.complete_clusters(impl_->gpu)) : 0;
+}
+void Renderer::end_cluster_capture() {
+    if (impl_) impl_->gpuScene.end_cluster_capture();
+}
+void Renderer::wait_clusters_loaded() {
+    if (!impl_) return;
+    impl_->gpuScene.wait_clusters_loaded();
+    impl_->rtScene.wait_proxies();
+}
 bool Renderer::terrain_loading() const { return impl_ && impl_->terrains.loading(); }
 void Renderer::wait_terrain_loaded() {
     if (impl_) impl_->terrains.wait_loaded();
@@ -1261,20 +1436,79 @@ Json Renderer::supports_report() const {
 const ProbeSet* Renderer::light_probes(World& world) {
     if (!initialized() || !impl_->assets || world.settings().lightmaps.empty()) return nullptr;
     const LightmapSetAsset* set = impl_->assets->lightmaps(world.settings().lightmaps);
-    return set && set->probes.size() > 0 ? &set->probes : nullptr;
+    if (!set) return nullptr;
+    const ProbeSet& probes = impl_->assets->whole_probes(*set);  // a streamed world's chunks too
+    return probes.any() ? &probes : nullptr;
 }
 
 namespace {
 const double kRoundTo = 1000.0;
 double rounded(double v) { return std::round(v * kRoundTo) / kRoundTo; }
 Json vec3_json(Vec3 v) { return Json::array({rounded(v.x), rounded(v.y), rounded(v.z)}); }
+
+// The ProbeVolumes part of render.light_probes: what the file holds of each, and whether the scene still asks for that. A scene
+// without volumes adds nothing.
+void report_probe_volumes(World& world, const ProbeSet* set, Json& j) {
+    const auto scene = collect_probe_volumes(world);
+    if (!scene) j["volumesError"] = scene.error().message + " " + scene.error().hint;
+    const bool baked = set != nullptr && !set->volumes.empty();
+    if (!baked && (!scene || scene->empty())) return;
+    Json volumes = Json::array();
+    if (baked) {
+        const std::vector<ProbeVolumeRead> reads = probe_volume_reads(world, set->volumes);
+        for (std::size_t n = 0; n < set->volumes.size(); ++n) {
+            const ProbeVolumeData& v = set->volumes[n];
+            std::vector<std::uint32_t> perLevel(std::size_t(v.maxLevel) + 1, 0);
+            for (const ProbeBrick& b : v.bricks) ++perLevel[std::size_t(b.level)];
+            Json levels = Json::array();
+            for (std::size_t l = 0; l < perLevel.size(); ++l)
+                if (perLevel[l] > 0)
+                    levels.push_back(Json::object({{"spacing", rounded(v.spacing(int(l)))}, {"bricks", perLevel[l]}}));
+            Json hours = Json::array();
+            for (float h : v.hours) hours.push_back(rounded(h));
+            Json item = Json::object(
+                {{"id", v.id},
+                 {"bricks", v.bricks.size()},
+                 {"probes", v.probe_count()},
+                 {"invalid", v.invalid_count()},
+                 {"moved", v.moved_count()},
+                 {"levels", levels},
+                 {"hours", hours},
+                 {"bytes", probe_volume_file_bytes(v.bricks.size(), v.probe_count(), v.sets(), v.skySeparate)},
+                 {"enabled", reads[n].enabled}});
+            if (scene) {
+                bool same = false;
+                for (const ProbeVolumeSpec& spec : *scene) same = same || (spec.id == v.id && spec.hash == v.hash);
+                item["stale"] = !same;
+            }
+            volumes.push_back(std::move(item));
+        }
+    }
+    j["volumes"] = std::move(volumes);
+    if (scene) {
+        Json unbaked = Json::array(), live = Json::array();
+        for (const ProbeVolumeSpec& spec : *scene) {
+            const Entity e = world.find_by_id(spec.id);
+            const ProbeVolumeComponent* c = std::as_const(world).get<ProbeVolumeComponent>(e);
+            if (c && c->mode == ProbeVolumeMode::Realtime) {
+                live.push_back(spec.id);  // captured while the game runs: it needs no bake
+                continue;
+            }
+            bool held = false;
+            for (std::size_t n = 0; set && n < set->volumes.size(); ++n) held = held || set->volumes[n].id == spec.id;
+            if (!held) unbaked.push_back(spec.id);
+        }
+        j["unbakedVolumes"] = std::move(unbaked);
+        if (!live.empty()) j["realtimeVolumes"] = std::move(live);
+    }
+}
 }  // namespace
 
 Json Renderer::light_probes_report(World& world, Entity entity) {
     Json j = Json::object();
     j["lightmaps"] = world.settings().lightmaps;
     const ProbeSet* set = light_probes(world);
-    j["baked"] = set != nullptr && set->baked();
+    j["baked"] = set != nullptr && set->any();
     j["probes"] = set ? int(set->size()) : 0;
     j["invalid"] = set ? int(set->invalid_count()) : 0;
     Json groups = Json::array();
@@ -1301,6 +1535,40 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
             if (!find_same_probe_group(*set, scene, g)) unbaked.push_back(g.id);
         j["unbaked"] = std::move(unbaked);
     }
+    report_probe_volumes(world, set, j);
+    std::uint64_t mostBlocks = kProbeVolumeMostBlocks;
+    // Never placed again for this report, which callers repeat until the captures settle: until the renderer has placed
+    // the volumes, only those of the file count.
+    std::optional<std::uint64_t> placed;
+    if (impl_ && initialized()) {
+        const render::PvSystem& pv = impl_->probes.pv;
+        if (pv.active() && !impl_->probes.pvLive.placing()) placed = pv.counters().wanted;
+        if (impl_->qualityOn) mostBlocks = std::uint64_t(std::max(impl_->quality.probeVolumeBlocks, 0));
+        if (pv.active()) {
+            const render::PvCounters c = pv.counters();
+            const bool placing = impl_->probes.pvLive.placing();
+            if (c.captureBlocks > 0 || placing)
+                j["captures"] = Json::object({{"settled", c.settled && !placing},
+                                              {"blocks", c.captureBlocks},
+                                              {"waiting", c.captureFresh},
+                                              {"unsettled", c.capturePending},
+                                              {"done", c.captures}});
+            const std::uint64_t captured =
+                impl_->probes.pvCaptured.valid()
+                    ? std::uint64_t(impl_->probes.pvCaptured.size) * std::uint64_t(impl_->probes.pvCaptured.height) * 8u
+                    : 0u;
+            j["pool"] = Json::object(
+                {{"blocks", c.pool}, {"used", c.used}, {"wanted", c.wanted}, {"bytes", c.bytes + captured}});
+        }
+    }
+    if (const std::vector<LightAdvice> advice =
+            light_advice(world, mostBlocks, placed ? *placed : baked_probe_blocks(world));
+        !advice.empty()) {
+        Json list = Json::array();
+        for (const LightAdvice& a : advice)
+            list.push_back(Json::object({{"entity", a.entity}, {"message", a.message}, {"hint", a.hint}}));
+        j["advice"] = std::move(list);
+    }
     if (entity == kNullEntity) return j;
     Json e =
         Json::object({{"id", world.id_of(entity)},
@@ -1313,14 +1581,16 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
         return j;
     }
     Assets& assets = *impl_->assets;
-    MeshAsset* mesh = assets.mesh(mr->mesh);
+    MeshAsset* mesh = assets.mesh(assets.mesh_name(*mr));  // the displaced mesh, when the frame draws it
     const Animator* anim = nullptr;
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};
     bool morphed = false;
     mesh_cull_bounds(*mesh, world.get<Animator>(entity), bmin, bmax, anim, world.get<MorphWeights>(entity), &morphed);
     const Mat4 model = world.drawn_matrix(entity);
     const Vec3 at = probe_point(world, *mr, model, bmin, bmax);
-    e["position"] = vec3_json(at);
+    // Groups alone are read at the lattice node; ProbeVolumes at the point itself (probe_drawn_light).
+    const bool volumes = set && !set->volumes.empty();
+    e["position"] = vec3_json(volumes ? at : probe_node(at, false));
     // The materials the parts are drawn with (MeshRenderer.materials), as render_scene and split_by_material pick them.
     const bool perPart = mr->materials.is_object() && !mr->materials.empty();
     MaterialAsset* material = mr->material.empty() ? nullptr : assets.material(mr->material);
@@ -1330,7 +1600,8 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
     const bool materialReads =
         !material || (material->ok && !material->full && material->buffers.empty() && material->uv1);
     LightmapUse lm;
-    if (lightmaps && mr->receiveGI && mr->lightmapScale > 0.0f && materialReads && !anim && !perPart) {
+    if (lightmaps && mr->receiveGI && mr->lightmapScale > 0.0f && materialReads && !anim && !perPart &&
+        !displacement::is_name(mesh->key)) {      // as render_scene.cpp: a bake knows only the flat mesh
         static const std::string kCube = "cube";  // not a std::string made for every entity of every frame
         assets.lightmap_use(*lightmaps, world.id_of(entity), *mesh, mr->mesh.empty() ? kCube : mr->mesh, lm);
     }
@@ -1343,9 +1614,12 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
             if (m && m->ok && m->kind != MaterialKind::Mesh) m = nullptr;
             anyReads = anyReads || reads_probes(m);
         }
-    const bool eligible = set && set->baked() && mr->receiveGI && !mr->unlit && !lm.mesh && anyReads;
+    const bool eligible = set && set->any() && mr->receiveGI && !mr->unlit && !lm.mesh && anyReads;
     ProbeLight light;
-    if (eligible) light = probe_light_at(*set, at);
+    if (eligible) {
+        const std::vector<ProbeVolumeRead> reads = probe_volume_reads(world, set->volumes);
+        light = probe_drawn_light(*set, at, reads, probe_light_at(*set, probe_node(at, volumes), &reads));
+    }
     e["source"] = lm.mesh ? "lightmap" : (eligible && light.coverage > 0.0f ? "probes" : "sky");
     e["coverage"] = rounded(light.coverage);
     e["probesUsed"] = light.probesUsed;
@@ -1617,7 +1891,31 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // ---------------------------------------------------------------------------
 // render_world
 // ---------------------------------------------------------------------------
+void RendererTestAccess::set_cluster_compaction(Renderer& r, bool on) {
+    if (r.impl_) r.impl_->clusterCompaction = on;
+}
+std::uint64_t RendererTestAccess::cluster_compacted_draws(Renderer& r) {
+    return r.impl_ ? r.impl_->clusterCompactedDraws : 0;
+}
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
+render::GpuScene* RendererTestAccess::gpu_scene(Renderer& r) { return r.impl_ ? &r.impl_->gpuScene : nullptr; }
+render::VisibilityBuffer* RendererTestAccess::visibility(Renderer& r) {
+    return r.impl_ ? &r.impl_->visibility : nullptr;
+}
+void RendererTestAccess::deny_probe_captures(Renderer& r, bool deny) {
+    if (r.impl_) r.impl_->probes.pvCapturesDenied = deny;
+}
+render::PvCounters RendererTestAccess::probe_volume_counters(const Renderer& r) {
+    if (!r.impl_) return render::PvCounters{};
+    render::PvCounters c = r.impl_->probes.pv.counters();
+    c.settled = c.settled && !r.impl_->probes.pvLive.placing();
+    c.frameCaptures = r.impl_->probes.pvFrameCaptures;
+    return c;
+}
+render::AssetVirtual* RendererTestAccess::virtual_textures(Renderer& r) {
+    return r.impl_ && r.impl_->assets ? &r.impl_->assets->virtual_textures() : nullptr;
+}
+render::Assets* RendererTestAccess::assets(Renderer& r) { return r.impl_ ? r.impl_->assets.get() : nullptr; }
 bool RendererTestAccess::eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward) {
     if (!r.impl_ || !r.impl_->stereoFrame || eye < 0 || eye > 1) return false;
     const CameraInfo& c = r.impl_->stereoFrame->eyes[std::size_t(eye)];
@@ -1658,6 +1956,9 @@ bool RendererTestAccess::geo_cache_bounds(Renderer& r, const World& world, Entit
 }
 render::OceanFft* RendererTestAccess::ocean_fft(Renderer& r) { return r.impl_ ? &r.impl_->oceanFft : nullptr; }
 const render::FrameGraph* RendererTestAccess::frame_graph(Renderer& r) { return r.impl_ ? &r.impl_->graph : nullptr; }
+const render::soft::ClipWorld* RendererTestAccess::software_world(Renderer& r) {
+    return r.impl_ ? r.impl_->softRays.world() : nullptr;
+}
 render::TransientPoolStats RendererTestAccess::transient_stats(Renderer& r) {
     render::TransientPoolStats out;
     if (r.impl_ && r.impl_->transients) {
@@ -1704,6 +2005,7 @@ constexpr DebugViewInfo kDebugViews[] = {
     {DebugView::Normals, "normals", "Normals"},
     {DebugView::Ao, "ao", "Ambient occlusion"},
     {DebugView::Cascades, "cascades", "Shadow cascades"},
+    {DebugView::ShadowPages, "shadowPages", "Shadow pages"},
     {DebugView::Occlusion, "occlusion", "Occlusion culling"},
     {DebugView::MotionVectors, "motionVectors", "Motion vectors"},
     {DebugView::Albedo, "albedo", "Albedo"},
@@ -1711,6 +2013,15 @@ constexpr DebugViewInfo kDebugViews[] = {
     {DebugView::Overdraw, "overdraw", "Overdraw"},
     {DebugView::Cost, "cost", "Shading cost"},
     {DebugView::UvDensity, "uvDensity", "Texel density"},
+    {DebugView::ProbeVolumes, "probeVolumes", "Probe volumes"},
+    {DebugView::VirtualPages, "virtualPages", "Virtual texture pages"},
+    {DebugView::SoftwareFields, "softwareFields", "Software rays: fields"},
+    {DebugView::SoftwareClipmap, "softwareClipmap", "Software rays: clipmap"},
+    {DebugView::SoftwareCache, "softwareCache", "Software rays: lit points"},
+    {DebugView::Clusters, "clusters", "Mesh clusters"},
+    {DebugView::ClusterLevels, "clusterLevels", "Mesh cluster levels"},
+    {DebugView::ClusterTiles, "clusterTiles", "Mesh cluster material tiles"},
+    {DebugView::ClusterStreaming, "clusterStreaming", "Mesh cluster streaming"},
 };
 }  // namespace
 
@@ -1797,6 +2108,17 @@ std::string RendererTestAccess::rt_effect_failure(Renderer& r) {
     return r.impl_ ? r.impl_->rtEffects.failure() : std::string();
 }
 int RendererTestAccess::hiz_cameras(Renderer& r) { return r.impl_ ? int(r.impl_->hizCams.size()) : 0; }
+render::Ssgi* RendererTestAccess::ssgi(Renderer& r) { return r.impl_ ? &r.impl_->ssgi : nullptr; }
+render::SoftRays* RendererTestAccess::soft_rays(Renderer& r) { return r.impl_ ? &r.impl_->softRays : nullptr; }
+std::size_t RendererTestAccess::motion_histories(Renderer& r) { return r.impl_ ? r.impl_->prevModels.size() : 0; }
+std::size_t RendererTestAccess::ray_records(Renderer& r) {
+    return r.impl_ && r.impl_->rayRecords ? r.impl_->rayRecords->records.size() : 0;
+}
+std::array<std::uint64_t, 3> RendererTestAccess::ray_walks(Renderer& r) {
+    if (!r.impl_) return {};
+    return {r.impl_->gpuScene.ray_records_walked(), r.impl_->rtScene.records_walked(),
+            r.impl_->softRays.records_walked()};
+}
 std::uint64_t RendererTestAccess::origin_shifts(Renderer& r) { return r.impl_ ? r.impl_->originShifts : 0; }
 bool RendererTestAccess::origin_watched(Renderer& r, const World* world) {
     return r.impl_ && r.impl_->originWorld == world && r.impl_->originObserver != 0;
@@ -1928,6 +2250,14 @@ void RendererTestAccess::reset_sprite_fx_warning(Renderer& r) {
 void RendererTestAccess::reset_morph_warnings(Renderer& r) {
     if (r.impl_) r.impl_->warnedMorph = r.impl_->warnedMorphPrev = r.impl_->warnedMorphMaterial = false;
 }
+int RendererTestAccess::set_virtual_shadows_support(Renderer& r, int support) {
+    const int before = r.impl_->vsmSupport;
+    r.impl_->vsmSupport = support;
+    r.impl_->vsmWhy = support < 0 ? "a test says so" : "";
+    r.impl_->warnedVsm = false;
+    return before;
+}
+std::uint64_t RendererTestAccess::kept_rows_written(Renderer& r) { return r.impl_->gpu.kept_rows_written(); }
 bool RendererTestAccess::adopt_mesh(Renderer& r, const std::string& key, render::PreparedMesh& mesh) {
     if (!r.impl_ || !r.impl_->assets || r.impl_->assets->has_mesh(key)) return false;
     r.impl_->assets->adopt_mesh(key, mesh, {});
@@ -2205,8 +2535,107 @@ void Renderer::update(World& world) {
     im.updated = true;
 }
 
+void Renderer::set_displacement_limits(std::uint64_t maxTriangles, std::uint64_t fallbackTriangles) {
+    if (impl_ && impl_->assets) impl_->assets->set_displacement_limits(maxTriangles, fallbackTriangles);
+}
+
+bool Renderer::displacements_loading() const {
+    return impl_ && impl_->assets && impl_->assets->displacements_loading();
+}
+
+std::size_t Renderer::displacement_entries() const {
+    return impl_ && impl_->assets ? impl_->assets->displacement_entries() : 0;
+}
+
+std::uint64_t Renderer::displacement_bakes() const {
+    return impl_ && impl_->assets ? impl_->assets->displacement_bakes() : 0;
+}
+void Renderer::set_displacement_upload_budget(std::size_t bytes) {
+    if (impl_ && impl_->assets) impl_->assets->set_displacement_upload_budget(bytes);
+}
+
+void Renderer::wait_displacements() {
+    if (impl_ && impl_->assets) impl_->assets->wait_displacements();
+}
+
 void Renderer::set_import_limits(const ImportLimits& limits) {
     if (impl_ && impl_->assets) impl_->assets->set_import_limits(limits);
+}
+
+void Renderer::set_texture_streaming(const render::TextureStreamingSettings& settings, double uploadBudgetMB) {
+    if (!impl_ || !impl_->assets) return;
+    const double mb = std::clamp(uploadBudgetMB, 0.0, 4096.0);  // false for NaN too
+    impl_->assets->set_texture_streaming(settings, std::uint64_t(mb * 1024.0 * 1024.0));
+    impl_->assets->set_streaming_budget_cap(impl_->quality.textureBudgetMB);
+}
+
+render::TextureStreamingStats Renderer::texture_streaming_stats() const {
+    return impl_ && impl_->assets ? impl_->assets->streaming_stats() : render::TextureStreamingStats{};
+}
+
+bool Renderer::preload_virtual_area(std::string_view path, const std::array<float, 4>& uv, int level) {
+    return !impl_ || !impl_->assets || impl_->assets->virtual_textures().preload_area(std::string(path), uv, level);
+}
+
+render::SoftwareRaysStats Renderer::software_rays_stats() const {
+    return impl_ ? impl_->softRays.stats() : render::SoftwareRaysStats{};
+}
+
+void Renderer::set_software_rays_exact(bool exact) {
+    if (impl_) impl_->softRays.set_exact(exact);
+}
+
+bool Renderer::software_rays_loading() const { return impl_ && impl_->softRays.loading(); }
+
+void Renderer::finish_software_rays() {
+    if (impl_) impl_->softRays.finish();
+}
+
+render::VirtualTextureStats Renderer::virtual_texture_stats() const {
+    render::VirtualTextureStats out;
+    if (impl_ && impl_->assets) {
+        out = impl_->assets->virtual_stats();
+        out.feedbackReads = impl_->vtFeedback.reads();
+    }
+    return out;
+}
+
+int Renderer::complete_texture_streaming() { return impl_->assets ? impl_->assets->complete_streaming() : 0; }
+
+bool Renderer::shadow_pages_cut() const {
+    return impl_ && impl_->vsm && impl_->vsm->cut && impl_->vsm->frame == impl_->vsmFrame;
+}
+
+void Renderer::set_streamed_cells(World& world, const WorldCellSet* cells, bool exact) {
+    if (!impl_ || !impl_->assets) return;
+    Impl& im = *impl_;
+    // Cell by cell only where the pixels read the volumes: the per-object fallback reads whole sets.
+    const bool pixels = cells && initialized() && feature_on(player_features(), Feature::Lighting3D) &&
+                        feature_on(player_features(), Feature::Mesh3D) && !im.probes.gpu.pv_unusable() &&
+                        !im.probes.pv.failed();
+    im.assets->set_probe_streaming(pixels);
+    im.probes.pv.set_cells(cells, exact);
+    im.probes.pv.stream(world);
+}
+
+int Renderer::complete_probe_volumes() {
+    if (!impl_ || !initialized()) return 0;
+    int missing = impl_->probes.pv.complete();
+    // A realtime volume being placed is waited for: the next picture has its bricks (their light is captured over frames).
+    if (impl_->probes.pvLive.placing()) {
+        impl_->probes.pvLive.finish();
+        ++missing;
+    }
+    return missing;
+}
+
+bool Renderer::probe_volumes_ready(const World& world, bool drawn) const {
+    // A realtime volume being placed shows nothing yet, and a picture of it would change.
+    return !impl_ || (impl_->probes.pv.ready(world, drawn) && !(drawn && impl_->probes.pvLive.placing()));
+}
+
+int Renderer::complete_shadow_pages() {
+    return impl_ && initialized() && impl_->vsm ? render::vsm_complete(*impl_->vsm, impl_->gpu) : 0;
 }
 
 void Renderer::set_scale_mode(ScaleMode mode) {
@@ -2364,6 +2793,7 @@ void Renderer::Impl::render(World& world, float dt) {
     stillWork = {};
     stillDenoiserPasses = rtDenoiser.passes();
     stillCustomPasses = customPost.history_passes();
+    const std::uint64_t dropsBefore = gpu.has_device() ? gpu.device().uniform_drops() : 0;
     lodFades.begin_frame(&world, cut_view_histories(world));
     materialsCounted.clear();
     anyFrameRendered = true;
@@ -2466,6 +2896,8 @@ void Renderer::Impl::render(World& world, float dt) {
     ++shadowCache.tick;  // one per drawn frame, not per camera: every camera of this frame keeps the rows it reads
     tileAnimCache.begin_frame();
     assets->begin_material_frame();  // the sets of values 2D items use with a material (Assets::sprite_material)
+    assets->update_streaming();      // texture streaming: what the last frame asked for becomes resident
+    assets->update_displacements(world);
     ramps.begin_frame();
     if (world.scene_path() != lights2dScene) {
         lights2dScene = world.scene_path();
@@ -2673,10 +3105,80 @@ void Renderer::Impl::render(World& world, float dt) {
             world);  // the boxes the meshes pick their reflection probes from (the probes captured in earlier frames)
     else
         probeVolumes.clear();
+    // The ProbeVolumes, before the scene's meshes are gathered: where they light the pixels, no mesh reads them for itself.
+    bool volumesOnGpu = false;
+    if (lighting3d && feature_on(player_features(), Feature::Mesh3D)) {
+        std::vector<PvEye>& cameras = probes.pvCameras;
+        cameras.clear();
+        for (const Frame& f : frames)
+            if (f.wantWorld) cameras.push_back({f.cam.position, f.cam.forward});
+        volumesOnGpu = pv_frame(world, cameras);
+    }
+    renderScene.set_volumes_on_gpu(volumesOnGpu);
     // Without Mesh3D no mesh is ever drawn, so the scene of meshes is not built: it would load the mesh and texture assets of
     // every MeshRenderer of the world for nothing (its list stays empty).
-    if (feature_on(player_features(), Feature::Mesh3D))
-        renderScene.build(world, *assets, kNullEntity, !targetCams.empty(), &probeVolumes);
+    if (feature_on(player_features(), Feature::Mesh3D)) {
+        // M129.1b: render.gpuDriven, where the whole frame can take it (docs/design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md):
+        // every camera draws the same records; rays are given them apart (rayRecords below).
+        // What a single mesh needs keeps that mesh on the CPU (GpuScene::stays); these keep the whole scene there.
+        const gpu::Features features = gpu.device().features();
+        bool masked = false;
+        for (const Frame& f : frames) masked = masked || (f.wantWorld && (!f.mask.empty() || f.cam.studio));
+        for (const Frame& f : targetFrames) masked = masked || !f.mask.empty() || f.cam.studio;
+        for (const auto& v : viewFrames) masked = masked || !v.second.mask.empty() || v.second.cam.studio;
+        const char* off = nullptr;
+        if (!features.compute || !features.drawIndirect)
+            off = "no compute shaders or indirect draws";
+        else if (stereoView)
+            off = "stereo";
+        else if (debugView != DebugView::None && !is_cluster_view(debugView) && !is_counting_view(debugView))
+            off = "render debug view";
+        else if (masked)
+            off = "a camera with a tag mask or a studio camera";
+        if (gpuDriven && !off && !gpuScene.prepare(gpu)) off = "the culling shader or a buffer could not be made";
+        const bool gpuScene3d = gpuDriven && !off;
+        if (!gpuScene3d && !gpuScene.empty()) {
+            keep_histories(prevModels, gpuScene.hand_over(), postSerial);
+            gpuScene.reset(gpu);
+        }
+        if (gpuDriven && off) stats.gpuOff = off;
+        // A probe or GI capture draws the levels of detail the main camera sees (CPU: its picks; the records: its lens).
+        gpuCaptureLens.reset();
+        for (const Frame& f : frames)
+            if (f.wantWorld && !gpuCaptureLens) gpuCaptureLens = f.cam;
+        // Skinned and morphed meshes are records too, but where rays walk the scene: they need the posed triangles,
+        // which the CPU path's draws say (rt_skin.h).
+        if (gpuScene3d)
+            gpuScene.set_skinning(!noPaletteSampling && !assets->accel_input() && !soft_traces(world) &&
+                                      gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample,
+                                  std::clamp(quality.maxActiveMorphTargets, 1, kMorphMaxActive),
+                                  std::max(1, std::min({paletteRowCap, render::kPrevPaletteMaxRows,
+                                                        gpu.device().limits().maxImageSize2d})));
+        renderScene.build(world, *assets, kNullEntity, !targetCams.empty(), &probeVolumes,
+                          gpuScene3d ? &gpuScene : nullptr, &gpu, gpu.linear());
+        // Rays reach the whole scene whoever draws it: they take the records at the levels the culling shader picks.
+        if (gpuScene3d && (assets->accel_input() || soft_traces(world))) {
+            render::GpuRayLens lens;
+            if (gpuCaptureLens) {
+                lens.position = gpuCaptureLens->position;
+                lens.lodDistanceScale = qualityOn ? std::max(quality.lodDistanceScale, 1.0f) : 1.0f;
+                lens.view = {gpuCaptureLens->perspective, gpuCaptureLens->fov, gpuCaptureLens->halfH};
+            }
+            rayRecords = &gpuScene.ray_records(gpuCaptureLens ? &lens : nullptr);
+        }
+        if (gpuScene3d) {
+            // A mesh that changed path keeps its motion history: the records that went back first, then the new ones.
+            keep_histories(prevModels, gpuScene.left(), postSerial);
+            for (const Entity e : gpuScene.joined())
+                if (const auto it = prevModels.find(e.bits());
+                    it != prevModels.end() && it->second.frame == postSerial)  // drawn in the frame before
+                    gpuScene.inherit(e, it->second.cur);
+        }
+        if (gpuScene3d)
+            for (std::size_t why = 1; why < gpuScene.stayed().size(); ++why)
+                if (const int n = gpuScene.stayed()[why])
+                    stats.gpuStayed.emplace_back(render::gpu_stay_name(render::GpuStay(why)), n);
+    }
     if (lighting3d) probes_note_picks();
     struct MeshRef {
         Entity e;
@@ -2918,12 +3420,24 @@ void Renderer::Impl::render(World& world, float dt) {
         stats.geometryCacheVertices = int(std::min<std::uint64_t>(g.vertices, 0x7fffffffu));
         stats.geometryCacheBytes = g.gpuBytes + g.frameBytes;
     }
-    renderScene.reset();  // it points into the world, which the game may change before the next frame
+    reset_render_scene();  // it points into the world, which the game may change before the next frame
     lodFades.end_frame();
     release_unused_views();
     assets->set_drawing(false);
     debug.clear();
     gpuTimer.end();  // closes the query begun above even if the profiler was switched off meanwhile
+    if (gpu.has_device()) {
+        stats.uniformBytes = gpu.device().uniform_bytes();
+        stats.uniformDrops = int(std::min<std::uint64_t>(gpu.device().uniform_drops() - dropsBefore, 0x7fffffffu));
+        if (stats.uniformDrops > 0 && !uniformsWarned) {
+            uniformsWarned = true;
+            FA_ERROR("render",
+                     "A frame needs more uniform memory than the GPU backend holds for one: {} blocks were refused and "
+                     "their draws were left out. Hint: fewer draws a frame (cameras, shadow casters, material "
+                     "overrides; render.gpuDriven draws static meshes with far fewer)",
+                     stats.uniformDrops);
+        }
+    }
     auto t1 = std::chrono::steady_clock::now();
     stats.cpuMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
 }
@@ -2971,6 +3485,7 @@ void Renderer::end_frame() {
         impl_->gpu.note_commit();
     }
     impl_->inFrame = false;
+    impl_->visibility.end_frame(impl_->gpu);
 }
 
 std::string Renderer::create_runtime_texture(const Image& img, std::string* error, bool keepCpuCopy) {
@@ -3064,6 +3579,21 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
             const bool srgbMips =
                 !data && impl_ && impl_->gpu.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
             const bool ktx2 = feature_on(player_features(), Feature::KTX2);  // read here, not on the IO thread
+            // A virtual texture reads nothing ahead: its pages are read as the picture wants them.
+            if (impl_ && assets::packed_texture(path).atlas.empty() && impl_->assets->virtual_textures().claims(path)) {
+                w.read = [path]() -> Result<IoFile> { return IoFile{path, {}}; };
+                w.decode = [path, data](IoFile&) {
+                    auto p = std::make_shared<PreparedTexture>();
+                    p->key = path;
+                    p->data = data;
+                    p->virtualTexture = true;
+                    IoResult r;
+                    r.ok = true;
+                    r.value = std::move(p);
+                    return r;
+                };
+                break;
+            }
             w.read = [path, useKtx2 = ktx2]() -> Result<IoFile> {
                 // As Assets::load_texture: an export packed it into an atlas (read the atlas), or made a KTX2 twin.
                 const assets::PackedTexture packed = assets::packed_texture(path);
@@ -3071,7 +3601,7 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
                 const std::string twin =
                     fs::extension(key) == kTextureTwinExtension ? key : key + kTextureTwinExtension;
                 // Without KTX2 the player has no twin decoder: the key itself is read (a PNG with a twin is no failure).
-                return background_read(useKtx2 && fs::exists(twin) ? twin : key);
+                return background_read((useKtx2 ? fs::exists(twin) : usable_texture_twin(twin)) ? twin : key);
             };
             w.decode = [path, data, format, srgbMips, limits = impl_->assets->import_limits()](IoFile& f) {
                 const assets::PackedTexture packed = assets::packed_texture(path);
@@ -3128,14 +3658,21 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
     return w;
 }
 
-std::uint64_t Renderer::adopt_background(std::string_view pathIn, BackgroundKind kind, IoResult& result) {
+void Renderer::request_full_texture(std::string_view path) {
+    if (!impl_ || !impl_->assets) return;
+    const assets::PackedTexture packed = assets::packed_texture(std::string(path));
+    if (packed.atlas.empty()) impl_->assets->want_loaded_texture(std::string(path));
+}
+
+std::uint64_t Renderer::adopt_background(std::string_view pathIn, BackgroundKind kind, IoResult& result,
+                                         bool fullTexture) {
     if (!impl_ || !impl_->assets || !result.ok || !result.value) return 0;
     const std::string path(pathIn);
     switch (kind) {
         case BackgroundKind::Texture:
         case BackgroundKind::DataTexture:
             return impl_->assets->adopt_texture(*std::static_pointer_cast<PreparedTexture>(result.value),
-                                                std::move(result.files));
+                                                std::move(result.files), fullTexture);
         case BackgroundKind::Model:
             return impl_->assets->adopt_mesh(path, *std::static_pointer_cast<PreparedMesh>(result.value),
                                              std::move(result.files));

@@ -37,6 +37,7 @@
 #include "fa/core/json.h"
 #include "fa/core/types.h"
 #include "fa/scene/ui_tooltip.h"
+#include "fa/render/texture_streaming_settings.h"
 #include "fa/render/renderer.h"
 #include "fa/render/graphics_preset.h"
 #include "fa/render/dynamic_resolution.h"
@@ -160,6 +161,10 @@ struct ProjectSettings {
     // docs/rendering/RENDERING_SCREENS.md): show the picture the way an old display would, in one output-size pass at the end of the frame. "none"
     // (the default) adds no pass and allocates nothing; scripts change it with window.screen.
     render::ScreenSettings screen;
+    // "render": {"textureStreaming": {"enabled", "budgetMB", "mobileBudgetMB", "webBudgetMB"}} (M128,
+    // docs/assets/ASSETS_STREAMING.md): textures keep on the GPU the mip levels the picture needs, within a budget. Off
+    // (the default) loads every texture whole, as every earlier version.
+    render::TextureStreamingSettings textureStreaming;
     // "render": {"graphicsPreset": "high"} (M76-P6a, docs/UPSCALING_PRESETS.md "Graphics presets"): the preset a run starts with. custom (default) = none.
     render::GraphicsPreset graphicsPreset = render::GraphicsPreset::Custom;
     // "render": {"backend": "vulkan"} (M77-P9a, docs/RENDERING.md, "Choosing the GPU backend"): the GPU backend the
@@ -173,6 +178,32 @@ struct ProjectSettings {
     // same.
     bool renderAsyncCompute = true;
     bool renderMultiThreadRecording = true;
+    // "render": {"meshClusters": true} (M129.2 and M129.3, docs/assets/ASSETS_MESH_CLUSTERS.md): export and import make
+    // the cluster files of dense static models, and with gpuDriven the GPU chooses and draws their clusters. Off by
+    // default. meshClusterError: how far from the whole mesh the chosen clusters may be on screen, in pixels.
+    bool renderMeshClusters = false;
+    float renderMeshClusterError = 1.0f;
+    // "render": {"meshClusterRayDetail": 0.05} (M129.4b2): under meshClusters, the share of a clustered model's triangles
+    // that ray tracing traces at most (0.001 to 1: the whole mesh).
+    float renderMeshClusterRayDetail = 0.05f;
+    // "render": {"displacementTriangles", "displacementFallbackTriangles"} (M129.5a,
+    // docs/assets/ASSETS_DISPLACEMENT.md): the most triangles a displaced mesh is subdivided to, and the most it is drawn
+    // with without clusters.
+    int renderDisplacementTriangles = 4'000'000;
+    int renderDisplacementFallbackTriangles = 200'000;
+    // "render": {"terrainDisplacementTriangles": 500000} (docs/BIG_WORLDS_RELIEF.md): the most triangles the
+    // finer grids of a Terrain with displacement draw; 0 = no terrain relief.
+    int renderTerrainDisplacementTriangles = 500'000;
+    // "render": {"meshClusterBudget": 512} (M129.4a): the GPU memory the clusters share, in MB, 16 to 2047; 0 (unwritten)
+    // is the platform's: 512, and 256 on Android and iOS.
+    int renderMeshClusterBudget = 0;
+    // "render": {"clusterVisibility": "auto"} (M129.3): whether the clusters of an opaque mesh are drawn as ids first and
+    // their materials evaluated once per pixel after. "auto" (the default) does it where it was measured to be faster,
+    // "on" asks for it (the same places: elsewhere the clusters are drawn forward), "off" never.
+    std::string renderClusterVisibility = "auto";
+    // "render": {"gpuDriven": true} (M129.1b, docs/design/ARCHITECTURE_RENDERING_GPU_DRIVEN.md): the static opaque meshes
+    // are culled and drawn by the GPU. Off by default; where the backend cannot, the CPU path draws.
+    bool renderGpuDriven = false;
     // "importLimits": {"maxImagePixels", "maxLayers", ...} (docs/assets/ASSETS_IMPORT.md, "Import limits"): the size limits the importers and decoders check
     // before they allocate. The defaults are the ImportLimits defaults; the tools pass these to the importers.
     ImportLimits importLimits;

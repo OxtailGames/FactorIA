@@ -4,8 +4,9 @@ Part of [FactorIA architecture](ARCHITECTURE.md) (the entry page lists every pag
 [ARCHITECTURE_RENDERING.md](ARCHITECTURE_RENDERING.md)). The engine's own GPU interface, `fa::gpu`, which the
 renderer moves onto during M77 so that the D3D12 and Vulkan backends can sit next to sokol_gfx. Its code is in
 `engine/render/src/gpu/` (private to `fa_render`); its tests are `engine/render/tests/gpu_interface_tests.cpp`
-(ctest `render_gpu_interface_core`, no GPU needed). The Vulkan backend has a page of its own,
-[ARCHITECTURE_RENDERING_VULKAN.md](ARCHITECTURE_RENDERING_VULKAN.md), the D3D12 backend on
+(ctest `render_gpu_interface_core`, no GPU needed). Indirect draws and the shared
+geometry buffers are on [ARCHITECTURE_RENDERING_GPU_DRIVEN.md](ARCHITECTURE_RENDERING_GPU_DRIVEN.md). The Vulkan backend has a page
+of its own, [ARCHITECTURE_RENDERING_VULKAN.md](ARCHITECTURE_RENDERING_VULKAN.md), the D3D12 backend on
 [ARCHITECTURE_RENDERING_D3D12.md](ARCHITECTURE_RENDERING_D3D12.md); the backends' own tests are
 `d3d12_device_tests.cpp` and `vulkan_device_tests.cpp` (ctests `render_d3d12_device`, `render_vulkan_device`).
 

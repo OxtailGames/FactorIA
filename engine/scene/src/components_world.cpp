@@ -12,6 +12,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/component_features.h"
 #include "fa/scene/shells.h"
+#include "fa/scene/terrain_relief.h"
 
 namespace fa {
 
@@ -340,8 +341,17 @@ std::vector<WorldProblem> terrain_problems(const Terrain3D& t) {
                     "Terrain.layers has " + std::to_string(t.layers.size()) + " layers, but the most is " +
                         std::to_string(kMaxTerrainLayers),
                     "Merge layers: a terrain paints up to 8, 4 per splat map.");
-        const std::vector<std::string> known = {"albedo",   "normal",      "tileSize", "roughness",
-                                                "metallic", "normalScale", "surface"};
+        const std::vector<std::string> known = {"albedo",
+                                                "normal",
+                                                "tileSize",
+                                                "roughness",
+                                                "metallic",
+                                                "normalScale",
+                                                "surface",
+                                                "displacementMap",
+                                                "displacementChannel",
+                                                "displacementScale",
+                                                "displacementMiddle"};
         for (std::size_t i = 0; i < t.layers.size(); ++i) {
             const Json& l = t.layers[i];
             const std::string at = "/layers/" + std::to_string(i), what = "Terrain.layers[" + std::to_string(i) + "]";
@@ -362,6 +372,16 @@ std::vector<WorldProblem> terrain_problems(const Terrain3D& t) {
             check_number(out, l, "roughness", at, 0.0, 1.0, what);
             check_number(out, l, "metallic", at, 0.0, 1.0, what);
             check_number(out, l, "normalScale", at, 0.0, 4.0, what);
+            check_path(out, l, "displacementMap", at, false, what, "\"terrain/grass_h.png\"");
+            check_number(out, l, "displacementScale", at, -100.0, 100.0, what);
+            check_number(out, l, "displacementMiddle", at, 0.0, 1.0, what);
+            if (l.contains("displacementChannel") &&
+                (!l["displacementChannel"].is_string() ||
+                 terrain_relief_channel(l["displacementChannel"].get<std::string>()) < 0))
+                problem(out, true, at + "/displacementChannel",
+                        what + " \"displacementChannel\" must be \"r\", \"g\", \"b\" or \"a\", got " +
+                            describe_json_value(l["displacementChannel"]),
+                        "Write for example \"displacementChannel\": \"r\".");
             if (l.contains("surface") && !l["surface"].is_string())
                 problem(out, true, at + "/surface",
                         what + " \"surface\" must be the name of a surface, got " + describe_json_value(l["surface"]),
@@ -776,6 +796,9 @@ static void register_terrain_components(TypeRegistry& r) {
                "the textures covers (default 4, above 0); roughness and metallic 0..1 (defaults 0.9 and 0); "
                "normalScale 0..4 (default 1). `surface` names the ground a wheel meets on the layer (grass, gravel... "
                "as Collider3D.surface; none = asphalt). "
+               "`displacementMap` (a height map), `displacementChannel` (\"r\"), `displacementScale` (metres from 0 to "
+               "1, -100..100, default 0.05) and `displacementMiddle` (the value that does not move, 0.5) as "
+               "MeshRenderer's: with Terrain.displacement the layer moves the ground. "
                "All the albedo textures must share one size (at most 4096 x 4096), and "
                "so must all "
                "the normal textures: the layers are packed into texture arrays (8 layers of separate textures would "
@@ -807,12 +830,50 @@ static void register_terrain_components(TypeRegistry& r) {
                "Collider3D; an entity that has its own Collider3D keeps that one. A RigidBody3D that is not static "
                "on the entity is refused. false = visual only. The collider copies the heights as 32-bit floats: "
                "67 MB at 4097 x 4097 samples.")
+        .field("displacedCollision", &Terrain3D::displacedCollision,
+               "true: the collider's samples (and so what a body rests on and a ray hits) include the relief of the "
+               "layers' displacementMap, with heightBlend. It has the heightmap's resolution: each map is averaged to "
+               "the spacing of the samples, so detail smaller than that is not there. The same on every platform. "
+               "The relief is added whether displacement is on or not; false (default) = the heightmap alone.")
         .field("weatherResponse", &Terrain3D::weatherResponse,
                "0..1: how much the Weather's look shows on the ground (default 1): the layers darken and get shiny "
                "when wet (Weather wetness) and snow whitens the slopes that look up (snowCover, the same smooth ramp "
                "as every mesh: it starts at about 70 degrees from vertical and is full at 41). 0 turns the look off, "
                "0.5 is half as strong. The lightning flash is not scaled. With no Weather in the scene nothing "
                "changes. Drawn since M109.")
+        .range(0, 1)
+        .field(
+            "lightChannels", &Terrain3D::lightChannels,
+            "Bit mask of the light channels of the ground, bits 0..7 (-1 = every channel), as "
+            "MeshRenderer.lightChannels: a Light lights the terrain only when its lightChannels share a bit with it. "
+            "Default 1, the channel every light is on by default.")
+        .range(-1, 255)
+        .enum_field(
+            "groundTexture", &Terrain3D::groundTexture, {"off", "on"},
+            "on: the layers, the roads and the decals marked inGroundTexture are composed once into pages of a "
+            "texture and the terrain reads them with one lookup, instead of blending its layers in every pixel "
+            "every frame; a mesh with groundBlend fades into it. Only the pages a camera needs are made, a few a "
+            "frame, and again where the terrain or what lies on it changes. Needs lit 3D. Default off "
+            "(docs/rendering/RENDERING_GROUND.md).")
+        .field("groundTexelsPerMetre", &Terrain3D::groundTexelsPerMetre,
+               "Texels per metre of the ground texture at its finest (groundTexture on). Closer than that, the layers "
+               "are blended per pixel again, faded in over one level. A terrain's texture has at most 16384 texels a "
+               "side, which lowers it for a large terrain (512 m: 32). Default 32 (about 3 cm a texel).")
+        .range(1, 256)
+        .field("displacement", &Terrain3D::displacement,
+               "true: the layers that have a displacementMap move the ground up and down near the camera: the tiles "
+               "there get finer vertex grids (up to 32 times), and the height fades out from 0.7 to 1 times "
+               "displacementDistance. Shadows, the depth prepass and foliage follow; the collider only with "
+               "displacedCollision. The project setting render.terrainDisplacementTriangles limits the triangles it "
+               "adds. Needs lodQuality 0.71 or more. Default false.")
+        .field("displacementDistance", &Terrain3D::displacementDistance,
+               "Metres from the camera, in the terrain's local space, within which displacement moves the ground, "
+               "4 to 90 (at most half of the finest level's reach). Default 24.")
+        .range(4, 90)
+        .field("heightBlend", &Terrain3D::heightBlend,
+               "0..1: how much the height of the layers' displacementMap shapes their blend (a layer without a map "
+               "counts as the middle height): 0 (default) = the splat weights alone, 1 = the layer that stands out "
+               "wins with a short transition, so stones show through sand. Colour and relief follow the same weights.")
         .range(0, 1);
 
     r.add<Foliage>(
@@ -930,7 +991,11 @@ static void register_terrain_components(TypeRegistry& r) {
                "Default 100.")
         .range(0, 100000)
         .field("castShadows", &Foliage::castShadows,
-               "Whether the instances cast shadows. false (default): grass seldom needs them and they cost a lot.");
+               "Whether the instances cast shadows. false (default): grass seldom needs them and they cost a lot.")
+        .enum_field("cutoutShadow", &Foliage::cutoutShadow, {"hard", "soft", "auto"},
+                    "The shadow-map shadow of the instances' cut-out parts, as MeshRenderer.cutoutShadow: hard "
+                    "(default), soft, or auto (soft where alpha to coverage smooths the picture's edges). It needs "
+                    "castShadows.");
 
     r.add<ScatterRule>(
          "ScatterRule",

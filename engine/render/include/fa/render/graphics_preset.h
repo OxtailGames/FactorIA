@@ -44,6 +44,11 @@ std::optional<GraphicsPreset> parse_graphics_preset(std::string_view name);
 // light that passes through leaves (MeshRenderer.leafTransmission).
 enum class VegetationQuality : std::int32_t { Off, Cheap, Full };
 
+// The most the screen-probe gather of SceneSettings.globalIllumination "gather" may spend (M126.4). Off: it is not drawn (the
+// renderer falls back to the screen-space GI, then to the probes). Low: a probe for each 24 x 24 pixels, 8 rays a
+// frame. Medium: 16 x 16 and 8 rays, with a second probe where an edge cuts a tile. High: as Medium with 16 rays.
+enum class GatherQuality : std::int32_t { Off, Low, Medium, High };
+
 // The limits of one quality layer. Every field is a cap on what the scene asks for; the defaults are the loosest value, i.e. no limit.
 // A bool is "may be drawn" (false switches the feature off whatever the scene says), a number is the most the renderer uses.
 struct QualityLimits {
@@ -51,6 +56,9 @@ struct QualityLimits {
     bool temporalAA = true;
     bool ssao = true;
     SsaoQuality ssaoQuality = SsaoQuality::Ultra;  // the most directions and steps of the ambient occlusion
+    bool ssgi = true;                              // the screen-space global illumination
+    SsgiQuality ssgiQuality = SsgiQuality::Ultra;  // its most slices and steps (ultra alone traces at full resolution)
+    GatherQuality gather = GatherQuality::High;    // the screen-probe gather of SceneSettings.globalIllumination
     bool ssr =
         true;  // also the screen-space walk of the 3D water's mirror (Water.reflection): off, its mirror is the probes and the sky
     int ssrSteps =
@@ -61,13 +69,14 @@ struct QualityLimits {
     bool motionBlur = true;
     int motionBlurSamples = 32;  // taps along the movement (the effect's own range is 4..32)
     // Shadows (SceneSettings, Light).
-    int shadowCascades = 4;      // cascades of the directional light's map (1..4)
-    int shadowAtlasSize = 8192;  // texels per side of the shadow atlas
-    int shadowTileSize = 4096;   // texels per side of one shadow map a light asks for with Light.shadowResolution
-    bool softShadows = true;     // false: a PCSS light (Light.shadowFilter pcss) is drawn with the plain PCF filter
-    bool localShadows = true;    // shadows of point and spot lights
-    bool contactShadows = true;  // the screen-space contact shadows
-    bool volumetricFog = true;   // SceneSettings.volumetricFog
+    int shadowCascades = 4;       // cascades of the directional light's map (1..4)
+    int shadowAtlasSize = 8192;   // texels per side of the shadow atlas
+    int shadowTileSize = 4096;    // texels per side of one shadow map a light asks for with Light.shadowResolution
+    int shadowPageBudget = 3600;  // physical pages of the virtual shadow maps (SceneSettings.shadowPageBudget)
+    bool softShadows = true;      // false: a PCSS light (Light.shadowFilter pcss) is drawn with the plain PCF filter
+    bool localShadows = true;     // shadows of point and spot lights
+    bool contactShadows = true;   // the screen-space contact shadows
+    bool volumetricFog = true;    // SceneSettings.volumetricFog
     VolumetricQuality volumetricQuality = VolumetricQuality::High;
     // Level of detail and big worlds (M75).
     float lodDistanceScale =
@@ -110,9 +119,13 @@ struct QualityLimits {
     float animatedImpostorDistance = 100000.0f;
     int maxCrowdAgents = 100000;
     int bakedAnimationTexels = 4 * 1024 * 1024;
+    // Texture streaming (M128, docs/assets/ASSETS_STREAMING.md): caps the project's budget of render.textureStreaming, in MB.
+    int textureBudgetMB = 65536;
 
     // Realtime global illumination (M73).
-    int realtimeGiProbesPerFrame = 32;  // caps RealtimeGI.probesPerFrame (1..32): how fast the probe grid updates
+    int realtimeGiProbesPerFrame =
+        32;                        // caps RealtimeGI/ProbeVolume.probesPerFrame (1..32): how fast the probes update
+    int probeVolumeBlocks = 8192;  // ProbeVolume probes held on the GPU at once, at most (2048 on mobile and web)
     // Ray tracing (M79, docs/RAY_TRACING.md): what render.rayTracing may ask for. A preset only CAPS the project's setting, never turns it on:
     // a game whose `render.rayTracing.enabled` is false traces nothing under any preset, and an effect the game left off stays off. The
     // defaults are the loosest value, so `custom` and ultra leave the game's own setting as it is. A device that cannot trace rays is not

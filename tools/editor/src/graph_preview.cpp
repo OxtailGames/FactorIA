@@ -1,6 +1,8 @@
 // The Graph panel's live preview (graph_preview.h).
 #include "graph_preview.h"
 
+#include "editor_strings.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -22,6 +24,8 @@
 #include "fa/tooling/shaders.h"
 
 namespace fa::editor {
+
+using toolui::operator""_k;
 
 namespace stdfs = std::filesystem;
 
@@ -95,6 +99,9 @@ PreviewPlan preview_plan(const std::string& kind) {
                       "the Scene view.";
     } else if (kind == "post") {
         plan.kind = PreviewKind::Post;
+    } else if (kind == "light") {
+        plan.kind = PreviewKind::None;
+        plan.reason = english_of(toolui::Text("editor.graph_preview.reason_light"_k));
     } else if (kind == "compute") {
         plan.kind = PreviewKind::None;
         plan.reason =

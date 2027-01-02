@@ -6937,7 +6937,8 @@ NATIVE(testAppEvent) {  // (0 suspend, 1 resume, 2 focus, 3 blur)
     return JS_UNDEFINED;
 }
 
-// (kind 0 scene preload | 1 assets | 2 async scene load, path | [paths], props?) -> {id} | {mistake: {message, hint}}
+// (kind 0 scene preload | 1 assets | 2 async scene load, path | [paths], props? (1: the load's options)) -> {id} |
+// {mistake: {message, hint}}
 NATIVE(preloadStart) {
     SETUP;
     const double k = arg_num(ctx, argc, argv, 0, 0);
@@ -6953,7 +6954,7 @@ NATIVE(preloadStart) {
     if (const std::string_view why = client_refusal(*I); kind == 2 && !why.empty())
         return throw_err(ctx, "scene.load: " + std::string(why));
     std::optional<Json> props;
-    if (kind == 2 && argc > 2 && !JS_IsUndefined(argv[2]) && !JS_IsNull(argv[2])) props = I->to_json(argv[2]);
+    if (kind != 0 && argc > 2 && !JS_IsUndefined(argv[2]) && !JS_IsNull(argv[2])) props = I->to_json(argv[2]);
     Result<int> r = I->host->background_load_start(kind, paths, props ? &*props : nullptr);
     JSValue o = JS_NewObject(ctx);
     if (!r.ok()) {

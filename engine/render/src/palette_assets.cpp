@@ -4,6 +4,7 @@
 #include <format>
 
 #include "fa/core/fs.h"
+#include "fa/core/ktx2_file.h"
 #include "fa/core/log.h"
 #include "fa/core/palette.h"
 #include "fa/core/strings.h"
@@ -88,7 +89,8 @@ const PaletteAsset* Assets::palette(const std::string& nameIn) {
     if (builtin) {
         loaded = *builtin;
     } else {
-        if (!fs::exists(key)) {
+        const std::string file = picture_file(key);
+        if (!fs::exists(file)) {
             const bool looksLikeFile = key.find('/') != std::string::npos || key.find('.') != std::string::npos;
             if (!looksLikeFile)
                 return fail(
@@ -99,7 +101,7 @@ const PaletteAsset* Assets::palette(const std::string& nameIn) {
                         "Set PostProcess.palette to a built-in palette name or to a .pal, .gpl, .hex or .png file in "
                         "the project.");
         }
-        const std::int64_t bytes = fs::file_size(key);
+        const std::int64_t bytes = fs::file_size(file);
         if (bytes > kMaxPaletteFileBytes)
             return fail(std::format("palette '{}' is {} MB, over the {} MB a palette file may have", key, bytes >> 20,
                                     kMaxPaletteFileBytes >> 20),
@@ -114,7 +116,7 @@ const PaletteAsset* Assets::palette(const std::string& nameIn) {
                     what);
             return true;
         };
-        auto data = fs::read_bytes(key);
+        auto data = fs::read_bytes(file);
         if (!data) {
             if (retry_once("could not be read: " + data.error().message)) return nullptr;
             return fail(std::format("palette '{}' could not be read: {}", key, data.error().message),

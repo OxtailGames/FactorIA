@@ -12,6 +12,7 @@
 #include <unordered_map>
 
 #include "model_uv_internal.h"
+#include "fa/core/features.h"
 #include "xatlas.h"
 
 namespace fa::uv {
@@ -40,6 +41,8 @@ float signed_area2(Vec2 a, Vec2 b, Vec2 c) { return cross(b - a, c - a); }
 
 Result<bool> unwrap_parts(Work& w, const std::vector<std::vector<std::uint32_t>>& partTris, float texelsPerMeter,
                           const std::string& seams) {
+    if (!feature_on(player_features(), Feature::Mesh3D))
+        return feature_unavailable_error("the UV unwrap of a mesh", Feature::Mesh3D, "the call that unwraps it");
     const ModelMesh& mesh = *w.mesh;
     const bool hasNormals = mesh.normals.size() == mesh.positions.size();
     struct Local {

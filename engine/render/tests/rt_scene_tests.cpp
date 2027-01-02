@@ -100,6 +100,7 @@ public:
     int pollsNeeded = 2;
     int busyRequests = 0;  // the next requests answer with an invalid ticket
     bool failRequests = false;
+    int loseReads = 0;  // the first requests are never answered, not even to a wait (a copy the GPU failed)
     int requests = 0, polls = 0, releases = 0;
     bool async_read_supported() const override { return true; }
     Result<gpu::ReadTicket> request_buffer_read(gpu::Buffer buffer, std::size_t offset, std::size_t bytes) override {
@@ -118,6 +119,7 @@ public:
     }
     bool poll_buffer_read(gpu::ReadTicket ticket, std::vector<std::uint8_t>& out, bool wait) override {
         ++polls;
+        if (ticket.slot < loseReads) return false;
         Pending& p = pending_.at(std::size_t(ticket.slot));
         if (++p.polls < pollsNeeded && !wait) return false;
         return read_buffer(p.buffer, p.offset, p.bytes, out).ok();
@@ -1033,6 +1035,40 @@ TEST_CASE("rt scene: the compacted sizes read in the background (the path the re
         CHECK(log.count("could not be read back") == 1);
         CHECK(rig.dev->errors().empty());
     }
+    SUBCASE("a read that never answers is asked for once more, then compaction goes on") {
+        Rig rig(true, true);
+        rig.async->loseReads = 1;
+        REQUIRE(rig.scene.configure(rig.dev, true, 100));
+        render::MeshAsset* a = rig.mesh("a");
+        const std::vector<render::MeshItem> items{rig.item(a, {0, 0, 0}, 1)};
+        for (int f = 0; f < 300; ++f) rig.frame(items);
+        const std::uint32_t id = rig.scene.blas_ids_of(a)[0];
+        CHECK(rig.scene.blas_state(id) == "reading");
+        CHECK(rig.async->requests == 1);
+        for (int f = 0; f < 320; ++f) rig.frame(items);
+        CHECK(rig.async->requests == 2);
+        CHECK(rig.async->releases == 1);
+        CHECK(rig.scene.blas_state(id) == "compacted");
+        CHECK(log.count("could not be read back") == 0);
+        CHECK(rig.dev->errors().empty());
+    }
+    SUBCASE("two reads lost in a row: the BLAS stays as built, one warning, and a later mesh is compacted") {
+        Rig rig(true, true);
+        rig.async->loseReads = 2;
+        REQUIRE(rig.scene.configure(rig.dev, true, 100));
+        render::MeshAsset* a = rig.mesh("a");
+        std::vector<render::MeshItem> items{rig.item(a, {0, 0, 0}, 1)};
+        for (int f = 0; f < 1210; ++f) rig.frame(items);
+        CHECK(rig.async->requests == 2);
+        CHECK(rig.async->releases == 2);
+        CHECK(rig.scene.blas_state(rig.scene.blas_ids_of(a)[0]) == "built");
+        CHECK(log.count("could not be read back") == 1);
+        render::MeshAsset* b = rig.mesh("b");
+        items.push_back(rig.item(b, {2, 0, 0}, 2));
+        for (int f = 0; f < 8; ++f) rig.frame(items);
+        CHECK(rig.scene.blas_state(rig.scene.blas_ids_of(b)[0]) == "compacted");
+        CHECK(rig.dev->errors().empty());
+    }
     SUBCASE("a BLAS freed while its size is being read: the answer is dropped, the others go on") {
         Rig rig(true, true);
         REQUIRE(rig.scene.configure(rig.dev, true, 100));
@@ -1082,7 +1118,8 @@ TEST_CASE("rt surfaces: off by default; turning it off frees the geometry") {
     CHECK_FALSE(rig.scene.surfaces().records_buffer().valid());
     CHECK(rig.scene.stats().surfaceInstances == 0);
     CHECK(rig.scene.stats().surfaceBytes == 0);
-    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 0);
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) ==
+          1);  // the instance records, from their staging buffer
 
     rig.scene.set_surfaces(true);
     rig.frame(items);
@@ -1098,7 +1135,7 @@ TEST_CASE("rt surfaces: off by default; turning it off frees the geometry") {
     CHECK_FALSE(rig.scene.surfaces().records_buffer().valid());
     rig.dev->clear_commands();
     rig.frame(items);
-    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 0);
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 1);  // the instance records alone
     CHECK(rig.scene.stats().surfaceBytes == 0);
     CHECK(rig.dev->errors().empty());
 }
@@ -1141,7 +1178,8 @@ TEST_CASE("rt surfaces: one copy of a mesh for all its instances, kept while it 
     rig.frame(both);
     INFO(joined(rig.dev->errors()));
     CHECK(rig.dev->errors().empty());
-    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 4);  // vertices and indices of a and of b
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) ==
+          4 + 2);  // vertices and indices of a and b, both sets of records
     const std::vector<RtScene::FrameInstance> first = rig.scene.frame_instances();
     REQUIRE(first.size() == 3);
     std::map<std::uint32_t, render::RtSurfaceRecord> byEntity;
@@ -1164,7 +1202,7 @@ TEST_CASE("rt surfaces: one copy of a mesh for all its instances, kept while it 
 
     rig.dev->clear_commands();
     rig.frame(both);
-    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 0);  // already there
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 2);  // the records alone: the geometry is there
     for (const RtScene::FrameInstance& f : rig.scene.frame_instances()) CHECK(f.surface.vertexOffset != 0);
 
     // a leaves the TLAS (not forgotten: its BLAS stays): its room is given back and the next mesh takes it.
@@ -1174,7 +1212,8 @@ TEST_CASE("rt surfaces: one copy of a mesh for all its instances, kept while it 
     rig.dev->clear_commands();
     rig.frame({rig.item(b, {4, 0, 0}, 3), rig.item(c, {0, 0, 0}, 4)});
     REQUIRE(rig.scene.frame_instances().size() == 2);
-    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 2);
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) ==
+          2 + 2);  // vertices and indices of c, both sets of records
     for (const RtScene::FrameInstance& f : rig.scene.frame_instances())
         if ((f.entityId & 0xFFFFFu) == 4) CHECK(f.surface.vertexOffset == ra.vertexOffset);
     rig.frame({});
@@ -1200,10 +1239,12 @@ TEST_CASE("rt surfaces: a skinned instance copies its posed positions every fram
     CHECK(r.positionStride == render::kRtSkinVertexWords);  // the posed position, normal and tangent
     CHECK(r.positionOffset != r.vertexOffset);
     CHECK(r.positionOffset != 0);
-    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 3);  // vertices, indices, positions
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) ==
+          3 + 2);  // vertices, indices, positions, both sets of records
     rig.dev->clear_commands();
     rig.frame(items);
-    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 1);  // the positions again
+    CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) ==
+          1 + 2);  // the positions again, both sets of records
     CHECK(rig.dev->errors().empty());
 }
 

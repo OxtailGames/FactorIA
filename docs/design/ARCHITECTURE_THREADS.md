@@ -37,7 +37,8 @@ See `engine/core/include/fa/core/jobs.h`. One process-wide pool of worker thread
 pieces of work to: `submit(name, fn, deps)` returns a `Handle` to `wait` for, `Group` waits for several,
 `parallel_for(name, count, grain, fn, seed)` splits `[0, count)` into chunks, `parallel_map_chunks` and
 `parallel_reduce` merge per-chunk results, `post_main` hands a task back to the main thread (the engine runs those at
-the start of the next frame). The Engine starts the pool in `init()` and stops it in `shutdown()`; the pool is
+the start of the next frame). A `HelperLimit` on the calling thread bounds the workers that help its `parallel_for`
+calls, nested ones too: for work behind frames. The Engine starts the pool in `init()` and stops it in `shutdown()`; the pool is
 reference counted, so a second engine in the same process (the editor) shares it, with the first one's setting, and
 the last `stop()` joins the workers. `start()` returns a `Result`: it is refused from a thread other than the one that
 started the pool and from inside a job, so an `Engine::init` on another thread fails while the pool runs: create and

@@ -35,6 +35,8 @@ constexpr std::uint32_t kLightGridFineLights = 8192;
 
 enum class GridLightType : std::uint32_t { Directional = 0, Point = 1, Spot = 2, Area = 3, Emitter = 4 };
 constexpr std::uint32_t kGridLightCastsShadow = 1u << 0;
+// The lit pass's light loop has it whatever the reservoirs do (light_in_loop, mesh_batch.h): baked, a light function, or off
+// light channel 0.
 constexpr std::uint32_t kGridLightBaked = 1u << 1;
 constexpr std::uint32_t kGridLightTwoSided = 1u << 2;
 constexpr std::uint32_t kGridLightCookie = 1u << 3;  // RtGridLight::first is its cookie's tile in the light atlas

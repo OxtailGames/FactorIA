@@ -180,7 +180,7 @@ InspectorChange draw_enum(InspectorField& f) {
     return out;
 }
 
-// One toggle per layer 0..7 (on: the layer is in the mask) and the number under them, which also reaches the layers 8
+// A mask of layers or of light channels: one toggle per bit 0..7 (on: it is in the mask) and the number under them, which also reaches the layers 8
 // to 31 and takes -1 for every layer. With several entities selected a toggle sets or clears that one bit of each mask.
 InspectorChange draw_layers(InspectorField& f) {
     InspectorChange out;
@@ -199,7 +199,8 @@ InspectorChange draw_layers(InspectorField& f) {
         p.name = literal_text(std::to_string(bit));
         p.style = toolui::ButtonStyle::Toggle;
         p.on = on;
-        p.tooltip = toolui::Text("editor.inspector_drawers.say.layer"_k,
+        p.tooltip = toolui::Text(f.field.name == "lightChannels" ? "editor.inspector_drawers.say.channel"_k
+                                                                 : "editor.inspector_drawers.say.layer"_k,
                                  Json{{"bit", bit}, {"on", on ? "in the mask" : "not in the mask"}, {"tip", f.tip}});
         p.enabled = f.enabled;
         p.reason = literal_text(f.reason);

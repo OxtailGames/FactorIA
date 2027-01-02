@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fa/core/import_limits.h"
@@ -18,7 +19,15 @@ struct MeshGeometry {
     std::vector<Vec3> positions;
     std::vector<std::uint32_t> indices;  // three per triangle, indexing `positions`
     Vec3 bmin{}, bmax{};                 // bounding box of `positions`
+    // Ranges [first, end) of `indices` that come from glTF nodes with a mirrored transform: the winding there is the file's,
+    // so by it those triangles face the other way. Empty for primitives.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> mirrored;
 };
+
+// True when a transform turns the winding of a triangle round (a negative determinant: an odd number of mirrored axes).
+inline bool mirrors_winding(const Mat4& m) {
+    return dot(cross(m.transform_dir({1, 0, 0}), m.transform_dir({0, 1, 0})), m.transform_dir({0, 0, 1})) < 0.0f;
+}
 
 // "cube" (1 m), "sphere" (radius 0.5), "plane" (1 x 1 in XZ, y = 0), "quad" (1 x 1 in XY), "cylinder" (radius 0.5,
 // height 1), "capsule" (radius 0.5, height 2: hemispheres centred at y = +-0.5), "cone" (radius 0.5, height 1, apex up).

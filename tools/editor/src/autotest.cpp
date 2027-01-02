@@ -221,7 +221,7 @@ void Editor::inject_char(unsigned codepoint) {
 bool Editor::at_keep_waiting() {
     const auto now = std::chrono::steady_clock::now();
     if (atWaitCount_++ == 0) atWaitStart_ = now;
-    return now - atWaitStart_ < std::chrono::seconds(60);
+    return now - atWaitStart_ < std::chrono::seconds(atWaitSeconds_);
 }
 
 void Editor::autotest_pre_frame() {
@@ -251,15 +251,16 @@ void Editor::autotest_pre_frame() {
             // would only report a symptom, and on a CI log the symptom alone does not say a wait expired); the others
             // leave a warning with the frame, so a log shows that the script went on without its condition.
             if (!atWaitWhat_.empty())
-                at_check(false, "waited 60 s for " + atWaitWhat_ + ", which never held (script frame " +
-                                    std::to_string(atFrame_) + ")");
+                at_check(false, "waited " + std::to_string(atWaitSeconds_) + " s for " + atWaitWhat_ +
+                                    ", which never held (script frame " + std::to_string(atFrame_) + ")");
             else
                 FA_WARN("autotest",
-                        "a wait_until condition did not hold within 60 s; the script went on (script frame {})",
-                        atFrame_);
+                        "a wait_until condition did not hold within {} s; the script went on (script frame {})",
+                        atWaitSeconds_, atFrame_);
         }
         atWaitUntil_ = nullptr;
         atWaitWhat_.clear();
+        atWaitSeconds_ = 60;
     }
     const int f = atFrame_;
     if (atWelcome_) {

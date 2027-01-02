@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <span>
 #include <string>
@@ -19,6 +20,7 @@
 #include "broadphase3d.h"
 #include "fa/core/features.h"
 #include "fa/physics/physics.h"
+#include "fa/scene/mesh_displacement.h"
 #include "fa/physics/snapshot.h"
 #include "fa/physics/wheels.h"
 #include "fa/scene/tilemap.h"
@@ -404,7 +406,11 @@ class Physics3D {
     friend struct Physics3DTestAccess;
 
 public:
-    void sync(World& world);  // bodies <-> components without simulating
+    // Drops the shapes made from the displaced mesh or the map at `path` (a file that changed); a displaced terrain's collider
+    // asks its files again.
+    void forget_reliefs(const std::string& path);
+    std::size_t cached_shapes() const { return shapes_.size(); }  // the shared mesh and hull shapes
+    void sync(World& world);                                      // bodies <-> components without simulating
     void init(const PhysicsSettings& s) { settings_ = s; }
     void reset();
     void step(World& world, float dt);
@@ -1200,9 +1206,23 @@ private:
     }
 
     // ---- shapes of meshes, shared by every collider of the same mesh
+    std::map<std::string, std::uint32_t> idleReliefs_;  // syncs a displaced shape has had no body
+    std::set<std::string> flatReliefs_;  // displaced keys that collide with the flat mesh, so a failure is said once
+    struct ReliefName {
+        std::string name, mesh, map;  // displacement::name_of, and the files it is made from
+    };
+    std::map<std::string, ReliefName> reliefNames_;  // by the fields, so that a step hashes nothing
+    std::set<std::string> otherMeshReliefs_;         // Collider3D.mesh against MeshRenderer.mesh, warned
+    bool stepped_ = false;  // a step ran since the last reset: a relief made now holds a step up
+    bool warnedReliefStep_ = false;
+    const std::string& relief_name(const displacement::Settings& settings);
     std::map<std::string, std::shared_ptr<ShapeData>> shapes_;
     std::uint64_t shapesLimitsGen_ = 0;  // World::import_limits_generation() the shapes of glTF files were read under
-    std::shared_ptr<const ShapeData> shape_data(World& world, const std::string& mesh, bool bvh, std::string& problem);
+    // forget_reliefs calls, per file and in all: of the disk, not of the game, so a snapshot holds neither.
+    std::unordered_map<std::string, std::uint64_t> reliefReloads_;
+    std::uint64_t reliefReloadCount_ = 0;
+    std::shared_ptr<const ShapeData> shape_data(World& world, const std::string& mesh, bool bvh, float meshError,
+                                                std::string& problem, const MeshRenderer* displaced = nullptr);
     void prune_procedural_shapes(
         const World& world);  // drops the shapes of procedural meshes that were destroyed or updated
     // ---- VoxelVolume colliders (voxel_collider.cpp): one static mesh body per volume whose shape is made of one piece per chunk

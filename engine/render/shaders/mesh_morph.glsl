@@ -34,7 +34,7 @@ vec3 fa_morph_offset(int h) {
 // no previous header. Applied first (right of the model and the skin matrix), as the blend is.
 mat4 fa_morph_prev_shift() {
     int hp = int(fa_skin_info.z);
-    if (hp == -2) hp = fa_anim_prev;
+    hp = hp == -2 ? fa_anim_prev : fa_morph_at(hp);
     if (hp < 0) return mat4(1.0);
     vec3 d = fa_morph_offset(hp) - fa_morph_offset(fa_morph_header());
     return mat4(vec4(1.0, 0.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(d, 1.0));
@@ -98,6 +98,7 @@ layout(location=10) in uvec4 fa_weights;
 @include_block fa_extra_attrs
 
 void main() {
+    fa_anim_header = FA_INST_SKIN_BASE;  // the record of a skinned instance (fa_morph_common)
     fa_inst_begin();
     vec3 p = fa_position;
     vec3 n = fa_normal;
@@ -138,6 +139,7 @@ out vec3 fa_world_normal;
 out vec4 fa_world_tangent;
 out vec2 fa_uv;
 out vec4 fa_vertex_color;
+out vec3 fa_hash_pos;
 #endif
 void main() {
     fa_anim_header = FA_INST_SKIN_BASE;  // a geometry cache on the GPU (fa_morph_common)
@@ -158,6 +160,7 @@ void main() {
     fa_world_tangent = v.world_tangent;
     fa_uv = v.uv;
     fa_vertex_color = v.color;
+    fa_hash_pos = fa_position;
 #endif
     gl_Position = fa_light_vp * vec4(v.world_pos, 1.0);
 #else
@@ -195,8 +198,10 @@ out vec3 fa_world_normal;
 out vec4 fa_world_tangent;
 out vec2 fa_uv;
 out vec4 fa_vertex_color;
+out vec3 fa_hash_pos;
 #endif
 void main() {
+    fa_anim_header = FA_INST_SKIN_BASE;  // the record of a skinned instance (fa_morph_common)
     mat4 model = FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights, FA_INST_SKIN_BASE);
     vec3 p = fa_position;
 #if defined(FA_HAS_VERTEX) || defined(FA_ALPHA_CLIP)
@@ -214,6 +219,7 @@ void main() {
     fa_world_tangent = v.world_tangent;
     fa_uv = v.uv;
     fa_vertex_color = v.color;
+    fa_hash_pos = fa_position;
 #endif
     gl_Position = fa_light_vp * vec4(v.world_pos, 1.0);
 #else
@@ -304,6 +310,7 @@ mat4 fa_prev_model() { return mat4(1.0); }
 #define FA_HAS_PREV false
 #endif
 void main() {
+    fa_anim_header = FA_INST_SKIN_BASE;  // the record of a skinned instance (fa_morph_common)
     fa_inst_begin();
     vec3 p = fa_position;
     vec3 n = fa_normal;

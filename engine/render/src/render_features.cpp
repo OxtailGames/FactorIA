@@ -1,5 +1,9 @@
 #include "render_features.h"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #include <cstring>
 #include <functional>
 #include <string_view>
@@ -31,6 +35,10 @@ constexpr EffectRow kEffectRows[kPostEffectCount] = {
     {"ssao", "half+depth",
      "Screen-space ambient occlusion (GTAO) from the depth buffer: creases and contacts of 3D models darken (needs the "
      "depth prepass; drawn before the bloom, per camera)."},
+    {"ssgi", "half+depth",
+     "Screen-space global illumination: one diffuse bounce of light taken from what the camera shows (depth, normals "
+     "and colour), accumulated over frames (needs the depth prepass and the thin G-buffer; no compute, no ray "
+     "tracing)."},
     {"ssr", "half+depth",
      "Screen-space reflections: opaque 3D surfaces reflect what the camera shows (ray march in the depth prepass; "
      "the reflectivity is a fresnel term, there is no roughness image)."},
@@ -96,13 +104,13 @@ static_assert(effect_rows_in_order(),
 // An effect added to the order without a drawing pass is left out here and is listed as
 // planned (effect_planned_in) until it is drawn.
 constexpr bool effect_drawn(PostEffect e) {
-    return e == PostEffect::Ssao || e == PostEffect::Exposure || e == PostEffect::Bloom || e == PostEffect::Tonemap ||
-           e == PostEffect::ColorFilter || e == PostEffect::LensDistortion || e == PostEffect::ChromaticAberration ||
-           e == PostEffect::ColorGrading || e == PostEffect::Vignette || e == PostEffect::Sharpen ||
-           e == PostEffect::RadialBlur || e == PostEffect::Outline || e == PostEffect::Pixelate ||
-           e == PostEffect::Posterize || e == PostEffect::FilmGrain || e == PostEffect::Palette ||
-           e == PostEffect::DepthOfField || e == PostEffect::MotionBlur || e == PostEffect::Ssr ||
-           e == PostEffect::Fog || e == PostEffect::SunShafts || e == PostEffect::TemporalAA ||
+    return e == PostEffect::Ssao || e == PostEffect::Ssgi || e == PostEffect::Exposure || e == PostEffect::Bloom ||
+           e == PostEffect::Tonemap || e == PostEffect::ColorFilter || e == PostEffect::LensDistortion ||
+           e == PostEffect::ChromaticAberration || e == PostEffect::ColorGrading || e == PostEffect::Vignette ||
+           e == PostEffect::Sharpen || e == PostEffect::RadialBlur || e == PostEffect::Outline ||
+           e == PostEffect::Pixelate || e == PostEffect::Posterize || e == PostEffect::FilmGrain ||
+           e == PostEffect::Palette || e == PostEffect::DepthOfField || e == PostEffect::MotionBlur ||
+           e == PostEffect::Ssr || e == PostEffect::Fog || e == PostEffect::SunShafts || e == PostEffect::TemporalAA ||
            e == PostEffect::Underwater;
 }
 
@@ -144,6 +152,31 @@ std::vector<FeatureDef> build_table() {
     t.push_back({"computeShaders", FeatureKind::Capability,
                  bit(FeatureBackend::Gl) | bit(FeatureBackend::D3d11) | bit(FeatureBackend::Metal), "compute", nullptr,
                  "Compute shaders and storage buffers (D3D11, Metal, OpenGL 4.3; never GLES3 or WebGL2)."});
+    t.push_back(
+        {"indirectDraws", FeatureKind::Capability,
+         bit(FeatureBackend::Gl) | bit(FeatureBackend::D3d11) | bit(FeatureBackend::Metal), "", nullptr,
+         "Draws whose arguments are in a buffer a compute shader can write (the GPU layer's draw_indexed_indirect and "
+         "dispatch_indirect): Direct3D 11 and 12, Vulkan, Metal and OpenGL 4.3; never GLES3 or WebGL2."});
+    t.push_back(
+        {"gpuDriven", FeatureKind::Capability,
+         bit(FeatureBackend::Gl) | bit(FeatureBackend::D3d11) | bit(FeatureBackend::Metal), "", nullptr,
+         "factoria.json render.gpuDriven: the static opaque 3D meshes are culled and given their level of detail by a "
+         "compute shader and drawn indirectly. Needs what indirectDraws needs; elsewhere the renderer draws as without "
+         "it. What a mesh needs that the GPU path does not have keeps that mesh on the CPU (game.render_stats "
+         "gpuDriven.cpu), and ray tracing, virtual shadow maps and the like keep the whole scene there "
+         "(gpuDriven.off)."});
+    t.push_back(
+        {"meshClusters", FeatureKind::Capability,
+         bit(FeatureBackend::Gl) | bit(FeatureBackend::D3d11) | bit(FeatureBackend::Metal), "", nullptr,
+         "factoria.json render.meshClusters (with render.gpuDriven): a model with a cluster file is drawn as small "
+         "clusters chosen by their error on screen, and the pages of its file stream within render.meshClusterBudget. "
+         "Needs what gpuDriven needs; elsewhere the whole mesh is drawn."});
+    t.push_back(
+        {"clusterVisibility", FeatureKind::Capability,
+         bit(FeatureBackend::Gl) | bit(FeatureBackend::D3d11) | bit(FeatureBackend::Metal), "", nullptr,
+         "factoria.json render.clusterVisibility: the clusters of opaque meshes are drawn as ids first and each "
+         "material is evaluated once a pixel. Needs what meshClusters needs, read in the fragment stage too. \"auto\" "
+         "turns it on where it was measured to be faster (Metal on a Mac); \"on\" wherever it is supported."});
     t.push_back(
         {"float32Targets", FeatureKind::Capability, kEveryGpu, "float32", nullptr,
          "Render targets of 32-bit float (R32F and RGBA32F) that can be sampled: what the shadow atlas of the "
@@ -269,6 +302,13 @@ std::vector<FeatureDef> build_table() {
                  "Light cookies (Light.cookie): a texture projected by a spot light (perspective), along a "
                  "directional light (orthographic, tiled over Light.size metres) or all around a point light (an "
                  "equirectangular panorama, baked into a cube of six faces). An area light ignores its cookie."});
+    t.push_back(
+        {"lightFunctions", FeatureKind::Engine, kEveryGpu, "half", nullptr,
+         "Light functions (Light.function): a material of kind \"light\" (a node graph or a .shader) draws the "
+         "picture a point, spot or directional light projects, again each frame when it reads the time "
+         "(caustics, a projector, passing clouds, a flickering lamp). It takes the place of the cookie. Without "
+         "RGBA16F render targets that filter, the light shines without it "
+         "(docs/rendering/RENDERING_LIGHT_FUNCTIONS.md)."});
     t.push_back({"iesProfiles", FeatureKind::Engine, kEveryGpu, "half", nullptr,
                  "IES profiles (Light.ies, an .ies file of the project): the measured light distribution of a real "
                  "lamp on a point or spot light, normalised to its peak so Light.intensity stays the brightness."});
@@ -297,6 +337,35 @@ std::vector<FeatureDef> build_table() {
         {"spotShadows", "float32",
          "Shadows of spot lights: one perspective tile in the shadow atlas, with the same budget and filters "
          "(M73.2b).",
+         nullptr},
+        {"softwareRays", "compute+depth+half",
+         "Software rays (SceneSettings.softwareRays, M126.3): distance fields of the scene traced in compute shaders "
+         "for bounced diffuse light without ray tracing hardware. Needs compute shaders and RGBA16F images that "
+         "they write (computeShaders: D3D11, D3D12, Vulkan, Metal, OpenGL 4.3).",
+         nullptr},
+        {"giGather", "compute+depth+half",
+         "The screen-probe gather of SceneSettings.globalIllumination \"gather\" (M126.4): probes on the screen that "
+         "trace the screen, then the distance fields of softwareRays, then the sky. Needs compute shaders (D3D11, "
+         "D3D12, Vulkan, Metal, OpenGL 4.3). Without them, or under the low graphics preset, \"gather\" draws as "
+         "\"screen\" (the ssgi row), and without that as \"probes\".",
+         nullptr},
+        {"virtualShadows", "float32+compute",
+         "Virtual shadow maps (SceneSettings.shadowMethod \"virtual\", M127): the maps of the sun and of the point, "
+         "spot and area lights in pages of 128 texels; only the pages the screen's depth asks for exist, and they "
+         "are kept until something in them changes. Needs compute shaders (computeShaders: D3D11, D3D12, Vulkan, "
+         "Metal, "
+         "OpenGL 4.3) and read back; GLES3 and WebGL2 draw the cascades and the atlas.",
+         nullptr},
+        {"virtualTextures", "compute",
+         "Virtual textures (M128, import option \"virtual\"): a picture cut in pages of 128 texels of which only those "
+         "the view shows are in memory, with a fixed atlas. Needs compute shaders (computeShaders: D3D11, D3D12, "
+         "Vulkan, Metal, OpenGL 4.3) and read back. GLES3 and WebGL2 draw the whole copy of the texture, at most 4096 "
+         "texels a side, whose levels texture streaming (factoria.json render.textureStreaming) takes in and out.",
+         nullptr},
+        {"translucentShadows", "half+float32+depth",
+         "Coloured shadows from shadow maps (M127.2): glass, and blended meshes with MeshRenderer.translucentShadow, "
+         "throw the shadow of the sun and of 3 local lights in their own colour, without ray tracing. Where it is "
+         "missing they cast a solid shadow (docs/rendering/RENDERING_TINTED_SHADOWS.md).",
          nullptr},
         {"contactShadows", "depth",
          "Contact shadows: a short screen-space ray toward the light, marched against the depth prepass, adds fine "
@@ -445,6 +514,15 @@ std::vector<FeatureDef> build_table() {
          "(the "
          "heightmap, the holes) or is drawn with neutral grey layers (the layers, the splat maps), and the log says "
          "which.",
+         nullptr},
+        {"groundTexture", "",
+         "Ground texture (M128.3, Terrain.groundTexture): the terrain's layers, the roads and the ground decals "
+         "composed "
+         "once into pages that the terrain reads with one lookup, and MeshRenderer.groundBlend. The pages are drawn "
+         "(no "
+         "compute) and chosen on the CPU, so every backend with textures of at least 1088 pixels a side has it; "
+         "elsewhere the terrain blends its layers per pixel and the log says so "
+         "(docs/rendering/RENDERING_GROUND.md).",
          nullptr},
         {"foliage", "",
          "Foliage: thousands of instances of a mesh drawn with instancing from a data file, with wind, LODs and a "
@@ -773,6 +851,10 @@ constexpr RowFeature kRowFeatures[] = {
     {"raytracingPipeline", Feature::RayTracing},
     {"raytracingTextures", Feature::RayTracing},
     {"computeShaders", Feature::ComputeShaders},
+    {"indirectDraws", Feature::ComputeShaders},
+    {"gpuDriven", Feature::ComputeShaders},
+    {"meshClusters", Feature::ComputeShaders},
+    {"clusterVisibility", Feature::ComputeShaders},
     {"postMaterials", Feature::CustomShaders},
     {"motionVectors", Feature::PostFx3D},
     {"temporalUpscaler", Feature::Upscalers},
@@ -792,9 +874,15 @@ constexpr RowFeature kRowFeatures[] = {
     {"clusteredLights", Feature::Lighting3D},
     {"areaLights", Feature::Lighting3D},
     {"lightCookies", Feature::Lighting3D},
+    {"lightFunctions", Feature::Lighting3D},
     {"iesProfiles", Feature::Lighting3D},
     {"lightProbes", Feature::Lighting3D},
     {"cascadedShadows", Feature::Lighting3D},
+    {"softwareRays", Feature::Lighting3D},
+    {"giGather", Feature::Lighting3D},
+    {"virtualShadows", Feature::Lighting3D},
+    {"virtualTextures", Feature::Mesh3D},
+    {"translucentShadows", Feature::Lighting3D},
     {"pointShadows", Feature::Lighting3D},
     {"spotShadows", Feature::Lighting3D},
     {"reflectionProbes", Feature::Lighting3D},
@@ -804,9 +892,11 @@ constexpr RowFeature kRowFeatures[] = {
     {"occlusionPortals", Feature::Terrain},
     {"occlusionGpu", Feature::Terrain},
     {"terrain", Feature::Terrain},
+    {"groundTexture", Feature::Terrain},
     {"foliage", Feature::Terrain},
     {"water3d", Feature::Mesh3D},
     {"ssao", Feature::PostFx3D},
+    {"ssgi", Feature::PostFx3D},
     {"ssr", Feature::PostFx3D},
     {"temporalAA", Feature::PostFx3D},
     {"depthOfField", Feature::PostFx3D},
@@ -1003,6 +1093,30 @@ bool feature_supported(const FeatureEnv& env, int index, std::string* why) {
         if (!yes && why) *why = "there is no GPU (the headless backend draws nothing)";
         return yes;
     }
+    if (std::strcmp(f.name, "clusterVisibility") == 0) {
+        std::string reason;
+        const bool yes = cluster_visibility_supported(env, &reason);
+        if (!yes && why) *why = reason;
+        return yes;
+    }
+    if (std::strcmp(f.name, "indirectDraws") == 0 || std::strcmp(f.name, "gpuDriven") == 0 ||
+        std::strcmp(f.name, "meshClusters") == 0) {
+        // Before the Headless check, as ray tracing: D3D12 and Vulkan are Headless in the table's columns.
+        const bool noGpu = env.gpuBackend == gpu::Backend::Recording;
+        const bool yes = env.drawIndirect && (env.compute || std::strcmp(f.name, "indirectDraws") == 0) && !noGpu;
+        if (!yes && why)
+            *why = noGpu ? "there is no GPU (the headless backend draws nothing)"
+                         : "this graphics backend or GPU cannot draw from arguments in a buffer (it needs compute "
+                           "shaders: never GLES3 or WebGL2)";
+        const int needed = cluster_storage_bindings(env.backend);
+        if (yes && std::strcmp(f.name, "meshClusters") == 0 && env.storageBuffers > 0 && env.storageBuffers < needed) {
+            if (why)
+                *why = "this GPU driver binds " + std::to_string(env.storageBuffers) +
+                       " storage buffers in a shader stage and the clusters need " + std::to_string(needed);
+            return false;
+        }
+        return yes;
+    }
     if (std::strcmp(f.name, "singlePassStereo") == 0) {
         // Before the Headless check, as ray tracing: D3D12 and Vulkan are Headless in the table's columns.
         if (!env.clipDistance && why)
@@ -1089,6 +1203,8 @@ FeatureEnv feature_env_from_queries(gpu::Backend backend, const gpu::Limits& lim
     env.maxTextureSize = limits.maxImageSize2d;
     env.maxArrayLayers = limits.maxImageArrayLayers;
     env.maxArrayTextureSize = limits.maxImageSizeArray;
+    env.storageBuffers = limits.maxStorageBufferBindingsPerStage;
+    env.fragmentStorageBuffers = limits.maxStorageBuffersFragment;
     const gpu::PixelFormatCaps half = caps(PixelFormat::Rgba16F);
     env.halfTargets = half.render && half.blend && half.filter;
     const gpu::PixelFormatCaps packed = caps(PixelFormat::Rg11B10F);
@@ -1108,6 +1224,36 @@ FeatureEnv feature_env_from_queries(gpu::Backend backend, const gpu::Limits& lim
         env.metalfxWhy = s.reason;
     }
     return env;
+}
+
+bool cluster_visibility_supported(const FeatureEnv& env, std::string* why) {
+    const auto no = [&](std::string reason) {
+        if (why) *why = std::move(reason);
+        return false;
+    };
+    if (env.gpuBackend == gpu::Backend::Recording) return no("there is no GPU (the headless backend draws nothing)");
+    if (!env.drawIndirect || !env.compute)
+        return no(
+            "this graphics backend or GPU cannot draw mesh clusters (it needs compute shaders and indirect draws: "
+            "never GLES3 or WebGL2)");
+    const int needed = cluster_storage_bindings(env.backend);
+    if (env.storageBuffers > 0 && env.storageBuffers < needed)
+        return no("this GPU driver binds " + std::to_string(env.storageBuffers) +
+                  " storage buffers in a shader stage and the clusters need " + std::to_string(needed));
+    if (env.fragmentStorageBuffers >= 0 && env.fragmentStorageBuffers < kClusterResolveStorageBuffers)
+        return no("this GPU driver reads " + std::to_string(env.fragmentStorageBuffers) +
+                  " storage buffers in the fragment stage and the visibility buffer needs " +
+                  std::to_string(kClusterResolveStorageBuffers) + ": the clusters are drawn forward");
+    return true;
+}
+
+bool cluster_visibility_measured(gpu::Backend backend) {
+#if defined(__APPLE__) && TARGET_OS_OSX
+    return backend == gpu::Backend::Metal;
+#else
+    (void)backend;
+    return false;
+#endif
 }
 
 void set_ray_tracing_env(FeatureEnv& env, const gpu::Features& features, const std::string& why) {
@@ -1143,6 +1289,7 @@ FeatureEnv feature_env_from_device(const gpu::Device& device) {
     env.textureTable = device.texture_table_supported(&env.textureTableWhy);
     env.clipDistance = device.features().clipDistance;
     env.shadingRateImage = device.features().shadingRateImage;
+    env.drawIndirect = device.features().drawIndirect;
     return env;
 }
 
@@ -1163,6 +1310,8 @@ Json feature_report(const FeatureEnv& env, const char* backendName) {
                                                         : "effect";
         row["supported"] = ok;
         row["status"] = ok ? std::string("supported") : why;
+        if (ok && std::strcmp(f.name, "clusterVisibility") == 0 && !cluster_visibility_measured(env.gpuBackend))
+            row["status"] = "supported; not measured here: \"auto\" leaves it off, \"on\" uses it";
         row["doc"] = f.doc;
         Json backends = Json::object();
         for (int b = 0; b < kFeatureBackendCount; ++b)
@@ -1180,7 +1329,9 @@ Json feature_report(const FeatureEnv& env, const char* backendName) {
             sdkRuns = framegen_slot_backends(FrameGenSlot(fg + 1));
         } else if (std::strcmp(f.name, "singlePassStereo") == 0 || std::strcmp(f.name, "xr") == 0 ||
                    std::strcmp(f.name, "xrFoveation") == 0 || std::strcmp(f.name, "environmentDepth") == 0 ||
-                   std::strcmp(f.name, "lightEstimation") == 0) {
+                   std::strcmp(f.name, "lightEstimation") == 0 || std::strcmp(f.name, "indirectDraws") == 0 ||
+                   std::strcmp(f.name, "gpuDriven") == 0 || std::strcmp(f.name, "meshClusters") == 0 ||
+                   std::strcmp(f.name, "clusterVisibility") == 0) {
             sdkRuns = (1u << unsigned(gpu::Backend::D3d12)) | (1u << unsigned(gpu::Backend::Vulkan));
         } else if (raytracing_row_index(f.name) >= 0) {
             // Ray tracing runs on D3D12 and Vulkan (and Metal, the table's column) once their packages land (M79).

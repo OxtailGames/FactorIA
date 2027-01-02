@@ -32,11 +32,19 @@ DEFAULT_SECONDS = 2.0
 # them from the "Test #n: name ... Passed x sec" lines of a newer green run when a shard gets much slower than the others.
 
 # ESTIMATES: tooling_5 ... tooling_8 are a quarter each of the 681 s (Windows) and 3485 s (ASan) their files took in that run,
-# when they were one ctest entry (tools/common/CMakeLists.txt). The next green run gives the real numbers.
+# when they were one ctest entry (tools/common/CMakeLists.txt), and render_1 ... an eighth of 2000 s (Windows) and a
+# quarter of 1440 s (ASan), what `render` was expected to take when it was split. The next green run gives the real numbers.
 
 # Preset windows-release: the three `Windows (... tests n/3)` jobs, one test at a time (a plain sum is the time of a shard).
 WINDOWS_SECONDS = {
-    "render": 664.2,
+    "render_1": 250.0,
+    "render_2": 250.0,
+    "render_3": 250.0,
+    "render_4": 250.0,
+    "render_5": 250.0,
+    "render_6": 250.0,
+    "render_7": 250.0,
+    "render_8": 250.0,
     "editor_autotest_5": 354.9,
     "editor_autotest_3": 289.6,
     "editor_autotest_2": 253.6,
@@ -108,10 +116,13 @@ WINDOWS_SECONDS = {
 # longest test (JOBS). A table that is far off does harm: one that counted `render` as 35 s (it takes ~20 min on llvmpipe
 # under ASan) put four heavy processes on one machine at once, and its runner kept dying (lost communication about 6 minutes
 # into the tests); one that counted 865 s for the 3485 s of the old `tooling_5` left it alone at the end of its shard, where
-# it reached the time limit of a test on `main`. `render` and each `runtime_<n>` also take two of the four slots each in an ASan build
+# it reached the time limit of a test on `main`. Each `render_<n>` and `runtime_<n>` also takes two of the four slots in an ASan build
 # (PROCESSORS 2, in their CMakeLists.txt).
 ASAN_SECONDS = {
-    "render": 1192.4,
+    "render_1": 360.0,
+    "render_2": 360.0,
+    "render_3": 360.0,
+    "render_4": 360.0,
     "tooling_5": 871.4,
     "tooling_6": 871.4,
     "tooling_7": 871.4,

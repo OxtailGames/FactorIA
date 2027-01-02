@@ -6,6 +6,7 @@
 #include "material_cost.h"
 #include "physical_sky.h"
 #include "mesh_buffer_draw.h"
+#include "renderer_clusters.h"
 #include "renderer_impl.h"
 #include "fa/scene/ground_fx.h"
 #include "fa/scene/jitter.h"
@@ -18,6 +19,7 @@
 #include "shadow_cascades.h"
 #include "sprite_buffer_draw.h"
 #include "sprite_fx.h"
+#include "streaming_wants.h"
 #include "water2d.h"
 
 #include <algorithm>
@@ -88,6 +90,10 @@ struct Renderer::Impl::PartDraw {
     bool nearest = false;  // M80.4: the textures of the surface are sampled without filtering (the entity's retro look)
     bool clamp = false;    // a WorldCanvas's image: clamped to its edges instead of repeated
     bool clip = false;     // `mat` is the engine's clip material (renderer_clip.h): the part's own alphaMode "clip"
+    // MeshRenderer.groundBlend: the ground's atlas goes in the place of the (absent) emissive map.
+    bool groundBlend = false;
+    // The virtual textures this draw reads from their pages (vt_bind; null = the whole copy), in the order of fa_vt.
+    const render::VtUse* vt[render::kVtMaps]{};
 };
 
 // The packed params and textures of a custom material for one batch (its overrides are the same for every item).
@@ -97,6 +103,8 @@ struct Renderer::Impl::MaterialInputs {
     // A texture for the VERTEX stage's copy of a slot, where it differs from the fragment stage's (null = the same one). The terrain binds
     // its splat array to the fragment stage and the holes texture to the vertex stage of the same slot.
     TextureAsset* vsTextures[kMaxMaterialTextures]{};
+    bool ground =
+        false;  // a terrain node that reads its ground texture: bind_textures puts the atlases at the maps' slots
     bool water =
         false;  // the draw of a Water surface (M109): bind_textures puts the scene depth at its first material texture
 };
@@ -172,6 +180,8 @@ struct Renderer::Impl::DrawContext {
     Vec3 lightDirForShadow{0, -1, 0};
     bool haveShadowCaster = false;
     bool doShadows = false;
+    // Whether the sun has a shadow map in this job: cascades, or pages of its own.
+    bool sun_shadowed() const;
     // The sun's shadow (collect_lights, shadow_bounds): the light's own settings, the cascades planned for this job (their maps, where each
     // sits in the atlas and where each ends), the atlas this job draws into (a copy of the target: a later job may replace the renderer's
     // when it needs more room) and the block the mesh fragment shaders read (fill_shadow_block).
@@ -195,8 +205,19 @@ struct Renderer::Impl::DrawContext {
     int sunViews = 0;
     std::vector<render::ShadowRun> shadowRuns;  // the runs of every batch (MeshBatch::runFirst)
     long long localShadowBase = -1;             // upload_lights: the shadow region in the light data texture
+    long long pageTableBase = -1;               // upload_lights: the first texel of the sun's page table there
+    std::span<render::VtUse> vtUse;             // upload_lights: the virtual textures the job draws (Impl::vtLists)
+    bool ground = false;  // gather_meshes: the job draws a terrain with a ground texture (renderer_ground.h)
+    std::vector<std::uint64_t> composedDecals;  // gather_meshes: the decals that are in it, sorted
+    std::uint64_t vtSignature = 0;              // ... and a hash of where it draws them
     Target shadowTgt;
     mesh_fa_shadows_t shadowU{};
+    // The sun in pages (SceneSettings.shadowMethod "virtual"; shadow_bounds): no cascades, its maps are vsmJob->atlas.
+    // shadowSample is the image the lit passes read: the pages' atlas for such a job, else shadowTgt. noVsm: the pages could
+    // not be planned, the job takes cascades.
+    bool vsm = false, noVsm = false;
+    render::VsmJob* vsmJob = nullptr;
+    Target shadowSample;
     // plan_prepass: this job declares the prepass (its image is a transient of the graph, PostPlan::prepass) and, with a debug view on,
     // the pass that paints it over the game image.
     bool doPrepass = false, debugPrepass = false;
@@ -206,6 +227,8 @@ struct Renderer::Impl::DrawContext {
     // M88, the counting debug views (overdraw, cost, uvDensity): plan_debug_view decided the job draws the "debug-view" pass and paints it.
     // debugUnit: what one count adds to the image's red channel (1 in RGBA16F; 8/255 in RGBA8, 1/8 for the texel density there).
     bool doDebugView = false;
+    // What the job's visibility buffer resolves, for the cost view (draw_visibility).
+    std::vector<VisDraw> countResolved;
     float debugUnit = 1.0f;
     // The G-buffer programs of the terrain and of the impostor cards exist (plan_prepass makes them when the job's opaque batches hold such a draw, so
     // that none is made while the frame graph runs); gbuffer_pass draws their batches only when set.
@@ -213,6 +236,8 @@ struct Renderer::Impl::DrawContext {
     // M76 motion vectors: cull_and_batch keeps the previous model of every drawn instance (`prevMats`, uploaded to `prevInst`) when the camera
     // asks for the velocity image (collectPrev); plan_prepass decides whether the prepass writes it (doVelocity, build_graph makes the image).
     bool collectPrev = false, doVelocity = false;
+    // cull_and_batch: the camera the pictures are seen through when fr.cam is the culling volume of two eyes.
+    const CameraInfo* seenBy = nullptr;
     std::vector<PrevModelRows>
         prevRows;  // fill_prev_models: the previous model of every opaque item (MeshItem::prevIdx)
     std::vector<PrevModelRows> prevMats;  // build_batches: the same, one per drawn instance, in the order of mainMats
@@ -232,6 +257,11 @@ struct Renderer::Impl::DrawContext {
     // pass of the job reads; `skinPalBase` has the first texel of the palette of (animator, skin), key `skin_palette_key`. The palettes of all the
     // skins of an animator are one after the other (skin s is skin_texel_offset after skin 0), or none of them is there.
     gpu::View skinPalView{};
+    // The images of the skinned and morphed records of the GPU scene (renderer_gpu_skin.h), this frame's and the one
+    // before: what their items (MeshItem::gpuSkin) read instead of skinPalView and prevPalView.
+    gpu::View gpuSkinView{}, gpuPrevSkinView{};
+    // After GpuScene::append: the items of skinned records, from `first`, find their palettes in those images.
+    void place_gpu_skins(const render::GpuScene& scene, const std::vector<MeshItem>& items, std::size_t first);
     // upload_water_ripples (M109 W2d): the height field of the ripples (water_ripples.h) as an RGBA32F image the water's shader reads at the third
     // material texture (empty = none: the white texture is bound and the draws' fa_w14.w is 0).
     gpu::View rippleView{};
@@ -263,6 +293,18 @@ struct Renderer::Impl::DrawContext {
     // (view 28) of the opaque meshes; screenView is that image, set by main_pass (the transient exists from the graph's execution on).
     bool contactOn = false;
     gpu::View screenView{};
+    // M127.2, shadows of what is not solid (shadow_tint.h). tint_mark: the job can write the image (`candidate`) and the translucent casters it saw;
+    // tint_plan: the views, the lights and the draws (`plan.on`). shadow_bounds keeps the box of the casters for the sun's own maps of a paged sun.
+    struct {
+        bool candidate = false;
+        bool meshes = false;    // one of the casters is a mesh (tint_mark)
+        bool glassOut = false;  // the pages of the virtual shadow maps leave those meshes out (tint_plan)
+        std::vector<render::TintCaster> casters;
+        render::ShadowTintPlan plan;
+        Vec3 boxMin{}, boxMax{};
+        ResourceId res;    // the image's transient (build_graph)
+        gpu::View view{};  // the image, set by main_pass when its pass is in the graph: view 28 of the opaque meshes
+    } tint;
     // M79-P2a-1: ray traced hard shadows. plan_job sets `want` (the sun's shadow is asked of the kernel: ray tracing on, the scene collected by this
     // job, a sun that casts, the prepass); build_graph declares the pass and sets `img` (rt_effect.h: valid until the next sweep). The lit pass
     // reads the mask only while `img->ran` is true when it draws (the scene had a TLAS this frame), else the cascades answer.
@@ -404,9 +446,19 @@ struct Renderer::Impl::DrawContext {
     // M73.5: a mesh of this camera scatters light (MeshRenderer.subsurface) and the camera can draw it (plan_job): the job declares the "sss-draw" pass
     // (sss_draw_pass), the stack the blur and add passes (SssFx), and the scene uniforms carry the camera's view for the shader's visibility test.
     bool sssOn = false;
+    // M127.3: a light of the view is off channel 0, so every mesh draw tests the channels (fill_fs).
+    bool lightChannelsInUse = false;
     // plan_outline: this job declares the sprite-coverage pass (PostPlan::coverage) for a sprite outline.
     bool doCoverage = false;
     std::vector<MeshBatch> opaqueBatches, blendedBatches;
+    // render.gpuDriven: the culled lists of this camera (renderer_gpu_scene.h), set by cull_and_batch; the batches with
+    // MeshBatch::gpu are drawn from them. Null: no such batch.
+    render::GpuScene::Job* gpuJob = nullptr;
+    // The culling view of the camera's list: what the prepass and the main pass draw differ with the depth pyramid.
+    std::uint32_t gpuView = 0;
+    // The Foliage the GPU scene draws for this camera (renderer_foliage.h), and the instances its density keeps.
+    render::GpuPlantView plants;
+    int plantsKept = 0;
     std::vector<Mat4> mainMats, shadowMats;
     std::vector<float> mainExtraData,
         shadowExtraData;  // the per-instance params of the batches that have them (MeshBatch::mainExtra)
@@ -476,6 +528,14 @@ struct Renderer::Impl::DrawContext {
     MaterialAsset* skyPlannedMat = nullptr;
     // build_graph: the occlusion image the main pass applies after the opaque meshes (valid when the "ssao-*" passes were declared).
     SsaoApply ssaoApply;
+    // build_graph: what the bounced light changes in the picture (valid when the "ssgi-*" passes were declared) and the scene's
+    // ambient light its upsample reads, filled by the first half of the main pass.
+    SsgiApply ssgiApply;
+    SsgiAmbient ssgiAmbient;
+    // The software rays of this job (soft_plan): -1 none, 0 the diffuse gather, 1 .. 3 one of their debug views.
+    int softDebug = -1;
+    int softGather = 0;  // the quality of the screen-probe gather (GatherQuality), 0 = not drawn
+    render::SoftApply softApply;
     // light_pass
     int litMode = 0;
     gpu::View shadowRowsTex{};
@@ -485,6 +545,8 @@ struct Renderer::Impl::DrawContext {
     std::vector<TextureAsset*> cookieCells;
     gpu::View cookieView{};
 };
+
+bool Renderer::Impl::DrawContext::sun_shadowed() const { return cascades > 0 || (vsm && vsmJob->sun); }
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
@@ -501,6 +563,27 @@ bool sss_scatters(const MeshItem& mi) { return mesh_scatters(*mi.mr, mi.material
 // the atlas image this job draws into (the matrix that takes a world position to the atlas's u, v and a 0..1 depth, the tile's rectangle
 // a texel smaller, the map's size), where the cascades end along the camera's forward axis, the filter and the biases. Empty (zero
 // cascades: the shader returns light) when the job draws no shadow. `debug`: the cascade debug view tints the picture.
+// The part of the shadow block that finds a position's page (shadow_common.glsl, fa_vsm_*): the levels' windows, the light's
+// axes, the choice of a level and the atlas.
+void fill_page_block(const render::VsmJob& job, mesh_fa_shadows_t& u) {
+    render::page_window_header(job.basis, job.origin, job.windows, &u.fa_vsm_win[0][0]);
+    const Vec3 r = job.basis.right, up = job.basis.up, f = job.basis.forward;
+    const double along = job.origin.x * double(f.x) + job.origin.y * double(f.y) + job.origin.z * double(f.z);
+    const double range = std::max(job.depthFar - job.depthNear, 1e-3);
+    const float rows[5][4] = {
+        {r.x, r.y, r.z, float(job.depthNear - along)},
+        {up.x, up.y, up.z, float(1.0 / range)},
+        {f.x, f.y, f.z, float(job.perRow)},
+        {job.footprint, job.footprintBase, job.bias, float(job.coarsest)},
+        {float(job.atlas.w), float(job.atlas.h), float(range), 0.0f},
+    };
+    std::memcpy(u.fa_vsm_ax, rows[0], sizeof u.fa_vsm_ax);
+    std::memcpy(u.fa_vsm_ay, rows[1], sizeof u.fa_vsm_ay);
+    std::memcpy(u.fa_vsm_az, rows[2], sizeof u.fa_vsm_az);
+    std::memcpy(u.fa_vsm_sel, rows[3], sizeof u.fa_vsm_sel);
+    std::memcpy(u.fa_vsm_atlas, rows[4], sizeof u.fa_vsm_atlas);
+}
+
 void fill_shadow_block(const Renderer::Impl::DrawContext& ctx, bool isGl, bool debug, mesh_fa_shadows_t& u) {
     u = mesh_fa_shadows_t{};
     const CameraInfo& cam = ctx.fr.cam;
@@ -508,13 +591,13 @@ void fill_shadow_block(const Renderer::Impl::DrawContext& ctx, bool isGl, bool d
     u.fa_shadow_eye[1] = cam.position.y;
     u.fa_shadow_eye[2] = cam.position.z;
     u.fa_shadow_eye[3] = debug ? 1.0f : 0.0f;
-    if (!ctx.doShadows || !ctx.shadowTgt.color.id) return;
+    if (!ctx.doShadows || !ctx.shadowSample.color.id) return;
     const int count = ctx.cascades;
-    const int w = ctx.shadowTgt.w, h = ctx.shadowTgt.h;
+    const int w = ctx.shadowSample.w, h = ctx.shadowSample.h;
     // The texel size of the atlas: the filters of the sun and of the local lights both read it.
     u.fa_shadow_bias[2] = 1.0f / float(w);
     u.fa_shadow_bias[3] = 1.0f / float(h);
-    if (count <= 0)
+    if (count <= 0 && !ctx.vsm)
         return;  // no sun cascade (fa_shadow_cfg.x = 0: the sun is lit); the local lights' base is set with the light texture
     for (int c = 0; c < render::kMaxShadowCascades; ++c) {
         const std::size_t i = std::size_t(c);
@@ -533,7 +616,13 @@ void fill_shadow_block(const Renderer::Impl::DrawContext& ctx, bool isGl, bool d
         u.fa_shadow_info[c][1] = ctx.fits[i].depthRange;
     }
     const float soft = std::clamp(ctx.sun.softness, 0.0f, 10.0f);
-    u.fa_shadow_cfg[0] = float(count);
+    // With pages cfg.x counts the clipmap levels and split.x says how far the sun casts; the levels' places are in the light
+    // data texture (upload_lights).
+    u.fa_shadow_cfg[0] = float(ctx.vsm ? ctx.vsmJob->coarsest + 1 : count);
+    if (ctx.vsm) {
+        u.fa_shadow_split[0] = ctx.vsmJob->distance;
+        fill_page_block(*ctx.vsmJob, u);
+    }
     u.fa_shadow_cfg[1] = std::clamp(ctx.ss.shadowCascadeBlend, 0.0f, 0.5f);
     u.fa_shadow_cfg[2] = ctx.sun.filter == ShadowFilter::Hard   ? 1.0f
                          : ctx.sun.filter == ShadowFilter::Pcss ? 2.0f
@@ -544,7 +633,26 @@ void fill_shadow_block(const Renderer::Impl::DrawContext& ctx, bool isGl, bool d
     u.fa_shadow_fwd[0] = cam.forward.x;
     u.fa_shadow_fwd[1] = cam.forward.y;
     u.fa_shadow_fwd[2] = cam.forward.z;
-    u.fa_shadow_fwd[3] = ctx.splits[0];
+    u.fa_shadow_fwd[3] = ctx.vsm ? 0.0f : ctx.splits[0];
+}
+
+// The sun in pages: the page table, as rows after the light texture's own. What finds a position's page is in the shadow block
+// (fill_page_block).
+long long append_page_table(const render::VsmState& state, const render::VsmJob& job, bool debug,
+                            render::LightTexture& tex) {
+    const std::size_t base = std::size_t(tex.height) * render::kLightTextureWidth;
+    tex.texels.resize((base + std::size_t(render::kShadowPageTableTexels)) * 4);
+    float* table = tex.texels.data() + base * 4;
+    render::write_page_table(state.pool, job.windows, table, job.viewId, job.coarsest);
+    if (debug)  // the pages drawn by this picture stand out
+        for (std::size_t i = 0; i < std::size_t(render::kShadowPageTableTexels) * 4; ++i)
+            if (table[i] > 0.0f) {
+                const std::size_t slot = std::size_t(int(table[i]) % render::kShadowPageEntryLevel) - 1;
+                if (slot < job.drawnNow.size() && job.drawnNow[slot])
+                    table[i] += float(render::kShadowPageEntryLevel * 16);
+            }
+    tex.height += render::kShadowPageTableRows;
+    return static_cast<long long>(base);
 }
 
 // The key of the palette of skin `skin` of `a` (its slot, skin_slot in mesh_batch.h) in DrawContext::skinPalBase.
@@ -558,6 +666,9 @@ static_assert(VIEW_mesh_fa_morph_tex == kMorphView,
 // DrawContext::morph_base of a geometry cache that plays from the GPU: the header is in the instance data, not in the
 // draw's block (mesh_common.glsl, fa_morph_header).
 constexpr int kMorphPerInstance = std::numeric_limits<int>::max();
+// ... and of a record of the GPU scene: kMorphRelative + the texels from the record's first, which the instance data
+// holds (fa_morph_at: -3 and below).
+constexpr int kMorphRelative = 1 << 28;
 
 // A part of such a cache: it has a delta image and no morph targets of its own (a LOD or an impostor card drawn in its
 // place has neither).
@@ -582,7 +693,10 @@ mesh_fa_skin_t pack_skin_morph(const Renderer::Impl::DrawContext& ctx, const Ani
     // the palettes before it on every draw; an animator drawn in bind pose (no base) reads nothing, so its offset is 0.
     const int base0 = a ? ctx.skin_base(*a, 0) : -1, baseSkin = a ? ctx.skin_base(*a, skin) : -1;
     u.fa_skin_info[0] = base0 >= 0 && baseSkin >= 0 ? float(baseSkin - base0) : 0.0f;
-    const auto texel = [](int base) { return base == kMorphPerInstance ? -2.0f : float(base); };
+    const auto texel = [](int base) {
+        if (base == kMorphPerInstance) return -2.0f;
+        return base >= kMorphRelative ? float(-3 - (base - kMorphRelative)) : float(base);
+    };
     u.fa_skin_info[1] = texel(morphBase);
     u.fa_skin_info[2] = morphBase >= 0 ? texel(prevMorphBase) : -1.0f;
     u.fa_skin_info[3] = a ? float(ctx.skin_base(*a, 0)) : -1.0f;
@@ -591,21 +705,12 @@ mesh_fa_skin_t pack_skin_morph(const Renderer::Impl::DrawContext& ctx, const Ani
 
 // Binds the palette image to a skinned program (vertex view 30, nearest sampler 11) when it declares them. `prog` null is the engine's own
 // skinned shadow program, which always does. Without an image the white one stands in (never read: the block says -1).
-void bind_skin_palette(const Renderer::Impl::DrawContext& ctx, Gpu& gpu, gpu::Bindings& b,
-                       const MaterialProgram* prog) {
+void bind_skin_palette(const Renderer::Impl::DrawContext& ctx, Gpu& gpu, gpu::Bindings& b, const MaterialProgram* prog,
+                       const MeshItem& mi) {
     if (prog && !((prog->viewMask >> VIEW_mesh_fa_pal_tex) & 1u)) return;
-    b.views[VIEW_mesh_fa_pal_tex] = ctx.skinPalView.id ? ctx.skinPalView : ctx.white->view;
+    const gpu::View palettes = mi.gpuSkin ? ctx.gpuSkinView : ctx.skinPalView;
+    b.views[VIEW_mesh_fa_pal_tex] = palettes.id ? palettes : ctx.white->view;
     b.samplers[SMP_mesh_fa_pal_smp] = gpu.sampler(SamplerKind::Nearest);
-}
-
-// One palette as the image holds it (skin_palette_texels(palette.size()) RGBA32F texels from `out`: 3 per joint, at most kMaxSkinJoints joints, an
-// empty palette is one identity joint): joint j is texels 3j .. 3j+2, texel r of its 3x4 matrix holds m.at(c, r) in component c.
-void pack_palette_texels(const std::vector<Mat4>& palette, float* out) {
-    for (int j = 0, joints = skin_palette_texels(palette.size()) / 3; j < joints; ++j) {
-        const Mat4 m = std::size_t(j) < palette.size() ? palette[std::size_t(j)] : Mat4::identity();
-        for (int r = 0; r < 3; ++r)
-            for (int c = 0; c < 4; ++c) *out++ = m.at(c, r);
-    }
 }
 
 // The most rows a palette image gets: kPrevPaletteMaxRows, the test cap `capSet` (Impl::paletteRowCap) when lower, and never more than the device's
@@ -860,8 +965,23 @@ void Renderer::Impl::plan_view_job(World& world, Frame& fr, ViewTarget& target, 
     }
 }
 
+// The passes of a probe's, a GI probe's or a probe volume's face.
+static bool is_capture_job(const std::string& pass) {
+    return pass.starts_with("probe:") || pass.starts_with("gi:") || pass.starts_with("pv:");
+}
+
+// ... whose draws may wait for another frame when the uniform memory runs short: not the passes whose picture is kept for
+// later frames, which a job that waits would leave half drawn for good.
+static bool is_capture_pass(const std::string& pass) {
+    if (!is_capture_job(pass)) return false;
+    const std::string_view name = std::string_view(pass).substr(pass.rfind('/') + 1);
+    return name != "sky-env" && name != "sky-view" && name != "light-cookies" && name != "light-functions" &&
+           name != "shadow-pages";
+}
+
 // Starts the frame graph of a frame: nothing declared, no job yet.
 void Renderer::Impl::begin_frame_graph(bool countPost) {
+    deferredCaptures.clear();
     if (!passHooksSet) {
         passHooksSet = true;
         // Every pass is a GPU timestamp pair while the GPU timer measures the frame (the profiler is on) and a zone of the
@@ -869,10 +989,16 @@ void Renderer::Impl::begin_frame_graph(bool countPost) {
         PassHooks hooks;
         hooks.begin = [this](const std::string& pass) {
             if (Profiler::on()) gpuTimer.begin_pass(pass);
+            if (gpu.has_device() && is_capture_pass(pass)) gpu.device().set_capture_uniforms(true);
         };
         hooks.end = [this](const std::string& pass, double cpuMs) {
             gpuTimer.end_pass();
             if (Profiler::on()) Profiler::get().add_zone(pass, cpuMs);
+            if (!gpu.has_device()) return;
+            gpu.device().set_capture_uniforms(false);
+            // Refused once, refused for the rest of the frame: this job and every capture after it wait.
+            if (gpu.device().capture_uniforms_ran_out() && is_capture_job(pass))
+                deferredCaptures.insert(pass.substr(0, pass.rfind('/')));
         };
         // Async compute (M77-P10d): a pass that declares a target the compute queue still holds (the prepass the depth pyramid
         // reads) makes the graphics queue wait for that work first. Without async compute nothing is ever pending: no hook.
@@ -894,13 +1020,20 @@ void Renderer::Impl::begin_frame_graph(bool countPost) {
     bakedFrames.end_frame(frameSerial);    // the proxies of baked frames that no recent frame drew
     crowdRenderer.end_frame(frameSerial);  // and the live poses of agents
     ++frameSerial;
+    ++vsmFrame;
+    // No camera has drawn pages for a while (another scene, or cascades again): their images go.
+    if (vsm && vsm->atlas.color.id && vsmFrame > vsm->frame + render::kVsmViewLife) {
+        render::vsm_trim(*vsm, gpu);
+        gpu.release_kept_light_images();
+    }
     framePost = countPost;
     if (countPost) ++postSerial;
     trim_shadow_rows();
     free_retired_shadow_targets();  // the frame before has run its graph
     lightAtlas.free_retired(gpu.device());
     free_retired_decal_atlases();
-    sharedGame = sharedLight = sharedShadow = sharedEnv = sharedSkyLut = sharedCookie = ResourceId{};
+    sharedGame = sharedLight = sharedShadow = sharedShadowPages = sharedEnv = sharedSkyLut = sharedCookie =
+        ResourceId{};
     gi2d.begin_frame(!countPost);
 }
 
@@ -1402,6 +1535,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     const bool manyLights = draws && raytracing_on() && plan.eye < 0 && !plan.view && !fr.cam.studio &&
                             render::rt_many_lights_wanted(rtSettings);
     if (manyLights) ctx.postPlan.request_velocity();
+    soft_plan(ctx, plan, draws);
     // DLSS Ray Reconstruction (M78-P4c) is told the albedo, the roughness and the normal of every pixel: this frame has them from the G-buffer when
     // the setting is on and the machine and the frame can run it (run_rr_guides decides again, with the frame's size and format).
     if (upscalers_on() && draws && upscaleTaa.on && !plan.view && upscaler.rayReconstruction && !rrFailed &&
@@ -1418,6 +1552,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         if (plan.eye >= 0) {
             eye = fr.cam;
             fr.cam = stereoFrame->cull;
+            ctx.seenBy = &*eye;  // texture streaming reads the eye's lens, not the wider culling volume's
         }
         gather_meshes(ctx);
         if (lighting3d_on()) collect_lights(ctx);
@@ -1425,6 +1560,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         collect_decals(ctx);
         shadow_bounds(ctx);
         cull_and_batch(ctx);
+        ctx.seenBy = nullptr;
         if (eye) fr.cam = *eye;
     } else {
         fr.anyFlash = world.feel().any_flash();
@@ -1461,7 +1597,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
             vss.volumetricQuality = std::min(vss.volumetricQuality, quality.volumetricQuality);
         }
         ctx.postPlan.vol = make_vol_plan(vss, fr.cam, ctx.lights, fr.linear, ctx.camPx.w, ctx.camPx.h, ctx.doShadows,
-                                         ctx.doShadows && ctx.cascades > 0 && ctx.haveShadowCaster);
+                                         ctx.doShadows && ctx.sun_shadowed() && ctx.haveShadowCaster);
         // An absolute height like the fog's (its +-10000 range is on the authored value); subtracted in double (M75.4b).
         ctx.postPlan.vol.heightBase = float(double(ctx.postPlan.vol.heightBase) - world.origin().y);
         // Only a camera that can draw it asks for the prepass: on a GPU without RGBA16F, or after a shader failure, no prepass is made for it.
@@ -1505,7 +1641,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // A camera that cannot make the prepass keeps the cascades.
     // A frame without shadows or without cascades takes no mask (the lit pass ignores it), so it asks for no rays either.
     const bool wantRtShadow = rtView && draws && !fr.cam.studio && ctx.rtCollected && ctx.haveShadowCaster &&
-                              ctx.doShadows && ctx.cascades > 0 && rtSettings.shadows != render::RtShadows::Off;
+                              ctx.doShadows && ctx.sun_shadowed() && rtSettings.shadows != render::RtShadows::Off;
     if (wantRtShadow) ctx.postPlan.needsDepth = true;
     // Ray traced shadows of point, spot and area lights (M79-P2a-3) read the prepass too. They need no sun: the lights the maps were planned for (shadow_bounds)
     // are the candidates, and a frame whose shadows are off (no map placed: nothing receives) traces none.
@@ -1559,7 +1695,17 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         // the velocity is asked before the cull (M76-P5b); the reactive mask of the particles here (M76-P1d)
         ctx.postPlan.request_reactive();
     }
-    if (mesh3d_on()) plan_prepass(ctx);
+    if (mesh3d_on()) {
+        plan_prepass(ctx);
+        // The prepass of this frame says again (prepass_pass).
+        std::vector<std::uint8_t>& compacted = compactionJobs[ctx.plan.name];
+        std::fill(compacted.begin(), compacted.end(), std::uint8_t(0));
+    }
+    // The pyramid needs the prepass: a frame that has none culls the records by the frustum alone.
+    if (ctx.gpuJob && !ctx.doPrepass && renderScene.gpu_scene()->occluding(*ctx.gpuJob)) {
+        if (!renderScene.gpu_scene()->without_occlusion(gpu, *ctx.gpuJob, frameSerial)) ctx.gpuJob = nullptr;
+        ctx.gpuView = 0;
+    }
     plan_quad_motion(ctx);
     plan_debug_view(ctx);
     ctx.contactOn = wantContact && ctx.doPrepass;
@@ -1595,6 +1741,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
                 ctx.lights[std::size_t(ctx.rtLocal.pick.light[std::size_t(s)])].rtSlot = s + 1;
         rtLocalFrame.candidates = std::max(rtLocalFrame.candidates, ctx.rtLocal.pick.candidates);
     }
+    tint_plan(ctx);  // before upload_lights: it gives the tinted lights their slots
     ctx.rtReflect = {};
     ctx.rtReflect.want = wantRtReflect && ctx.doPrepass && ctx.doGbuffer && rtScene.active();
     if (wantRtReflect && ctx.doPrepass && !ctx.doGbuffer && rtScene.active() && !rtWarnedReflectGbuffer) {
@@ -1659,8 +1806,8 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // Without Upscalers there is no Ray Reconstruction (and without RayTracing no signal to take): ctx.rr stays empty.
     if (upscalers_on() && raytracing_on()) {
         const bool upscaleCamera = draws && upscaleTaa.on && !plan.view;
-        RrSignals r =
-            rr_signals(upscaleCamera, ctx.postPlan.final_pass(), ctx.rtReflect.want, ctx.giPixel.want, ctx.rtMany.want);
+        RrSignals r = rr_signals(upscaleCamera, ctx.postPlan.final_pass(), ctx.rtReflect.want, ctx.giPixel.want,
+                                 ctx.rtMany.want, ctx.softGather > 0 && ctx.softDebug == 0);
         if (r.asked && (upscaleCamera || !rrSignalsDeclared)) {
             ctx.rr = r;
             rrSignalsFrame = r;
@@ -1813,6 +1960,8 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         if (lighting3d_on())
             probes_build_volumes(
                 world);  // the boxes the meshes pick their reflection probes from (fill_probe_fs reads the same list)
+        // A camera that gathers for itself (a capture, a probe's face): it reads the pool the picture's cameras planned.
+        renderScene.set_volumes_on_gpu(lighting3d_on() && pv_frame(world, {{fr.cam.position, fr.cam.forward}}, true));
         renderScene.build(world, *assets, fr.scopeRoot, false, &probeVolumes);
     }
     const std::vector<SceneMesh>& shared = renderScene.meshes();
@@ -1864,6 +2013,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         mi.probe = sm.probe;
         mi.probeKey = sm.probeKey;
         mi.refl = sm.refl;
+        mi.noVolumeLight = sm.noVolumeLight;
         mi.dist = sm.voxelDist ? length(mi.model.transform_point(sm.voxelCentre) - fr.cam.position)
                                : length(mi.model.translation() - fr.cam.position);
         meshBlended.push_back(sm.blended ? 1 : 0);
@@ -1944,6 +2094,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             }
             mi.lodFade = groupFade;
         }
+        mi.lodChild = sm->chainCount != 0;
         if (sm->chainCount != 0 && lodsOn) {
             const std::vector<std::uint32_t>& chains = renderScene.lod_chains();
             bool drop = false;
@@ -2079,8 +2230,40 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         if (qualityOn) tv.lodQuality = quality.terrainLodQuality;
         tv.gpu = &gpu;
         tv.albedoFormat = gpu.texture_format(gpu::PixelFormat::Rgba8);
+        const std::size_t ownMeshes = meshes.size();
         terrains.gather(tv, ctx.terrainDraws, meshes);
         meshBlended.resize(meshes.size(), 0);
+        // The ground textures (M128.3): a capture for a probe or the GI keeps the layers and draws everything.
+        if (lighting3d_on() && !fr.noProbes && !fr.giCapture) {
+            GroundGather gg;
+            gg.textures = &grounds;
+            gg.gpu = &gpu;
+            gg.world = &world;
+            gg.scopeRoot = fr.scopeRoot;
+            gg.drawn = tv.drawn;
+            if (masked)
+                for (const auto* tags : {&fr.mask.show(), &fr.mask.hide()}) {
+                    gg.cameraTags = gg.cameraTags * 1099511628211ull + tags->size() + 1;
+                    for (const std::string& tag : *tags)
+                        gg.cameraTags = gg.cameraTags * 1099511628211ull + std::hash<std::string>{}(tag);
+                }
+            gg.assets = assets.get();
+            gg.view.viewProj = fr.cam.viewProj;
+            gg.view.z01 = z01;
+            gg.view.camera = fr.cam.position;
+            gg.view.ortho = !fr.cam.perspective;
+            gg.view.pixel = 2.0f / (std::max(std::fabs(fr.cam.proj.at(1, 1)), 1e-6f) * float(std::max(ctx.camPx.h, 1)));
+            gg.linear = fr.linear;
+            gg.serial = frameSerial;
+            gg.complete = completeGrounds;
+            ctx.ground = gather_ground(gg, ctx.terrainDraws, meshes, meshBlended, ownMeshes, ctx.composedDecals);
+            if (ctx.ground) {
+                const GroundStats gs = grounds.stats();
+                stats.groundPages = gs.residentPages;
+                stats.groundPagesComposed = gs.composedFrame;
+                stats.groundBytes = gs.bytes;
+            }
+        }
     }
     // The Water surfaces (plane, spline and mesh shapes; renderer_water.h): blended items, sorted far to near with the other blended meshes.
     if (mesh3d_on()) {
@@ -2219,12 +2402,22 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             fv.distance = quality.foliageDistance;
             fv.vegetation = quality.vegetationQuality;
         }
+        if (terrain_on()) fv.reliefGrounds = &terrains.relief_grounds();
         fv.impostors = &impostors;  // Foliage.impostorDistance: the cards of the instances far away
         fv.device = &gpu.device();
         fv.impostorDraws = &ctx.impostorDraws;
         fv.impostorCamera = ImpostorCamera{fr.cam.position, fr.cam.right, fr.cam.up, fr.linear};
+        // Records of the GPU scene, where it draws this camera: no capture (its lists are shared), no rays (they would not reach the
+        // plants), and a device whose indirect draws can start at any row (the fade steps).
+        if (render::GpuScene* records = renderScene.gpu_scene(); records && fr.wantWorld && !fr.lodFollowMain &&
+                                                                 !assets->accel_input() && !soft_traces(world) &&
+                                                                 gpu.device().features().drawIndirectFirstInstance) {
+            fv.records = records;
+            fv.plants = &ctx.plants;
+        }
         const FoliageRenderer::Counts fc = foliage.gather(fv, meshes, meshBlended);
         stats.foliageInstancesCulled += fc.culled;
+        ctx.plantsKept = fc.records;
     }
     // The layers of the Shells components (renderer_shells.h): copies of the entities' items, after the culling that decided what is visible.
     if (world.any<Shells>() || shells.size() != 0) {
@@ -2347,7 +2540,9 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         }
         frame.linear = fr.linear;
         rtCustom.set_frame(frame);
-        rtScene.collect(opaque, blended, fr.cam.position, fr.linear);
+        // The path tracer is the reference: it traces the whole mesh.
+        rtScene.set_ray_detail(rayProxyShare, ptSettings.enabled, assets->import_limits());
+        rtScene.collect(opaque, blended, fr.cam.position, fr.linear, rayRecords);
         rtScene.mark_glass(opaque, blended);
         stats.rtCustomMaterials = rtScene.custom_passes();
         stats.rtCustomMaterialsDropped = rtScene.planCustom ? rtCustom.dropped() : 0;
@@ -2440,6 +2635,7 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
         bool cube = false;  // the cookie is a point light's (six faces)
     };
     std::vector<PendingAtlas> pendingAtlas;
+    std::vector<LightFunctionUse> functions;  // the lights with a Light.function (M127.3)
     if (fr.wantWorld && !fr.cam.studio)
         world.each<Light>([&](Entity e, Light& l) {
             if (!entity_active(world, e)) return;
@@ -2449,6 +2645,28 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
             const Color lc = to_scene(l.color, fr.linear);  // picked as sRGB; the light adds up in linear light
             Vec3 col{lc.r * l.intensity, lc.g * l.intensity, lc.b * l.intensity};
             const float brightness = std::max({col.x, col.y, col.z});
+            // Light.function takes the place of the cookie; without a usable material the light keeps its cookie.
+            MaterialAsset* function = nullptr;
+            if (!l.function.empty()) {
+                if (l.type != LightType::Area) {
+                    function = light_function_material(fs::normalize(l.function));
+                    if (function && !l.cookie.empty() && !warnedFunctionCookie) {
+                        warnedFunctionCookie = true;
+                        FA_WARN(
+                            "render",
+                            "a light has both Light.cookie ('{}') and Light.function ('{}'): the function takes the "
+                            "cookie's place. Hint: give the picture to the function as a texture param, or clear "
+                            "one of the two.",
+                            l.cookie, l.function);
+                    }
+                } else if (!warnedAreaFunction) {
+                    warnedAreaFunction = true;
+                    FA_WARN("render",
+                            "Light.function is set on an area light ('{}'): a function shapes spot, directional and "
+                            "point lights, not area lights, so it is ignored. Hint: clear it or change Light.type.",
+                            l.function);
+                }
+            }
             if (l.type == LightType::Directional) {
                 Vec3 d = normalize(m.transform_dir(kForward));
                 ld.pos = Vec4{-d, 0.0f};
@@ -2478,12 +2696,16 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
                             l.ies);
                 }
                 // A cookie tiled over the world (an orthographic projection along the light): Light.size is the size of one tile.
-                if (!l.cookie.empty()) {
+                if (!l.cookie.empty() || function) {
                     const Vec3 ax = normalize(m.transform_dir(Vec3{1, 0, 0})),
                                ay = normalize(m.transform_dir(Vec3{0, 1, 0}));
                     ld.ext[0] = Vec4{ax, 1.0f / std::max(l.size.x, 0.001f)};
                     ld.ext[1] = Vec4{ay, 1.0f / std::max(l.size.y, 0.001f)};
-                    pendingAtlas.push_back({lights.size(), fs::normalize(l.cookie), {}, false});
+                    if (function)
+                        functions.push_back(
+                            {lights.size(), function, &l.functionParams, LightFunctionShape::Directional, 0.0f, -1});
+                    else
+                        pendingAtlas.push_back({lights.size(), fs::normalize(l.cookie), {}, false});
                 }
             } else {
                 Vec3 d = normalize(m.transform_dir(kForward));
@@ -2520,7 +2742,13 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
                             l.ies);
                     }
                 } else {
-                    if (!l.cookie.empty()) {
+                    if (function) {
+                        const float c = std::clamp(ld.dir.w, -1.0f, 1.0f);
+                        functions.push_back(
+                            {lights.size(), function, &l.functionParams,
+                             l.type == LightType::Point ? LightFunctionShape::Point : LightFunctionShape::Spot,
+                             std::sqrt(1.0f - c * c) / std::max(c, 1e-3f), -1});
+                    } else if (!l.cookie.empty()) {
                         // A spot's cookie is one perspective tile; a point light's is a cube of six face tiles baked from an
                         // equirectangular picture (light_atlas.h), picked by the same face selection as its shadow's cube.
                         pend.cookie = fs::normalize(l.cookie);
@@ -2572,10 +2800,13 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
                                                  Vec3{c.x + rg, c.y + rg, c.z + rg}, Mat4::identity())) {
                     ++culledLocal;
                     if (!pendingAtlas.empty() && pendingAtlas.back().index == lights.size()) pendingAtlas.pop_back();
+                    if (!functions.empty() && functions.back().light == lights.size()) functions.pop_back();
                     return;
                 }
             }
             ld.baked = l.mode == LightMode::Baked;
+            ld.looped = light_in_loop(l);
+            ld.channels = int(l.lightChannels & 255);
             ld.volumetric = std::isfinite(l.volumetric) ? std::clamp(l.volumetric, 0.0f, 10.0f) : 0.0f;
             // Light.contactShadowLength counts only with the scene's master switch; plan_job drops it again when the frame has no prepass.
             if (world.settings().contactShadows && !(qualityOn && !quality.contactShadows) &&
@@ -2593,6 +2824,7 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
             lightAtlas.request(pa.cube ? LightAtlasKind::CookieCube : LightAtlasKind::Cookie, pa.cookie);
         if (!pa.ies.empty()) lightAtlas.request(LightAtlasKind::Ies, pa.ies);
     }
+    request_light_functions(functions, fr.linear);
     // The cookies and profiles of the grid's lights, on screen or not: a ray hit is lit by them too. They take what the
     // lights on screen leave of the atlas.
     const bool gridTiles = ctx.rtCollected && !gridAtlas.empty();
@@ -2603,7 +2835,7 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
             if (!u.ies.empty()) lightAtlas.request(LightAtlasKind::Ies, u.ies, false);
         }
     lightAtlas.end_requests();
-    if (!pendingAtlas.empty() || gridTiles) {
+    if (!pendingAtlas.empty() || !functions.empty() || gridTiles) {
         const bool atlasOk = lightAtlas.sync(
             gpu.device(),
             [limits = assets->import_limits()](const LightAtlasKey& k) { return load_light_atlas_source(k, limits); },
@@ -2630,6 +2862,17 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
             if (cr) ld.ext[2] = Vec4{float(cr->x), float(cr->y), 1.0f, ld.ext[2].w};
             if (ir) ld.ext[3] = Vec4{float(ir->x), float(ir->y), 1.0f, ld.ext[3].w};
         }
+        // A function's tile is read as a cookie. (Without a render target the atlas has no picture to read.)
+        for (const LightFunctionUse& use : functions) {
+            if (!atlasOk || use.slot < 0 || !lightAtlas.drawable()) continue;
+            const LightAtlasRect* r = lightAtlas.rect(
+                use.shape == LightFunctionShape::Point ? LightAtlasKind::FunctionCube : LightAtlasKind::Function,
+                LightFunctionSlots::key(use.slot));
+            if (!r) continue;
+            LightData& ld = lights[use.light];
+            ld.hasExt = true;
+            ld.ext[2] = Vec4{float(r->x), float(r->y), 1.0f, ld.ext[2].w};
+        }
         if (gridTiles && atlasOk)
             for (const GridAtlasUse& u : gridAtlas) {
                 render::GridLight& g = lightGrid.input.lights[u.light];
@@ -2648,7 +2891,10 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
                         g.flags |= render::kGridLightIes;
                     }
             }
-        if (atlasOk) ctx.lightAtlasView = lightAtlas.view();
+        if (atlasOk) {
+            ctx.lightAtlasView = lightAtlas.view();
+            draw_light_functions(functions, plan.name + "/light-functions", float(world.time()), fr.linear);
+        }
     }
     // Camera.lighting = studio: the rig of the camera takes the place of the scene's lights. Directions are relative to the camera
     // (right, up, forward), so an item looks the same wherever its stage is: a warm key from the upper left in front, a cool fill
@@ -2674,6 +2920,8 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
     // The shadow caster in slot 0, then the other directional lights, then point and spot lights by relevance; what the
     // shader's arrays cannot hold is left out.
     const int droppedNow = select_lights(lights, size_t(kMaxLights));
+    ctx.lightChannelsInUse =
+        std::any_of(lights.begin(), lights.end(), [](const LightData& l) { return (l.channels & 1) == 0; });
     stats.lightsDropped += droppedNow;
     if (droppedNow > 0 && !warnedLightsDropped) {
         warnedLightsDropped = true;
@@ -2715,7 +2963,7 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
     // A sun that gives no light (below the horizon of the physical sky, or an intensity of 0) has no shadow to draw.
     ctx.haveShadowCaster = shadowLight >= 0 && !lights.empty() && lights[0].rank == 0 &&
                            std::max({lights[0].color.x, lights[0].color.y, lights[0].color.z}) > 0.0f;
-    if (!opaque.empty() && lights.empty() && culledLocal == 0 && !warnedNoLight && !plan.view) {
+    if ((!opaque.empty() || gpu_meshes()) && lights.empty() && culledLocal == 0 && !warnedNoLight && !plan.view) {
         warnedNoLight = true;
         FA_WARN("render", "the scene has MeshRenderer entities but no Light entity: meshes only receive ambient light "
                           "(SceneSettings.ambientLight). Add an entity with a Light component (type Directional) or "
@@ -2744,9 +2992,18 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
     ctx.localInputs.clear();
     ctx.localFits.clear();
     ctx.viewProj.clear();
+    ctx.shadowSample = Target{};
+    ctx.vsm = false;
+    ctx.vsmJob = nullptr;
+    ctx.tint.casters.clear();
     bool anyLocal = false;
     for (const LightData& ld : ctx.lights) anyLocal = anyLocal || (ld.rank == 2 && ld.shadow.casts);
     if (!haveSun && !anyLocal) return;
+    // M127.2: the particles that cast a shadow. They are in the maps of the coloured shadows alone, but their box counts for
+    // the lights that take a map and for the fit of the sun's.
+    if (tint_wanted(ctx)) render::gather_tint_particles(ctx.world, ctx.fr, ctx.tint.casters);
+    if (!ctx.tint.casters.empty() && (!gpu.prepass_ready() || !shadowTint.ready(gpu.device())))
+        ctx.tint.casters.clear();
     // The world box of each caster's parts as jobs, joined here in the order of the items.
     Vec3 bmin{1e30f, 1e30f, 1e30f}, bmax{-1e30f, -1e30f, -1e30f};
     bool any = false;
@@ -2799,12 +3056,32 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
             any = true;
         }
     }
+    if (render::GpuScene* records = renderScene.gpu_scene()) records->shadow_boxes(bmin, bmax, any, dmin, dmax);
+    // The box of the solid casters (the pages keep to it: particles that move would draw them all again), then with the
+    // particles'.
+    const Vec3 solidMin = bmin, solidMax = bmax;
+    const bool solid = any;
+    for (const render::TintCaster& c : ctx.tint.casters) {
+        bmin = min(bmin, c.bmin);
+        bmax = max(bmax, c.bmax);
+        any = true;
+    }
     if (!any) return;
     const Frame& fr = ctx.fr;
     const SceneSettings& settings = ctx.world.settings();
+    // How far the sun's shadows reach: the light's distance, else the scene's, else what the solid casters need (0: what all of
+    // them need, see plan_cascades). Smoke that spreads must not move the solid shadows' cascades.
+    float shadowDist = ctx.sun.distance > 0.0f ? ctx.sun.distance : settings.shadowDistance;
+    if (shadowDist <= 0.0f && solid && !ctx.tint.casters.empty())
+        shadowDist = render::auto_shadow_far(fr.cam.position, solidMin, solidMax);
     // The sun's tiles: texels per side of a cascade's map: the light's shadowResolution, else 2048 for one cascade and 1024 for several
     // (the atlas stays 2048 x 2048 for four).
-    int want = haveSun ? std::clamp(int(settings.shadowCascades), 1, render::kMaxShadowCascades) : 0;
+    // Pages (SceneSettings.shadowMethod "virtual"): the sun has no cascades and the point, spot and area lights no tiles; all
+    // their shadows are pages of one atlas. A graphics preset without cascades has no sun shadow with either method.
+    const bool sunAllowed = haveSun && !(qualityOn && quality.shadowCascades <= 0);
+    bool paged = (sunAllowed || anyLocal) && vsm_wanted(ctx);
+    const bool sunPaged = paged && sunAllowed;
+    int want = haveSun && !paged ? std::clamp(int(settings.shadowCascades), 1, render::kMaxShadowCascades) : 0;
     if (qualityOn)
         want = std::min(want, std::max(quality.shadowCascades, 0));  // the graphics preset's cap on the cascades
     int tile = ctx.sun.resolution > 0 ? std::clamp(render::pow2_floor(std::max(ctx.sun.resolution, 128)), 128, 4096)
@@ -2855,11 +3132,13 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
         in.shadowDistance = ld.shadow.distance;
         ctx.localInputs.push_back(in);
     }
-    if (want == 0 && ctx.localInputs.empty()) return;
+    if (!sunPaged && ctx.localInputs.empty()) paged = false;
+    if (want == 0 && ctx.localInputs.empty() && !paged) return;
     int atlasMax = std::min(std::clamp(int(settings.shadowAtlasSize), 512, 8192),
                             std::max(64, gpu.device().limits().maxImageSize2d));
     if (qualityOn) atlasMax = std::max(64, std::min(atlasMax, quality.shadowAtlasSize));
-    ctx.localPlan = render::plan_local_shadows(atlasMax, requests, ctx.localInputs, fr.cam.position);
+    static const std::vector<render::LocalShadowInput> kInPages;  // the lights in pages take no tile
+    ctx.localPlan = render::plan_local_shadows(atlasMax, requests, paged ? kInPages : ctx.localInputs, fr.cam.position);
     ctx.atlas = ctx.localPlan.atlas;
     if (!ctx.localPlan.lost.empty() && !warnedShadowBudget) {
         warnedShadowBudget = true;
@@ -2879,11 +3158,9 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
         tileSizes.push_back(atlas.tiles[tileSizes.size()].size);
     const int count = int(tileSizes.size());
     if (count > 0) {
-        // The camera's slice of the world: from its near plane to the shadow distance (the light's, else the scene's, else what the
-        // casters need, see plan_cascades).
+        // The camera's slice of the world: from its near plane to the shadow distance.
         const render::CameraFrustum cf =
             render::camera_frustum(fr.cam.invViewProj, ctx.z01, fr.cam.position, normalize(fr.cam.forward));
-        const float shadowDist = ctx.sun.distance > 0.0f ? ctx.sun.distance : settings.shadowDistance;
         const render::CascadePlan plan = render::plan_cascades(
             cf, bmin, bmax, normalize(ctx.lightDirForShadow), shadowDist, settings.shadowCascadeSplit,
             settings.shadowCascadeBlend, tileSizes, ctx.z01, ctx.world.origin());
@@ -2893,14 +3170,17 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
             ctx.cascades = count;
         }
     }
-    if (ctx.cascades == 0 && ctx.localPlan.lights.empty()) return;
+    const bool tiles = ctx.cascades > 0 || !ctx.localPlan.lights.empty();
+    if (!tiles && !paged) return;
     // The atlas is the used part of the layout; a placed tile is inside it by construction.
-    if (!create_shadow_targets(atlas.width, atlas.height)) {
+    if (tiles && create_shadow_targets(atlas.width, atlas.height)) {
+        ctx.shadowTgt = shadowTarget;
+    } else {
         ctx.cascades = 0;
         ctx.localPlan = render::LocalShadowPlan{};
-        return;
+        ctx.atlas = render::ShadowAtlasLayout{};
+        if (!paged) return;
     }
-    ctx.shadowTgt = shadowTarget;
     // One matrix per view: the cascades, then the tile of every local light (spots look along their axis, a point light's faces
     // along the six axes).
     ctx.sunViews = want;
@@ -2929,12 +3209,383 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
         }
     }
     doShadows = true;
+    ctx.shadowSample = ctx.shadowTgt;
+    if (!paged) return;
+    render::VsmPlanIn in;
+    in.camera = &fr.cam;
+    in.pixelsHigh = float(ctx.camPx.h);
+    in.lightDir = ctx.lightDirForShadow;
+    in.distance = ctx.sun.distance > 0.0f ? ctx.sun.distance : settings.shadowDistance;
+    in.boxMin = solid ? solidMin : bmin;
+    in.boxMax = solid ? solidMax : bmax;
+    in.sun = sunPaged;
+    ctx.tint.boxMin = bmin;
+    ctx.tint.boxMax = bmax;
+    // The lights in pages, the most important first (the order the atlas gives its tiles in): the last to lose detail.
+    std::vector<render::VsmLightIn>& pagedLights = vsm->lightIn;
+    pagedLights.clear();
+    for (const render::LocalShadowInput& input : ctx.localInputs) {
+        const LightData& ld = ctx.lights[std::size_t(input.light)];
+        render::VsmLightIn l;
+        l.id = ld.id;
+        l.index = input.light;
+        l.position = input.position;
+        l.direction = Vec3{ld.dir.x, ld.dir.y, ld.dir.z};
+        l.range = input.range;
+        l.spotAngle = input.spotAngle;
+        l.cube = render::local_light_is_cube(input);
+        l.importance =
+            render::local_shadow_importance(input.brightness, input.range, length(input.position - fr.cam.position));
+        l.resolution = input.resolution;
+        l.fog = ld.volumetric > 0.0f;
+        pagedLights.push_back(l);
+    }
+    std::sort(pagedLights.begin(), pagedLights.end(), [](const render::VsmLightIn& a, const render::VsmLightIn& b) {
+        return a.importance != b.importance ? a.importance > b.importance : a.id < b.id;
+    });
+    in.lights = pagedLights;
+    if (pagedLights.size() > std::size_t(render::kShadowPagedLights) && !warnedPagedLights) {
+        warnedPagedLights = true;
+        FA_WARN(
+            "render",
+            "{} point, spot or area lights ask for a shadow and at most {} have one in virtual shadow maps: the least "
+            "important ones (by brightness, range and distance to the camera) go without. Hint: set "
+            "Light.shadowDistance, or turn castShadows off on lights that matter less.",
+            pagedLights.size(), render::kShadowPagedLights);
+    }
+    in.budget = settings.shadowPageBudget;
+    if (qualityOn) in.budget = std::min(in.budget, quality.shadowPageBudget);
+    in.bias = settings.shadowPageBias;
+    render::vsm_new_frame(*vsm, gpu, &ctx.world, ctx.world.scene_generation(), vsmFrame);
+    std::string why;
+    render::VsmJob* job = render::vsm_plan(*vsm, gpu, ctx.plan.name, vsmFrame, ctx.world.origin(), in, why);
+    if (!job) {
+        if (!warnedVsmViews) {
+            warnedVsmViews = true;
+            FA_WARN(
+                "render",
+                "SceneSettings.shadowMethod \"virtual\": {} draws the sun with cascades and the point and spot lights "
+                "with the atlas: {}. Hint: lower SceneSettings.shadowPageBudget, or set shadowMethod to "
+                "\"cascades\".",
+                ctx.plan.name, why);
+        }
+        doShadows = false;
+        ctx.noVsm = true;
+        shadow_bounds(ctx);
+        return;
+    }
+    ctx.vsm = true;
+    ctx.vsmJob = job;
+    ctx.shadowSample = job->atlas;
+}
+
+bool Renderer::Impl::vsm_wanted(DrawContext& ctx) {
+    if (ctx.noVsm || !mesh3d_on() || ctx.world.settings().shadowMethod != ShadowMethod::Virtual) return false;
+    // Every camera that draws the scene asks for its own pages, render textures, CameraViews and camera.capture included.
+    // Cascades stay for the captures of probes (a face must not depend on what was asked for before), for a picture of one
+    // entity (its casters are not the scene's), for a headset's eyes and for a frame that only draws the HUD.
+    if (ctx.plan.gi || ctx.plan.hudOnly || ctx.plan.eye >= 0 || !ctx.fr.wantWorld || ctx.fr.scopeRoot != kNullEntity ||
+        ctx.plan.name.compare(0, 5, "probe") == 0)
+        return false;
+    if (vsmSupport == 0) {
+        std::string why;
+        const gpu::Backend gpuBackend = gpu.device().backend();
+        bool ok = false;
+        if (gpuBackend == gpu::Backend::D3d12 || gpuBackend == gpu::Backend::Vulkan) {
+            ok = gpu.device().features().compute;
+            if (!ok) why = "this device has no compute shaders";
+        } else {
+            const render::FeatureEnv env = render::feature_env_from_device(gpu.device());
+            ok = render::feature_supported(env, render::find_feature("virtualShadows"), &why);
+        }
+        if (ok && !gpu.device().async_read_supported()) {
+            ok = false;
+            why = "this backend cannot read a storage buffer back without waiting";
+        }
+        if (ok) {
+            vsm = std::make_unique<render::VsmState>();
+            ok = render::vsm_shaders(*vsm, gpu, why);
+        }
+        vsmSupport = ok ? 1 : -1;
+        vsmWhy = why;
+    }
+    if (vsmSupport > 0) return true;
+    if (!warnedVsm) {
+        warnedVsm = true;
+        FA_WARN("render",
+                "SceneSettings.shadowMethod \"virtual\" is not available here ({}): the sun is drawn with cascades and "
+                "the point and spot lights with the atlas. Hint: render.supports {{\"feature\": \"virtualShadows\"}} "
+                "says what it needs.",
+                vsmWhy);
+    }
+    return false;
+}
+
+void Renderer::Impl::vsm_receiver_pages(DrawContext& ctx) {
+    std::vector<Vec3>& boxes = vsm->receiverBoxes;
+    boxes.clear();
+    for (const MeshItem& mi : ctx.blended) {
+        if (!mi.mr->receiveShadows || mi.mr->unlit) continue;
+        Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+        for (int c = 0; c < 8; ++c) {
+            const Vec3 corner{(c & 1) ? mi.bmax.x : mi.bmin.x, (c & 2) ? mi.bmax.y : mi.bmin.y,
+                              (c & 4) ? mi.bmax.z : mi.bmin.z};
+            const Vec3 w = mi.model.transform_point(corner);
+            lo = min(lo, w);
+            hi = max(hi, w);
+        }
+        boxes.push_back(lo);
+        boxes.push_back(hi);
+    }
+    // The fog of this camera, as make_vol_plan reads the settings (it is planned after the casters are).
+    const SceneSettings& ss = ctx.world.settings();
+    const float focal = std::max(std::fabs(ctx.fr.cam.proj.at(1, 1)), 1e-6f);
+    float reach = 0.0f, pixel = 0.0f;
+    if (postfx3d_on() && !ctx.fr.cam.studio && ctx.haveShadowCaster && ss.volumetricFog &&
+        ss.volumetricDensity > 0.0f && (!qualityOn || quality.volumetricFog) && std::isfinite(ss.volumetricDistance)) {
+        const auto wanted =
+            qualityOn ? std::min(ss.volumetricQuality, quality.volumetricQuality) : ss.volumetricQuality;
+        int width = 0, height = 0;
+        render::vol_grid_size(ctx.camPx.w, ctx.camPx.h, render::vol_quality(wanted).divisor, &width, &height);
+        reach = std::clamp(ss.volumetricDistance, 1.0f, 10000.0f);
+        pixel = 2.0f / (focal * float(std::max(height, 1)));
+    }
+    render::vsm_receivers(*vsm, *ctx.vsmJob, ctx.fr.cam, boxes, reach, pixel, ctx.sun.filter == ShadowFilter::Pcss,
+                          std::clamp(ctx.ss.shadowCascadeBlend, 0.0f, 0.5f), vsmFrame);
+}
+
+void Renderer::Impl::vsm_submit() {
+    if (vsm && vsmSupport > 0) render::vsm_submit(*vsm, gpu, desc.headless || vsm->exact);
+}
+
+void Renderer::Impl::vsm_release() {
+    if (vsm) {
+        render::vsm_release(*vsm, gpu);
+        gpu.release_kept_light_images();
+    }
+    vsm.reset();
+    vsmSupport = 0;
+}
+
+// The dirty pages of a job are drawn as rectangles into the scratch target, round after round, and copied to their slots of the
+// atlas; the first round also brings the tiles of the point and spot lights (the "shadow" pass drew them into shadowTgt).
+void Renderer::Impl::vsm_pages_pass(DrawContext& ctx) {
+    render::VsmJob& job = *ctx.vsmJob;
+    const int rounds = job.rects.rounds;
+    if (job.rects.rects.empty() && !job.clearAtlas) return;
+    gpu::CommandList& cl = gpu.commands();
+    mesh_fa_mesh_vs_params_t u = ctx.vuScene;
+    const auto into = [&](const render::PageRect& rect, std::size_t r) {
+        cl.set_viewport(rect.sx, rect.sy, rect.texels_w(), rect.texels_h(), true);
+        cl.set_scissor(rect.sx, rect.sy, rect.texels_w(), rect.texels_h(), true);
+        copy_mat(u.fa_light_vp, render::vsm_page_matrix(job, r, ctx.z01, gpu.is_gl()));
+    };
+
+    // The GPU scene's records, drawn after the CPU's casters: a view of the culling kernel for each rectangle they may
+    // reach, those of a round together and filled up to whole batches (GpuScene::page_batch).
+    render::GpuScene* scene = ctx.gpuJob ? renderScene.gpu_scene() : nullptr;
+    render::GpuScene::Job* pages = nullptr;
+    std::vector<render::GpuCullView> views;
+    std::vector<int> viewRects;  // of each view; -1: one that fills a batch
+    std::vector<MeshItem> records;
+    std::vector<render::MeshBatch> recordBatches;
+    std::size_t batch = 1;
+    if (scene) {
+        batch = scene->page_batch();
+        render::GpuCullView outside{};  // nothing is inside it
+        for (float& f : outside.viewProj.m) f = 0.0f;
+        outside.viewProj.m[12] = 2.0f;
+        outside.viewProj.m[15] = 1.0f;
+        for (int round = 0; round < rounds; ++round) {
+            for (std::size_t r = 0; r < job.rects.rects.size(); ++r) {
+                const render::PageRect& rect = job.rects.rects[r];
+                if (rect.round != round) continue;
+                render::GpuCullView view{
+                    render::vsm_page_matrix(job, r, ctx.z01, gpu.is_gl()), {0, 0, 0, -1}, float(rect.texels_w())};
+                if (rect.light) {
+                    const render::LightFace& face = job.rectFaces[r];
+                    view.sphere = {face.position.x, face.position.y, face.position.z, face.farPlane};
+                }
+                if (!scene->page_reaches(0, view, ctx.z01)) continue;
+                views.push_back(view);
+                viewRects.push_back(int(r));
+            }
+            while (views.size() % batch) {
+                views.push_back(outside);
+                viewRects.push_back(-1);
+            }
+        }
+        if (!views.empty()) pages = scene->stage_pages(gpu, *ctx.gpuJob, views, frameSerial);
+        if (pages) {
+            std::vector<render::ShadowRun> runs;  // unused: a rectangle is a view of its batch
+            const bool calm = scene_wind_field(ctx.world.settings(), double(ctx.world.time())).calm();
+            scene->append(*pages, {0u}, calm, records, recordBatches, runs);
+            ctx.place_gpu_skins(*scene, records, 0);
+        }
+    }
+
+    for (int round = 0; round < std::max(rounds, 1); ++round) {
+        if (round < rounds) {
+            PassDesc sp = pass_into(job.scratch, "shadow-pages-draw");
+            if (pages) sp.depthStore = gpu::StoreAction::Store;  // the records' passes go on with it
+            sp.colorLoad = gpu::LoadAction::Clear;
+            sp.clearColor = {1, 1, 1, 1};
+            sp.colorStore = gpu::StoreAction::Store;
+            sp.depthLoad = gpu::LoadAction::Clear;
+            sp.clearDepth = 1.0f;
+            cl.begin_pass(sp);
+            for (std::size_t r = 0; r < job.rects.rects.size(); ++r) {
+                const render::PageRect& rect = job.rects.rects[r];
+                if (rect.round != round) continue;
+                into(rect, r);
+                // M127.2: the pages of a light with a coloured shadow hold only its solid casters.
+                bool tinted = ctx.tint.glassOut && rect.light == 0;
+                for (const render::VsmJobLight& l : job.lights)
+                    if (ctx.tint.glassOut && rect.light == l.number)
+                        tinted = ctx.lights[std::size_t(l.index)].rtSlot > 0;
+                for (const render::VsmRun& run : job.runs) {
+                    if (run.rect != int(r)) continue;
+                    const bool blend = run.list != 0;
+                    draw_shadow_run(ctx, cl, u, blend ? ctx.blended : ctx.opaque,
+                                    (blend ? ctx.blendedBatches : ctx.opaqueBatches)[run.batch], run.first, run.count,
+                                    run.extra, job.inst, job.extraBuf, tinted ? run.glass : 0, run.glassParts);
+                }
+            }
+            cl.end_pass();
+            for (std::size_t first = 0; pages && first < views.size(); first += batch) {
+                if (job.rects.rects[std::size_t(viewRects[first])].round != round) continue;
+                scene->cull_pages(gpu, *pages, *ctx.gpuJob, views, first, frameSerial);
+                PassDesc gp = pass_into(job.scratch, "shadow-pages-gpu");
+                gp.colorLoad = gp.depthLoad = gpu::LoadAction::Load;
+                gp.colorStore = gp.depthStore = gpu::StoreAction::Store;
+                cl.begin_pass(gp);
+                for (std::size_t v = first; v < first + batch; ++v) {
+                    if (viewRects[v] < 0) continue;
+                    const std::size_t r = std::size_t(viewRects[v]);
+                    into(job.rects.rects[r], r);
+                    for (const render::MeshBatch& b : recordBatches)
+                        if (b.runCount && scene->page_reaches(b.gpu, views[v], ctx.z01))
+                            draw_shadow_run(ctx, cl, u, records, b, std::uint32_t(v - first), 1, 0, {}, ctx.shadowExtra,
+                                            0, 0, pages);
+                }
+                cl.end_pass();
+            }
+        }
+        render::vsm_copy(*vsm, gpu, job, round);
+    }
 }
 
 // ---- cull, then group into instanced batches ----
 // Reads: ctx.doShadows, ctx.cascades, ctx.fits, ctx.z01, items' visible flags. Writes: ctx.opaque / ctx.blended (culled), item `casts` and
 // `castMask` (the cascades whose map holds the item), ctx.opaqueBatches / ctx.blendedBatches, ctx.mainMats / ctx.shadowMats (instance
 // matrices), stats.meshesCulled / shadowCasters.
+// M127.2, shadows of what is not solid without rays (shadow_tint.h).
+bool Renderer::Impl::tint_wanted(const DrawContext& ctx) const {
+    const Frame& fr = ctx.fr;
+    // Where the rays trace the shadows they write the image themselves (and mark their own glass, gather_meshes).
+    const bool traced = raytracing_on() && ctx.rtCollected && rtScene.active() &&
+                        (rtSettings.shadows != render::RtShadows::Off || render::rt_many_lights_wanted(rtSettings));
+    return !traced && !ctx.plan.gi && !ctx.plan.view && ctx.plan.eye < 0 && fr.wantWorld && !fr.cam.studio;
+}
+
+// The particle casters are in ctx.tint.casters already (shadow_bounds): the meshes join them here.
+void Renderer::Impl::tint_mark(DrawContext& ctx) {
+    ctx.tint.candidate = false;
+    if (!ctx.doShadows || !tint_wanted(ctx)) return;
+    const Frame& fr = ctx.fr;
+    TextureAsset* white = assets->white();  // (ctx.white is set later)
+    for (MeshItem& mi : ctx.blended) {
+        const std::uint64_t mask = render::gather_tint_casters(mi, fr.linear, white, ctx.tint.casters);
+        if (!mask) continue;
+        mi.rtGlass = mask;  // last in its shadow runs, which the solid maps leave out
+        ctx.tint.meshes = true;
+    }
+    if (ctx.tint.casters.empty() || !gpu.prepass_ready() || !shadowTint.ready(gpu.device())) return;
+    ctx.tint.candidate = true;
+    ctx.postPlan.needsDepth = true;
+}
+
+// Virtual shadow maps keep pages from frame to frame: the pages of a light are drawn again when its casters of a coloured
+// shadow move in or out of them (the next frame: this one's pages were chosen before). Particles are in no page, and whether
+// a mesh is in view this frame does not count: neither a puff of smoke nor a turn of the camera draws the pages again.
+void Renderer::Impl::tint_pages(DrawContext& ctx) {
+    if (!ctx.vsm || !ctx.vsmJob) return;
+    render::VsmView& view = vsm->views[std::size_t(ctx.vsmJob->view)];
+    const bool sun = ctx.tint.glassOut;
+    if (view.sunTinted != sun) {
+        vsm->pool.dirty_light(0, view.id, false);
+        view.sunTinted = sun;
+    }
+    for (const render::VsmJobLight& l : ctx.vsmJob->lights) {
+        const bool tinted = ctx.tint.glassOut && ctx.lights[std::size_t(l.index)].rtSlot > 0;
+        for (render::VsmViewLight& drawn : view.lights)
+            if (drawn.number == l.number && drawn.tinted != tinted) {
+                vsm->pool.dirty_light(l.number, view.id, false);
+                drawn.tinted = tinted;
+            }
+    }
+}
+
+void Renderer::Impl::tint_plan(DrawContext& ctx) {
+    ctx.tint.plan = render::ShadowTintPlan{};
+    ctx.tint.glassOut = ctx.tint.candidate && ctx.tint.meshes && ctx.doPrepass && ctx.doShadows;
+    if (!ctx.tint.candidate || !ctx.doPrepass || !ctx.doShadows) return tint_pages(ctx);
+    const Frame& fr = ctx.fr;
+    render::TintViewsIn in;
+    in.eye = fr.cam.position;
+    in.forward = fr.cam.forward;
+    in.zeroToOne = ctx.z01;
+    in.isGl = gpu.is_gl();
+    in.width = ctx.camPx.w;
+    in.height = ctx.camPx.h;
+    // The sun's maps are its cascades; a paged sun has none, so two are fitted here for its translucent casters.
+    render::CascadePlan paged;
+    std::array<Mat4, 2> pagedViews;
+    if (ctx.sun_shadowed()) {
+        in.sunDirection = normalize(ctx.lightDirForShadow) * -1.0f;
+        if (ctx.cascades > 0) {
+            in.sunCascades = ctx.cascades;
+            in.sunViewProj = ctx.viewProj.data();
+            in.sunSplits = ctx.splits.data() + 1;
+            in.sunTile = std::min(ctx.atlas.tiles[0].size, 1024);
+        } else {
+            const render::CameraFrustum cf =
+                render::camera_frustum(fr.cam.invViewProj, ctx.z01, fr.cam.position, normalize(fr.cam.forward));
+            const SceneSettings& settings = ctx.world.settings();
+            paged = render::plan_cascades(cf, ctx.tint.boxMin, ctx.tint.boxMax, normalize(ctx.lightDirForShadow),
+                                          ctx.sun.distance > 0.0f ? ctx.sun.distance : settings.shadowDistance,
+                                          settings.shadowCascadeSplit, settings.shadowCascadeBlend, {1024, 1024},
+                                          ctx.z01, ctx.world.origin());
+            if (paged.ok) {
+                for (std::size_t c = 0; c < pagedViews.size(); ++c) pagedViews[c] = paged.fits[c].viewProj;
+                in.sunCascades = int(pagedViews.size());
+                in.sunViewProj = pagedViews.data();
+                in.sunSplits = paged.splits.data() + 1;
+            }
+        }
+    }
+    for (const render::LocalShadowInput& input : ctx.localInputs) {
+        bool mapped = ctx.vsm;  // in pages: every light that asked
+        for (const render::LocalShadowLight& l : ctx.localPlan.lights) mapped = mapped || l.light == input.light;
+        if (!mapped) continue;
+        const LightData& ld = ctx.lights[std::size_t(input.light)];
+        render::TintLight t;
+        t.light = input.light;
+        t.position = input.position;
+        t.direction = Vec3{ld.dir.x, ld.dir.y, ld.dir.z};
+        t.range = ld.pos.w + ld.extent;
+        t.spotAngle = ld.shadow.spotAngle;
+        t.cube = render::local_light_is_cube(input);
+        t.importance =
+            render::local_shadow_importance(input.brightness, input.range, length(input.position - fr.cam.position));
+        in.lights.push_back(t);
+    }
+    render::plan_tint_views(ctx.tint.plan, in, ctx.tint.casters);
+    for (int i = 0; i < ctx.tint.plan.locals; ++i)
+        ctx.lights[std::size_t(ctx.tint.plan.localLight[std::size_t(i)])].rtSlot = i + 1;
+    tint_pages(ctx);
+}
+
 void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     const bool z01 = ctx.z01;
     auto& opaque = ctx.opaque;
@@ -2967,6 +3618,7 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
             }
         }
     }
+    tint_mark(ctx);
     ctx.shadowRuns.clear();
     // M76: the previous model of every drawn instance, for the motion vectors of a camera that asks for them (a GI capture face never does).
     const bool askVelocity = !ctx.plan.gi && ctx.fr.wantWorld &&
@@ -2983,6 +3635,26 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
                           "nothing to fix in the project; update the graphics driver.");
     }
     ctx.prevMats.clear();
+    // Pages: what the blended receivers and the fog look up is asked for, then which casters changed since the last frame,
+    // which pages are drawn now and which casters reach them.
+    if (ctx.vsm) {
+        vsm_receiver_pages(ctx);
+        // The GPU scene's records are not among the items: it says where the ones that changed are, or were.
+        std::vector<Vec3> gpuBoxes;
+        bool gpuAll = false;
+        if (render::GpuScene* records = renderScene.gpu_scene(); records && ctx.fr.wantWorld) {
+            const render::GpuRayLens lens{ctx.fr.cam.position,
+                                          qualityOn ? std::max(quality.lodDistanceScale, 1.0f) : 1.0f,
+                                          {ctx.fr.cam.perspective, ctx.fr.cam.fov, ctx.fr.cam.halfH},
+                                          ctx.fr.cam.forward,
+                                          float(ctx.camPx.w) / float(std::max(ctx.camPx.h, 1))};
+            gpuAll = !records->page_changes(
+                vsm->views[std::size_t(ctx.vsmJob->view)].gpuSync, lens, ctx.camPx.h, gpu.scene_a2c(false), gpuBoxes,
+                quality.vegetationQuality != VegetationQuality::Off, ctx.plantsKept ? &ctx.plants : nullptr);
+        }
+        render::vsm_casters(*vsm, *ctx.vsmJob, opaque, blended, quality.vegetationQuality != VegetationQuality::Off,
+                            gpu.scene_a2c(false), gpuBoxes, gpuAll, vsmFrame);
+    }
     for (auto* list : {&opaque, &blended}) {
         if (doShadows)
             rjobs::run("render.shadow_cull", rjobs::split(list->size(), kMeshGrain, kParallelMeshes),
@@ -3010,7 +3682,7 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
                                            mi.castMask |= std::uint64_t(1) << v;
                                    }
                                }
-                               mi.casts = mi.castMask != 0;
+                               mi.casts = mi.castMask != 0 || (ctx.vsm && render::vsm_caster_drawn(*ctx.vsmJob, mi));
                            }
                        });
         for (auto& mi : *list) {
@@ -3021,13 +3693,22 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
             if (!doShadows) mi.casts = false;
             if (mi.casts) ++stats.shadowCasters;
         }
+        if (assets->texture_streaming()) {
+            // What is drawn says what its textures are wanted at: seen by the camera, by a ray, or cut out in a shadow.
+            const CameraInfo& seenBy = ctx.seenBy ? *ctx.seenBy : ctx.fr.cam;
+            const bool traced = rtScene.active();
+            for (const MeshItem& mi : *list) want_mesh_textures(*assets, seenBy, ctx.camPx.h, mi, mi.visible || traced);
+        }
         list->erase(
             std::remove_if(list->begin(), list->end(), [](const MeshItem& m) { return !m.visible && !m.casts; }),
             list->end());
     }
     if (ctx.collectPrev) fill_prev_models(ctx);
+    // Near to far only reorders what is drawn; a retro look or pixel art keeps the order it had.
+    const bool nearToFar = !ctx.retroScene.any() && scaleMode != ScaleMode::PixelPerfect;
+    const render::NearFirst nearFirst{ctx.fr.cam.position, ctx.fr.cam.forward};
     build_batches(opaque, true, opaqueBatches, mainMats, shadowMats, &ctx.shadowRuns,
-                  ctx.collectPrev ? &ctx.prevMats : nullptr, &ctx.prevRows);
+                  ctx.collectPrev ? &ctx.prevMats : nullptr, &ctx.prevRows, nearToFar ? &nearFirst : nullptr);
     build_batches(blended, false, blendedBatches, mainMats, shadowMats, &ctx.shadowRuns);
     ctx.mainExtraData.clear();
     ctx.shadowExtraData.clear();
@@ -3036,6 +3717,124 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
                          &ctx.shadowRuns);
     pack_instance_extras(blended, blendedBatches, ctx.mainExtraData, ctx.shadowExtraData, &instanceParams,
                          &ctx.shadowRuns);
+    if (ctx.vsm)
+        render::vsm_gather(*ctx.vsmJob, opaque, blended, opaqueBatches, blendedBatches, &instanceParams, gpu.is_gl());
+    if (ctx.vsm) {
+        stats.shadowPagesResident = vsm->pool.resident();
+        stats.shadowPagesAsked = vsm->asked;
+        stats.shadowPagesDrawn = vsm->drawn;
+        stats.shadowPagesMissing = vsm->missing;
+        // The most detail any of them gave up: the sun or a light.
+        stats.shadowPagesBias = vsm->demand.bias;
+        for (const render::VsmLight& l : vsm->lights)
+            if (l.lastUsed == vsm->frame) stats.shadowPagesBias = std::max(stats.shadowPagesBias, l.demand.bias);
+    }
+    // M129.1b: the records of render.gpuDriven are culled by a compute pass against the camera and every shadow view; one
+    // batch per bucket joins the opaque lists, after the CPU's (which have their places in the instance streams by now).
+    ctx.gpuJob = nullptr;
+    ctx.gpuView = 0;
+    render::GpuScene* gpuRecords = renderScene.gpu_scene();
+    if (!gpuRecords || gpuRecords->empty() || !ctx.fr.wantWorld) return;
+    std::vector<render::GpuCullView> cullViews{{ctx.fr.cam.viewProj, {0, 0, 0, -1}}};
+    std::vector<std::uint32_t> shadowViews;
+    for (int v = 0; v < views; ++v) {
+        if (!active[std::size_t(v)]) continue;
+        render::GpuCullView cv{ctx.viewProj[std::size_t(v)], {0, 0, 0, -1}};
+        if (v >= ctx.sunViews) {
+            const LocalView& lv = localViews[std::size_t(v)];
+            cv.sphere = Vec4{lv.centre.x, lv.centre.y, lv.centre.z, lv.range};
+        }
+        cv.texels = float(ctx.atlas.tiles[std::size_t(v)].size);
+        cullViews.push_back(cv);
+        shadowViews.push_back(std::uint32_t(v));
+    }
+    render::GpuCullCamera cc;
+    cc.position = ctx.fr.cam.position;
+    cc.lodDistanceScale = qualityOn ? std::max(quality.lodDistanceScale, 1.0f) : 1.0f;
+    cc.perspective = ctx.fr.cam.perspective;
+    cc.fovY = ctx.fr.cam.fov;
+    cc.halfHeight = ctx.fr.cam.halfH;
+    cc.depthZeroToOne = z01;
+    cc.prevValid = ctx.postPlan.prevValid;
+    cc.viewHeight = float(ctx.camPx.h);
+    if (ctx.fr.lodFollowMain && gpuCaptureLens) {
+        cc.position = gpuCaptureLens->position;
+        cc.perspective = gpuCaptureLens->perspective;
+        cc.fovY = gpuCaptureLens->fov;
+        cc.halfHeight = gpuCaptureLens->halfH;
+    }
+    const Camera* camera = ctx.fr.cam.entity != kNullEntity ? ctx.world.get<Camera>(ctx.fr.cam.entity) : nullptr;
+    cc.nearPlane = camera ? std::max(1e-3f, camera->nearPlane) : 0.1f;  // as camera_geometry.cpp builds the projection
+    cc.forward = ctx.fr.cam.forward;
+    cc.nearFirst = nearToFar;
+    // The models this job's prepass drew a part of with compacted indices last frame: a wrong guess (the buckets are
+    // numbered again when the scene changes) costs the indices or their gain, never the picture.
+    const auto compaction = compactionJobs.find(ctx.plan.name);
+    if (clusterCompaction && compaction != compactionJobs.end()) cc.indices = compaction->second;
+    if (ctx.plantsKept) cc.plants = &ctx.plants;
+    // A camera the depth pyramid culls (ctx.hiz) culls the records against this frame's own depth, between two halves of
+    // its prepass.
+    const bool pyramid = ctx.hiz != nullptr;
+    // A probe's or a GI's capture (hundreds of them a frame may draw): culled by a pass of the frame's graph, in lists
+    // the captures share.
+    const bool capture = ctx.fr.lodFollowMain;
+    std::size_t later = 0;
+    ctx.gpuJob = gpuRecords->cull(gpu, ctx.plan.name, cullViews, cc, frameSerial, postSerial, framePost,
+                                  pyramid ? ctx.camPx.w : 0, pyramid ? ctx.camPx.h : 0, capture ? &later : nullptr);
+    if (!ctx.gpuJob) return;
+    ctx.gpuView = gpuRecords->main_view(*ctx.gpuJob);
+    const bool calm = scene_wind_field(ctx.world.settings(), double(ctx.world.time())).calm();
+    const std::size_t cpuItems = opaque.size();
+    gpuRecords->append(*ctx.gpuJob, shadowViews, calm, opaque, opaqueBatches, ctx.shadowRuns);
+    ctx.place_gpu_skins(*gpuRecords, opaque, cpuItems);
+    if (capture) {
+        GraphPass p;
+        p.name = ctx.plan.name + "/gpu-cull";
+        p.sideEffect = true;
+        p.execute = [this, &ctx, gpuRecords, later](const PassContext&) {
+            EnvScope env(*this, ctx.env);
+            gpuRecords->run_later(gpu, later);
+        };
+        graph.add_pass(std::move(p));
+        stats.gpuInstances = int(gpuRecords->counts(*ctx.gpuJob).instances);  // their other counts are not read back
+        if (assets->texture_streaming())
+            gpuRecords->want_textures(*assets, ctx.seenBy ? *ctx.seenBy : ctx.fr.cam, ctx.camPx.h);
+        return;
+    }
+    // The counts are the GPU's of a few frames ago (before the first ones arrive: every record).
+    const render::GpuSceneCounts counted = gpuRecords->counts(*ctx.gpuJob);
+    stats.gpuInstances = int(counted.instances);
+    stats.gpuVisible += int(counted.visible);
+    stats.meshesCulled += int(counted.instances - counted.visible);
+    stats.gpuOccluded += int(counted.occluded);
+    stats.shadowCasters += int(counted.casters);
+    stats.meshes += int(counted.visible);
+    stats.triangles += int(std::min<std::uint64_t>(counted.triangles, std::uint64_t(1) << 30));
+    if (ctx.plantsKept) {  // the Foliage drawn from records
+        const int drawn = std::min(int(counted.plants), ctx.plantsKept);
+        stats.foliageInstances += drawn;
+        stats.foliageInstancesCulled += ctx.plantsKept - drawn;
+    }
+    stats.clusterInstances = int(counted.clusterInstances);
+    stats.clusterFallbacks = int(counted.clusterFallbacks);
+    stats.clustersTested = static_cast<long long>(counted.clustersTested);
+    stats.clustersDrawn = static_cast<long long>(counted.clustersDrawn);
+    stats.clusterTriangles = static_cast<long long>(counted.clusterTriangles);
+    stats.clusterBytes = static_cast<long long>(counted.clusterBytes);
+    if (counted.clusterInstances) {
+        const render::ClusterStreamStats streamed = gpuRecords->cluster_stream_stats();
+        stats.clusterPages = int(streamed.pages);
+        stats.clusterResidentPages = int(streamed.residentPages);
+        stats.clusterWantedPages = int(streamed.wantedPages);
+        stats.clusterMissingPages = int(streamed.missingPages);
+        stats.clusterRefusedPages = int(streamed.refusedPages);
+        stats.clusterLoads = int(streamed.loads);
+        stats.clusterEvictions = int(streamed.evictions);
+        stats.clusterResidentBytes = static_cast<long long>(streamed.bytes);
+        stats.clusterBudgetBytes = static_cast<long long>(gpuRecords->cluster_budget());
+    }
+    if (assets->texture_streaming())
+        gpuRecords->want_textures(*assets, ctx.seenBy ? *ctx.seenBy : ctx.fr.cam, ctx.camPx.h);
 }
 
 // ---- the previous model matrices (M76 motion vectors) ----
@@ -3073,8 +3872,11 @@ void Renderer::Impl::fill_prev_models(DrawContext& ctx) {
         if (kept && mi.visible && !mi.foliage && !mi.terrain && !mi.impostor && !mi.entity.is_null()) {
             auto [it, fresh] = prevModels.try_emplace(mi.entity.bits());
             PrevModel& e = it->second;
-            if (fresh || e.frame + 1 < postSerial) {  // new, or not drawn in the frame before: no motion of its own
+            const std::uint32_t teleports = teleports_of(ctx.world, mi.entity);
+            // New, not drawn in the frame before, or teleported: no motion of its own.
+            if (fresh || e.frame + 1 < postSerial || e.teleports != teleports) {
                 e.prev = e.cur = mi.model;
+                e.teleports = teleports;
             } else if (e.frame + 1 ==
                        postSerial) {  // the first time this frame: last frame's model is the previous one
                 e.prev = e.cur;
@@ -3322,8 +4124,27 @@ int Renderer::Impl::DrawContext::skin_base(const Animator& a, int skin) const {
     return it == skinPalBase.end() ? -1 : it->second;
 }
 
+void Renderer::Impl::DrawContext::place_gpu_skins(const render::GpuScene& scene, const std::vector<MeshItem>& items,
+                                                  std::size_t first) {
+    for (std::size_t i = first; i < items.size(); ++i) {
+        const render::GpuSkinDraw* skin = items[i].gpuSkin;
+        if (!skin) continue;
+        gpuSkinView = scene.skin_view();
+        gpuPrevSkinView = scene.skin_previous_view();
+        // From the record's first texel, which its instance rows carry: the palettes of its skins one after another.
+        for (int s = 0, offset = 0; skin->jointed && s < int(skin->shape.skinPalettes.size()); ++s) {
+            skinPalBase[skin_palette_key(skin->shape, s)] = offset;
+            offset += render::skin_palette_texels(render::palette_of(skin->shape, s).size());
+        }
+    }
+}
+
 int Renderer::Impl::DrawContext::morph_base(const MeshItem& mi, const SubMesh& part) const {
     if (mi.geoAnim) return plays_from_image(mi, part) ? kMorphPerInstance : -1;
+    if (mi.gpuSkin) {
+        const render::GpuSkinDraw::Morph* m = mi.gpuSkin->morph(&part);
+        return m ? kMorphRelative + int(m->cur) : -1;
+    }
     if (!mi.morph || morphBase.empty()) return -1;
     const auto it = morphBase.find({mi.entity.bits(), &part});
     return it == morphBase.end() ? -1 : it->second;
@@ -3331,6 +4152,10 @@ int Renderer::Impl::DrawContext::morph_base(const MeshItem& mi, const SubMesh& p
 
 int Renderer::Impl::DrawContext::morph_prev_base(const MeshItem& mi, const SubMesh& part) const {
     if (mi.geoAnim) return plays_from_image(mi, part) ? kMorphPerInstance : -1;
+    if (mi.gpuSkin) {
+        const render::GpuSkinDraw::Morph* m = mi.gpuSkin->morph(&part);
+        return m && prevHistory ? kMorphRelative + int(m->prev) : -1;
+    }
     if (!mi.morph || morphPrevBase.empty()) return -1;
     const auto it = morphPrevBase.find({mi.entity.bits(), &part});
     return it == morphPrevBase.end() ? -1 : it->second;
@@ -3659,6 +4484,7 @@ void Renderer::Impl::build_quad_stream(DrawContext& ctx) {
         clearList.end_item();
         clearList.flatten(stream, gClear.batches, &instStream, motion, &fxStream);
     }
+    if (assets->texture_streaming()) want_quad_textures(*assets, fr.cam, ctx.camPx.h, fr.world, fr.screen);
     fr.world.flatten(stream, gWorld.batches, &instStream, motion, &fxStream);
     fr.debugWorld.flatten(stream, gDebugWorld.batches, &instStream, motion, &fxStream);
     fr.screen.flatten(stream, gScreen.batches, &instStream, motion, &fxStream);
@@ -3714,6 +4540,7 @@ void Renderer::Impl::build_quad_stream(DrawContext& ctx) {
 // build_batches wrote the matrices and after both palette images gave their places, so it walks the items the way build_batches did: the
 // visible items of each batch fill mainMats[mainFirst ..), the casters of each shadow view of a group fill shadowMats[run.first ..).
 void Renderer::Impl::DrawContext::write_instance_rows() {
+    const bool calm = scene_wind_field(world.settings(), double(world.time())).calm();
     auto fill = [&](Mat4& m, const std::vector<MeshItem>& items, std::size_t i, bool opaqueItems) {
         const MeshItem& mi = items[i];
         int prev = -1;
@@ -3738,10 +4565,20 @@ void Renderer::Impl::DrawContext::write_instance_rows() {
         else
             set_instance_extra(m, mi.anim ? skin_base(*mi.anim, 0) : -1, prev, pack_instance_tint(mi.tint));
     };
-    auto walk = [&](const std::vector<MeshItem>& items, const std::vector<MeshBatch>& batches, bool opaqueItems) {
+    auto walk = [&](const std::vector<MeshItem>& items, std::vector<MeshBatch>& batches, bool opaqueItems) {
+        // From the last batch back: the first batch of a shadow group casts for the whole group (its shadowEnd reaches past the next
+        // batch), so it takes what the later ones found and no item is looked at twice.
+        for (std::size_t bi = batches.size(); bi-- > 0;) {
+            MeshBatch& b = batches[bi];
+            const bool more = bi + 1 < batches.size();
+            const std::size_t end = more ? batches[bi + 1].rep : items.size();
+            if (more && end < b.shadowEnd) b.sways = b.sways || batches[bi + 1].sways;
+            for (std::size_t i = b.rep; i < end && !b.sways; ++i) b.sways = wind_moves(items[i], calm);
+        }
         for (std::size_t bi = 0; bi < batches.size(); ++bi) {
             const MeshBatch& b = batches[bi];
             const std::size_t end = bi + 1 < batches.size() ? batches[bi + 1].rep : items.size();
+            if (b.gpu) continue;  // its rows are the culling kernel's: mainFirst and its runs name the rows of others
             std::size_t k = b.mainFirst;
             for (std::size_t i = b.rep; i < end; ++i)
                 if (items[i].visible && k < mainMats.size()) fill(mainMats[k++], items, i, opaqueItems);
@@ -3756,6 +4593,11 @@ void Renderer::Impl::DrawContext::write_instance_rows() {
     };
     walk(opaque, opaqueBatches, true);
     walk(blended, blendedBatches, false);
+    if (!vsm) return;
+    for (std::size_t k = 0; k < vsmJob->refs.size() && k < vsmJob->mats.size(); ++k) {
+        const render::VsmRef& ref = vsmJob->refs[k];
+        fill(vsmJob->mats[k], ref.list == 0 ? opaque : blended, ref.item, ref.list == 0);
+    }
 }
 
 // ---- instance data: one model matrix per drawn mesh, written before any pass binds the buffers ----
@@ -3785,6 +4627,15 @@ void Renderer::Impl::upload_instances(DrawContext& ctx) {
     ctx.shadowInst = upload(ctx.shadowMats.data(), ctx.shadowMats.size() * kMeshInstanceBytes);
     ctx.mainExtra = upload(ctx.mainExtraData.data(), ctx.mainExtraData.size() * sizeof(float));
     ctx.shadowExtra = upload(ctx.shadowExtraData.data(), ctx.shadowExtraData.size() * sizeof(float));
+    if (ctx.tint.plan.on)
+        ctx.tint.plan.instances =
+            upload(ctx.tint.plan.instanceData.data(), ctx.tint.plan.instanceData.size() * kMeshInstanceBytes);
+    if (ctx.vsm) {
+        render::VsmJob& job = *ctx.vsmJob;
+        job.inst = upload(job.mats.data(), job.mats.size() * kMeshInstanceBytes);
+        job.extraBuf = upload(job.extra.data(), job.extra.size() * sizeof(float));
+        job.quadBuf = upload(job.quads.data(), job.quads.size() * sizeof(float));
+    }
 }
 
 // ---- both eyes in one pass (M124, docs/design/XR.md) ----
@@ -3878,7 +4729,7 @@ void Renderer::Impl::collect_decals(DrawContext& ctx) {
     ctx.decals.clear();
     ctx.decalPaths.clear();
     const Frame& fr = ctx.fr;
-    if (!fr.wantWorld || fr.cam.studio || (ctx.opaque.empty() && ctx.blended.empty())) return;
+    if (!fr.wantWorld || fr.cam.studio || (ctx.opaque.empty() && ctx.blended.empty() && !gpu_meshes())) return;
     World& world = ctx.world;
     std::set<std::string> paths;
     int dropped = 0;
@@ -3898,6 +4749,8 @@ void Renderer::Impl::collect_decals(DrawContext& ctx) {
                         render::kMaxDecalTextures);
             }
         }
+        if (std::binary_search(ctx.composedDecals.begin(), ctx.composedDecals.end(), e.bits()))
+            return;  // it is in a terrain's ground texture
         const Mat4 m = world.world_matrix(e);
         if (!box_in_frustum(fr.cam.viewProj, ctx.z01, kLo, kHi, m)) return;
         if (ctx.decals.size() >= std::size_t(render::kMaxDecals)) {
@@ -3935,15 +4788,20 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     ctx.fuScene.fa_cl_info[1] = ctx.fuScene.fa_cl_info[2] = ctx.fuScene.fa_cl_info[3] = 0.0f;
     ctx.fuScene.fa_counts[1] = 0.0f;
     ctx.fuScene.fa_ambient[3] = 0.0f;  // the light table's stride: 0 = 4 texels per light
-    for (int c = 0; c < 4; ++c)
+    for (int c = 0; c < 4; ++c) {
         ctx.fuScene.fa_gi[c] = 0.0f;  // no realtime GI grid (its records come with the table, below)
+        ctx.fuScene.fa_pv[c] = 0.0f;  // no ProbeVolume (likewise)
+    }
     // The records of the ready realtime GI grids (renderer_gi.cpp): packed after everything else, so a frame without one is unchanged.
     const GiSystem& gis = probes.gi;
     const int giCount = int(gis.records.size() / std::size_t(kGiRecordFloats));
     // The roof map of the weather look rides in the same texture (fa_weather3), so a frame with one goes on even with no light.
     const bool haveCover = fr.coverActive;
-    if ((lights.empty() && ctx.decals.empty() && giCount == 0 && !haveCover) ||
-        (ctx.opaque.empty() && ctx.blended.empty()) || ctx.camPx.w < 1 || ctx.camPx.h < 1)
+    // The page tables of the virtual textures the job draws ride in it too.
+    vt_plan_job(ctx);
+    if ((lights.empty() && ctx.decals.empty() && giCount == 0 && !haveCover && ctx.vtUse.empty() &&
+         !probes.pv.active() && !ctx.ground) ||
+        (ctx.opaque.empty() && ctx.blended.empty() && !gpu_meshes()) || ctx.camPx.w < 1 || ctx.camPx.h < 1)
         return;
     int directional = 0;
     while (directional < int(lights.size()) && lights[std::size_t(directional)].rank < 2) ++directional;
@@ -4027,23 +4885,52 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     // The shadow records of the point and spot lights that got maps this frame (local_shadows.h): where each tile is in the atlas, its
     // matrix and its depth convention.
     std::vector<LocalShadowRecord> records;
-    if (ctx.doShadows && ctx.shadowTgt.color.id) {
-        const int aw = ctx.shadowTgt.w, ah = ctx.shadowTgt.h;
+    // What a record says of its light, whether its shadow is in tiles or in pages.
+    const auto record_of = [](const LightData& ld, int index) {
+        LocalShadowRecord rec;
+        rec.light = index;
+        rec.fade = std::max(ld.shadow.distance, 0.0f);
+        rec.filter = ld.shadow.filter;
+        // A negative softness is an area light's emitter size in metres (fa_shadow_filter: PCSS sizes the penumbra by the
+        // emitter over the distance to the blocker); otherwise the tangent of the light's angular size.
+        rec.softness = ld.shadow.emitter > 0.0f
+                           ? -ld.shadow.emitter * std::clamp(ld.shadow.softness, 0.0f, 10.0f) - 1e-4f
+                           : std::tan(0.05f * std::clamp(ld.shadow.softness, 0.0f, 10.0f));
+        rec.bias = std::clamp(ld.shadow.bias, 0.0f, 1.0f);
+        rec.normalBias = std::clamp(ld.shadow.normalBias, 0.0f, 1.0f);
+        return rec;
+    };
+    if (ctx.vsm) {
+        // The lights in pages: their place in the marks is their place in the job.
+        render::vsm_light_tables(*vsm, *ctx.vsmJob, debugView == DebugView::ShadowPages);
+        const render::VsmJob& job = *ctx.vsmJob;
+        for (std::size_t i = 0; i < job.lights.size(); ++i) {
+            const render::VsmJobLight& l = job.lights[i];
+            LocalShadowRecord rec = record_of(lights[std::size_t(l.index)], l.index);
+            rec.kind = l.cube ? 4 : 3;
+            render::PagedShadow& p = rec.paged;
+            p.levelBias = l.bias;
+            p.markSlot = int(i);
+            p.nearPlane = l.faces[0].nearPlane;
+            p.farPlane = l.faces[0].farPlane;
+            p.tanHalf = l.faces[0].tanHalf;
+            p.right = l.faces[0].right;
+            p.up = l.faces[0].up;
+            p.forward = l.faces[0].forward;
+            for (int f = 0; f < l.faceCount; ++f) {
+                const std::size_t at = std::size_t(f);
+                p.faces[at] = {l.finest[at], l.finestCap,
+                               l.finest[at] >= 0 ? job.tables.data() + l.tableAt[at] : nullptr, l.tableCount[at]};
+            }
+            records.push_back(std::move(rec));
+        }
+    } else if (ctx.doShadows && ctx.shadowSample.color.id) {
+        const int aw = ctx.shadowSample.w, ah = ctx.shadowSample.h;
         const float tu = 1.0f / float(aw), tv = 1.0f / float(ah);
         for (const render::LocalShadowLight& l : ctx.localPlan.lights) {
             const LightData& ld = lights[std::size_t(l.light)];
-            LocalShadowRecord rec;
-            rec.light = l.light;
+            LocalShadowRecord rec = record_of(ld, l.light);
             rec.kind = l.cube ? 2 : 1;
-            rec.fade = std::max(ld.shadow.distance, 0.0f);
-            rec.filter = ld.shadow.filter;
-            // A negative softness is an area light's emitter size in metres (fa_shadow_filter: PCSS sizes the penumbra by the emitter
-            // over the distance to the blocker); otherwise the tangent of the light's angular size.
-            rec.softness = ld.shadow.emitter > 0.0f
-                               ? -ld.shadow.emitter * std::clamp(ld.shadow.softness, 0.0f, 10.0f) - 1e-4f
-                               : std::tan(0.05f * std::clamp(ld.shadow.softness, 0.0f, 10.0f));
-            rec.bias = std::clamp(ld.shadow.bias, 0.0f, 1.0f);
-            rec.normalBias = std::clamp(ld.shadow.normalBias, 0.0f, 1.0f);
             for (int f = 0; f < l.tiles; ++f) {
                 const std::size_t slot = std::size_t(l.firstTile + f);
                 const render::ShadowTile& tile = ctx.atlas.tiles[slot];
@@ -4060,12 +4947,28 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
             records.push_back(std::move(rec));
         }
     }
-    LightTexture tex;
+    LightTexture& tex = lightScratch;  // its texels are kept: nothing is allocated for them in a still frame
     pack_light_texture(lights, directional, cam, clustered ? &lists : nullptr, tex,
                        records.empty() ? nullptr : &records, haveDecals ? &decalPack : nullptr,
                        giCount > 0 ? gis.records.data() : nullptr, giCount, haveCover ? fr.cover : nullptr);
     ctx.localShadowBase = tex.shadowBase;
-    ctx.lightView = gpu.write_light_image(tex.height, tex.texels.data()).view;
+    ctx.pageTableBase = ctx.vsm && ctx.vsmJob->sun
+                            ? append_page_table(*vsm, *ctx.vsmJob, debugView == DebugView::ShadowPages, tex)
+                            : -1;
+    // The ProbeVolumes of the view, after everything else (mesh_common.glsl: fa_pv).
+    volumeRegion_.clear();
+    const DVec3& origin = ctx.world.origin();
+    const int volumes = probes.pv.view_region(view.position, origin.x, origin.y, origin.z, fr.giCapture, volumeRegion_);
+    const std::size_t volumeBase = volumes > 0 ? append_light_region(tex, volumeRegion_) : 0;
+    // Last: the page tables of the virtual textures start on a row of their own.
+    render::append_vt_tables(ctx.vtUse, assets->virtual_textures().cache(), tex);
+    if (ctx.ground) grounds.append(tex.texels, tex.height);
+    // A view with pages, volumes or virtual textures keeps its image from frame to frame, so a still one uploads nothing (the
+    // page table alone is 200 KB, the tables of a big ProbeVolume more).
+    const bool kept = ctx.vsm || volumes > 0 || !ctx.vtUse.empty() || ctx.ground;
+    ctx.lightView = (kept ? gpu.write_kept_light_image(tex.height, tex.texels.data())
+                          : gpu.write_light_image(tex.height, tex.texels.data()))
+                        .view;
     ctx.fuScene.fa_counts[1] = tex.uniforms.decalBase;
     mesh_fa_mesh_fs_params_t& fu = ctx.fuScene;
     fu.fa_ambient[3] =
@@ -4075,6 +4978,11 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
         fu.fa_gi[0] = float(tex.giBase);
         fu.fa_gi[1] = float(giCount);
         fu.fa_gi[2] = fr.giCapture ? 1.0f : 0.0f;
+    }
+    if (volumes > 0) {
+        fu.fa_pv[0] = float(volumeBase);
+        fu.fa_pv[1] = float(volumes);
+        fu.fa_pv[2] = debugView == DebugView::ProbeVolumes ? 1.0f : 0.0f;
     }
     if (tex.coverBase >= 0) {
         // The roof map (mesh_common.glsl fa_shelter): the first texel of the region and the window's lowest cell.
@@ -4128,7 +5036,7 @@ void Renderer::Impl::rt_many_skip_maps(DrawContext& ctx) {
     ctx.rtLocal.skipView.assign(ctx.viewProj.size(), 0);
     for (const render::LocalShadowLight& l : ctx.localPlan.lights) {
         const LightData& ld = ctx.lights[std::size_t(l.light)];
-        if (!ld.baked && !(ctx.postPlan.vol.on && ld.volumetric > 0.0f))
+        if (!ld.looped && !(ctx.postPlan.vol.on && ld.volumetric > 0.0f))
             for (int f = 0; f < l.tiles; ++f) ctx.rtLocal.skipView[std::size_t(l.firstTile + f)] = 1;
     }
 }
@@ -4155,7 +5063,7 @@ void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, Res
     const int beforeWidth = hist.width, beforeHeight = hist.height;
     rtManyFrame.reused = before != nullptr;
     ctx.rtMany.noBakedLocal =
-        std::none_of(ctx.lights.begin(), ctx.lights.end(), [](const LightData& l) { return l.rank > 1 && l.baked; });
+        std::none_of(ctx.lights.begin(), ctx.lights.end(), [](const LightData& l) { return l.rank > 1 && l.looped; });
     const std::uint64_t madeWith = hist.gridSerial;  // the lights the reservoirs of `before` name by their index
     const bool second = !hist.second;
     hist.second = second;
@@ -4182,7 +5090,8 @@ void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, Res
     req.prepass = pp.prepass;
     req.gbufferAlbedo = pp.gbufferAlbedo;
     req.gbufferMaterial = pp.gbufferMaterial;
-    req.user0[0] = 0.02f;  // the shadow ray's offset along the normal, in metres and per metre of view depth
+    req.user0[0] =
+        ray_offset(0.02f);  // the shadow ray's offset along the normal, in metres and per metre of view depth
     req.user0[1] = 0.002f;
     req.user0[2] = 0.03f;  // it stops this short of the light (metres), at most this share of the way
     req.user0[3] = 0.25f;
@@ -4373,7 +5282,10 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     ctx.decalView = ctx.white->view;
     copy_mat(vuScene.fa_view_proj, fr.cam.drawViewProj);
     copy_mat(vuScene.fa_light_vp, ctx.doShadows && ctx.cascades > 0 ? ctx.fits[0].viewProj : Mat4::identity());
-    if (mesh3d_on()) fill_shadow_block(ctx, gpu.is_gl(), debugView == DebugView::Cascades, ctx.shadowU);
+    if (mesh3d_on()) {
+        fill_shadow_block(ctx, gpu.is_gl(), debugView == DebugView::Cascades, ctx.shadowU);
+        if (ctx.vsm && debugView == DebugView::ShadowPages) ctx.shadowU.fa_shadow_eye[3] = 2.0f;
+    }
     if (mesh3d_on() && ctx.plan.eye >= 0) {  // both eyes pick a point's cascade from the head
         const CameraInfo& head = stereoFrame->cull;
         ctx.shadowU.fa_shadow_eye[0] = head.position.x;
@@ -4428,12 +5340,13 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     for (int c = 0; c < 4; ++c) lastClusterInfo[c] = fuScene.fa_cl_info[c];
     // The point and spot lights' shadow records are in the light texture (upload_lights): the shadows block says where (0 = none).
     if (ctx.localShadowBase >= 0) ctx.shadowU.fa_shadow_lcfg[0] = float(ctx.localShadowBase + 1);
+    if (ctx.pageTableBase >= 0) ctx.shadowU.fa_shadow_lcfg[1] = float(ctx.pageTableBase + 1);
     fuScene.fa_counts[2] = gpu.is_gl() ? 1.0f : 0.0f;
     // The contact shadows' view of the camera (M73.2c; shaders/light_loop.glsl, fa_contact): three rows of the view-projection matrix and the
     // forward axis, the prepass's size and the distance where the shadows are gone. fa_ct_a.x, which turns them on, is set per draw (fill_fs). The
     // subsurface draw reads the same view for its visibility test against the prepass.
     if (ctx.contactOn || ctx.sssOn || ctx.xmit.want || ctx.water3d.on || ctx.rtShadow.want || ctx.rtLocal.want ||
-        ctx.rtMany.want || ctx.giPixel.want) {
+        ctx.rtMany.want || ctx.giPixel.want || ctx.tint.plan.on) {
         const Mat4& vp = fr.cam.drawViewProj;
         const Vec3& fwd = fr.cam.forward;
         for (int c = 0; c < 4; ++c) {
@@ -4708,8 +5621,20 @@ static void bind_extras(gpu::Bindings& b, const MaterialAsset& m, const SubMesh&
         b.vertexBuffers[kInstanceDataBuffer] = data;
         b.vertexBufferOffsets[kInstanceDataBuffer] = int(floatOffset * sizeof(float));
     }
-    if (m.uv1) b.vertexBuffers[kUv1Buffer] = part.uv1Vb;
-    if (m.color1) b.vertexBuffers[kColor1Buffer] = part.color1Vb;
+    if (m.uv1) {
+        b.vertexBuffers[kUv1Buffer] = part.uv1Vb;
+        b.vertexBufferOffsets[kUv1Buffer] = part.uv1At;
+    }
+    if (m.color1) {
+        b.vertexBuffers[kColor1Buffer] = part.color1Vb;
+        b.vertexBufferOffsets[kColor1Buffer] = part.color1At;
+    }
+}
+
+// The part's wind channel where the wind programs read it, in the place of uv1.
+static void bind_wind_stream(gpu::Bindings& b, const SubMesh& part) {
+    b.vertexBuffers[kUv1Buffer] = part.windVb;
+    b.vertexBufferOffsets[kUv1Buffer] = part.windAt;
 }
 
 // What one part of an item is drawn with (reads ctx.white).
@@ -4748,11 +5673,96 @@ Renderer::Impl::PartDraw Renderer::Impl::part_draw(DrawContext& ctx, const MeshI
     }
     d.tex = d.error ? white : mi.tex ? mi.tex : (part.texture ? part.texture : white);
     d.normal = d.error ? nullptr : (mi.normalTex ? mi.normalTex : part.normalTex);
+    if (d.normal && d.normal->pending) d.normal = nullptr;  // the flat grey that stands in for it is no normal map
     d.mr = d.error || !part.mrTex ? white : part.mrTex;
     d.occlusion = d.error || !part.occlusionTex ? white : part.occlusionTex;
     d.emissive = d.error || !part.emissiveTex ? white : part.emissiveTex;
+    d.groundBlend =
+        !d.error && (!d.mat || d.clip) && mi.groundUnder && mi.groundUnder->groundRecord >= 0 && d.emissive == white;
     if (mi.lm.mesh && mi.lm.page) d.lightmap = mi.lm.page->view;
     return d;
+}
+
+bool Renderer::Impl::vt_maps(const PartDraw& d, std::array<const render::VtView*, render::kVtMaps>& out) {
+    out = {};
+    // A material whose code reads a map itself would read the atlas of pages: it keeps the whole copies.
+    if (d.error || (d.mat && !d.clip && d.mat->readsMaps)) return false;
+    TextureAsset* const maps[render::kVtMaps] = {d.tex, d.normal, d.mr, d.occlusion, d.emissive};
+    bool any = false;
+    for (int k = 0; k < render::kVtMaps; ++k) {
+        if (maps[k]) out[std::size_t(k)] = assets->virtual_textures().view(*maps[k]);
+        any = any || out[std::size_t(k)];
+    }
+    return any;
+}
+
+void Renderer::Impl::vt_plan_job(DrawContext& ctx) {
+    ctx.vtUse = {};
+    const render::AssetVirtual& virtuals = assets->virtual_textures();
+    if (!virtuals.any() || !virtuals.paging() || ctx.plan.coarseTextures || !mesh3d_on()) return;
+    // The job's list is one of the renderer's, kept from frame to frame so that a still one allocates nothing.
+    if (vtListsFrame != frameSerial) {
+        vtListsFrame = frameSerial;
+        vtListsUsed = 0;
+    }
+    if (vtListsUsed == vtLists.size()) vtLists.emplace_back();
+    std::vector<render::VtUse>& uses = vtLists[vtListsUsed++];
+    uses.clear();
+    std::array<const render::VtView*, render::kVtMaps> views;
+    std::uint64_t hash = 0xcbf29ce484222325ull;  // FNV-1a over words
+    const auto mix = [&hash](const void* data, std::size_t bytes) {
+        for (std::size_t at = 0; at + sizeof(std::uint64_t) <= bytes; at += sizeof(std::uint64_t)) {
+            std::uint64_t word;
+            std::memcpy(&word, static_cast<const char*>(data) + at, sizeof(word));
+            hash = (hash ^ word) * 0x100000001b3ull;
+        }
+    };
+    for (int phase = 0; phase < 2; ++phase) {
+        const std::vector<MeshBatch>& batches = phase == 0 ? ctx.opaqueBatches : ctx.blendedBatches;
+        const std::vector<MeshItem>& items = phase == 0 ? ctx.opaque : ctx.blended;
+        for (const MeshBatch& batch : batches) {
+            if (batch.mainCount == 0) continue;
+            const MeshItem& mi = items[batch.rep];
+            if (mi.terrain || mi.impostor || mi.water || mi.shell || !mi.mesh) continue;
+            bool virtualBatch = false;
+            for (const SubMesh& part : mi.mesh->parts) {
+                if (!vt_maps(part_draw(ctx, mi, part), views)) continue;
+                virtualBatch = true;
+                for (const render::VtView* v : views)
+                    if (v && std::none_of(uses.begin(), uses.end(),
+                                          [v](const render::VtUse& u) { return u.view.id == v->id; }))
+                        uses.push_back({*v, -1});
+            }
+            if (!virtualBatch) continue;
+            const float uv[2] = {mi.mr->uvScale.x, mi.mr->uvScale.y};
+            mix(uv, sizeof(uv));
+            const std::size_t end =
+                std::min<std::size_t>(std::size_t(batch.mainFirst) + batch.mainCount, ctx.mainMats.size());
+            for (std::size_t i = batch.mainFirst; i < end; ++i) {
+                // The 3 x 4 of the transform: the fourth row carries what else an instance needs.
+                const Mat4& m = ctx.mainMats[i];
+                for (int column = 0; column < 4; ++column) mix(&m.m[column * 4], 2 * sizeof(float));
+                const float z[2] = {m.m[2], m.m[6]}, w[2] = {m.m[10], m.m[14]};
+                mix(z, sizeof(z));
+                mix(w, sizeof(w));
+            }
+        }
+    }
+    if (uses.empty()) return;
+    ctx.vtUse = uses;
+    mix(&ctx.fr.cam.viewProj, sizeof(ctx.fr.cam.viewProj));
+    const int size[2] = {ctx.camPx.w, ctx.camPx.h};
+    mix(size, sizeof(size));
+    for (const render::VtUse& u : ctx.vtUse) hash = (hash ^ u.view.id) * 0x100000001b3ull;
+    ctx.vtSignature = hash;
+}
+
+void Renderer::Impl::vt_bind(const DrawContext& ctx, PartDraw& d) {
+    std::array<const render::VtView*, render::kVtMaps> views;
+    if (ctx.vtUse.empty() || !vt_maps(d, views)) return;
+    for (int k = 0; k < render::kVtMaps; ++k)
+        for (const render::VtUse& u : ctx.vtUse)
+            if (views[std::size_t(k)] && u.view.id == views[std::size_t(k)]->id && u.base >= 0) d.vt[k] = &u;
 }
 
 void Renderer::Impl::note_missing_channel(const MeshItem& mi, const SubMesh& part, const char* what) {
@@ -4790,9 +5800,10 @@ void Renderer::Impl::note_missing_channel(const MeshItem& mi, const SubMesh& par
 }
 
 // The level of the wind of a part (mesh_common.glsl fa_wind_a.w, M111.2b): 0 = still, 1 = the trunk only (vegetationQuality cheap), 2 = the
-// trunk, the branches and the leaves. Only a part with the wind channel moves, and only when the engine's own program draws it as it comes:
-// not skinned or morphed, not lightmapped (its parts are the lightmap's, which have no channel), not drawn with a material (a clip leaf
-// card included), and not one of an Animator's meshes. Every pass takes the level from here, so the shadow, the depth and the colour agree.
+// trunk, the branches and the leaves. Only a part with the wind channel moves, and only when an engine program draws it: not skinned or
+// morphed, not lightmapped (its parts are the lightmap's, which have no channel), not drawn with a material of its own (`hasMaterial`; an
+// alphaMode "clip" part is not one, its leaf cards sway with their trunk), and not one of an Animator's meshes. Every pass takes the level
+// from here, so the shadow, the depth and the colour agree.
 static int wind_level(render::VegetationQuality vq, const MeshItem& mi, const SubMesh& part, bool hasMaterial,
                       bool skinned, bool morphed) {
     if (!part.windVb.id || hasMaterial || skinned || morphed || mi.anim || mi.lm.mesh) return 0;
@@ -4802,6 +5813,38 @@ static int wind_level(render::VegetationQuality vq, const MeshItem& mi, const Su
         case render::VegetationQuality::Full: break;
     }
     return 2;
+}
+
+// The level of a part drawn as mesh clusters, by the same rules. Their programs always have the wind (M129.4c1c), so no variant
+// has to be ready; where a wind variant of the other programs did not build, the clusters stand still as the plain mesh does.
+static float cluster_wind_level(const render::Gpu& gpu, render::VegetationQuality vq, const MeshItem& mi,
+                                const SubMesh& part, bool hasMaterial) {
+    if (gpu.wind_failed()) return 0.0f;
+    // Clusters have one part a material: it sways if any primitive of that material has the channel (those without stand
+    // still, their weights are 0).
+    const SubMesh* with = &part;
+    for (const SubMesh& other : mi.mesh->parts)
+        if (other.gltfMaterial == part.gltfMaterial && other.windVb.id) {
+            with = &other;
+            break;
+        }
+    return float(wind_level(vq, mi, *with, hasMaterial, false, false));
+}
+
+int Renderer::Impl::part_wind(PartDraw& d, const MeshItem& mi, const SubMesh& part, bool sways, bool skinned,
+                              bool morphed) {
+    if (gpu.wind_failed()) return 0;
+    const int level = wind_level(quality.vegetationQuality, mi, part, d.mat && !d.clip, skinned, morphed);
+    if (level == 0 || !d.clip) return level;
+    // Where nothing moves the leaf cards keep their programs without wind: a still scene costs what it did.
+    if (!sways) return 0;
+    MaterialAsset* windy = clipMaterial.wind(gpu.device());
+    if (!windy) {
+        gpu.fail_wind();  // trunk and leaves stay joined: neither moves
+        return 0;
+    }
+    d.mat = windy;
+    return level;
 }
 
 // The material layers of one part (fa_layers_a..d): the glTF material's factors, replaced field by field by the MeshRenderer's
@@ -4966,6 +6009,7 @@ void Renderer::Impl::fill_probe_fs(const DrawContext& ctx, const MeshItem& mi, b
 bool Renderer::Impl::rt_many_takes(const MeshItem& mi, const SubMesh& part, bool sssOn, bool linear) const {
     if (mi.impostor || mi.water || mi.shell || (mi.material && mi.material->ok) || (sssOn && sss_scatters(mi)))
         return false;
+    if (light_channels_of(*mi.mr) != 1) return false;  // the reservoirs hold the lights of channel 0
     mesh_fa_mesh_fs_params_t fu{};
     fill_layers(fu, *mi.mr, part, mi.material != nullptr, linear,
                 !qualityOn || quality.vegetationQuality == render::VegetationQuality::Full);
@@ -5004,6 +6048,15 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     const bool doShadows = ctx.doShadows;
     const MeshRenderer& mr = *mi.mr;
     mesh_fa_mesh_fs_params_t fu = fuScene;
+    for (int k = 0; k < render::kVtMaps; ++k)
+        if (const render::VtUse* use = d.vt[k]) {
+            // A negative start asks the shader to colour what it reads by level and page (the virtualPages view).
+            const bool shown = k == 0 && debugView == DebugView::VirtualPages;
+            fu.fa_vt[k][0] = shown ? -float(use->base) - 1.0f : float(use->base);
+            fu.fa_vt[k][1] = float(use->view.width);
+            fu.fa_vt[k][2] = float(use->view.height);
+            fu.fa_vt[k][3] = float(use->view.atlasTexels);
+        }
     fu.fa_counts[3] = float(
         decal_recv(mr));  // 0 = receives no decal, else 1 + MeshRenderer.decalLayer (the view's decals: fa_counts.y)
     fu.fa_gi[3] = mi.lodFade;  // the dithered LOD cross-fade (mesh_common.glsl fa_lod_dither); 0 = none
@@ -5016,6 +6069,10 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
         fu.fa_weather[3] *= response;
     }
     fu.fa_gi_px[0] = 0.0f;  // set at the end of the probe block below: it depends on the draw's baked light
+    // M127.3 (light_data.glsl fa_light_reaches): 1 + the mesh's channels, or 0 while every light of the view reaches it: the
+    // mesh and the lights are on channel 0 and nothing has to be tested.
+    const int channels = light_channels_of(mr);
+    fu.fa_gi_px[1] = (ctx.lightChannelsInUse || channels != 1) ? float(channels + 1) : 0.0f;
     const Retro3dLook retro = mesh_retro(
         ctx.fr, ctx.retroScene, *mi.mr);  // M80.4: the colour depth, its dither and the affine mapping of this mesh
     fu.fa_retro[0] = float(retro.depth);
@@ -5058,6 +6115,14 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     rtShadowDraws.mask += fu.fa_ct_b[1] > 0.5f ? 1 : 0;
     rtShadowDraws.withCascades += fu.fa_ct_b[2] > 0.5f ? 1 : 0;
     rtShadowDraws.local += fu.fa_ct_b[3] > 0.5f ? 1 : 0;
+    // M127.2: without rays, the image made from the shadow maps of the translucent casters (shadow_tint.h): the same draws take
+    // it, always on top of the maps (which leave those casters out).
+    if (ctx.tint.view.id && ctx.screenView.id == ctx.tint.view.id && !blended && mr.receiveShadows &&
+        !(d.mat && d.mat->full)) {
+        fu.fa_ct_b[1] = ctx.tint.plan.sun ? 2.0f : 0.0f;
+        fu.fa_ct_b[3] = ctx.tint.plan.locals > 0 ? 2.0f : 0.0f;
+        fu.fa_ct_b[2] = 1.0f;
+    }
     bool authoredPart = false;
     const Color partColor = d.error ? Color{} : part_base_color(mr, part, &authoredPart);
     const Color base = d.error ? Color{1, 0, 1, 1}
@@ -5118,6 +6183,7 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
                       gi_pixel_receiver_for(mi, part, d, mbu, ctx.sssOn))
                          ? 1.0f
                          : 0.0f;
+    if (mi.noVolumeLight) fu.fa_pv[1] = 0.0f;  // MeshRenderer.receiveGI off: no ProbeVolume lights it
     if (ctx.giPixel.view.id && !blended) {
         if (fu.fa_gi_px[0] > 0.5f)
             ++giPixelDraws.on;
@@ -5126,11 +6192,20 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     }
     // Shadows from every light (M125.3b): the image holds what the local lights give the surface at each pixel, so the
     // lit pass leaves them out of its loop.
-    fu.fa_gi_px[1] = rtImageOk && ctx.rtShadow.img == ctx.rtShadow.many && lightGrid.params().lightCount > 0 &&
+    // "gather" (globalIllumination): where a surface's light is baked (a lightmap, light probes, a ProbeVolume) that light
+    // stays and the gather adds nothing to it (the G-buffer says which: fa_gi_px.w); where the gather does light it, the
+    // RealtimeGI grids are left out, or the bounced light would be counted twice. Blended surfaces keep them.
+    fu.fa_gi_px[3] = 0.0f;
+    if (ctx.softGather > 0 && !unlit) {
+        const bool baked = mi.lm.mesh || fu.fa_probe_sh[0][3] > 0.0f || fu.fa_pv[1] > 0.5f;
+        fu.fa_gi_px[3] = baked ? 1.0f : 0.0f;
+        if (!baked && !blended && !mi.shell && prepass_draws_part(mi, part, d, mbu)) fu.fa_gi[1] = 0.0f;
+    }
+    fu.fa_gi_px[2] = rtImageOk && ctx.rtShadow.img == ctx.rtShadow.many && lightGrid.params().lightCount > 0 &&
                              rt_many_takes(mi, part, ctx.sssOn, linear) && prepass_draws_part(mi, part, d, mbu)
                          ? (ctx.rtMany.noBakedLocal ? 2.0f : 1.0f)
                          : 0.0f;
-    rtShadowDraws.many += fu.fa_gi_px[1] > 0.5f ? 1 : 0;
+    rtShadowDraws.many += fu.fa_gi_px[2] > 0.5f ? 1 : 0;
     if (mi.flash.a > 0.0f && !d.error) {
         // A flash (feel.h) needs no shader change: the surface colour fades to nothing and the emission, which both the lit
         // and the unlit path add at the end (fog comes after), carries the flash colour. Lit meshes keep a little
@@ -5144,6 +6219,9 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
             fu.fa_model_emissive[i] *= k;
         }
     }
+    // MeshRenderer.groundBlend (fa_ground_blend): the record of the terrain under the mesh and the metres of the fade.
+    fu.fa_retro_b[3] = d.groundBlend ? float(mi.groundUnder->groundRecord + 1) : 0.0f;
+    fu.fa_leaf_b[3] = d.groundBlend ? mi.mr->groundBlend : 0.0f;
     return fu;
 }
 
@@ -5212,8 +6290,19 @@ void Renderer::Impl::material_inputs(const MeshItem& mi, MaterialAsset* mat, Mat
         std::memset(in.params, 0, sizeof(in.params));
         std::memcpy(in.params, mi.terrain->params, std::min(sizeof(in.params), sizeof(mi.terrain->params)));
         for (int i = 0; i < 4; ++i) in.textures[i] = mi.terrain->textures[i];
-        in.vsTextures[3] =
-            mi.terrain->holes;  // the vertex copy of the "control" slot (renderer_terrain.cpp, material())
+        // The ground texture's rows follow the terrain's own (terrain.glsl); -1 in the first says there is none.
+        constexpr std::size_t kOwnRows = sizeof(mi.terrain->params) / sizeof(mi.terrain->params[0]);
+        std::memcpy(in.params[kOwnRows], mi.terrain->ground, sizeof(mi.terrain->ground));
+        in.ground = mi.terrain->ground[0][0] >= 0.0f;
+        // The virtualPages debug view colours the ground by the level of the page each pixel reads.
+        in.params[kOwnRows + 3][0] = debugView == DebugView::VirtualPages ? 1.0f : 0.0f;
+        // Then the relief's rows (terrain.glsl).
+        std::memcpy(in.params[kOwnRows + 4], mi.terrain->relief, sizeof(mi.terrain->relief));
+        // The vertex stage's copies of the slots (renderer_terrain.cpp, material()): the splat maps in the albedo's, the layers'
+        // height maps in the normal maps' and the holes in the control's.
+        in.vsTextures[1] = mi.terrain->textures[3];
+        in.vsTextures[2] = mi.terrain->reliefMaps;
+        in.vsTextures[3] = mi.terrain->holes;
         return;
     }
     pack_material_params(*mat, mi.mr->materialParams, in.params);
@@ -5228,11 +6317,17 @@ void Renderer::Impl::bind_textures(DrawContext& ctx, gpu::Bindings& b, const Par
     TextureAsset* white = ctx.white;
     const bool doShadows = ctx.doShadows;
     b.views[VIEW_mesh_fa_tex] = d.tex->gpu_view();
-    b.views[VIEW_mesh_fa_shadow_tex] = (doShadows && !shadowPass) ? ctx.shadowTgt.texView : white->view;
+    b.views[VIEW_mesh_fa_shadow_tex] = (doShadows && !shadowPass) ? ctx.shadowSample.texView : white->view;
     b.views[VIEW_mesh_fa_normal_tex] = (d.normal ? d.normal : white)->gpu_view();
     b.views[VIEW_mesh_fa_mr_tex] = d.mr->gpu_view();
     b.views[VIEW_mesh_fa_occlusion_tex] = d.occlusion->gpu_view();
     b.views[VIEW_mesh_fa_emissive_tex] = d.emissive->gpu_view();
+    // A virtual map is read from the atlas of its pages (vt_bind set it for this draw).
+    constexpr int kVtViews[render::kVtMaps] = {VIEW_mesh_fa_tex, VIEW_mesh_fa_normal_tex, VIEW_mesh_fa_mr_tex,
+                                               VIEW_mesh_fa_occlusion_tex, VIEW_mesh_fa_emissive_tex};
+    for (int k = 0; k < render::kVtMaps; ++k)
+        if (d.vt[k]) b.views[kVtViews[k]] = d.vt[k]->view.atlas;
+    if (d.groundBlend && !shadowPass) b.views[VIEW_mesh_fa_emissive_tex] = grounds.colour_atlas();
     b.views[VIEW_mesh_fa_lightmap] = d.lightmap.id ? d.lightmap : white->view;
     // M79-P4b-1: the per-pixel GI image takes the lightmap slot of an opaque draw that has no lightmap (fill_fs sets fa_gi_px for the same draws).
     if (!shadowPass && opaquePhase && !d.lightmap.id && ctx.giPixel.view.id)
@@ -5251,7 +6346,7 @@ void Renderer::Impl::bind_textures(DrawContext& ctx, gpu::Bindings& b, const Par
     // transmissive draw, the refraction atlas (renderer_xmit.h); a white image otherwise (no fragment reads it).
     gpu::View screenSlot = white->view;
     if (!shadowPass) {
-        if (opaquePhase && (ctx.contactOn || ctx.rtShadow.img) && ctx.screenView.id)
+        if (opaquePhase && (ctx.contactOn || ctx.rtShadow.img || ctx.tint.view.id) && ctx.screenView.id)
             screenSlot = ctx.screenView;
         else if (!opaquePhase && ctx.xmit.on && ctx.xmit.atlasView.id)
             screenSlot = ctx.xmit.atlasView;
@@ -5290,6 +6385,11 @@ void Renderer::Impl::bind_textures(DrawContext& ctx, gpu::Bindings& b, const Par
             b.samplers[kMaterialVsFirstSampler + int(i)] = b.samplers[kMaterialFirstSampler + int(i)];
             if (in.vsTextures[i]) b.views[kMaterialVsFirstView + int(i)] = in.vsTextures[i]->gpu_view();
         }
+    if (in.ground) {  // the terrain's maps are white: the ground's atlases and the light data (their page table) instead
+        b.views[VIEW_mesh_fa_tex] = grounds.colour_atlas();
+        b.views[VIEW_mesh_fa_mr_tex] = grounds.surface_atlas();
+        b.views[VIEW_mesh_fa_light_tex] = ctx.lightView;
+    }
     for (int i = 0; i < gpu::kMaxViews; ++i)
         if (!((prog->viewMask >> i) & 1u)) b.views[i] = {};
     for (int i = 0; i < gpu::kMaxSamplers; ++i)
@@ -5567,6 +6667,16 @@ void Renderer::Impl::shadow_pass(DrawContext& ctx) {
     // that reads no colour is lit as if the glass were not there. A view without the image (another camera's job, a pass
     // that did not run) draws the glass as ever.
     ctx.rtShadow.glassOut.clear();
+    if (ctx.tint.plan.on) {
+        // M127.2: the same for the casters that are in the maps of the translucent ones.
+        ctx.rtShadow.glassOut.assign(ctx.viewProj.size(), 0);
+        if (ctx.tint.plan.sun)
+            for (int view = 0; view < ctx.sunViews && view < int(ctx.viewProj.size()); ++view)
+                ctx.rtShadow.glassOut[std::size_t(view)] = 1;
+        for (const render::LocalShadowLight& l : ctx.localPlan.lights)
+            if (ctx.lights[std::size_t(l.light)].rtSlot > 0)
+                for (int f = 0; f < l.tiles; ++f) ctx.rtShadow.glassOut[std::size_t(l.firstTile + f)] = 1;
+    }
     if (ctx.rtShadow.tinted && ctx.rtShadow.img && ctx.rtShadow.img->ran) {
         ctx.rtShadow.glassOut.assign(ctx.viewProj.size(), 0);
         if (ctx.rtShadow.sunTraced)
@@ -5657,90 +6767,132 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                 while (cur < batch.runCount && runs[batch.runFirst + cur].view < std::uint32_t(view)) ++cur;
                 if (cur >= batch.runCount || runs[batch.runFirst + cur].view != std::uint32_t(view)) continue;
                 const ShadowRun& run = runs[batch.runFirst + cur];
-                const std::uint32_t count = run.count, first = run.first;
-                if (count == 0) continue;
-                const MeshItem& rep = items[batch.rep];
-                u.fa_uv_scale[0] = rep.mr->uvScale.x;
-                u.fa_uv_scale[1] = rep.mr->uvScale.y;
-                MaterialAsset* mat = rep.material && rep.material->ok ? rep.material : nullptr;
-                MaterialInputs inputs{};
-                if (mat && (mat->programs[kProgShadow].shader.id || mat->programs[kProgShadowSkin].shader.id))
-                    material_inputs(rep, mat, inputs);
-                if (mat && mat->full && mat->shadow == FullShadow::None) continue;      // casts no shadow
-                const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, rep);  // mesh_buffer_draw.h
-                if (mbu.skip) continue;
-                for (auto& p : rep.mesh->parts) {
-                    // M125: the run's last `glass` casters cast this part's shadow through the rays (shadow_pass).
-                    const std::size_t index = std::size_t(&p - rep.mesh->parts.data());
-                    int casters = mbu.active ? mbu.instances : int(count);
-                    if (run.glass > 0 && index < 64 && (run.glassParts >> index & 1u) &&
-                        std::size_t(view) < ctx.rtShadow.glassOut.size() && ctx.rtShadow.glassOut[std::size_t(view)])
-                        casters -= int(run.glass);
-                    if (casters <= 0) continue;
-                    const bool skinned = rep.anim && p.skinVb.id;
-                    const PartDraw pd = part_draw(ctx, rep, p);
-                    const int slot = skinned ? kProgShadowSkin : kProgShadow;
-                    const MaterialProgram* prog = pd.mat ? &pd.mat->programs[slot] : nullptr;
-                    if (prog && !prog->shader.id) prog = nullptr;
-                    if (mbu.active && !prog)
-                        continue;  // the engine's shadow program cannot place what the buffers place
-                    // Morph targets (M108.1): the shadow of the shape the main pass draws: the material's own shadow program's variant, or
-                    // the engine's (a material without a shadow program of its own is cast by the engine's).
-                    int morphBase = part_morph_base(ctx, rep, p);
-                    if (morphBase >= 0) {
-                        const MaterialProgram* mp = prog ? material_morph_program(*assets, pd, slot) : nullptr;
-                        if (mp)
-                            prog = mp;
-                        else if (prog || !gpu.shadow_morph_ready(skinned))
-                            morphBase = -1;
-                    }
-                    const bool morphed = morphBase >= 0;
-                    // The wind (M111.2b): the plant's shadow moves with the plant; its wind program needs the part's channel.
-                    const int windLvl = prog || mbu.active ? 0
-                                                           : wind_level(quality.vegetationQuality, rep, p,
-                                                                        pd.mat != nullptr, skinned, morphed);
-                    const bool wind = windLvl > 0 && gpu.shadow_wind_ready() && !gpu.wind_failed();
-                    u.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
-                    // A light's view never mirrors. The engine's shadow program culls nothing and does not ask which side it
-                    // draws; a material's own may (gl_FrontFacing).
-                    const render::Gpu::MirroredDraw winding(gpu, prog && rep.mirrored);
-                    cl.set_pipeline(
-                        prog ? gpu.shadow_pipeline(skin_kind(p, skinned), prog->shader, true, pd.mat->extras())
-                             : gpu.shadow_pipeline(skin_kind(p, skinned), {}, false, {}, morphed, wind));
-                    gpu::Bindings b;
-                    b.vertexBuffers[0] = p.vb;
-                    b.vertexBuffers[1] = shadowInst;
-                    b.vertexBufferOffsets[1] = int(first * kMeshInstanceBytes);
-                    if (skinned) b.vertexBuffers[2] = p.skinVb;
-                    if (wind) b.vertexBuffers[kUv1Buffer] = p.windVb;
-                    if (prog) bind_extras(b, *pd.mat, p, ctx.shadowExtra, run.extra);
-                    b.indexBuffer = p.ib;
-                    b.indexBufferOffset = p.ibOffset;
-                    if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);
-                    if (morphed) b.views[kMorphView] = p.morphView;
-                    if (prog) bind_textures(ctx, b, pd, prog, inputs, true);
-                    if (mbu.active) bind_mesh_buffers(b, mbu, *prog);
-                    cl.set_bindings(b);
-                    if (mbu.active) apply_mesh_base_model(cl, *prog, rep.model);
-                    if (declares(prog, UB_mesh_fa_mesh_vs_params)) apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, u);
-                    if ((skinned || morphed) && declares(prog, UB_mesh_fa_skin))
-                        apply_uniforms(cl, UB_mesh_fa_skin,
-                                       pack_skin_morph(ctx, skinned ? rep.anim : nullptr, p, morphBase));
-                    if (prog) {
-                        if (prog->has_ub(UB_mesh_fa_mesh_fs_params)) {
-                            mesh_fa_mesh_fs_params_t fu = fill_fs(ctx, rep, p, pd, mbu);
-                            fu.fa_env_horizon[3] =
-                                0.0f;  // a shadow map is not the jittered picture: no texture LOD bias
-                            apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fu);
-                        }
-                        if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
-                        apply_material_params(cl, *prog, inputs);
-                    }
-                    cl.draw(0, p.indexCount, casters);
-                    ++stats.drawCalls;
-                }
+                const bool glass = run.glass > 0 && std::size_t(view) < ctx.rtShadow.glassOut.size() &&
+                                   ctx.rtShadow.glassOut[std::size_t(view)];
+                draw_shadow_run(ctx, cl, u, items, batch, run.first, run.count, run.extra, shadowInst, ctx.shadowExtra,
+                                glass ? run.glass : 0, run.glassParts);
             }
         }
+    }
+}
+
+void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mesh_fa_mesh_vs_params_t& u,
+                                     const std::vector<MeshItem>& items, const MeshBatch& batch, std::uint32_t first,
+                                     std::uint32_t count, std::uint32_t extra, gpu::Buffer inst, gpu::Buffer extraBuf,
+                                     std::uint32_t glass, std::uint64_t glassParts,
+                                     const render::GpuScene::Job* gpuJob) {
+    if (count == 0) return;
+    const MeshItem& rep = items[batch.rep];
+    u.fa_uv_scale[0] = rep.mr->uvScale.x;
+    u.fa_uv_scale[1] = rep.mr->uvScale.y;
+    MaterialAsset* mat = rep.material && rep.material->ok ? rep.material : nullptr;
+    MaterialInputs inputs{};
+    if (mat && (mat->programs[kProgShadow].shader.id || mat->programs[kProgShadowSkin].shader.id))
+        material_inputs(rep, mat, inputs);
+    if (mat && mat->full && mat->shadow == FullShadow::None) return;        // casts no shadow
+    const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, rep);  // mesh_buffer_draw.h
+    if (mbu.skip) return;
+    for (auto& p : rep.mesh->parts) {
+        // M125: the run's last `glass` casters cast this part's shadow through the rays (shadow_pass).
+        const std::size_t index = std::size_t(&p - rep.mesh->parts.data());
+        int casters = mbu.active ? mbu.instances : int(count);
+        if (glass > 0 && index < 64 && (glassParts >> index & 1u)) casters -= int(glass);
+        if (casters <= 0) continue;
+        const bool skinned = rep.anim && p.skinVb.id;
+        PartDraw pd = part_draw(ctx, rep, p);
+        const auto shadow_params = [&](const MaterialProgram& of) {
+            if (of.has_ub(UB_mesh_fa_mesh_fs_params)) {
+                mesh_fa_mesh_fs_params_t fu = fill_fs(ctx, rep, p, pd, mbu);
+                fu.fa_env_horizon[3] = 0.0f;  // a shadow map is not the jittered picture: no texture LOD bias
+                // MeshRenderer.cutoutShadow (M127.2): 2 tells shadow_fs to vary the cut over the surface.
+                const CutoutShadow cutout = rep.mr->cutoutShadow;
+                if (cutout == CutoutShadow::Soft || (cutout == CutoutShadow::Auto && pd.clip && gpu.scene_a2c(false)))
+                    fu.fa_layers_c[3] = 2.0f;
+                apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fu);
+            }
+            if (of.has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+        };
+        // A bucket of the GPU scene: `first` is the culling view, the rows and the instance count are the compute pass's.
+        render::GpuDrawSlice culled;
+        if (batch.gpu) {
+            const render::GpuScene::Job* job = gpuJob ? gpuJob : ctx.gpuJob;
+            culled = renderScene.gpu_scene()->slice(*job, batch.gpu, first, index);
+        }
+        // Mesh clusters: the engine takes no other material than its own there, so the programs are its own or the clip ones.
+        if (culled.clustered) {
+            const render::ClusterProgram which =
+                pd.clip ? render::ClusterProgram::ShadowClip : render::ClusterProgram::Shadow;
+            const MaterialProgram* of =
+                gpu.cluster_program(which, culled.cluster.skinned, &render::ClipMaterial::fragment_desc);
+            if (!of || !culled.cluster.data.id) continue;
+            u.fa_wind_a[3] =
+                cluster_wind_level(gpu, quality.vegetationQuality, rep, p, pd.mat && !(pd.clip && batch.sways));
+            cl.set_pipeline(
+                gpu.cluster_pipeline(gpu.shadow_target_format(), which, culled.cluster.skinned, true, false));
+            gpu::Bindings b;
+            if (pd.clip) bind_textures(ctx, b, pd, of, inputs, true);
+            render::bind_cluster(gpu, b, culled.cluster, false);
+            cl.set_bindings(b);
+            if (of->has_ub(UB_mesh_fa_mesh_vs_params)) apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, u);
+            shadow_params(*of);
+            render::apply_cluster(cl, culled.cluster, 0);
+            draw_culled(cl, culled);
+            ++stats.drawCalls;
+            continue;
+        }
+        const int slot = skinned ? kProgShadowSkin : kProgShadow;
+        const MaterialProgram* prog = pd.mat ? &pd.mat->programs[slot] : nullptr;
+        if (prog && !prog->shader.id) prog = nullptr;
+        if (mbu.active && !prog) continue;  // the engine's shadow program cannot place what the buffers place
+        // Morph targets (M108.1): the shadow of the shape the main pass draws: the material's own shadow program's variant, or
+        // the engine's (a material without a shadow program of its own is cast by the engine's).
+        int morphBase = part_morph_base(ctx, rep, p);
+        if (morphBase >= 0) {
+            const MaterialProgram* mp = prog ? material_morph_program(*assets, pd, slot) : nullptr;
+            if (mp)
+                prog = mp;
+            else if (prog || !gpu.shadow_morph_ready(skinned))
+                morphBase = -1;
+        }
+        const bool morphed = morphBase >= 0;
+        // The wind (M111.2b): the plant's shadow moves with the plant; its wind program needs the part's channel.
+        const int windLvl = mbu.active ? 0 : part_wind(pd, rep, p, batch.sways, skinned, morphed);
+        const bool wind = windLvl > 0 && gpu.shadow_wind_ready() && !gpu.wind_failed();
+        if (pd.clip && windLvl > 0) prog = &pd.mat->programs[slot];  // the leaf cards' wind program
+        u.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
+        // A light's view never mirrors. The engine's shadow program culls nothing and does not ask which side it
+        // draws; a material's own may (gl_FrontFacing).
+        const render::Gpu::MirroredDraw winding(gpu, prog && rep.mirrored);
+        cl.set_pipeline(prog ? gpu.shadow_pipeline(skin_kind(p, skinned), prog->shader, true, pd.mat->extras())
+                             : gpu.shadow_pipeline(skin_kind(p, skinned), {}, false, {}, morphed, wind));
+        gpu::Bindings b;
+        b.vertexBuffers[0] = p.vb;
+        b.vertexBufferOffsets[0] = p.vertex_offset();
+        b.vertexBuffers[1] = batch.gpu ? culled.rows : inst;
+        b.vertexBufferOffsets[1] = int(batch.gpu ? culled.rowOffset : first * kMeshInstanceBytes);
+        if (skinned) b.vertexBuffers[2] = p.skinVb;
+        if (prog) bind_extras(b, *pd.mat, p, extraBuf, extra);
+        if (wind) bind_wind_stream(b, p);  // after the extras: the channel takes the uv1 slot
+        b.indexBuffer = p.ib;
+        b.indexBufferOffset = batch.gpu ? 0 : p.ibOffset;
+        if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog, rep);
+        if (morphed) b.views[kMorphView] = p.morphView;
+        if (prog) bind_textures(ctx, b, pd, prog, inputs, true);
+        if (mbu.active) bind_mesh_buffers(b, mbu, *prog);
+        cl.set_bindings(b);
+        if (mbu.active) apply_mesh_base_model(cl, *prog, rep.model);
+        if (declares(prog, UB_mesh_fa_mesh_vs_params)) apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, u);
+        if ((skinned || morphed) && declares(prog, UB_mesh_fa_skin))
+            apply_uniforms(cl, UB_mesh_fa_skin, pack_skin_morph(ctx, skinned ? rep.anim : nullptr, p, morphBase));
+        if (prog) {
+            shadow_params(*prog);
+            apply_material_params(cl, *prog, inputs);
+        }
+        if (batch.gpu)
+            draw_culled(cl, culled);
+        else
+            cl.draw(0, p.indexCount, casters);
+        ++stats.drawCalls;
     }
 }
 
@@ -5761,19 +6913,20 @@ bool Renderer::Impl::plan_prepass(DrawContext& ctx) {
     const PostPlan& pp = ctx.postPlan;
     ctx.doPrepass = ctx.debugPrepass = ctx.doVelocity = ctx.doGbuffer = false;
     ctx.gbufferTerrainOk = ctx.gbufferImpostorOk = false;
-    if ((ctx.plan.view && !ctx.plan.customPost && !ctx.plan.gi) || !ctx.fr.wantWorld || ctx.camPx.w < 1 ||
+    if ((ctx.plan.view && !ctx.plan.customPost && !ctx.plan.gi && !ctx.vsm) || !ctx.fr.wantWorld || ctx.camPx.w < 1 ||
         ctx.camPx.h < 1)
         return false;
     // A face of a realtime GI capture always has it: the distance of what the probe sees is made from it (renderer_gi.cpp).
     // The velocity alone (or its debug view) is worth a prepass only where collectPrev says the GPU can make the image.
     // The counting views (M88: overdraw, cost, uvDensity) draw an image of their own (plan_debug_view), never the prepass.
     const bool debugPass = debugView != DebugView::None && debugView != DebugView::Cascades &&
-                           debugView != DebugView::Occlusion && !is_counting_view(debugView) &&
-                           (debugView != DebugView::MotionVectors || ctx.collectPrev);
+                           debugView != DebugView::Occlusion && debugView != DebugView::ShadowPages &&
+                           debugView != DebugView::VirtualPages && !is_counting_view(debugView) &&
+                           !is_cluster_view(debugView) && (debugView != DebugView::MotionVectors || ctx.collectPrev);
     // An eye whose depth a headset's runtime was promised (xr.depthLayer "prepass").
     const bool eyeDepthAsked = ctx.plan.eye >= 0 && stereoView && stereoView->depth == render::EyeDepth::Prepass;
-    if (!(ctx.plan.gi || ctx.hiz || pp.needsDepth || pp.needsNormals || (pp.needsVelocity && ctx.collectPrev) ||
-          pp.needsGbuffer || debugPass || eyeDepthAsked))
+    if (!(ctx.plan.gi || ctx.hiz || ctx.vsm || pp.needsDepth || pp.needsNormals ||
+          (pp.needsVelocity && ctx.collectPrev) || pp.needsGbuffer || debugPass || eyeDepthAsked))
         return false;
     bool anyMesh = false;
     for (const MeshBatch& b : ctx.opaqueBatches) anyMesh = anyMesh || b.mainCount > 0;
@@ -6020,7 +7173,8 @@ void Renderer::Impl::plan_water3d(DrawContext& ctx, bool draws) {
     Vec3 sun{0.0f, 1.0f, 0.0f}, colour{0.0f, 0.0f, 0.0f};
     if (!ctx.lights.empty()) {
         const LightData& l = ctx.lights[0];
-        if (l.color.w == 0.0f && l.pos.w == 0.0f && l.color.x + l.color.y + l.color.z > 0.0f) {
+        // Water is on light channel 0: a sun off it neither lights it nor makes caustics.
+        if ((l.channels & 1) != 0 && l.color.w == 0.0f && l.pos.w == 0.0f && l.color.x + l.color.y + l.color.z > 0.0f) {
             sun = Vec3{l.pos.x, l.pos.y, l.pos.z};  // pos = the direction toward the light
             colour = Vec3{l.color.x, l.color.y, l.color.z};
         }
@@ -6130,14 +7284,17 @@ void Renderer::Impl::coverage_pass(DrawContext& ctx, const Target& t) {
 // Draws the opaque meshes of the job into `t` (with `water`, the Water surfaces of the blended meshes alone: their material's prepass program,
 // WaterRenderer::prepass_ready). Reads: ctx.opaque / opaqueBatches (ctx.blended / blendedBatches), ctx.mainInst, ctx.vuScene, ctx.fuScene,
 // ctx.fr.cam, the custom prepass programs of the materials. Writes: `t`; stats.drawCalls.
-void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFaces, const Target* velocity,
-                                  bool water) {
+void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFaces, const Target* velocity, bool water,
+                                  bool late) {
     const std::vector<MeshBatch>& batches = water ? ctx.blendedBatches : ctx.opaqueBatches;
     const std::vector<MeshItem>& items = water ? ctx.blended : ctx.opaque;
-    PassDesc pd = pass_into(t, water ? "water-prepass" : backFaces ? "prepass-back" : "prepass");
+    PassDesc pd = pass_into(t, late        ? "prepass-late"
+                               : water     ? "water-prepass"
+                               : backFaces ? "prepass-back"
+                                           : "prepass");
     // M76: the motion vectors are the second attachment, cleared to the sentinel ("no object wrote here"). The programs write it only for
     // an instance that has a previous model (fa_vel_on), and a pass without it uses pipelines with one attachment: the output is dropped.
-    const bool vel = velocity && velocity->colorAtt.id && ctx.prevInst.id && !backFaces && !water;
+    const bool vel = velocity && velocity->colorAtt.id && (ctx.prevInst.id || ctx.gpuJob) && !backFaces && !water;
     if (vel) {
         pd.format = gpu.prepass_target_format(true);
         pd.color1 = velocity->colorAtt;
@@ -6148,6 +7305,10 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
     pd.colorStore = gpu::StoreAction::Store;
     pd.depthLoad = gpu::LoadAction::Clear;
     pd.clearDepth = 1.0f;
+    // M129.1b, the depth pyramid: the second half of the camera's prepass draws what the first one did not, on top of it.
+    if (late) pd.colorLoad = pd.depthLoad = gpu::LoadAction::Load;
+    if (!water && !backFaces && ctx.gpuJob && renderScene.gpu_scene()->occluding(*ctx.gpuJob))
+        pd.depthStore = gpu::StoreAction::Store;
     gpu::CommandList& cl = gpu.commands();
     cl.begin_pass(pd);
     mesh_fa_mesh_vs_params_t vu = ctx.vuScene;
@@ -6164,7 +7325,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
         velU.fa_vel_on[1] = ctx.prevTime;
     }
     for (const MeshBatch& batch : batches) {
-        if (batch.mainCount == 0) continue;
+        if (batch.mainCount == 0 || (late && !batch.gpu)) continue;
         const MeshItem& mi = items[batch.rep];
         if (water != (mi.water != nullptr))
             continue;  // the camera's prepass has no Water (it is blended); the water's has nothing else
@@ -6184,7 +7345,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
         if (mbu.skip) continue;
         for (const SubMesh& part : mi.mesh->parts) {
             const bool skinned = mi.anim && part.skinVb.id;
-            const PartDraw pd0 = part_draw(ctx, mi, part);
+            PartDraw pd0 = part_draw(ctx, mi, part);
             // A full shader that keeps out of the image, a draw from buffers the engine's program cannot place: not drawn (the per-pixel GI of
             // such a part is off, gi_pixel_receiver_for asks the same question).
             if (!prepass_draws_part(mi, part, pd0, mbu)) continue;
@@ -6203,14 +7364,19 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                     morphBase = -1;
             }
             const bool morphed = morphBase >= 0;
+            // The wind (M111.2b): the same level as the main pass; the wind program moves the vertex at this frame's time and, for the
+            // motion vectors, at the previous one. A part drawn whole takes its level here (part_wind), before its program is picked; one
+            // drawn as clusters takes it below.
+            const bool clustered = batch.gpu && renderScene.gpu_scene()
+                                                    ->slice(*ctx.gpuJob, batch.gpu,
+                                                            late ? renderScene.gpu_scene()->late_view(*ctx.gpuJob) : 0,
+                                                            std::size_t(&part - mi.mesh->parts.data()))
+                                                    .clustered;
+            const int windLvl = clustered || mbu.active ? 0 : part_wind(pd0, mi, part, batch.sways, skinned, morphed);
+            if (windLvl > 0 && pd0.clip) custom = &pd0.mat->programs[slot];  // the leaf cards' wind program
             const MaterialProgram* prog = custom ? custom : &gpu.prepass_program(skinned, morphed);
             PartDraw bind = pd0;
             if (!custom) bind.mat = nullptr;  // the engine's program has no material textures
-            // The wind (M111.2b): the same level as the main pass (wind_level); the wind program moves the vertex at this frame's time and,
-            // for the motion vectors, at the previous one.
-            const int windLvl = custom || mbu.active ? 0
-                                                     : wind_level(quality.vegetationQuality, mi, part,
-                                                                  pd0.mat != nullptr, skinned, morphed);
             const bool wind = windLvl > 0 && gpu.prepass_wind_ready(mi.lodFade != 0.0f) && !gpu.wind_failed();
             vu.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
             // A material with "outline": the hull of the main pass is here too, or fog, depth of field, SSAO and TAA would give its
@@ -6221,17 +7387,65 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                 const bool hull = pass == 1;
                 vu.fa_wind_b[2] = hull ? 1.0f : 0.0f;
                 const bool doubleSided = !hull && (part.doubleSided || (pd0.mat && pd0.mat->doubleSided));
+                render::GpuDrawSlice culled;
+                if (batch.gpu)
+                    culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu,
+                                                            late ? renderScene.gpu_scene()->late_view(*ctx.gpuJob) : 0,
+                                                            std::size_t(&part - mi.mesh->parts.data()));
+                if (culled.clustered) {
+                    const render::ClusterProgram which =
+                        pd0.clip ? render::ClusterProgram::PrepassClip : render::ClusterProgram::Prepass;
+                    const MaterialProgram* of =
+                        gpu.cluster_program(which, culled.cluster.skinned, &render::ClipMaterial::fragment_desc);
+                    if (!of || !culled.cluster.data.id) continue;
+                    // With no frame before to go by, the pose of the frame before is this one (as bind_skin_palette's).
+                    if (!ctx.prevHistory) culled.cluster.prevPalette = culled.cluster.palette;
+                    vu.fa_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, mi, part,
+                                                         pd0.mat && !(pd0.clip && batch.sways));
+                    cl.set_pipeline(gpu.cluster_pipeline(pd.format, which, culled.cluster.skinned, doubleSided, false));
+                    PartDraw own = pd0;
+                    if (!pd0.clip) own.mat = nullptr;
+                    gpu::Bindings b;
+                    bind_textures(ctx, b, own, of, inputs, true);
+                    // Compacted indices shade a vertex once (cluster_cull.glsl). Only where the prepass samples no
+                    // texture: Apple GPUs take the derivatives of shared vertices a little differently, so a clip mask,
+                    // a normal map or the ground's atlas would not give the pixels of the sequential draw.
+                    const bool shares = !pd0.clip && !pd0.normal && !pd0.groundBlend;
+                    if (shares) {
+                        std::vector<std::uint8_t>& share = compactionJobs[ctx.plan.name];
+                        const std::size_t at = culled.cluster.bucket;
+                        if (share.size() <= at) share.resize(at + 1);
+                        share[at] = 1;
+                    }
+                    const bool compacted = shares && culled.cluster.indices.valid();
+                    if (compacted) {
+                        culled.argsOffset = culled.cluster.indexedArgsOffset;
+                        ++clusterCompactedDraws;
+                    }
+                    render::bind_cluster(gpu, b, culled.cluster, true, compacted);
+                    cl.set_bindings(b);
+                    apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
+                    if (of->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
+                    if (of->has_ub(UB_mesh_fa_mesh_fs_params))
+                        apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
+                    if (of->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+                    render::apply_cluster(cl, culled.cluster, 0);
+                    draw_culled(cl, culled);
+                    ++stats.drawCalls;
+                    continue;
+                }
                 cl.set_pipeline(gpu.prepass_pipeline(
                     pd.format, doubleSided, skin_kind(part, skinned), custom ? custom->shader : gpu::Shader{},
                     custom ? pd0.mat->extras() : MeshExtras{}, hull || backFaces, mi.lodFade != 0.0f, false, morphed,
                     wind));  // the engine's program of a fading draw: with the dither
                 gpu::Bindings b;
                 b.vertexBuffers[0] = part.vb;
-                b.vertexBuffers[1] = ctx.mainInst;
-                b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
+                b.vertexBufferOffsets[0] = part.vertex_offset();
+                b.vertexBuffers[1] = batch.gpu ? culled.rows : ctx.mainInst;
+                b.vertexBufferOffsets[1] = int(batch.gpu ? culled.rowOffset : batch.mainFirst * kMeshInstanceBytes);
                 if (skinned) b.vertexBuffers[2] = part.skinVb;
                 if (custom) bind_extras(b, *pd0.mat, part, ctx.mainExtra, batch.mainExtra);
-                if (wind) b.vertexBuffers[kUv1Buffer] = part.windVb;
+                if (wind) bind_wind_stream(b, part);
                 // The previous model of each instance (vertex buffer 6) when the program reads it; with no velocity image the pipeline still
                 // has the attributes, so the instance buffer stands in for it (never read: fa_vel_on is 0).
                 MeshExtras windExtras;
@@ -6240,18 +7454,27 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                                       custom ? pd0.mat->extras()
                                       : wind ? windExtras
                                              : MeshExtras{}) >= 0) {
-                    b.vertexBuffers[kPrevModelBuffer] = vel ? ctx.prevInst : ctx.mainInst;
-                    b.vertexBufferOffsets[kPrevModelBuffer] =
-                        int(batch.mainFirst * (vel ? kPrevModelBytes : kMeshInstanceBytes));
+                    if (batch.gpu) {
+                        b.vertexBuffers[kPrevModelBuffer] = vel ? culled.prevs : culled.rows;
+                        b.vertexBufferOffsets[kPrevModelBuffer] = int(vel ? culled.prevOffset : culled.rowOffset);
+                    } else {
+                        b.vertexBuffers[kPrevModelBuffer] = vel ? ctx.prevInst : ctx.mainInst;
+                        b.vertexBufferOffsets[kPrevModelBuffer] =
+                            int(batch.mainFirst * (vel ? kPrevModelBytes : kMeshInstanceBytes));
+                    }
                 }
                 b.indexBuffer = part.ib;
-                b.indexBufferOffset = part.ibOffset;
+                b.indexBufferOffset = batch.gpu ? 0 : part.ibOffset;  // indirect: firstIndex is in the arguments
                 bind_textures(ctx, b, bind, prog, inputs, true);
                 // The previous palettes of the skinned programs (vertex stage). The slot is declared by every skinned prepass program, so a
                 // pass without velocity binds the white image (never read: fa_vel_on.x is 0).
-                if (skinned && ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u))
-                    b.views[VIEW_mesh_fa_prev_pal_tex] = vel && ctx.prevPalView.id ? ctx.prevPalView : ctx.white->view;
-                if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);  // the sampler 11 of every image
+                if (skinned && ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u)) {
+                    // After a cut a record's pose of the frame before does not count: it reads this frame's.
+                    const gpu::View before =
+                        mi.gpuSkin ? (ctx.prevHistory ? ctx.gpuPrevSkinView : ctx.gpuSkinView) : ctx.prevPalView;
+                    b.views[VIEW_mesh_fa_prev_pal_tex] = vel && before.id ? before : ctx.white->view;
+                }
+                if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog, mi);  // the sampler 11 of every image
                 if (morphed) b.views[kMorphView] = part.morphView;
                 if (mbu.active) bind_mesh_buffers(b, mbu, *prog);
                 cl.set_bindings(b);
@@ -6269,7 +7492,10 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                     apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
                 if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
                 apply_material_params(cl, *prog, inputs);
-                cl.draw(0, part.indexCount, mbu.active ? mbu.instances : int(batch.mainCount));
+                if (batch.gpu)
+                    draw_culled(cl, culled);
+                else
+                    cl.draw(0, part.indexCount, mbu.active ? mbu.instances : int(batch.mainCount));
                 ++stats.drawCalls;
             }
         }
@@ -6335,11 +7561,40 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             PartDraw bind = pd0;
             if (!custom) bind.mat = nullptr;  // the engine's program has no material textures
             // The wind (M111.2b): the plant is where the depth image has it.
-            const int windLvl =
-                custom ? 0 : wind_level(quality.vegetationQuality, mi, part, pd0.mat != nullptr, skinned, morphed);
+            const int windLvl = custom ? 0
+                                       : wind_level(quality.vegetationQuality, mi, part,
+                                                    pd0.mat && !(pd0.clip && batch.sways), skinned, morphed);
             const bool wind = windLvl > 0 && gpu.gbuffer_wind_ready() && !gpu.wind_failed();
             vu.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
             const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
+            render::GpuDrawSlice culled;
+            if (batch.gpu)
+                culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, ctx.gpuView,
+                                                        std::size_t(&part - mi.mesh->parts.data()));
+            if (culled.clustered) {
+                const MaterialProgram* of =
+                    gpu.cluster_program(render::ClusterProgram::Gbuffer, culled.cluster.skinned);
+                if (!of || !culled.cluster.data.id) continue;
+                if (!ctx.prevHistory) culled.cluster.prevPalette = culled.cluster.palette;
+                vu.fa_wind_a[3] =
+                    cluster_wind_level(gpu, quality.vegetationQuality, mi, part, pd0.mat && !(pd0.clip && batch.sways));
+                cl.set_pipeline(gpu.cluster_pipeline(pd.format, render::ClusterProgram::Gbuffer, culled.cluster.skinned,
+                                                     part.doubleSided || (pd0.mat && pd0.mat->doubleSided), false));
+                gpu::Bindings b;
+                bind_textures(ctx, b, bind, of, inputs, true);
+                if ((of->viewMask >> VIEW_mesh_fa_screen_tex) & 1u) b.views[VIEW_mesh_fa_screen_tex] = pre.texView;
+                render::bind_cluster(gpu, b, culled.cluster, true);
+                cl.set_bindings(b);
+                apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
+                if (of->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
+                if (of->has_ub(UB_mesh_fa_mesh_fs_params))
+                    apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
+                if (of->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+                render::apply_cluster(cl, culled.cluster, 0);
+                draw_culled(cl, culled);
+                ++stats.drawCalls;
+                continue;
+            }
             const gpu::Pipeline pipe =
                 gpu.prepass_pipeline(pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided),
                                      skin_kind(part, skinned), custom ? custom->shader : gpu::Shader{},
@@ -6348,11 +7603,12 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             cl.set_pipeline(pipe);
             gpu::Bindings b;
             b.vertexBuffers[0] = part.vb;
-            b.vertexBuffers[1] = ctx.mainInst;
-            b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
+            b.vertexBufferOffsets[0] = part.vertex_offset();
+            b.vertexBuffers[1] = batch.gpu ? culled.rows : ctx.mainInst;
+            b.vertexBufferOffsets[1] = int(batch.gpu ? culled.rowOffset : batch.mainFirst * kMeshInstanceBytes);
             if (skinned) b.vertexBuffers[2] = part.skinVb;
             if (custom) bind_extras(b, *mat, part, ctx.mainExtra, batch.mainExtra);
-            if (wind) b.vertexBuffers[kUv1Buffer] = part.windVb;
+            if (wind) bind_wind_stream(b, part);
             // The previous model of each instance (vertex buffer 6) is in the vertex layout of the prepass's programs: the instance buffer stands
             // in for it (never read: fa_vel_on.x is 0).
             MeshExtras windExtras;
@@ -6361,17 +7617,18 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
                                   custom ? mat->extras()
                                   : wind ? windExtras
                                          : MeshExtras{}) >= 0) {
-                b.vertexBuffers[kPrevModelBuffer] = ctx.mainInst;
-                b.vertexBufferOffsets[kPrevModelBuffer] = int(batch.mainFirst * kMeshInstanceBytes);
+                b.vertexBuffers[kPrevModelBuffer] = batch.gpu ? culled.rows : ctx.mainInst;
+                b.vertexBufferOffsets[kPrevModelBuffer] =
+                    int(batch.gpu ? culled.rowOffset : batch.mainFirst * kMeshInstanceBytes);
             }
             b.indexBuffer = part.ib;
-            b.indexBufferOffset = part.ibOffset;
+            b.indexBufferOffset = batch.gpu ? 0 : part.ibOffset;
             bind_textures(ctx, b, bind, prog, inputs, true);
             // The visibility test of the fragment stage reads the prepass through the screen slot (the shadow pass binds a white image there).
             if ((prog->viewMask >> VIEW_mesh_fa_screen_tex) & 1u) b.views[VIEW_mesh_fa_screen_tex] = pre.texView;
             if (skinned && ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u))
                 b.views[VIEW_mesh_fa_prev_pal_tex] = ctx.white->view;
-            if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);  // the sampler 11 of every image
+            if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog, mi);  // the sampler 11 of every image
             if (morphed) b.views[kMorphView] = part.morphView;
             cl.set_bindings(b);
             apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
@@ -6382,7 +7639,10 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
                 apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
             if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
             apply_material_params(cl, *prog, inputs);
-            cl.draw(0, part.indexCount, int(batch.mainCount));
+            if (batch.gpu)
+                draw_culled(cl, culled);
+            else
+                cl.draw(0, part.indexCount, int(batch.mainCount));
             ++stats.drawCalls;
         }
     }
@@ -6397,6 +7657,7 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
 void Renderer::Impl::plan_debug_view(DrawContext& ctx) {
     ctx.doDebugView = false;
     ctx.debugUnit = 1.0f;
+    ctx.countResolved.clear();
     if (!mesh3d_on() || !is_counting_view(debugView) || ctx.plan.view || ctx.plan.gi || !ctx.fr.wantWorld ||
         ctx.camPx.w < 1 || ctx.camPx.h < 1 || !gpu.prepass_view_ready())
         return;
@@ -6405,15 +7666,24 @@ void Renderer::Impl::plan_debug_view(DrawContext& ctx) {
     // The programs are made now (a frame graph pass makes nothing); one that does not compile leaves its draws out, with one logged error.
     gpu.debug_view_ready();
     if (debugView != DebugView::UvDensity) gpu.debug_quads_ready();
+    // Mesh clusters (only the GPU scene draws them).
+    const render::GpuScene* records = renderScene.gpu_scene();
+    if (records && !records->empty()) {
+        gpu.cluster_program(render::ClusterProgram::Counting, false);
+        gpu.cluster_program(render::ClusterProgram::Counting, true);
+    }
     ctx.doDebugView = true;
 }
 
 // Draws the camera's meshes again into `t` (cleared to zero) with the "debugview" programs of mesh.glsl: the same batches, instances,
-// skins and uniforms as the prepass, opaque and blended ones. Overdraw and cost add every fragment (One/One, no depth test) and then the
-// world's quads (debug_quads.glsl); uvDensity keeps the nearest surface (depth test). Left out, as the engine's program cannot draw them:
-// terrain nodes, impostor cards, meshes placed from GPU buffers; a custom material is drawn with the engine's vertex stage (no vertex()).
-// Reads: ctx.opaque / opaqueBatches, ctx.blended / blendedBatches, ctx.mainInst, ctx.vuScene, ctx.gWorld, ctx.vbuf, ctx.debugUnit.
-// Writes: `t`; stats.drawCalls.
+// skins and uniforms as the prepass, opaque and blended ones. The batches of the GPU scene are drawn from the lists its cull left for
+// the camera (indirect draws), mesh clusters with their vertex-pulling stage. Overdraw and cost add every fragment (One/One, no depth
+// test) and then the world's quads (debug_quads.glsl); uvDensity keeps the nearest surface (depth test). In the cost view a part the
+// visibility buffer draws is added once per pixel, where it is the nearest of those parts (its depth goes in first). Left out, as the
+// engine's program cannot draw them: terrain nodes, impostor cards, meshes placed from GPU buffers; a custom material is drawn with
+// the engine's vertex stage (no vertex()), and nothing sways.
+// Reads: ctx.opaque / opaqueBatches, ctx.blended / blendedBatches, ctx.mainInst, ctx.vuScene, ctx.gWorld, ctx.vbuf, ctx.debugUnit,
+// ctx.gpuJob, ctx.gpuView, ctx.countResolved. Writes: `t`; stats.drawCalls.
 void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
     PassDesc pd = pass_into(t, "debug-view");
     pd.colorLoad = gpu::LoadAction::Clear;
@@ -6428,7 +7698,49 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
     mesh_fa_mesh_vs_params_t vu = ctx.vuScene;
     copy_mat(vu.fa_light_vp, ctx.fr.cam.view);  // the prepass's vertex stage reads the view matrix there
     mesh_fa_vel_params_t velU{};                // fa_vel_on.x = 0: the vertex stage skips the motion work
+    vu.fa_wind_a[3] = 0.0f;
     const bool meshesOk = gpu.debug_view_ready();
+    const auto part_slice = [&](const MeshBatch& batch, const MeshItem& mi, const SubMesh& part) {
+        return renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, ctx.gpuView,
+                                              std::size_t(&part - mi.mesh->parts.data()));
+    };
+    // Mesh clusters: the prepass's pulling stage with debug_fs.
+    const auto draw_clusters = [&](const MeshItem& mi, const SubMesh& part, const PartDraw& pd0,
+                                   const MeshBufferUse& mbu, const render::GpuDrawSlice& culled, bool doubleSided,
+                                   render::CountDraw how, const mesh_fa_debug_params_t& du) {
+        const MaterialProgram* of = gpu.cluster_program(render::ClusterProgram::Counting, culled.cluster.skinned);
+        if (!of || !culled.cluster.data.id) return;
+        const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
+        cl.set_pipeline(gpu.cluster_count_pipeline(pd.format, culled.cluster.skinned, doubleSided, how));
+        PartDraw bind = pd0;
+        bind.mat = nullptr;
+        gpu::Bindings b;
+        bind_textures(ctx, b, bind, of, MaterialInputs{}, false, false);
+        if ((of->viewMask >> VIEW_mesh_fa_shadow_tex) & 1u) b.views[VIEW_mesh_fa_shadow_tex] = ctx.white->view;
+        if ((of->viewMask >> VIEW_mesh_fa_screen_tex) & 1u) b.views[VIEW_mesh_fa_screen_tex] = ctx.white->view;
+        if ((of->viewMask >> VIEW_mesh_fa_lightmap) & 1u) b.views[VIEW_mesh_fa_lightmap] = ctx.white->view;
+        render::bind_cluster(gpu, b, culled.cluster, true);
+        cl.set_bindings(b);
+        apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
+        if (of->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
+        if (of->has_ub(UB_mesh_fa_mesh_fs_params))
+            apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
+        if (of->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+        if (of->has_ub(UB_mesh_fa_debug_params)) apply_uniforms(cl, UB_mesh_fa_debug_params, du);
+        render::apply_cluster(cl, culled.cluster, 0);
+        draw_culled(cl, culled);
+        ++stats.drawCalls;
+    };
+    // The depth of what the visibility buffer resolves, before anything counts.
+    for (const VisDraw& d : ctx.countResolved) {
+        if (!meshesOk) break;
+        const MeshItem& mi = ctx.opaque[d.batch->rep];
+        vu.fa_uv_scale[0] = mi.mr->uvScale.x;
+        vu.fa_uv_scale[1] = mi.mr->uvScale.y;
+        fill_retro_vs(vu, ctx.retroAspect, mesh_retro(ctx.fr, ctx.retroScene, *mi.mr));
+        draw_clusters(mi, *d.part, part_draw(ctx, mi, *d.part), MeshBufferUse{}, d.slice, d.doubleSided,
+                      render::CountDraw::DepthOnly, mesh_fa_debug_params_t{});
+    }
     for (int phase = 0; phase < 2 && meshesOk; ++phase) {
         const std::vector<MeshBatch>& batches = phase == 0 ? ctx.opaqueBatches : ctx.blendedBatches;
         const std::vector<MeshItem>& items = phase == 0 ? ctx.opaque : ctx.blended;
@@ -6457,25 +7769,39 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
                 int morphBase = part_morph_base(ctx, mi, part);
                 if (morphBase >= 0 && !gpu.debug_view_morph_ready(skinned)) morphBase = -1;
                 const bool morphed = morphBase >= 0;
+                const bool doubleSided = part.doubleSided || (pd0.mat && pd0.mat->doubleSided);
+                render::GpuDrawSlice culled;
+                if (batch.gpu) culled = part_slice(batch, mi, part);
+                du.fa_dbg[3] = part.hasUv ? 1.0f : 0.0f;
+                if (culled.clustered) {
+                    bool once = false;  // resolved by the visibility buffer: the cost of one fragment a pixel
+                    for (const VisDraw& v : ctx.countResolved) once = once || (v.batch == &batch && v.part == &part);
+                    draw_clusters(mi, part, pd0, mbu, culled, doubleSided,
+                                  !additive ? render::CountDraw::Nearest
+                                  : once    ? render::CountDraw::AddVisible
+                                            : render::CountDraw::Add,
+                                  du);
+                    continue;
+                }
                 const MaterialProgram* prog = &gpu.debug_view_program(skinned, morphed);
                 PartDraw bind = pd0;
                 bind.mat = nullptr;  // the engine's program has no material textures
                 const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
                 const gpu::Pipeline pipe =
-                    gpu.debug_view_pipeline(pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided),
-                                            skin_kind(part, skinned), additive, morphed);
+                    gpu.debug_view_pipeline(pd.format, doubleSided, skin_kind(part, skinned), additive, morphed);
                 if (!pipe.id) continue;
                 cl.set_pipeline(pipe);
                 gpu::Bindings b;
                 b.vertexBuffers[0] = part.vb;
-                b.vertexBuffers[1] = ctx.mainInst;
-                b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
+                b.vertexBufferOffsets[0] = part.vertex_offset();
+                b.vertexBuffers[1] = batch.gpu ? culled.rows : ctx.mainInst;
+                b.vertexBufferOffsets[1] = int(batch.gpu ? culled.rowOffset : batch.mainFirst * kMeshInstanceBytes);
                 if (skinned) b.vertexBuffers[2] = part.skinVb;
                 // The previous model of each instance is in the vertex layout: the instance buffer stands in (fa_vel_on.x is 0).
-                b.vertexBuffers[kPrevModelBuffer] = ctx.mainInst;
-                b.vertexBufferOffsets[kPrevModelBuffer] = int(batch.mainFirst * kMeshInstanceBytes);
+                b.vertexBuffers[kPrevModelBuffer] = b.vertexBuffers[1];
+                b.vertexBufferOffsets[kPrevModelBuffer] = b.vertexBufferOffsets[1];
                 b.indexBuffer = part.ib;
-                b.indexBufferOffset = part.ibOffset;
+                b.indexBufferOffset = batch.gpu ? 0 : part.ibOffset;
                 bind_textures(ctx, b, bind, prog, inputs, false, false);
                 // The light data (the clusters) is read; the images of the frame graph (the shadow map, the prepass, the refraction atlas) are
                 // not, so the pass declares no read of them: the white image takes their slots.
@@ -6486,7 +7812,7 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
                 if ((prog->viewMask >> VIEW_mesh_fa_lightmap) & 1u) b.views[VIEW_mesh_fa_lightmap] = ctx.white->view;
                 if (skinned && ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u))
                     b.views[VIEW_mesh_fa_prev_pal_tex] = ctx.white->view;
-                if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);
+                if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog, mi);
                 if (morphed) b.views[kMorphView] = part.morphView;
                 cl.set_bindings(b);
                 apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
@@ -6497,9 +7823,11 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
                 if (prog->has_ub(UB_mesh_fa_mesh_fs_params))
                     apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
                 if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
-                du.fa_dbg[3] = part.hasUv ? 1.0f : 0.0f;
                 if (prog->has_ub(UB_mesh_fa_debug_params)) apply_uniforms(cl, UB_mesh_fa_debug_params, du);
-                cl.draw(0, part.indexCount, int(batch.mainCount));
+                if (batch.gpu)
+                    draw_culled(cl, culled);
+                else
+                    cl.draw(0, part.indexCount, int(batch.mainCount));
                 ++stats.drawCalls;
             }
         }
@@ -6532,6 +7860,128 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
         }
     }
     cl.end_pass();
+}
+
+// The camera's meshes that draw a virtual texture, drawn again with view 4 of mesh.glsl's debug_fs: a texel says which
+// uv, level and set of maps it shows. The image is small and, outside captures, jittered so that eight frames see every
+// pixel of an 8 x 8 block's neighbourhood. Other meshes are left out: a hidden page is asked for now and then, never
+// missed.
+void Renderer::Impl::vt_feedback_pass(DrawContext& ctx, const Target& t, render::VtFeedback::Copy& copy) {
+    PassDesc pd = pass_into(t, "vt-feedback");
+    pd.colorLoad = gpu::LoadAction::Clear;
+    pd.clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
+    pd.colorStore = gpu::StoreAction::Store;
+    pd.depthLoad = gpu::LoadAction::Clear;
+    pd.clearDepth = 1.0f;
+    gpu::CommandList& cl = gpu.commands();
+    cl.begin_pass(pd);
+    mesh_fa_mesh_vs_params_t vu = ctx.vuScene;
+    copy_mat(vu.fa_light_vp, ctx.fr.cam.view);
+    // Halton (2, 3): where in its texel the sample of this frame is.
+    constexpr float kJitter[8][2] = {{0.0f, -0.167f},  {-0.25f, 0.167f},   {0.25f, -0.389f}, {-0.375f, -0.056f},
+                                     {0.125f, 0.278f}, {-0.125f, -0.278f}, {0.375f, 0.056f}, {-0.438f, 0.389f}};
+    if (!vtExact) {
+        const auto& j = kJitter[copy.phase % 8];
+        const float dx = 2.0f * j[0] / float(t.w), dy = 2.0f * j[1] / float(t.h);
+        for (int c = 0; c < 4; ++c) {
+            (&vu.fa_view_proj[0])[c * 4 + 0] += dx * (&vu.fa_view_proj[0])[c * 4 + 3];
+            (&vu.fa_view_proj[0])[c * 4 + 1] += dy * (&vu.fa_view_proj[0])[c * 4 + 3];
+        }
+    }
+    const mesh_fa_vel_params_t velU{};
+    std::array<const render::VtView*, render::kVtMaps> views;
+    // Of the next one: two layers of glass do not take the same half. It changes sides with every picture, and once more each
+    // time the eight jitters start again, so that each of them sees both halves.
+    int seeThrough = copy.phase + copy.phase / int(std::size(kJitter));
+    for (int phase = 0; phase < 2; ++phase) {
+        const std::vector<MeshBatch>& batches = phase == 0 ? ctx.opaqueBatches : ctx.blendedBatches;
+        const std::vector<MeshItem>& items = phase == 0 ? ctx.opaque : ctx.blended;
+        for (const MeshBatch& batch : batches) {
+            if (batch.mainCount == 0) continue;
+            const MeshItem& mi = items[batch.rep];
+            if (mi.terrain || mi.impostor || mi.water || mi.shell || !mi.mesh || batch.gpu) continue;
+            const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, mi);
+            if (mbu.skip || mbu.active) continue;  // the engine's program cannot place what the buffers place
+            vu.fa_uv_scale[0] = mi.mr->uvScale.x;
+            vu.fa_uv_scale[1] = mi.mr->uvScale.y;
+            fill_retro_vs(vu, ctx.retroAspect, mesh_retro(ctx.fr, ctx.retroScene, *mi.mr));
+            for (const SubMesh& part : mi.mesh->parts) {
+                if (!part.hasUv) continue;
+                const PartDraw pd0 = part_draw(ctx, mi, part);
+                if (!vt_maps(pd0, views)) continue;
+                render::VtSet set;
+                const render::VtView* first = nullptr;
+                for (std::size_t k = 0; k < std::size_t(render::kVtMaps); ++k) {
+                    if (!views[k]) continue;
+                    if (!first) first = views[k];
+                    set.ids[k] = views[k]->id;
+                    set.side[k] = float(std::max(views[k]->width, views[k]->height));
+                }
+                std::size_t index = std::size_t(std::find(copy.sets.begin(), copy.sets.end(), set) - copy.sets.begin());
+                if (index == copy.sets.size()) {
+                    if (index >= std::size_t(render::kVtMaxSets)) continue;
+                    copy.sets.push_back(set);
+                }
+                const bool skinned = mi.anim && part.skinVb.id;
+                int morphBase = part_morph_base(ctx, mi, part);
+                if (morphBase >= 0 && !gpu.debug_view_morph_ready(skinned)) morphBase = -1;
+                const bool morphed = morphBase >= 0;
+                const MaterialProgram* prog = &gpu.debug_view_program(skinned, morphed);
+                PartDraw bind = pd0;
+                bind.mat = nullptr;  // the engine's program has no material textures
+                const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
+                const gpu::Pipeline pipe =
+                    gpu.debug_view_pipeline(pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided),
+                                            skin_kind(part, skinned), false, morphed);
+                if (!pipe.id) continue;
+                cl.set_pipeline(pipe);
+                gpu::Bindings b;
+                b.vertexBuffers[0] = part.vb;
+                b.vertexBufferOffsets[0] = part.vertex_offset();
+                b.vertexBuffers[1] = ctx.mainInst;
+                b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
+                if (skinned) b.vertexBuffers[2] = part.skinVb;
+                b.vertexBuffers[kPrevModelBuffer] = ctx.mainInst;
+                b.vertexBufferOffsets[kPrevModelBuffer] = int(batch.mainFirst * kMeshInstanceBytes);
+                b.indexBuffer = part.ib;
+                b.indexBufferOffset = part.ibOffset;
+                bind_textures(ctx, b, bind, prog, MaterialInputs{}, false, false);
+                for (const int slot : {VIEW_mesh_fa_shadow_tex, VIEW_mesh_fa_screen_tex, VIEW_mesh_fa_lightmap})
+                    if ((prog->viewMask >> slot) & 1u) b.views[slot] = ctx.white->view;
+                if (skinned && ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u))
+                    b.views[VIEW_mesh_fa_prev_pal_tex] = ctx.white->view;
+                if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog, mi);
+                if (morphed) b.views[kMorphView] = part.morphView;
+                cl.set_bindings(b);
+                apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
+                if (prog->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
+                if ((skinned || morphed) && prog->has_ub(UB_mesh_fa_skin))
+                    apply_uniforms(cl, UB_mesh_fa_skin,
+                                   pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part, morphBase));
+                if (prog->has_ub(UB_mesh_fa_mesh_fs_params))
+                    apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
+                if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+                mesh_fa_debug_params_t du{};
+                // The bits of view 4 (mesh.glsl debug_fs): a cut of the engine's own is made again; what blends, or a
+                // material of its own that cuts by what only its code knows, lets half the pixels through.
+                const bool cut = pd0.clip;
+                const bool through = phase == 1 || (pd0.mat && !pd0.clip && pd0.mat->alphaMode == "clip");
+                du.fa_dbg[0] = 4.0f + (cut ? 1.0f : 0.0f) + (through ? 2.0f + float((seeThrough++ & 1) * 4) : 0.0f);
+                du.fa_dbg[1] = float(first->width) / float(std::max(first->width, first->height));
+                du.fa_dbg[2] = float(first->height) / float(std::max(first->width, first->height));
+                du.fa_dbg[3] = float(index + 1);
+                if (prog->has_ub(UB_mesh_fa_debug_params)) apply_uniforms(cl, UB_mesh_fa_debug_params, du);
+                cl.draw(0, part.indexCount, int(batch.mainCount));
+                ++stats.drawCalls;
+            }
+        }
+    }
+    cl.end_pass();
+}
+
+void Renderer::Impl::vt_submit(bool wait) {
+    // A headless frame waits: what it shows must not depend on the GPU's speed.
+    if (assets) vtFeedback.submit(gpu, assets->virtual_textures().cache(), wait || desc.headless);
 }
 
 bool Renderer::Impl::read_debug_view(std::vector<float>& out, int& w, int& h, std::string* error) {
@@ -6591,7 +8041,8 @@ void Renderer::Impl::sss_draw_pass(DrawContext& ctx, const Target& a, const Targ
         const std::vector<SubMesh>& drawParts = mi.lm.mesh ? mi.lm.mesh->parts : mi.mesh->parts;
         for (const SubMesh& part : drawParts) {
             const bool skinned = mi.anim && part.skinVb.id;
-            const PartDraw d = part_draw(ctx, mi, part);
+            PartDraw d = part_draw(ctx, mi, part);
+            vt_bind(ctx, d);
             if (d.error || d.mat) continue;
             // Morph targets (M108.1): the same shape as the main pass draws (mesh_morph_sss / mesh_skin_morph_sss).
             const int morphBase = mi.lm.mesh ? -1 : ctx.morph_base(mi, part);
@@ -6603,17 +8054,21 @@ void Renderer::Impl::sss_draw_pass(DrawContext& ctx, const Target& a, const Targ
             cl.set_pipeline(pipe);
             gpu::Bindings bind;
             bind.vertexBuffers[0] = part.vb;
+            bind.vertexBufferOffsets[0] = part.vertex_offset();
             bind.vertexBuffers[1] = ctx.mainInst;
             bind.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
             if (skinned)
                 bind.vertexBuffers[2] = part.skinVb;
-            else  // like the main pass: the lightmap UV, or zeros
-                bind.vertexBuffers[kUv1Buffer] =
-                    part.uv1Vb.id && mi.lm.mesh ? part.uv1Vb : assets->zero_uv1(std::size_t(part.vertexCount));
+            else if (part.uv1Vb.id && mi.lm.mesh) {  // like the main pass: the lightmap UV, or zeros
+                bind.vertexBuffers[kUv1Buffer] = part.uv1Vb;
+                bind.vertexBufferOffsets[kUv1Buffer] = part.uv1At;
+            } else {
+                bind.vertexBuffers[kUv1Buffer] = assets->zero_uv1(std::size_t(part.vertexCount));
+            }
             bind.indexBuffer = part.ib;
             bind.indexBufferOffset = part.ibOffset;
             bind_textures(ctx, bind, d, &prog, MaterialInputs{}, false, true);
-            if (skinned || morphed) bind_skin_palette(ctx, gpu, bind, &prog);
+            if (skinned || morphed) bind_skin_palette(ctx, gpu, bind, &prog, mi);
             if (morphed) bind.views[kMorphView] = part.morphView;
             bind.views[VIEW_mesh_fa_screen_tex] =
                 pre.texView;  // the shader's visibility test, always (contact shadows read it too)
@@ -7165,7 +8620,361 @@ void Renderer::Impl::draw_group(DrawContext& ctx, const std::vector<QuadBatch>& 
 // lineFirst, screenProj, ctx.shadowTgt.texView (doShadows) and lightTarget.texView (litMode 1), the game target images.
 // Writes: the game target (gameTarget.colorAtt / resolveAtt / depthAtt); stats (drawCalls, triangles, meshes, meshBatches, materials,
 // materialFallbacks).
-void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
+// The scene's ambient light as the lit shader reads it (fa_ambient, the sky's spherical harmonics), for the bounced light's upsample: it
+// takes out the share the surfaces around a pixel cover. Probes, RealtimeGI and lightmaps light some pixels otherwise (the doc page says so).
+void Renderer::Impl::fill_ssgi_ambient(DrawContext& ctx) {
+    SsgiAmbient& a = ctx.ssgiAmbient;
+    a = SsgiAmbient{};
+    for (int i = 0; i < 3; ++i) a.color[i] = ctx.fuScene.fa_ambient[i];
+    a.flash = 1.0f + kWeatherFlashGain * std::clamp(ctx.fr.weather[2], 0.0f, 1.0f);
+    a.fog[0] = ctx.fuScene.fa_fog[3];  // the scene's own fog, as the lit shader of an opaque mesh mixes it in
+    a.fog[1] = ctx.fuScene.fa_retro_b[0];
+    a.fog[2] = ctx.fuScene.fa_retro_b[1];
+    a.fog[3] = ctx.fuScene.fa_retro[3];
+    const ProbeSystem& ps = probes;
+    a.sky = ps.atlas.valid() && ctx.envActive && ps.skyPlaced && ps.skyWrittenFrame != 0;
+    if (a.sky) {
+        a.atlas = ps.atlas.tex;
+        a.atlasSize = float(ps.atlas.size);
+        a.skyTileX = float(ps.skyTile.x);
+        a.skyTileY = float(ps.skyTile.y);
+        a.rgba8 = ps.gpu.rgba8();
+        a.skyBake = ps.skyKey;
+    }
+    // The ray traced occlusion is drawn only when its kernel ran this frame.
+    a.occluded = postfx3d_on() && ctx.ssaoApply.valid && !ctx.ssaoApply.view &&
+                 (!ctx.rtAo.on || (ctx.rtAo.img && ctx.rtAo.img->ran));
+}
+
+render::GiChoice Renderer::Impl::gi_choice(const World& world) {
+    const GlobalIllumination asked = world.settings().globalIllumination;
+    if (asked == GlobalIllumination::None) return {};
+    render::GiSupport support;
+    if (gpu.has_device()) {
+        // The probes are made for the flat cameras only (soft_plan): a headset's eyes take the next technique down.
+        support.gather = !stereoView && mesh3d_on() && lighting3d_on() && !softRays.gather_failed() &&
+                         render::SoftRays::supported(gpu.device());
+        const gpu::PixelFormatCaps caps = gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba16F);
+        support.screen = postfx3d_on() && caps.render && caps.blend;
+    }
+    return render::choose_global_illumination(asked, quality.gather, quality.ssgi, support);
+}
+
+bool Renderer::Impl::soft_traces(const World& world) {
+    const GlobalIllumination asked = world.settings().globalIllumination;
+    if (asked == GlobalIllumination::Gather) return gi_choice(world).technique == GlobalIllumination::Gather;
+    return asked == GlobalIllumination::None && world.settings().softwareRays != SoftwareRays::Off;
+}
+
+void Renderer::Impl::apply_gi_setting(const World& world, CameraInfo& ci) {
+    if (world.settings().globalIllumination == GlobalIllumination::None || ci.studio) return;
+    // Rays the hardware traces for every pixel win: the stack stays as the scene wrote it.
+    if (raytracing_on() && rtScene.active() && rtSettings.enabled && rtSettings.gi == render::RtGi::PerPixel) return;
+    const bool on = gi_choice(world).technique == GlobalIllumination::Screen;
+    const bool has = ci.postStack && ci.postStack->has(PostEffect::Ssgi) && ci.postStack->fx.ssgiEnabled;
+    if (on == has) return;
+    auto stack = ci.postStack ? std::make_shared<PostStack>(*ci.postStack) : std::make_shared<PostStack>();
+    if (!ci.postStack) {  // a camera without a stack sees the view under a Water as the engine draws it by itself
+        stack->fx.underwaterEnabled = true;
+        stack->fx.underwaterDistortion = PostProcess{}.underwaterDistortion;
+        stack->mask |= 1u << int(PostEffect::Underwater);
+    }
+    stack->fx.ssgiEnabled = on;
+    if (on) {
+        // A stack carries only the numbers of what its components switch on: these come from the camera's own PostProcess,
+        // or are the defaults.
+        const PostProcess* own = ci.entity ? world.get<PostProcess>(ci.entity) : nullptr;
+        const PostProcess fallback;
+        const PostProcess& from = own && own->enabled ? *own : fallback;
+        stack->fx.ssgiIntensity = from.ssgiIntensity;
+        stack->fx.ssgiRadius = from.ssgiRadius;
+        stack->fx.ssgiThickness = from.ssgiThickness;
+        stack->fx.ssgiQuality = SsgiQuality(std::min(int(from.ssgiQuality), int(quality.ssgiQuality)));
+        stack->mask |= 1u << int(PostEffect::Ssgi);
+    } else {
+        stack->mask &= ~(1u << int(PostEffect::Ssgi));
+    }
+    ci.postStack = std::move(stack);
+}
+
+void Renderer::Impl::soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws) {
+    const Frame& fr = ctx.fr;
+    ctx.softDebug = -1;
+    const int view = debugView == DebugView::SoftwareFields    ? 1
+                     : debugView == DebugView::SoftwareClipmap ? 2
+                     : debugView == DebugView::SoftwareCache   ? 3
+                                                               : 0;
+    ctx.softGather = 0;
+    const GlobalIllumination asked = ctx.world.settings().globalIllumination;
+    // "gather" where it is not drawn still comes this far: the warning below says what draws instead.
+    if (!soft_traces(ctx.world) && asked != GlobalIllumination::Gather && view == 0) return;
+    if (!draws || !mesh3d_on() || !lighting3d_on() || plan.view || plan.gi || plan.eye >= 0 || fr.cam.studio ||
+        !fr.wantWorld || !gpu.has_device())
+        return;
+    // Rays the hardware traces for every pixel already bring the bounced light.
+    if (view == 0 && raytracing_on() && rtScene.active() && rtSettings.enabled &&
+        rtSettings.gi == render::RtGi::PerPixel)
+        return;
+    int gather = 0;
+    if (asked == GlobalIllumination::Gather && view == 0) {
+        const render::GiChoice c = gi_choice(ctx.world);
+        if (c.technique != GlobalIllumination::Gather) {
+            if (!giWarned)
+                FA_WARN(
+                    "render",
+                    "globalIllumination \"gather\": this machine or graphics preset does not draw it; \"{}\" instead. "
+                    "Hint: render.supports {{\"feature\": \"giGather\"}}",
+                    c.technique == GlobalIllumination::Screen ? "screen" : "probes");
+            giWarned = true;
+            return;
+        }
+        gather = int(c.quality);
+    }
+    std::string why;
+    if (!render::SoftRays::supported(gpu.device(), &why)) {
+        if (!softWarned)
+            FA_WARN("render",
+                    "softwareRays: this GPU lacks {}; the ambient light stays. Hint: render.supports "
+                    "{{\"feature\": \"softwareRays\"}} says which can",
+                    why);
+        softWarned = true;
+        return;
+    }
+    ctx.softDebug = view;
+    ctx.softGather = gather;
+    PostPlan& pp = ctx.postPlan;
+    pp.needsDepth = pp.needsNormals = true;
+    pp.request_gbuffer();
+    // The marched gather's denoiser finds a moved surface's history with it; the probes of "gather" are not denoised.
+    if (gather == 0 && view == 0) pp.request_velocity();
+}
+
+void Renderer::Impl::soft_declare(DrawContext& ctx, FrameGraph& frameGraph, std::vector<ResourceId>& reads,
+                                  ResourceId envRes) {
+    const Frame& fr = ctx.fr;
+    const JobPlan& plan = ctx.plan;
+    if (ctx.softDebug < 0 || !ctx.doPrepass || !ctx.postPlan.prepass.valid()) return;
+    if (ctx.softDebug == 0 && ctx.pathTrace.res.valid() && (ctx.pathTrace.expected || ctx.pathTrace.retry)) return;
+    const std::uint64_t sceneKey =
+        std::hash<std::string>{}(ctx.world.scene_path()) * 1099511628211ull + ctx.world.scene_generation();
+    softLastUsed = frameSerial;
+    softRays.update_world(ctx.world, renderScene, fr.cam.position, fr.linear, sceneKey, frameSerial, ctx.softGather > 0,
+                          rayRecords);
+    render::SoftFrame f;
+    f.camera = ssao_camera(fr.cam);
+    f.view = fr.cam.view;
+    f.prepass = ctx.postPlan.prepass;
+    f.velocity = ctx.postPlan.velocity;
+    f.albedo = ctx.postPlan.gbufferAlbedo;
+    f.material = ctx.postPlan.gbufferMaterial;
+    f.width = ctx.camPx.w;
+    f.height = ctx.camPx.h;
+    f.camKey = history_key(fr, plan.eye);
+    f.frame = frameSerial;
+    f.fine = ctx.softGather == 0 && ctx.world.settings().softwareRays == SoftwareRays::High;
+    f.gather = ctx.softGather;
+    f.raw = ctx.rr.gather;
+    // Rough surfaces take their reflection from the gather, unless a ReflectionProbe gives them a local one.
+    f.glossy = ctx.softGather > 0 && !ctx.world.any<ReflectionProbe>();
+    const Color top = ctx.ss.skyColor, horizon = ctx.ss.horizonColor;  // as the lit shader has them (linear, dusk)
+    for (int i = 0; i < 3; ++i) {
+        f.skyTop[i] = i == 0 ? top.r : i == 1 ? top.g : top.b;
+        f.skyHorizon[i] = i == 0 ? horizon.r : i == 1 ? horizon.g : horizon.b;
+    }
+    f.denoise = render::make_denoise_camera(fr.cam, f.camKey, postSerial, sceneKey, originShifts,
+                                            ctx.postPlan.prevViewProj, ctx.postPlan.prevValid);
+    f.ambient = &ctx.ssgiAmbient;
+    f.prepare = [this, &ctx] { fill_ssgi_ambient(ctx); };
+    if (ctx.envActive) f.reads.push_back(envRes);
+    f.debug = ctx.softDebug;
+    if (!softRays.add_passes(frameGraph, transient_targets(), gpu, rtDenoiser, f, &stats.drawCalls, plan.name,
+                             &ctx.softApply))
+        return;
+    reads.push_back(ctx.softApply.signal);
+    reads.push_back(ctx.postPlan.prepass.res);
+    if (ctx.postPlan.gbufferAlbedo.valid()) reads.push_back(ctx.postPlan.gbufferAlbedo.res);
+    if (ctx.postPlan.gbufferMaterial.valid()) reads.push_back(ctx.postPlan.gbufferMaterial.res);
+}
+
+// The traced world goes a second after the last camera that used it: a scene that turned it off gives its memory back.
+void Renderer::Impl::soft_end_frame() {
+    if (!softRays.active()) return;
+    if (frameSerial > softLastUsed) softRays.idle();
+    if (frameSerial > softLastUsed + 60) {
+        softRays.release();
+        if (!raytracing_on()) rtDenoiser.release();
+        return;
+    }
+    softRays.sweep(frameSerial);
+    if (framePost && !raytracing_on()) rtDenoiser.sweep(postSerial);
+}
+
+SsgiFrame Renderer::Impl::ssgi_frame(const DrawContext& ctx, const JobPlan& plan, ResourceId game) {
+    const Frame& fr = ctx.fr;
+    SsgiFrame f;
+    f.camera = ssao_camera(fr.cam);
+    f.view = fr.cam.view;
+    f.prepass = ctx.postPlan.prepass;
+    f.velocity = ctx.postPlan.velocity;
+    f.albedo = ctx.postPlan.gbufferAlbedo;
+    f.material = ctx.postPlan.gbufferMaterial;
+    f.game = game;
+    f.scene = gameTarget.texView;
+    f.rect = ctx.postPlan.rect;
+    f.picW = physW;
+    f.picH = physH;
+    f.camKey = history_key(fr, plan.eye);
+    f.serial = postSerial;
+    f.sceneKey = std::hash<std::string>{}(ctx.world.scene_path()) * 1099511628211ull + ctx.world.scene_generation();
+    f.originShifts = originShifts;
+    f.prevValid = ctx.postPlan.prevValid;
+    f.keep = framePost;
+    f.ambient = &ctx.ssgiAmbient;
+    return f;
+}
+
+// ---------------------------------------------------------------- the visibility buffer of the mesh clusters
+
+void Renderer::Impl::draw_visibility(DrawContext& ctx, gpu::PassDesc& mp, const mesh_fa_mesh_vs_params_t& vs) {
+    if (!ctx.gpuJob || mp.format.samples > 1 ||
+        (debugView != DebugView::None && debugView != DebugView::ClusterTiles && !is_counting_view(debugView)) ||
+        ctx.fr.noProbes || ctx.fr.giCapture)
+        return;
+    for (const MeshBatch& batch : ctx.opaqueBatches) {
+        if (batch.mainCount == 0 || !batch.gpu) continue;
+        const MeshItem& mi = ctx.opaque[batch.rep];
+        if (mi.material || mi.lm.mesh) continue;
+        // The retro vertex snap and affine mapping move what the resolve rebuilds from the triangle.
+        const Retro3dLook retro = mesh_retro(ctx.fr, ctx.retroScene, *mi.mr);
+        if (retro.snap > 0 || retro.affine) continue;
+        for (const SubMesh& part : mi.mesh->parts) {
+            if (visDraws.size() >= render::kVisSlots) break;
+            const render::GpuDrawSlice slice = renderScene.gpu_scene()->slice(
+                *ctx.gpuJob, batch.gpu, ctx.gpuView, std::size_t(&part - mi.mesh->parts.data()));
+            // A skinned model's clusters are drawn forward: the resolve rebuilds a triangle from its vertices at rest.
+            if (!slice.clustered || !slice.cluster.data.id || slice.cluster.skinned || part.alphaClip) continue;
+            // An id has 19 bits for the draw: what the list holds, or every root of every instance when it did not fit
+            // (as many instances as the bucket can hold: how many are visible is known on the GPU only). More goes forward.
+            const std::uint64_t most = std::max<std::uint64_t>(std::uint64_t(std::max(slice.cluster.a[2], 0)),
+                                                               std::uint64_t(std::max(slice.cluster.b[2], 0)) *
+                                                                   std::uint64_t(slice.cluster.instances));
+            if (most > visibility.draw_cap()) continue;
+            const PartDraw pd = part_draw(ctx, mi, part);
+            std::array<const render::VtView*, render::kVtMaps> pages;
+            if (pd.mat || pd.error || pd.groundBlend || vt_maps(pd, pages)) continue;
+            visDraws.push_back({&batch, &part, slice, part.doubleSided});
+        }
+    }
+    if (visDraws.empty()) return;
+    bool built = gpu.cluster_program(render::ClusterProgram::Vis, false) &&
+                 gpu.cluster_program(render::ClusterProgram::Resolve, false);
+    // A backend can take a shader and refuse the pipeline made of it (Metal's compiler on the resolve as MoltenVK
+    // writes it): the clusters are then drawn forward, not lost. The failure stays cached, so it is tried once.
+    built = built && gpu.device().state(gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve,
+                                                             false, false, false)) == gpu::ResourceState::Valid;
+    // The job's size: a view's image is not the game target's.
+    built = built && visibility.prepare(gpu, physW, physH);
+    gpu::PassDesc vp;
+    if (built) {
+        vp = visibility.pass(mp.depth, mp.format.depth);
+        for (const VisDraw& d : visDraws)
+            built =
+                built && gpu.device().state(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, false,
+                                                                 d.doubleSided, false)) == gpu::ResourceState::Valid;
+    }
+    if (!built) {
+        if (!clusterVisibilityWarned)
+            FA_WARN("render", "render.clusterVisibility: this graphics backend could not build its shaders or images; "
+                              "the clusters draw forward");
+        clusterVisibilityWarned = true;
+        visDraws.clear();
+        return;
+    }
+    gpu::CommandList& cl = gpu.commands();
+    mesh_visbuf_fa_vis_camera_t camera{};
+    std::memcpy(camera.fa_vis_view_proj, vs.fa_view_proj, sizeof camera.fa_vis_view_proj);
+    camera.fa_vis_time[0] = vs.fa_time[0];
+    std::memcpy(camera.fa_vis_wind_a, vs.fa_wind_a, sizeof camera.fa_vis_wind_a);
+    std::memcpy(camera.fa_vis_wind_b, vs.fa_wind_b, sizeof camera.fa_vis_wind_b);
+    cl.begin_pass(vp);
+    for (std::size_t slot = 0; slot < visDraws.size(); ++slot) {
+        const VisDraw& d = visDraws[slot];
+        const MeshItem& mi = ctx.opaque[d.batch->rep];
+        const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
+        cl.set_pipeline(gpu.cluster_pipeline(vp.format, render::ClusterProgram::Vis, false, d.doubleSided, false));
+        gpu::Bindings b;
+        render::bind_cluster(gpu, b, d.slice.cluster, false);
+        cl.set_bindings(b);
+        render::apply_cluster(cl, d.slice.cluster, int(slot) + 1);
+        camera.fa_vis_wind_a[3] =
+            cluster_wind_level(gpu, quality.vegetationQuality, mi, *d.part, part_draw(ctx, mi, *d.part).mat != nullptr);
+        apply_uniforms(cl, UB_mesh_visbuf_fa_vis_camera, camera);
+        draw_culled(cl, d.slice);
+        ++stats.drawCalls;
+    }
+    cl.end_pass();
+    if (ctx.doDebugView && debugView == DebugView::Cost) ctx.countResolved = visDraws;
+    visibility.classify(gpu, std::uint32_t(visDraws.size()));
+    visibility.read_back(gpu);
+    mp.depthLoad = gpu::LoadAction::Load;
+    stats.clusterMaterialsResolved += int(visDraws.size());
+    stats.clusterTiles = static_cast<long long>(visibility.counts().tiles);
+    stats.clusterTileFallbacks = int(visibility.counts().fallbacks);
+    stats.clusterVisibilityBytes = static_cast<long long>(visibility.bytes());
+}
+
+void Renderer::Impl::resolve_visibility(DrawContext& ctx, const mesh_fa_mesh_vs_params_t& vs) {
+    const MaterialProgram* prog = gpu.cluster_program(render::ClusterProgram::Resolve, false);
+    gpu::CommandList& cl = gpu.commands();
+    const float width = float(physW), height = float(physH);
+    const bool bottomUp = !gpu.device().features().originTopLeft;  // row 0 of the image is NDC -1 (OpenGL)
+    for (std::size_t slot = 0; slot < visDraws.size(); ++slot) {
+        const VisDraw& d = visDraws[slot];
+        const MeshItem& mi = ctx.opaque[d.batch->rep];
+        const PartDraw pd = part_draw(ctx, mi, *d.part);
+        cl.set_pipeline(
+            gpu.cluster_pipeline(gpu.scene_target_format(), render::ClusterProgram::Resolve, false, false, false));
+        gpu::Bindings b;
+        // The material's textures first: bind_textures drops every slot the fragment program has no texture at.
+        bind_textures(ctx, b, pd, prog, MaterialInputs{}, false, true);
+        render::bind_cluster(gpu, b, d.slice.cluster, false);  // the indices 0 .. 5 are the quad of a tile
+        b.views[VIEW_mesh_visbuf_fa_vr_ids] = visibility.ids();
+        b.samplers[SMP_mesh_visbuf_fa_vr_smp] = gpu.sampler(SamplerKind::Nearest);
+        b.views[VIEW_mesh_visbuf_fa_vr_tiles_buf] = visibility.tiles();
+        cl.set_bindings(b);
+        render::apply_cluster(cl, d.slice.cluster, 0);
+        mesh_visbuf_fa_vr_view_t view{};
+        std::memcpy(view.fa_vr_view_proj, vs.fa_view_proj, sizeof view.fa_vr_view_proj);
+        view.fa_vr_size[0] = width;
+        view.fa_vr_size[1] = height;
+        view.fa_vr_size[2] = mi.mr->uvScale.x;
+        view.fa_vr_size[3] = mi.mr->uvScale.y;
+        view.fa_vr_s[0] = int(slot) + 1;
+        view.fa_vr_s[1] = debugView == DebugView::ClusterTiles ? 1 : 0;
+        view.fa_vr_s[2] = render::winds_backwards(mi, ctx.fr.cam.view) ? 1 : 0;
+        view.fa_vr_s[3] = bottomUp ? 1 : 0;
+        // The sway the ids were rasterized with (the engine's fragment uniforms carry no time).
+        std::memcpy(view.fa_vr_wind_a, vs.fa_wind_a, sizeof view.fa_vr_wind_a);
+        std::memcpy(view.fa_vr_wind_b, vs.fa_wind_b, sizeof view.fa_vr_wind_b);
+        view.fa_vr_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, mi, *d.part, pd.mat != nullptr);
+        view.fa_vr_time[0] = vs.fa_time[0];
+        apply_uniforms(cl, UB_mesh_visbuf_fa_vr_view, view);
+        mesh_visbuf_fa_vr_grid_t grid{};
+        grid.fa_vr_t[0] = int(std::uint32_t(slot) * visibility.capacity());
+        grid.fa_vr_t[1] = visibility.across();
+        grid.fa_vr_screen[0] = width;
+        grid.fa_vr_screen[1] = height;
+        grid.fa_vr_screen[2] = bottomUp ? 1.0f : 0.0f;
+        apply_uniforms(cl, UB_mesh_visbuf_fa_vr_grid, grid);
+        if (declares(prog, UB_mesh_fa_mesh_fs_params))
+            apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, *d.part, pd, MeshBufferUse{}, false));
+        if (declares(prog, UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+        cl.draw_indexed_indirect(visibility.args(), slot * render::kVisArgsBytes, 1);
+        ++stats.drawCalls;
+    }
+}
+
+void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phase) {
     Frame& fr = ctx.fr;
     const JobPlan& plan = ctx.plan;
     const bool z01 = ctx.z01, msaa = ctx.msaa, hudAfterBloom = ctx.hudAfterBloom;
@@ -7194,6 +9003,9 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         ctx.fuScene.fa_env_sky[3] = 0.0f;
         ctx.fuBlend.fa_env_sky[3] = 0.0f;
     }
+    const bool opaqueOnly = phase == 1,
+               goesOn = phase == 2;  // the two halves around the bounced light (renderer_ssgi.h)
+    if (opaqueOnly) fill_ssgi_ambient(ctx);
     // Both eyes in one pass (M124): the first eye's job draws the two side by side into stereoWide, the second takes its half.
     const bool shared = plan.eye >= 0 && one_pass_frame();
     if (shared && plan.eye == 1) {
@@ -7227,6 +9039,10 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         ctx.rtShadow.settle();
         if (ctx.rtShadow.img && ctx.rtShadow.img->ran && ctx.rtShadow.img->texture.id)
             ctx.screenView = ctx.rtShadow.img->texture;
+        ctx.tint.view = gpu::View{};
+        if (ctx.tint.res.valid())
+            if (const Target* tt = transient_targets().get(pc.handle(ctx.tint.res)))
+                ctx.screenView = ctx.tint.view = tt->texView;
         // The per-pixel GI image (M79-P4b-1), only when its kernel ran this frame (it had a TLAS): the denoised transient, else the kernel's own image.
         ctx.giPixel.view = gpu::View{};
         if (ctx.giPixel.on && ctx.giPixel.img && ctx.giPixel.img->ran) {
@@ -7249,6 +9065,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         for (WaterDraw& d : ctx.waterDraws) d.params[kWaterRowReflect][1] = ctx.waterRt.view.id ? 1.0f : 0.0f;
         PassDesc mp = shared ? pass_into(stereoWide, "eyes")
                              : pass_into(gameTarget, plan.view      ? "view"
+                                                     : opaqueOnly   ? "game-opaque"
                                                      : fr.wantWorld ? "game"
                                                                     : "game-hud");
         mp.colorLoad = clearByLoad ? gpu::LoadAction::Clear : gpu::LoadAction::Load;
@@ -7293,20 +9110,36 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         mp.depthLoad = gpu::LoadAction::Clear;
         mp.clearDepth = 1.0f;
         mp.stencilLoad = gpu::LoadAction::Clear;
+        if (opaqueOnly) {  // the second half goes on from this one
+            mp.colorStore = gpu::StoreAction::Store;
+            mp.depthStore = gpu::StoreAction::Store;
+            mp.stencilStore = gpu::StoreAction::Store;
+        } else if (goesOn) {
+            mp.colorLoad = gpu::LoadAction::Load;
+            mp.depthLoad = gpu::LoadAction::Load;
+            mp.stencilLoad = gpu::LoadAction::Load;
+        }
         gpu::CommandList& cl = gpu.commands();
         ctx.shadingRate = foveation_view(cl, plan.eye, shared, shared ? stereoWide.w : gameTarget.w,
                                          shared ? stereoWide.h : gameTarget.h);
         mp.shadingRate = ctx.shadingRate;
         if (ctx.shadingRate.id) stats.foveation = std::min(stereoView->foveation, 3);
+        // Mesh clusters through the visibility buffer: their ids are drawn first and the pass goes on from that depth. A
+        // picture over the whole of a single-sampled target of one eye at the full shading rate; any other draws them forward.
+        visDraws.clear();
+        if (clusterVisibility && !goesOn && mesh3d_on() && !shared && !partial && !ctx.shadingRate.id)
+            draw_visibility(ctx, mp, vuScene);
         cl.begin_pass(mp);
         if (partial) apply_view(cl, camPx);
 
         // clear of a camera that shares the target with others
-        if (clearByQuad) draw_group(ctx, gClear.batches, Mat4::ortho(0, 1, 1, 0, -1.0f, 1.0f, z01), false, camPx);
+        if (clearByQuad && !goesOn)
+            draw_group(ctx, gClear.batches, Mat4::ortho(0, 1, 1, 0, -1.0f, 1.0f, z01), false, camPx);
 
         // sky. Not for a studio camera (Camera.lighting = studio paints its clearColor). The editor's Viewport has no
         // camera of its own: it shows what the scene's cameras draw, so it draws the sky exactly when the game does.
-        if (fr.wantWorld && fr.cam.perspective && fr.cam.clear && !fr.cam.studio && !fr.cam.noSky && !seeBehind) {
+        if (!goesOn && fr.wantWorld && fr.cam.perspective && fr.cam.clear && !fr.cam.studio && !fr.cam.noSky &&
+            !seeBehind) {
             // SceneSettings.skyMaterial draws the sky through its own program (same vertex stage, same uniform blocks,
             // plus the material's block and textures); anything wrong with it keeps the gradient. The meshes'
             // reflections and ambient light follow the sky that is drawn here when it is a material (plan_env bakes
@@ -7380,7 +9213,9 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 bool anyDrawn = false;  // a material with buffers that has no program for this mesh draws nothing
                 for (const SubMesh& part : drawParts) {
                     const bool skinned = mi.anim && part.skinVb.id;
-                    const PartDraw pd = part_draw(ctx, mi, part);
+                    PartDraw pd = part_draw(ctx, mi, part);
+                    // The feedback pass cannot place what GPU buffers place: it asks for no page of theirs.
+                    if (!mbu.active) vt_bind(ctx, pd);
                     // Morph targets (M108.1): a part with a header in the palette image is drawn with the morph variant of the engine's
                     // program, or of its material's (the clip material for alphaMode "clip", glTF MASK; a material of the tooling, mesh
                     // buffers included). A material without the variant (mode "full", a twin without it) keeps the base shape.
@@ -7416,14 +9251,6 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                         }
                     }
                     const bool morphed = morphBase >= 0;
-                    // The wind of a plant with the channel (M111.2b): the part's channel goes where uv1 goes, and the level into the uniforms.
-                    // The same readiness as the shadow, depth and G-buffer passes (Gpu::wind_failed: one of their wind variants did not build):
-                    // then no pass moves the plant, so it never moves in the colour and holds still in the depth image or the shadow.
-                    const int windLvl =
-                        mbu.active || gpu.wind_failed()
-                            ? 0
-                            : wind_level(quality.vegetationQuality, mi, part, pd.mat != nullptr, skinned, morphed);
-                    vu.fa_wind_a[3] = float(windLvl);
                     if (pd.error && mi.material && mi.material->ok &&
                         std::find(stats.materialFallbacks.begin(), stats.materialFallbacks.end(), mi.material->path) ==
                             stats.materialFallbacks.end())
@@ -7457,14 +9284,51 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                             "it once for each eye.",
                             pd.mat->path);
                     }
+                    render::GpuDrawSlice culled;
+                    if (batch.gpu)
+                        culled = renderScene.gpu_scene()->slice(*ctx.gpuJob, batch.gpu, ctx.gpuView,
+                                                                std::size_t(&part - drawParts.data()));
+                    // Mesh clusters: a program that pulls its vertices, with the engine's fragment stage, the clip one or
+                    // the colours of the debug views. Such a part has one pass.
+                    const bool colouredView = debugView == DebugView::Clusters ||
+                                              debugView == DebugView::ClusterLevels ||
+                                              debugView == DebugView::ClusterStreaming;
+                    const render::ClusterProgram clusterKind = colouredView ? render::ClusterProgram::Debug
+                                                               : pd.clip    ? render::ClusterProgram::MainClip
+                                                                            : render::ClusterProgram::Main;
+                    const MaterialProgram* clusterProg = nullptr;
+                    if (culled.clustered && !isBlend && resolved(batch, part)) continue;  // drawn by its tiles
+                    if (culled.clustered) {
+                        clusterProg = gpu.cluster_program(clusterKind, culled.cluster.skinned,
+                                                          &render::ClipMaterial::fragment_desc);
+                        if (!clusterProg || !culled.cluster.data.id) continue;
+                    }
+                    // The wind of a plant with the channel (M111.2b): the part's channel goes where uv1 goes, and the level into the uniforms.
+                    // The same readiness as the shadow, depth and G-buffer passes (Gpu::wind_failed: one of their wind variants did not build):
+                    // then no pass moves the plant, so it never moves in the colour and holds still in the depth image or the shadow. A part
+                    // drawn as clusters sways by the material's parts together.
+                    int windLvl = 0;
+                    if (culled.clustered)
+                        vu.fa_wind_a[3] = cluster_wind_level(gpu, quality.vegetationQuality, mi, part,
+                                                             pd.mat && !(pd.clip && batch.sways));
+                    else {
+                        windLvl = mbu.active ? 0 : part_wind(pd, mi, part, batch.sways, skinned, morphed);
+                        vu.fa_wind_a[3] = float(windLvl);
+                    }
                     for (int pass = 0; pass < passCount; ++pass) {
                         const bool hull = outlined && pass == 1;
                         const MaterialProgram* prog =
-                            matMorph ? matMorph
-                            : pd.mat ? &pd.mat->programs[pass_program_slot(hull ? 0 : pass, skinned)]
-                                     : nullptr;
+                            clusterProg ? clusterProg
+                            : matMorph  ? matMorph
+                            : pd.mat    ? &pd.mat->programs[pass_program_slot(hull ? 0 : pass, skinned)]
+                                        : nullptr;
                         vu.fa_wind_b[2] = hull ? 1.0f : 0.0f;  // the vertex stage pushes this draw out (FA_OUTLINE)
-                        if (pd.mat && pd.mat->full)
+                        if (clusterProg)
+                            cl.set_pipeline(gpu.cluster_pipeline(gpu.scene_target_format(), clusterKind,
+                                                                 culled.cluster.skinned,
+                                                                 part.doubleSided || (pd.mat && pd.mat->doubleSided),
+                                                                 pd.clip && gpu.scene_a2c(isBlend)));
+                        else if (pd.mat && pd.mat->full)
                             cl.set_pipeline(gpu.full_pipeline(pd.mat->passes[pass], skin_kind(part, skinned),
                                                               prog->shader, pd.mat->extras()));
                         else
@@ -7480,25 +9344,40 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                                 pd.clip && gpu.scene_a2c(isBlend), morphed, hull));
                         gpu::Bindings b;
                         b.vertexBuffers[0] = part.vb;
-                        b.vertexBuffers[1] = doubled ? ctx.stereoInst : mainInst;
-                        b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes) * (doubled ? 2 : 1);
+                        b.vertexBufferOffsets[0] = part.vertex_offset();
+                        b.vertexBuffers[1] = batch.gpu ? culled.rows : doubled ? ctx.stereoInst : mainInst;
+                        b.vertexBufferOffsets[1] = batch.gpu
+                                                       ? int(culled.rowOffset)
+                                                       : int(batch.mainFirst * kMeshInstanceBytes) * (doubled ? 2 : 1);
                         if (skinned) b.vertexBuffers[2] = part.skinVb;
-                        if (pd.mat)
+                        if (pd.mat) {
                             bind_extras(b, *pd.mat, part, doubled ? ctx.stereoExtra : ctx.mainExtra,
                                         batch.mainExtra * (doubled ? 2 : 1));
-                        else if (
-                            !skinned)  // the engine's program always reads uv1: the lightmap UV, the wind channel, or zeros
-                            b.vertexBuffers[kUv1Buffer] = windLvl > 0 ? part.windVb
-                                                          : part.uv1Vb.id && mi.lm.mesh
-                                                              ? part.uv1Vb
-                                                              : assets->zero_uv1(std::size_t(part.vertexCount));
+                            if (windLvl > 0) bind_wind_stream(b, part);  // the leaf cards' wind program
+                        } else if (!skinned) {                           // the engine's program always reads uv1
+                            if (windLvl > 0) {
+                                bind_wind_stream(b, part);
+                            } else if (part.uv1Vb.id && mi.lm.mesh) {  // the lightmap UV
+                                b.vertexBuffers[kUv1Buffer] = part.uv1Vb;
+                                b.vertexBufferOffsets[kUv1Buffer] = part.uv1At;
+                            } else {
+                                b.vertexBuffers[kUv1Buffer] = assets->zero_uv1(std::size_t(part.vertexCount));
+                            }
+                        }
                         b.indexBuffer = part.ib;
-                        b.indexBufferOffset = part.ibOffset;
+                        b.indexBufferOffset = batch.gpu ? 0 : part.ibOffset;
                         bind_textures(ctx, b, pd, prog, inputs, false, !isBlend);
-                        if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);
+                        if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog, mi);
                         if (morphed) b.views[kMorphView] = part.morphView;
                         if (mbu.active && prog) bind_mesh_buffers(b, mbu, *prog);
+                        if (clusterProg) render::bind_cluster(gpu, b, culled.cluster, false);
                         cl.set_bindings(b);
+                        if (clusterProg)
+                            render::apply_cluster(cl, culled.cluster,
+                                                  debugView == DebugView::Clusters           ? 1
+                                                  : debugView == DebugView::ClusterLevels    ? 2
+                                                  : debugView == DebugView::ClusterStreaming ? 3
+                                                                                             : 0);
                         if (mbu.active && prog) apply_mesh_base_model(cl, *prog, mi.model);
                         if ((skinned || morphed) && declares(prog, UB_mesh_fa_skin)) {
                             if (!paletteMade) {
@@ -7516,7 +9395,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                             fragmentMade = true;
                         }
                         if (declares(prog, UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
-                        if (prog) apply_material_params(cl, *prog, inputs);
+                        // A cluster program has no material's blocks: the slot of one is fa_mc_draw.
+                        if (prog && !clusterProg) apply_material_params(cl, *prog, inputs);
                         const int count = mbu.active ? mbu.instances : int(batch.mainCount);
                         // Draws with the eye's camera (-1 the job's own, 2 both in one draw), the vertex and fragment blocks made
                         // for it.
@@ -7552,12 +9432,15 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                                 }
                                 apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, seen);
                             }
-                            cl.draw(0, part.indexCount, instances);
+                            if (batch.gpu)
+                                draw_culled(cl, culled);
+                            else
+                                cl.draw(0, part.indexCount, instances);
                             ++stats.drawCalls;
                             if (mi.crowd) ++stats.crowdDrawCalls;  // the batch's first item is an agent of a Crowd
                             // Per pass drawn, like drawCalls: a part a full shader draws in 3 passes is 3 times its
-                            // triangles.
-                            stats.triangles += part.indexCount / 3 * instances;
+                            // triangles. Those of a GPU bucket are counted by the GPU (cull_and_batch).
+                            if (!batch.gpu) stats.triangles += part.indexCount / 3 * instances;
                         };
                         if (perEye) {
                             for (int e = 0; e < 2; ++e) {
@@ -7577,10 +9460,12 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                     stats.terrainTiles += int(batch.mainCount);
                     stats.terrainTriangles += kTerrainTrianglesPerNode * int(batch.mainCount);
                     ++stats.meshBatches;
-                } else if (mi.foliage) {  // its instances are not meshes of the scene
+                } else if (mi.foliage && !batch.gpu) {  // its instances are not meshes of the scene
                     stats.foliageInstances += int(batch.mainCount);
                     ++stats.meshBatches;
                 } else if (mi.shell) {  // its layers are not meshes of the scene either (renderer_shells.h)
+                    ++stats.meshBatches;
+                } else if (batch.gpu) {  // its meshes are counted by the GPU (cull_and_batch)
                     ++stats.meshBatches;
                 } else if (anyDrawn || !mbu.active) {
                     stats.meshes += int(batch.mainCount);
@@ -7589,7 +9474,12 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
             }
         };
         if (shared) apply_view(cl, widePx);
-        if (mesh3d_on()) draw_meshes(opaqueBatches, opaque, false);
+        if (!visDraws.empty()) resolve_visibility(ctx, vuScene);  // first: other meshes draw over by depth
+        if (!goesOn && mesh3d_on()) draw_meshes(opaqueBatches, opaque, false);
+        if (opaqueOnly) {
+            cl.end_pass();
+            return;
+        }
 
         // The effects that work on the opaque picture (the sky and the opaque meshes) and nothing else: the ambient occlusion and the
         // camera's fog, as full-screen draws over the camera's rectangle, reading the prepass. What is drawn after them (blended meshes,
@@ -7623,6 +9513,14 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         }
         if (preT && preT->texView.id) {
             if (partial) apply_view(cl, camPx);
+            // The bounced light first: the ambient occlusion and the fog then darken and cover it with everything else.
+            if (ctx.ssgiApply.valid && !pathTraceDrawn) {
+                if (const Target* delta = transient_targets().get(pc.handle(ctx.ssgiApply.delta)))
+                    ssgi.draw_apply(cl, gpu, ctx.ssgiApply, delta->texView, gpu.is_gl() ? 1.0f : 0.0f, mp.format,
+                                    &stats.drawCalls);
+            }
+            if (ctx.softApply.valid && ctx.softDebug == 0 && !pathTraceDrawn)
+                softRays.draw_apply(cl, gpu, ctx.softApply, pc, transient_targets(), mp.format, &stats.drawCalls);
             if (postfx3d_on() && ctx.ssaoApply.valid && !pathTraceDrawn &&
                 (!ctx.rtAo.on || (ctx.rtAo.img && ctx.rtAo.img->ran))) {
                 // The ray traced occlusion is applied only when its kernel ran this frame (it has a TLAS); the SSAO's image is a transient.
@@ -7640,6 +9538,9 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 fogDrawn = true;
             }
         }
+        // A debug view of the software rays takes the place of the opaque picture.
+        if (ctx.softApply.valid && ctx.softDebug > 0)
+            softRays.draw_apply(cl, gpu, ctx.softApply, pc, transient_targets(), mp.format, &stats.drawCalls);
         if (rated) cl.set_full_rate(false);
         // Planned with its prepass, but the prepass image or the draw failed: the scene's own fog was already switched off for this
         // camera, so the opaque meshes show none. Said once (a frame later the plan is made again and may succeed).
@@ -7990,10 +9891,18 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         add("light-buffer", std::move(lightReads), {lightRes}, [this, &ctx](const PassContext&) { light_pass(ctx); });
     }
     if (mesh3d_on() && ctx.doShadows) {  // no shadow caster, no pass
-        shadowRes = shared(sharedShadow, "shadow-map", ctx.shadowTgt.color.id,
-                           import_desc(ctx.shadowTgt.w, ctx.shadowTgt.h, ctx.shadowTgt.format, "shadow-map"));
-        if (ctx.plan.eye != 1)  // the first eye's map holds what both see
-            add("shadow", {}, {shadowRes}, [this, &ctx](const PassContext&) { shadow_pass(ctx); });
+        if (ctx.shadowTgt.color.id && !ctx.vsm) {
+            shadowRes = shared(sharedShadow, "shadow-map", ctx.shadowTgt.color.id,
+                               import_desc(ctx.shadowTgt.w, ctx.shadowTgt.h, ctx.shadowTgt.format, "shadow-map"));
+            if (ctx.plan.eye != 1)  // the first eye's map holds what both see
+                add("shadow", {}, {shadowRes}, [this, &ctx](const PassContext&) { shadow_pass(ctx); });
+        }
+        if (ctx.vsm) {
+            const Target& pages = ctx.shadowSample;
+            shadowRes = shared(sharedShadowPages, "shadow-pages", pages.color.id,
+                               import_desc(pages.w, pages.h, pages.format, "shadow-pages"));
+            add("shadow-pages", {}, {shadowRes}, [this, &ctx](const PassContext&) { vsm_pages_pass(ctx); }, true);
+        }
     }
     // The 2D GI field (gi2d_plan): its passes run before the camera's main pass, which P3b's cascades will read it in.
     if (ctx.gi2d.active) {
@@ -8072,9 +9981,42 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             [this, &ctx, prepassRes, velRes](const PassContext& c) {
                 const Target* t = transient_targets().get(c.handle(prepassRes));
                 const Target* v = velRes.valid() ? transient_targets().get(c.handle(velRes)) : nullptr;
-                if (t) prepass_pass(ctx, *t, false, v);
+                if (!t) return;
+                prepass_pass(ctx, *t, false, v);
+                // M129.1b: what the camera drew makes the depth pyramid, the records are tested against it, and those
+                // that turn out to be in view and were not in that list are drawn on top.
+                if (ctx.gpuJob && renderScene.gpu_scene()->occluding(*ctx.gpuJob)) {
+                    renderScene.gpu_scene()->occlude(gpu, *ctx.gpuJob, t->texView, gpu.is_gl());
+                    prepass_pass(ctx, *t, false, v, false, true);
+                }
             },
             true);
+        // The pages the pixels of this picture need (renderer_vsm.cpp): a compute pass marks them, the CPU reads them later.
+        if (ctx.vsm) {
+            add(
+                // A short name and a small capture: neither allocates with any standard library, in every frame.
+                "shadow-mark", {prepassRes}, {},
+                [this, &ctx](const PassContext& c) {
+                    const Target* t = ctx.postPlan.prepass.target(c);
+                    if (t) {
+                        const mesh_fa_mesh_fs_params_t& fu = ctx.fuScene;
+                        render::VsmMarkLights lamps;
+                        lamps.table = ctx.lightView;
+                        lamps.vpx = fu.fa_cl_vpx;
+                        lamps.vpy = fu.fa_cl_vpy;
+                        lamps.vpw = fu.fa_cl_vpw;
+                        lamps.fwd = fu.fa_cl_fwd;
+                        lamps.grid = fu.fa_cl_grid;
+                        lamps.info = fu.fa_cl_info;
+                        lamps.shadowBase = int(ctx.localShadowBase);
+                        lamps.stride = fu.fa_ambient[3] > 4.5f ? 8 : 4;
+                        render::vsm_mark(*vsm, gpu, *ctx.vsmJob, t->texView, t->w, t->h, ctx.fr.cam,
+                                         ctx.sun.filter == ShadowFilter::Pcss,
+                                         std::clamp(ctx.ss.shadowCascadeBlend, 0.0f, 0.5f), lamps);
+                    }
+                },
+                true);
+        }
         // The depth pyramid of the camera (renderer_hiz.cpp): a compute pass reduces the image to a small grid the CPU reads back a frame later.
         if (terrain_on() && ctx.hiz) {
             HizCamera* hc = ctx.hiz;
@@ -8166,8 +10108,20 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             const Target* pt = transient_targets().get(c.handle(prepassRes));
             if (!vt || !pt) return;
             const gpu::View shadowTex =
-                ctx.doShadows && ctx.shadowTgt.texView.id ? ctx.shadowTgt.texView : ctx.white->view;
-            volFx.march(gpu, ctx.postPlan.vol, *vt, pt->texView, shadowTex, ctx.lightView, ctx.shadowU,
+                ctx.doShadows && ctx.shadowSample.texView.id ? ctx.shadowSample.texView : ctx.white->view;
+            mesh_fa_shadows_t shadows = ctx.shadowU;
+            if (ctx.vsm && ctx.vsmJob->fogLevel >= 0) {
+                // Pages: the whole fog reads one level (vsm_receivers asked for it).
+                shadows.fa_vsm_sel[0] = 0.0f;
+                shadows.fa_vsm_sel[1] = std::exp2(float(ctx.vsmJob->fogLevel) + 0.25f) / 1024.0f;
+                shadows.fa_vsm_sel[2] = 0.0f;
+                shadows.fa_shadow_cfg[1] = 0.0f;  // no blend towards a second level
+            }
+            const gpu::View cookies = ctx.lightAtlasView.id ? ctx.lightAtlasView : ctx.white->view;
+            VolVolumes volumes{ctx.white->view};
+            if (ctx.fuScene.fa_pv[1] > 0.5f && probes.atlas.valid())
+                volumes = {probes.atlas.tex, int(ctx.fuScene.fa_pv[0]), int(ctx.fuScene.fa_pv[1])};
+            volFx.march(gpu, ctx.postPlan.vol, *vt, pt->texView, shadowTex, ctx.lightView, cookies, volumes, shadows,
                         &stats.drawCalls);
         });
     }
@@ -8242,6 +10196,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.lightDir[1] = toLight.y;
         req.lightDir[2] = toLight.z;
         for (int i = 0; i < 4; ++i) req.user0[i] = kRtShadowUser0[i];
+        req.user0[0] = ray_offset(req.user0[0]);
         // user1: the tangent of the sun's angular radius (SceneSettings.skySunSize is its diameter in degrees) and the layout of the image.
         const float sunDeg = ctx.world.settings().skySunSize;
         const float sunDiameter = std::isfinite(sunDeg) ? std::clamp(sunDeg, 0.1f, 10.0f) : 0.53f;
@@ -8333,6 +10288,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.frameSerial = frameSerial;
         req.raysPerPixel = soft ? std::clamp(rtSettings.raysPerPixel, 1, 16) : 1;
         for (int i = 0; i < 4; ++i) req.user0[i] = kRtShadowUser0[i];
+        req.user0[0] = ray_offset(req.user0[0]);
         req.user1[1] = soft ? 1.0f : 0.0f;
         req.local = ctx.rtLocal.params;
         req.scene = &rtScene;
@@ -8446,6 +10402,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.lightDir[1] = toLight.y;
         req.lightDir[2] = toLight.z;
         for (int i = 0; i < 4; ++i) req.user0[i] = kRtShadowUser0[i];
+        req.user0[0] = ray_offset(req.user0[0]);
         req.user1[0] = ctx.rtShadow.sunTraced ? 1.0f : 0.0f;
         req.user1[2] = rtScene.stats().tintVolumes > 0 ? 1.0f : 0.0f;  // rays may start inside one
         if (ctx.rtLocal.traced) {
@@ -8479,6 +10436,52 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     if (ctx.rtMany.want && ctx.postPlan.prepass.valid() && ctx.postPlan.gbufferAlbedo.valid() &&
         ctx.postPlan.gbufferMaterial.valid() && rtScene.active())
         rt_many_passes(ctx, rtShadowRes, rtShadowUnpackedRes);
+    // M127.2: without rays, the image of the coloured shadows is made from the prepass and the maps of the translucent casters
+    // (shadow_tint.h).
+    ctx.tint.res = ResourceId{};
+    ctx.tint.view = gpu::View{};
+    if (ctx.tint.plan.on && ctx.postPlan.prepass.valid() && ctx.doMainPass) {
+        render::ShadowTintPlan& tint = ctx.tint.plan;
+        const Mat4 unproject = fr.cam.drawViewProj.inverse();
+        std::memcpy(tint.screen.invViewProj, unproject.m, sizeof tint.screen.invViewProj);
+        TransientDesc md;
+        md.width = tint.width;
+        md.height = tint.height;
+        md.format = render::ShadowTint::maps_format();
+        md.label = plan.name + "/shadow-tint-maps";
+        const ResourceId mapsRes = graph.create_transient(md);
+        TransientDesc sd;
+        sd.width = ctx.camPx.w * 2;
+        sd.height = ctx.camPx.h;
+        sd.format = render::ShadowTint::screen_format();
+        sd.label = plan.name + "/shadow-tint";
+        const ResourceId tintRes = ctx.tint.res = graph.create_transient(sd);
+        for (const render::TintDraw& d : tint.draws) stats.translucentShadowCasters += d.instances;
+        stats.translucentShadowBytes += std::uint64_t(md.width) * std::uint64_t(md.height) * 8u +
+                                        std::uint64_t(sd.width) * std::uint64_t(sd.height) * 16u;
+        add("shadow-tint-maps", {}, {mapsRes}, [this, &ctx, mapsRes](const PassContext& c) {
+            const Target* maps = transient_targets().get(c.handle(mapsRes));
+            if (!maps) return;
+            gpu::CommandList& cl = gpu.commands();
+            auto pass = render::pass_into(*maps, "shadow-tint-maps");
+            pass.colorLoad = gpu::LoadAction::Clear;
+            cl.begin_pass(pass);
+            shadowTint.draw_maps(cl, ctx.tint.plan, gpu.sampler(SamplerKind::LinearRepeat), stats.drawCalls);
+            cl.end_pass();
+        });
+        add("shadow-tint", {mapsRes, ctx.postPlan.prepass.res}, {tintRes},
+            [this, &ctx, mapsRes, tintRes](const PassContext& c) {
+                const Target* maps = transient_targets().get(c.handle(mapsRes));
+                const Target* image = transient_targets().get(c.handle(tintRes));
+                const Target* pre = ctx.postPlan.prepass.target(c);
+                if (!maps || !image || !pre) return;
+                gpu::CommandList& cl = gpu.commands();
+                cl.begin_pass(render::pass_into(*image, "shadow-tint"));
+                shadowTint.draw_screen(cl, ctx.tint.plan, gpu.fullscreen_triangle(), pre->texView, maps->texView,
+                                       gpu.sampler(SamplerKind::Nearest), stats.drawCalls);
+                cl.end_pass();
+            });
+    }
     // Ray traced reflections (M79-P3a-1/2, rt_reflect.hlsl): one compute pass after the TLAS, the prepass and the G-buffer (a mirror ray under the sharp
     // cutoff, raysPerPixel glossy rays up to the limit, then the denoiser); the screen-space
     // reflections' trace pass (planned in plan_job, declared with the post stack) composites the images. A device that refuses the kernel or the
@@ -8504,7 +10507,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.raysPerPixel = std::clamp(rtSettings.raysPerPixel, 1, 16);
         fill_rt_hit_request(*this, ctx, req);  // the sun, the ambient and sky colours and the shadow rays' limits
         // user0: the mirror ray's offset along the normal in metres and per metre of view depth, the roughness cutoff, TMax.
-        req.user0[0] = 0.02f;
+        req.user0[0] = ray_offset(0.02f);
         req.user0[1] = 0.002f;
         req.user0[2] = kRtReflectSharp;
         req.user0[3] = 10000.0f;
@@ -8632,7 +10635,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.frameSerial = frameSerial;
         req.raysPerPixel = 1;
         fill_rt_hit_request(*this, ctx, req);
-        req.user0[0] = 0.02f;
+        req.user0[0] = ray_offset(0.02f);
         req.user0[1] = 0.002f;
         req.user0[2] = kRtReflectSharp;
         req.user0[3] = 10000.0f;
@@ -8659,6 +10662,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     ctx.rtAo.img = nullptr;
     ctx.rtAo.on = false;
     ctx.ssaoApply = SsaoApply{};
+    ctx.ssgiApply = SsgiApply{};
+    ctx.softApply = render::SoftApply{};
     // The apply is the screen-space occlusion's: a GPU that cannot draw it (no RGBA16F targets that blend, or its shaders failed) keeps neither.
     if (raytracing_on() && ctx.rtAo.want && ctx.doMainPass && ctx.postPlan.prepass.valid() && rtScene.active() &&
         !Ssao::apply_available(gpu)) {
@@ -8686,7 +10691,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.raysPerPixel = std::clamp(rtSettings.raysPerPixel, 1, 16);
         // user0: the ray's reach (the SSAO's radius, in metres), the normal offset in metres and per metre of view depth, TMin.
         req.user0[0] = aoS.radius;
-        req.user0[1] = 0.02f;
+        req.user0[1] = ray_offset(0.02f);
         req.user0[2] = 0.002f;
         req.user0[3] = 0.0f;
         req.scene = &rtScene;
@@ -8762,7 +10767,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         fill_rt_hit_request(*this, ctx, req);
         // user0: the rays' reach in metres, the normal offset in metres and per metre of view depth, TMin.
         req.user0[0] = 1000.0f;
-        req.user0[1] = 0.02f;
+        req.user0[1] = ray_offset(0.02f);
         req.user0[2] = 0.002f;
         req.user0[3] = 0.0f;
         // The tail of a hit: the ready realtime GI grids the lit pass reads (their records are the kernel's rows), and the atlas they live in. The atlas is asked
@@ -8984,6 +10989,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         std::vector<ResourceId> reads;
         if (ctx.postPlan.prepass.valid()) reads.push_back(ctx.postPlan.prepass.res);
         if (rtShadowRes.valid()) reads.push_back(rtShadowRes);
+        if (ctx.tint.res.valid()) reads.push_back(ctx.tint.res);
         if (rtShadowPlainRes.valid()) reads.push_back(rtShadowPlainRes);
         if (rtShadowUnpackedRes.valid()) reads.push_back(rtShadowUnpackedRes);
         if (ctx.rtTranslucency.res.valid()) reads.push_back(ctx.rtTranslucency.res);
@@ -8999,10 +11005,28 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         if (ctx.physMainOn) reads.push_back(skyLutRes);
         if (!ctx.clearByLoad) reads.push_back(game);  // LOAD: a second camera or the HUD job continues the picture
         reads.insert(reads.end(), shown.begin(), shown.end());
+        // Screen-space global illumination (renderer_ssgi.h) reads this frame's opaque picture: the main pass is split around its
+        // passes. A job that does not run it keeps the one pass it had.
+        int mainPhase = 0;
+        soft_declare(ctx, graph, reads, envRes);  // they stand in for the screen-space bounce where they run
+        if (postfx3d_on() && !plan.view && fr.wantWorld && ctx.doPrepass && ctx.postPlan.ssgi.enabled &&
+            !ctx.softApply.valid && !(ctx.pathTrace.res.valid() && (ctx.pathTrace.expected || ctx.pathTrace.retry))) {
+            SsgiFrame sf = ssgi_frame(ctx, plan, game);
+            ssgi.add_passes(graph, transient_targets(), gpu, ctx.postPlan.ssgi, sf, &stats.drawCalls, plan.name,
+                            &ctx.ssgiApply, [&] {
+                                add("game-opaque", reads, {game},
+                                    [this, &ctx](const PassContext& c) { main_pass(ctx, c, 1); });
+                                mainPhase = 2;
+                            });
+            if (ctx.ssgiApply.valid) {
+                reads.push_back(ctx.ssgiApply.delta);
+                if (ctx.clearByLoad) reads.push_back(game);  // the second half loads what the first stored
+            }
+        }
         add(plan.view      ? "view"
             : fr.wantWorld ? "game"
                            : "game-hud",
-            std::move(reads), {game}, [this, &ctx](const PassContext& c) { main_pass(ctx, c); });
+            std::move(reads), {game}, [this, &ctx, mainPhase](const PassContext& c) { main_pass(ctx, c, mainPhase); });
         const bool probed = forceVelocity && (!probeCameraOnly || probeCamera == fr.cam.entity.bits());
         if (probed && velRes.valid())
             add(
@@ -9047,6 +11071,35 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
                 const Target* t = transient_targets().get(c.handle(viewRes));
                 if (t) prepass_view_pass(ctx, *t);
             });
+        }
+        // Virtual textures: which pages the view needs, a small image copied into a buffer the CPU reads a frame later.
+        int vtPhase = 0;
+        if (!ctx.vtUse.empty() && ctx.camPx.w > 0 && ctx.camPx.h > 0 && gpu.debug_view_float_counts() &&
+            gpu.debug_view_ready() &&
+            (vtExact || vtFeedback.due(ctx.vtSignature, frameSerial, assets->virtual_textures().idle(), vtPhase))) {
+            const int longest = std::max(ctx.camPx.w, ctx.camPx.h);
+            const int div =
+                vtExact ? (longest + render::kVtFeedbackExact - 1) / render::kVtFeedbackExact : render::kVtFeedbackDiv;
+            TransientDesc dd;
+            dd.width = std::max(ctx.camPx.w / div, 1);
+            dd.height = std::max(ctx.camPx.h / div, 1);
+            dd.format = gpu.debug_view_target_format();
+            dd.label = plan.name + "/vt-feedback";
+            if (render::VtFeedback::Copy* copy = vtFeedback.begin(gpu.device(), dd.width, dd.height)) {
+                copy->phase = vtPhase;
+                copy->bias = ctx.fuScene.fa_env_horizon[3] - std::log2(float(ctx.camPx.w) / float(dd.width));
+                const ResourceId vtRes = graph.create_transient(dd);
+                add("vt-feedback", {}, {vtRes}, [this, &ctx, vtRes, copy](const PassContext& c) {
+                    if (const Target* t = transient_targets().get(c.handle(vtRes))) vt_feedback_pass(ctx, *t, *copy);
+                });
+                add(
+                    "vt-feedback-copy", {vtRes}, {},
+                    [this, vtRes, copy](const PassContext& c) {
+                        if (const Target* t = transient_targets().get(c.handle(vtRes)))
+                            vtFeedback.copy(gpu, gpu.commands(), *copy, t->texView);
+                    },
+                    true);
+            }
         }
         // M88, the counting debug views (plan_debug_view): the camera's meshes and quads again into an image of their own, painted over
         // the camera's rectangle by "prepass-view".
@@ -9422,6 +11475,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // the scene colour, after the sun shafts (and the custom passes "after:ssr", which are in it) and before the depth of field. The camera's
     // history lives in the TaaFx: a camera that is not planned a frame loses it.
     if (framePost) taa.sweep(postSerial);
+    if (framePost) ssgi.sweep(postSerial);
+    soft_end_frame();
     for (DrawContext* c : postCams) {
         if (!postfx3d_on() || !c->postPlan.taa.on) continue;
         stillWork.antialiasing =

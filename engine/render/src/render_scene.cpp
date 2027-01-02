@@ -1,4 +1,5 @@
 #include "render_scene.h"
+#include "renderer_gpu_scene.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,8 +13,10 @@
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
+#include "fa/scene/wind.h"
 #include "fa/scene/retro3d.h"
 #include "fa/scene/shells.h"
+#include "fa/scene/probe_volume_world.h"
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/world_canvas.h"
 #include "fa/scene/xr_interaction.h"
@@ -183,11 +186,28 @@ void MaterialHashCache::hashes(Entity e, const Json* params, const Json* colors,
 }
 
 namespace {
-// The probes are read at the sample point snapped to this lattice (metres, round to the nearest node), so meshes within a
-// quarter of a metre of each other get the same light, the same key and one instanced draw (a coin field is a few draws, not
-// one per coin). A moving object's light steps by at most the gradient over this distance.
+// LightProbeGroups are read at the sample point snapped to this lattice (metres, round to the nearest node), so meshes
+// within a quarter of a metre of each other get the same light, the same key and one instanced draw (a coin field is a few
+// draws, not one per coin). A moving object's light steps by at most the gradient over this distance.
 constexpr float kProbeSnap = 0.25f;
-float probe_snap(float v) { return std::floor(v / kProbeSnap + 0.5f) * kProbeSnap; }
+float probe_snap(float v, float step = kProbeSnap) { return std::floor(v / step + 0.5f) * step; }
+// With ProbeVolumes the node keeps the mesh's height to 1/32 m: a node 12 cm below what rests on a floor is in the floor.
+constexpr float kProbeHeightSnap = 1.0f / 32.0f;
+// Where there are ProbeVolumes the node's light is drawn for a mesh only when it differs from the light at the mesh's own
+// point by at most this share of the brightest that light is from the six axes (plus kProbeNearFloor, the step of
+// probe_light_key), and the coverage by at most the share: across a wall it differs by far more.
+constexpr float kProbeNearShare = 1.0f / 16.0f, kProbeNearFloor = 1.0f / 1024.0f;
+bool probe_light_near(const ProbeLight& node, const ProbeLight& own) {
+    if (std::fabs(node.coverage - own.coverage) > kProbeNearShare) return false;
+    static constexpr Vec3 kAxes[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    float peak = 0.0f, apart = 0.0f;
+    for (const Vec3& n : kAxes) {
+        const Vec3 a = sh_irradiance(node.sh, n), b = sh_irradiance(own.sh, n);
+        peak = std::max({peak, std::fabs(b.x), std::fabs(b.y), std::fabs(b.z)});
+        apart = std::max({apart, std::fabs(a.x - b.x), std::fabs(a.y - b.y), std::fabs(a.z - b.z)});
+    }
+    return apart <= peak * kProbeNearShare + kProbeNearFloor;
+}
 }  // namespace
 
 // A missing or disabled anchor entity is the same as none. A point that is not finite reads nothing (NaN: coverage 0).
@@ -196,7 +216,20 @@ Vec3 probe_point(const World& world, const MeshRenderer& mr, const Mat4& model, 
     if (mr.probeAnchor != kNullEntity && world.alive(mr.probeAnchor) && world.active_in_hierarchy(mr.probeAnchor))
         p = world.drawn_matrix(mr.probeAnchor).translation();
     if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return {NAN, NAN, NAN};
-    return {probe_snap(p.x), probe_snap(p.y), probe_snap(p.z)};
+    return p;
+}
+
+Vec3 probe_node(Vec3 at, bool volumes) {
+    const float height = volumes ? kProbeHeightSnap : kProbeSnap;
+    return {probe_snap(at.x), probe_snap(at.y, height), probe_snap(at.z)};
+}
+
+ProbeLight probe_drawn_light(const ProbeSet& set, Vec3 at, const std::vector<ProbeVolumeRead>& reads,
+                             const ProbeLight& node) {
+    if (set.volumes.empty()) return node;
+    ProbeLight own = probe_light_at(set, at, &reads);
+    if (probe_light_near(node, own)) return node;
+    return own;
 }
 
 // The LodGroups (M75.1): for each active group, which meshes sit under each of its children, and the sphere around all of them (the
@@ -459,9 +492,29 @@ void RenderScene::add_geometry_caches(World& world, Assets& assets, Entity scope
     if (wholeWorld) store->sweep(&world, voxelBuild_);  // entities destroyed, hidden or of another scene
 }
 
+namespace {
+
+// The showTags / hideTags of what captures the scene (reflection probes, realtime GI, probe volumes): a capture draws
+// by them, and the records of render.gpuDriven are drawn whole, so what a mask leaves out stays on the CPU path.
+void capture_masks(World& world, GpuNeeds& needs) {
+    const auto add = [&](Entity e, const Json& show, const Json& hide) {
+        CameraMask mask(camera_tag_list(show), camera_tag_list(hide));
+        if (mask.empty() || !world.active_in_hierarchy(e)) return;
+        needs.captureMasks.push_back(std::move(mask));
+        needs.maskKey += show.dump();
+        needs.maskKey += hide.dump();
+    };
+    world.each<ReflectionProbe>([&](Entity e, ReflectionProbe& c) { add(e, c.showTags, c.hideTags); });
+    world.each<RealtimeGI>([&](Entity e, RealtimeGI& c) { add(e, c.showTags, c.hideTags); });
+    world.each<ProbeVolumeComponent>([&](Entity e, ProbeVolumeComponent& c) { add(e, c.showTags, c.hideTags); });
+}
+
+}  // namespace
+
 void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wantTargets,
-                        const std::vector<ProbeVolume>* probeVolumes) {
+                        const std::vector<ProbeVolume>* probeVolumes, GpuScene* gpu, Gpu* device, bool linear) {
     meshes_.clear();
+    gpuScene_ = nullptr;
     scope_ = scopeRoot;
     built_ = true;
     if (!feature_on(player_features(), Feature::Mesh3D)) {
@@ -492,13 +545,37 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
             hovered.push_back(g.hovered);
     });
 
+    const LightmapSetAsset* lightmaps = assets.lightmaps(world.settings().lightmaps);
+    const ProbeSet* probes = lightmaps && lightmaps->probes.any() ? &lightmaps->probes : nullptr;
+    if (wholeWorld && gpu && device) {
+        gpuScene_ = gpu;
+        GpuNeeds needs;
+        needs.probeVolumes = probeVolumes;
+        needs.lightmaps = lightmaps ? lightmaps->serial : 0;
+        needs.bakedProbes = probes != nullptr;
+        needs.volumesOnGpu = volumesOnGpu_;
+        needs.lodGroups = world.any<LodGroup>();
+        if (const WindField wind = scene_wind_field(world.settings(), 0.0); !wind.calm()) {
+            needs.windSpeed = std::ceil(length(wind.wind) * (1.0f + wind.gust) * 4.0f) / 4.0f;
+            const Vec3 dir = normalize(wind.wind);
+            needs.windDir = {std::round(dir.x * 16.0f) / 16.0f, std::round(dir.y * 16.0f) / 16.0f,
+                             std::round(dir.z * 16.0f) / 16.0f};
+            needs.gusts = wind.gust > 0.0f && wind.gustFrequency > 0.0f;
+        }
+        capture_masks(world, needs);
+        gpu->begin_build(*device, assets, linear, std::move(needs));
+    }
     world.each<MeshRenderer>([&](Entity e, MeshRenderer& mr) {
+        // A mesh the GPU scene holds is only noted here: check() looks, on the job threads, at whether it is still shown.
+        if (gpuScene_ && gpuScene_->take(e, mr)) return;
         if (!entity_active_in_scope(world, scopeRoot, e)) return;
         SceneMesh& sm = meshes_.emplace_back();
         sm.mr = &mr;
         sm.entity = e;
         sm.streamProxy = std::as_const(world).info(e).streamedProxy;
     });
+    // Those the records no longer fit come back as meshes of this build.
+    if (gpuScene_) gpuScene_->check(world, hovered, meshes_);
     hlodRenderers_.clear();
     if (feature_on(player_features(), Feature::Mesh3D) && world.any<LodGroup>())
         add_hlod_proxies(world, assets, scopeRoot);
@@ -527,10 +604,15 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     // resolved, also one no camera shows (a tag filter, outside every frustum): a broken path warns once even then.
     std::vector<MaterialHashCache::Entry*>& entries = entries_;
     entries.assign(meshes_.size(), nullptr);
-    const LightmapSetAsset* lightmaps = assets.lightmaps(world.settings().lightmaps);
-    const ProbeSet* probes =
-        lightmaps && lightmaps->probes.baked() && lightmaps->probes.size() > 0 ? &lightmaps->probes : nullptr;
     hasProbes_ = probes != nullptr;
+    // The ProbeVolumes follow the present hour and sky: read once here, for every mesh. Where they light the pixels instead,
+    // a mesh reads the groups alone.
+    const bool volumesPerMesh = probes && !probes->volumes.empty() && !volumesOnGpu_;
+    std::vector<ProbeVolumeRead> volumeReads;
+    if (volumesPerMesh)
+        volumeReads = probe_volume_reads(world, probes->volumes, &probeSkies_);
+    else if (probes)
+        volumeReads.assign(probes->volumes.size(), ProbeVolumeRead{{}, {}, 1.0f, false});
     if (probes)
         probeLights_.assign(meshes_.size(), ProbeLight{});
     else
@@ -538,11 +620,11 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     for (std::size_t i = 0; i < meshes_.size(); ++i) {
         SceneMesh& sm = meshes_[i];
         const MeshRenderer& mr = *sm.mr;
-        sm.tex = sm.canvasTex ? sm.canvasTex : mr.texture.empty() ? nullptr : assets.texture(mr.texture);
+        sm.tex = sm.canvasTex ? sm.canvasTex : mr.texture.empty() ? nullptr : assets.streamed_texture(mr.texture);
         sm.mesh = sm.canvasMesh  ? sm.canvasMesh
                   : sm.geo       ? sm.geo
                   : sm.billboard ? assets.sprite_quad(sm.tex, sm.bb.region, sm.bb.flipX, sm.bb.flipY, sm.bb.cutoff)
-                                 : assets.mesh(mr.mesh);
+                                 : assets.mesh(assets.mesh_name(mr));
         sm.material = mr.material.empty() ? nullptr : assets.material(mr.material);
         if (sm.material && sm.material->ok && sm.material->kind != MaterialKind::Mesh) {
             // A mesh is drawn with the programs of a mesh material only: a sprite material (quad programs) would be
@@ -558,7 +640,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                     mr.material, material_kind_name(sm.material->kind));
             sm.material = nullptr;
         }
-        sm.normalTex = mr.normalMap.empty() ? nullptr : assets.texture(mr.normalMap);
+        sm.normalTex = mr.normalMap.empty() ? nullptr : assets.streamed_texture(mr.normalMap);
         // A baked lightmap lights the entity when the manifest lists it (by its stable id) with this very mesh. The engine's own shader
         // reads it; so does a custom mesh material that declares "uv1" in vertexAttributes (the lightmap UV travels in that channel); a
         // full-shader material, one drawn from compute buffers and one without the channel do not, and are lit as without a lightmap.
@@ -566,7 +648,8 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
             !sm.material || (sm.material->ok && !sm.material->full && sm.material->buffers.empty() && sm.material->uv1);
         // MeshRenderer.materials draws the parts as items of their own (renderer_draw.cpp, split_by_material).
         const bool split = mr.materials.is_object() && !mr.materials.empty();
-        if (lightmaps && !sm.geo && mr.receiveGI && mr.lightmapScale > 0.0f && materialReads && !split) {
+        if (lightmaps && !sm.geo && mr.receiveGI && mr.lightmapScale > 0.0f && materialReads && !split &&
+            !displacement::is_name(sm.mesh->key)) {   // a bake knows only the flat mesh
             static const std::string kCube = "cube";  // not a std::string made for every entity of every frame
             assets.lightmap_use(*lightmaps, world.id_of(sm.entity), *sm.mesh, mr.mesh.empty() ? kCube : mr.mesh, sm.lm);
         }
@@ -614,8 +697,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         }
     });
     rjobs::run("render.mesh_cull", split, [&](const jobs::Chunk& c) {
-        std::unordered_map<std::uint64_t, std::size_t>
-            probeCache;  // snapped node -> the mesh of this chunk that read it
+        std::unordered_map<std::uint64_t, ProbeLight> probeCache;  // the light of the lattice nodes this chunk read
         constexpr std::size_t kProbeCacheMax = 4096;
         for (std::size_t i = c.begin; i < c.end; ++i) {
             SceneMesh& sm = meshes_[i];
@@ -663,27 +745,33 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                 // parts that do not read it.
                 // A mesh without a lightmap (a moving object, lightmapScale 0, a skinned mesh) receives the baked probes at the centre of its
                 // box, or at the MeshRenderer.probeAnchor entity.
-                const Vec3 at = probe_point(world, mr, sm.model, sm.bmin, sm.bmax);
-                if (std::isfinite(at.x)) {
-                    // probe_light_at is a pure function of the snapped point, so a mesh on a node an earlier mesh of this chunk
+                const Vec3 own = probe_point(world, mr, sm.model, sm.bmin, sm.bmax);
+                if (std::isfinite(own.x)) {
+                    // The light of a node is a pure function of it, so a mesh on a node an earlier mesh of this chunk
                     // already read gets that result (a field of coins is a few lookups): the same value, whatever the order.
-                    const bool cacheable =
-                        std::fabs(at.x) < 1.0e5f && std::fabs(at.y) < 1.0e5f && std::fabs(at.z) < 1.0e5f;
+                    const Vec3 at = probe_node(own, volumesPerMesh);
+                    // The key has 21 bits an axis: a node farther than they count is read, not cached.
+                    const float heightStep = volumesPerMesh ? kProbeHeightSnap : kProbeSnap;
+                    const bool cacheable = std::fabs(at.x) < 1.0e5f && std::fabs(at.z) < 1.0e5f &&
+                                           std::fabs(at.y) < std::min(1.0e5f, heightStep * float(1 << 20));
                     std::uint64_t key = 0;
                     if (cacheable) {  // llround of a huge value is undefined, so only a point in range is snapped
                         const std::int64_t kx = std::int64_t(std::llround(at.x / kProbeSnap)),
-                                           ky = std::int64_t(std::llround(at.y / kProbeSnap)),
+                                           ky = std::int64_t(std::llround(at.y / heightStep)),
                                            kz = std::int64_t(std::llround(at.z / kProbeSnap));
                         key = (std::uint64_t(kx & 0x1fffff) << 42) | (std::uint64_t(ky & 0x1fffff) << 21) |
                               std::uint64_t(kz & 0x1fffff);
                     }
                     auto hit = cacheable ? probeCache.find(key) : probeCache.end();
+                    ProbeLight node;
                     if (hit != probeCache.end()) {
-                        probeLights_[i] = probeLights_[hit->second];
+                        node = hit->second;
                     } else {
-                        probeLights_[i] = probe_light_at(*probes, at);
-                        if (cacheable && probeCache.size() < kProbeCacheMax) probeCache.emplace(key, i);
+                        node = probe_light_at(*probes, at, &volumeReads);
+                        if (cacheable && probeCache.size() < kProbeCacheMax) probeCache.emplace(key, node);
                     }
+                    // With ProbeVolumes the node may be across a wall from the mesh: it reads its own point too.
+                    probeLights_[i] = volumesPerMesh ? probe_drawn_light(*probes, own, volumeReads, node) : node;
                 } else {
                     probeLights_[i] = ProbeLight{};
                 }
@@ -710,6 +798,11 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                     sm.bmax = {h, h, h};
                 }
             }
+            if (volumesOnGpu_ && !mr.receiveGI && !mr.unlit && !sm.billboard && !sm.canvasMesh) {
+                sm.noVolumeLight = true;
+                sm.probeKey =
+                    1;  // its draw takes other uniforms: it never shares one with a mesh that reads the volumes
+            }
             if (probeVolumes && !probeVolumes->empty() && !mr.unlit) {
                 // The reflection probes of the mesh (M73-P3c): chosen at the centre of its box, a pure function of the position, so the
                 // same scene picks the same whatever the job split. The pick is part of the batch key.
@@ -725,6 +818,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         }
     });
     if (wholeWorld) hashes_.end_frame();
+    if (gpuScene_) gpuScene_->adopt(world, meshes_);
 
     lodGroups_.clear();
     lodChains_.clear();

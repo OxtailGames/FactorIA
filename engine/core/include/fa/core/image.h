@@ -58,6 +58,12 @@ struct GrayImage16 {
 Result<GrayImage16> decode_gray16(const std::uint8_t* data, std::size_t size, const ImportLimits& limits = {},
                                   std::string_view file = {});
 
+// One channel (0 = r, 1 = g, 2 = b, 3 = a) of a picture with 16-bit samples: displacement maps. A 16-bit PNG keeps every bit; an
+// 8-bit file is widened as v * 257; a greyscale picture has the same value in r, g and b, and a picture without alpha has 65535
+// in a. The same limits and error style as decode_image.
+Result<GrayImage16> decode_channel16(const std::uint8_t* data, std::size_t size, int channel,
+                                     const ImportLimits& limits = {}, std::string_view file = {});
+
 // A 16-bit greyscale PNG of `img` (every sample kept; an empty picture gives no bytes). The way a heightmap is saved and what the
 // tests of the heightmap loaders feed to decode_gray16.
 std::vector<std::uint8_t> encode_png_gray16(const GrayImage16& img);
@@ -71,6 +77,10 @@ std::vector<std::uint8_t> encode_png_gray8(int width, int height, const std::uin
 // light (a texture the GPU decodes as sRGB in a linear scene: small sprites keep their brightness in the mips); alpha always
 // averages as it is. false (default): the plain average of the bytes.
 std::vector<Image> mip_chain(Image base, bool srgb = false);
+// One row of the next level of mip_chain, from two rows of a level `width` pixels wide (`second` is `first` again on a level
+// one row high): `halfWidth` RGBA8 pixels into `out`.
+void downsample_rows(const std::uint8_t* first, const std::uint8_t* second, int width, int halfWidth, bool srgb,
+                     std::uint8_t* out);
 
 // GPU-compressed twin of a texture: an export replaces assets/hero.png by assets/hero.png.ktx2 (KTX2, Basis Universal),
 // and the engine loads the twin when it exists, so nothing that names the texture changes.

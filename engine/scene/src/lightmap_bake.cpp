@@ -17,6 +17,8 @@
 #include "fa/core/jobs.h"
 #include "fa/scene/bvh.h"
 
+#include "bake_rays.h"
+
 namespace fa {
 
 namespace {
@@ -368,6 +370,46 @@ struct Prepared {
     float eps = 1e-3f;
 };
 
+std::vector<LightRt> light_list(const std::vector<BakeLight>& lights) {
+    std::vector<LightRt> out;
+    for (const BakeLight& l : lights) {
+        if (l.mode == BakeLightMode::Realtime) continue;
+        LightRt r;
+        r.kind = l.kind;
+        r.direct = l.mode == BakeLightMode::Baked;
+        r.bounce = true;
+        r.falloff = l.falloff;
+        r.col = l.color * l.intensity;
+        r.pos = l.position;
+        r.dir = length_sq(l.direction) > 0 ? normalize(l.direction) : Vec3{0, -1, 0};
+        r.range = l.range;
+        r.softRadius = l.softRadius;
+        r.width = l.width;
+        r.height = l.height;
+        if (l.kind == BakeLightKind::Directional && l.softAngleDeg > 0) {
+            float s, c;
+            det::sin_cos(l.softAngleDeg * (kPi / 180.0f), s, c);
+            r.tanSoft = s / c;
+        }
+        if (l.kind == BakeLightKind::Spot) {
+            r.cosOuter = det::cos(l.spotAngleDeg * (kPi / 180.0f));
+            r.cosInner = l.spotInnerDeg > 0 ? det::cos(l.spotInnerDeg * (kPi / 180.0f)) : 0.0f;
+        }
+        if (l.kind == BakeLightKind::Area) {
+            const Basis bs = basis_of(r.dir);
+            r.right = bs.t;
+            r.up = bs.b;
+            const Vec3 flat = l.up - r.dir * dot(l.up, r.dir);  // the asked up, made perpendicular to the direction
+            if (length_sq(flat) > 1e-10f) {
+                r.up = normalize(flat);
+                r.right = cross(r.dir, r.up);
+            }
+        }
+        out.push_back(r);
+    }
+    return out;
+}
+
 // `skipBvh`: do not build the BVH (a tracer device brings its own); the caster corners stay in `casterCorners` instead.
 Result<Prepared> prepare(const BakeScene& scene, const BakeSettings& st, bool probes, bool skipBvh = false) {
     Prepared p;
@@ -439,45 +481,19 @@ Result<Prepared> prepare(const BakeScene& scene, const BakeSettings& st, bool pr
     // under a twentieth of a texel, see bake_lightmap; probes have no texel.)
     p.eps = st.rayEpsilon > 0 ? st.rayEpsilon : std::min(diag * 1e-4f, kMaxAutoRayEpsilon);
 
-    for (const BakeLight& l : scene.lights) {
-        if (l.mode == BakeLightMode::Realtime) continue;
-        LightRt r;
-        r.kind = l.kind;
-        r.direct = l.mode == BakeLightMode::Baked;
-        r.bounce = true;
-        r.falloff = l.falloff;
-        r.col = l.color * l.intensity;
-        r.pos = l.position;
-        r.dir = length_sq(l.direction) > 0 ? normalize(l.direction) : Vec3{0, -1, 0};
-        r.range = l.range;
-        r.softRadius = l.softRadius;
-        r.width = l.width;
-        r.height = l.height;
-        if (l.kind == BakeLightKind::Directional && l.softAngleDeg > 0) {
-            float s, c;
-            det::sin_cos(l.softAngleDeg * (kPi / 180.0f), s, c);
-            r.tanSoft = s / c;
-        }
-        if (l.kind == BakeLightKind::Spot) {
-            r.cosOuter = det::cos(l.spotAngleDeg * (kPi / 180.0f));
-            r.cosInner = l.spotInnerDeg > 0 ? det::cos(l.spotInnerDeg * (kPi / 180.0f)) : 0.0f;
-        }
-        if (l.kind == BakeLightKind::Area) {
-            const Basis bs = basis_of(r.dir);
-            r.right = bs.t;
-            r.up = bs.b;
-            const Vec3 flat = l.up - r.dir * dot(l.up, r.dir);  // the asked up, made perpendicular to the direction
-            if (length_sq(flat) > 1e-10f) {
-                r.up = normalize(flat);
-                r.right = cross(r.dir, r.up);
-            }
-        }
-        p.lights.push_back(r);
-    }
+    p.lights = light_list(scene.lights);
     return p;
 }
 
 // ---- the tracer ---------------------------------------------------------------------------------------------------------------------
+
+// What a probe of a volume keeps of one of its rays apart from the light (probe_volume.h).
+struct PathSplit {
+    bool separateSky = true;  // the direct view of the sky and its first bounce go to `sky`, not to the radiance
+    float bounce = 1.0f;      // share of the light beyond the first bounce
+    float distance = -1.0f;   // of the first hit; -1 = none
+    float sky = 0.0f;         // how much of the sky the ray's direction sees
+};
 
 class Tracer {
 public:
@@ -599,17 +615,22 @@ public:
 
     // The radiance that comes back along the ray (o, d): what it sees, plus the bounces of light after the first hit.
     // `backHit` (optional) is set to true when the FIRST hit is a back face: the origin is inside a closed surface (a probe in a wall).
-    Vec3 path(Vec3 o, Vec3 d, std::int32_t skip, std::uint64_t key, std::uint64_t& rays,
-              bool* backHit = nullptr) const {
+    Vec3 path(Vec3 o, Vec3 d, std::int32_t skip, std::uint64_t key, std::uint64_t& rays, bool* backHit = nullptr,
+              PathSplit* split = nullptr) const {
         Vec3 result{}, T{1, 1, 1};
+        float firstBounce = 0.0f;  // the luminance of the first surface's albedo
         if (backHit != nullptr) *backHit = false;
         for (int depth = 1;; ++depth) {
             ++rays;
             RayHit h;
             if (!p_.bvh.closest(o, d, kFar, skip, h)) {
-                result += T * sky(d);
+                if (split != nullptr && split->separateSky && depth <= 2)
+                    split->sky = depth == 1 ? 1.0f : firstBounce;
+                else
+                    result += T * sky(d);
                 break;
             }
+            if (split != nullptr && depth == 1) split->distance = h.t;
             const std::uint32_t g = p_.casterGlobal[std::size_t(h.tri)];
             const Vec3 P = o + d * h.t;
             Vec3 Ng = p_.faceN[g];
@@ -625,6 +646,12 @@ public:
             const std::uint64_t dkey = combine(key, 0x2000 + std::uint64_t(depth));
             result += T * alb * direct(P, Ng, Ng, h.tri, dkey, 1, true, rays);
             T = T * alb;
+            if (split != nullptr && depth == 1) {
+                firstBounce = std::min(1.0f, luminance(alb));
+                T = T * split->bounce;
+                // nothing beyond the first bounce is wanted: only whether the surface sees the sky
+                if (max3(T) <= 0 && !split->separateSky) break;
+            }
             if (depth >= 2) {  // Russian roulette: continue with probability p and weigh the survivors 1/p (unbiased)
                 const float pk = clamp(max3(T), 0.05f, 1.0f);
                 if (rnd(dkey, 0x77) >= pk) break;
@@ -1291,5 +1318,146 @@ Result<std::vector<ShL2>> sample_irradiance_sh(const BakeScene& scene, const std
     for (std::size_t i = 0; i < out.size(); ++i) out[i] = (*r)[i].sh;
     return out;
 }
+
+// ---- what the probe volumes use (bake_rays.h) --------------------------------------------------------------------------------------
+
+ShL2 probe_sky_sh(const BakeSky& sky) {
+    // A picture is averaged down first: a few thousand directions would alias a small bright sun.
+    BakeSky averaged = sky;
+    const int w = sky.image.width, h = sky.image.height;
+    if (w > 128 && h > 64 && sky.image.rgb.size() == std::size_t(w) * std::size_t(h) * 3) {
+        averaged.image.width = 128;
+        averaged.image.height = 64;
+        averaged.image.rgb.assign(128 * 64 * 3, 0.0f);
+        for (int y = 0; y < 64; ++y) {
+            const int y0 = y * h / 64, y1 = (y + 1) * h / 64;
+            for (int x = 0; x < 128; ++x) {
+                const int x0 = x * w / 128, x1 = (x + 1) * w / 128;
+                double sum[3] = {};
+                for (int j = y0; j < y1; ++j)
+                    for (int i = x0; i < x1; ++i)
+                        for (int c = 0; c < 3; ++c)
+                            sum[c] += double(
+                                sky.image.rgb[(std::size_t(j) * std::size_t(w) + std::size_t(i)) * 3 + std::size_t(c)]);
+                const double n = double(y1 - y0) * double(x1 - x0);
+                for (int c = 0; c < 3; ++c)
+                    averaged.image.rgb[std::size_t(y * 128 + x) * 3 + std::size_t(c)] = float(sum[c] / n);
+            }
+        }
+    }
+    const Prepared none;
+    const BakeSettings settings;
+    const Tracer tracer(none, averaged, settings);
+    constexpr int kSize = 32;
+    static const float kFwd[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    static const float kFaceRight[6][3] = {{0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {-1, 0, 0}};
+    static const float kUpOf[6][3] = {{0, 1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}};
+    std::vector<float> rgb(std::size_t(6 * kSize * kSize) * 3);
+    std::size_t n = 0;
+    for (int f = 0; f < 6; ++f)
+        for (int y = 0; y < kSize; ++y)
+            for (int x = 0; x < kSize; ++x) {
+                const float u = (2.0f * float(x) + 1.0f) / float(kSize) - 1.0f,
+                            v = 1.0f - (2.0f * float(y) + 1.0f) / float(kSize);
+                Vec3 d{kFwd[f][0] + u * kFaceRight[f][0] + v * kUpOf[f][0],
+                       kFwd[f][1] + u * kFaceRight[f][1] + v * kUpOf[f][1],
+                       kFwd[f][2] + u * kFaceRight[f][2] + v * kUpOf[f][2]};
+                const Vec3 c = tracer.sky(normalize(d));
+                rgb[n++] = c.x;
+                rgb[n++] = c.y;
+                rgb[n++] = c.z;
+            }
+    return sh_project_cube(kSize, rgb.data());
+}
+
+namespace bake_detail {
+
+struct Rays::State {
+    Prepared prepared;
+    BakeSky sky;
+    BakeSettings settings;
+};
+
+Rays::Rays(std::unique_ptr<State> state) : state_(std::move(state)) {}
+Rays::Rays(Rays&&) noexcept = default;
+Rays::~Rays() = default;
+
+Result<Rays> Rays::build(const BakeScene& scene, const BakeSettings& settings) {
+    Sizes sizes;
+    std::uint64_t memory = 0;
+    if (auto r = validate_impl(scene, settings, true, sizes, memory); !r) return r.error();
+    auto prepared = prepare(scene, settings, true);
+    if (!prepared) return prepared.error();
+    auto state = std::make_unique<State>();
+    state->prepared = std::move(prepared.value());
+    state->sky = scene.sky;
+    state->settings = settings;
+    return Rays(std::move(state));
+}
+
+void Rays::set_lights(const std::vector<BakeLight>& lights, const BakeSky& sky) {
+    state_->prepared.lights = light_list(lights);
+    state_->sky = sky;
+}
+
+std::size_t Rays::light_count() const { return state_->prepared.lights.size(); }
+
+bool Rays::closest(Vec3 origin, Vec3 dir, float tmax, float& t, bool& back) const {
+    RayHit h;
+    if (!state_->prepared.bvh.closest(origin, dir, tmax, -1, h)) return false;
+    t = h.t;
+    back = dot(state_->prepared.faceN[state_->prepared.casterGlobal[std::size_t(h.tri)]], dir) > 0;
+    return true;
+}
+
+bool Rays::overlaps_box(Vec3 lo, Vec3 hi) const { return state_->prepared.bvh.overlaps_box(lo, hi); }
+
+ProbeRay Rays::probe_ray(Vec3 origin, Vec3 dir, std::uint64_t key, bool separateSky, float bounce,
+                         std::uint64_t& rays) const {
+    const Tracer tracer(state_->prepared, state_->sky, state_->settings);
+    PathSplit split;
+    split.separateSky = separateSky;
+    split.bounce = bounce;
+    ProbeRay out;
+    out.radiance = tracer.path(origin, dir, -1, key, rays, &out.back, &split);
+    out.distance = split.distance;
+    out.sky = split.sky;
+    return out;
+}
+
+void Rays::add_direct(Vec3 P, std::uint64_t key, ShL2& sh, std::uint64_t& rays) const {
+    const Prepared& prep = state_->prepared;
+    const BakeSettings& st = state_->settings;
+    const Tracer tracer(prep, state_->sky, st);
+    for (std::size_t li = 0; li < prep.lights.size(); ++li) {
+        const LightRt& l = prep.lights[li];
+        if (!l.direct) continue;
+        const std::uint64_t lkey = combine(key, 0x1000 + li);
+        for (int s = 0; s < st.shadowSamples; ++s) {
+            float u1, u2;
+            sample2d(lkey, std::uint32_t(s), std::uint32_t(st.shadowSamples), u1, u2);
+            Vec3 dir, w;
+            float dist;
+            if (!tracer.sample_light(l, P, u1, u2, dir, dist, w)) continue;
+            ++rays;
+            if (prep.bvh.occluded(P, dir, dist - 2.0f * prep.eps, -1)) continue;
+            float y[9];
+            sh_basis(dir, y);
+            // a delta light of "facing value" w is the radiance pi * w in its direction: irradiance / pi = w max(0, n.l)
+            const float f = kPi / float(st.shadowSamples);
+            for (int k = 0; k < 9; ++k) sh.c[k] += w * (y[k] * f);
+        }
+    }
+}
+
+std::uint64_t key_of(std::uint64_t key, std::uint64_t v) { return combine(key, v); }
+
+Vec3 probe_direction(std::uint64_t key, std::uint32_t sample, std::uint32_t count) {
+    float u1, u2;
+    sample2d(key, sample, count, u1, u2);
+    return sphere_direction(u1, u2);
+}
+
+}  // namespace bake_detail
 
 }  // namespace fa

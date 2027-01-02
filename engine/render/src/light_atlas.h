@@ -10,7 +10,10 @@
 //     from an equirectangular picture, each tile with a border that continues into the neighbour faces (so the filter
 //     has no seam on a cube edge);
 //   - a tile of kIesTileW x kIesTileH for every IES profile (value = candela / the peak, in r, g and b; ies.h; a 1
-//     texel border that wraps horizontally and clamps vertically).
+//     texel border that wraps horizontally and clamps vertically);
+//   - a tile of a light function (M127.3, Light.function): the size of a cookie (or of a cube, for a point light), but
+//     DRAWN by the material instead of baked (light_functions.h). While the atlas holds any of them the image is a
+//     render target: the baked tiles are copied into it once per bake and the function tiles are drawn over theirs.
 // The slots of the fragment stage are all used (16 units), so the tables share the image with the cookies instead of
 // taking a unit.
 //
@@ -33,6 +36,7 @@
 #include "fa/core/math.h"
 #include "fa/render/ies.h"
 #include "gpu/device.h"
+#include "render_internal.h"
 
 namespace fa::render {
 
@@ -48,7 +52,10 @@ inline constexpr int kMaxCookieSide =
 
 // Cookie: a spot light's or a directional light's picture (one tile). Ies: a profile. CookieCube: a point light's
 // picture, an equirectangular image baked to the six faces of a cube (the same file as a Cookie key is another key).
-enum class LightAtlasKind : std::uint8_t { Cookie = 0, Ies = 1, CookieCube = 2 };
+enum class LightAtlasKind : std::uint8_t { Cookie = 0, Ies = 1, CookieCube = 2, Function = 3, FunctionCube = 4 };
+inline constexpr bool is_function_kind(LightAtlasKind k) {
+    return k == LightAtlasKind::Function || k == LightAtlasKind::FunctionCube;
+}
 
 struct LightAtlasKey {
     LightAtlasKind kind = LightAtlasKind::Cookie;
@@ -165,7 +172,13 @@ public:
     int height() const { return layout_.height; }
     std::size_t bytes() const { return view_.id ? std::size_t(kLightAtlasWidth) * std::size_t(layout_.height) * 8 : 0; }
     int dropped() const { return layout_.dropped; }
-    int bakes() const { return bakes_; }  // images made so far (tests)
+    int bakes() const { return bakes_; }  // images made so far
+    // While the atlas holds light functions its image is a render target: `attachment` to draw into it and `target` for
+    // the pass; `seed_view` is the baked picture that still has to be copied over it (empty once seeded() was called).
+    bool drawable() const { return target_.color.id != 0; }
+    const Target& target() const { return target_; }
+    gpu::View seed_view() const { return seedView_; }
+    void seeded();
     // Frees what an earlier sync replaced: call once a frame, when the graph of the frame before has run.
     void free_retired(gpu::Device& device);
     void destroy(gpu::Device& device);
@@ -174,7 +187,10 @@ private:
     struct Retired {
         gpu::Image image;
         gpu::View view;
+        Target target;
     };
+    // The image the lights read, whichever way it was made, goes to retired_.
+    void retire_current();
     std::set<LightAtlasKey> keys_;
     std::map<LightAtlasKey, std::uint64_t> lastUse_;     // the tick_ of the last request of each key
     std::map<LightAtlasKey, std::uint64_t> lastScreen_;  // and of its last request by a light on screen
@@ -183,8 +199,11 @@ private:
     std::map<LightAtlasKey, std::vector<std::uint16_t>> tiles_;
     LightAtlasLayout layout_;
     std::vector<Retired> retired_;
-    gpu::Image image_{};
-    gpu::View view_{};
+    gpu::Image image_{};  // the baked image, when nothing is drawn into the atlas
+    gpu::View view_{};    // what the lights read: of image_ or of target_
+    Target target_{};     // the drawable atlas
+    gpu::Image seedImage_{};
+    gpu::View seedView_{};
     gpu::Device* device_ = nullptr;  // the device of the last sync, until destroy()
     bool needLtc_ = false, dirty_ = false, unsupported_ = false;
     int bakes_ = 0;

@@ -222,11 +222,19 @@ plant resists: 1 = it does not move). A `MeshRenderer` has `windStrength` 0 by d
 - **Foliage.** A Foliage whose mesh has the channel hands its instances unsheared to the draw (the GPU moves them), and it
   grows each instance's bounds by the largest reach of the three levels so a plant that sways into view is not culled. A
   Foliage whose mesh has no channel keeps its CPU shear.
-- **Still, whatever the wind:** a draw with a material (a custom material, which includes the clip leaf cards), a skinned or morphed mesh or one with an Animator, a lightmapped mesh, a mesh drawn
+- **Mesh clusters.** A mesh with the channel that is drawn as clusters (`render.meshClusters`,
+  [ASSETS_MESH_CLUSTERS.md](assets/ASSETS_MESH_CLUSTERS.md)) sways by the same rules.
+- **Cut leaf cards.** A part with `alphaMode` `clip` of a mesh with the channel (a crown made of leaf cards) sways with its trunk, on
+  every path: the colour, depth, G-buffer and shadow passes, the motion vectors, mesh clusters and the records of
+  `render.gpuDriven`. Its holes move with it, and so does their shadow. A part that nothing can move (`windStrength` 0, and calm
+  air or `sceneWind` 0) is drawn as it was, at the same cost. The first frame in which a cut part moves compiles the wind
+  programs, a one-off pause; if they cannot be built, the console says so and no plant sways.
+- **Still, whatever the wind:** a draw with a custom material (a material asset, with a `vertex()` of its own or without), a skinned or morphed mesh or one with an Animator, a lightmapped mesh, a mesh drawn
   from mesh buffers, the sub-surface and debug-view passes. Ray tracing (shadows, reflections, GI, translucency) and the
-  path tracer see the plant at its rest pose: they do not know the wind. The culling and shadow-caster bounds of a loose
-  `MeshRenderer` do not grow with the wind (only Foliage's do), so a loose plant that sways more than its bounds' edge can
-  be culled a frame early at the border of the screen.
+  path tracer see the plant at its rest pose: they do not know the wind. On the CPU path the culling and shadow-caster
+  bounds of a loose `MeshRenderer` do not grow with the wind (only Foliage's do), so a loose plant that sways more than
+  its bounds' edge can be culled a frame early at the border of the screen. With `render.gpuDriven` the bounds of the
+  plants it draws grow by the most the wind can move them.
 
 Reduce Motion: only `SpriteFx` changes (it drops the gusts and the sway and keeps the steady lean); foliage, particles
 and spring bones blow as usual.

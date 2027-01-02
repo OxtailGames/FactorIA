@@ -97,6 +97,12 @@ render::StillWork Renderer::still_work() const {
         const int left = end - int(std::min<std::uint32_t>(pt.samples, std::uint32_t(end)));
         w.pathTracer = (left + each - 1) / each;  // all of them: the project asked for that many
     }
+    w.loading = cluster_streaming_pending() || displacements_loading();
+    if (I.softLastUsed == I.frameSerial) {  // a frame whose cameras traced none leaves their world as it is
+        const render::SoftwareRaysStats soft = I.softRays.stats();
+        w.loading =
+            w.loading || (soft.on && (I.softRays.loading() || soft.fieldsBuilding + soft.pending + soft.unsettled > 0));
+    }
     return w;
 }
 
@@ -201,7 +207,9 @@ void Renderer::Impl::rt_begin_frame() {
         rtManyHistory.clear();
         if (gpu.has_device() && !rtEffects.empty()) rtEffects.release(gpu);
         if (gpu.has_device() && !rtGi.empty()) rtGi.release(gpu);
-        if (gpu.has_device() && (rtDenoiser.shaders_made() || rtDenoiser.history_image_count() > 0))
+        if (softRays.active())
+            rtDenoiser.sweep(postSerial + 1);  // the software rays use it too
+        else if (gpu.has_device() && (rtDenoiser.shaders_made() || rtDenoiser.history_image_count() > 0))
             rtDenoiser.release();
     } else {
         rtEffects.sweep(gpu, frameSerial + 1);
@@ -308,7 +316,7 @@ void Renderer::Impl::rt_gi_pixel_finish() {
         ds.giRr = rrSignalsFrame.gi && drew && ds.giTraced;
         // A refused frame (rrFailed) or a provider that failed the frame for good (vendorFailed) never gives the signals back this run.
         const bool forRun = rrFailed || vendorFailed[0];
-        if (!drew && (rrSignalsFrame.reflections || rrSignalsFrame.gi || rrSignalsFrame.many))
+        if (!drew && (rrSignalsFrame.reflections || rrSignalsFrame.gi || rrSignalsFrame.many || rrSignalsFrame.gather))
             ds.reason =
                 "DLSS Ray Reconstruction did not draw the frame the signals were left to it for (" +
                 (rrFailed ? (rrFailedWhy.empty() ? std::string("no reason given") : rrFailedWhy)
@@ -338,7 +346,9 @@ void Renderer::Impl::rt_gi_pixel_finish() {
     // A frame whose signals were left to Ray Reconstruction and that it did not draw (the decision looked at what it could, the frame had another
     // answer) is not tried again at once: the engine's denoiser keeps the signals, from a reset history, until the decision and DLSS have agreed
     // for kRrRecoverFrames frames in a row (rr_recovery_step). A frame DLSS refused for good (rrFailed) never recovers: rr_refusal keeps refusing.
-    if (rrSignalsDeclared && (rrSignalsFrame.reflections || rrSignalsFrame.gi || rrSignalsFrame.many) && !rrDrewFrame) {
+    if (rrSignalsDeclared &&
+        (rrSignalsFrame.reflections || rrSignalsFrame.gi || rrSignalsFrame.many || rrSignalsFrame.gather) &&
+        !rrDrewFrame) {
         rrSignalsLost = true;
         rrAgreeFrames = 0;
     } else if (rrSignalsLost && render::rr_recovery_step(rrAgreeFrames, rrWouldTake, rrDrewFrame)) {

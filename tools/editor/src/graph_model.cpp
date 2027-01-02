@@ -113,6 +113,12 @@ Json starter_graph(const std::string& kind) {
     { "from": "scene.rgb", "to": "out.rgb" }
   ]
 })");
+    if (kind == "light") {  // a light function: a warm flat picture to build on
+        const Json warm = Json::object({{"color", Json::array({1.0, 0.85, 0.6})}});
+        const Json out =
+            Json::object({{"id", "out"}, {"type", "output"}, {"pos", Json::array({320, 0})}, {"inputs", warm}});
+        return Json::object({{"version", 1}, {"nodes", Json::array({out})}, {"links", Json::array()}});
+    }
     return Json::parse(R"({
   "version": 1,
   "nodes": [
@@ -123,9 +129,13 @@ Json starter_graph(const std::string& kind) {
 }
 
 // The shader snippet a new material of `kind` writes: sprite templates name theirs *.fragment.glsl, post ones
-// *.post.glsl, mesh ones *.surface.glsl.
+// *.post.glsl, light function ones *.light.glsl, mesh ones *.surface.glsl.
 std::string snippet_path_for(const std::string& stem, const std::string& kind) {
-    return "shaders/" + stem + (kind == "sprite" ? ".fragment.glsl" : kind == "post" ? ".post.glsl" : ".surface.glsl");
+    const char* ext = kind == "sprite"  ? ".fragment.glsl"
+                      : kind == "post"  ? ".post.glsl"
+                      : kind == "light" ? ".light.glsl"
+                                        : ".surface.glsl";
+    return "shaders/" + stem + ext;
 }
 
 // Where the command put (create) or found (delete) the entry in the file's order; -1 when it said nothing (an older

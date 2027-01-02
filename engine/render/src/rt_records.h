@@ -91,6 +91,8 @@ struct RtInstanceRecord {
 };
 
 static_assert(sizeof(RtInstanceRecord) == 128, "RtInstanceRecord is 128 bytes: rt_records.hlsli has the same layout");
+static_assert(sizeof(RtInstanceRecord) == 30 * sizeof(float) + 2 * sizeof(std::uint32_t),
+              "no padding: the still frame's key hashes the record's bytes (rt_scene.cpp)");
 static_assert(alignof(RtInstanceRecord) == 4);
 static_assert(offsetof(RtInstanceRecord, objectToWorld) == 0);
 static_assert(offsetof(RtInstanceRecord, albedo) == 48);
@@ -135,6 +137,8 @@ struct RtSurfaceRecord {
 };
 
 static_assert(sizeof(RtSurfaceRecord) == 96, "RtSurfaceRecord is 96 bytes: rt_surface.hlsli has the same layout");
+static_assert(sizeof(RtSurfaceRecord) == 13 * sizeof(std::uint32_t) + 11 * sizeof(float),
+              "no padding: the still frame's key hashes the record's bytes (rt_scene.cpp)");
 static_assert(alignof(RtSurfaceRecord) == 4);
 static_assert(offsetof(RtSurfaceRecord, vertexOffset) == 0);
 static_assert(offsetof(RtSurfaceRecord, uv1Offset) == 16);

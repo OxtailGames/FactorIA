@@ -93,7 +93,8 @@ struct SplineJunction {
     float uScale = 1.0f;
     float vScale = 1.0f;
     bool castShadows = true;
-    bool collider = false;  // a static mesh collider over the surface
+    bool collider = false;         // a static mesh collider over the surface
+    bool inGroundTexture = false;  // MeshRenderer.inGroundTexture of the generated surface (M128.3)
 };
 
 // What is wrong in the data of a SplineJunction (pointers relative to the component, like "/arms/1/end"): not 2 to 6 arms, an arm that is not

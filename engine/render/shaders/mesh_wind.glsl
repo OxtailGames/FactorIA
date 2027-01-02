@@ -3,10 +3,10 @@
 // pass needs no variant: `vs` always reads that slot (the lightmap UV, zeros otherwise) and applies the wind when the draw's fa_wind_a.w asks.
 // A part with the channel is drawn with these programs in the shadow, the prepass and the G-buffer (the same displacement in every pass, and in
 // the prepass's second run with the time of the frame before, so the motion vectors follow the sway); a draw with wind level 0 (the graphics
-// preset's vegetationQuality off, a skinned or lightmapped part, a material of its own, an alphaMode "clip" part) keeps the plain programs.
+// preset's vegetationQuality off, a skinned or lightmapped part, a material of its own) keeps the plain programs.
 //
-// Included after mesh_common.glsl by mesh.glsl only, never by mesh_clip.glsl or the template of a material: those programs are static in the wind.
-// No @program: mesh.glsl names them.
+// Included after mesh_common.glsl by mesh.glsl and mesh_clip_wind.glsl (which names prepass_vs_wind for the leaf cards of alphaMode "clip"),
+// never by mesh_clip.glsl or the template of a material: those programs are static in the wind. No @program: those files name them.
 
 // Depth-only pass for the shadow maps: shadow_vs plus the uv1 attribute (location 5, buffer 4) and the wind.
 @vs shadow_vs_wind

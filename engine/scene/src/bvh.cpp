@@ -153,6 +153,65 @@ bool TriBvh::closest_where(Vec3 o, Vec3 d, float tmax, RayFilter accept, const v
     return query(o, d, tmax, -1, false, false, hit, accept, context);
 }
 
+namespace {
+
+// Triangle against box by separating axes (Akenine-Moller): the three box axes, the triangle's normal and the nine edge crosses.
+bool triangle_meets_box(const Vec3* tri, const double centre[3], const double half[3]) {
+    double v[3][3];
+    for (int k = 0; k < 3; ++k) {
+        v[k][0] = double(tri[k].x) - centre[0];
+        v[k][1] = double(tri[k].y) - centre[1];
+        v[k][2] = double(tri[k].z) - centre[2];
+    }
+    for (int a = 0; a < 3; ++a) {
+        if (std::min({v[0][a], v[1][a], v[2][a]}) > half[a] || std::max({v[0][a], v[1][a], v[2][a]}) < -half[a])
+            return false;
+    }
+    double e[3][3];
+    for (int k = 0; k < 3; ++k)
+        for (int a = 0; a < 3; ++a) e[k][a] = v[(k + 1) % 3][a] - v[k][a];
+    auto separates = [&](double x, double y, double z) {
+        const double p0 = x * v[0][0] + y * v[0][1] + z * v[0][2];
+        const double p1 = x * v[1][0] + y * v[1][1] + z * v[1][2];
+        const double p2 = x * v[2][0] + y * v[2][1] + z * v[2][2];
+        const double r = half[0] * std::fabs(x) + half[1] * std::fabs(y) + half[2] * std::fabs(z);
+        return std::min({p0, p1, p2}) > r || std::max({p0, p1, p2}) < -r;
+    };
+    for (int k = 0; k < 3; ++k) {
+        if (separates(0.0, -e[k][2], e[k][1])) return false;
+        if (separates(e[k][2], 0.0, -e[k][0])) return false;
+        if (separates(-e[k][1], e[k][0], 0.0)) return false;
+    }
+    return !separates(e[0][1] * e[1][2] - e[0][2] * e[1][1], e[0][2] * e[1][0] - e[0][0] * e[1][2],
+                      e[0][0] * e[1][1] - e[0][1] * e[1][0]);
+}
+
+}  // namespace
+
+bool TriBvh::overlaps_box(Vec3 lo, Vec3 hi) const {
+    if (nodes_.empty()) return false;
+    const double centre[3] = {0.5 * (double(lo.x) + double(hi.x)), 0.5 * (double(lo.y) + double(hi.y)),
+                              0.5 * (double(lo.z) + double(hi.z))};
+    const double half[3] = {0.5 * (double(hi.x) - double(lo.x)), 0.5 * (double(hi.y) - double(lo.y)),
+                            0.5 * (double(hi.z) - double(lo.z))};
+    std::uint32_t stack[128];
+    int sp = 0;
+    stack[sp++] = 0;
+    while (sp > 0) {
+        const Node& n = nodes_[stack[--sp]];
+        if (n.lo.x > hi.x || n.hi.x < lo.x || n.lo.y > hi.y || n.hi.y < lo.y || n.lo.z > hi.z || n.hi.z < lo.z)
+            continue;
+        if (n.leaf) {
+            for (std::uint32_t k = n.a; k < n.a + n.b; ++k)
+                if (triangle_meets_box(&corners_[3 * std::size_t(order_[k])], centre, half)) return true;
+            continue;
+        }
+        stack[sp++] = n.a;
+        stack[sp++] = n.b;
+    }
+    return false;
+}
+
 bool TriBvh::occluded(Vec3 o, Vec3 d, float tmax, std::int32_t skip) const {
     RayHit h;
     return query(o, d, tmax, skip, true, false, h);

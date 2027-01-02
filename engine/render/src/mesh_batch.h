@@ -16,6 +16,7 @@
 
 namespace fa::render {
 
+struct GpuSkinDraw;
 struct TerrainDraw;
 struct ImpostorDraw;
 struct WaterDraw;
@@ -41,6 +42,16 @@ inline int skin_slot(const Animator& a, int skin) {
 // matrix; at least one joint, at most kMaxSkinJoints): a 2-joint skin takes 6 texels, not the 3 * kMaxSkinJoints of the largest one.
 inline int skin_palette_texels(std::size_t paletteSize) {
     return 3 * int(std::clamp<std::size_t>(paletteSize, 1, std::size_t(kMaxSkinJoints)));
+}
+// One palette as a palette image holds it (skin_palette_texels(palette.size()) RGBA32F texels from `out`: 3 per joint,
+// at most kMaxSkinJoints joints, an empty palette is one identity joint): joint j is texels 3j .. 3j+2, texel r of its
+// 3x4 matrix holds m.at(c, r) in component c.
+inline void pack_palette_texels(const std::vector<Mat4>& palette, float* out) {
+    for (int j = 0, joints = skin_palette_texels(palette.size()) / 3; j < joints; ++j) {
+        const Mat4 m = std::size_t(j) < palette.size() ? palette[std::size_t(j)] : Mat4::identity();
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c) *out++ = m.at(c, r);
+    }
 }
 // The texels from the first palette of the animator (skin 0's) to the one of `skin`: what fa_skin_info.x of a draw holds.
 inline int skin_texel_offset(const Animator& a, int skin) {
@@ -122,6 +133,9 @@ struct MeshItem {
     bool morph = false;          // a part blends a morph target (M108.1, mesh_cull_bounds): never batched with another
     bool geoCache = false;       // a slot of a GeometryCache (geo_cache_draw.h): not in the ray tracing scene
     GeoAnim* geoAnim = nullptr;  // ... one that plays from the GPU: its frames are picked per instance
+    // The records of a skinned or morphed variant of the GPU scene (M129.4c2): each instance row carries where its
+    // palettes and morph headers are in the records' own images, which every pass binds for this item.
+    const GpuSkinDraw* gpuSkin = nullptr;
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};  // model-space bounds used for culling (the mesh's, or the skinned ones)
     bool visible = true;                // inside the camera frustum: drawn in the main pass
     bool casts = false;                 // inside a shadow map's frustum and castShadows: drawn in the shadow pass
@@ -133,7 +147,9 @@ struct MeshItem {
     // The LOD cross-fade of the item (M75.1, lod_fade_amount): 0 = none, +a = a level fading in, -a = a level fading out; the shader
     // dithers with it (mesh_common.glsl fa_lod_dither). Items with different values never share a draw; the shadow pass ignores it.
     float lodFade = 0.0f;
-    bool hlod = false;    // the HLOD proxy mesh of a LodGroup (M75 P1d; RenderStats::hlodProxies counts the ones drawn)
+    bool lodChild =
+        false;          // one of the children a LodGroup picks among: which one is drawn differs from camera to camera
+    bool hlod = false;  // the HLOD proxy mesh of a LodGroup (M75 P1d; RenderStats::hlodProxies counts the ones drawn)
     bool canvas = false;  // the rectangle of a WorldCanvas: front faces only, its image sampled clamped
     // Lit by a baked lightmap (M73.4a): drawn with `lm.mesh->parts` and the page rectangle of its entity, so never batched with another.
     LightmapUse lm;
@@ -143,9 +159,14 @@ struct MeshItem {
     std::uint64_t probeKey = 0;  // also folds in `refl`: items that reflect other probes never share a draw either
     // The reflection probes the item reflects (M73-P3c, probe_select.h): up to two, with their shares of the light; none = the sky.
     ProbePick refl;
+    bool noVolumeLight = false;  // SceneMesh::noVolumeLight; items that differ in it differ in probeKey
     // A node of a Terrain (renderer_terrain.h): the draw it belongs to (its material block and textures) and the eight floats of
     // instance data the terrain program reads (first column, first row, step, level, morph start and end).
     const TerrainDraw* terrain = nullptr;
+    // MeshRenderer.groundBlend (M128.3): the ground-textured terrain under the mesh and its entity bits (0 = none), which
+    // tell it apart in the batch keys.
+    const TerrainDraw* groundUnder = nullptr;
+    std::uint64_t groundKey = 0;
     // A card of an impostor (renderer_impostor.h, M75-P1c): the draw it belongs to (its material block and textures). `terrainNode` holds ITS twelve
     // floats of instance data then: the centre of the atlas in the world, the radius of its square, the rotation world -> model (x, y, z, w) and
     // (M115.2) the moments of an animated atlas: the sheet, the next sheet, how much of the next, the tint of a crowd's agent (kInstTintWhite minus pack_instance_tint; 0 = white). A terrain node and a shells layer fill the
@@ -166,9 +187,32 @@ struct MeshItem {
     // M76: where the previous model matrix of this item is, in the rows fill_prev_models made (DrawContext::prevRows), for a camera that
     // asks for the velocity image; build_batches copies that row next to the item's instance.
     std::uint32_t prevIdx = 0;
+    // Virtual shadow maps (renderer_vsm.cpp): its box on the light's plane in the job's list, -1 = it casts nothing there.
+    int vsmBox = -1;
     // M125: the mesh's parts (bit p: part p) whose shadow the rays make this frame with the colour of what they let through
     // (RtScene::mark_glass): the shadow pass leaves them out of the maps of the lights whose colour is traced.
     std::uint64_t rtGlass = 0;
+};
+
+// A record of the GPU scene for the structures rays walk, which hold the whole scene whoever draws it.
+struct GpuRayRecord {
+    const Mat4* model = nullptr;
+    const MeshRenderer* mr = nullptr;  // the entity's own (its tint)
+    Entity entity;
+    std::uint32_t group = 0;  // of GpuRayScene::groups
+};
+
+// The records of the GPU scene and what each of their groups shares (GpuScene::ray_records, which keeps them from frame
+// to frame: read them in the frame that asked). A group is a variant at a level, kRayLevels for each variant: its level 0
+// is filled for every variant that has a record. The place and the entity of a group's item are not set.
+struct GpuRayScene {
+    static constexpr std::uint32_t kRayLevels = 4;
+    std::vector<MeshItem> groups;
+    std::vector<GpuRayRecord> records;
+    std::vector<std::uint32_t> used;  // the groups the records name, ascending
+    // Another value whenever anything the records say changed (a place, a tint, a level, which there are): a consumer that
+    // saw this one has no record to read again.
+    std::uint64_t version = 0;
 };
 
 // Whether the triangles of `item` wind the other way round on a camera with this view: one of the two mirrors, not both. The card of
@@ -216,6 +260,16 @@ inline int decal_recv(const MeshRenderer& mr) {
 // every batch key: two meshes with different values never share a draw (the draw's fa_weather holds the wetness and the snow times it).
 inline float weather_response_of(const MeshRenderer& mr) {
     return std::isfinite(mr.weatherResponse) ? std::clamp(mr.weatherResponse, 0.0f, 1.0f) : 0.0f;
+}
+
+// The light channels of a mesh (MeshRenderer.lightChannels) and of a light (Light.lightChannels): 8 bits, -1 = every channel.
+// Part of every batch key of the views: a draw has one mask (fill_fs).
+inline int light_channels_of(const MeshRenderer& mr) { return int(mr.lightChannels & 255); }
+
+// Whether the lit pass's light loop does this light where the many lights' reservoirs do the others (M125.3b): they know
+// neither the lightmaps, nor the picture of a light function, nor a light that channel 0 does not have.
+inline bool light_in_loop(const Light& l) {
+    return l.mode == LightMode::Baked || !l.function.empty() || !(l.lightChannels & 1);
 }
 
 // What the subsurface pass of the shader reads of a mesh (MeshRenderer.subsurface*, M73.5): strength, radius in metres and the three channel
@@ -314,9 +368,10 @@ private:
         // subsurface (M73.5, subsurface_of: strength, radius, colour rgb), then the hair (M82): hair, hairShift, hairSecondaryShift,
         // hairSecondaryColor rgb, hairWrap, hairFlowMap (0 or 1), then weather_response_of, then the leaf light (M111.2): leafTransmission,
         // leafTransmissionColor rgb, leafBacklightFalloff
-        std::array<float, 45> shading;
+        std::array<float, 46> shading;
         bool unlit = false, receiveShadows = true;
         int decalRecv = 1;              // decal_recv()
+        int lightChannels = 1;          // light_channels_of()
         std::array<float, 3> uvNormal;  // uvScale x, y, normalScale
         std::uint64_t skinEntity = 0;   // Entity::bits() of an item that is alone in its batch (alone_in_batch), else 0
         std::uint64_t skinLayout = 0;   // skin_layout_key of the item's Animator (0 = not skinned)
@@ -369,6 +424,10 @@ struct ShadowRun {
     std::uint64_t glassParts = 0;
 };
 
+// Whether the wind moves `mi` (fa_wind_offset, mesh_common.glsl): by its own sway, or with the scene's wind where there is one (`calm` =
+// there is none, WindField::calm).
+bool wind_moves(const MeshItem& mi, bool calm);
+
 struct MeshBatch {
     std::size_t rep = 0;  // index in `items` of the first item (stands for the material of the whole batch)
     std::uint32_t mainFirst = 0, mainCount = 0;
@@ -382,20 +441,34 @@ struct MeshBatch {
     // instance, at mainData[mainExtra ..) (floats) for the visible items; the casters' are ShadowRun::extra. instanceVec4 is 0
     // for a batch without them.
     std::uint32_t instanceVec4 = 0, mainExtra = 0;
+    // 1 + the bucket of renderer_gpu_scene.h whose instances the GPU culls and draws (indirect); 0: the CPU's instances.
+    std::uint32_t gpu = 0;
+    // The wind can move something of the batch, casters included: a plant with the channel that sways by itself (windStrength), or follows
+    // the scene's wind while there is one. Set with the instance rows (write_instance_rows) and, for a batch of the GPU scene's records, where
+    // it is made (GpuScene::append); false = the alphaMode "clip" parts keep the programs without wind (Renderer::Impl::part_wind).
+    bool sways = false;
 };
 
 // The first three rows of a model matrix: what the prepass reads as the previous model of an instance (kPrevModelBuffer).
 PrevModelRows prev_model_rows(const Mat4& m);
+
+// The camera opaque batches are ordered near to far for (build_batches).
+struct NearFirst {
+    Vec3 eye;
+    Vec3 ahead;  // the way it looks
+};
 
 // Groups `items` (sorted in place by material when `sortByMaterial`, otherwise kept in order and only neighbours merge:
 // blended meshes stay far-to-near).
 // The casters (`casts`, one run per bit of castMask) go to shadowMats and, as ShadowRun entries in `runs` (null = not kept), per batch.
 // `prevMats` (null = not kept): the previous model of every visible item, `(*prevRows)[item.prevIdx]`, at the same index as its entry of mainMats
 // minus what the earlier calls put there: the caller passes it for the first call only, with `prevRows` (not null then).
+// `nearFirst` (null = not reordered) orders what is drawn roughly near to far, by 16 bins of view depth: the instances of
+// a batch, then the batches by their nearest one. It never splits a batch or parts batches that share their caster runs.
 void build_batches(std::vector<MeshItem>& items, bool sortByMaterial, std::vector<MeshBatch>& batches,
                    std::vector<Mat4>& mainMats, std::vector<Mat4>& shadowMats, std::vector<ShadowRun>* runs = nullptr,
-                   std::vector<PrevModelRows>* prevMats = nullptr,
-                   const std::vector<PrevModelRows>* prevRows = nullptr);
+                   std::vector<PrevModelRows>* prevMats = nullptr, const std::vector<PrevModelRows>* prevRows = nullptr,
+                   const NearFirst* nearFirst = nullptr);
 
 // The packed per-instance params (pack_instance_params) of each entity, kept between frames: 10 000 instances of one
 // material must not run the param lookup 10 000 times per frame and camera. An entry is valid while the material is the
@@ -440,6 +513,10 @@ private:
 // batch: the values are not part of the batch key (MaterialHashCache::refresh). Batches of other materials are left
 // alone. `cache` (null = none) keeps the packed values of each entity between frames. `runs` is the vector build_batches filled: each
 // run of a batch gets its `extra`.
+// The values of one item's instance for its material's "instance" params (mat.instanceVec4 vec4s), appended to `data`:
+// what pack_instance_extras writes per instance.
+void append_instance_extra(std::vector<float>& data, const MeshItem& item, MaterialAsset& mat,
+                           InstanceParamCache* cache);
 void pack_instance_extras(const std::vector<MeshItem>& items, std::vector<MeshBatch>& batches,
                           std::vector<float>& mainData, std::vector<float>& shadowData,
                           InstanceParamCache* cache = nullptr, std::vector<ShadowRun>* runs = nullptr);
@@ -454,8 +531,9 @@ inline constexpr float kContactShadowFadeEnd = 40.0f;
 
 struct LightData {
     Vec4 pos, color, dir;
-    int rank = 2;     // 0 = shadow-casting directional, 1 = directional, 2 = point/spot
-    float score = 0;  // how relevant the light is to the camera (larger = keep first)
+    int channels = 255;  // Light.lightChannels as 8 bits (M127.3); the studio rig lights every mesh
+    int rank = 2;        // 0 = shadow-casting directional, 1 = directional, 2 = point/spot
+    float score = 0;     // how relevant the light is to the camera (larger = keep first)
     // A spot's cos(innerAngle) (the cone inside which it is at full strength); 2 = Light.innerAngle 0, the default fade of the
     // outer quarter of the cone (shaders/light_data.glsl).
     float cosInner = 2.0f;
@@ -478,6 +556,8 @@ struct LightData {
     } shadow;
     bool baked =
         false;  // Light.mode Baked: its direct light is in the lightmaps, so a lightmapped surface skips it (M73.4a)
+    // The light loop does it even where the reservoirs of the many lights replace the loop's local lights (light_in_loop).
+    bool looped = false;
     // Light.volumetric (M73.5): the strength of this light's shafts in the volumetric fog; 0 = none.
     float volumetric = 0.0f;
     // Light.contactShadowLength (M73.2c) in metres when SceneSettings.contactShadows is on and the frame draws contact shadows; 0 = none.

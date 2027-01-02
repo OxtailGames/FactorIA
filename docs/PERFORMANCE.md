@@ -160,6 +160,8 @@ All three work on the project they run in (`--project DIR`) and are also MCP too
 - **Budgets for what a scene draws.** Besides the baseline, `perf.json` may hold absolute caps that fail whatever the
   baseline says, on any runner and also where there is no baseline yet:
   `"budgets": { "maxTriangles": 200000, "maxLights": 8, "maxTextureMB": 120, "maxDrawCalls": 300, "maxEntities": 600, "maxStartupMs": 5000 }`.
+  With texture streaming there is also `maxTextureWantedMB`, the most memory the streamed textures asked for
+  ([ASSETS_STREAMING.md](assets/ASSETS_STREAMING.md)); it is skipped where nothing streams.
   `perf.check` takes the same object as its `budgets` argument (its keys win over the file's). A typo in a key is an
   error with a "did you mean". The failure names the cap: `maxTriangles 26 > budget 25`.
 - **`perf.startup`: the start-up budget.** `maxStartupMs` is the most CPU milliseconds the game may take from reading its

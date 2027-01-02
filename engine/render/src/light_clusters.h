@@ -175,5 +175,7 @@ void pack_light_texture(const std::vector<LightData>& lights, int directional, c
 
 // The rows (a power of two) a texture of `texels` texels needs.
 int light_texture_rows(std::size_t texels);
+// Puts `data` (four floats a texel) after what `tex` holds, growing it, and returns the first texel.
+std::size_t append_light_region(LightTexture& tex, const std::vector<float>& data);
 
 }  // namespace fa::render

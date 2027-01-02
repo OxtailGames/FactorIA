@@ -16,6 +16,7 @@
 #include "fa/scene/terrain.h"
 #include "renderer_test_access.h"
 #include "gpu/device.h"
+#include "mesh_batch.h"
 #include "rt_effect.h"
 
 using namespace fa;
@@ -216,7 +217,9 @@ void add_camera(World& w, const char* name, float x, Rect viewport) {
 }  // namespace
 
 TEST_CASE("rt many picture: a light switched off is gone within a few frames") {
-    Gfx& g = gfx();
+    // Its own renderer: the noise is seeded by the frames it has drawn, so the shared one would make what lingers here
+    // depend on the tests that ran before.
+    Gfx g;
     REQUIRE(g.ok);
     const Settings restore{g};
     if (!runs_many(g)) return;
@@ -345,6 +348,54 @@ float pixel_error(const Image& img, const std::vector<float>& reference) {
 }
 
 }  // namespace
+
+TEST_CASE("rt many picture: light channels light what they light without the reservoirs") {
+    Light plain, function, other, baked;
+    function.function = "mat/stripes.mat.json";
+    other.lightChannels = 6;
+    baked.mode = LightMode::Baked;
+    CHECK_FALSE(render::light_in_loop(plain));
+    CHECK(render::light_in_loop(function));
+    CHECK(render::light_in_loop(other));
+    CHECK(render::light_in_loop(baked));
+
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Settings restore{g};
+    if (!runs_many(g)) return;
+    // Without shadows the two ways give the same light. Lights 0 to 2 are off channel 0: the floor must not take them, and
+    // a box of their channel must. Lights 3 to 5 are on both.
+    ManyScene s;
+    s.lights = 9;
+    s.shadows = false;
+    for (const int boxChannels : {1, 2, 3}) {
+        CAPTURE(boxChannels);
+        World w;
+        fill_world(w, s);
+        for (int i = 0; i < 6; ++i) w.get<Light>(w.find("light" + std::to_string(i)))->lightChannels = i < 3 ? 2 : 3;
+        w.get<MeshRenderer>(w.find("box"))->lightChannels = boxChannels;
+        render::RayTracingSettings loop = many_settings();
+        loop.localShadows = render::RtLocalShadows::Traced;
+        g.renderer.set_ray_tracing(loop);
+        const Blocks reference = average(g, w, 8, 4);
+        g.renderer.set_ray_tracing(many_settings());
+        const Blocks many = average(g, w, 64, 32);
+        CHECK(g.renderer.ray_tracing_many_status().active);
+        const float d = difference(many, reference);
+        // The box fills the blocks at the centre: the whole picture's mean would hide a light it lost.
+        float boxMany = 0.0f, boxReference = 0.0f;
+        for (int by = 3; by <= 4; ++by)
+            for (int bx = 7; bx <= 8; ++bx) {
+                boxMany += many[std::size_t(by * kBx + bx)];
+                boxReference += reference[std::size_t(by * kBx + bx)];
+            }
+        const float box = boxMany / std::max(boxReference, 1e-6f);
+        MESSAGE("box on channels " << boxChannels << ": the picture differs by " << d << ", the box has " << box
+                                   << " of its light (" << boxReference / 4.0f << ")");
+        CHECK(d < 0.05f);
+        CHECK(std::fabs(box - 1.0f) < 0.05f);
+    }
+}
 
 TEST_CASE("rt many picture: a step of the render scale keeps the reservoirs") {
     Gfx& g = gfx();

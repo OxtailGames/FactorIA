@@ -565,6 +565,18 @@ TEST_CASE("particle_emitter_problems: errors teach, and a setting that does noth
         ++warnings;
     }
     CHECK(warnings >= 3);
+
+    // Particles that add light have no shadow to cast.
+    ParticleEmitter glow;
+    glow.castShadow = true;
+    glow.blend = BlendMode::Additive;
+    const auto additive = particle_emitter_problems(glow);
+    REQUIRE(additive.size() == 1);
+    CHECK(additive[0].pointer == "/castShadow");
+    CHECK_FALSE(additive[0].error);
+    ParticleEmitter smoke;
+    smoke.castShadow = true;
+    CHECK(particle_emitter_problems(smoke).empty());
 }
 
 TEST_CASE("particles: speed, size and alpha curves are applied to velocity over life") {

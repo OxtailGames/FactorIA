@@ -26,10 +26,12 @@
 #include "fa/render/lightmap_geometry.h"
 #include "fa/render/probe.h"
 #include "fa/render/renderer.h"
+#include "fa/render/texture_streaming_settings.h"
 #include "fa/scene/light_probes.h"
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/material_layers.h"
+#include "fa/scene/mesh_displacement.h"
 #include "fa/scene/mesh_store.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/skeleton.h"
@@ -399,6 +401,16 @@ enum class SamplerKind : std::uint8_t { Nearest, Linear, LinearRepeat, NearestRe
 //            in a gamma scene, as they are for data.
 enum class TexEncoding : std::uint8_t { Raw, Srgb, Scene, Linear };
 
+struct StreamedTexture;
+class AssetStreaming;
+class AssetVirtual;
+
+// The image `d` makes, a staging buffer of `size` bytes (rewritten every frame, the source of copies) and the sampled
+// view of an image; none when the GPU rejects it.
+gpu::Image make_valid_image(gpu::Device& device, const gpu::ImageDesc& d);
+gpu::Buffer make_staging_buffer(gpu::Device& device, std::size_t size, const char* label);
+gpu::View make_texture_view(gpu::Device& device, gpu::Image image, const char* label);
+
 struct TextureAsset {
     std::string path;
     TexEncoding enc = TexEncoding::Raw;
@@ -406,6 +418,7 @@ struct TextureAsset {
     gpu::View view{};
     int width = 0, height = 0;  // pixels of the original file: what regions, sprite sizes and scripts work with
     bool placeholder = false;   // magenta/black checker standing in for a missing/broken file
+    bool pending = false;       // a virtual texture whose pages are being made: a flat picture stands in meanwhile
     // The average colour as the file stores it (the 1x1 end of its mips, made for this when the picture has none; white for
     // data, float images and pictures packed into an atlas): what an emissive map counts for in the grid of lights
     // (light_grid.h).
@@ -419,6 +432,12 @@ struct TextureAsset {
     // Packed into an atlas by an export: the atlas holds this texture at (atlasX, atlasY) and image/view stay empty.
     TextureAsset* atlas = nullptr;
     int atlasX = 0, atlasY = 0;
+    // Texture streaming (assets_streaming.h): set while only some mip levels may be on the GPU. The image, the view and
+    // `bytes` are those of the resident levels; width and height stay the picture's.
+    StreamedTexture* stream = nullptr;
+    // A number of its own for a streamed texture's contents (0: not streamed): the key of what is computed from the
+    // file, since `image` changes with the levels that are resident.
+    std::uint64_t streamSerial = 0;
     // Loaded in the background (Assets::adopt_texture): the project files it read, reported to the load trace on its first
     // use (LoadTrace::file_used), so the load order lists them where a load on first use would have read them.
     std::vector<std::string> untraced;
@@ -550,6 +569,9 @@ struct SubMesh {
     // (the trunk, branch and leaf weights and the phase; exact in a float). It takes the place of uv1 in the vertex buffer of the wind
     // programs (kUv1Buffer); a part without COLOR_1, or lightmapped, is drawn without it. id 0 = none.
     gpu::Buffer windVb{};
+    // Where the part's first element of uv1Vb, color1Vb and windVb is, in bytes: 0 for buffers of its own, the range of a
+    // part in the shared buffers (poolMesh), where the three are pages of the pool's.
+    int uv1At = 0, color1At = 0, windAt = 0;
     int skin = -1;                           // index of the glTF skin that deforms it (-1 = not skinned)
     int skinJoints = 0;                      // the joints of that skin (0 = not skinned)
     std::shared_ptr<const MorphData> morph;  // the morph targets of the primitive (null = none)
@@ -566,8 +588,16 @@ struct SubMesh {
     int ibOffset = 0;  // byte offset of this part's first index in `ib` (a procedural mesh's submeshes share one pair)
     int vertexCount = 0;
     int indexCount = 0;
+    // A part whose vertices and indices are ranges of the shared buffers (geometry_pool.h; Assets::set_geometry_pool): where
+    // its vertices start in `vb`, and its id in the pool (0 = `vb` and `ib` are its own). Indices count from the part's first
+    // vertex, so `vb` is bound at vertex_offset(), and uv1Vb, color1Vb and windVb at uv1At, color1At and windAt. A skin
+    // stream is its own and starts at 0 (a skinned part is never in the shared buffers).
+    int baseVertex = 0;
+    std::uint32_t poolMesh = 0;
+    int vertex_offset() const { return baseVertex * int(sizeof(MeshVertex)); }
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};
     std::string materialName;  // glTF material name ("" = none): the key of MeshRenderer.materialColors
+    int gltfMaterial = -1;     // its index in the glTF file (-1 = none): the part of the model's mesh clusters it draws
     Color baseColor{1, 1, 1, 1};
     TextureAsset* texture = nullptr;       // glTF base color texture (owned by Assets)
     TextureAsset* normalTex = nullptr;     // glTF normalTexture
@@ -599,6 +629,9 @@ struct SubMesh {
     float alphaCutoff = 0.5f;
     // False when the glTF primitive has no TEXCOORD_0 (its vertices then hold zeros): the debug view uvDensity paints a checker (M88).
     bool hasUv = true;
+    // Texture streaming: the uv distance one unit of the surface covers (streaming_wants.h); 0 = not known, so its
+    // textures are wanted whole.
+    float uvDensity = 0.0f;
     // A part of a GeometryCache's mesh (geo_cache_draw.h): what GeoCacheMeshes::motion knows it by, 0 for every other part.
     std::uint32_t geoMotion = 0;
 };
@@ -618,8 +651,38 @@ struct MeshLightmap {
     gpu::Buffer vb{}, ib{}, uv{}, color1{};  // owned buffers of a generated unwrap (id 0 for a mesh drawn with its own)
 };
 
+// A part of a displaced mesh (M129.5a) as its job made it, ready to upload.
+struct EmitterGeometry;
+struct DisplacedPart {
+    std::vector<MeshVertex> vertices;
+    std::vector<std::uint32_t> indices;
+    std::vector<float> uv1;
+    std::vector<std::uint32_t> color1;
+    int material = -1;  // the model file's material of the part, -1 for none
+    float uvDensity = 0.0f;
+    // What else the upload needs, made with the cut so that the main thread only copies (prepare_displaced_part).
+    std::vector<float> wind;  // the wind channel of color1, two floats a vertex
+    Vec3 bmin{}, bmax{};
+    std::shared_ptr<const EmitterGeometry> emitter;  // only for ray tracing
+};
+struct DisplacedCut {
+    std::vector<DisplacedPart> parts;
+    Vec3 bmin{}, bmax{};  // of every level, not only of this one
+    bool file = false;    // the pair's cluster file is the one this was cut from
+    // The same triangles for whoever needs them on the CPU (the software rays' distance field).
+    std::shared_ptr<const MeshGeometry> rays;
+};
+struct DisplaceJob;                                            // assets_displacement.cpp
+void prepare_displaced_part(DisplacedPart& part, bool accel);  // assets.cpp; any thread
+
 struct MeshAsset {
     std::string key;
+    // A "displaced:" mesh whose cluster file is current: the clusters and the ray tracing proxies may read it.
+    bool displacedFile = false;
+    // A "displaced:" mesh: its triangles (no name of a file gives them) and the flat mesh that stands for it wherever
+    // something made of them is not ready yet.
+    std::shared_ptr<const MeshGeometry> rayGeometry;
+    const MeshAsset* flat = nullptr;
     std::vector<SubMesh> parts;
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};
     bool placeholder = false;
@@ -642,6 +705,26 @@ struct MeshAsset {
         lightmap;  // built by Assets::lightmap_use for a mesh a manifest lists; dropped when the mesh reloads
 };
 
+// A cut on its way to the GPU, a piece at a time (Assets::upload_displaced): the mesh under way, which nothing draws
+// yet, and where the next piece starts.
+struct DisplacedUpload {
+    MeshAsset mesh;
+    const MeshAsset* base = nullptr;  // the flat mesh whose materials the parts take
+    std::size_t part = 0;
+    int piece = -1;           // of that part: -1 nothing yet, then vertices, indices, uv1, color1 and wind
+    std::uint32_t first = 0;  // elements of the piece that are there
+};
+
+// A part of a ray proxy (ray_proxy.h): what a job makes of it, then the buffers an acceleration structure can be built
+// from, made of it on the render thread.
+struct RayPartData {
+    std::vector<MeshVertex> vertices;
+    std::vector<std::uint32_t> indices;
+    Vec3 bmin{}, bmax{};
+};
+void prepare_ray_part(RayPartData& data);  // the box; any thread
+SubMesh upload_ray_part(gpu::Device& device, const RayPartData& data, const char* label);
+
 // One page of the scene's baked lightmap on the GPU: an RGBA16F image of the .hdr (row 0 = v 0 = the file's first row).
 struct LightmapPageGpu {
     std::string file;
@@ -655,9 +738,18 @@ struct LightmapPageGpu {
 // The scene's lightmap manifest and its pages (SceneSettings.lightmaps), loaded by Assets::lightmaps.
 struct LightmapSetAsset {
     std::string path;
+    std::uint64_t serial = 0;  // a new number each time the manifest is read
+    // Of the manifest alone: `serial` also changes when the probes are read another way (streamed or whole).
+    std::uint64_t bakeSerial = 0;
     LightmapManifest manifest;
     std::vector<LightmapPageGpu> pages;
     ProbeSet probes;  // M73.4d: the light probes of the bake (CPU only); probes.baked() false = none
+    // M126.2b: the .probes file, whether a ProbeVolume's bricks follow world cells (its chunks can be streamed), and whether
+    // `probes` holds those volumes' headers and directory alone (their chunks are read by the renderer as the cells come in).
+    std::string probesFile;
+    bool probesCellular = false;
+    bool probesStreamed = false;
+    mutable std::unique_ptr<ProbeSet> wholeProbes;  // a streamed set read whole, for reports (Assets::whole_probes)
     bool ok = false;  // false: the manifest did not load (reported once); nothing is lightmapped
     std::size_t bytes = 0;
 };
@@ -681,6 +773,7 @@ struct PreparedTexture {
     bool srgbMips = false;         // !ktx2: the chain was averaged in linear light (see decode_texture_file's srgbMips)
     bool data = false;             // for Assets::data_texture: uploaded as the file holds it (never as sRGB)
     TranscodedTexture transcoded;  // ktx2
+    bool virtualTexture = false;   // a virtual texture: nothing was read
 };
 struct PreparedTextureRef {  // one texture slot of a glTF material
     enum class Kind { None, Path, Image, Missing } kind = Kind::None;
@@ -819,6 +912,7 @@ struct PipelineKey {
 // Custom materials (MeshRenderer.material, docs/design/CUSTOM_SHADERS.md)
 // ---------------------------------------------------------------------------
 class Assets;
+class GeometryPool;
 constexpr int kMaxMaterialParams = 16,
               kMaxMaterialTextures =
                   4;  // each a vec4 of the fa_material block (fa/tooling/shaders.h kMaterialMaxParams)
@@ -1151,7 +1245,8 @@ struct MaterialAsset {
     bool full = false;  // mode "full": the file is the whole shader; `passes` say how it is drawn
     bool outline =
         false;  // mesh: "outline": the main pass draws each part again as an inverted hull (the twin's "outline")
-    bool prepass = true;  // full: the engine's prepass program draws it (SSAO, fog, depth effects see it)
+    bool prepass = true;     // full: the engine's prepass program draws it (SSAO, fog, depth effects see it)
+    bool readsMaps = false;  // its shader samples fa_tex or another of the maps itself (virtual textures: whole)
     bool usesSun =
         false;  // sky: the snippet reads the sun direction (the twin's "usesSun"): only then is the sun part of the environment's key
     bool animated =
@@ -1645,6 +1740,26 @@ public:
     }
     const ImportLimits& import_limits() const { return importLimits_; }
     TextureAsset* texture(const std::string& path);  // never null (placeholder on failure)
+    // texture(path) for a caller that says with want_texture(), every frame it draws the picture, how finely: with texture
+    // streaming on, only the mip levels asked for are resident. texture(path) is for every other use: it loads them all.
+    TextureAsset* streamed_texture(const std::string& path);
+    AssetVirtual& virtual_textures() { return *virtual_; }
+    VirtualTextureStats virtual_stats() const;
+    // Texture streaming (docs/assets/ASSETS_STREAMING.md): `settings.enabled` false loads what streams whole and turns it
+    // off. `uploadPerFrame`: bytes of new images a frame may take (one always does).
+    void set_texture_streaming(const TextureStreamingSettings& settings, std::uint64_t uploadPerFrame);
+    bool texture_streaming() const { return streaming_ != nullptr; }
+    // Once per drawn frame, before the gather.
+    void update_streaming();
+    // `uvPerPixel`: how much of the uv of `t` a screen pixel covers where it is drawn finest; 0 = not known (every level).
+    void want_texture(const TextureAsset* t, float uvPerPixel);
+    // Loads every level of what was asked for since update_streaming(), now; returns how many images changed (a capture
+    // then draws again).
+    int complete_streaming();
+    TextureStreamingStats streaming_stats() const;
+    const StreamedTexture* streamed(const TextureAsset& t) const;
+    // The quality preset's cap on the streaming budget, in megabytes (textureBudgetMB).
+    void set_streaming_budget_cap(int megabytes);
     // texture(path) for a use that is not colour (a material texture declared "data": true: normals, roughness, masks,
     // heights): the values of the file in any scene, never decoded from sRGB, mips averaged on the stored bytes. Where
     // texture(path) holds them already (a gamma scene, or no sRGB textures) it borrows that GPU image, so nothing is held
@@ -1716,6 +1831,20 @@ public:
         return false;
     }
     MeshAsset* mesh(const std::string& name);  // never null (cube placeholder on failure)
+    // M129.5a (assets_displacement.cpp). The name the mesh of a MeshRenderer is drawn by: `mr.mesh`, or "displaced:<hash>"
+    // when it has a displacement map. mesh() of such a name answers the flat mesh until a bake job has something.
+    const std::string& mesh_name(const MeshRenderer& mr);
+    // Takes what the bake jobs finished and starts the next ones. Once a drawn frame, before the scene is read.
+    void update_displacements(World& world);
+    std::size_t displacement_entries() const { return displaced_.size() + displacedByFields_.size(); }
+    std::uint64_t displacement_bakes() const { return displacementBakes_; }
+    void set_displacement_limits(std::uint64_t maxTriangles, std::uint64_t fallbackTriangles) {
+        displacementTriangles_ = maxTriangles;
+        displacementFallback_ = fallbackTriangles;
+    }
+    bool displacements_loading() const;  // a mesh in use has not its final geometry yet
+    void wait_displacements();           // until none has
+    void set_displacement_upload_budget(std::size_t bytes) { displacementBudget_ = bytes; }
     // The parts `parts` (indices into src.parts) of a mesh as a mesh of their own, for MeshRenderer.materials. It shares
     // the buffers and textures of `src`, lives as long as they do and is made once per list of parts.
     MeshAsset* mesh_subset(MeshAsset& src, const std::vector<int>& parts);
@@ -1820,6 +1949,13 @@ public:
     // and drops the buffers of the procedural ones, which the next use uploads again; the meshes of the next uploads are made with it.
     void set_accel_input(bool on);
     bool accel_input() const { return accelInput_; }
+    // Shared geometry buffers (Renderer::set_geometry_pool): while on, the static opaque parts of models and primitives are
+    // ranges of a few large vertex and index buffers. Skinned, morphed and blended parts, meshes made at run time and every
+    // mesh while ray tracing is on (a BLAS is built from a buffer of its own) keep their own. A change loads the uploaded
+    // meshes again, in place.
+    void set_geometry_pool(bool on);
+    bool geometry_pool() const { return geometryPool_; }
+    GeometryPoolStats geometry_pool_stats() const;
     // The triangles of a part of `mesh` as the light grid takes an emissive one. A file's are made when it is loaded; a mesh
     // made at run time has them made here, on the first ask after each change, so one that never glows costs nothing. Null
     // without set_accel_input(true) and for a mesh with no data to make them from.
@@ -1832,8 +1968,9 @@ public:
     // store): the ray tracing scene frees the BLASes it built from them. Main thread; empty = none.
     void set_mesh_release_hook(std::function<void(const MeshAsset*)> hook) { meshRelease_ = std::move(hook); }
     // Called when a mesh is uploaded with a part whose material has alphaMode "clip" (glTF MASK, a procedural mesh's submesh): the renderer builds
-    // the clip programs then, in the load (a preload, the warm-up), not on the frame that first draws the part. Main thread; empty = none.
-    void set_clip_part_hook(std::function<void()> hook) { clipPartHook_ = std::move(hook); }
+    // the clip programs then, in the load (a preload, the warm-up), not on the frame that first draws the part. `wind` = the part has the wind
+    // channel, so it can sway (at any later moment): the swaying programs and their pipelines too. Main thread; empty = none.
+    void set_clip_part_hook(std::function<void(bool wind)> hook) { clipPartHook_ = std::move(hook); }
     // The same for a mesh with a part of more than four skin influences a vertex: its pipelines have their own vertex layout.
     void set_wide_skin_hook(std::function<void()> hook) { wideSkinHook_ = std::move(hook); }
     void reload(const std::string& path);
@@ -1842,6 +1979,8 @@ public:
     // back to `since`, so a doubt rebuilds the atlas and never leaves a stale one.
     // Paths compare exactly, case-sensitive, as Assets already does for textures.
     std::uint64_t reload_generation() const { return reloadGeneration_; }
+    // Counts the times meshes were made again with no file behind it (clear, a change of their buffers' usage).
+    std::uint64_t mesh_epoch() const { return meshEpoch_; }
     bool reloaded_any_of(std::uint64_t since, const std::set<std::string>& paths) const;
     void clear();
     Json report() const;
@@ -1860,6 +1999,11 @@ public:
     // one logged error, null from then on, until a file of it changes on disk and reload() forgets it). Null for "" or a manifest that did
     // not load. Asking with another path drops the set of the old one.
     const LightmapSetAsset* lightmaps(const std::string& manifestPath);
+    // M126.2b: read the volumes of a streamed world by their directory (the renderer then reads chunks as cells come in).
+    // Takes effect at the next lightmaps().
+    void set_probe_streaming(bool on) { probeStreaming_ = on; }
+    // Every probe of the set: `set.probes`, or for a streamed one the whole file, read on the first call (editor and reports).
+    const ProbeSet& whole_probes(const LightmapSetAsset& set);
     // Whether `entityId` (EntityInfo.id) is lit by a lightmap of `set` when drawn with `mesh` (MeshRenderer.mesh `meshName`): it has an
     // entry for that mesh, the mesh still has the geometry the bake saw (a changed model is reported once, the entity is drawn without a
     // lightmap) and its page loaded. Builds the mesh's lightmap vertices on the first ask.
@@ -1874,7 +2018,9 @@ public:
     // Background loading (Renderer::adopt_background): puts a prepared asset in the cache with its GPU upload, unless it is
     // there already (loaded on first use meanwhile: the prepared one is dropped). `files`: the project files its read and
     // decode used, reported on first use. Returns the GPU bytes uploaded (0 when dropped).
-    std::uint64_t adopt_texture(PreparedTexture& p, std::vector<std::string> files);
+    std::uint64_t adopt_texture(PreparedTexture& p, std::vector<std::string> files, bool full = false);
+    // Every level of the cached texture `path`, when it streams (Renderer::request_full_texture).
+    void want_loaded_texture(const std::string& path);
     std::uint64_t adopt_mesh(const std::string& key, PreparedMesh& p, std::vector<std::string> files);
     bool has_texture(const std::string& key) const { return textures_.count(key) > 0; }
     bool has_data_texture(const std::string& key) const;  // data_texture(key) has nothing left to read
@@ -1925,6 +2071,16 @@ public:
 
 private:
     friend class MeshLoader;
+    friend class AssetStreaming;
+    friend class AssetVirtual;
+    TextureAsset* find_texture(const std::string& path, bool stream);
+    std::unique_ptr<AssetVirtual> virtual_;  // virtual textures (assets_virtual.h); never null
+    std::uint64_t atlasBytes_ = 0;  // atlases and copies of virtual textures, last taken out of the streaming budget
+    void apply_streaming_budget();
+    std::unique_ptr<AssetStreaming> streaming_;  // null while off
+    TextureStreamingSettings streamingSettings_;
+    std::uint64_t uploadPerFrame_ = 0;
+    int streamingBudgetCapMB_ = kTextureStreamingMaxMB;
     struct Failure {
         std::string kind, path, message, hint;
         std::uint64_t limitsGen = 0;  // limitsGen_ when it was noted
@@ -1933,7 +2089,7 @@ private:
     // True (and the record of the failure is dropped, so a new refusal is logged once) when `path` failed as `kind` because it was over
     // an import limit, under limits that are not the current ones: the caller loads it again.
     bool retry_limit_refusal(const char* kind, const std::string& path);
-    TextureAsset* load_texture(const std::string& path, bool data = false);
+    TextureAsset* load_texture(const std::string& path, bool data = false, bool stream = false);
     void destroy_texture(TextureAsset& t);
     // `data`: the pixels are not colour, so the image is never made as sRGB (data_texture).
     void upload_texture(TextureAsset& t, const Image& img, bool mips, bool data = false);
@@ -1948,15 +2104,49 @@ private:
     void use_placeholder(TextureAsset& t);
     MeshAsset* load_mesh(const std::string& name);
     void destroy_mesh(MeshAsset& m);
+    struct Displaced;  // one pair of a mesh and its displacement fields
+    MeshAsset* displaced_mesh(const std::string& name);
+    bool displaced_pending(const Displaced& d) const;
+    void follow(const MeshRenderer& mr, Displaced& d);
+    void forget_displacements();
+    void schedule_displacements(bool now);
+    void poll_displacement(Displaced& d, std::size_t& budget);
+    // Puts up to `budget` bytes more of the cut on the GPU and takes them off it; true once the whole mesh is there.
+    bool upload_displaced(DisplacedUpload& up, const DisplacedCut& cut, std::size_t& budget);  // assets.cpp
+    void commit_displaced(MeshAsset& out, DisplacedUpload& up, const DisplacedCut& cut);       // assets.cpp
+    void drop_displaced_of(const MeshAsset& base);
+    void stale_displacements(const std::string& path);
+    void clear_displacements();
+    std::unordered_map<std::string, std::shared_ptr<Displaced>> displaced_;  // by name
+    struct Asked;  // the fields of a MeshRenderer mesh_name() was asked with
+    std::unordered_multimap<std::size_t, std::shared_ptr<Asked>> displacedByFields_;
+    std::unordered_map<std::string, bool> vertexMaterials_;  // material path -> its shader moves the vertices
+    // What each component was last drawn by, so that a changed value keeps the surface it had until the new one is made.
+    struct Shown {
+        Displaced* to = nullptr;
+        std::uint64_t used = 0;
+    };
+    std::unordered_map<const MeshRenderer*, Shown> shownBy_;
+    std::vector<const MeshRenderer*> badReliefs_;  // with a value that is not finite, to be named once
+    std::size_t displacementBudget_ = 4u << 20;    // of finished cuts that go to the GPU in one frame
+    std::uint64_t displacementTick_ = 0, displacementFirstDone_ = 0, displacementBakes_ = 0;
+    std::uint64_t displacementTriangles_ = displacement::kDefaultTriangles;
+    std::uint64_t displacementFallback_ = displacement::kDefaultFallbackTriangles;
+    bool displacementExported_ = false;
     void destroy_mesh_lightmap(MeshAsset& m);
     void destroy_lightmap_set();
     std::unique_ptr<LightmapSetAsset> lightmapSet_;
     std::string
         lightmapSetPath_;  // the path lightmapSet_ was asked for (kept when it failed, so a bad manifest is read once)
-    bool accelInput_ = false;                            // set_accel_input
+    bool accelInput_ = false;             // set_accel_input
+    bool geometryPool_ = false;           // set_geometry_pool
+    std::unique_ptr<GeometryPool> pool_;  // made when it is first switched on
+    // Where a static part uploaded now goes: the pool, or null for buffers of its own.
+    GeometryPool* upload_pool();
+    void reload_meshes();                                // every uploaded model and primitive, in place
     bool warnedMorphFormat_ = false;                     // upload_morph: the GPU cannot sample RGBA32F (said once)
     std::function<void(const MeshAsset*)> meshRelease_;  // set_mesh_release_hook
-    std::function<void()> clipPartHook_;                 // set_clip_part_hook
+    std::function<void(bool)> clipPartHook_;             // set_clip_part_hook
     std::function<void()> wideSkinHook_;                 // set_wide_skin_hook
     std::shared_ptr<GeoCacheMeshes> geo_;  // geo_caches(); shared so that its destructor is bound where made
     bool geoWait_ = true;                  // set_geometry_cache_wait
@@ -2023,6 +2213,8 @@ private:
     std::uint64_t hdriSerial_ = 0;
     std::unordered_map<std::string, std::unique_ptr<ProbeBakeAsset>> probeBakes_;
     std::uint64_t probeBakeSerial_ = 0;
+    bool probeStreaming_ = false;
+    void load_lightmap_probes(LightmapSetAsset& set, const std::string& manifestPath);
     void destroy_hdri(HdriAsset& h);
     std::unordered_map<std::string, std::unique_ptr<MeshAsset>> meshes_;
     struct MeshSubset {
@@ -2101,6 +2293,7 @@ private:
     std::vector<Failure> failures_;
     std::unordered_map<std::string, std::string> meshSources_;  // mesh key -> source file (for reload)
     std::uint64_t reloadGeneration_ = 0;
+    std::uint64_t meshEpoch_ = 0;
     // The paths of the latest reloads: entry i belongs to generation reloadLogBase_ + i + 1 (the file, and the texture a twin file belongs to).
     std::vector<std::array<std::string, 2>> reloadLog_;
     std::uint64_t reloadLogBase_ = 0;
@@ -2216,6 +2409,35 @@ constexpr gpu::PixelFormat kSceneDepthFormat = gpu::PixelFormat::DepthStencil;
 // first float format the GPU can use, and the display format when it can use none.
 gpu::PixelFormat pick_ldr_cut_format(gpu::PixelFormat display, bool hdrOutput, bool half, bool full);
 
+// The programs that draw mesh clusters (render.meshClusters; mesh_cluster.glsl): the vertex stage that pulls its vertices
+// from a model's cluster buffer with the fragment stage of the engine's program of that pass. Debug is a whole program of
+// its own, for the views "clusters" and "clusterLevels". Vis and Resolve are the whole programs of the visibility buffer
+// (mesh_visbuf.glsl; only where cluster_visibility_supported() says so).
+// A program from two generated ones: the fragment stage of `fragment` with its slots, and the vertex stage of `vertex` with its
+// attributes and slots in place of the other's. So a program that only changes where the vertex goes keeps the fragment shader it had
+// (mesh clusters, the clip leaf cards that sway), which must have been compiled from the same template with the same varyings.
+gpu::ShaderDesc with_vertex_stage(gpu::ShaderDesc fragment, const gpu::ShaderDesc& vertex);
+
+enum class ClusterProgram : int {
+    Main,
+    MainClip,
+    Shadow,
+    ShadowClip,
+    Prepass,
+    PrepassClip,
+    Gbuffer,
+    Debug,
+    Vis,
+    Resolve,
+    Counting,  // the counting debug views: the prepass's vertex stage with mesh.glsl's debug_fs (Gpu::cluster_count_pipeline)
+    Count
+};
+// How a counting view's draw of clusters meets the depth: Add counts every fragment (overdraw, cost), AddVisible only the
+// ones at the depth already there, DepthOnly writes that depth and no colour, Nearest keeps the nearest surface's (uvDensity).
+enum class CountDraw : std::uint32_t { Add, AddVisible, DepthOnly, Nearest };
+// What a cluster is drawn with: the indices 0 .. this - 1 (128 triangles; the ones it does not have are degenerate).
+inline constexpr int kClusterIndices = 384;
+
 // The renderer's shared GPU state: the device (gpu::Device), the frame's command list, the pipeline cache, the samplers,
 // the static buffers and the transient pools. It reaches the GPU only through the device (gpu/device.h) and hands out
 // the interface's handles (gpu/types.h). docs/design/ARCHITECTURE_RENDERING_GPU.md, "How the renderer reaches the device".
@@ -2240,6 +2462,19 @@ public:
     // While one is alive, the pipelines asked for take a clockwise front face: what is drawn is mirrored (an item whose model
     // matrix mirrors, or a camera that does, not both), so its front faces wind the other way round. The variant is made by
     // the first such draw: a scene without a mirror makes none. Put one around the getter of a mesh draw.
+    // nullptr when it could not be made. `clipFragment`: the engine's alphaMode "clip" program of the pass, for the
+    // three programs that cut. `skinned`: the vertex stage that blends the palettes of a skinned model's clusters (none
+    // for Vis and Resolve: the visibility buffer leaves those to the forward pass).
+    const MaterialProgram* cluster_program(ClusterProgram which, bool skinned,
+                                           gpu::ShaderDesc (*clipFragment)(const gpu::Device&,
+                                                                           ClusterProgram) = nullptr);
+    // No vertex buffers: cluster_indices() is all the input assembly reads.
+    gpu::Pipeline cluster_pipeline(const TargetFormat& format, ClusterProgram which, bool skinned, bool doubleSided,
+                                   bool a2c);
+    // The pipeline of ClusterProgram::Counting (made by cluster_program) for a counting debug view.
+    gpu::Pipeline cluster_count_pipeline(const TargetFormat& format, bool skinned, bool doubleSided, CountDraw draw);
+    gpu::Buffer cluster_indices();
+
     class MirroredDraw {
     public:
         MirroredDraw(Gpu& gpu, bool mirrored) : gpu_(gpu), before_(gpu.mirrored_) { gpu_.mirrored_ = mirrored; }
@@ -2432,6 +2667,8 @@ public:
     // True once any of the wind variants above was asked for and could not be made (or was set so by a test): from then on no pass moves a
     // plant, so a plant never moves in one pass (its shadow, its depth, its colour) and holds still in another. Ask it AFTER the *_wind_ready
     // of the pass, which may be the one that fails.
+    // A wind program made outside of Gpu did not build (the clip leaf cards', renderer_clip.cpp): every pass holds still.
+    void fail_wind() { windFailed_ = true; }
     bool wind_failed() const { return windFailed_; }
     void set_wind_failed_for_test(bool failed) { windFailed_ = failed; }
     // `shader` = a program of a custom material (its prepass or prepass_skin), default = the built-in one. The vertex layout is the
@@ -2699,6 +2936,13 @@ public:
         gpu::View view{};
     };
     LightImage write_light_image(int rows, const float* texels);
+    // The same for a view whose texture hardly changes (virtual shadow maps: the page table): the image is kept from frame to
+    // frame and only the rows that differ from what it holds are uploaded. One image per call, from a pool of its own that
+    // restarts with the others.
+    LightImage write_kept_light_image(int rows, const float* texels);
+    void release_kept_light_images();
+    // The rows write_kept_light_image has uploaded since the renderer started (tests: a still view uploads none).
+    std::uint64_t kept_rows_written() const { return keptRowsWritten_; }
     // The image of the previous joint palettes of the motion vectors (M76-P1c, kPrevPaletteWidth wide, the same format and the same rules as
     // write_light_image). One image per call (one per camera job: the frame graph runs after every job has uploaded, so a second camera must
     // not overwrite the first one's texels), from a pool of its own that restarts with the transient buffers: not a slot of the light pool,
@@ -2716,7 +2960,8 @@ public:
     // the sokol frame here, outside any pass, so the pool stays bounded without rewriting a bound buffer.
     void begin_frame() {
         if ((++pipelineTick_ & 15u) == 0 && pipelines_.size() > pipelineCap_) sweep_pipelines();
-        const bool full = transientUsed_ >= 16 || lightImagesUsed_ >= 16 || paletteImagesUsed_ >= 16;
+        const bool full =
+            transientUsed_ >= 16 || lightImagesUsed_ >= 16 || paletteImagesUsed_ >= 16 || keptImagesUsed_ >= 16;
         if (!committed_ && full) commit_frame();
         if (committed_ || full) {
             // The light images the views of the last 256 restarts did not need (a view that had 4K of lights once) are freed.
@@ -2726,7 +2971,7 @@ public:
                 lightImagesPeak_ = 0;
                 lightImagesRestarts_ = 0;
             }
-            transientUsed_ = lightImagesUsed_ = paletteImagesUsed_ = 0;
+            transientUsed_ = lightImagesUsed_ = paletteImagesUsed_ = keptImagesUsed_ = 0;
         }
         committed_ = false;
     }
@@ -2853,7 +3098,10 @@ private:
     };
     std::map<PipelineKey, PipelineEntry> pipelines_;
     bool layoutProbe_ = false;
-    bool mirrored_ = false;  // MirroredDraw
+    bool mirrored_ = false;                                            // MirroredDraw
+    MaterialProgram clusterPrograms_[2 * int(ClusterProgram::Count)];  // the static ones, then the skinned ones
+    std::uint32_t clusterTried_ = 0;                                   // a bit per program
+    gpu::Buffer clusterIndices_{};
     gpu::VertexLayout probedLayout_{};
     std::unordered_set<std::uint32_t>
         failedComputePipelines_;      // shader ids whose compute pipeline the driver refused (one log)
@@ -2874,6 +3122,15 @@ private:
         int rows = 0;
     };
     std::vector<LightImg> lightImages_;  // the pool of write_light_image, restarted with transient_
+    struct KeptImg {
+        LightImg img;
+        gpu::Buffer stage{};
+        std::vector<float> holds;  // the texels of the image
+    };
+    std::vector<KeptImg> keptImages_;  // the pool of write_kept_light_image
+    std::vector<std::pair<int, int>> keptRuns_;
+    std::size_t keptImagesUsed_ = 0;
+    std::uint64_t keptRowsWritten_ = 0;
     std::vector<LightImg>
         paletteImages_;  // the pool of write_palette_image, one image per job (camera) and frame, restarted with transient_
     std::size_t paletteImagesUsed_ = 0;

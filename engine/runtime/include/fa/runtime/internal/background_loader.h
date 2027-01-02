@@ -53,6 +53,7 @@
 #include "fa/core/json.h"
 #include "fa/core/load_trace.h"
 #include "fa/render/renderer.h"
+#include "fa/scene/mesh_displacement.h"
 
 namespace fa {
 
@@ -62,6 +63,7 @@ class BackgroundLoader {
 public:
     static constexpr int kFixedUnitsPerFrame = 4;   // the exact budget of a run that does not depend on the machine
     static constexpr int kMaxInFlight = 16;         // units one job has queued on the IO thread at once
+    static constexpr int kMaxReliefs = 2;           // displaced meshes being made at once
     static constexpr std::size_t kHistory = 16;     // finished jobs load.status still answers for
     static constexpr int kMaxReplayUnits = 100000;  // the most units a replay entry may ask for in one frame
 
@@ -135,6 +137,12 @@ public:
     void stop(LoadTrace* trace);
 
     Frame tick(Renderer* renderer, Audio* audio, const Budget& budget);
+    // What a scene's jobs make the collision files of its displaced colliders with (Collider3D.displaced): the
+    // project's limits. An exported game has its files packed and makes none.
+    void set_reliefs(const displacement::Options& options, bool exportedGame) {
+        reliefOptions_ = options;
+        bakeReliefs_ = !exportedGame;
+    }
     // A scene was loaded: the warm files of the jobs that finished before it are dropped at the second load.
     void scene_loaded();
 
@@ -148,7 +156,10 @@ public:
     struct Shared;  // what a queued item shares with the main thread (background_loader.cpp)
 
 private:
-    enum class UnitKind { Warm, Render, Sound };
+    displacement::Options reliefOptions_;
+    bool bakeReliefs_ = false;
+
+    enum class UnitKind { Warm, Render, Sound, Relief };
     struct Unit {
         std::string path;
         UnitKind kind = UnitKind::Warm;
@@ -156,6 +167,7 @@ private:
         bool trivial = false;  // cached already: nothing to read
         IoQueue::Ticket ticket = 0;
         std::shared_ptr<Shared> shared;
+        std::optional<displacement::Settings> relief;  // UnitKind::Relief: what to bake
     };
     struct Job {
         int id = 0;
@@ -177,9 +189,17 @@ private:
         std::shared_ptr<const Json> root;  // Kind::CellLoad: the scene file, parsed by the scan
         bool cancelled = false;
         bool finished() const { return cancelled || !error.empty() || (scanned && nextTake >= units.size()); }
+        // assets.preload's fullTextures: streamed textures arrive with every mip level.
+        bool full_textures() const {
+            if (kind != Kind::Assets || !props || !props->is_object()) return false;
+            const auto it = props->find("fullTextures");
+            return it != props->end() && it->is_boolean() && it->get<bool>();
+        }
     };
     void submit_scan(Job& job);
-    void submit_units(Job& job, Renderer* renderer);
+    // `front`: the job's next unit is about to be run, so it is submitted whatever else is running.
+    void submit_units(Job& job, Renderer* renderer, bool front = false);
+    int reliefs_running() const;  // UnitKind::Relief units submitted and not yet made
     bool front_ready(const Job& job) const;
     void run_unit(Job& job, Renderer* renderer, Audio* audio, std::uint64_t& uploaded);
     void take_scan(Job& job, Renderer* renderer, Audio* audio);

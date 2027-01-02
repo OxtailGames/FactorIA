@@ -138,7 +138,7 @@ bool RtSurfaces::keys_of(const Source& s, Use& out) {
     out = Use{};
     out.vertex = {part.vb.id, 0, vertices * kRtVertexWords * 4};
     out.index = {part.ib.id, std::uint64_t(std::max(part.ibOffset, 0)), indices * 4};
-    if (part.uv1Vb.id) out.uv1 = {part.uv1Vb.id, 0, vertices * 8};
+    if (part.uv1Vb.id) out.uv1 = {part.uv1Vb.id, std::uint64_t(std::max(part.uv1At, 0)), vertices * 8};
     if (s.positions.id) {
         out.positionStride = s.positionStride;
         out.positionWords = vertices * s.positionStride;
@@ -272,12 +272,24 @@ bool RtSurfaces::ensure_records(std::uint32_t count) {
     gpu::BufferDesc bd;
     bd.size = std::size_t(capacity) * sizeof(RtSurfaceRecord);
     bd.usage.storageBuffer = true;
-    bd.usage.writeTransient = true;
+    bd.usage.copyDst = true;  // not transient: a still frame reads the records written before it (RtScene)
     bd.label = "rt surface records";
     records_ = device_->make_buffer(bd);
-    if (device_->state(records_) != gpu::ResourceState::Valid) {
+    if (staging_.id) device_->destroy_buffer(staging_);
+    staging_ = {};
+    if (device_->state(records_) == gpu::ResourceState::Valid) {
+        bd.usage = {};
+        bd.usage.stagingBuffer = true;
+        bd.usage.writeTransient = true;
+        bd.usage.copySrc = true;
+        bd.label = "rt surface records staging";
+        staging_ = device_->make_buffer(bd);
+    }
+    if (!staging_.id || device_->state(staging_) != gpu::ResourceState::Valid) {
         if (records_.id) device_->destroy_buffer(records_);
         records_ = {};
+        if (staging_.id) device_->destroy_buffer(staging_);
+        staging_ = {};
         no_memory(std::uint64_t(bd.size));
         return false;
     }
@@ -327,6 +339,33 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
                 (need * 4 + 1023) >> 10, (most * 4) >> 10);
         }
     }
+    copy_geometry(list, copies);
+    write_records(list, sources, 0);
+}
+
+bool RtSurfaces::record_behind(gpu::CommandList& list, std::uint32_t front, std::span<const std::uint32_t> kept,
+                               std::span<const Source> sources) {
+    if (!device_ || noMemory_) return true;  // record() writes no record then either
+    if (overBudget_ || !records_.id || front + sources.size() > recordsCapacity_) return false;
+    std::set<std::uint32_t> named;
+    for (const Source& s : sources) named.insert(s.blasId);
+    std::vector<std::uint32_t> gone;
+    for (const auto& [id, use] : uses_)
+        if (!named.contains(id) && !std::binary_search(kept.begin(), kept.end(), id)) gone.push_back(id);
+    std::sort(gone.begin(), gone.end());
+    for (std::uint32_t id : gone) forget_blas(id);
+    if (sources.empty()) return true;
+    if (!geometry_.id) return false;
+    std::vector<Copy> copies;
+    bool fit = true;
+    for (const Source& s : sources) fit = fit && acquire(s, copies);
+    copy_geometry(list, copies);  // also when the rest did not fit: record() takes what is held as copied
+    if (!fit) return false;
+    write_records(list, sources, front);
+    return true;
+}
+
+void RtSurfaces::copy_geometry(gpu::CommandList& list, const std::vector<Copy>& copies) {
     for (const Copy& c : copies) {
         gpu::BufferCopy copy;
         copy.src = c.source;
@@ -336,6 +375,9 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
         copy.size = std::size_t(c.bytes);
         list.copy_buffer_to_buffer(copy);
     }
+}
+
+void RtSurfaces::write_records(gpu::CommandList& list, std::span<const Source> sources, std::uint32_t front) {
     std::vector<RtSurfaceRecord> out;
     out.reserve(sources.size());
     std::set<std::uint64_t> posed;  // a skinned BLAS several instances name is copied once
@@ -363,9 +405,15 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
     }
     gpu::BufferWrite w;
     w.data = gpu::Range{out.data(), out.size() * sizeof(RtSurfaceRecord)};
-    w.buffer = records_;
+    w.buffer = staging_;
     w.size = out.size() * sizeof(RtSurfaceRecord);
     list.write_buffer(w);
+    gpu::BufferCopy written;
+    written.src = staging_;
+    written.dst = records_;
+    written.dstOffset = std::size_t(front) * sizeof(RtSurfaceRecord);
+    written.size = w.size;
+    list.copy_buffer_to_buffer(written);
 }
 
 std::uint64_t RtSurfaces::used_bytes() const { return geometry_.id ? words_.end() * 4 : 0; }
@@ -439,9 +487,11 @@ void RtSurfaces::release() {
         for (const gpu::Sampler sampler : samplers_)
             if (sampler.id) device_->destroy_sampler(sampler);
         if (geometry_.id) device_->destroy_buffer(geometry_);
+        if (staging_.id) device_->destroy_buffer(staging_);
         if (records_.id) device_->destroy_buffer(records_);
     }
     geometry_ = {};
+    staging_ = {};
     records_ = {};
     geometryView_ = {};
     recordsView_ = {};

@@ -1422,6 +1422,16 @@ void run_chunks(ForState& s) {
 }
 }  // namespace
 
+namespace {
+thread_local std::size_t t_helperLimit = ~std::size_t{0};  // HelperLimit
+}  // namespace
+
+HelperLimit::HelperLimit(std::size_t helpers) : previous_(t_helperLimit) {
+    t_helperLimit = std::min(helpers, previous_);
+}
+
+HelperLimit::~HelperLimit() { t_helperLimit = previous_; }
+
 Result<void> parallel_for(std::string_view name, std::size_t count, std::size_t grain,
                           const std::function<void(const Chunk&)>& fn, std::uint64_t seed) {
     if (grain == 0) grain = 1;
@@ -1438,10 +1448,19 @@ Result<void> parallel_for(std::string_view name, std::size_t count, std::size_t 
     s->seed = seed;
     std::size_t helpers = 0;
     if (running() && !inline_mode()) helpers = std::min<std::size_t>(chunks - 1, std::size_t(worker_count()));
+    const std::size_t limit = t_helperLimit;
+    helpers = std::min(helpers, limit);
     std::vector<Handle> hs;
     hs.reserve(helpers);
     for (std::size_t k = 0; k < helpers; ++k)
-        hs.push_back(submit_job(make_job(name, [s] { run_chunks(*s); }, true), {}));
+        hs.push_back(submit_job(make_job(
+                                    name,
+                                    [s, limit] {
+                                        const HelperLimit nested(limit);
+                                        run_chunks(*s);
+                                    },
+                                    true),
+                                {}));
     // The join: a job that is never queued and depends on the helpers. Its wait frame is on this thread while this
     // thread runs its own chunks too, so a helper's chunk that waits for a job under this call (the job that runs
     // this parallel_for) sees the loop and gets an error where it waits, instead of this call returning while that

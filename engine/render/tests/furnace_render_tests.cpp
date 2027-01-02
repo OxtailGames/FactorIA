@@ -623,6 +623,87 @@ TEST_CASE("furnace: screen-space ambient occlusion and reflections, the distance
     }
 }
 
+// M126.1. A floor and a wall in the furnace see each other. The pass replaces the ambient light A of the share c of the hemisphere the wall
+// covers by the wall's own light v_w, so a floor pixel v becomes v + albedo * c * (v_w - A), exactly. With albedo 1 the wall gives back
+// v_w = A + its specular term (2 percent of A), so the floor stays at v within 2 percent. With albedo 0.5 it gives back about half of A and
+// the floor gets darker by 0.5 * c * (A - v_w): one bounce of a furnace that is no longer lossless. c at the two points (0.5 and 1 m from a
+// wall 2 m high, radius 4) is 0.3753 and 0.2693; the march finds 0.65 to 1.25 of it (ssgi_render_tests.cpp).
+TEST_CASE("furnace: screen-space global illumination neither adds nor loses light of its own") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!g.renderer.supports("ssgi") || !g.renderer.supports("environmentMap")) {
+        MESSAGE("skipped: this backend does not run ssgi with an environment map (render.supports)");
+        return;
+    }
+    write_file("assets/furnace_flat.hdr", flat_hdr(kFurnace));
+    for (ColorSpace space : {ColorSpace::Gamma, ColorSpace::Linear})
+        for (float albedo : {1.0f, 0.5f}) {
+            INFO((space == ColorSpace::Gamma ? "gamma" : "linear") << " albedo " << albedo);
+            World w;
+            w.settings().colorSpace = space;
+            w.settings().ambientLight = Color{0, 0, 0, 1};  // the environment is all there is
+            w.settings().environmentMap = "assets/furnace_flat.hdr";
+            const Entity cam = make(w, "cam", {0, 4, 4});
+            w.get<Transform>(cam)->rotation = {-45, 0, 0};
+            auto& c = w.add<Camera>(cam);
+            c.projection = Projection::Perspective;
+            c.fov = 60.0f;
+            Own own(g);
+            REQUIRE_MESSAGE(own.ok, own.error);
+            const auto value = [&](const Image& img, int row) {
+                double sum = 0.0;
+                for (int y = row - 1; y <= row + 1; ++y)
+                    for (int x = 152; x <= 168; ++x) {
+                        const float v = img.pixel(x, y).r;
+                        sum += space == ColorSpace::Linear ? srgb_to_linear(v) : v;
+                    }
+                return sum / 51.0;
+            };
+            // The sky straight ahead of a level camera: the ambient light itself, in the scene's colour space.
+            w.get<Transform>(cam)->rotation = {0, 0, 0};
+            const double A = value(own.picture(w), 90);
+            w.get<Transform>(cam)->rotation = {-45, 0, 0};
+            const auto surface = [&](const char* mesh, Vec3 at, Vec3 scale) {
+                const Entity e = make(w, mesh, at);
+                w.get<Transform>(e)->scale = scale;
+                auto& m = w.add<MeshRenderer>(e);
+                m.mesh = mesh;
+                m.color = Color{albedo, albedo, albedo, 1};
+                m.roughness = 1.0f;
+                m.castShadows = false;
+            };
+            surface("plane", {0, 0, 0}, {40, 1, 40});
+            surface("cube", {0, 1, -0.5f}, {40, 2, 1});
+            const Image off = own.picture(w);
+            PostProcess& p = w.add<PostProcess>(cam);
+            p.ssgiEnabled = true;
+            p.ssgiRadius = 4.0f;
+            p.ssgiThickness = 1.0f;
+            for (int i = 0; i < 31; ++i) own.frame(w);
+            const Image on = own.picture(w);
+            const double wall = value(off, 64);  // the lower half of the wall
+            const struct {
+                int row;
+                double share;
+            } spots[] = {{100, 0.3753}, {112, 0.2693}};
+            // The albedo in the space the shading runs in.
+            const double a = space == ColorSpace::Linear ? double(srgb_to_linear(albedo)) : double(albedo);
+            for (const auto& spot : spots) {
+                const double before = value(off, spot.row), after = value(on, spot.row);
+                const double want = a * spot.share * (wall - A);
+                INFO("row " << spot.row << ": A " << A << " wall " << wall << " floor " << before << " -> " << after
+                            << ", expected change " << want);
+                if (albedo == 1.0f) {
+                    CHECK(std::fabs(after - before) <= 0.02 * before);
+                } else {
+                    CHECK(want < -0.03 * before);  // the case would prove nothing if the bounce changed nothing
+                    CHECK(after - before < 0.65 * want);
+                    CHECK(after - before > 1.25 * want);
+                }
+            }
+        }
+}
+
 TEST_CASE("furnace: the volumetric fog scatters the furnace's ambient light back") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

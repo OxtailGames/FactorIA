@@ -1,12 +1,14 @@
 // make_device(): the factory of the GPU interface (gpu/device.h), and the defaults of Device's non-pure virtuals.
 #include "gpu/device.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
 
+#include "fa/core/features.h"
 #include "gpu/d3d12_device.h"
 #include "gpu/recording_device.h"
 #include "gpu/sokol_device.h"
@@ -129,6 +131,28 @@ bool Device::swapchain_format_supported(PixelFormat format, std::string* why) co
 // ---- queues and hand-offs --------------------------------------------------------------------------------------------
 
 CommandList& Device::begin_commands(const char* label, QueueKind) { return begin_commands(label); }
+
+bool Device::take_uniforms(std::size_t size, bool renderPass) {
+    const std::uint64_t bytes = (std::uint64_t(size) + 255u) & ~std::uint64_t(255);
+    std::uint64_t capacity = limits().uniformBytesPerFrame;
+    if (uniformBudget_ && (!capacity || uniformBudget_ < capacity)) capacity = uniformBudget_;
+    if (capacity) {
+        const bool capture = captureUniforms_.load(std::memory_order_relaxed);
+        // Kept free: 1 MiB from a capture's draws for what is drawn after the captures (their filters), and always 64 KiB
+        // for who sets uniforms beside this device in the same frame (Dear ImGui).
+        const std::uint64_t kept = capture && renderPass ? std::min<std::uint64_t>(1u << 20, capacity / 4)
+                                                         : std::min<std::uint64_t>(64u << 10, capacity / 16);
+        if ((capture && renderPass && capture_uniforms_ran_out()) || uniform_bytes() + bytes > capacity - kept) {
+            if (capture)
+                captureRanOut_.store(true, std::memory_order_relaxed);
+            else
+                uniformDrops_.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+    }
+    uniformUsed_.fetch_add(bytes, std::memory_order_relaxed);
+    return true;
+}
 
 SyncToken Device::issue_token(QueueKind queue) {
     const int i = std::size_t(queue) < std::size_t(kQueueKinds) ? int(queue) : 0;
@@ -290,7 +314,13 @@ Result<std::unique_ptr<Device>> make_device(Backend backend, const DeviceInit& i
     DeviceInit init = initIn;
     init.hooks = with_registered_hooks(initIn.hooks);
     if (backend != Backend::D3d12 && backend != Backend::Vulkan) mark_hooks_unsupported(init.hooks, backend);
-    if (backend == Backend::Recording) return std::unique_ptr<Device>(std::make_unique<RecordingDevice>(init));
+    if (backend == Backend::Recording) {
+        // It draws nothing: a tool for tests and the commands that check a game without a GPU, in no exported player.
+        if (!feature_on(player_features(), Feature::DevCommands))
+            return feature_unavailable_error("the recording GPU backend", Feature::DevCommands,
+                                             "the option that asks for it");
+        return std::unique_ptr<Device>(std::make_unique<RecordingDevice>(init));
+    }
     const Backend built = built_sokol_backend();
     if (backend == Backend::D3d12) {
         D3d12Options options;

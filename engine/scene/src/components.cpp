@@ -2405,6 +2405,12 @@ static void register_core_and_2d(TypeRegistry& r) {
         .field("layer", &ParticleEmitter::layer, "Draw order. Higher layers draw on top.")
         .enum_field("blend", &ParticleEmitter::blend, {"alpha", "additive", "multiply"},
                     "Compositing of particles: additive is ideal for sparks, fire, magic and neon effects.")
+        .field("castShadow", &ParticleEmitter::castShadow,
+               "The particles cast a shadow with shadow maps (no ray tracing): each one takes its alpha of the sun's "
+               "light and of up to three point, spot or area lights from the opaque surfaces and terrain under it, "
+               "and keeps its colour of the rest. For smoke, dust, steam. False (default): no shadow. An additive or "
+               "screen-space emitter casts none; trails cast none; lights traced with rays ignore it. A sub-emitter "
+               "has its own castShadow.")
         .field("autoDestroy", &ParticleEmitter::autoDestroy,
                "Destroy the entity automatically once it is not emitting and all its particles died. Use with "
                "burst > 0 and emitting = false for one-shot effects (explosions, pickups).")
@@ -2908,6 +2914,28 @@ static void register_meshes_and_lights(TypeRegistry& r) {
         .field("receiveShadows", &MeshRenderer::receiveShadows, "Receive shadows from shadow-casting lights.")
         .field("uvScale", &MeshRenderer::uvScale, "Texture tiling [u, v]; 2 repeats the texture twice.")
         .asset_field(
+            "displacementMap", &MeshRenderer::displacementMap, "texture",
+            "Height map that builds real geometry: project path of an image (a 16-bit PNG keeps its 16 bits), or \"\" "
+            "(default) for none. A static mesh is subdivided where the map has detail and its surface moves along the "
+            "smooth normal by (value - displacementMiddle) * displacementScale, so the silhouette, the shadows and ray "
+            "tracing show the relief. Read with the uv and uvScale of `texture`. Not for skinned or morphed models nor "
+            "for a `material` with vertex(). docs/assets/ASSETS_DISPLACEMENT.md.")
+        .enum_field("displacementChannel", &MeshRenderer::displacementChannel, {"r", "g", "b", "a"},
+                    "The channel of displacementMap that holds the height. A greyscale picture has it in r, g and b.")
+        .field("displacementScale", &MeshRenderer::displacementScale,
+               "Metres of the model (before Transform scale) between the values 0 and 1 of displacementMap. Negative "
+               "digs where the map is bright; 0 = no displacement.")
+        .range(-100, 100)
+        .field(
+            "displacementMiddle", &MeshRenderer::displacementMiddle,
+            "The value of displacementMap that leaves the surface where it is: 0.5 (default) moves both ways, 0 only "
+            "outwards.")
+        .range(0, 1)
+        .field("displacementError", &MeshRenderer::displacementError,
+               "How far the built geometry may be from the map, in metres of the model. 0 (default): a hundredth of "
+               "displacementScale. Lower makes more triangles, up to the project's render.displacementTriangles.")
+        .range(0, 100)
+        .asset_field(
             "material", &MeshRenderer::material, "material",
             "Project-relative path of a custom material, a *.material.json file (e.g. "
             "\"materials/water.material.json\"), "
@@ -3147,9 +3175,23 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "overlap them a little, so no gap of air shows between them. Translucency and path tracer only.")
         .range(0, 255)
         .field("solidShadow", &MeshRenderer::solidShadow,
-               "Ray traced shadows: true makes this transmissive mesh block the light whole, like an opaque one. False "
-               "(default) lets the light through in the colour of the glass (baseColor times transmission, and the "
-               "attenuation of a volume). Nothing changes for a mesh with transmission 0, nor in shadow maps.")
+               "true makes this transmissive or translucentShadow mesh block the light whole, like an opaque one, with "
+               "ray traced shadows and with shadow maps. False (default) lets the light of the sun and of 3 local "
+               "lights through glass in its colour (baseColor times transmission, and the attenuation of a volume). "
+               "Nothing changes for a mesh with transmission 0 and no translucentShadow.")
+        .field("translucentShadow", &MeshRenderer::translucentShadow,
+               "With shadow maps (no ray tracing), a blended mesh (its material's alphaMode \"blend\", or an alpha "
+               "below 1 without a material) casts a shadow that lets light through: its colour times its alpha are "
+               "taken from the light, so several multiply in any order. False (default): a solid shadow. It needs "
+               "castShadows; opaque meshes and glass (transmission above 0, which does this by itself) ignore it.")
+        .enum_field("cutoutShadow", &MeshRenderer::cutoutShadow, {"hard", "soft", "auto"},
+                    "The shadow-map shadow of a cut-out mesh (leaves, hair cards, fences: alphaMode \"clip\", glTF "
+                    "MASK). hard (default) = the holes are cut at alphaCutoff. soft = the cut varies over the mesh's "
+                    "surface around alphaCutoff and the light's shadow filter averages it, so the shadow follows the "
+                    "alpha and does not crawl as the camera moves; it is smoothest with soft shadows. auto = soft "
+                    "where the picture smooths the edges with alpha to coverage (a model's own cut-out parts with "
+                    "MSAA), hard elsewhere. Nothing changes for a mesh without cut-out parts, nor for a light traced "
+                    "with rays.")
         .field("subsurface", &MeshRenderer::subsurface,
                "Strength 0..1 of the screen-space subsurface scattering (skin, wax, marble): the diffuse light "
                "of the surface is blurred over subsurfaceRadius metres, so light that enters the lit side leaves "
@@ -3173,6 +3215,28 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "0..15: the layer of this mesh for decals. A Decal draws on it when bit decalLayer of its `layers` "
                "mask is set (a `layers` of 0 matches every layer). Drawn since M73.5b.")
         .range(0, 15)
+        .field("inGroundTexture", &MeshRenderer::inGroundTexture,
+               "For a static mesh lying on a terrain with groundTexture on (a road, a path, a painted patch): it is "
+               "composed once into the terrain's texture, seen from above, instead of drawn by itself. The faces that "
+               "look down are not composed; its colour, normal, roughness, metallic and occlusion are. A composed "
+               "mesh casts no shadow and rays (shadows, reflections, GI) do not see it, as they do not see the "
+               "terrain. An unlit, glowing, blended, skinned or virtual textured mesh, one with levels of detail or a "
+               "custom material and one whose centre is over no such terrain are drawn by themselves as before. Moving "
+               "or changing it "
+               "recomposes the pages under it. Default false (docs/rendering/RENDERING_GROUND.md).")
+        .field("groundBlend", &MeshRenderer::groundBlend,
+               "Metres: for a mesh standing on a terrain with groundTexture on, its colour, normal and roughness fade "
+               "into the ground's over this height above it, so a rock or a wall meets the ground without a hard "
+               "edge. 0 (default) = off. Not with a custom material, blending or an emissive texture "
+               "(docs/rendering/RENDERING_GROUND.md).")
+        .range(0, 100)
+        .field(
+            "lightChannels", &MeshRenderer::lightChannels,
+            "Bit mask of the light channels of this mesh, bits 0..7 (1 = channel 0, 2 = channel 1, 4 = channel 2 ..."
+            "; -1 = every channel): a Light lights the mesh only when its lightChannels share a bit with it. Default "
+            "1, the channel every light is on by default. 0 = no light reaches it (ambient, sky, emissive and "
+            "baked light remain). It does not change shadows: the mesh still casts them (castShadows).")
+        .range(-1, 255)
         .field("weatherResponse", &MeshRenderer::weatherResponse,
                "0..1: how much the Weather's look shows on this mesh (default 1). The engine's lit shader darkens a "
                "porous (not metallic) surface and makes it shinier when it is wet (Weather wetness), and lays snow "
@@ -3192,9 +3256,10 @@ static void register_meshes_and_lights(TypeRegistry& r) {
             "and the weight grows toward the crown. 0 (default) = only the scene's wind (sceneWind) moves it. The "
             "GPU moves the vertices, in the colour pass, the shadow maps, the depth prepass and its motion vectors "
             "alike, so there is no cost on a mesh without the channel. The graphics preset's vegetationQuality "
-            "chooses the levels: off = none, cheap = the trunk, full = trunk, branches and leaves. A skinned, "
-            "morphed or lightmapped mesh, one with a material of its own or alphaMode \"clip\", and the path "
-            "tracer and ray tracing, stay still. docs/OUTDOORS.md, \"Wind\".")
+            "chooses the levels: off = none, cheap = the trunk, full = trunk, branches and leaves. The cut-out "
+            "parts of an alphaMode \"clip\" glTF material (leaf cards) sway with the rest. A skinned, morphed or "
+            "lightmapped mesh, one with a custom material, and the path tracer and ray tracing, stay still. "
+            "docs/OUTDOORS.md, \"Wind\".")
         .range(0, 10)
         .field("windFrequency", &MeshRenderer::windFrequency,
                "Plants (M111.2b): swings per second of the trunk's sway, 0..20; the branches swing about 3 times and "
@@ -3347,6 +3412,29 @@ static void register_meshes_and_lights(TypeRegistry& r) {
             "centre in the light's forward direction), stored as six faces of 254 texels, so 1024 x 512 or more "
             "is useful. Area lights ignore it (a warning says so once). "
             "Empty = none. Drawn since M73.1b; render.supports lightCookies.")
+        .asset_field(
+            "function", &Light::function, "material",
+            "A light function: a *.material.json of kind \"light\" whose mask() snippet draws the colour of the "
+            "light's picture, and may move over time (caustics, a projector, passing clouds, a lamp that flickers). "
+            "It is a cookie that is drawn: a spot light projects it through its cone, a directional light repeats it "
+            "every `size` metres, a point light reads it all around like a panorama cookie, and it multiplies the "
+            "light's colour. It takes the place of `cookie` (give a picture to the function as a texture param "
+            "instead). The picture is redrawn only when the light can be seen and the function reads the time "
+            "(at most 16 pictures a frame, the oldest first). Area lights ignore it (a warning says so once). "
+            "Empty = none. render.supports lightFunctions. Guide: docs/rendering/RENDERING_LIGHT_FUNCTIONS.md.")
+        .field("functionParams", &Light::functionParams,
+               "Values for the params and textures of `function`, an object keyed by the name declared in the "
+               "material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), "
+               "project-relative paths for textures. Example: {\"speed\": 2.5}. Unnamed params keep the material's "
+               "defaults. Lights with the same function and the same values share one picture. Ignored while "
+               "`function` is empty.")
+        .field("lightChannels", &Light::lightChannels,
+               "Bit mask of the light channels this light shines on, bits 0..7 (1 = channel 0, 2 = channel 1, 4 = "
+               "channel 2 ...; -1 = every channel): it lights a mesh only when the MeshRenderer's (or Terrain's) "
+               "lightChannels share a bit with it. Default 1, so a scene that sets no channels is lit as before. It "
+               "filters light only: shadows are still cast by every mesh that casts them, and the volumetric fog, "
+               "lightmap bakes and ray traced bounces ignore it (docs/rendering/RENDERING_LIGHT_FUNCTIONS.md).")
+        .range(-1, 255)
         .asset_field("ies", &Light::ies, "any",
                      "An IES profile (.ies file, LM-63 photometric type C; import it with assets.import) with the "
                      "measured light distribution of a real lamp, on a point or spot light. The profile's nadir "
@@ -3361,7 +3449,9 @@ static void register_meshes_and_lights(TypeRegistry& r) {
             "down to a power of two; 0 = from the distance to the camera (1024, 512 per face of a point light, "
             "smaller as the camera moves away from the light's range). When the maps do not fit the atlas "
             "(SceneSettings.shadowAtlasSize) the largest are halved, the least important first, down to 128 for "
-            "the sun and 64 for the others.")
+            "the sun and 64 for the others. With SceneSettings.shadowMethod virtual the sun ignores it, and for "
+            "a point, spot or area light it caps the finest level of its pages (rounded up to a power of two from "
+            "128; 0 = up to 4096).")
         .range(0, 4096)
         .field(
             "shadowBias", &Light::shadowBias,
@@ -3464,7 +3554,13 @@ static void register_meshes_and_lights(TypeRegistry& r) {
         .field("layers", &Decal::layers,
                "Bit mask 0..65535 of the MeshRenderer.decalLayer values this decal draws on: bit 0 is layer 0, bit 1 "
                "layer 1, up to bit 15. 0 (default) = every layer.")
-        .range(0, 65535);
+        .range(0, 65535)
+        .field("inGroundTexture", &Decal::inGroundTexture,
+               "For a static mark on the ground: over a terrain with groundTexture on, the decal is composed once into "
+               "the terrain's texture instead of projected in every pixel every frame, so it costs nothing to draw "
+               "however many there are. It then paints only the terrain (and what is composed before it), not other "
+               "meshes, and `layers` is not read. Moving or changing it recomposes the pages under it. Elsewhere it is "
+               "drawn as any decal. Default false.");
 }
 
 // Feature::Lighting3D
@@ -3676,6 +3772,99 @@ static void register_lighting3d(TypeRegistry& r) {
                "Culling mask, the deny list: an entity with one of these tags (or a parent that has) is not in the "
                "captures (use it for the player or for particles). Default [].")
         .elements("string");
+
+    r.add<ProbeVolumeComponent>(
+         "ProbeVolume",
+         "Probe volume: one component that gives a level its bounce light with no size to think about. lightmap.bake "
+         "places probes in bricks of 4x4x4, dense (`minSpacing`) near the static geometry that receives light and "
+         "sparse (`maxSpacing`) in the open air, moves the ones that fall inside walls and stores the light around "
+         "each (spherical harmonics, how far the surfaces are, and how much sky it sees). A MeshRenderer that "
+         "receives global illumination and has no lightmap of its own takes its ambient light from the probes around "
+         "it, the way it does from a LightProbeGroup, and a probe behind a wall does not light it. The lattice is "
+         "aligned with the world: the entity's rotation and scale do not turn it. Where several volumes cover a point "
+         "the one with the finer cells there wins, then the lower entity id. A volume has at most 4096 bricks and "
+         "65536 "
+         "probes. probes.preview says what a volume places without baking. docs/rendering/RENDERING_PROBE_VOLUMES.md.",
+         "3D")
+        .enum_field(
+            "mode", &ProbeVolumeComponent::mode, {"baked", "realtime"},
+            "baked (default): the light is traced by lightmap.bake and stored in a file next to the lightmaps. "
+            "realtime: the probes are captured while the game runs, as RealtimeGI captures its grid, so a light that "
+            "moves or a door that opens is followed; no bake is needed (a bake's placement is used when there is one, "
+            "and its light is shown where the device cannot capture).")
+        .field(
+            "fitScene", &ProbeVolumeComponent::fitScene,
+            "true (default): the box of the volume is that of the static geometry that receives light, grown by "
+            "one coarse cell (maxSpacing); size and offset are ignored. false: the box is `size` around the entity's "
+            "world position + `offset`.")
+        .field("size", &ProbeVolumeComponent::size,
+               "[x, y, z] metres: the box of the volume when fitScene is false. Bricks are placed to cover it, so the "
+               "probes can reach a little past it. Default [20, 6, 20].")
+        .field("offset", &ProbeVolumeComponent::offset,
+               "[x, y, z] metres: where the box's centre is relative to the entity's world position, when fitScene is "
+               "false. Default [0, 0, 0].")
+        .field("minSpacing", &ProbeVolumeComponent::minSpacing,
+               "Metres between two probes near geometry, 0.25..100. Default 1. Halving it makes about four times the "
+               "probes along walls and floors.")
+        .range(0.25f, 100)
+        .field(
+            "maxSpacing", &ProbeVolumeComponent::maxSpacing,
+            "Metres between two probes in open air, default 8. It is minSpacing times a power of two (1, 2, 4, 8, 16, "
+            "32 or 64); another value is an error that names the two valid ones next to it.")
+        .range(0.25f, 6400)
+        .field("density", &ProbeVolumeComponent::density,
+               "What counts as near geometry, 0..8, in cells: a brick is split in eight while a triangle of a static "
+               "receiver lies within `density` of its cells. 0 splits only the bricks geometry crosses. Default 1.")
+        .range(0, 8)
+        .field("skyOcclusion", &ProbeVolumeComponent::skyOcclusion,
+               "true (default): the probes keep how much sky they see apart from the rest of their light, and the "
+               "current sky is applied when an object is lit, so one bake follows a sky that changes. false: the sky "
+               "of the moment of the bake is baked into the light.")
+        .field("intensity", &ProbeVolumeComponent::intensity,
+               "0..16: multiplies the light the volume gives. Changing it does not need a bake. Default 1.")
+        .range(0, 16)
+        .field("bounce", &ProbeVolumeComponent::bounce,
+               "0..1: how much of the light beyond the first bounce is kept (0 = one bounce off the surfaces, 1 = "
+               "every bounce the bake traces). Default 1.")
+        .range(0, 1)
+        .field("backfaceTolerance", &ProbeVolumeComponent::backfaceTolerance,
+               "0.02..0.9: a probe is inside geometry when more than this fraction of its rays hit the back of a "
+               "surface first. The bake moves such a probe out, up to 0.45 of its cell; one that cannot leave is not "
+               "used. Default 0.25.")
+        .range(0.02f, 0.9f)
+        .field("maxDistance", &ProbeVolumeComponent::maxDistance,
+               "Metres, 1..1000: the farthest surface a probe sees; farther counts as this distance in the depth a "
+               "probe keeps to stop light leaking through walls. Keep it above twice maxSpacing. Default 30.")
+        .range(1, 1000)
+        .field("showTags", &ProbeVolumeComponent::showTags,
+               "Culling mask, the allow list: an array of tag names, default [] = everything. When it is not empty the "
+               "volume places its probes only around the entities that have one of these tags or a parent that does. "
+               "Every static mesh still blocks and bounces light.")
+        .elements("string")
+        .field("hideTags", &ProbeVolumeComponent::hideTags,
+               "Culling mask, the deny list: no probes are placed around an entity with one of these tags (or a parent "
+               "that has); it still blocks and bounces light. Default [].")
+        .elements("string")
+        .field(
+            "showGizmo", &ProbeVolumeComponent::showGizmo,
+            "Draws the bricks of the baked volume in the editor's Scene view. The game never draws them. Default true.")
+        .field("hours", &ProbeVolumeComponent::hours,
+               "Hours of the day, numbers from 0 to under 24, at most 12, for example [6, 9, 12, 17, 20, 0]: the bake "
+               "stores one set of light for each, with the scene's TimeOfDay put at that hour. Empty (default): one "
+               "set, at the scene's present time. A scene with no TimeOfDay component cannot use it.")
+        .elements("number")
+        .field("probesPerFrame", &ProbeVolumeComponent::probesPerFrame,
+               "mode realtime, 1..32: how many probes are captured a frame (six pictures each), which is its cost; a "
+               "graphics preset may cap it and RealtimeGI grids take their share of the same 32 first. Default 4.")
+        .range(1, 32)
+        .field("resolution", &ProbeVolumeComponent::resolution,
+               "mode realtime: texels per side of one of the six pictures of a capture, 16 (default) or 32; any "
+               "number between them is taken as 16.")
+        .range(16, 32)
+        .field("hysteresis", &ProbeVolumeComponent::hysteresis,
+               "mode realtime, 0..0.99: how much of a probe's old value a new capture keeps. Higher flickers less and "
+               "reacts later. Default 0.9.")
+        .range(0, 0.99f);
 }
 
 // No feature: the keyframed 2D clips of `clips` are 2D game functionality, so the playable profile has the Animator too. Only its
@@ -4634,6 +4823,21 @@ static void register_physics3d(TypeRegistry& r) {
             "procedural mesh "
             "made with mesh.create() (the collider is rebuilt whenever the mesh is updated). Use the same value as the "
             "MeshRenderer so the collider matches what is drawn.")
+        .field(
+            "meshError", &Collider3D::meshError,
+            "convex / mesh shapes of a .gltf/.glb model: 0 (default) collides with the source mesh. Above 0, with a "
+            "coarser mesh no further than this from it (metres of the model, before Transform scale), cut from its "
+            "mesh clusters: the same bytes on every platform. A project makes the model's cluster file when the "
+            "collider loads and the cache has none, whatever the import settings. Exports pack it for the models that "
+            "scenes and prefabs give a meshError; one set only by a script has it in a desktop export with "
+            "render.meshClusters true. When the cut cannot be made the source mesh collides and a warning says why.")
+        .range(0, 1000)
+        .field("displaced", &Collider3D::displaced,
+               "convex / mesh shapes: true collides with what the displacementMap of the entity's MeshRenderer draws, "
+               "the same on every platform and within meshError of that geometry. meshError 0 takes a quarter of "
+               "displacementScale, from 0.005 to 0.05, and at most 200000 triangles. A `mesh` given here that is not "
+               "the MeshRenderer's wins, with a warning. false (default) collides with the mesh without the relief. "
+               "When the geometry cannot be made the plain mesh collides and a warning says why.")
         .field(
             "offset", &Collider3D::offset,
             "Shape center offset [x, y, z] from the entity origin, scaled and rotated with the entity (for convex and "
@@ -7059,6 +7263,26 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "bytes a texel, 2048 x 2048 = 16 MB); when they do not fit, the maps shrink, then the least "
                "important is dropped, the same every frame.")
         .range(512, 8192)
+        .enum_field(
+            "shadowMethod", &SceneSettings::shadowMethod, {"cascades", "virtual"},
+            "How the shadows of the lights are stored. cascades (default): shadowCascades maps of the sun and one "
+            "map a face for each lamp, all in one atlas. virtual: the maps of the sun and of the point, spot and area "
+            "lights are made of pages of 128 x 128 texels, only the pages the screen looks at exist, their texel is "
+            "about the size of a pixel near and far, and a page is kept until something in it changes, so a still "
+            "picture draws no shadow. Needs compute shaders (render.supports virtualShadows); elsewhere, and in the "
+            "captures of probes, the cascades and the atlas are drawn, with one warning "
+            "(docs/rendering/RENDERING_VIRTUAL_SHADOWS.md).")
+        .field("shadowPageBudget", &SceneSettings::shadowPageBudget,
+               "shadowMethod virtual: the most pages resident at once, 64..3600. 900 (default) = 64 MB; 3600 = "
+               "256 MB. A quality preset may lower it. When the screen asks for more, the shadows get coarser in "
+               "half-level steps, the least important lamp first and the sun last; only if even the coarsest pages "
+               "do not fit do the least important lamps cast none.")
+        .range(64, 3600)
+        .field("shadowPageBias", &SceneSettings::shadowPageBias,
+               "shadowMethod virtual: levels added to the one each pixel asks for, -2..4. 0 (default) = a shadow "
+               "texel no larger than a pixel; 1 = texels twice as wide, a quarter of the pages; -1 = half as wide, "
+               "four times the pages.")
+        .range(-2, 4)
         .field("contactShadows", &SceneSettings::contactShadows,
                "Master switch of the screen-space contact shadows: the lights with Light.contactShadowLength above 0 "
                "march a short ray toward the light through the depth the camera sees and shadow what it runs into, "
@@ -7308,7 +7532,27 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         .field("skidMarkPoints", &SceneSettings::skidMarkPoints,
                "Skid marks: points of all the vehicles' marks of the scene together; the oldest strips go first. "
                "4000 (default) is about 600 m of marks; 0 = no marks (docs/VEHICLES.md, \"Feel\").")
-        .range(0, 20000);
+        .range(0, 20000)
+        .enum_field(
+            "softwareRays", &SceneSettings::softwareRays, {"off", "on", "high"},
+            "Bounced light traced in compute shaders through distance fields of the scene, on a GPU with no ray "
+            "tracing hardware: a diffuse gather that replaces the ambient light where the camera "
+            "sees it, from lit points that hold the sun, the point and spot lights, emissive surfaces and one more "
+            "bounce. off (default) = nothing is built and nothing changes. on = meshes that stand still in their "
+            "shape and the terrain are in the traced world (import setting distanceField), one ray for each 4x4 "
+            "pixels a frame; it costs GPU time every frame and about 80 MB of GPU memory at 1080p. high = one ray "
+            "for each 2x2 pixels: less noise, more GPU time. Needs compute shaders (render.supports softwareRays); not "
+            "used in XR "
+            "eyes. docs/SOFTWARE_RAYS.md.")
+        .enum_field(
+            "globalIllumination", &SceneSettings::globalIllumination, {"none", "probes", "screen", "gather"},
+            "Which technique brings bounced diffuse light to each pixel, in one setting. none (default) = the other "
+            "fields decide (PostProcess.ssgiEnabled, softwareRays) and nothing changes. probes = no per-pixel "
+            "technique: only probe volumes, RealtimeGI, lightmaps and ambient light. screen = screen-space GI "
+            "(PostProcess.ssgi* numbers). gather = probes on the screen that trace the screen, then the distance "
+            "fields of the scene, then the sky; where the GPU or the graphics preset cannot, screen, then probes. "
+            "Other than none it replaces ssgiEnabled and softwareRays; rayTracing.gi perPixel and the path tracer "
+            "still win. docs/GLOBAL_ILLUMINATION.md.");
 
     // M103.4: fog-of-war memory of one viewer.
     r.add<TileMemory>(

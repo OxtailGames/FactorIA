@@ -2,6 +2,7 @@
   "editor": {
     "inspector_drawers": {
       "say": {
+        "channel": "Channel {bit} ({on}): {tip}",
         "emptyPalette": "(empty: default palette {palette})",
         "layer": "Layer {bit} ({on}): {tip}",
         "noFilesOfType": "No {type} files in the project.",

@@ -163,8 +163,14 @@ Mat4 local_sample_matrix(const LocalTileFit& fit, const ShadowTile& tile, int at
 std::size_t local_shadow_region_texels(int lights, const std::vector<LocalShadowRecord>& records) {
     if (records.empty() || lights <= 0) return 0;
     std::size_t n = std::size_t(lights);
-    for (const LocalShadowRecord& r : records)
-        n += std::size_t(kLocalShadowHeaderTexels) + r.tiles.size() * std::size_t(kLocalShadowTileTexels);
+    for (const LocalShadowRecord& r : records) {
+        if (r.kind < 3) {
+            n += std::size_t(kLocalShadowHeaderTexels) + r.tiles.size() * std::size_t(kLocalShadowTileTexels);
+            continue;
+        }
+        n += std::size_t(r.kind == 4 ? kPagedCubeTexels : kPagedSpotTexels);
+        for (const PagedShadowFace& f : r.paged.faces) n += std::size_t(f.finest >= 0 ? f.floats / 4 : 0);
+    }
     return n;
 }
 
@@ -183,6 +189,41 @@ void pack_local_shadow_region(int lights, const std::vector<LocalShadowRecord>& 
         h[3] = r.softness;
         h[4] = r.bias;
         h[5] = r.normalBias;
+        if (r.kind >= 3) {
+            const PagedShadow& p = r.paged;
+            const bool cube = r.kind == 4;
+            h[6] = p.levelBias;
+            h[7] = float(p.markSlot);
+            h[8] = p.nearPlane;
+            h[9] = p.farPlane;
+            h[10] = 2.0f * p.tanHalf / 4096.0f;  // metres per texel of mip 0 at distance 1
+            h[11] = p.tanHalf;
+            const int faces = cube ? 6 : 1;
+            std::size_t table = at + std::size_t(cube ? kPagedCubeTexels : kPagedSpotTexels);
+            for (int f = 0; f < faces; ++f) {
+                const PagedShadowFace& face = p.faces[std::size_t(f)];
+                float* t = h + 12 + f * 4;
+                t[0] = float(table);
+                t[1] = float(face.finest);
+                t[2] = float(face.finestCap);
+                t[3] = 0.0f;
+                if (face.finest < 0 || !face.table || face.floats <= 0) continue;
+                std::copy(face.table, face.table + face.floats, texels + table * 4);
+                table += std::size_t(face.floats / 4);
+            }
+            if (!cube) {
+                const Vec3 axes[3] = {p.right, p.up, p.forward};
+                for (int a = 0; a < 3; ++a) {
+                    float* t = h + 16 + a * 4;
+                    t[0] = axes[a].x;
+                    t[1] = axes[a].y;
+                    t[2] = axes[a].z;
+                    t[3] = 0.0f;
+                }
+            }
+            at = table;
+            continue;
+        }
         at += kLocalShadowHeaderTexels;
         for (const LocalShadowTileRecord& t : r.tiles) {
             float* p = texels + at * 4;

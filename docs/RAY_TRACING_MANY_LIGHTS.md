@@ -52,6 +52,8 @@ These are lit by the loop over the lights, with shadow maps as in `traced` witho
 - transparent meshes (blended or with `transmission`) and subsurface scattering;
 - meshes with a custom or full-shader material, and with clear coat, sheen, anisotropy, hair, leaf shading or a changed specular or IOR;
 - impostors, water and shells;
+- meshes whose `lightChannels` is not 1 (channel 0 alone);
+- lights with a `Light.function`, lights off channel 0 (`Light.lightChannels`) and `Baked` ones, on every mesh;
 - the volumetric fog, for a light with `Light.volumetric` above 0;
 - cameras other than the main one: a second view, a render texture and the two eyes of a headset.
 
@@ -68,6 +70,8 @@ a mesh of the second line, draws the maps of all the lights, so its cost is the 
 - **Baked lights** are in the lightmaps and are not sampled. An emissive mesh that was also baked into lightmaps gives its light twice
   with `gi` `off`.
 - The directional light keeps its own rays, as in `traced`.
+- With `shadowMethod: "virtual"` the lamps' shadow pages are drawn as if the rays did not shadow them: the picture is right, the
+  work of the pages is not saved.
 - A light the pixels rarely choose is noisier than one that dominates, more so with hundreds of overlapping lights.
 - A backend or device that cannot run the passes keeps the raster's lights and maps, says why once in the log, and `reason` says it.
 

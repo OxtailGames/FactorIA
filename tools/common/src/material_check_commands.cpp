@@ -9,6 +9,7 @@
 #include "assets_internal.h"
 #include "fa/core/capability.h"
 #include "fa/core/strings.h"
+#include "fa/scene/mesh_displacement.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/world.h"
@@ -32,9 +33,9 @@ constexpr std::size_t kMaxWarnings = 200;
 constexpr std::size_t kMaxEntityIds = 5;  // entities named in a scene warning
 constexpr std::size_t kMaxGltfJson = 16u << 20;
 
-const std::vector<std::string> kCodes = {"too_dark",          "too_bright",          "metal_too_dark",
-                                         "partial_metalness", "value_out_of_range",  "ior_out_of_range",
-                                         "ior_on_metal",      "coloured_reflectance"};
+const std::vector<std::string> kCodes = {"too_dark",          "too_bright",           "metal_too_dark",
+                                         "partial_metalness", "value_out_of_range",   "ior_out_of_range",
+                                         "ior_on_metal",      "coloured_reflectance", "displacement_ignored"};
 
 double round3(double v) { return std::floor(v * 1000.0 + 0.5) / 1000.0; }
 Json rgb_json(Vec3 c) { return Json::array({round3(c.x), round3(c.y), round3(c.z)}); }
@@ -76,9 +77,9 @@ struct Report {
         w["field"] = field;
         w["value"] = std::move(value);
         if (luminanceLinear) w["luminanceLinear"] = std::floor(*luminanceLinear * 10000.0 + 0.5) / 10000.0;
-        w["range"] = std::move(range);
+        if (!range.is_null()) w["range"] = std::move(range);
         w["why"] = std::move(why);
-        w["preset"] = preset;
+        if (!preset.empty()) w["preset"] = preset;
         const std::string key = w.dump(-1, ' ', false, Json::error_handler_t::replace);
         if (ignore.count(code)) {
             ignored.insert(key);
@@ -524,9 +525,34 @@ void check_replaced_colors(const std::string& id, const Json& mr, const ModelFil
 }
 
 // A MeshRenderer as its JSON. Model files are noted in `reader.uses` and checked at the end.
+// A displacement map that will not build any geometry: a material with vertex(), or a mesh that stands for no surface.
+void check_displacement(const Reader& reader, const Json& mr, const Surface& s, Report& out) {
+    const std::string map = member_string(mr, "displacementMap");
+    if (map.empty()) return;
+    tooling_detail::ProjectRootScope root{fs::path_from_utf8(reader.projectDir)};
+    const std::string material = member_string(mr, "material");
+    std::string why;
+    if (!material.empty() && displacement::material_moves_vertices(fs::normalize(material))) {
+        why = "The material has vertex(), which moves the vertices itself, so the map is not applied. Put the relief "
+              "in vertex(), or use a material without one.";
+    } else {
+        std::string mesh = member_string(mr, "mesh");
+        if (mesh.empty()) mesh = "cube";
+        const ImportLimits limits = assets_detail::project_import_limits_or_default(reader.projectDir);
+        const auto fit = displacement::can_displace(mesh, limits);
+        if (!fit)
+            why = fit.error().message + ". " + fit.error().hint;
+        else if (const auto source = displacement::read_source(mesh, limits))
+            why = displacement::source_warning(*source);
+    }
+    if (!why.empty())
+        out.add(s, "displacement_ignored", "MeshRenderer.displacementMap", map, Json(), std::move(why), "");
+}
+
 void check_mesh_renderer(Reader& reader, const std::string& id, const Json& mr, Report& out, Skipped& skipped) {
     Surface s;
     s.where = Json::object({{"entity", id}});
+    check_displacement(reader, mr, s, out);
     if (auto it = mr.find("unlit"); it != mr.end() && it->is_boolean() && it->get<bool>()) {
         skipped.add(s.where, "MeshRenderer.unlit: it is not lit, so physical values do not apply");
         return;
@@ -816,7 +842,9 @@ void register_material_check_commands(CommandRegistry& registry, const std::stri
             "Codes: too_dark (darker than charcoal), too_bright (brighter than fresh snow), metal_too_dark, "
             "A brightness warning adds luminanceLinear and its range is {minLuminanceLinear, maxLuminanceLinear}. "
             "partial_metalness (between 0 and 1 over a whole surface), value_out_of_range, ior_out_of_range (under 1.3 "
-            "or over 2.5), ior_on_metal, coloured_reflectance (a tinted specularColor on a non-metal). A color that a "
+            "or over 2.5), ior_on_metal, coloured_reflectance (a tinted specularColor on a non-metal), "
+            "displacement_ignored (a displacementMap that builds no relief: material with vertex(), a skinned, morph, "
+            "animated or blended mesh, no UVs, or two sides on the same points). A color that a "
             "texture multiplies, an exactly white color, unlit and custom-lit materials and see-through surfaces "
             "(blend, "
             "color alpha, transmission) are not judged for brightness. A model file's materials are checked, not the "

@@ -61,6 +61,25 @@ void native_finish_image(Device& device, Image image, int mipmaps);
 GpuIdentity native_gpu_identity(Backend backend, const NativeDevice& native, const void** adapter);
 // Drops the adapter reference native_gpu_identity kept (the SokolDevice destructor; null is fine; nothing off D3D11).
 void native_release_adapter(const void* adapter);
+// OpenGL only (gpu_info.cpp): GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS of the sokol context, which a GL 4.3 driver may give
+// as 0; -1 on every other backend.
+int native_gl_fragment_storage_blocks();
+// OpenGL 4.3 and GLES 3.1 only: GL_MAX_SHADER_STORAGE_BLOCK_SIZE of the sokol context (128 MB on many phones); 0 on every
+// other backend and when the driver does not say.
+std::uint64_t native_gl_storage_block_size();
+
+// Direct3D 11 only (readback_d3d11.cpp): an ID3D11Buffer for a BufferDesc with usage.indirect. D3D11 reads arguments only
+// from a buffer made with D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS, which sokol_gfx cannot ask for, so
+// SokolDevice::make_buffer injects this one (sg_buffer_desc::d3d11_buffer) and releases its own reference once sokol
+// holds one (native_d3d11_release_buffer; null is fine). Null when it cannot be made.
+const void* native_d3d11_make_indirect_buffer(Device& device, const BufferDesc& desc);
+void native_d3d11_release_buffer(const void* buffer);
+// Direct3D 11 and OpenGL 4.3 (readback_d3d11.cpp, readback_gl.cpp): the indirect calls sokol_gfx does not have, on the
+// immediate context after the pipeline and bindings sokol applied. The caller has checked the arguments. `primitive` and
+// `index` are the pipeline's (OpenGL names them in the call; Direct3D 11 already has them set).
+void native_draw_indexed_indirect(Device& device, Buffer args, std::size_t offset, int drawCount, int stride,
+                                  PrimitiveType primitive, IndexType index);
+void native_dispatch_indirect(Device& device, Buffer args, std::size_t offset);
 
 // GPU->CPU readback of the start of a storage buffer WITHOUT waiting (SokolDevice::request_buffer_read, which the Hi-Z
 // culling of renderer_hiz.cpp uses): a small ring of staging buffers. request() queues a copy of the first `bytes`

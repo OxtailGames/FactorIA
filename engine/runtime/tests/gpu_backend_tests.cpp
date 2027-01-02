@@ -145,6 +145,27 @@ TEST_CASE("gpu backend: render.asyncCompute and render.multiThreadRecording load
     CHECK((b.error().message + " " + b.error().hint).find("/render/asyncCompute") != std::string::npos);
 }
 
+TEST_CASE("gpu backend: render.gpuDriven is off unless asked, round-trips and teaches when wrong") {
+    TempProject plain("driven-plain");
+    auto s = load_project(plain.path());
+    REQUIRE(s.ok());
+    CHECK_FALSE(s->renderGpuDriven);
+    CHECK_FALSE(s->to_json().contains("render"));
+
+    TempProject on("driven-on", R"(, "render": { "gpuDriven": true })");
+    auto t = load_project(on.path());
+    REQUIRE_MESSAGE(t.ok(), t.error().message);
+    CHECK(t->renderGpuDriven);
+    CHECK(t->to_json()["render"]["gpuDriven"] == true);
+    t->renderGpuDriven = false;
+    CHECK_FALSE(t->to_json().contains("render"));
+
+    TempProject bad("driven-bad", R"(, "render": { "gpuDriven": 1 })");
+    auto b = load_project(bad.path());
+    REQUIRE_FALSE(b.ok());
+    CHECK((b.error().message + " " + b.error().hint).find("/render/gpuDriven") != std::string::npos);
+}
+
 TEST_CASE(
     "gpu backend: choose_gpu_backend orders EngineConfig, the variable and the project, and warns for a missing one") {
     // Nothing asked: auto, no warning.
@@ -499,4 +520,74 @@ TEST_CASE("gpu backend: a headless engine uses the asked backend and the report 
     CHECK_FALSE(e.init(cfg(proj), nullptr, &err));
     CHECK(err.find("FA_GPU_BACKEND") != std::string::npos);
     CHECK(err.find("vulkan") != std::string::npos);
+}
+
+TEST_CASE("mesh clusters: render.meshClusters is off by default, round-trips and teaches when wrong") {
+    TempProject plain("clusters-plain");
+    auto s = load_project(plain.path());
+    REQUIRE(s.ok());
+    CHECK_FALSE(s->renderMeshClusters);
+    CHECK_FALSE(s->to_json().contains("render"));
+
+    TempProject on("clusters-on", R"(, "render": { "meshClusters": true })");
+    auto t = load_project(on.path());
+    REQUIRE_MESSAGE(t.ok(), t.error().message);
+    CHECK(t->renderMeshClusters);
+    CHECK(t->to_json()["render"]["meshClusters"] == true);
+    t->renderMeshClusters = false;
+    CHECK_FALSE(t->to_json().contains("render"));
+
+    TempProject bad("clusters-bad", R"(, "render": { "meshClusters": "yes" })");
+    auto b = load_project(bad.path());
+    REQUIRE_FALSE(b.ok());
+    CHECK((b.error().message + " " + b.error().hint).find("/render/meshClusters") != std::string::npos);
+}
+
+TEST_CASE("mesh clusters: render.meshClusterBudget is unwritten by default, round-trips, is clamped and teaches") {
+    TempProject plain("budget-plain");
+    auto s = load_project(plain.path());
+    REQUIRE(s.ok());
+    CHECK(s->renderMeshClusterBudget == 0);
+    CHECK_FALSE(s->to_json().contains("render"));
+
+    TempProject on("budget-on", R"(, "render": { "meshClusterBudget": 128 })");
+    auto t = load_project(on.path());
+    REQUIRE_MESSAGE(t.ok(), t.error().message);
+    CHECK(t->renderMeshClusterBudget == 128);
+    CHECK(t->to_json()["render"]["meshClusterBudget"] == 128);
+    t->renderMeshClusterBudget = 0;
+    CHECK_FALSE(t->to_json().contains("render"));
+
+    TempProject low("budget-low", R"(, "render": { "meshClusterBudget": 1 })");
+    auto l = load_project(low.path());
+    REQUIRE_MESSAGE(l.ok(), l.error().message);
+    CHECK(l->renderMeshClusterBudget == 16);
+
+    TempProject bad("budget-bad", R"(, "render": { "meshClusterBudget": "lots" })");
+    auto b = load_project(bad.path());
+    REQUIRE_FALSE(b.ok());
+    CHECK((b.error().message + " " + b.error().hint).find("/render/meshClusterBudget") != std::string::npos);
+}
+
+TEST_CASE("cluster visibility: render.clusterVisibility is auto by default, round-trips and teaches when wrong") {
+    TempProject plain("clustervis-plain");
+    auto s = load_project(plain.path());
+    REQUIRE(s.ok());
+    CHECK(s->renderClusterVisibility == "auto");
+    CHECK_FALSE(s->to_json().contains("render"));
+
+    TempProject off("clustervis-off", R"(, "render": { "clusterVisibility": "off" })");
+    auto t = load_project(off.path());
+    REQUIRE_MESSAGE(t.ok(), t.error().message);
+    CHECK(t->renderClusterVisibility == "off");
+    CHECK(t->to_json()["render"]["clusterVisibility"] == "off");
+    t->renderClusterVisibility = "auto";
+    CHECK_FALSE(t->to_json().contains("render"));
+
+    TempProject bad("clustervis-bad", R"(, "render": { "clusterVisibility": "of" })");
+    auto b = load_project(bad.path());
+    REQUIRE_FALSE(b.ok());
+    const std::string said = b.error().message + " " + b.error().hint;
+    CHECK(said.find("/render/clusterVisibility") != std::string::npos);
+    CHECK(said.find("off") != std::string::npos);
 }

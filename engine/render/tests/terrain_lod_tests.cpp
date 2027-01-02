@@ -9,6 +9,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
+#include <vector>
 
 #include "terrain_lod.h"
 
@@ -216,17 +218,21 @@ namespace {
 
 // Every vertex on an edge of a selected node must lie on the (piecewise linear) edge of each node it touches. Returns the number of
 // vertices compared; fails the test case with the worst gap otherwise.
-std::size_t check_watertight(const Setup& s, const TerrainSelection& sel, Vec3 cam, float tolerance) {
+std::size_t check_watertight(const Setup& s, const TerrainSelection& sel, Vec3 cam, float tolerance,
+                             const std::function<Vec3(const TerrainNode&, int, int)>& relief = nullptr,
+                             float flatBeyond = 1e30f) {
     struct Box {
         Vec3 lo, hi;
     };
     std::vector<Box> boxes(sel.nodes.size());
     for (std::size_t i = 0; i < sel.nodes.size(); ++i) terrain_node_box(s.g, sel.nodes[i], boxes[i].lo, boxes[i].hi);
     const float eps = 0.01f;
+    // Fine vertices can be a few millimetres apart while they morph: the segment that holds a point is looked for tighter.
+    const float along = relief ? 1.0e-4f : eps;
     std::size_t compared = 0;
     float worst = 0.0f;
     auto pos = [&](const TerrainNode& n, int gx, int gz) {
-        return terrain_vertex_position(*s.h, s.g, s.ranges, n, gx, gz, cam);
+        return relief ? relief(n, gx, gz) : terrain_vertex_position(*s.h, s.g, s.ranges, n, gx, gz, cam);
     };
     for (std::size_t a = 0; a < sel.nodes.size(); ++a)
         for (std::size_t b = 0; b < sel.nodes.size(); ++b) {
@@ -238,14 +244,32 @@ std::size_t check_watertight(const Setup& s, const TerrainSelection& sel, Vec3 c
             const bool overlapX = std::min(A.hi.x, B.hi.x) - std::max(A.lo.x, B.lo.x) > eps;
             const bool overlapZ = std::min(A.hi.z, B.hi.z) - std::max(A.lo.z, B.lo.z) > eps;
             if (!((touchX && overlapZ) || (touchZ && overlapX))) continue;
-            CHECK(std::abs(int(sel.nodes[a].level) - int(sel.nodes[b].level)) <= 1);
+            // Neighbours are one level apart at most. With relief, a node wholly beyond the distance the relief ends at may touch
+            // much finer ones: every one of their vertices lies on level 0's surface there.
+            const int levelA = int(sel.nodes[a].level) - int(sel.nodes[a].fine),
+                      levelB = int(sel.nodes[b].level) - int(sel.nodes[b].fine);
+            const Box& coarser = levelA > levelB ? A : B;
+            const float dx = std::max({coarser.lo.x - cam.x, 0.0f, cam.x - coarser.hi.x});
+            const float dz = std::max({coarser.lo.z - cam.z, 0.0f, cam.z - coarser.hi.z});
+            if (std::sqrt(dx * dx + dz * dz) < flatBeyond) CHECK(std::abs(levelA - levelB) <= 1);
             // the edge of B that A touches, as a polyline of B's vertices
             const bool alongZ = touchX && overlapZ;  // the shared border runs along z (a vertical line x = const)
             const bool bIsRight = alongZ ? std::fabs(A.hi.x - B.lo.x) < eps : std::fabs(A.hi.z - B.lo.z) < eps;
             const int aSide = bIsRight ? 32 : 0,
                       bSide = bIsRight ? 0 : 32;  // the vertex row or column each node has on the border
+            // A fine node's border with a coarser one has no vertex of its own: each is one of the coarser node's.
+            const bool shared = sel.nodes[a].fine > 0 && levelA < levelB;
             for (int k = 0; k <= 32; ++k) {
                 const Vec3 p = pos(sel.nodes[a], alongZ ? aSide : k, alongZ ? k : aSide);
+                if (shared) {
+                    float nearest = 1e30f;
+                    for (int j = 0; j <= 32; ++j)
+                        nearest =
+                            std::min(nearest, length(pos(sel.nodes[b], alongZ ? bSide : j, alongZ ? j : bSide) - p));
+                    const float t = alongZ ? p.z : p.x;
+                    const float lo = alongZ ? B.lo.z : B.lo.x, hi = alongZ ? B.hi.z : B.hi.x;
+                    if (t > lo + eps && t < hi - eps) worst = std::max(worst, nearest);
+                }
                 // find the segment of B's border polyline that holds p
                 const float t = alongZ ? p.z : p.x;
                 float bestY = 0.0f;
@@ -254,7 +278,7 @@ std::size_t check_watertight(const Setup& s, const TerrainSelection& sel, Vec3 c
                     const Vec3 q0 = pos(sel.nodes[b], alongZ ? bSide : j, alongZ ? j : bSide);
                     const Vec3 q1 = pos(sel.nodes[b], alongZ ? bSide : j + 1, alongZ ? j + 1 : bSide);
                     const float t0 = alongZ ? q0.z : q0.x, t1 = alongZ ? q1.z : q1.x;
-                    if (t >= t0 - eps && t <= t1 + eps) {
+                    if (t >= t0 - along && t <= t1 + along) {
                         const float u = t1 > t0 ? std::clamp((t - t0) / (t1 - t0), 0.0f, 1.0f) : 0.0f;
                         bestY = q0.y + (q1.y - q0.y) * u;
                         found = true;
@@ -268,6 +292,37 @@ std::size_t check_watertight(const Setup& s, const TerrainSelection& sel, Vec3 c
     CHECK(worst <= tolerance);
     return compared;
 }
+
+// One layer with a rough height map of 64 x 64 texels, 2 m a tile, that moves the ground 30 cm from black to white.
+struct Relief {
+    fa::TerrainReliefLayers layers;
+    fa::TerrainReliefMaps maps;
+    Relief() {
+        layers.count = 1;
+        layers.layer[0].map = "rough";
+        layers.layer[0].scale = 0.3f;
+        layers.layer[0].tileSize = 2.0f;
+        maps.size = 64;
+        maps.slices = 1;
+        maps.mask = 1;
+        maps.levels.emplace_back(64 * 64);
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x)
+                maps.levels[0][std::size_t(y * 64 + x)] = std::uint16_t(hash2(x, y, 3) & 0xFFFF);
+        for (int side = 32; side >= 1; side /= 2) {
+            const auto& up = maps.levels.back();
+            std::vector<std::uint16_t> down(std::size_t(side) * std::size_t(side));
+            for (int y = 0; y < side; ++y)
+                for (int x = 0; x < side; ++x) {
+                    const std::size_t at = std::size_t(y * 4 * side + x * 2), below = at + std::size_t(2 * side);
+                    down[std::size_t(y * side + x)] =
+                        std::uint16_t((std::uint32_t(up[at]) + up[at + 1] + up[below] + up[below + 1] + 2) / 4);
+                }
+            maps.levels.push_back(std::move(down));
+        }
+    }
+    TerrainReliefSource source() const { return {&maps, &layers, 0.0f}; }
+};
 
 }  // namespace
 
@@ -290,6 +345,85 @@ TEST_CASE("select_terrain_nodes: no cracks where the levels change, for many cam
             compared += check_watertight(t, sel, cam, 0.01f);
         }
     }
+}
+
+TEST_CASE("terrain relief: finer nodes near the camera, with no cracks between them or with level 0") {
+    Relief r;
+    // {quality, distance, tileSize, fine levels}: in the second the fine levels all end before the relief does.
+    struct Knob {
+        float quality, distance, tile;
+        int levels;
+    };
+    for (const Knob knob : {Knob{1.0f, 24.0f, 2.0f, 4}, Knob{3.0f, 90.0f, 8.0f, 2}}) {
+        r.layers.layer[0].tileSize = knob.tile;
+        Setup s(257, 256.0f, knob.quality, 60.0f);  // 1 m cells
+        std::size_t compared = 0;
+        const Vec3 places[] = {{0.3f, 0, 0.7f}, {-30.5f, 0, 41.25f}, {100.0f, 0, -100.0f}, {-127, 0, 5}};
+        for (Vec3 cam : places) {
+            const int c = int(cam.x + 128.0f), row = int(cam.z + 128.0f);
+            cam.y = s.g.y_of(float(s.h->at(c, row))) + 1.7f;
+            const TerrainReliefView view = terrain_relief_view(s.g, s.ranges, r.layers, knob.distance, 4'000'000, cam);
+            REQUIRE(view.on);
+            CHECK(view.levels == knob.levels);
+            TerrainSelection sel;
+            select_terrain_nodes(s.g, s.bounds, s.ranges, cam, nullptr, sel, &view);
+            int finest = 0;
+            std::uint64_t triangles = 0;
+            for (const TerrainNode& n : sel.nodes) {
+                finest = std::max(finest, int(n.fine));
+                if (n.fine) triangles += kTerrainTrianglesPerNode;
+            }
+            CHECK(finest == view.levels);
+            CHECK(triangles <= terrain_relief_triangles(view.cell, view.levels, view.distance));
+            const TerrainReliefSource source = r.source();
+            compared += check_watertight(
+                s, sel, cam, 0.002f,
+                [&](const TerrainNode& n, int gx, int gz) {
+                    return terrain_relief_position(*s.h, s.g, s.ranges, view, source, n, gx, gz);
+                },
+                view.distance);
+        }
+        CHECK(compared > 1000);
+    }
+}
+
+TEST_CASE("terrain relief: the budget takes levels away, and nothing without a map or a budget") {
+    const Relief r;
+    Setup s(257, 256.0f);
+    const Vec3 cam{0, 100, 0};
+    std::uint64_t last = 0;
+    for (int levels = 1; levels <= kTerrainMaxFineLevels; ++levels) {
+        const std::uint64_t n = terrain_relief_triangles(1.0f, levels, 24.0f);
+        CHECK(n > last);
+        last = n;
+    }
+    const std::uint64_t two = terrain_relief_triangles(1.0f, 2, 24.0f);
+    const TerrainReliefView view = terrain_relief_view(s.g, s.ranges, r.layers, 24.0f, int(two), cam);
+    CHECK(view.on);
+    CHECK(view.levels == 2);
+    CHECK_FALSE(terrain_relief_view(s.g, s.ranges, r.layers, 24.0f, 0, cam).on);
+    CHECK_FALSE(terrain_relief_view(s.g, s.ranges, fa::TerrainReliefLayers{}, 24.0f, 500'000, cam).on);
+    // A budget under one level leaves level 0's own vertices to move.
+    const TerrainReliefView coarse = terrain_relief_view(s.g, s.ranges, r.layers, 24.0f, 1000, cam);
+    CHECK(coarse.on);
+    CHECK(coarse.levels == 0);
+}
+
+TEST_CASE("terrain relief: the height blend keeps the weights summing to one and favours the higher layer") {
+    float w[3] = {0.5f, 0.5f, 0.0f};
+    const float h[3] = {0.9f, 0.1f, 1.0f};
+    fa::terrain_blend_heights(w, h, 3, 1.0f);
+    CHECK(w[0] + w[1] + w[2] == doctest::Approx(1.0f));
+    CHECK(w[0] > 0.9f);
+    CHECK(w[2] == 0.0f);  // a layer that is not painted stays out
+    float same[2] = {0.5f, 0.5f};
+    const float level[2] = {0.3f, 0.3f};
+    fa::terrain_blend_heights(same, level, 2, 1.0f);
+    CHECK(same[0] == doctest::Approx(0.5f));
+    float off[2] = {0.25f, 0.75f};
+    const float uneven[2] = {1.0f, 0.0f};
+    fa::terrain_blend_heights(off, uneven, 2, 0.0f);
+    CHECK(off[0] == 0.25f);
 }
 
 TEST_CASE("select_terrain_nodes: the selection of a 4097 x 4097 terrain stays small and fast") {
@@ -317,4 +451,11 @@ TEST_CASE("select_terrain_nodes: the selection of a 4097 x 4097 terrain stays sm
     CHECK(sel.nodes.size() < 400);
     CHECK(sel.visited < 2000);
     CHECK(bestMs < 50.0);  // a safety net, 1000x the time of a normal machine
+}
+
+TEST_CASE("terrain relief: a GPU whose vertex shaders read too few textures keeps the ground flat") {
+    CHECK(terrain_relief_fits(0));   // no such limit (Direct3D, Metal, WebGPU)
+    CHECK(terrain_relief_fits(16));  // the least GLES 3 and WebGL2 allow
+    CHECK(terrain_relief_fits(kTerrainReliefVertexTextures));
+    CHECK_FALSE(terrain_relief_fits(kTerrainReliefVertexTextures - 1));
 }

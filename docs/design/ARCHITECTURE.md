@@ -17,6 +17,7 @@ layout, the AI integration, the feedback loop and the testing rules; the rest is
 - [Rendering, the stackable 2D effects](ARCHITECTURE_RENDERING_SPRITEFX.md): `SpriteFx` (M105): the per-frame table texture of the effect rows, what the quads carry, the shader, the padding of the quads, the cap.
 - [Rendering, big worlds](ARCHITECTURE_RENDERING_BIGWORLDS.md): the renderer's side of M75: occlusion culling on the CPU and the GPU (depth pyramid), the floating origin, terrain, levels of detail.
 - [Rendering, the GPU interface](ARCHITECTURE_RENDERING_GPU.md): `fa::gpu` (M77): Device and CommandList, the handle and threading rules, barriers inside the backends, how sokol maps, RecordingDevice, how to convert an `sg_*` call site.
+- [Rendering, GPU-driven drawing](ARCHITECTURE_RENDERING_GPU_DRIVEN.md): indirect draws and dispatches on every backend with compute, and the geometry pool (shared vertex and index pages).
 - [Rendering, the D3D12 backend](ARCHITECTURE_RENDERING_D3D12.md): the engine's own Direct3D 12 device (M77): descriptors and heaps, shaders and pipelines, passes, timers, asynchronous reads, the window, its tests.
 - [Rendering, the Vulkan backend](ARCHITECTURE_RENDERING_VULKAN.md): the engine's own Vulkan device (M77): loading without a link, memory, barriers, uploads, descriptors, SPIR-V shaders, layouts, pipelines, render passes, the command list, its tests.
 - [Rendering, device hooks for vendor SDKs](ARCHITECTURE_RENDERING_HOOKS.md): how Streamline, FidelityFX and XeSS take part (and the low-latency seam, "Low latency (M78)") in making the D3D12 and Vulkan devices and swapchains (M78): extensions, features and queues, wrapped functions and objects, swapchains made or wrapped, present callbacks, degrading without failing.
@@ -24,6 +25,8 @@ layout, the AI integration, the feedback loop and the testing rules; the rest is
 - [Rendering, the scene's acceleration structures](ARCHITECTURE_RT_SCENE.md): what the renderer puts in the BLASes and the TLAS each frame (M79-P1s): one BLAS per submesh and its compaction, the instances traced and skipped, the cap, the mask bits, the per-instance record buffer, the floating origin, the tests.
 - [Rendering, what a ray hit can read](ARCHITECTURE_RT_SURFACE.md): the texture table of compute kernels (D3D12, Vulkan and Metal argument buffers), and what else a hit reads of its surface (M125).
 - [Rendering, the grid of lights in world space](ARCHITECTURE_LIGHT_GRID.md): the lights any point of the world gets (M125), for traced hits: levels and cells, the floating origin, the short list and the random choice with its probability, emissive meshes, the GPU buffers, the costs and limits.
+- [Rendering, software rays](ARCHITECTURE_SOFTWARE_RAYS.md): the world a GPU without ray-tracing hardware traces (M126.3): distance fields of meshes, clipmaps of pages round the camera, lit points per voxel, the march, one diffuse gather.
+- [Rendering, global illumination](ARCHITECTURE_GLOBAL_ILLUMINATION.md): `SceneSettings.globalIllumination` and the screen-probe gather (M126.4).
 - [Rendering, the ray traced effects](ARCHITECTURE_RT_EFFECTS.md): the scaffold every ray traced effect shares (M79-P2a-1): the pass, the bindings of every kernel in each backend, the 400-byte constants, the kernel table and how to add a row, hard shadows and how the lit pass reads them, the fallbacks, the tests.
 - [Rendering, ray traced shadows of point, spot and area lights](ARCHITECTURE_RT_SHADOWS.md): which lights are traced (cap 3, sticky slots), the two kernels and the packed image, the denoiser signal, how the lit pass reads it, the maps that are skipped, the fallbacks (M79-P2a-3).
 - [Rendering, shadows from hundreds of lights](ARCHITECTURE_RT_MANY_LIGHTS.md): `localShadows` `many` (M125): the reservoirs, the three kernels and their images, temporal and spatial reuse, the denoised light, what the lit pass reads, which draws keep the raster's lights.
@@ -34,6 +37,9 @@ layout, the AI integration, the feedback loop and the testing rules; the rest is
 - [Rendering on several queues and threads](ARCHITECTURE_RENDERING_QUEUES.md): the shadow views recorded on job threads, the depth pyramid on the async compute queue, the switches and why the picture stays the same (M77-P10d).
 - [Rendering from another place](ARCHITECTURE_RENDERING_VIEW.md): the editor's free camera and `game.screenshot`'s `view`: a value handed to the renderer, and the two sets of camera queries.
 - [Rendering, the thin G-buffer](ARCHITECTURE_RENDERING_GBUFFER.md): the albedo and material images drawn after the prepass only when something asks (DLSS Ray Reconstruction guides, the debug views albedo and material, M79-P0c): formats, what each draw writes, the request, the tests.
+- [Rendering, virtual textures](ARCHITECTURE_RENDERING_VIRTUAL.md): pages and their file, the cache and its atlases, the feedback pass, where the page table is bound and why, what reads the coarse copy (M128).
+- [Rendering, the ground texture](ARCHITECTURE_RENDERING_GROUND.md): terrain layers, roads and decals composed into pages.
+- [Mesh clusters](ARCHITECTURE_MESH_CLUSTERS.md): a dense mesh cut into small clusters at every level of detail, the invariants that keep every cut closed, the `.fclu` file, its reader and cache, and how they are drawn (M129.2, M129.3a).
 - [Rendering, the PostProcess stack](ARCHITECTURE_POSTPROCESS.md): the linear HDR frame, the `PostProcess` data, the effect order and the CPU resolve, the stack's passes, history and the final pass.
 - [Rendering, the post-processing effects](ARCHITECTURE_RENDERING_POST.md): the grading and lens effects, radial blur and transient screen effects, outline, ambient occlusion, prepass, depth of field, the MetalFX wrapper and the renderer's MetalFX stage.
 - [Rendering, motion vectors and temporal antialiasing](ARCHITECTURE_RENDERING_TEMPORAL.md): the camera jitter, the velocity image and who writes it (meshes, skinned meshes, sprites, particles, the reactive mask), the temporal antialiasing resolve, the texture LOD bias (M76).
@@ -42,6 +48,7 @@ layout, the AI integration, the feedback loop and the testing rules; the rest is
 - [Rendering, the lighting of M73](ARCHITECTURE_RENDERING_LIGHTING.md): the shader files of the mesh program, the texture slots, the feature rows and the new fields.
 - [Rendering, the 2D global illumination field](ARCHITECTURE_RENDERING_GI2D.md): the emission, occluder and distance images of a 2D camera, the contract the radiance cascades read ("2D GI field: what P3b reads"), snapping, caps.
 - [Rendering, shadows and decals of M73](ARCHITECTURE_SHADOWS_DECALS.md): the shadow atlas, the shadows of point and spot lights, the decals.
+- [Rendering, coloured shadows without rays](ARCHITECTURE_SHADOW_TINT.md): the maps of what goes through glass and translucent meshes, the image in the rays' layout, the passes and their limits (M127.2).
 - [Volumetric fog and light shafts](ARCHITECTURE_VOLUMETRIC.md): the plan, the march and apply passes, the combination with the analytic fog, the bounds, the stats.
 - [Subsurface scattering](ARCHITECTURE_SUBSURFACE.md): the diffusion profile and its fit, the sss draw, the depth-aware blur and add passes, the fallback, the limits.
 - [Area lights, the LTC tables](ARCHITECTURE_AREA_LIGHTS.md): the fitted Linearly Transformed Cosines tables, the CPU reference of the polygon integral, `ltc.glsl`.
@@ -232,7 +239,7 @@ becomes the engine roadmap.
   doctest executable has them; doctest's own `--source-file` would match the raw `__FILE__`, which has slashes on
   Ninja and backslashes under MSBuild). The ctest entry `tooling_split_check` (`cmake/fa_doctest_split_check.cmake`,
   plain CMake) fails unless the entries together list exactly the test cases of the whole executable, each once.
-  `fa_test_runtime` is `runtime_1` ... `runtime_4` (label `runtime`), a quarter of its files each: `fa_add_tests(<module>
+  `fa_test_runtime` is `runtime_1` ... `runtime_4` (label `runtime`), a quarter of its files each, and `fa_test_render` the same: `fa_add_tests(<module>
   PARTS <n>)` splits any module this way.
   Entries run at the same time, so two test cases never share a fixed name outside their process: temp folders come
   from `fa::fs::make_temp_dir` (they carry the process id) and servers bind port 0. The one shared name is the

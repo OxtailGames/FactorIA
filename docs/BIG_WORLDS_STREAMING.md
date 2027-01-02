@@ -197,8 +197,12 @@ queued when the cell is applied or unloaded and delivered with the other game ev
   proxies (`hlodDistance`, `hlodProxiesLoading`, `hlodProxiesReady`, `hlodProxiesShown`, `hlodProxiesFailed`,
   `hlodProxyLoadsStarted`), the totals since the scene started (`loadsStarted`, `loadsCancelled`, `cellsApplied`,
   `unloadsDone`, `bytesLoaded`), what the last frame did (`appliedThisFrame`, `unloadedThisFrame`, `unitsThisFrame`),
-  `maxLoadsInFlight`, `maxAppliesPerFrame`, `budget`, `pending` (the cells that are not at rest) and `lastError`. A test
-  steps frames until `pending` is empty and `cellsQueued` is 0.
+  `maxLoadsInFlight`, `maxAppliesPerFrame`, `budget`, `pending` (the cells that are not at rest), `lastError` and
+  `probesReady` (false while the baked probe volumes of a loaded cell are still being read or, in a run that draws its
+  frames, uploaded: [RENDERING_PROBE_VOLUMES.md](rendering/RENDERING_PROBE_VOLUMES.md)). A test steps frames until
+  `pending` is empty, `cellsQueued` is 0 and `probesReady` is true. `probesReady` is about the picture, not the world:
+  wait for it before showing or comparing a frame, and decide nothing of the simulation by it (it depends on what is
+  drawn and, in a timed run, on the machine).
 
 Both are read-only. A script that waits for them checks that its scene is still the current one first. Tests count units of work,
 not milliseconds, so a result does not depend on the speed of the machine.

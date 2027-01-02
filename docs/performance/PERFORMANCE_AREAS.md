@@ -299,6 +299,25 @@ The callbacks named are the ones the engine calls (`onUpdate` of a behaviour, a 
 functions they call: find those with `script.trace` or the profile's `behaviours`. A game that is over budget only on a
 frame that loads or spawns a lot is better served by spreading that work over frames than by raising the number.
 
+## Virtual textures
+
+Textures paged from a page file (docs/assets/ASSETS_VIRTUAL_TEXTURES.md). Budgets, per frame:
+
+| What | Budget |
+| --- | --- |
+| Pages uploaded | 16 at most (1.2 MB in one batch) |
+| Main thread, looking after the pages | 2 ms at most |
+| CPU of a still view, over the same textures whole | +0.1 ms |
+| Allocations of a still view | none of its own |
+| Memory of an atlas (one per pixel format) | a quarter of the texture budget |
+| Memory of the coarse copies | 1024 x 1024 each; 256 x 256 once they fill a quarter of the budget |
+
+Measured on an Apple M5 (a `-O1` build, 1920 x 1080, four floors of 2048 x 2048): a still view costs 0.35 ms of main
+thread CPU against 0.25 ms with whole textures, a moving one 0.60 ms against 0.25 ms. Metal has no timer queries, so the
+GPU time of the feedback pass is not measured; a still view draws it every fourth frame. The tests
+`virtual texture: streaming pages keeps to its time and memory budget` and
+`virtual texture: a still view is looked at every fourth frame ...` check the counts and, with a wide margin, the time.
+
 ## Background loading
 
 `scene.load` reads, decodes and uploads a scene's files before the frame goes on, so a big level freezes the game for a

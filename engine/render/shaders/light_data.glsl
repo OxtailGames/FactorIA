@@ -63,8 +63,17 @@ vec4 fa_light_texel(int t) {
 vec3 fa_light_rgb(int li) { return fa_light_texel(fa_light_base(li) + 1).rgb; }
 // The type of light li: 0 directional, 1 point, 2 spot, 3 area.
 float fa_light_type(int li) { return fa_light_texel(fa_light_base(li) + 1).w; }
+// The light channels (M127.3): whether light li and the mesh being drawn share a bit (Light.lightChannels, the y of texel +3, and
+// MeshRenderer.lightChannels). fa_gi_px.y is 1 + the mesh's mask, or 0 when every light of the view reaches the mesh.
+bool fa_light_reaches(int li) {
+    if (fa_gi_px.y < 0.5) { return true; }
+    return (int(fa_light_texel(fa_light_base(li) + 3).y + 0.5) & (int(fa_gi_px.y + 0.5) - 1)) != 0;
+}
 // Whether light li is baked (Light.mode Baked): a lightmapped fragment skips it, its direct light is in the lightmap.
 bool fa_light_baked(int li) { return fa_light_texel(fa_light_base(li) + 3).w > 0.5; }
+// The light loop does the light also where the image of the many lights replaces it (LightData::looped): baked, a light
+// function, or off light channel 0.
+bool fa_light_looped(int li) { return fa_light_texel(fa_light_base(li) + 3).w > 0.1; }
 
 // The light atlas (light_atlas.h; view 25): the LTC tables, the cookies and the IES profiles in one RGBA16F image. `texel` is a
 // position in texels (the centre of the first texel is (0.5, 0.5)); the lookup is bilinear and never reads a mip.
@@ -349,8 +358,13 @@ void fa_apply_decals(vec3 world_pos, vec3 geo_normal, inout vec3 albedo, inout v
     // The two tests are on uniforms (the view and the draw), so every fragment of a quad takes the same branch and the derivatives below
     // stay in uniform control flow; the cluster's decal count (per fragment) is only tested after them.
     if (fa_counts.y < 0.5 || fa_counts.w < 0.5) { return; }
+#ifdef FA_VIS_RESOLVE
+    vec3 dpx = fa_vis_ddx_world;  // from the triangle (mesh_visbuf.glsl)
+    vec3 dpy = fa_vis_ddy_world;
+#else
     vec3 dpx = dFdx(world_pos);
     vec3 dpy = dFdy(world_pos);
+#endif
     vec4 cl = fa_cluster_texel(world_pos);
     int dcount = int(cl.w);
     if (dcount < 1) { return; }

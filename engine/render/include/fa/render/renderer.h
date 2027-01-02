@@ -33,6 +33,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <unordered_set>
 #include <vector>
 
@@ -52,8 +53,10 @@
 #include "fa/render/raytracing.h"
 #include "fa/render/still_work.h"
 #include "fa/render/screen.h"
+#include "fa/render/texture_streaming_settings.h"
 #include "fa/render/upscaler.h"
 #include "fa/render/view_camera.h"
+#include "fa/render/software_rays.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/text_fit.h"
@@ -74,7 +77,8 @@ struct ImageF;
 
 class Renderer;
 class Compute;
-struct ProbeSet;  // fa/scene/light_probes.h
+struct ProbeSet;      // fa/scene/light_probes.h
+struct WorldCellSet;  // fa/scene/world_index.h
 // Test accessors (GPU objects, the frame graph, pool counts, history images) live in
 // engine/render/src/renderer_test_access.h: the one friend below opens Impl for the render tests; the public API has no
 // test hooks.
@@ -97,19 +101,31 @@ struct RendererTestAccess;
 // 16, 64 and more. UvDensity: the texels of the base colour texture per screen pixel of the nearest surface (blue too few, green one per
 // pixel, red too many), a checker where the mesh has no texture coordinates. See Renderer::debug_view_precision for the GPUs without
 // blendable float images.
+// ProbeVolumes (M126.2b) paints the meshes by the ProbeVolume brick they read: its level as green, yellow, orange or red, the probe
+// cells as a checker, toward magenta where probes are not in use, dark where no volume answers.
 enum class DebugView : std::uint8_t {
     None,
     Depth,
     Normals,
     Ao,
     Cascades,
+    ShadowPages,  // virtual shadow maps: each level its colour, the pages drawn by this picture bright
     Occlusion,
     MotionVectors,
     Albedo,
     Material,
     Overdraw,
     Cost,
-    UvDensity
+    UvDensity,
+    ProbeVolumes,     // M126.2b: the level of the ProbeVolume brick each pixel reads, the probes in use (pv_read.glsl)
+    VirtualPages,     // virtual textures: the base colour coloured by the mip level it is read at, lines between pages
+    SoftwareFields,   // software rays: what a ray from the camera hits in the distance fields, its normal as a colour
+    SoftwareClipmap,  // the same march through the clipmaps alone, coloured by level
+    SoftwareCache,    // the lit points where those rays land
+    Clusters,         // render.meshClusters: each cluster a mesh is drawn with in a colour of its own
+    ClusterLevels,    // ... and each level of the hierarchy
+    ClusterTiles,     // the tiles each material of the visibility buffer is resolved over (render.clusterVisibility)
+    ClusterStreaming  // red where a view would draw finer clusters than the pages on the GPU hold, green elsewhere
 };
 
 // The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None
@@ -155,8 +171,8 @@ using ShaderCompiler = std::function<Result<Json>(const std::string& materialPat
 // MeshRenderer's surface (the default), Sprite = the 2D quad path (Sprite, Shape2D, Tilemap, Text, particles, UI
 // images), Sky, Post = a pass of the post-processing stack, Compute. Each kind has its own template files and its own
 // template hash.
-enum class MaterialKind { Mesh, Sprite, Sky, Post, Compute };
-// "mesh", "sprite", "sky", "post", "compute", in the order of MaterialKind.
+enum class MaterialKind { Mesh, Sprite, Sky, Post, Compute, Light };
+// "mesh", "sprite", "sky", "post", "compute", "light", in the order of MaterialKind.
 const std::vector<std::string>& material_kind_names();
 const char* material_kind_name(MaterialKind kind);
 std::optional<MaterialKind> material_kind_from_name(std::string_view name);
@@ -277,13 +293,47 @@ struct RenderStats {
     int meshes = 0;        // MeshRenderer entities drawn in the main pass (instances)
     int meshesCulled = 0;  // MeshRenderer entities outside the camera frustum: not drawn in the main pass
     int meshBatches = 0;  // instanced batches drawn (meshes with the same mesh, textures and material values share one)
+    // M129.1b (render.gpuDriven), all 0 while it is off or draws nothing: the records the GPU holds, those the camera
+    // drew (counted by the GPU, read back a few frames later), those in its view it left out because what it had drawn hid
+    // them (SceneSettings.occlusionMode) and the indirect draws recorded for them.
+    int gpuInstances = 0, gpuVisible = 0, gpuOccluded = 0, gpuDraws = 0;
+    // render.gpuDriven on: why the whole scene is on the CPU path (empty when it is not), or else the meshes left there
+    // by why (they need what a record does not hold). Both are constant strings of the renderer.
+    std::string_view gpuOff;
+    std::vector<std::pair<std::string_view, int>> gpuStayed;
+    // M129.3a (render.meshClusters), all 0 while nothing is drawn by clusters: the instances that are, the clusters the
+    // culling tested and drew (every view and shadow map, read back a few frames later), the triangles of the main
+    // camera's, the GPU memory of the clusters and their lists, and the instances drawn coarsest because a list was full.
+    int clusterInstances = 0, clusterFallbacks = 0;
+    long long clustersTested = 0, clustersDrawn = 0, clusterTriangles = 0, clusterBytes = 0;
+    // The pages of the cluster files, which stream within render.meshClusterBudget: of the models on the GPU, those
+    // there, those a view asks for past each model's roots and of those the ones not there yet, the ones left out
+    // because they do not fit; and the loads and evictions of the last 60 frames.
+    int clusterPages = 0, clusterResidentPages = 0, clusterWantedPages = 0, clusterMissingPages = 0;
+    int clusterRefusedPages = 0, clusterLoads = 0, clusterEvictions = 0;
+    long long clusterResidentBytes = 0, clusterBudgetBytes = 0;
+    // The visibility buffer (render.clusterVisibility): the materials resolved this frame, and of an earlier frame the
+    // tiles they were drawn on and the materials whose list did not fit (drawn over the whole picture).
+    int clusterMaterialsResolved = 0, clusterTileFallbacks = 0;
+    long long clusterTiles = 0, clusterVisibilityBytes = 0;
     int triangles =
         0;  // triangles of the main pass draw calls, per pass drawn: a part a full-shader material draws in 3 passes counts 3 times
     int shadowCasters =
-        0;          // MeshRenderer entities drawn into the shadow map (castShadows, inside the shadow light's volume)
+        0;  // MeshRenderer entities drawn into the shadow map (castShadows, inside the shadow light's volume)
+    // Virtual shadow maps (SceneSettings.shadowMethod "virtual"), all zero without them: the pages that hold a picture, the
+    // ones this frame's cameras asked for, the ones it drew and the ones asked for that are not drawn yet (the sun's and the
+    // lights'); the most levels the budget has pushed the sun or a light coarser by.
+    int shadowPagesResident = 0, shadowPagesAsked = 0, shadowPagesDrawn = 0, shadowPagesMissing = 0;
+    float shadowPagesBias = 0.0f;
     int views = 0;  // CameraViews drawn this frame (each one renders its camera into an image first)
     int renderTargets =
         0;  // cameras with Camera.renderTarget drawn into their texture this frame (before the cameras that show them)
+    // The uniform memory of the frame (each block counts 256 bytes at least; Metal and WebGPU hold 16 MB of it): what
+    // was set; the captures of reflection probes (by face), RealtimeGI probes and ProbeVolume probes that waited for
+    // another frame because it would not hold them; and the blocks refused outside captures, whose draws were lost.
+    std::uint64_t uniformBytes = 0;
+    int capturesDeferred = 0;
+    int uniformDrops = 0;
     int lights =
         0;  // 3D lights in the light tables of the frame's views (at most 1024 per view, 32 directional); Light2D is counted in lights2d
     int lightsDropped = 0;  // 3D lights over those limits that were left out (the least relevant ones)
@@ -342,6 +392,11 @@ struct RenderStats {
         0;  // M75-P1c: cards of MeshRenderer.impostor drawn in the main pass (not in `meshes`; a fading card counts)
     int terrainTiles = 0;      // M75.5: Terrain tiles drawn in the main pass (after the LOD selection and the culling)
     int terrainTriangles = 0;  // M75.5: triangles of those tiles (also in `triangles`; the tiles are not in `meshes`)
+    // Ground textures (M128.3, Terrain.groundTexture): the pages resident, the pages composed this frame and the memory of
+    // the two atlases. All 0 while no terrain with one is drawn.
+    int groundPages = 0;
+    int groundPagesComposed = 0;
+    std::uint64_t groundBytes = 0;
     int foliageInstances = 0;  // M75.6: Foliage instances drawn (after the density, the fade and the culling)
     int foliageInstancesCulled =
         0;  // M75.6: Foliage instances left out by the frustum, the occlusion or the fade distance
@@ -360,6 +415,10 @@ struct RenderStats {
     int geometryCaches = 0;
     int geometryCacheVertices = 0;
     std::uint64_t geometryCacheBytes = 0;
+    // Coloured shadows from shadow maps (M127.2), summed over the cameras: the instances (meshes and particles, once per
+    // view of the maps that holds them) drawn into the maps of what goes through the translucent ones, and the memory of those maps and of the images made from them. 0 with none in view.
+    int translucentShadowCasters = 0;
+    std::uint64_t translucentShadowBytes = 0;
     // Subsurface scattering (M73.5), summed over the cameras of the frame.
     int subsurfaceCameras =
         0;  // cameras that scattered the light of MeshRenderer.subsurface (0 when none could: no prepass, no RGBA16F)
@@ -432,7 +491,7 @@ struct RenderStats {
 };
 
 // Whether a pass of the frame graph belongs to the post-processing: its name (`<job>/<pass>` or the part after the last '/') is
-// `post`, or starts with `bloom-`, `exposure-`, `ssao`, `dof`, `ssr`, `motion`, `fog`, `shafts`, `radial` or `taa`. The `prepass`
+// `post`, or starts with `bloom-`, `exposure-`, `ssao`, `ssgi`, `dof`, `ssr`, `motion`, `fog`, `shafts`, `radial` or `taa`. The `prepass`
 // and `sprite-coverage` passes are not counted: they also serve the 3D picture, and they feed the effects that need them.
 bool is_post_pass(std::string_view passName);
 
@@ -542,6 +601,15 @@ struct StereoView {
     SeeThrough seeThrough;
 };
 }  // namespace render
+
+// The shared geometry buffers (Renderer::set_geometry_pool). All zero while they were never switched on.
+struct GeometryPoolStats {
+    std::uint32_t meshes = 0, pages = 0;
+    std::uint64_t usedBytes = 0;         // of the parts in the buffers
+    std::uint64_t pendingBytes = 0;      // released, kept until the frames in flight are done with them
+    std::uint64_t reservedBytes = 0;     // of every buffer
+    std::uint64_t largestFreeBytes = 0;  // the longest free run of one buffer
+};
 
 class Renderer {
 public:
@@ -853,6 +921,34 @@ public:
     // factoria.json is read again (every scene load). A change brings back a texture or model that was refused by a limit (the
     // next request reads it again); one that already loaded stays loaded until its file is reloaded.
     void set_import_limits(const ImportLimits& limits);
+    // Texture streaming (factoria.json "render.textureStreaming", docs/assets/ASSETS_STREAMING.md): off by default. Set
+    // before any scene loads; `uploadBudgetMB` is what a frame may upload of new levels (one image always goes).
+    void set_texture_streaming(const render::TextureStreamingSettings& settings, double uploadBudgetMB);
+    render::TextureStreamingStats texture_streaming_stats() const;
+    // Virtual textures (import "virtual", docs/assets/ASSETS_VIRTUAL_TEXTURES.md): their pages and atlases.
+    render::VirtualTextureStats virtual_texture_stats() const;
+    // What the software rays (SceneSettings.softwareRays) did.
+    render::SoftwareRaysStats software_rays_stats() const;
+    // The distance fields the software rays trace are made on jobs. `exact` (the default: a replay, a headless run) waits
+    // for them in the frame that asks, so the same calls give the same pictures on every machine; false, what the runtime
+    // sets for a game in a window, never waits. A capture asks software_rays_loading(), then finish_software_rays() and
+    // draws again until nothing is left.
+    void set_software_rays_exact(bool exact);
+    bool software_rays_loading() const;
+    void finish_software_rays();
+    // Reads ahead the pages of the part `uv` = {u0, v0, u1, v1} of the virtual texture at `path`, at mip `level` (below 0:
+    // the finest at which that is at most 256 pages), over the next frames. The texture itself is loaded as usual. False
+    // when its page file is not made yet (the area waits for it).
+    bool preload_virtual_area(std::string_view path, const std::array<float, 4>& uv, int level);
+    // For a picture that is asked for (a screenshot, a capture): every texture the draws since the last frame began
+    // asked for is loaded whole now. Returns how many changed; above 0, draw again. 0 with streaming off.
+    int complete_texture_streaming();
+    // Virtual shadow maps: waits for what the last picture asked for and returns how many of those pages are not drawn yet.
+    // Above 0 the next picture draws them all: a screenshot draws again until it returns 0 (a normal frame never waits).
+    int complete_shadow_pages();
+    // Whether the frame drawn last had a camera with nothing to go by for its shadow pages (the first one of a scene or of a
+    // camera): the picture is worth drawing again before it is shown (complete_shadow_pages).
+    bool shadow_pages_cut() const;
     void end_frame();
     // Windowed: blit the game target into the swapchain with the scale mode.
     void present(const GfxSwapchain& swapchain, int framebufferWidth, int framebufferHeight, ScaleMode mode);
@@ -1054,6 +1150,30 @@ public:
     // cache frame a worker has read, and Engine waits again for the pictures that are asked for.
     void set_geometry_cache_wait(bool wait);
     bool geometry_cache_wait() const;
+    // factoria.json "render.gpuDriven": the static opaque meshes of a 3D scene stay in a buffer on the GPU, which culls them,
+    // picks their level of detail and writes their indirect draws (it turns the shared geometry buffers on). Nothing where the
+    // device has no compute shaders or indirect draws; after init().
+    void set_gpu_driven(bool on);
+    // factoria.json "render.meshClusters" and "render.meshClusterError": under set_gpu_driven, a model with a cluster file
+    // is drawn with the clusters the GPU chooses, within `pixelError` pixels of the whole mesh. After set_gpu_driven.
+    // "render.meshClusterRayDetail": with it on, ray tracing traces such a model as a cut of its clusters that holds at
+    // most `rayDetail` of its triangles (1: the whole mesh), with or without set_gpu_driven; the path tracer traces the
+    // whole mesh.
+    void set_mesh_clusters(bool on, float pixelError, float rayDetail = 0.05f);
+    // factoria.json "render.meshClusterBudget": the GPU memory the clusters of every model share, in MB (16 to 2047;
+    // 0, what init() starts at, is 512, or 256 on Android and iOS). The pages of each cluster file come and go within
+    // it as the views need them. A lower one holds from the next frame drawn.
+    void set_mesh_cluster_budget(int megabytes);
+    // factoria.json "render.clusterVisibility" ("auto", "on", "off"): whether a camera draws its clusters through the
+    // visibility buffer (materials once a pixel): "on" wherever the backend can (else a warning, once), "auto" where it
+    // was measured to be faster (Metal on macOS), "off" never. init() starts at "auto".
+    void set_cluster_visibility(std::string_view mode);
+    bool gpu_driven() const;
+    // Shared geometry buffers: the static opaque parts of models and primitives become ranges of a few large vertex and
+    // index buffers. Off by default, and nothing on screen differs. A change loads the uploaded meshes again; after init().
+    void set_geometry_pool(bool on);
+    bool geometry_pool() const;
+    GeometryPoolStats geometry_pool_stats() const;
     // Something on screen shows an older cache frame than the one of its `time`: drawn again with wait, it would not.
     bool geometry_caches_behind() const;
     Json asset_report() const;  // loaded assets + failures (missing files with hints)
@@ -1077,6 +1197,30 @@ public:
     // needs them in the picture waits here, then renders once more.
     bool terrain_loading() const;
     void wait_terrain_loaded();
+    // render.meshClusters: a model's cluster file is read by a job and goes to the GPU a piece a frame, and the model is
+    // drawn whole until then. So is the coarse cut rays trace for it, which until then is traced whole only if it was
+    // already, and else not at all. A capture waits for the jobs and draws again until nothing is left.
+    // M129.5a: the triangle limits of a mesh with a displacement map ("render.displacementTriangles" and
+    // "render.displacementFallbackTriangles"), and waiting until every such mesh the last frame drew has its geometry.
+    void set_displacement_limits(std::uint64_t maxTriangles, std::uint64_t fallbackTriangles);
+    bool displacements_loading() const;
+    void wait_displacements();
+    // What the renderer remembers of displaced pairs, and how many jobs it has started for them.
+    std::size_t displacement_entries() const;
+    std::uint64_t displacement_bakes() const;
+    // How many bytes of finished displaced meshes go to the GPU in one frame (4 MiB; at least one piece a frame).
+    void set_displacement_upload_budget(std::size_t bytes);
+    bool clusters_loading() const;
+    // Whether another frame would move the streaming of mesh clusters on with nothing else changed. A loop that draws on
+    // demand draws while it is true; it turns false once streaming is at rest.
+    bool cluster_streaming_pending() const;
+    void wait_clusters_loaded();
+    // The pages of the cluster files stream as the views ask for them. A capture calls begin_cluster_capture, then draws
+    // while complete_mesh_clusters loads what the last picture asked for (the pages it loaded; 0: the picture is whole),
+    // then end_cluster_capture. Outside frames.
+    void begin_cluster_capture();
+    int complete_mesh_clusters();
+    void end_cluster_capture();
     // The Foliage instances files (M75.6): they are read off the main thread, and a frame draws what is ready. A test or a capture that needs
     // them in the picture waits here, then renders once more (that frame adopts them).
     bool foliage_loading() const;
@@ -1106,7 +1250,12 @@ public:
     // Main thread: uploads a finished item of background_work into the caches and returns the GPU bytes it uploaded (0 for
     // a font, and when the asset was loaded on first use meanwhile: the prepared copy is dropped). A failed item is left
     // to the load on first use, which reports it as it always does.
-    std::uint64_t adopt_background(std::string_view path, BackgroundKind kind, IoResult& result);
+    // `fullTexture`: a texture that streams its mip levels arrives with all of them (assets.preload's fullTextures).
+    std::uint64_t adopt_background(std::string_view path, BackgroundKind kind, IoResult& result,
+                                   bool fullTexture = false);
+    // Asks for every level of a texture that is in the cache already; they arrive over the next frames. Nothing to do
+    // for one that does not stream.
+    void request_full_texture(std::string_view path);
 
     // GPU time of drawing the world. While the profiler is on (fa/core/profiler.h; docs/PERFORMANCE.md) every drawn frame is
     // timed with a timer query where the backend has them (D3D11, desktop OpenGL); the answers arrive a few frames late and
@@ -1166,6 +1315,8 @@ public:
     // Asks for the probe's next capture as soon as the budget allows (an `onDemand` probe captures only then). False when it is not a
     // realtime probe of this renderer.
     bool probe_refresh(Entity probe);
+    // Tests: the uniform memory of a frame holds `bytes` (0: the backend's own), after init().
+    void set_uniform_budget(std::uint64_t bytes);
     // The most faces of realtime probes drawn in a frame, in all (1..12; default 2: a probe is complete every three frames).
     void probe_set_budget(int faces);
     // A synchronous capture of one probe, for probe.bake and tests: the six faces drawn at once into an image of their own (the atlas of
@@ -1198,6 +1349,16 @@ public:
     // The baked light probes of the scene's lightmap manifest (SceneSettings.lightmaps, M73.4d), loaded on first use and kept until the files change; null
     // when the scene has no manifest, it lists no probes or the file did not load (asset_report lists the failure). Valid until the next frame.
     const ProbeSet* light_probes(World& world);
+    // The probes of a streamed world (M126.2b): the renderer reads the chunks of the .probes file cell by cell, following the
+    // cells the world streaming has, on jobs, and gives the blocks of a cell that left back. Null: nothing streams them, every
+    // probe is read with the scene. Once a frame, drawn or not. `exact` (a replay, a headless run): the chunks are taken by
+    // count, waiting for the jobs, so the same calls leave the same cells ready on every machine.
+    void set_streamed_cells(World& world, const WorldCellSet* cells, bool exact = false);
+    // For a picture that is asked for: reads every chunk of a loaded cell now and has the next frame upload every block its
+    // views ask. Above 0, draw again.
+    int complete_probe_volumes();
+    // False while a chunk of a loaded cell is unread or (`drawn`: this run draws its frames) a block is still to go up.
+    bool probe_volumes_ready(const World& world, bool drawn) const;
     // The answer of the `render.light_probes` command: {lightmaps, baked, probes, invalid, groups: [{id, kind, count, invalid}]} and, for
     // `entity` (kNullEntity: none), {entity: {id, name, source: "probes" | "lightmap" | "sky", position, coverage, probesUsed, sh, ambient}}: what
     // that MeshRenderer receives, by the rules of the frame. Needs init().

@@ -822,6 +822,7 @@ void D3d12CommandList::set_bindings(const Bindings& b) {
         vbv.StrideInBytes = st.strides[i];
         list_->IASetVertexBuffers(UINT(i), 1, &vbv);
     }
+    indexOffset_ = ib.t ? int(ib.offset) : 0;
     if (ib.t) {
         statesOk = require(ib.t, 0, D3D12_RESOURCE_STATE_INDEX_BUFFER) && statesOk;
         D3D12_INDEX_BUFFER_VIEW ibv{};
@@ -857,6 +858,10 @@ void D3d12CommandList::set_uniforms(int slot, Range data) {
     if (!error.empty()) {
         drawsFailed_ = true;
         fail("set_uniforms", error);
+        return;
+    }
+    if (!device_.take_uniforms(size, !pipeline_->compute)) {
+        drawsFailed_ = true;  // the frame's uniform memory is used up (counted by the device)
         return;
     }
     const UploadAlloc a = device_.upload(std::size_t(align_up(size, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT)),
@@ -1071,11 +1076,91 @@ void D3d12CommandList::dispatch(int x, int y, int z) {
     empty_ = false;
 }
 
-void D3d12CommandList::dispatch_indirect(Buffer, std::size_t) {
-    FA_D3D12_REQUIRE_OPEN("dispatch_indirect");
-    // Features::dispatchIndirect is false here: no kernel of this backend asks for it.
-    fail("dispatch_indirect",
-         "Direct3D 12 has no indirect dispatch in the engine (hint: ask Features::dispatchIndirect)");
+std::shared_ptr<TrackedResource> D3d12CommandList::indirect_args(const char* what, Buffer args, std::size_t& size) {
+    std::shared_ptr<TrackedResource> tracked;
+    {
+        std::lock_guard<std::mutex> lock(device_.resMutex_);
+        const D3d12Device::BufferRecord* r = device_.buffers_.get(args.id);
+        if (r && r->tracked && r->usage.indirect) {
+            tracked = r->tracked;
+            size = r->size;
+        }
+    }
+    if (!tracked) {
+        fail(what, "buffer " + std::to_string(args.id) + " is not a live buffer made with BufferUsage::indirect");
+    } else if (std::find(boundUavs_.begin(), boundUavs_.end(), tracked) != boundUavs_.end()) {
+        fail(what, "the argument buffer is bound for writing: a command cannot read its arguments from what it writes "
+                   "(hint: set bindings without it)");
+        tracked.reset();
+    }
+    return tracked;
+}
+
+bool D3d12CommandList::require_indirect(const std::shared_ptr<TrackedResource>& t) {
+    constexpr StateBits reads =
+        StateBits(D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER |
+                  D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
+                  D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE);
+    StateBits want = StateBits(D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    if (const auto it = useIndex_.find(t.get()); it != useIndex_.end()) {
+        const StateBits current = uses_[it->second].current[0];
+        if (current != kStateUnknown && (current & ~reads) == 0) want |= current;
+    }
+    return require(t, 0, D3D12_RESOURCE_STATES(want));
+}
+
+void D3d12CommandList::draw_indexed_indirect(Buffer args, std::size_t offset, int drawCount, int stride) {
+    const char* what = "draw_indexed_indirect";
+    FA_D3D12_REQUIRE_OPEN(what);
+    std::size_t size = 0;
+    const std::shared_ptr<TrackedResource> tracked = indirect_args(what, args, size);
+    if (!tracked) return;
+    if (const char* problem = draw_indirect_problem(size, offset, drawCount, stride)) {
+        fail(what, problem);
+        return;
+    }
+    if (pipeline_ && pipeline_->indexType == IndexType::None) {
+        fail(what, "the pipeline has no index type (hint: PipelineDesc::indexType, and an index buffer bound)");
+        return;
+    }
+    if (!ready_to_run(what, false)) return;
+    if (indexOffset_ != 0) {
+        fail(what, "Bindings::indexBufferOffset must be 0 (hint: say where the indices start in firstIndex)");
+        return;
+    }
+    if (drawCount == 0) return;
+    if (!require_indirect(tracked)) return;  // require() reported it
+    flush_barriers();
+    ID3D12CommandSignature* signature = device_.drawSignature_.get();
+    if (stride == kDrawIndexedIndirectStride) {
+        list_->ExecuteIndirect(signature, UINT(drawCount), tracked->resource.get(), UINT64(offset), nullptr, 0);
+    } else {
+        // The signature's stride is the arguments' own: arguments spaced wider run one at a time.
+        for (int i = 0; i < drawCount; ++i)
+            list_->ExecuteIndirect(signature, 1, tracked->resource.get(), UINT64(offset) + UINT64(i) * UINT64(stride),
+                                   nullptr, 0);
+    }
+    uavsWritten_ = !boundUavs_.empty();
+    empty_ = false;
+}
+
+void D3d12CommandList::dispatch_indirect(Buffer args, std::size_t offset) {
+    const char* what = "dispatch_indirect";
+    FA_D3D12_REQUIRE_OPEN(what);
+    std::size_t size = 0;
+    const std::shared_ptr<TrackedResource> tracked = indirect_args(what, args, size);
+    if (!tracked) return;
+    if (offset % 4 != 0 || size < 12 || offset > size - 12) {
+        fail(what, "buffer " + std::to_string(args.id) + " does not hold three group counts at offset " +
+                       std::to_string(offset) + " (hint: a multiple of 4)");
+        return;
+    }
+    if (!ready_to_run(what, true)) return;
+    if (!require_indirect(tracked)) return;
+    flush_barriers();
+    list_->ExecuteIndirect(device_.dispatchSignature_.get(), 1, tracked->resource.get(), UINT64(offset), nullptr, 0);
+    uavsWritten_ = !boundUavs_.empty();
+    empty_ = false;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

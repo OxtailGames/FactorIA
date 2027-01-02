@@ -462,6 +462,8 @@ const void* fa_sg_mtl_command_buffer(void) {
     _sg_mtl_acquire_cmd_buffer();
     return (__bridge const void*)_sg.mtl.cmd_buffer;
 }
+// The same buffer only when there is one already (null otherwise): asking makes none, so nothing is left enqueued without a commit.
+const void* fa_sg_mtl_open_command_buffer(void) { return (__bridge const void*)_sg.mtl.cmd_buffer; }
 #endif
 
 #if !TARGET_OS_VISION
@@ -567,6 +569,18 @@ void fa_sapp_loop_pause(double seconds) {
     }
 #else
     (void)seconds;
+#endif
+}
+
+// The textures a vertex shader may read on an OpenGL backend (GLES 3 and WebGL2 promise 16); 0 where no such limit applies.
+// Call it with the context current (sg_setup() done).
+int fa_gl_vertex_texture_units(void) {
+#if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
+    GLint units = 0;
+    glGetIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &units);
+    return (int)units;
+#else
+    return 0;
 #endif
 }
 

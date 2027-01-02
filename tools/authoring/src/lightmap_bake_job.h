@@ -20,6 +20,7 @@
 #include "fa/core/types.h"
 #include "fa/scene/light_probes.h"
 #include "fa/scene/lightmap_bake.h"
+#include "fa/scene/probe_volume_world.h"
 
 namespace fa {
 class World;
@@ -65,6 +66,12 @@ struct Plan {
     std::vector<BakeLight> lights;
     ProbeSet
         probes;  // the LightProbeGroups of the scene as positions (no light yet): baked as the phase "probes" of the same job
+    // The ProbeVolume components (lightmap_probe_volumes.h): what each asks for, the light and sky of every hour they list,
+    // whether colours are linear, and the streaming cells their file is cut by (cellSize 0 = one piece).
+    std::vector<ProbeVolumeSpec> volumes;
+    std::vector<ProbeHourScene> hourScenes;
+    bool linearColors = true;
+    double cellSize = 0, cellOriginX = 0, cellOriginZ = 0;
     BakeSky sky;                    // gradient / constant sky; also the fallback
     std::string environmentMap;     // SkyChoice::Environment: the .hdr or .exr to load (the job does)
     float environmentScale = 1;     // its multiplier (SceneSettings.environmentIntensity)

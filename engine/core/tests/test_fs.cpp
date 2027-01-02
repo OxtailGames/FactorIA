@@ -690,3 +690,27 @@ TEST_CASE("fs: a write log collects what its thread writes and removes") {
     for (const stdfs::path& p : log) names.push_back(p.filename().string());
     CHECK(names == std::vector<std::string>{"a.txt", "by-hand.bin", "before.txt"});
 }
+
+TEST_CASE("fs: a file written piece by piece is whole, or the one that was there") {
+    TempProject p;
+    const auto text = [] {
+        const auto r = fs::read_text("data/pieces.bin");
+        return r.ok() ? r.value() : "error: " + r.error().message;
+    };
+    REQUIRE(fs::write_pieces("data/pieces.bin", [](const fs::Append& append) {
+                if (auto r = append("one ", 4); !r) return r;
+                if (auto r = append("", 0); !r) return r;
+                return append("two", 3);
+            }).ok());
+    CHECK(text() == "one two");
+    const auto failed = fs::write_pieces("data/pieces.bin", [](const fs::Append& append) -> Result<void> {
+        if (auto r = append("half", 4); !r) return r;
+        return Error{"given up", ""};
+    });
+    REQUIRE_FALSE(failed.ok());
+    CHECK(failed.error().message == "given up");
+    CHECK(text() == "one two");
+    int entries = 0;
+    for (const auto& entry : stdfs::directory_iterator(p.dir / "data")) entries += entry.path().empty() ? 0 : 1;
+    CHECK(entries == 1);  // nothing half-written is left
+}
